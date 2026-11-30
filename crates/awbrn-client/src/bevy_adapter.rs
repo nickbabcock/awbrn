@@ -7,7 +7,7 @@ mod sprites;
 mod tiled;
 
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
-use crate::scene::{SceneTextures, SceneTiled};
+use crate::scene::{SceneGlobals, SceneTextures, SceneTiled};
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraUpdateSystems, ScalingMode};
@@ -26,9 +26,12 @@ impl Plugin for BevyAdapterPlugin {
             )
             .add_systems(
                 PostUpdate,
-                camera_from_view
-                    .before(TransformSystems::Propagate)
-                    .before(CameraUpdateSystems),
+                (
+                    camera_from_view
+                        .before(TransformSystems::Propagate)
+                        .before(CameraUpdateSystems),
+                    clear_color_from_globals.run_if(resource_changed::<SceneGlobals>),
+                ),
             );
     }
 }
@@ -112,6 +115,10 @@ fn spawn_camera(mut commands: Commands, view: Res<ViewTransform>) {
         Transform::from_translation(view.center.extend(0.0)),
         Msaa::Off,
     ));
+}
+
+fn clear_color_from_globals(mut commands: Commands, globals: Res<SceneGlobals>) {
+    commands.insert_resource(ClearColor(globals.clear_color.into()));
 }
 
 fn viewport_from_window(windows: Query<&Window>, mut viewport: ResMut<Viewport>) {

@@ -2,6 +2,9 @@
 //! backend-neutral scene components must leave byte-identical.
 #![allow(clippy::disallowed_types)] // reads what Bevy draws
 
+#[path = "scene_baseline/extract.rs"]
+mod extract;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,6 +82,10 @@ impl StaticAssetPathResolver for NoTextures {
 }
 
 fn scene_app() -> App {
+    scene_app_with(())
+}
+
+fn scene_app_with<M>(plugins: impl bevy::app::Plugins<M>) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -98,7 +105,8 @@ fn scene_app() -> App {
         TransformPlugin,
         bevy::camera::visibility::VisibilityPlugin,
         AwbrnPlugin::new(Arc::new(FixtureMaps)).with_static_asset_resolver(Arc::new(NoTextures)),
-    ));
+    ))
+    .add_plugins(plugins);
     // The visibility pass bounds meshes, and the backdrop is one.
     app.init_asset::<Mesh>()
         .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
@@ -596,7 +604,10 @@ fn render_scene(app: &mut App) -> String {
 }
 
 fn replay_app(file: &str) -> App {
-    let mut app = scene_app();
+    load_replay(scene_app(), file)
+}
+
+fn load_replay(mut app: App, file: &str) -> App {
     let bytes = std::fs::read(assets_root().join("replays").join(file)).unwrap();
     app.insert_resource(ReplayToLoad(bytes));
     load(&mut app);
@@ -668,6 +679,10 @@ fn seat(player: AwbwGamePlayerId, co_id: AwbwCoId) -> PlannerSeat {
 /// The cowboy planner board, Blue Moon as Rachel, with `first` to move as Andy
 /// unless it is Blue Moon.
 fn planner_app(first: PlayerFaction, preview: bool) -> App {
+    load_planner(scene_app(), first, preview)
+}
+
+fn load_planner(mut app: App, first: PlayerFaction, preview: bool) -> App {
     let root = assets_root();
     let planner =
         MovePlanner::from_slice(&std::fs::read(root.join("move_planners/cowboy.json")).unwrap())
@@ -689,7 +704,6 @@ fn planner_app(first: PlayerFaction, preview: bool) -> App {
         seats,
         first_player: Some(id(first)),
     });
-    let mut app = scene_app();
     app.insert_resource(MovePlannerToLoad {
         replay,
         previewed_player: preview.then(|| awvm_awbw::player_id(id(PlayerFaction::BlueMoon))),
@@ -731,10 +745,13 @@ fn planner_drop_aim() {
 }
 
 fn editor_app() -> App {
+    load_editor(scene_app())
+}
+
+fn load_editor(mut app: App) -> App {
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(assets_root().join("maps/187835.json")).unwrap())
             .unwrap();
-    let mut app = scene_app();
     app.insert_resource(PendingEditorMap(AwbwMap::try_from(&map).unwrap()));
     load(&mut app);
     app

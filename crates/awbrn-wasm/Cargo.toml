@@ -9,6 +9,9 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
+[features]
+scene-extract = []
+
 [dependencies]
 awbrn-client = { path = "../awbrn-client" }
 awbrn-content = { path = "../awbrn-content" }

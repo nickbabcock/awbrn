@@ -1,8 +1,11 @@
 //! Backend-neutral vocabulary for what the client draws.
 
+pub mod extract;
+
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
+use serde::Serialize;
 
 /// An sRGB-encoded colour with straight alpha.
 ///
@@ -60,7 +63,8 @@ impl RenderLayer {
 }
 
 /// Where a sprite's frames come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SceneAtlas {
     Ui,
     Unit,
@@ -146,7 +150,8 @@ pub struct SceneTiled {
     pub size: Vec2,
 }
 
-/// Whether an entity is drawn; `Inherited` follows its parent.
+/// Whether an entity is drawn; `Inherited` follows its parent. An entity
+/// without one is drawn whatever its parent, and is a root for its children.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SceneVisibility {
     #[default]
@@ -155,7 +160,7 @@ pub enum SceneVisibility {
     Hidden,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct SceneTextureId(u32);
 
 impl SceneTextureId {
@@ -165,7 +170,8 @@ impl SceneTextureId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SceneFilter {
     Nearest,
     Linear,
@@ -202,6 +208,22 @@ impl SceneTextures {
             .enumerate()
             .skip(start)
             .map(|(index, texture)| (SceneTextureId(index as u32), texture))
+    }
+}
+
+/// Settings a backend applies to the whole canvas.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct SceneGlobals {
+    /// What the canvas shows where there is no map.
+    pub clear_color: Rgba,
+}
+
+impl Default for SceneGlobals {
+    fn default() -> Self {
+        Self {
+            // The ink the board sits on.
+            clear_color: Rgba::rgb_u8(0x0a, 0x11, 0x28),
+        }
     }
 }
 

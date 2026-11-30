@@ -14,6 +14,7 @@ use awbrn_client::{
     core::view::{PointerMoved, PointerPosition, Viewport},
     editor_document, editor_is_open,
     features::{CameraCommand, ReducedMotion},
+    scene::{Rgba, SceneGlobals},
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -261,6 +262,41 @@ impl std::fmt::Debug for BevyApp {
     }
 }
 
+#[cfg(feature = "scene-extract")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneDrainView {
+    ops: Vec<awbrn_client::scene::extract::SceneOp>,
+    changed: Vec<u32>,
+    nodes_ptr: usize,
+    nodes_len: usize,
+}
+
+#[cfg(feature = "scene-extract")]
+#[wasm_bindgen]
+impl BevyApp {
+    /// The scene's ops and changed node ids since the last call, with where
+    /// the node values sit in wasm memory: `nodesLen` floats from `nodesPtr`.
+    /// Build the view from the current `memory.buffer` after each call, as
+    /// memory growth detaches an old one. See `awbrn_client::scene::extract::layout`.
+    #[wasm_bindgen]
+    pub fn drain_scene(&mut self) -> Result<JsValue, JsError> {
+        let mut extract = self
+            .app
+            .world_mut()
+            .resource_mut::<awbrn_client::scene::extract::SceneExtract>();
+        let drain = extract.drain();
+        let nodes = extract.nodes();
+        let view = SceneDrainView {
+            ops: drain.ops,
+            changed: drain.changed,
+            nodes_ptr: nodes.as_ptr() as usize,
+            nodes_len: nodes.len(),
+        };
+        serde_wasm_bindgen::to_value(&view).map_err(|error| JsError::new(&error.to_string()))
+    }
+}
+
 #[wasm_bindgen]
 impl BevyApp {
     #[wasm_bindgen(constructor)]
@@ -312,6 +348,8 @@ impl BevyApp {
             )));
 
         app.add_plugins(awbrn_plugin);
+        #[cfg(feature = "scene-extract")]
+        app.add_plugins(awbrn_client::scene::extract::SceneExtractPlugin);
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -599,18 +637,15 @@ impl BevyApp {
     /// from 0 to 1.
     #[wasm_bindgen]
     pub fn set_clear_color(&mut self, red: u8, green: u8, blue: u8, alpha: f32) {
+        let alpha = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         self.app
             .world_mut()
-            .insert_resource(ClearColor(Color::srgba(
-                f32::from(red) / 255.0,
-                f32::from(green) / 255.0,
-                f32::from(blue) / 255.0,
-                if alpha.is_finite() {
-                    alpha.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                },
-            )));
+            .resource_mut::<SceneGlobals>()
+            .clear_color = Rgba::rgb_u8(red, green, blue).with_alpha(alpha);
     }
 
     fn write_touch_input(&mut self, id: u32, phase: TouchPhase, x: f32, y: f32) {

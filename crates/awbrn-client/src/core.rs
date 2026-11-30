@@ -72,6 +72,7 @@ impl Plugin for CorePlugin {
             .init_resource::<view::ViewTransform>()
             .init_resource::<view::PointerPosition>()
             .init_resource::<crate::scene::SceneTextures>()
+            .init_resource::<crate::scene::SceneGlobals>()
             .add_message::<view::PointerMoved>()
             .add_observer(on_map_position_insert);
 

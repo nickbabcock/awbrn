@@ -64,8 +64,8 @@ pub(super) fn sync_visibility(
 }
 
 /// An entity that lost its scene sprite or quad, and has neither now, loses
-/// its Bevy sprite. One that lost its visibility inherits: removing Bevy's
-/// would leave its children's visibility stale.
+/// its Bevy sprite. One that lost its visibility becomes a visible root:
+/// removing Bevy's would leave its children's visibility stale.
 pub(super) fn remove_sprites(
     mut commands: Commands,
     mut sprites: RemovedComponents<SceneSprite>,
@@ -80,7 +80,7 @@ pub(super) fn remove_sprites(
     }
     for entity in visibility.read() {
         if let Ok((_, _, false)) = remaining.get(entity) {
-            commands.entity(entity).try_insert(Visibility::Inherited);
+            commands.entity(entity).try_insert(Visibility::Visible);
         }
     }
 }
@@ -253,13 +253,15 @@ mod tests {
             Some(&Visibility::Visible)
         );
 
+        *app.world_mut().get_mut::<SceneVisibility>(entity).unwrap() = SceneVisibility::Inherited;
+        app.update();
         app.world_mut()
             .entity_mut(entity)
             .remove::<SceneVisibility>();
         app.update();
         assert_eq!(
             app.world().get::<Visibility>(entity),
-            Some(&Visibility::Inherited)
+            Some(&Visibility::Visible)
         );
     }
 

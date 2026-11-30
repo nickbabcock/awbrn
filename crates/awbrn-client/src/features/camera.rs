@@ -60,9 +60,6 @@ pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 
 const KEYBOARD_ZOOM_FACTOR: f32 = 1.25;
 const MAX_CAMERA_SCALE: f32 = 4.0;
-/// What the canvas shows where there is no map: the ink the board sits on.
-#[allow(clippy::disallowed_types)] // ported with the backend globals (step 6)
-const BOARD_CLEAR_COLOR: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
 const MIN_CAMERA_SCALE: f32 = 0.2;
 const TOUCH_WHEEL_PIXEL_ZOOM_RATE: f32 = 0.0015;
 const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
@@ -748,7 +745,6 @@ impl Plugin for CameraPlugin {
             .init_resource::<ReducedMotion>()
             .init_resource::<ViewToRestore>()
             .init_resource::<SentBoardView>()
-            .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
             .add_message::<FocusBoardOn>()
             .add_message::<CameraCommand>()
             .configure_sets(Update, CameraSet.run_if(viewport_has_area))
