@@ -44,7 +44,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
-use crate::bevy_adapter::UiAtlasResource;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::core::{AppState, GameMode, LoadingState, SpriteSize};
 use crate::features::event_bus::{EventSink, js_player_id};
@@ -54,7 +53,7 @@ use crate::modes::play::inspect::InspectedUnit;
 use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanceLock};
 use crate::render::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
 use crate::render::units::HealthOverlayOverride;
-use crate::scene::{RenderLayer, Rgba};
+use crate::scene::{RenderLayer, Rgba, SceneAtlas, SceneQuad, SceneSprite};
 
 /// A move planner board to open when its map is ready.
 #[derive(Debug, Resource)]
@@ -114,10 +113,6 @@ pub struct AreaStrikeOutline;
 pub struct AreaStrikeBadge {
     pub number: u8,
 }
-
-/// A badge whose digit sprite is painted.
-#[derive(Component, Debug)]
-pub(crate) struct BadgeDigitPainted;
 
 /// The state of the planner board, and the strikes of the previewed power, in
 /// firing order.
@@ -232,11 +227,8 @@ impl Plugin for PlannerPlugin {
             )
             .add_systems(
                 Update,
-                (
-                    emit_planner_selection
-                        .after(crate::modes::play::inspect::update_inspection_fields),
-                    paint_badge_digits,
-                )
+                emit_planner_selection
+                    .after(crate::modes::play::inspect::update_inspection_fields)
                     .in_set(crate::features::input::PointerSet::Consume)
                     .run_if(on_planner_board),
             );
@@ -619,41 +611,6 @@ fn show_hp_after_strikes(world: &mut World, after: &HashMap<UnitId, u8>) {
     }
 }
 
-/// Give each strike badge its firing number, in the UI atlas digits that a
-/// unit's HP uses.
-///
-/// The board can open before the UI atlas is ready, so a badge gets its digit
-/// here, on the first frame that the atlas is ready.
-#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
-pub(crate) fn paint_badge_digits(
-    mut commands: Commands,
-    badges: Query<(Entity, &AreaStrikeBadge), Without<BadgeDigitPainted>>,
-    atlas: Option<Res<UiAtlasResource>>,
-) {
-    if badges.is_empty() {
-        return;
-    }
-    let Some(atlas) = atlas else {
-        return;
-    };
-    for (entity, badge) in &badges {
-        let Some(index) = awbrn_content::ui_atlas_index(&format!("Healthv2/{}.png", badge.number))
-        else {
-            continue;
-        };
-        commands.entity(entity).insert((
-            Sprite::from_atlas_image(
-                atlas.texture.clone(),
-                TextureAtlas {
-                    layout: atlas.layout.clone(),
-                    index,
-                },
-            ),
-            BadgeDigitPainted,
-        ));
-    }
-}
-
 /// Tell the host which unit is selected, and its state on the board.
 pub(crate) fn emit_planner_selection(
     inspected: Res<InspectedUnit>,
@@ -795,7 +752,6 @@ fn strike_area(strike: &PreviewedAreaStrike, game_map: &GameMap) -> HashSet<Pos>
 }
 
 /// Draw the shade, the outlines and the center marks of the strikes.
-#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_map: &GameMap) {
     let areas = strikes
         .iter()
@@ -812,7 +768,10 @@ fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_
         commands.spawn((
             AreaStrikeHighlight,
             AreaStrikeShade { hits: count },
-            Sprite::from_color(STRIKE_INK.with_alpha(alpha), Vec2::splat(TILE_SIZE)),
+            SceneQuad {
+                size: Vec2::splat(TILE_SIZE),
+                color: STRIKE_INK.with_alpha(alpha),
+            },
             STRIKE_SHADE_SPRITE_SIZE,
             Transform::from_translation(position_to_world_translation(
                 &STRIKE_SHADE_SPRITE_SIZE,
@@ -871,7 +830,6 @@ const STRIKE_MARK_CORNERS: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1
 /// tile never cover each other. Brackets in the first strike's color fill the
 /// other corners, and make the tile read as an aim point and not as a
 /// selected tile.
-#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 fn spawn_center_marks(
     commands: &mut Commands,
     center: Pos,
@@ -913,25 +871,32 @@ fn spawn_center_marks(
         let badge = middle + corner.extend(0.0);
         commands.spawn((
             AreaStrikeHighlight,
-            Sprite::from_color(color, STRIKE_BADGE_SIZE),
+            SceneQuad {
+                size: STRIKE_BADGE_SIZE,
+                color,
+            },
             STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge),
         ));
         commands.spawn((
             AreaStrikeHighlight,
-            Sprite::from_color(STRIKE_INK, STRIKE_DIGIT_SIZE),
+            SceneQuad {
+                size: STRIKE_DIGIT_SIZE,
+                color: STRIKE_INK,
+            },
             STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge + Vec3::Z * 0.0002),
         ));
-        // `paint_badge_digits` gives this entity its digit sprite.
-        commands.spawn((
+        let number = (order + 1) as u8;
+        let mut digit = commands.spawn((
             AreaStrikeHighlight,
-            AreaStrikeBadge {
-                number: (order + 1) as u8,
-            },
+            AreaStrikeBadge { number },
             STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge + Vec3::Z * 0.0004),
         ));
+        if let Some(frame) = awbrn_content::ui_atlas_index(&format!("Healthv2/{number}.png")) {
+            digit.insert(SceneSprite::new(SceneAtlas::Ui, frame));
+        }
     }
 }
 
@@ -956,7 +921,6 @@ pub(crate) fn close_planner_board(
     }
 }
 
-#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,11 +973,7 @@ mod tests {
         app.init_resource::<InspectedUnit>()
             .add_message::<PlannerEdit>()
             .init_resource::<PlannerPresentations>();
-        app.add_systems(
-            Update,
-            (apply_planner_edits, refresh_strike_view, paint_badge_digits).chain(),
-        );
-        insert_test_atlas(&mut app);
+        app.add_systems(Update, (apply_planner_edits, refresh_strike_view).chain());
         let reports = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&reports);
         app.insert_resource(EventSink::new(move |report: AreaStrikesPreviewed| {
@@ -1043,13 +1003,6 @@ mod tests {
         planner_app_as(RACHEL, 0)
     }
 
-    fn insert_test_atlas(app: &mut App) {
-        app.insert_resource(UiAtlasResource {
-            texture: Handle::default(),
-            layout: Handle::default(),
-        });
-    }
-
     fn atlas_index(sprite_name: &str) -> usize {
         awbrn_content::ui_atlas_index(sprite_name).unwrap()
     }
@@ -1057,9 +1010,9 @@ mod tests {
     /// The hit count and the shade alpha of each shaded tile.
     fn shades(app: &mut App) -> Vec<(u8, f32)> {
         app.world_mut()
-            .query::<(&AreaStrikeShade, &Sprite)>()
+            .query::<(&AreaStrikeShade, &SceneQuad)>()
             .iter(app.world())
-            .map(|(shade, sprite)| (shade.hits, sprite.color.alpha()))
+            .map(|(shade, quad)| (shade.hits, quad.color.a))
             .collect()
     }
 
@@ -1074,12 +1027,9 @@ mod tests {
     fn badges(app: &mut App) -> Vec<(u8, usize)> {
         let mut badges = app
             .world_mut()
-            .query::<(&AreaStrikeBadge, Option<&Sprite>)>()
+            .query::<(&AreaStrikeBadge, Option<&SceneSprite>)>()
             .iter(app.world())
-            .map(|(badge, sprite)| {
-                let digit = sprite.and_then(|sprite| sprite.texture_atlas.as_ref());
-                (badge.number, digit.map_or(usize::MAX, |atlas| atlas.index))
-            })
+            .map(|(badge, sprite)| (badge.number, sprite.map_or(usize::MAX, |s| s.frame)))
             .collect::<Vec<_>>();
         badges.sort();
         badges

@@ -106,6 +106,21 @@ mod tests {
     }
 
     #[test]
+    fn converts_to_the_same_texels() {
+        for rgba in [
+            Rgba::new(0.18, 0.82, 0.9, 0.28),
+            Rgba::new(-0.5, 1.5, 0.5, 0.998),
+            Rgba::rgb_u8(0x0a, 0x11, 0x28).with_alpha(1.0 - 0.1f32.powf(2.2)),
+        ] {
+            assert_eq!(
+                rgba.to_rgba8(),
+                Color::from(rgba).to_srgba().to_u8_array(),
+                "{rgba:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_scene_sprite_becomes_an_atlas_sprite() {
         let mut app = scene_test_app();
         let entity = app

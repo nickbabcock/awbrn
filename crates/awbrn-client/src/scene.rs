@@ -34,6 +34,11 @@ impl Rgba {
     pub const fn with_alpha(self, a: f32) -> Self {
         Self { a, ..self }
     }
+
+    /// The colour as RGBA8 texels, rounded as Bevy rounds them.
+    pub fn to_rgba8(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
 }
 
 /// Z-layer ordering for rendering. Higher values render on top.

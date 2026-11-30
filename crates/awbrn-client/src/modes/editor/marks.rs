@@ -1,21 +1,19 @@
 //! What the editor draws over the map: where a stroke would land, and where
 //! the board falls short of a match.
-#![allow(clippy::disallowed_types)] // ported in the editor marks port
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
-use crate::bevy_adapter::{TerrainAtlasResource, UnitAtlasResource};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{GameMode, SpriteSize};
 use crate::features::input::BoardCursor;
-use crate::scene::{RenderLayer, Rgba, SceneVisibility};
+use crate::scene::{
+    RenderLayer, Rgba, SceneAtlas, SceneFilter, SceneQuad, SceneSprite, SceneTexture,
+    SceneTextureId, SceneTextures, SceneVisibility,
+};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{Dimensions, Pos};
 use awbrn_types::{AwbwTerrain, GraphicalMovement, GraphicalTerrain, PlayerFaction, Unit, Weather};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 const INK_950: Rgba = Rgba::rgb_u8(0x0a, 0x11, 0x28);
 const WARN_FILL: Rgba = Rgba::rgb_u8(0xf4, 0xb7, 0x3a);
@@ -51,14 +49,14 @@ const GHOST_Z: f32 = RenderLayer::CURSOR as f32 - 0.5;
 
 #[derive(Resource, Debug)]
 pub(crate) struct MarkArt {
-    frame: Handle<Image>,
-    edge: Handle<Image>,
-    ring: Handle<Image>,
+    frame: SceneTextureId,
+    edge: SceneTextureId,
+    ring: SceneTextureId,
 }
 
 pub(crate) fn create_mark_art(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
+    mut textures: ResMut<SceneTextures>,
     existing: Option<Res<MarkArt>>,
 ) {
     if existing.is_some() {
@@ -66,17 +64,17 @@ pub(crate) fn create_mark_art(
     }
     let white = Rgba::WHITE;
     commands.insert_resource(MarkArt {
-        frame: images.add(banded_square(
+        frame: textures.add(banded_square(
             TILE_SIZE,
             0.0,
             &[(0.5, ink(0.9)), (2.0, WARN_FILL), (0.5, ink(0.9))],
         )),
-        edge: images.add(banded_square(
+        edge: textures.add(banded_square(
             TILE_SIZE,
             0.0,
             &[(1.5, ink(0.85)), (0.5, pale(0.7))],
         )),
-        ring: images.add(banded_square(
+        ring: textures.add(banded_square(
             TILE_SIZE + 2.0 * RING_REACH,
             2.0,
             &[(0.75, white), (2.0, AIRMAIL_BLUE), (0.75, white)],
@@ -86,7 +84,7 @@ pub(crate) fn create_mark_art(
 
 /// A square `size` board pixels wide, painted inward from its edge in
 /// `bands` of (thickness, color), and clear inside the last band.
-fn banded_square(size: f32, radius: f32, bands: &[(f32, Rgba)]) -> Image {
+fn banded_square(size: f32, radius: f32, bands: &[(f32, Rgba)]) -> SceneTexture {
     // Board sizes here are whole pixels, so the texel count is exact.
     let texels = (size * ART_TEXELS) as u32;
     let half = Vec2::splat(size / 2.0);
@@ -101,24 +99,14 @@ fn banded_square(size: f32, radius: f32, bands: &[(f32, Rgba)]) -> Image {
                 reached += thickness;
                 (depth >= 0.0 && depth < reached).then_some(*color)
             });
-            data.extend_from_slice(
-                &color.map_or([0; 4], |color| Color::from(color).to_srgba().to_u8_array()),
-            );
+            data.extend_from_slice(&color.map_or([0; 4], Rgba::to_rgba8));
         }
     }
-    let mut image = Image::new(
-        Extent3d {
-            width: texels,
-            height: texels,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::linear();
-    image
+    SceneTexture {
+        size: UVec2::splat(texels),
+        rgba8: data,
+        filter: SceneFilter::Linear,
+    }
 }
 
 /// A mark the board redraws after every report: a problem frame or the
@@ -146,7 +134,7 @@ pub(crate) fn redraw_problem_marks(world: &mut World, state: &EditorStateChanged
     let Some(art) = world.get_resource::<MarkArt>() else {
         return;
     };
-    let (frame, ring) = (art.frame.clone(), art.ring.clone());
+    let (frame, ring) = (art.frame, art.ring);
     let session = world.resource::<EditorSession>();
     // A resize can leave the focus past the board's new edge.
     let dimensions = session.editor.dimensions();
@@ -175,15 +163,15 @@ pub(crate) fn redraw_problem_marks(world: &mut World, state: &EditorStateChanged
         world.entity_mut(entity).despawn();
     }
 
-    let marks: Vec<(Sprite, Vec3)> = {
+    let marks: Vec<(SceneSprite, Vec3)> = {
         let game_map = world.resource::<GameMap>();
         let at = |tile: Pos, z: f32| tile_center(tile, game_map).extend(z);
         tiles
             .into_iter()
-            .map(|tile| (art_sprite(&frame, TILE_SIZE), at(tile, FRAME_Z)))
+            .map(|tile| (art_sprite(frame, TILE_SIZE), at(tile, FRAME_Z)))
             .chain(focus.into_iter().map(|tile| {
                 (
-                    art_sprite(&ring, TILE_SIZE + 2.0 * RING_REACH),
+                    art_sprite(ring, TILE_SIZE + 2.0 * RING_REACH),
                     at(tile, RING_Z),
                 )
             }))
@@ -278,8 +266,6 @@ pub(crate) fn draw_landings(
     board: Res<BoardIndex>,
     session: Res<EditorSession>,
     art: Res<MarkArt>,
-    terrain_atlas: Res<TerrainAtlasResource>,
-    unit_atlas: Res<UnitAtlasResource>,
     drawn: Query<Entity, With<LandingMark>>,
     placed: Query<&Transform, With<TerrainTile>>,
     covered: Query<(Entity, &mut SceneVisibility), With<UnderLanding>>,
@@ -319,14 +305,7 @@ pub(crate) fn draw_landings(
             .map(|transform| transform.translation);
         // Layers of one ghost stay inside its row's slice of the sort order.
         let z = |layer: f32| ground.map_or(GHOST_Z + layer, |ground| ground.z + layer * 0.001);
-        let mut spawn = |sprite: Sprite, offset: Vec2, z: f32| {
-            commands.spawn((
-                sprite,
-                Transform::from_translation((center + offset).extend(z)),
-                LandingMark,
-                DespawnOnExit(GameMode::Editor),
-            ));
-        };
+        let at = |offset: Vec2, z: f32| (center + offset).extend(z);
 
         match landing.art {
             LandingArt::Bare => {}
@@ -335,29 +314,28 @@ pub(crate) fn draw_landings(
                 // the tile above, as the board draws it. A building is clear
                 // in places, where the board's plain backdrop shows through,
                 // so nothing may sit between the two.
-                spawn(
-                    terrain_sprite(&terrain_atlas, terrain),
-                    ground.map_or(Vec2::new(0.0, TILE_SIZE / 2.0), |ground| {
-                        ground.truncate() - center
-                    }),
-                    z(0.2),
-                );
+                let offset = ground.map_or(Vec2::new(0.0, TILE_SIZE / 2.0), |ground| {
+                    ground.truncate() - center
+                });
+                spawn_landing(&mut commands, terrain_sprite(terrain), at(offset, z(0.2)));
             }
             LandingArt::Swatch(terrain) => {
-                spawn(
-                    Sprite::from_color(ink(0.78), Vec2::splat(TILE_SIZE)),
-                    Vec2::ZERO,
-                    z(0.0),
-                );
-                spawn(
-                    Sprite::from_color(pale(0.5), Vec2::splat(SWATCH_SIZE + 1.0)),
-                    Vec2::ZERO,
-                    z(0.1),
-                );
-                let mut swatch = terrain_sprite(&terrain_atlas, terrain);
-                swatch.rect = Some(Rect::new(0.0, TILE_SIZE, TILE_SIZE, 2.0 * TILE_SIZE));
-                swatch.custom_size = Some(Vec2::splat(SWATCH_SIZE));
-                spawn(swatch, Vec2::ZERO, z(0.2));
+                let plate = SceneQuad {
+                    size: Vec2::splat(TILE_SIZE),
+                    color: ink(0.78),
+                };
+                spawn_landing(&mut commands, plate, at(Vec2::ZERO, z(0.0)));
+                let mat = SceneQuad {
+                    size: Vec2::splat(SWATCH_SIZE + 1.0),
+                    color: pale(0.5),
+                };
+                spawn_landing(&mut commands, mat, at(Vec2::ZERO, z(0.1)));
+                let swatch = SceneSprite {
+                    rect: Some(Rect::new(0.0, TILE_SIZE, TILE_SIZE, 2.0 * TILE_SIZE)),
+                    custom_size: Some(Vec2::splat(SWATCH_SIZE)),
+                    ..terrain_sprite(terrain)
+                };
+                spawn_landing(&mut commands, swatch, at(Vec2::ZERO, z(0.2)));
             }
             LandingArt::Unit(unit, faction) => {
                 let frames = awbrn_content::get_unit_animation_frames(
@@ -365,20 +343,16 @@ pub(crate) fn draw_landings(
                     unit,
                     faction,
                 );
-                let sprite = Sprite::from_atlas_image(
-                    unit_atlas.texture.clone(),
-                    TextureAtlas {
-                        layout: unit_atlas.layout.clone(),
-                        index: frames.start_index() as usize,
-                    },
-                );
+                let sprite = SceneSprite::new(SceneAtlas::Unit, frames.start_index() as usize);
                 // Over any unit already on the tile, which this one replaces.
                 let placed = unit_translation(&game_map, landing.tile);
-                spawn(sprite, placed.truncate() - center, placed.z + 0.0002);
+                let translation = at(placed.truncate() - center, placed.z + 0.0002);
+                spawn_landing(&mut commands, sprite, translation);
             }
         }
         if landing.image {
-            spawn(art_sprite(&art.edge, TILE_SIZE), Vec2::ZERO, GHOST_Z + 0.3);
+            let edge = art_sprite(art.edge, TILE_SIZE);
+            spawn_landing(&mut commands, edge, at(Vec2::ZERO, GHOST_Z + 0.3));
         }
     }
     *last = landings;
@@ -398,20 +372,24 @@ fn unit_translation(game_map: &GameMap, tile: Pos) -> Vec3 {
     position_to_world_translation(&unit_sprite, tile, game_map)
 }
 
-fn terrain_sprite(atlas: &TerrainAtlasResource, terrain: GraphicalTerrain) -> Sprite {
-    Sprite::from_atlas_image(
-        atlas.texture.clone(),
-        TextureAtlas {
-            layout: atlas.layout.clone(),
-            index: awbrn_content::spritesheet_index(Weather::Clear, terrain).index() as usize,
-        },
-    )
+fn spawn_landing(commands: &mut Commands, drawing: impl Bundle, translation: Vec3) {
+    commands.spawn((
+        drawing,
+        Transform::from_translation(translation),
+        LandingMark,
+        DespawnOnExit(GameMode::Editor),
+    ));
 }
 
-fn art_sprite(image: &Handle<Image>, size: f32) -> Sprite {
-    Sprite {
+fn terrain_sprite(terrain: GraphicalTerrain) -> SceneSprite {
+    let index = awbrn_content::spritesheet_index(Weather::Clear, terrain).index();
+    SceneSprite::new(SceneAtlas::Terrain, index as usize)
+}
+
+fn art_sprite(texture: SceneTextureId, size: f32) -> SceneSprite {
+    SceneSprite {
         custom_size: Some(Vec2::splat(size)),
-        ..Sprite::from_image(image.clone())
+        ..SceneSprite::new(SceneAtlas::Texture(texture), 0)
     }
 }
 
@@ -622,9 +600,8 @@ mod tests {
     #[test]
     fn the_ring_is_wider_than_its_tile_and_clear_inside() {
         let ring = banded_square(TILE_SIZE + 2.0 * RING_REACH, 2.0, &[(1.0, Rgba::WHITE)]);
-        let texels = ring.texture_descriptor.size.width;
-        let alpha_at =
-            |x: u32, y: u32| ring.data.as_ref().unwrap()[((y * texels + x) * 4 + 3) as usize];
+        let texels = ring.size.x;
+        let alpha_at = |x: u32, y: u32| ring.rgba8[((y * texels + x) * 4 + 3) as usize];
 
         assert_eq!(texels as f32, (TILE_SIZE + 2.0 * RING_REACH) * ART_TEXELS);
         assert_eq!(alpha_at(texels / 2, 2), 255, "the band runs along the edge");

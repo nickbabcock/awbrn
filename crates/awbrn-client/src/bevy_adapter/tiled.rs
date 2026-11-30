@@ -135,7 +135,8 @@ fn repeating_tile(source: &Image, rect: URect) -> Image {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{TerrainAtlasResource, scene_test_app};
+    use super::super::atlases::TerrainAtlasResource;
+    use super::super::scene_test_app;
     use super::*;
     use bevy::mesh::VertexAttributeValues;
 

@@ -849,7 +849,6 @@ impl Plugin for EditorPlugin {
     }
 }
 
-#[allow(clippy::disallowed_types)] // ported in the editor marks port
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1179,22 +1178,12 @@ mod tests {
 
     /// Points the keyboard cursor at `pointer` and draws the landings there.
     fn draw_landings_at(app: &mut App, pointer: Pos) {
-        use crate::bevy_adapter::{TerrainAtlasResource, UnitAtlasResource};
-
-        app.init_resource::<Assets<Image>>()
+        app.init_resource::<crate::scene::SceneTextures>()
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(crate::features::input::KeyboardCursor(Some(pointer)))
             .init_resource::<crate::core::view::Viewport>()
             .init_resource::<crate::core::view::ViewTransform>()
             .init_resource::<crate::core::view::PointerPosition>()
-            .insert_resource(TerrainAtlasResource {
-                texture: Handle::default(),
-                layout: Handle::default(),
-            })
-            .insert_resource(UnitAtlasResource {
-                texture: Handle::default(),
-                layout: Handle::default(),
-            })
             .add_systems(Startup, marks::create_mark_art)
             .add_systems(Update, marks::draw_landings);
         app.update();
@@ -1307,6 +1296,7 @@ mod tests {
     /// An editor opened under the pointer hides the tile in the frame its
     /// sprite first appears, which the adapter must not undo.
     #[test]
+    #[allow(clippy::disallowed_types)] // reads what the adapter drew
     fn a_landing_hides_its_tile_on_the_frame_the_board_is_drawn() {
         let mut app = editor_world_in(crate::bevy_adapter::scene_test_app(), 5, 5);
         app.init_resource::<crate::features::ViewerVisibility>()

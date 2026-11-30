@@ -6,7 +6,7 @@ mod atlases;
 mod sprites;
 mod tiled;
 
-pub(crate) use atlases::{TerrainAtlasResource, UiAtlasResource, UnitAtlasResource};
+pub(crate) use atlases::{UiAtlasResource, UnitAtlasResource};
 
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::scene::{SceneTextures, SceneTiled};
@@ -95,7 +95,7 @@ pub(crate) fn scene_test_app() -> App {
         texture: unit_image,
         layout: unit,
     })
-    .insert_resource(TerrainAtlasResource {
+    .insert_resource(atlases::TerrainAtlasResource {
         texture: terrain_image,
         layout: terrain,
     });
