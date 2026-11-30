@@ -385,8 +385,7 @@ impl UnitStatus {
 }
 
 /// The UI atlas is packed rather than gridded. These rectangles mirror the
-/// entries in `assets/data/ui_atlas.json`, which is also what the Bevy client
-/// uses to name these sprites.
+/// entries in `assets/data/ui_atlas.json`.
 fn draw_unit_status(
     canvas: &mut RgbaImage,
     unit_origin: (i64, i64),
