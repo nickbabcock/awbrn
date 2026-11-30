@@ -908,6 +908,7 @@ mod tests {
     use crate::modes::play::visuals::{
         DestinationGhost, DropTargetHighlight, MOVE_RANGE_SPRITE_SIZE, MoveRangeHighlight,
     };
+    use crate::scene::{SceneAtlas, SceneSprite};
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::UnitId;
     use awbrn_bevy::world::{BoardIndex, CarriedBy, Faction, FriendlyFactions, Unit, UnitActive};
@@ -1061,7 +1062,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::disallowed_types)] // ported in the units port
     fn clicking_selected_units_tile_offers_in_place_actions_without_a_ghost() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 5);
@@ -1080,13 +1080,7 @@ mod tests {
             Some(99),
         );
         app.world_mut().entity_mut(unit).insert((
-            Sprite::from_atlas_image(
-                Handle::default(),
-                TextureAtlas {
-                    layout: Handle::default(),
-                    index: 0,
-                },
-            ),
+            SceneSprite::new(SceneAtlas::Unit, 0),
             MOVE_RANGE_SPRITE_SIZE,
         ));
 

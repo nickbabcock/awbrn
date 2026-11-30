@@ -6,8 +6,6 @@ mod atlases;
 mod sprites;
 mod tiled;
 
-pub(crate) use atlases::{UiAtlasResource, UnitAtlasResource};
-
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::scene::{SceneTextures, SceneTiled};
 use bevy::asset::AssetEventSystems;
@@ -87,11 +85,11 @@ pub(crate) fn scene_test_app() -> App {
     let (ui, unit, terrain) = (layout(), layout(), layout());
     let mut image = || world.resource_mut::<Assets<Image>>().reserve_handle();
     let (ui_image, unit_image, terrain_image) = (image(), image(), image());
-    app.insert_resource(UiAtlasResource {
+    app.insert_resource(atlases::UiAtlasResource {
         texture: ui_image,
         layout: ui,
     })
-    .insert_resource(UnitAtlasResource {
+    .insert_resource(atlases::UnitAtlasResource {
         texture: unit_image,
         layout: unit,
     })

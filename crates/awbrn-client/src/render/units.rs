@@ -1,21 +1,17 @@
-#![allow(clippy::disallowed_types)] // ported in the units port
-use crate::bevy_adapter::UnitAtlasResource;
 use crate::core::INACTIVE_UNIT_COLOR;
 use crate::core::SpriteSize;
 use crate::core::coords::TILE_SIZE;
 use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
-use crate::render::UiAtlas;
 use crate::render::animation::{
     Animation, UnitPathAnimation, UnitVisualState, restore_unit_visual_state,
 };
-use crate::scene::{Rgba, SceneAtlas, SceneSprite};
+use crate::scene::{Rgba, SceneAtlas, SceneSprite, SceneVisibility};
 use awbrn_bevy::world::{Faction, Unit, UnitActive};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
 use bevy::ecs::system::SystemParam;
-use bevy::sprite::Anchor;
 use bevy::{log, prelude::*};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,9 +114,9 @@ impl StatusCorner {
 type ProjectedUnitRenderQueryItem<'a> = (
     Entity,
     &'a ProjectedUnitRenderState,
-    &'a mut Sprite,
+    &'a mut SceneSprite,
     Option<&'a mut Animation>,
-    &'a mut Visibility,
+    &'a mut SceneVisibility,
     &'a mut UnitOverlayRegistry,
     Has<UnitPathAnimation>,
 );
@@ -136,7 +132,7 @@ type ProjectedUnitRenderFilter = (
 type HealthOverlayQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static mut Sprite, &'static mut Transform),
+    (&'static mut SceneSprite, &'static mut Transform),
     (With<OverlayVisual>, Without<StatusCorner>),
 >;
 
@@ -155,11 +151,10 @@ fn spawn_overlay_entity(
     unit_entity: Entity,
     kind: OverlayKind,
     spec: &UnitOverlaySpec,
-    ui_atlas: &UiAtlas,
 ) -> Entity {
     commands
         .spawn((
-            ui_atlas.sprite_for(&spec.sprite_name),
+            SceneSprite::ui(&spec.sprite_name),
             Transform::from_translation(overlay_translation(spec)),
             ChildOf(unit_entity),
             OverlayVisual { kind },
@@ -172,7 +167,6 @@ fn reconcile_health_overlay(
     registry: &mut UnitOverlayRegistry,
     desired: Option<UnitOverlaySpec>,
     commands: &mut Commands,
-    ui_atlas: &UiAtlas,
     overlay_query: &mut HealthOverlayQuery,
 ) {
     let kind = OverlayKind::Health;
@@ -187,10 +181,10 @@ fn reconcile_health_overlay(
         .overlay(kind)
         .and_then(|existing| overlay_query.get_mut(existing).ok());
     if let Some((mut sprite, mut transform)) = existing {
-        *sprite = ui_atlas.sprite_for(&spec.sprite_name);
+        sprite.set_if_neq(SceneSprite::ui(&spec.sprite_name));
         transform.translation = overlay_translation(&spec);
     } else {
-        let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &spec, ui_atlas);
+        let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &spec);
         registry.set_overlay(kind, overlay_entity);
     }
 }
@@ -202,7 +196,6 @@ fn reconcile_status_corner(
     registry: &mut UnitOverlayRegistry,
     desired: StatusCorner,
     commands: &mut Commands,
-    ui_atlas: &UiAtlas,
     corners: &mut Query<&mut StatusCorner>,
 ) {
     let kind = OverlayKind::StatusCorner;
@@ -221,8 +214,7 @@ fn reconcile_status_corner(
             corner.set_if_neq(desired);
         }
         None => {
-            let overlay_entity =
-                spawn_overlay_entity(commands, unit_entity, kind, &first, ui_atlas);
+            let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &first);
             commands.entity(overlay_entity).insert(desired);
             registry.set_overlay(kind, overlay_entity);
         }
@@ -231,7 +223,6 @@ fn reconcile_status_corner(
 
 pub(crate) fn sync_projected_unit_render_state(
     mut commands: Commands,
-    ui_atlas: UiAtlas,
     mut units: Query<ProjectedUnitRenderQueryItem<'_>, ProjectedUnitRenderFilter>,
     mut health_overlays: HealthOverlayQuery,
     mut corners: Query<&mut StatusCorner>,
@@ -251,9 +242,9 @@ pub(crate) fn sync_projected_unit_render_state(
         }
 
         let target = if projected.visible {
-            Visibility::Inherited
+            SceneVisibility::Inherited
         } else {
-            Visibility::Hidden
+            SceneVisibility::Hidden
         };
         visibility.set_if_neq(target);
 
@@ -276,7 +267,6 @@ pub(crate) fn sync_projected_unit_render_state(
             &mut registry,
             projected.overlays.health.and_then(health_overlay),
             &mut commands,
-            &ui_atlas,
             &mut health_overlays,
         );
         reconcile_status_corner(
@@ -284,7 +274,6 @@ pub(crate) fn sync_projected_unit_render_state(
             &mut registry,
             StatusCorner::from_flags(projected.overlays),
             &mut commands,
-            &ui_atlas,
             &mut corners,
         );
     }
@@ -297,13 +286,12 @@ pub(crate) fn sync_projected_unit_render_state(
 fn cycle_status_corners(
     time: Res<Time>,
     reduced_motion: Res<ReducedMotion>,
-    ui_atlas: UiAtlas,
     mut last_clock: Local<Option<(u64, bool)>>,
     mut corners: Query<(
         Ref<StatusCorner>,
-        &mut Sprite,
+        &mut SceneSprite,
         &mut Transform,
-        &mut Visibility,
+        &mut SceneVisibility,
     )>,
 ) {
     let clock = (time.elapsed().as_secs(), reduced_motion.0);
@@ -317,17 +305,17 @@ fn cycle_status_corners(
         }
 
         let Some(spec) = shown.and_then(unit_overlay_spec) else {
-            visibility.set_if_neq(Visibility::Hidden);
+            visibility.set_if_neq(SceneVisibility::Hidden);
             continue;
         };
-        *sprite = ui_atlas.sprite_for(&spec.sprite_name);
+        sprite.set_if_neq(SceneSprite::ui(&spec.sprite_name));
         transform.translation = overlay_translation(&spec);
-        visibility.set_if_neq(Visibility::Inherited);
+        visibility.set_if_neq(SceneVisibility::Inherited);
     }
 }
 
-fn align_unit_sprites(mut query: Query<(&Sprite, &SpriteSize, &mut Anchor), With<Unit>>) {
-    for (sprite, size, mut anchor) in &mut query {
+fn align_unit_sprites(mut query: Query<(&mut SceneSprite, &SpriteSize), With<Unit>>) {
+    for (mut sprite, size) in &mut query {
         // Atlas frames align with the right edge of the cell. Move a flipped
         // frame by the extra cell width to keep its tile position constant.
         let x = if sprite.flip_x {
@@ -335,28 +323,25 @@ fn align_unit_sprites(mut query: Query<(&Sprite, &SpriteSize, &mut Anchor), With
         } else {
             0.0
         };
-        anchor.set_if_neq(Anchor(Vec2::new(x, 0.0)));
+        let anchor = Vec2::new(x, 0.0);
+        if sprite.anchor != anchor {
+            sprite.anchor = anchor;
+        }
     }
 }
 
 /// A unit's current frame, tint and facing, centred, for drawing copies of it.
-/// Read off its Bevy sprite until units draw through the scene.
 #[derive(SystemParam)]
 pub(crate) struct UnitLooks<'w, 's> {
-    sprites: Query<'w, 's, &'static Sprite, With<Unit>>,
+    sprites: Query<'w, 's, &'static SceneSprite, With<Unit>>,
 }
 
 impl UnitLooks<'_, '_> {
     pub(crate) fn get(&self, unit: Entity) -> Option<SceneSprite> {
         let sprite = self.sprites.get(unit).ok()?;
-        let frame = sprite.texture_atlas.as_ref()?.index;
-        let tint = sprite.color.to_srgba();
         Some(SceneSprite {
-            tint: Rgba::new(tint.red, tint.green, tint.blue, tint.alpha),
-            flip_x: sprite.flip_x,
-            custom_size: sprite.custom_size,
-            rect: sprite.rect,
-            ..SceneSprite::new(SceneAtlas::Unit, frame)
+            anchor: Vec2::ZERO,
+            ..sprite.clone()
         })
     }
 }
@@ -369,7 +354,6 @@ pub(crate) struct UnitVisualSpawned;
 pub(crate) fn handle_unit_spawn(
     trigger: On<Insert<Unit>>,
     mut commands: Commands,
-    unit_atlas: Res<UnitAtlasResource>,
     query: Query<(&Unit, &Faction, Has<UnitActive>), Without<UnitVisualSpawned>>,
 ) {
     let entity = trigger.entity;
@@ -387,25 +371,18 @@ pub(crate) fn handle_unit_spawn(
     let animation_frames =
         get_unit_animation_frames(awbrn_types::GraphicalMovement::Idle, unit.0, faction.0);
 
-    let color = if has_active {
-        Color::WHITE
+    let tint = if has_active {
+        Rgba::WHITE
     } else {
-        INACTIVE_UNIT_COLOR.into()
+        INACTIVE_UNIT_COLOR
     };
 
-    let mut sprite = Sprite::from_atlas_image(
-        unit_atlas.texture.clone(),
-        TextureAtlas {
-            layout: unit_atlas.layout.clone(),
-            index: animation_frames.start_index() as usize,
-        },
-    );
-    sprite.color = color;
-
     commands.entity(entity).insert((
-        sprite,
-        Anchor::default(),
-        Visibility::Hidden,
+        SceneSprite {
+            tint,
+            ..SceneSprite::new(SceneAtlas::Unit, animation_frames.start_index() as usize)
+        },
+        SceneVisibility::Hidden,
         UnitVisualSpawned,
     ));
 }
@@ -435,7 +412,6 @@ impl Plugin for UnitRenderingPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bevy_adapter::UiAtlasResource;
     use crate::projection::project_unit_render_state;
     use awbrn_bevy::world::{
         Ammo, CaptureProgress, CarriedBy, FriendlyFactions, Fuel, GraphicalHp, ViewerVisibility,
@@ -444,14 +420,6 @@ mod tests {
 
     fn unit_render_test_app() -> App {
         let mut app = App::new();
-        app.insert_resource(UnitAtlasResource {
-            texture: Handle::default(),
-            layout: Handle::default(),
-        });
-        app.insert_resource(UiAtlasResource {
-            texture: Handle::default(),
-            layout: Handle::default(),
-        });
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<ReducedMotion>();
@@ -491,7 +459,7 @@ mod tests {
     /// The mark the unit's corner shows now, or `None` for blank.
     fn shown_mark(app: &App, unit: Entity) -> Option<&'static str> {
         let corner = status_corner(app, unit)?;
-        if app.world().get::<Visibility>(corner) == Some(&Visibility::Hidden) {
+        if app.world().get::<SceneVisibility>(corner) == Some(&SceneVisibility::Hidden) {
             return None;
         }
         let index = overlay_sprite_index(app, corner);
@@ -546,13 +514,9 @@ mod tests {
 
     fn overlay_sprite_index(app: &App, overlay_entity: Entity) -> usize {
         app.world()
-            .entity(overlay_entity)
-            .get::<Sprite>()
+            .get::<SceneSprite>(overlay_entity)
             .unwrap()
-            .texture_atlas
-            .as_ref()
-            .unwrap()
-            .index
+            .frame
     }
 
     #[test]
@@ -593,11 +557,9 @@ mod tests {
                 .spawn((
                     Unit(awbrn_types::Unit::Infantry),
                     Faction(PlayerFaction::GreenEarth),
-                    Sprite::default(),
-                    Anchor::default(),
+                    SceneSprite::new(SceneAtlas::Unit, 0),
                     size,
                     Transform::from_translation(start),
-                    Visibility::Inherited,
                     UnitPathAnimation::new(vec![from, to]).unwrap(),
                 ))
                 .id();
@@ -609,9 +571,9 @@ mod tests {
                     .advance_by(Duration::from_millis(10));
                 app.update();
                 let unit = app.world().entity(entity);
-                let sprite = unit.get::<Sprite>().unwrap();
+                let sprite = unit.get::<SceneSprite>().unwrap();
                 flipped |= sprite.flip_x;
-                let anchor = unit.get::<Anchor>().unwrap();
+                let anchor = sprite.anchor;
                 let translation = unit.get::<Transform>().unwrap().translation;
                 // A 16-pixel frame has 7 pixels of padding on its left.
                 // The padding moves to the right when the frame is flipped.
@@ -630,7 +592,7 @@ mod tests {
             let unit = app.world().entity(entity);
             assert!(unit.get::<UnitPathAnimation>().is_none());
             assert_eq!(unit.get::<Transform>().unwrap().translation, end);
-            assert!(!unit.get::<Sprite>().unwrap().flip_x);
+            assert!(!unit.get::<SceneSprite>().unwrap().flip_x);
         }
     }
 
@@ -646,14 +608,11 @@ mod tests {
             awbrn_types::Unit::Infantry,
             PlayerFaction::GreenEarth,
         );
-        let sprite = app.world().entity(entity).get::<Sprite>().unwrap();
+        let sprite = app.world().entity(entity).get::<SceneSprite>().unwrap();
         let animation = app.world().entity(entity).get::<Animation>().unwrap();
 
-        assert_eq!(sprite.color, Color::WHITE);
-        assert_eq!(
-            sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
-        );
+        assert_eq!(sprite.tint, Rgba::WHITE);
+        assert_eq!(sprite.frame, expected.start_index() as usize);
         assert_eq!(animation.start_index, expected.start_index());
         assert_eq!(animation.frame_durations, expected.raw());
         assert_eq!(animation.current_frame, 0);
@@ -666,9 +625,10 @@ mod tests {
         let mut app = unit_render_test_app();
         let entity = spawn_test_unit(&mut app, PlayerFaction::GreenEarth, false);
         app.update();
-        let mut sprite = app.world_mut().get_mut::<Sprite>(entity).unwrap();
+        let mut sprite = app.world_mut().get_mut::<SceneSprite>(entity).unwrap();
         sprite.flip_x = true;
-        let frame = sprite.texture_atlas.as_ref().unwrap().index;
+        sprite.anchor = Vec2::new(-0.3, 0.0);
+        let frame = sprite.frame;
 
         let look = app
             .world_mut()
@@ -708,8 +668,8 @@ mod tests {
         app.update();
 
         assert_eq!(
-            app.world().entity(entity).get::<Visibility>(),
-            Some(&Visibility::Inherited),
+            app.world().entity(entity).get::<SceneVisibility>(),
+            Some(&SceneVisibility::Inherited),
             "a rewritten unit stays visible"
         );
         assert_eq!(
@@ -735,13 +695,10 @@ mod tests {
             awbrn_types::Unit::Infantry,
             PlayerFaction::GreenEarth,
         );
-        let sprite = app.world().entity(entity).get::<Sprite>().unwrap();
+        let sprite = app.world().entity(entity).get::<SceneSprite>().unwrap();
 
-        assert_eq!(sprite.color, Color::from(INACTIVE_UNIT_COLOR));
-        assert_eq!(
-            sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
-        );
+        assert_eq!(sprite.tint, INACTIVE_UNIT_COLOR);
+        assert_eq!(sprite.frame, expected.start_index() as usize);
         assert!(app.world().entity(entity).get::<Animation>().is_none());
     }
 
@@ -796,25 +753,27 @@ mod tests {
             PlayerFaction::BlueMoon,
         );
 
-        let active_sprite = app.world().entity(active_entity).get::<Sprite>().unwrap();
+        let active_sprite = app
+            .world()
+            .entity(active_entity)
+            .get::<SceneSprite>()
+            .unwrap();
         let active_animation = app
             .world()
             .entity(active_entity)
             .get::<Animation>()
             .unwrap();
-        assert_eq!(
-            active_sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
-        );
+        assert_eq!(active_sprite.frame, expected.start_index() as usize);
         assert_eq!(active_animation.start_index, expected.start_index());
-        assert_eq!(active_sprite.color, Color::WHITE);
+        assert_eq!(active_sprite.tint, Rgba::WHITE);
 
-        let inactive_sprite = app.world().entity(inactive_entity).get::<Sprite>().unwrap();
-        assert_eq!(
-            inactive_sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
-        );
-        assert_eq!(inactive_sprite.color, Color::from(INACTIVE_UNIT_COLOR));
+        let inactive_sprite = app
+            .world()
+            .entity(inactive_entity)
+            .get::<SceneSprite>()
+            .unwrap();
+        assert_eq!(inactive_sprite.frame, expected.start_index() as usize);
+        assert_eq!(inactive_sprite.tint, INACTIVE_UNIT_COLOR);
         assert!(
             app.world()
                 .entity(inactive_entity)

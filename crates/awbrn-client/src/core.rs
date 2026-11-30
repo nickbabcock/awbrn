@@ -5,7 +5,7 @@ use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
 use bevy::prelude::*;
 
-use crate::scene::{RenderLayer, Rgba};
+use crate::scene::{RenderLayer, Rgba, SceneVisibility};
 
 /// Color used for inactive units
 pub const INACTIVE_UNIT_COLOR: Rgba = Rgba::rgb(
@@ -62,7 +62,6 @@ pub(crate) fn on_map_position_insert(
 #[derive(Debug)]
 pub struct CorePlugin;
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 impl Plugin for CorePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(GameWorldPlugin)
@@ -84,7 +83,7 @@ impl Plugin for CorePlugin {
                 z_index: RenderLayer::UNIT,
             });
         app.world_mut()
-            .register_required_components::<Unit, Visibility>();
+            .register_required_components::<Unit, SceneVisibility>();
         app.world_mut()
             .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
                 width: 16.0,

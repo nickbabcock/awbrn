@@ -87,7 +87,8 @@ pub(super) fn remove_sprites(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{UnitAtlasResource, scene_test_app};
+    use super::super::atlases::UnitAtlasResource;
+    use super::super::scene_test_app;
     use super::*;
     use crate::scene::{SceneAtlas, SceneFilter, SceneTexture, SceneTextures};
 

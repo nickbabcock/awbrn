@@ -341,7 +341,6 @@ pub(crate) fn animate_course_arrows(
     }
 }
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 type UnitPathAnimationQuery<'w, 's> = Query<
     'w,
     's,
@@ -350,17 +349,16 @@ type UnitPathAnimationQuery<'w, 's> = Query<
         &'static mut Transform,
         &'static SpriteSize,
         &'static mut UnitPathAnimation,
-        &'static mut Sprite,
+        &'static mut SceneSprite,
         &'static Unit,
         &'static Faction,
         Option<&'static UnitId>,
         Option<&'static mut Animation>,
         Has<UnitActive>,
-        &'static mut Visibility,
+        &'static mut SceneVisibility,
     ),
 >;
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn animate_unit_paths(
     mut commands: Commands,
     time: Res<Time>,
@@ -448,9 +446,9 @@ pub(crate) fn animate_unit_paths(
         // ask is whether the mover itself is disclosed.
         let disclosed = unit_id.is_none_or(|unit_id| viewer.unit_visible(unit_id.0));
         let target = if disclosed {
-            Visibility::Inherited
+            SceneVisibility::Inherited
         } else {
-            Visibility::Hidden
+            SceneVisibility::Hidden
         };
         visibility.set_if_neq(target);
 

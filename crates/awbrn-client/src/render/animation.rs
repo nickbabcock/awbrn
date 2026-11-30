@@ -1,6 +1,6 @@
 use crate::core::INACTIVE_UNIT_COLOR;
 use crate::modes::replay::navigation;
-use crate::scene::SceneSprite;
+use crate::scene::{Rgba, SceneSprite};
 use awbrn_bevy::world::{Faction, Unit};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_types::GraphicalMovement;
@@ -85,33 +85,29 @@ pub(crate) fn flip_x_for_movement(movement: GraphicalMovement, moving_right: boo
     matches!(movement, GraphicalMovement::Lateral) && !moving_right
 }
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn set_unit_pose(
-    sprite: &mut Sprite,
+    sprite: &mut SceneSprite,
     visual_state: UnitVisualState,
     movement: GraphicalMovement,
 ) -> awbrn_content::UnitAnimationFrames {
     let animation_frames =
         get_unit_animation_frames(movement, visual_state.unit.0, visual_state.faction.0);
     sprite.flip_x = visual_state.flip_x;
-    if let Some(atlas) = &mut sprite.texture_atlas {
-        atlas.index = animation_frames.start_index() as usize;
-    }
+    sprite.frame = animation_frames.start_index() as usize;
     animation_frames
 }
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn set_unit_animation_state(
     commands: &mut Commands,
     entity: Entity,
-    sprite: &mut Sprite,
+    sprite: &mut SceneSprite,
     animation: Option<Mut<Animation>>,
     visual_state: UnitVisualState,
     movement: GraphicalMovement,
 ) {
     set_unit_pose(sprite, visual_state, movement);
     let (_, new_animation) = unit_animation_for(visual_state.unit, visual_state.faction, movement);
-    sprite.color = Color::WHITE;
+    sprite.tint = Rgba::WHITE;
 
     if let Some(mut animation) = animation {
         animation.start_index = new_animation.start_index;
@@ -123,11 +119,10 @@ pub(crate) fn set_unit_animation_state(
     }
 }
 
-#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn restore_unit_visual_state(
     commands: &mut Commands,
     entity: Entity,
-    sprite: &mut Sprite,
+    sprite: &mut SceneSprite,
     animation: Option<Mut<Animation>>,
     visual_state: UnitVisualState,
     has_active: bool,
@@ -143,7 +138,7 @@ pub(crate) fn restore_unit_visual_state(
             GraphicalMovement::Idle,
         );
     } else {
-        sprite.color = INACTIVE_UNIT_COLOR.into();
+        sprite.tint = INACTIVE_UNIT_COLOR;
         commands.entity(entity).remove::<Animation>();
     }
 }
@@ -152,8 +147,7 @@ pub(crate) fn ease_out_quint(progress: f32) -> f32 {
     1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(5)
 }
 
-#[allow(clippy::disallowed_types)] // ported in the units port
-pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut Sprite)>) {
+pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut SceneSprite)>) {
     for (mut animation, mut sprite) in query.iter_mut() {
         animation.frame_timer.tick(time.delta());
 
@@ -172,9 +166,7 @@ pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &
                 }
             }
 
-            if let Some(atlas) = &mut sprite.texture_atlas {
-                atlas.index = animation.start_index as usize + animation.current_frame as usize;
-            }
+            sprite.frame = animation.start_index as usize + animation.current_frame as usize;
 
             let next_duration = animation.frame_durations[animation.current_frame as usize];
             if next_duration > 0 {

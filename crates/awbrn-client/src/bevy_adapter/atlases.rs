@@ -9,19 +9,19 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 #[derive(Debug, Resource)]
-pub(crate) struct UiAtlasResource {
+pub(super) struct UiAtlasResource {
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }
 
 #[derive(Debug, Resource)]
-pub(crate) struct UnitAtlasResource {
+pub(super) struct UnitAtlasResource {
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }
 
 #[derive(Debug, Resource)]
-pub(crate) struct TerrainAtlasResource {
+pub(super) struct TerrainAtlasResource {
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }

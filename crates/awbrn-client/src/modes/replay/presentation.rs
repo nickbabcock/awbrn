@@ -17,6 +17,7 @@ use crate::features::player_roster::{
 use crate::modes::replay::navigation::PendingCourseArrows;
 use crate::modes::replay::roster::player_roster_seed_from_replay;
 use crate::render::animation::UnitPathAnimation;
+use crate::scene::SceneVisibility;
 use awbrn_bevy::replay::{
     NewDay, ReplayState, ReplayTerrainKnowledge, ReplayViewpoint, TransitionApplyError,
     apply_observed_transition, apply_observed_transitions,
@@ -639,7 +640,9 @@ fn entity_for_observed_unit(
 
 /// Observer: when `CarriedBy` is added to an entity, hide it visually.
 pub(crate) fn on_carried_by_add(trigger: On<Insert<CarriedBy>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert(Visibility::Hidden);
+    commands
+        .entity(trigger.entity)
+        .insert(SceneVisibility::Hidden);
 }
 
 /// Observer: when `CarriedBy` is removed, keep the entity hidden until the
@@ -650,7 +653,7 @@ pub(crate) fn on_carried_by_add(trigger: On<Insert<CarriedBy>>, mut commands: Co
 pub(crate) fn on_carried_by_remove(trigger: On<Remove<CarriedBy>>, mut commands: Commands) {
     commands
         .entity(trigger.entity)
-        .try_insert(Visibility::Hidden);
+        .try_insert(SceneVisibility::Hidden);
 }
 
 /// Forward semantic day changes to registered client sinks.
