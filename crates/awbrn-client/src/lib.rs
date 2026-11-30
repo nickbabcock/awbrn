@@ -7,6 +7,7 @@ pub mod modes;
 pub mod projection;
 pub mod render;
 pub mod replay_archive;
+pub mod scene;
 mod ui_atlas;
 
 pub use awbrn_plugin::AwbrnPlugin;

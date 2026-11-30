@@ -3,9 +3,10 @@
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
-use crate::core::{GameMode, RenderLayer, SpriteSize};
+use crate::core::{GameMode, SpriteSize};
 use crate::features::input::BoardCursor;
 use crate::render::{TerrainAtlasResource, UnitAtlasResource};
+use crate::scene::{RenderLayer, Rgba};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{Dimensions, Pos};
@@ -15,19 +16,19 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-const INK_950: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
-const WARN_FILL: Color = Color::srgb_u8(0xf4, 0xb7, 0x3a);
-const AIRMAIL_BLUE: Color = Color::srgb_u8(0x27, 0x47, 0xb0);
+const INK_950: Rgba = Rgba::rgb_u8(0x0a, 0x11, 0x28);
+const WARN_FILL: Rgba = Rgba::rgb_u8(0xf4, 0xb7, 0x3a);
+const AIRMAIL_BLUE: Rgba = Rgba::rgb_u8(0x27, 0x47, 0xb0);
 
 /// Ink 950 at a coverage the design states in sRGB. The board blends in linear
 /// light, where a dark wash at the same alpha reads far lighter.
-fn ink(alpha: f32) -> Color {
+fn ink(alpha: f32) -> Rgba {
     INK_950.with_alpha(1.0 - (1.0 - alpha).powf(2.2))
 }
 
 /// White at a coverage the design states in sRGB (see [`ink`]).
-fn pale(alpha: f32) -> Color {
-    Color::WHITE.with_alpha(alpha.powf(2.2))
+fn pale(alpha: f32) -> Rgba {
+    Rgba::WHITE.with_alpha(alpha.powf(2.2))
 }
 
 /// Texels per board pixel in the generated art, so a keyline can be finer
@@ -62,7 +63,7 @@ pub(crate) fn create_mark_art(
     if existing.is_some() {
         return;
     }
-    let white = Color::WHITE;
+    let white = Rgba::WHITE;
     commands.insert_resource(MarkArt {
         frame: images.add(banded_square(
             TILE_SIZE,
@@ -84,7 +85,7 @@ pub(crate) fn create_mark_art(
 
 /// A square `size` board pixels wide, painted inward from its edge in
 /// `bands` of (thickness, color), and clear inside the last band.
-fn banded_square(size: f32, radius: f32, bands: &[(f32, Color)]) -> Image {
+fn banded_square(size: f32, radius: f32, bands: &[(f32, Rgba)]) -> Image {
     // Board sizes here are whole pixels, so the texel count is exact.
     let texels = (size * ART_TEXELS) as u32;
     let half = Vec2::splat(size / 2.0);
@@ -99,7 +100,9 @@ fn banded_square(size: f32, radius: f32, bands: &[(f32, Color)]) -> Image {
                 reached += thickness;
                 (depth >= 0.0 && depth < reached).then_some(*color)
             });
-            data.extend_from_slice(&color.map_or([0; 4], |color| color.to_srgba().to_u8_array()));
+            data.extend_from_slice(
+                &color.map_or([0; 4], |color| Color::from(color).to_srgba().to_u8_array()),
+            );
         }
     }
     let mut image = Image::new(
@@ -617,7 +620,7 @@ mod tests {
 
     #[test]
     fn the_ring_is_wider_than_its_tile_and_clear_inside() {
-        let ring = banded_square(TILE_SIZE + 2.0 * RING_REACH, 2.0, &[(1.0, Color::WHITE)]);
+        let ring = banded_square(TILE_SIZE + 2.0 * RING_REACH, 2.0, &[(1.0, Rgba::WHITE)]);
         let texels = ring.texture_descriptor.size.width;
         let alpha_at =
             |x: u32, y: u32| ring.data.as_ref().unwrap()[((y * texels + x) * 4 + 3) as usize];

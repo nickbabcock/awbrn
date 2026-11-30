@@ -139,7 +139,7 @@ pub(crate) fn restore_unit_visual_state(
             GraphicalMovement::Idle,
         );
     } else {
-        sprite.color = INACTIVE_UNIT_COLOR;
+        sprite.color = INACTIVE_UNIT_COLOR.into();
         commands.entity(entity).remove::<Animation>();
     }
 }

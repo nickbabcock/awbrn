@@ -45,7 +45,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, GameMode, LoadingState, RenderLayer, SpriteSize};
+use crate::core::{AppState, GameMode, LoadingState, SpriteSize};
 use crate::features::event_bus::{EventSink, js_player_id};
 use crate::loading::{LiveMatchPlayer, MapAssetHandle};
 use crate::modes::play::PendingCommandRejected;
@@ -54,6 +54,7 @@ use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanc
 use crate::render::UiAtlasResource;
 use crate::render::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
 use crate::render::units::HealthOverlayOverride;
+use crate::scene::{RenderLayer, Rgba};
 
 /// A move planner board to open when its map is ready.
 #[derive(Debug, Resource)]
@@ -255,7 +256,7 @@ const STRIKE_MARK_SPRITE_SIZE: SpriteSize = SpriteSize {
 };
 
 /// The dark ink of the shade, the badges and the casings.
-const STRIKE_INK: Color = Color::srgb(0.086, 0.094, 0.114);
+const STRIKE_INK: Rgba = Rgba::rgb(0.086, 0.094, 0.114);
 
 /// The alpha of the shade on a tile that one, two or three strikes hit.
 ///
@@ -283,11 +284,11 @@ const STRIKE_BRACKET_ARM: f32 = 4.0;
 /// The three colors are bright, and they get their contrast from the dark
 /// casing. No army, terrain or inspection field uses them. The firing number
 /// on the badge, not the color, is the main identity of a missile.
-fn strike_color(policy: AreaStrikePolicy) -> Color {
+fn strike_color(policy: AreaStrikePolicy) -> Rgba {
     match policy {
-        AreaStrikePolicy::InfantryHp => Color::srgb(1.0, 0.88, 0.30),
-        AreaStrikePolicy::UnitValue => Color::srgb(1.0, 0.18, 0.82),
-        AreaStrikePolicy::UnitHp => Color::WHITE,
+        AreaStrikePolicy::InfantryHp => Rgba::rgb(1.0, 0.88, 0.30),
+        AreaStrikePolicy::UnitValue => Rgba::rgb(1.0, 0.18, 0.82),
+        AreaStrikePolicy::UnitHp => Rgba::WHITE,
     }
 }
 
@@ -844,7 +845,7 @@ fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_
 
     // Strikes can share a center tile, so the marks of each center tile are
     // drawn together.
-    let mut centers = Vec::<(Pos, Vec<(usize, Color)>)>::new();
+    let mut centers = Vec::<(Pos, Vec<(usize, Rgba)>)>::new();
     for (order, strike) in strikes.iter().enumerate() {
         let center = Pos::new(strike.x, strike.y);
         let mark = (order, strike_color(strike.policy));
@@ -874,7 +875,7 @@ const STRIKE_MARK_CORNERS: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1
 fn spawn_center_marks(
     commands: &mut Commands,
     center: Pos,
-    marks: &[(usize, Color)],
+    marks: &[(usize, Rgba)],
     game_map: &GameMap,
 ) {
     let middle = position_to_world_translation(&STRIKE_MARK_SPRITE_SIZE, center, game_map);

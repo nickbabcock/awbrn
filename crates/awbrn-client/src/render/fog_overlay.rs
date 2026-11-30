@@ -1,8 +1,9 @@
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
-use crate::core::{AppState, RenderLayer, SpriteSize};
+use crate::core::{AppState, SpriteSize};
 use crate::features::visibility::ViewerVisibility;
+use crate::scene::{RenderLayer, Rgba};
 use awbrn_bevy::world::GameMap;
 use awbrn_content::FOG_OVERLAY_ALPHA;
 
@@ -17,6 +18,8 @@ const FOG_OVERLAY_SPRITE_SIZE: SpriteSize = SpriteSize {
     height: 16.0,
     z_index: RenderLayer::FOG_OVERLAY,
 };
+
+const FOG_OVERLAY_COLOR: Rgba = Rgba::new(0.0, 0.0, 0.0, 0.0);
 
 pub fn spawn_fog_overlay_tiles(
     mut commands: Commands,
@@ -40,7 +43,7 @@ pub fn spawn_fog_overlay_tiles(
                 FogOverlayTile,
                 FogTilePosition(pos),
                 Sprite::from_color(
-                    Color::srgba(0.0, 0.0, 0.0, 0.0),
+                    FOG_OVERLAY_COLOR,
                     Vec2::new(
                         FOG_OVERLAY_SPRITE_SIZE.width,
                         FOG_OVERLAY_SPRITE_SIZE.height,
@@ -63,7 +66,7 @@ fn update_fog_overlay(
         } else {
             0.0
         };
-        sprite.color.set_alpha(target_alpha);
+        sprite.color = FOG_OVERLAY_COLOR.with_alpha(target_alpha).into();
     }
 }
 

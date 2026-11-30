@@ -1,10 +1,11 @@
+use crate::core::AppState;
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
-use crate::core::{AppState, RenderLayer};
 use crate::features::weather::CurrentWeather;
 use crate::loading::ClientAssetLoader;
 use crate::projection::{ClientProjectionSet, ProjectedTerrainRenderState};
 use crate::render::TerrainAtlasResource;
 use crate::render::animation::TerrainAnimation;
+use crate::scene::RenderLayer;
 use awbrn_bevy::world::GameMap;
 use awbrn_types::GraphicalTerrain;
 use bevy::asset::RenderAssetUsages;

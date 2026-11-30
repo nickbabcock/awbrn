@@ -26,6 +26,7 @@ use crate::render::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
     spawn_segment,
 };
+use crate::scene::Rgba;
 
 use crate::features::event_bus::{
     EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged,
@@ -620,16 +621,16 @@ pub struct InspectionFireOutline;
 pub struct InspectionVisionOutline;
 
 /// The firing band, in the same red the board already uses for damage.
-const FIRE_OUTLINE_COLOR: Color = Color::srgba(0.92, 0.08, 0.12, 0.85);
+const FIRE_OUTLINE_COLOR: Rgba = Rgba::new(0.92, 0.08, 0.12, 0.85);
 /// Sight, in the amber the interface already spends on a low supply.
-const VISION_OUTLINE_COLOR: Color = Color::srgba(0.98, 0.74, 0.09, 0.88);
+const VISION_OUTLINE_COLOR: Rgba = Rgba::new(0.98, 0.74, 0.09, 0.88);
 /// The stipple that marks a tile a unit is watching and cannot see into.
 ///
 /// A dot screen, not the diagonal hatch: the danger zone claims the hatch, and
 /// two textures that mean different things must not be the same texture. The
 /// screen door is also what sprite art has always used for "obscured", so it
 /// says what it means before anything explains it.
-const BLIND_STIPPLE_COLOR: Color = Color::srgba(0.98, 0.74, 0.09, 0.72);
+const BLIND_STIPPLE_COLOR: Rgba = Rgba::new(0.98, 0.74, 0.09, 0.72);
 /// How big each dot of the stipple is, in world units.
 const BLIND_DOT: f32 = 2.0;
 /// The pitch of the dot lattice. Four dots to a tile edge, laid on every other

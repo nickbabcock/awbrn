@@ -9,8 +9,9 @@ use std::collections::HashSet;
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
+use crate::core::SpriteSize;
 use crate::core::coords::TILE_SIZE;
-use crate::core::{RenderLayer, SpriteSize};
+use crate::scene::{RenderLayer, Rgba};
 
 /// Outlines share the movement field's layer and separate by their own depth,
 /// so the three fields stack in one predictable order.
@@ -29,7 +30,7 @@ pub(crate) const OUTLINE_WIDTH: f32 = 1.0;
 /// put there. Sprite art has always solved this by outlining a shape in dark
 /// ink before coloring it, so the fields do the same: a boundary reads against
 /// the map rather than against luck.
-pub(crate) const OUTLINE_CASING_COLOR: Color = Color::srgba(0.05, 0.06, 0.08, 0.6);
+pub(crate) const OUTLINE_CASING_COLOR: Rgba = Rgba::new(0.05, 0.06, 0.08, 0.6);
 /// How far the casing stands out past its line, across both axes. Half a world
 /// unit a side, which is the one pixel the art itself would have used.
 pub(crate) const OUTLINE_CASING_BLEED: f32 = 1.0;
@@ -48,7 +49,7 @@ pub(crate) const CASING_Z: f32 = 0.005;
 pub(crate) fn spawn_segment<B: Bundle + Clone>(
     commands: &mut Commands,
     marker: B,
-    color: Color,
+    color: Rgba,
     size: Vec2,
     translation: Vec3,
 ) {

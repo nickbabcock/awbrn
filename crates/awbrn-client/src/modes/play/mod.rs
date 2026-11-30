@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, GameMode, RenderLayer, SpriteSize};
+use crate::core::{AppState, GameMode, SpriteSize};
 use crate::features::camera::{CameraScale, FocusBoardOn};
 use crate::features::event_bus::{
     AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
@@ -16,6 +16,7 @@ use crate::features::input::{
 };
 use crate::render::UiAtlas;
 use crate::render::course_arrow::{COURSE_ARROW_SPRITE_SIZE, build_course_arrow_spawns};
+use crate::scene::{RenderLayer, Rgba};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{
@@ -35,23 +36,23 @@ pub mod review;
 use crate::loading::{LiveMatchBootstrap, PendingLiveTransitions};
 use crate::modes::replay::presentation::{LiveTransitionCommand, ReplayAdvanceLock};
 
-pub(crate) const MOVE_RANGE_GLASS_COLOR: Color = Color::srgba(0.18, 0.82, 0.9, 0.28);
-pub(crate) const MOVE_RANGE_GLASS_LIGHT_EDGE: Color = Color::srgba(0.82, 1.0, 1.0, 0.82);
-pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Color = Color::srgba(0.02, 0.34, 0.42, 0.72);
+pub(crate) const MOVE_RANGE_GLASS_COLOR: Rgba = Rgba::new(0.18, 0.82, 0.9, 0.28);
+pub(crate) const MOVE_RANGE_GLASS_LIGHT_EDGE: Rgba = Rgba::new(0.82, 1.0, 1.0, 0.82);
+pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Rgba = Rgba::new(0.02, 0.34, 0.42, 0.72);
 const MOVE_RANGE_EDGE_WIDTH: f32 = 1.0;
 /// Drop tiles wear the range's glass, framed at twice its edge: the cyan fill
 /// alone vanishes over sea, shoal and river, where cargo is often put down.
 const DROP_TARGET_EDGE_WIDTH: f32 = MOVE_RANGE_EDGE_WIDTH * 2.0;
-const PROPOSED_PATH_COLOR: Color = Color::srgba(0.88, 1.0, 0.96, 0.96);
+const PROPOSED_PATH_COLOR: Rgba = Rgba::new(0.88, 1.0, 0.96, 0.96);
 /// The base under the cursor has something to build. Gold rather than the
 /// range's cyan or a target's red: it is neither a place a unit may go nor one
 /// it may fire on, and reading it as either would be worse than not seeing it.
-const BUILD_SITE_GLASS_COLOR: Color = Color::srgba(1.0, 0.78, 0.16, 0.30);
-const BUILD_SITE_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.95, 0.74, 0.86);
-const BUILD_SITE_GLASS_DARK_EDGE: Color = Color::srgba(0.4, 0.26, 0.0, 0.78);
-const ATTACK_TARGET_GLASS_COLOR: Color = Color::srgba(0.92, 0.08, 0.12, 0.38);
-const ATTACK_TARGET_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.64, 0.66, 0.88);
-const ATTACK_TARGET_GLASS_DARK_EDGE: Color = Color::srgba(0.42, 0.01, 0.03, 0.82);
+const BUILD_SITE_GLASS_COLOR: Rgba = Rgba::new(1.0, 0.78, 0.16, 0.30);
+const BUILD_SITE_GLASS_LIGHT_EDGE: Rgba = Rgba::new(1.0, 0.95, 0.74, 0.86);
+const BUILD_SITE_GLASS_DARK_EDGE: Rgba = Rgba::new(0.4, 0.26, 0.0, 0.78);
+const ATTACK_TARGET_GLASS_COLOR: Rgba = Rgba::new(0.92, 0.08, 0.12, 0.38);
+const ATTACK_TARGET_GLASS_LIGHT_EDGE: Rgba = Rgba::new(1.0, 0.64, 0.66, 0.88);
+const ATTACK_TARGET_GLASS_DARK_EDGE: Rgba = Rgba::new(0.42, 0.01, 0.03, 0.82);
 const TARGET_RETICLE_ROTATIONS_PER_SECOND: f32 = 0.5;
 const TARGET_RETICLE_PULSES_PER_SECOND: f32 = 0.8;
 const TARGET_RETICLE_PULSE_SCALE: f32 = 0.1;
@@ -416,9 +417,9 @@ pub(crate) fn sync_buildable_site_highlight(
 /// The colors and frame of one tile of glass.
 #[derive(Debug, Clone, Copy)]
 struct TileGlass {
-    fill: Color,
-    light_edge: Color,
-    dark_edge: Color,
+    fill: Rgba,
+    light_edge: Rgba,
+    dark_edge: Rgba,
 }
 
 /// One tile of glass framed on its own, lit from the top left.
@@ -2070,7 +2071,7 @@ pub(crate) fn sync_proposed_path_arrows(
     }
     for spawn in build_course_arrow_spawns(&proposed.path) {
         let mut sprite = ui_atlas.sprite_for(spawn.kind.sprite_name());
-        sprite.color = PROPOSED_PATH_COLOR;
+        sprite.color = PROPOSED_PATH_COLOR.into();
         let mut transform = Transform::from_translation(position_to_world_translation(
             &COURSE_ARROW_SPRITE_SIZE,
             spawn.position,
@@ -3300,7 +3301,7 @@ pub(crate) fn sync_drop_aim_ghost(
         ..*sprite_size
     };
     let mut ghost = sprite.clone();
-    ghost.color = Color::WHITE.with_alpha(DROP_GHOST_ALPHA);
+    ghost.color = Rgba::WHITE.with_alpha(DROP_GHOST_ALPHA).into();
     let mut entity = commands.spawn((
         DropAimGhost,
         ghost,

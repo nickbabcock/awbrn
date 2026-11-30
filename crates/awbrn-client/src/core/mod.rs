@@ -4,30 +4,14 @@ use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
 use bevy::prelude::*;
 
+use crate::scene::{RenderLayer, Rgba};
+
 /// Color used for inactive units
-pub const INACTIVE_UNIT_COLOR: Color = Color::srgb(
+pub const INACTIVE_UNIT_COLOR: Rgba = Rgba::rgb(
     awbrn_content::INACTIVE_UNIT_TINT_SRGB,
     awbrn_content::INACTIVE_UNIT_TINT_SRGB,
     awbrn_content::INACTIVE_UNIT_TINT_SRGB,
 );
-
-/// Z-layer ordering for rendering. Higher values render on top.
-/// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.
-#[derive(Debug)]
-pub struct RenderLayer;
-
-impl RenderLayer {
-    pub const BACKDROP: i8 = 0;
-    pub const TERRAIN: i8 = 1;
-    pub const FOG_OVERLAY: i8 = 2;
-    pub const MOVE_RANGE_OVERLAY: i8 = 3;
-    pub const UNIT: i8 = 4;
-    pub const COURSE_ARROW: i8 = 5;
-    /// Marks that sit above the units and their HP digits, such as the aim
-    /// point of an area strike.
-    pub const STRIKE_MARK: i8 = 6;
-    pub const CURSOR: i8 = 10;
-}
 
 #[derive(Component, Copy, Clone, Debug)]
 pub struct SpriteSize {

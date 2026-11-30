@@ -1,7 +1,7 @@
+use crate::core::SpriteSize;
 use crate::core::coords::{
     LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
 };
-use crate::core::{RenderLayer, SpriteSize};
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -11,6 +11,7 @@ use crate::projection::{
     ClientProjectionSet, ProjectedTerrainRenderState, ProjectedUnitRenderState,
 };
 use crate::render::UiAtlas;
+use crate::scene::RenderLayer;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     Ammo, BoardIndex, CaptureProgress, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,

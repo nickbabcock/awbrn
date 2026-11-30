@@ -364,7 +364,7 @@ pub(crate) fn handle_unit_spawn(
     let color = if has_active {
         Color::WHITE
     } else {
-        INACTIVE_UNIT_COLOR
+        INACTIVE_UNIT_COLOR.into()
     };
 
     let mut sprite = Sprite::from_atlas_image(
@@ -764,7 +764,7 @@ mod tests {
         );
         let sprite = app.world().entity(entity).get::<Sprite>().unwrap();
 
-        assert_eq!(sprite.color, INACTIVE_UNIT_COLOR);
+        assert_eq!(sprite.color, Color::from(INACTIVE_UNIT_COLOR));
         assert_eq!(
             sprite.texture_atlas.as_ref().unwrap().index,
             expected.start_index() as usize
@@ -841,7 +841,7 @@ mod tests {
             inactive_sprite.texture_atlas.as_ref().unwrap().index,
             expected.start_index() as usize
         );
-        assert_eq!(inactive_sprite.color, INACTIVE_UNIT_COLOR);
+        assert_eq!(inactive_sprite.color, Color::from(INACTIVE_UNIT_COLOR));
         assert!(
             app.world()
                 .entity(inactive_entity)
