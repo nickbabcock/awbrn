@@ -2,6 +2,9 @@
 
 use bevy::prelude::*;
 
+/// The scale a board opens at, in logical pixels per world unit.
+pub const DEFAULT_CAMERA_SCALE: f32 = 2.0;
+
 /// The canvas the board is drawn on.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
@@ -53,6 +56,11 @@ impl Viewport {
     }
 }
 
+/// Whether the camera has a canvas to fit, which a headless app never does.
+pub(crate) fn viewport_has_area(viewport: Res<Viewport>) -> bool {
+    !viewport.is_empty()
+}
+
 /// What part of the world the board view shows.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct ViewTransform {
@@ -66,7 +74,7 @@ impl Default for ViewTransform {
     fn default() -> Self {
         Self {
             center: Vec2::ZERO,
-            scale: crate::features::camera::DEFAULT_CAMERA_SCALE,
+            scale: DEFAULT_CAMERA_SCALE,
         }
     }
 }
@@ -77,43 +85,20 @@ impl ViewTransform {
     }
 
     pub fn viewport_to_world(&self, viewport: &Viewport, position: Vec2) -> Vec2 {
-        viewport_to_world(
-            self.center,
-            self.world_units_per_pixel(),
-            viewport,
-            position,
-        )
+        self.center
+            + Vec2::new(
+                position.x - viewport.width() * 0.5,
+                viewport.height() * 0.5 - position.y,
+            ) * self.world_units_per_pixel()
     }
 
     pub fn world_to_viewport(&self, viewport: &Viewport, world: Vec2) -> Vec2 {
-        world_to_viewport(self.center, self.world_units_per_pixel(), viewport, world)
+        let offset = (world - self.center) / self.world_units_per_pixel();
+        Vec2::new(
+            offset.x + viewport.width() * 0.5,
+            viewport.height() * 0.5 - offset.y,
+        )
     }
-}
-
-pub(crate) fn viewport_to_world(
-    center: Vec2,
-    world_units_per_pixel: f32,
-    viewport: &Viewport,
-    position: Vec2,
-) -> Vec2 {
-    center
-        + Vec2::new(
-            position.x - viewport.width() * 0.5,
-            viewport.height() * 0.5 - position.y,
-        ) * world_units_per_pixel
-}
-
-pub(crate) fn world_to_viewport(
-    center: Vec2,
-    world_units_per_pixel: f32,
-    viewport: &Viewport,
-    world: Vec2,
-) -> Vec2 {
-    let offset = (world - center) / world_units_per_pixel;
-    Vec2::new(
-        offset.x + viewport.width() * 0.5,
-        viewport.height() * 0.5 - offset.y,
-    )
 }
 
 /// The mouse moved over the canvas, to `position` in logical pixels.
@@ -126,6 +111,18 @@ pub struct PointerMoved {
 /// has left.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct PointerPosition(pub Option<Vec2>);
+
+impl PointerPosition {
+    /// The pointer at `position`, which is off the canvas past its right and
+    /// bottom edges as well as its left and top, as winit reports it.
+    pub fn over(viewport: &Viewport, position: Vec2) -> Self {
+        let inside = position.x >= 0.0
+            && position.y >= 0.0
+            && position.x < viewport.width()
+            && position.y < viewport.height();
+        Self(inside.then_some(position))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -161,6 +158,24 @@ mod tests {
         let there_and_back =
             view.viewport_to_world(&viewport, view.world_to_viewport(&viewport, world));
         assert!(there_and_back.abs_diff_eq(world, 0.0001));
+    }
+
+    #[test]
+    fn a_pointer_past_the_canvas_is_not_over_it() {
+        let viewport = Viewport::from_physical(400, 300, 1.0);
+
+        assert_eq!(
+            PointerPosition::over(&viewport, Vec2::ZERO).0,
+            Some(Vec2::ZERO)
+        );
+        assert_eq!(
+            PointerPosition::over(&viewport, Vec2::new(400.0, 10.0)).0,
+            None
+        );
+        assert_eq!(
+            PointerPosition::over(&viewport, Vec2::new(10.0, -1.0)).0,
+            None
+        );
     }
 
     #[test]

@@ -430,4 +430,43 @@ mod tests {
             "units in reading order, then bases in reading order"
         );
     }
+
+    #[test]
+    fn the_view_follows_a_keyboard_cursor_only_near_its_edge() {
+        let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            Dimensions::new(20, 20),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        let center = Pos::new(10, 10);
+        let target_of = |tile| {
+            position_to_world_translation(&super::super::MOVE_RANGE_SPRITE_SIZE, tile, &game_map)
+                .truncate()
+        };
+        let view = ViewTransform {
+            center: target_of(center),
+            scale: 2.0,
+        };
+        let far = target_of(Pos::new(19, 19));
+        app.insert_resource(game_map)
+            .insert_resource(Viewport::from_physical(400, 300, 1.0))
+            .insert_resource(view)
+            .insert_resource(KeyboardCursor(Some(center)))
+            .add_message::<FocusBoardOn>()
+            .add_systems(Update, follow_keyboard_cursor);
+        let focused = |app: &mut App| -> Vec<FocusBoardOn> {
+            app.world_mut()
+                .resource_mut::<Messages<FocusBoardOn>>()
+                .drain()
+                .collect()
+        };
+
+        app.update();
+        assert!(focused(&mut app).is_empty());
+
+        app.insert_resource(KeyboardCursor(Some(Pos::new(19, 19))));
+        app.update();
+        assert_eq!(focused(&mut app), [FocusBoardOn { world: far }]);
+    }
 }

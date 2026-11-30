@@ -1,7 +1,9 @@
 use crate::core::coords::{
     TILE_SIZE, WorldPos, map_visual_world_size, tile_center_world_position, world_to_tile_grid,
 };
-use crate::core::view::{PointerPosition, ViewTransform, Viewport};
+use crate::core::view::{
+    DEFAULT_CAMERA_SCALE, PointerPosition, ViewTransform, Viewport, viewport_has_area,
+};
 use crate::features::event_bus::{BoardView, EventSink, MapDimensions, TileRect, TileSize};
 use crate::features::input::{
     DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, PointerSet, ReturnToTouchFloor,
@@ -15,24 +17,17 @@ use bevy::input::{
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-#[derive(Resource, Debug, Clone, Copy, PartialEq)]
-pub struct CameraScale(f32);
-
-impl CameraScale {
-    pub fn scale(&self) -> f32 {
-        self.0
+impl ViewTransform {
+    pub(crate) fn set_scale_clamped(&mut self, scale: f32, min_scale: f32) {
+        self.scale = scale.clamp(min_scale, MAX_CAMERA_SCALE);
     }
 
-    pub fn set_clamped(&mut self, scale: f32, min_scale: f32) {
-        self.0 = scale.clamp(min_scale, MAX_CAMERA_SCALE);
+    fn zoomed_in(&self) -> f32 {
+        (self.scale * KEYBOARD_ZOOM_FACTOR).min(MAX_CAMERA_SCALE)
     }
 
-    pub fn zoom_in(&self) -> Self {
-        CameraScale((self.0 * KEYBOARD_ZOOM_FACTOR).min(MAX_CAMERA_SCALE))
-    }
-
-    pub fn zoom_out(&self) -> Self {
-        CameraScale(self.0 / KEYBOARD_ZOOM_FACTOR)
+    fn zoomed_out(&self) -> f32 {
+        self.scale / KEYBOARD_ZOOM_FACTOR
     }
 
     /// Whether a tile is currently drawn too small to be committed to by touch.
@@ -40,20 +35,14 @@ impl CameraScale {
     /// Zooming out past this stays allowed, because orienting on a large map
     /// needs it. What changes below the floor is what a tap may do, not whether
     /// the player may look.
-    pub fn is_below_touch_floor(&self) -> bool {
-        self.0 < touch_floor_scale()
+    pub(crate) fn is_below_touch_floor(&self) -> bool {
+        self.scale < touch_floor_scale()
     }
 }
 
 /// The scale at which a tile reaches [`TOUCH_FLOOR_TILE_PX`].
 pub fn touch_floor_scale() -> f32 {
     TOUCH_FLOOR_TILE_PX / TILE_SIZE
-}
-
-impl Default for CameraScale {
-    fn default() -> Self {
-        CameraScale(DEFAULT_CAMERA_SCALE)
-    }
 }
 
 /// The smallest a tile may be drawn and still be reliably tapped, in logical
@@ -69,7 +58,6 @@ impl Default for CameraScale {
 /// interaction model does not already provide.
 pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 
-pub(crate) const DEFAULT_CAMERA_SCALE: f32 = 2.0;
 const KEYBOARD_ZOOM_FACTOR: f32 = 1.25;
 const MAX_CAMERA_SCALE: f32 = 4.0;
 /// What the canvas shows where there is no map: the ink the board sits on.
@@ -163,13 +151,6 @@ pub enum CameraCommand {
     RestoreView,
 }
 
-/// Where the camera stood and how close it was.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct CameraPose {
-    scale: f32,
-    center: Vec2,
-}
-
 /// The view the last jump left, so Back can return to it.
 ///
 /// A jump is a whole-map view or an exact zoom, which the player asked for
@@ -177,7 +158,7 @@ struct CameraPose {
 /// The pose belongs to the board it was taken on: it is dropped when the app
 /// leaves the game, because every new board loads through that exit.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-struct ViewToRestore(Option<CameraPose>);
+struct ViewToRestore(Option<ViewTransform>);
 
 /// The last [`BoardView`] sent, so an unchanged view is not sent again.
 ///
@@ -196,14 +177,11 @@ const CAMERA_EASE_PER_SECOND: f32 = 12.0;
 /// Close enough to stop; below this the movement is invisible anyway.
 const CAMERA_EASE_EPSILON: f32 = 0.25;
 
-pub(crate) fn compute_map_dimensions(
-    game_map: &GameMap,
-    camera_scale: &CameraScale,
-) -> MapDimensions {
+pub(crate) fn compute_map_dimensions(game_map: &GameMap, scale: f32) -> MapDimensions {
     let map_size = map_visual_world_size(game_map);
     MapDimensions {
-        width: map_size.x * camera_scale.scale(),
-        height: map_size.y * camera_scale.scale(),
+        width: map_size.x * scale,
+        height: map_size.y * scale,
     }
 }
 
@@ -306,48 +284,36 @@ fn device_pixel_snapped_camera_translation(
     ))
 }
 
-fn snap_camera_translation_to_device_pixels(view: &mut ViewTransform, viewport: &Viewport) {
-    let Some(snapped) = device_pixel_snapped_camera_translation(
-        view.center,
-        view.world_units_per_pixel(),
-        viewport,
-    ) else {
-        return;
-    };
-
-    if !view.center.abs_diff_eq(snapped, 0.000_001) {
-        view.center = snapped;
-    }
+/// The snapped center, when it differs from where the view stands.
+fn device_pixel_snap(view: &ViewTransform, viewport: &Viewport) -> Option<Vec2> {
+    device_pixel_snapped_camera_translation(view.center, view.world_units_per_pixel(), viewport)
+        .filter(|snapped| !view.center.abs_diff_eq(*snapped, 0.000_001))
 }
 
 /// Put the camera at `pose`, with the scale clamped to what this canvas allows.
 fn place_camera(
     view: &mut ViewTransform,
-    camera_scale: &mut CameraScale,
     viewport: &Viewport,
     game_map: &GameMap,
     ceiling: FitCeiling,
-    pose: CameraPose,
+    pose: ViewTransform,
 ) {
-    camera_scale.set_clamped(
+    view.set_scale_clamped(
         pose.scale,
         minimum_camera_scale(game_map, viewport, ceiling),
     );
-    view.scale = camera_scale.scale();
     view.center = pose.center;
 }
 
 fn zoom_camera_at_viewport_position(
     view: &mut ViewTransform,
-    camera_scale: &mut CameraScale,
     viewport: &Viewport,
     min_scale: f32,
     viewport_position: Vec2,
     target_scale: f32,
 ) {
     let before = view.viewport_to_world(viewport, viewport_position);
-    camera_scale.set_clamped(target_scale, min_scale);
-    view.scale = camera_scale.scale();
+    view.set_scale_clamped(target_scale, min_scale);
     let after = view.viewport_to_world(viewport, viewport_position);
     view.center += before - after;
 }
@@ -359,7 +325,6 @@ fn handle_camera_scaling(
     pointer: Res<PointerPosition>,
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
-    mut camera_scale: ResMut<CameraScale>,
     mut goal: ResMut<CameraGoal>,
     mut view: ResMut<ViewTransform>,
     mut wheel_reader: MessageReader<MouseWheel>,
@@ -368,10 +333,9 @@ fn handle_camera_scaling(
 
     if keyboard_input.just_pressed(KeyCode::Equal) {
         goal.0 = None;
-        let target = camera_scale.zoom_in().scale();
+        let target = view.zoomed_in();
         zoom_camera_at_viewport_position(
             &mut view,
-            &mut camera_scale,
             viewport,
             minimum_camera_scale(game_map.as_ref(), viewport, *ceiling),
             viewport.center(),
@@ -379,10 +343,9 @@ fn handle_camera_scaling(
         );
     } else if keyboard_input.just_pressed(KeyCode::Minus) {
         goal.0 = None;
-        let target = camera_scale.zoom_out().scale();
+        let target = view.zoomed_out();
         zoom_camera_at_viewport_position(
             &mut view,
-            &mut camera_scale,
             viewport,
             minimum_camera_scale(game_map.as_ref(), viewport, *ceiling),
             viewport.center(),
@@ -396,12 +359,11 @@ fn handle_camera_scaling(
             MouseScrollUnit::Line => TOUCH_WHEEL_LINE_ZOOM_RATE,
             MouseScrollUnit::Pixel => TOUCH_WHEEL_PIXEL_ZOOM_RATE,
         };
-        let target = camera_scale.scale() * (-wheel.y * rate).exp();
+        let target = view.scale * (-wheel.y * rate).exp();
         let anchor = pointer.0.unwrap_or_else(|| viewport.center());
 
         zoom_camera_at_viewport_position(
             &mut view,
-            &mut camera_scale,
             viewport,
             minimum_camera_scale(game_map.as_ref(), viewport, *ceiling),
             anchor,
@@ -415,7 +377,6 @@ fn handle_touch_camera(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
-    mut camera_scale: ResMut<CameraScale>,
     mut goal: ResMut<CameraGoal>,
     mut touch_reader: MessageReader<TouchInput>,
     mut touch_state: ResMut<TouchCameraState>,
@@ -477,12 +438,11 @@ fn handle_touch_camera(
 
         if previous_distance > 0.0 && current_distance > 0.0 {
             goal.0 = None;
-            let target = camera_scale.scale() * current_distance / previous_distance;
+            let target = view.scale * current_distance / previous_distance;
             let before = view.viewport_to_world(viewport, previous_centroid);
 
             let min_scale = minimum_camera_scale(game_map.as_ref(), viewport, *ceiling);
-            camera_scale.set_clamped(target, min_scale);
-            view.scale = camera_scale.scale();
+            view.set_scale_clamped(target, min_scale);
 
             let after = view.viewport_to_world(viewport, current_centroid);
             view.center += before - after;
@@ -537,13 +497,10 @@ fn apply_touch_floor_on_first_board(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
-    mut camera_scale: ResMut<CameraScale>,
     mut view: ResMut<ViewTransform>,
 ) {
     let request = requests.read().last().copied();
-    if (request.is_none() && !(coarse.is_changed() && coarse.0))
-        || !camera_scale.is_below_touch_floor()
-    {
+    if (request.is_none() && !(coarse.is_changed() && coarse.0)) || !view.is_below_touch_floor() {
         return;
     }
     let viewport = viewport.as_ref();
@@ -556,7 +513,6 @@ fn apply_touch_floor_on_first_board(
         .unwrap_or_else(|| viewport.center());
     zoom_camera_at_viewport_position(
         &mut view,
-        &mut camera_scale,
         viewport,
         minimum_camera_scale(game_map.as_ref(), viewport, *ceiling),
         anchor,
@@ -576,7 +532,6 @@ fn apply_camera_commands(
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
     reduced_motion: Res<ReducedMotion>,
-    mut camera_scale: ResMut<CameraScale>,
     mut goal: ResMut<CameraGoal>,
     mut view_to_restore: ResMut<ViewToRestore>,
     mut view: ResMut<ViewTransform>,
@@ -588,10 +543,7 @@ fn apply_camera_commands(
     let game_map = game_map.as_ref();
 
     for request in requests.read() {
-        let current = CameraPose {
-            scale: camera_scale.scale(),
-            center: view.center,
-        };
+        let current = *view;
         match *request {
             CameraCommand::ZoomBy { factor, anchor } => {
                 if !factor.is_finite() || factor <= 0.0 {
@@ -600,7 +552,6 @@ fn apply_camera_commands(
                 goal.0 = None;
                 zoom_camera_at_viewport_position(
                     &mut view,
-                    &mut camera_scale,
                     viewport,
                     minimum_camera_scale(game_map, viewport, *ceiling),
                     anchor.unwrap_or_else(|| viewport.center()),
@@ -612,11 +563,10 @@ fn apply_camera_commands(
                 view_to_restore.0 = Some(current);
                 place_camera(
                     &mut view,
-                    &mut camera_scale,
                     viewport,
                     game_map,
                     *ceiling,
-                    CameraPose {
+                    ViewTransform {
                         scale: minimum_camera_scale(game_map, viewport, *ceiling),
                         center: MAP_CENTER_WORLD,
                     },
@@ -631,15 +581,13 @@ fn apply_camera_commands(
                 match tile.and_then(|tile| tile_center_on_map(tile, game_map)) {
                     Some(center) => place_camera(
                         &mut view,
-                        &mut camera_scale,
                         viewport,
                         game_map,
                         *ceiling,
-                        CameraPose { scale, center },
+                        ViewTransform { scale, center },
                     ),
                     None => zoom_camera_at_viewport_position(
                         &mut view,
-                        &mut camera_scale,
                         viewport,
                         minimum_camera_scale(game_map, viewport, *ceiling),
                         viewport.center(),
@@ -658,14 +606,7 @@ fn apply_camera_commands(
                     continue;
                 };
                 goal.0 = None;
-                place_camera(
-                    &mut view,
-                    &mut camera_scale,
-                    viewport,
-                    game_map,
-                    *ceiling,
-                    pose,
-                );
+                place_camera(&mut view, viewport, game_map, *ceiling, pose);
             }
         }
     }
@@ -679,28 +620,19 @@ fn keep_scale_at_or_above_fit(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
-    mut camera_scale: ResMut<CameraScale>,
     mut view: ResMut<ViewTransform>,
 ) {
     let viewport = viewport.as_ref();
     let fit_scale = minimum_camera_scale(game_map.as_ref(), viewport, *ceiling);
-    if camera_scale.scale() >= fit_scale {
+    if view.scale >= fit_scale {
         return;
     }
-    zoom_camera_at_viewport_position(
-        &mut view,
-        &mut camera_scale,
-        viewport,
-        fit_scale,
-        viewport.center(),
-        fit_scale,
-    );
+    zoom_camera_at_viewport_position(&mut view, viewport, fit_scale, viewport.center(), fit_scale);
 }
 
 fn accept_focus_requests(
     mut requests: MessageReader<FocusBoardOn>,
     reduced_motion: Res<ReducedMotion>,
-    camera_scale: Res<CameraScale>,
     game_map: Option<Res<GameMap>>,
     viewport: Res<Viewport>,
     mut goal: ResMut<CameraGoal>,
@@ -710,9 +642,7 @@ fn accept_focus_requests(
         return;
     };
     let target = match game_map {
-        Some(game_map) => {
-            focus_within_map(request.world, &game_map, &viewport, camera_scale.scale())
-        }
+        Some(game_map) => focus_within_map(request.world, &game_map, &viewport, view.scale),
         None => request.world,
     };
     head_for(target, !reduced_motion.0, &mut goal, &mut view);
@@ -752,7 +682,9 @@ fn ease_camera_toward_goal(
 }
 
 fn snap_camera_to_device_pixels(viewport: Res<Viewport>, mut view: ResMut<ViewTransform>) {
-    snap_camera_translation_to_device_pixels(&mut view, &viewport);
+    if let Some(snapped) = device_pixel_snap(&view, &viewport) {
+        view.center = snapped;
+    }
 }
 
 /// Tell the page what the camera shows, once a frame at most and only on change.
@@ -760,7 +692,6 @@ fn emit_board_view(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
-    camera_scale: Res<CameraScale>,
     view: Res<ViewTransform>,
     sink: Res<EventSink<BoardView>>,
     mut sent: ResMut<SentBoardView>,
@@ -769,7 +700,7 @@ fn emit_board_view(
         game_map.as_ref(),
         &viewport,
         *ceiling,
-        camera_scale.scale(),
+        view.scale,
         view.center,
     ) else {
         return;
@@ -789,19 +720,28 @@ fn forget_board_views(mut view_to_restore: ResMut<ViewToRestore>, mut sent: ResM
 
 fn emit_map_dimensions_on_scale_change(
     game_map: Res<GameMap>,
-    camera_scale: Res<CameraScale>,
+    view: Res<ViewTransform>,
     sink: Res<EventSink<MapDimensions>>,
+    mut sent_scale: Local<Option<f32>>,
 ) {
-    sink.emit(compute_map_dimensions(&game_map, &camera_scale));
+    if *sent_scale == Some(view.scale) {
+        return;
+    }
+    *sent_scale = Some(view.scale);
+    sink.emit(compute_map_dimensions(&game_map, view.scale));
 }
+
+/// Every system that moves the view. Whatever reads the view for this frame's
+/// picture, such as a menu anchor, runs after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CameraSet;
 
 #[derive(Debug)]
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CameraScale>()
-            .init_resource::<FitCeiling>()
+        app.init_resource::<FitCeiling>()
             .init_resource::<TouchCameraState>()
             .init_resource::<CameraGoal>()
             .init_resource::<ReducedMotion>()
@@ -810,6 +750,7 @@ impl Plugin for CameraPlugin {
             .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
             .add_message::<FocusBoardOn>()
             .add_message::<CameraCommand>()
+            .configure_sets(Update, CameraSet.run_if(viewport_has_area))
             .add_systems(
                 Update,
                 (
@@ -832,7 +773,8 @@ impl Plugin for CameraPlugin {
                         .after(keep_scale_at_or_above_fit)
                         .after(ease_camera_toward_goal),
                 )
-                    .in_set(PointerSet::Consume),
+                    .in_set(PointerSet::Consume)
+                    .in_set(CameraSet),
             )
             .add_systems(OnExit(crate::core::AppState::InGame), forget_board_views)
             .add_systems(
@@ -840,23 +782,25 @@ impl Plugin for CameraPlugin {
                 emit_board_view
                     .run_if(
                         in_state(crate::core::AppState::InGame)
-                            .and_then(resource_exists::<EventSink<BoardView>>),
+                            .and_then(resource_exists::<EventSink<BoardView>>)
+                            .and_then(viewport_has_area),
                     )
-                    .after(PointerSet::Consume),
+                    .after(PointerSet::Consume)
+                    .after(CameraSet),
             )
             .add_systems(
                 Update,
                 apply_touch_floor_on_first_board
                     .run_if(in_state(crate::core::AppState::InGame))
                     .after(PointerSet::Recognize)
-                    .before(PointerSet::Consume),
+                    .before(PointerSet::Consume)
+                    .in_set(CameraSet),
             )
             .add_systems(
                 Update,
                 emit_map_dimensions_on_scale_change
                     .run_if(
                         in_state(crate::core::AppState::InGame)
-                            .and_then(resource_changed::<CameraScale>)
                             .and_then(resource_exists::<EventSink<MapDimensions>>),
                     )
                     .after(PointerSet::Consume),
@@ -867,7 +811,6 @@ impl Plugin for CameraPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::view::{viewport_to_world, world_to_viewport};
     use awbrn_map::AwbrnMap;
     use awbrn_types::GraphicalTerrain;
     use std::sync::{Arc, Mutex};
@@ -883,10 +826,6 @@ mod tests {
 
     fn test_viewport(width: u32, height: u32) -> Viewport {
         Viewport::from_physical(width, height, 1.0)
-    }
-
-    fn test_viewport_with_scale_factor(width: u32, height: u32, scale_factor: f32) -> Viewport {
-        Viewport::from_physical(width, height, scale_factor)
     }
 
     fn test_view(scale: f32) -> ViewTransform {
@@ -917,14 +856,12 @@ mod tests {
             center: Vec2::new(10.0, 20.0),
             scale: 2.0,
         };
-        let mut camera_scale = CameraScale(2.0);
         let anchor = Vec2::new(120.0, 80.0);
 
         let before = view.viewport_to_world(&viewport, anchor);
 
         zoom_camera_at_viewport_position(
             &mut view,
-            &mut camera_scale,
             &viewport,
             minimum_camera_scale(&game_map, &viewport, FitCeiling::Opening),
             anchor,
@@ -934,7 +871,7 @@ mod tests {
         let after = view.viewport_to_world(&viewport, anchor);
 
         assert!(before.abs_diff_eq(after, 0.001));
-        assert!((camera_scale.scale() - 3.0).abs() < 0.001);
+        assert!((view.scale - 3.0).abs() < 0.001);
     }
 
     #[test]
@@ -945,11 +882,9 @@ mod tests {
             center: Vec2::new(10_000.0, -10_000.0),
             scale: 2.0,
         };
-        let mut camera_scale = CameraScale(2.0);
 
         zoom_camera_at_viewport_position(
             &mut view,
-            &mut camera_scale,
             &viewport,
             minimum_camera_scale(&game_map, &viewport, FitCeiling::Opening),
             viewport.center(),
@@ -968,7 +903,6 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<GameMap>()
             .init_resource::<FitCeiling>()
-            .init_resource::<CameraScale>()
             .init_resource::<CameraGoal>()
             .init_resource::<PointerPosition>()
             .insert_resource(test_viewport(400, 300))
@@ -989,7 +923,6 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(game_map)
             .init_resource::<FitCeiling>()
-            .init_resource::<CameraScale>()
             .init_resource::<CameraGoal>()
             .init_resource::<ReducedMotion>()
             .init_resource::<ViewToRestore>()
@@ -1005,12 +938,8 @@ mod tests {
         app.update();
     }
 
-    fn camera_pose(app: &mut App) -> CameraPose {
-        let world = app.world();
-        CameraPose {
-            scale: world.resource::<CameraScale>().scale(),
-            center: world.resource::<ViewTransform>().center,
-        }
+    fn camera_pose(app: &mut App) -> ViewTransform {
+        *app.world().resource::<ViewTransform>()
     }
 
     fn camera_board_view(app: &mut App) -> BoardView {
@@ -1133,7 +1062,7 @@ mod tests {
         let viewport = test_viewport(400, 300);
         let anchor = Vec2::new(300.0, 60.0);
         let before = camera_pose(&mut app);
-        let world_before = viewport_to_world(before.center, 1.0 / before.scale, &viewport, anchor);
+        let world_before = before.viewport_to_world(&viewport, anchor);
 
         send(
             &mut app,
@@ -1145,7 +1074,7 @@ mod tests {
 
         let after = camera_pose(&mut app);
         assert!((after.scale - 2.5).abs() < 0.001);
-        let world_after = viewport_to_world(after.center, 1.0 / after.scale, &viewport, anchor);
+        let world_after = after.viewport_to_world(&viewport, anchor);
         assert!(world_before.abs_diff_eq(world_after, 0.001));
     }
 
@@ -1284,22 +1213,20 @@ mod tests {
         let viewport = test_viewport(400, 300);
         let mut app = App::new();
         app.insert_resource(game_map)
-            .insert_resource(CameraScale(0.5))
             .init_resource::<FitCeiling>()
             .init_resource::<PointerIsCoarse>()
             .insert_resource(viewport)
             .insert_resource(test_view(0.5))
             .add_message::<ReturnToTouchFloor>()
             .add_systems(Update, apply_touch_floor_on_first_board);
-        let on_screen_before = world_to_viewport(Vec2::ZERO, 2.0, &viewport, tile_world);
+        let on_screen_before = test_view(0.5).world_to_viewport(&viewport, tile_world);
 
         app.world_mut().write_message(ReturnToTouchFloor { tile });
         app.update();
 
         let pose = camera_pose(&mut app);
         assert_eq!(pose.scale, touch_floor_scale());
-        let on_screen_after =
-            world_to_viewport(pose.center, 1.0 / pose.scale, &viewport, tile_world);
+        let on_screen_after = pose.world_to_viewport(&viewport, tile_world);
         assert!(on_screen_before.abs_diff_eq(on_screen_after, 0.001));
     }
 
@@ -1307,7 +1234,6 @@ mod tests {
     fn a_grown_canvas_raises_the_scale_to_the_new_fit() {
         let mut app = App::new();
         app.insert_resource(test_map(40, 40))
-            .insert_resource(CameraScale(0.3))
             .init_resource::<FitCeiling>()
             .insert_resource(test_viewport(400, 300))
             .insert_resource(test_view(0.3))
@@ -1381,7 +1307,7 @@ mod tests {
 
     #[test]
     fn odd_physical_width_snaps_camera_to_device_pixels() {
-        let viewport = test_viewport_with_scale_factor(2013, 1190, 1.25);
+        let viewport = Viewport::from_physical(2013, 1190, 1.25);
         let snapped = device_pixel_snapped_camera_translation(Vec2::ZERO, 0.5, &viewport).unwrap();
 
         assert!(snapped.abs_diff_eq(Vec2::new(-0.2, 0.0), 0.000_001));
@@ -1393,7 +1319,7 @@ mod tests {
 
     #[test]
     fn even_physical_width_keeps_aligned_camera_unchanged() {
-        let viewport = test_viewport_with_scale_factor(2014, 1190, 1.25);
+        let viewport = Viewport::from_physical(2014, 1190, 1.25);
         let snapped = device_pixel_snapped_camera_translation(Vec2::ZERO, 0.5, &viewport).unwrap();
 
         assert!(snapped.abs_diff_eq(Vec2::ZERO, 0.000_001));
@@ -1405,7 +1331,7 @@ mod tests {
 
     #[test]
     fn nonzero_camera_translation_snaps_world_origin_to_integer_physical_pixels() {
-        let viewport = test_viewport_with_scale_factor(2013, 1191, 1.25);
+        let viewport = Viewport::from_physical(2013, 1191, 1.25);
         let snapped =
             device_pixel_snapped_camera_translation(Vec2::new(3.7, -2.9), 0.5, &viewport).unwrap();
         let origin_physical = world_origin_physical_position(snapped, 0.5, &viewport);

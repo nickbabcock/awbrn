@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::core::{AppState, GameMode, SpriteSize};
-use crate::features::camera::{CameraScale, FocusBoardOn};
+use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{
     AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
     Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
@@ -535,7 +535,7 @@ pub(crate) struct ProductionOptionsParams<'w> {
 /// What a gesture is allowed to do, and how to ask the board to move.
 #[derive(SystemParam)]
 pub(crate) struct PointerPolicy<'w> {
-    camera_scale: Res<'w, CameraScale>,
+    view: Res<'w, crate::core::view::ViewTransform>,
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
     focus: MessageWriter<'w, FocusBoardOn>,
@@ -1152,7 +1152,7 @@ fn handle_tap(
         && let Some(row) = selection.drop.row
     {
         if selection.drop.tiles.contains(&tapped) {
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -1183,7 +1183,7 @@ fn handle_tap(
             &selection.attack_targets,
             selection.move_field.0.as_ref(),
         ) {
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -1238,7 +1238,7 @@ fn handle_tap(
             // A tile too small to hit is a tile too small to commit to. The
             // selection survives and the board comes back up to a size the
             // finger can work at.
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -3454,7 +3454,7 @@ impl Plugin for PlayPlugin {
                     // The cursor moves before the route follows it, so a key
                     // press draws its step in the frame it was pressed in.
                     keyboard::handle_play_keyboard,
-                    keyboard::follow_keyboard_cursor,
+                    keyboard::follow_keyboard_cursor.run_if(crate::core::view::viewport_has_area),
                     (update_proposed_move_path, aim_drop_at_cursor),
                     handle_play_pointer_gestures,
                     handle_unit_action_chosen,
@@ -3465,7 +3465,7 @@ impl Plugin for PlayPlugin {
                     send_chained_unload,
                     clear_invalid_selection,
                     return_to_transport,
-                    emit_unit_actions,
+                    emit_unit_actions.after(crate::features::camera::CameraSet),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     emit_attack_preview,
                     (
@@ -3575,7 +3575,6 @@ mod tests {
         app.init_resource::<TestNextUnitId>();
         app.init_resource::<TestFog>();
         app.insert_resource(TestObservationSync);
-        app.init_resource::<CameraScale>();
         app.init_resource::<crate::core::view::Viewport>();
         app.init_resource::<crate::core::view::ViewTransform>();
         app.init_resource::<crate::core::view::PointerPosition>();
@@ -5134,8 +5133,8 @@ mod tests {
         set_plain_map(&mut app, 5, 3);
         // Above the touch floor, where a tap is allowed to commit at all.
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(3.0, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(3.0, 0.2);
         app.world_mut()
             .resource_mut::<FriendlyFactions>()
             .0
@@ -6076,8 +6075,8 @@ mod tests {
         let mut app = friendly_board(5, 5);
         // Above the touch floor, where a tap is allowed to commit at all.
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(3.0, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(3.0, 0.2);
         let apc = spawn_unit(
             &mut app,
             Pos::new(2, 2),
@@ -6884,8 +6883,8 @@ mod tests {
             Some(99),
         );
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(0.5, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(0.5, 0.2);
 
         click_tile(&mut app, Pos::new(2, 2));
         app.world_mut()

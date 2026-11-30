@@ -278,8 +278,7 @@ impl BevyApp {
         let mut app = App::new();
         register_awbw_asset_source(&mut app);
 
-        let (width, height) = (display.width as u32, display.height as u32);
-        let mut resolution = WindowResolution::new(width, height);
+        let mut resolution = WindowResolution::new(display.width as u32, display.height as u32);
         resolution.set_scale_factor_override(Some(display.scale_factor));
 
         app.add_plugins(
@@ -313,7 +312,6 @@ impl BevyApp {
             )));
 
         app.add_plugins(awbrn_plugin);
-        app.insert_resource(Viewport::from_physical(width, height, display.scale_factor));
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -377,14 +375,13 @@ impl BevyApp {
         let world = self.app.world_mut();
         let scale_factor = size.scale_factor;
         let (width, height) = (size.width as u32, size.height as u32);
-        world.insert_resource(Viewport::from_physical(width, height, scale_factor));
 
         if let Some(canvas) = world.get_non_send_mut::<OffscreenCanvas>() {
             canvas.set_width(width);
             canvas.set_height(height);
         }
 
-        // Bevy still draws into the window, so it is sized with the canvas.
+        // The Bevy adapter derives the client's viewport from this window.
         for mut window in world.query::<&mut Window>().iter_mut(world) {
             window
                 .resolution
@@ -392,15 +389,6 @@ impl BevyApp {
             window.resolution.set_physical_resolution(width, height);
         }
 
-        // Find all the cameras and update their projections if they're orthographic
-        for (_camera, mut projection) in world.query::<(&Camera, &mut Projection)>().iter_mut(world)
-        {
-            if let Projection::Orthographic(ref mut ortho) = *projection {
-                ortho.scaling_mode = bevy::camera::ScalingMode::WindowSize;
-            }
-        }
-
-        // TODO: do we send a WindowResized event here?
         Ok(())
     }
 
@@ -457,7 +445,8 @@ impl BevyApp {
         let world = self.app.world_mut();
         // x and y are CSS / logical pixels (offsetX / offsetY from the DOM PointerEvent).
         let position = LogicalPx::new(x, y).to_vec2();
-        world.insert_resource(PointerPosition(Some(position)));
+        let over = PointerPosition::over(world.resource::<Viewport>(), position);
+        world.insert_resource(over);
         let _ = world.write_message(PointerMoved { position });
     }
 

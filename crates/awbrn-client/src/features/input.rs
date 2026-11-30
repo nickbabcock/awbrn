@@ -3,6 +3,7 @@ use crate::core::coords::{
     LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
 };
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
+use crate::features::camera::CameraSet;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -893,13 +894,16 @@ impl Plugin for InputPlugin {
         );
         app.add_systems(
             Update,
-            update_tile_cursor.run_if(in_state(crate::core::AppState::InGame)),
+            update_tile_cursor
+                .after(CameraSet)
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
             Update,
             emit_tile_hover_changed
                 .after(ClientProjectionSet::DerivePresentation)
                 .after(PointerSet::Recognize)
+                .after(CameraSet)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -1227,14 +1231,13 @@ mod tests {
             .init_resource::<ViewTransform>()
             .insert_resource(PointerPosition(Some(Vec2::new(100.0, 100.0))))
             .add_systems(Update, recognize_pointer_gestures);
-        let window_entity = Entity::PLACEHOLDER;
 
         app.world_mut()
             .resource_mut::<Messages<MouseButtonInput>>()
             .write(MouseButtonInput {
                 button: MouseButton::Left,
                 state: ButtonState::Pressed,
-                window: window_entity,
+                window: Entity::PLACEHOLDER,
             });
         app.update();
         assert!(app.world().resource::<PointerState>().primary.is_some());
@@ -1245,7 +1248,7 @@ mod tests {
             .write(MouseButtonInput {
                 button: MouseButton::Left,
                 state: ButtonState::Released,
-                window: window_entity,
+                window: Entity::PLACEHOLDER,
             });
         app.update();
 

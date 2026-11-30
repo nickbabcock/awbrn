@@ -10,7 +10,10 @@ pub struct BevyAdapterPlugin;
 impl Plugin for BevyAdapterPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_camera)
-            .add_systems(PreUpdate, (viewport_from_window, pointer_from_cursor))
+            .add_systems(
+                PreUpdate,
+                (viewport_from_window, pointer_from_cursor).chain(),
+            )
             .add_systems(
                 PostUpdate,
                 camera_from_view
@@ -50,6 +53,7 @@ fn pointer_from_cursor(
     mut moved: MessageReader<CursorMoved>,
     mut left: MessageReader<CursorLeft>,
     windows: Query<&Window>,
+    viewport: Res<Viewport>,
     mut position: ResMut<PointerPosition>,
     mut pointer_moved: MessageWriter<PointerMoved>,
 ) {
@@ -62,17 +66,26 @@ fn pointer_from_cursor(
     }
     if any {
         let cursor = windows.single().ok().and_then(Window::cursor_position);
-        position.set_if_neq(PointerPosition(cursor));
+        position.set_if_neq(match cursor {
+            Some(cursor) => PointerPosition::over(&viewport, cursor),
+            None => PointerPosition(None),
+        });
     }
 }
 
 fn camera_from_view(
     view: Res<ViewTransform>,
+    viewport: Res<Viewport>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
 ) {
     let Ok((mut transform, mut projection)) = cameras.single_mut() else {
         return;
     };
+    // The wasm canvas resizes without a WindowResized, and Bevy's camera only
+    // refits to its window on that or on a changed projection.
+    if viewport.is_changed() {
+        projection.set_changed();
+    }
     if transform.translation.truncate() != view.center {
         transform.translation.x = view.center.x;
         transform.translation.y = view.center.y;
@@ -101,7 +114,7 @@ mod tests {
             .add_message::<CursorLeft>()
             .add_systems(
                 Update,
-                (viewport_from_window, pointer_from_cursor, camera_from_view),
+                (viewport_from_window, pointer_from_cursor, camera_from_view).chain(),
             );
         app
     }

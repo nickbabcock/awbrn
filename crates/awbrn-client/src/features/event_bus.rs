@@ -1,4 +1,5 @@
-use crate::features::camera::{CameraScale, compute_map_dimensions};
+use crate::core::view::ViewTransform;
+use crate::features::camera::compute_map_dimensions;
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 pub use awbrn_protocol::PostMoveAction;
@@ -771,8 +772,8 @@ pub struct PlayerRosterSnapshot {
 
 pub(crate) fn emit_map_dimensions(
     game_map: Res<GameMap>,
-    camera_scale: Res<CameraScale>,
+    view: Res<ViewTransform>,
     sink: Res<EventSink<MapDimensions>>,
 ) {
-    sink.emit(compute_map_dimensions(&game_map, &camera_scale));
+    sink.emit(compute_map_dimensions(&game_map, view.scale));
 }
