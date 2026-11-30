@@ -418,89 +418,14 @@ mod tests {
 
     fn unit_render_test_app() -> App {
         let mut app = App::new();
-        let mut atlas_assets = Assets::<crate::UiAtlasAsset>::default();
-        let atlas_handle = atlas_assets.add(crate::UiAtlasAsset(awbrn_content::UiAtlasManifest {
-            size: crate::UiAtlasSize {
-                width: 128,
-                height: 128,
-            },
-            sprites: vec![
-                crate::UiAtlasSprite {
-                    name: "HasCargo.png".to_string(),
-                    x: 0,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Capturing.png".to_string(),
-                    x: 8,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/1.png".to_string(),
-                    x: 16,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/5.png".to_string(),
-                    x: 24,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/9.png".to_string(),
-                    x: 32,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/Question.png".to_string(),
-                    x: 40,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Dive.png".to_string(),
-                    x: 48,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "LowFuel.png".to_string(),
-                    x: 56,
-                    y: 0,
-                    width: 7,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "LowAmmo.png".to_string(),
-                    x: 64,
-                    y: 0,
-                    width: 7,
-                    height: 8,
-                },
-            ],
-        }));
-
         app.insert_resource(UnitAtlasResource {
             texture: Handle::default(),
             layout: Handle::default(),
         });
         app.insert_resource(UiAtlasResource {
-            handle: atlas_handle,
             texture: Handle::default(),
             layout: Handle::default(),
         });
-        app.insert_resource(atlas_assets);
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<ReducedMotion>();
@@ -552,7 +477,7 @@ mod tests {
             "LowAmmo.png",
         ]
         .into_iter()
-        .find(|name| atlas_index(app, name) == index)
+        .find(|name| atlas_index(name) == index)
     }
 
     fn corner_children(app: &mut App, unit: Entity) -> usize {
@@ -589,11 +514,8 @@ mod tests {
         entity
     }
 
-    fn atlas_index(app: &App, sprite_name: &str) -> usize {
-        let atlas_res = app.world().resource::<UiAtlasResource>();
-        let atlas_assets = app.world().resource::<Assets<crate::UiAtlasAsset>>();
-        let atlas = atlas_assets.get(&atlas_res.handle).unwrap();
-        *atlas.index_map().get(sprite_name).unwrap()
+    fn atlas_index(sprite_name: &str) -> usize {
+        awbrn_content::ui_atlas_index(sprite_name).unwrap()
     }
 
     fn overlay_sprite_index(app: &App, overlay_entity: Entity) -> usize {
@@ -869,7 +791,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             overlay_sprite_index(&app, initial_overlay),
-            atlas_index(&app, "Healthv2/9.png")
+            atlas_index("Healthv2/9.png")
         );
 
         app.world_mut()
@@ -887,7 +809,7 @@ mod tests {
         assert_eq!(initial_overlay, updated_overlay);
         assert_eq!(
             overlay_sprite_index(&app, updated_overlay),
-            atlas_index(&app, "Healthv2/1.png")
+            atlas_index("Healthv2/1.png")
         );
     }
 
@@ -916,7 +838,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/1.png")
+            atlas_index("Healthv2/1.png")
         );
 
         app.world_mut()
@@ -976,7 +898,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             overlay_sprite_index(&app, overlay),
-            atlas_index(&app, "Healthv2/Question.png")
+            atlas_index("Healthv2/Question.png")
         );
     }
 
@@ -1005,7 +927,7 @@ mod tests {
         assert_ne!(health, corner);
         assert_eq!(
             overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/5.png")
+            atlas_index("Healthv2/5.png")
         );
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }
@@ -1032,7 +954,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/5.png")
+            atlas_index("Healthv2/5.png")
         );
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }

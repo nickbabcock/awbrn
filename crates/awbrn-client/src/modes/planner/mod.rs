@@ -628,19 +628,16 @@ pub(crate) fn paint_badge_digits(
     mut commands: Commands,
     badges: Query<(Entity, &AreaStrikeBadge), Without<BadgeDigitPainted>>,
     atlas: Option<Res<UiAtlasResource>>,
-    atlas_assets: Option<Res<Assets<crate::UiAtlasAsset>>>,
 ) {
     if badges.is_empty() {
         return;
     }
-    let (Some(atlas), Some(atlas_assets)) = (atlas, atlas_assets) else {
-        return;
-    };
-    let Some(index_map) = atlas_assets.get(&atlas.handle).map(|ui| ui.index_map()) else {
+    let Some(atlas) = atlas else {
         return;
     };
     for (entity, badge) in &badges {
-        let Some(index) = index_map.get(&format!("Healthv2/{}.png", badge.number)) else {
+        let Some(index) = awbrn_content::ui_atlas_index(&format!("Healthv2/{}.png", badge.number))
+        else {
             continue;
         };
         commands.entity(entity).insert((
@@ -648,7 +645,7 @@ pub(crate) fn paint_badge_digits(
                 atlas.texture.clone(),
                 TextureAtlas {
                     layout: atlas.layout.clone(),
-                    index: *index,
+                    index,
                 },
             ),
             BadgeDigitPainted,
@@ -1042,41 +1039,15 @@ mod tests {
         planner_app_as(RACHEL, 0)
     }
 
-    /// A UI atlas that holds only the digits of the strike badges and the
-    /// course arrows of a move.
     fn insert_test_atlas(app: &mut App) {
-        let mut atlas_assets = Assets::<crate::UiAtlasAsset>::default();
-        let digits = (1..=3).map(|digit| format!("Healthv2/{digit}.png"));
-        let arrows = ["Arrow_Body.png", "Arrow_Curved.png", "Arrow_Tip.png"].map(String::from);
-        let handle = atlas_assets.add(crate::UiAtlasAsset(awbrn_content::UiAtlasManifest {
-            size: crate::UiAtlasSize {
-                width: 64,
-                height: 8,
-            },
-            sprites: digits
-                .chain(arrows)
-                .enumerate()
-                .map(|(index, name)| crate::UiAtlasSprite {
-                    name,
-                    x: index as u32 * 8,
-                    y: 0,
-                    width: 8,
-                    height: 7,
-                })
-                .collect(),
-        }));
         app.insert_resource(UiAtlasResource {
-            handle,
             texture: Handle::default(),
             layout: Handle::default(),
         });
-        app.insert_resource(atlas_assets);
     }
 
-    fn atlas_index(app: &App, sprite_name: &str) -> usize {
-        let atlas = app.world().resource::<UiAtlasResource>();
-        let assets = app.world().resource::<Assets<crate::UiAtlasAsset>>();
-        assets.get(&atlas.handle).unwrap().index_map()[sprite_name]
+    fn atlas_index(sprite_name: &str) -> usize {
+        awbrn_content::ui_atlas_index(sprite_name).unwrap()
     }
 
     /// The hit count and the shade alpha of each shaded tile.
@@ -1251,7 +1222,7 @@ mod tests {
         // digit on the next frame.
         app.update();
         let expected = (1..=3)
-            .map(|number| (number, atlas_index(&app, &format!("Healthv2/{number}.png"))))
+            .map(|number| (number, atlas_index(&format!("Healthv2/{number}.png"))))
             .collect::<Vec<_>>();
         assert_eq!(badges(&mut app), expected);
 

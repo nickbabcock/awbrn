@@ -13,7 +13,6 @@ pub use units::{OverlayKind, OverlayVisual, UnitOverlayRegistry};
 /// Resource to store loaded UI atlas for reuse
 #[derive(Debug, Resource)]
 pub struct UiAtlasResource {
-    pub handle: Handle<crate::UiAtlasAsset>,
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }
@@ -32,11 +31,27 @@ pub struct TerrainAtlasResource {
     pub layout: Handle<TextureAtlasLayout>,
 }
 
-/// System parameter that bundles UI atlas resource and assets for convenient access.
+pub(crate) fn ui_atlas_layout() -> TextureAtlasLayout {
+    let mut layout = TextureAtlasLayout::new_empty(UVec2::new(
+        awbrn_content::UI_ATLAS_WIDTH,
+        awbrn_content::UI_ATLAS_HEIGHT,
+    ));
+    for frame in &awbrn_content::UI_ATLAS_FRAMES {
+        let rect = frame.rect();
+        layout.textures.push(URect::new(
+            rect.x,
+            rect.y,
+            rect.x + rect.width,
+            rect.y + rect.height,
+        ));
+    }
+    layout
+}
+
+/// System parameter for building sprites from the UI atlas.
 #[derive(SystemParam)]
 pub(crate) struct UiAtlas<'w> {
     atlas_res: Res<'w, UiAtlasResource>,
-    atlas_assets: Res<'w, Assets<crate::UiAtlasAsset>>,
 }
 
 impl<'w> UiAtlas<'w> {
@@ -44,16 +59,9 @@ impl<'w> UiAtlas<'w> {
     ///
     /// # Panics
     ///
-    /// Panics if the UI atlas is not loaded or if the sprite name is not found.
+    /// Panics if the sprite name is not found.
     pub(crate) fn sprite_for(&self, sprite_name: &str) -> Sprite {
-        let ui_atlas = self
-            .atlas_assets
-            .get(&self.atlas_res.handle)
-            .expect("UI atlas should be loaded");
-
-        let index_map = ui_atlas.index_map();
-        let sprite_index = *index_map
-            .get(sprite_name)
+        let sprite_index = awbrn_content::ui_atlas_index(sprite_name)
             .unwrap_or_else(|| panic!("{} not found in UI atlas", sprite_name));
 
         Sprite::from_atlas_image(
