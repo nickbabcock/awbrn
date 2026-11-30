@@ -1,7 +1,6 @@
 #![warn(clippy::mod_module_files)]
 
 mod awbrn_plugin;
-mod bevy_adapter;
 pub mod core;
 pub mod features;
 mod json_plugin;

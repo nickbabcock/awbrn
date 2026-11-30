@@ -455,7 +455,6 @@ dependencies = [
 name = "awbrn-client"
 version = "0.1.0"
 dependencies = [
- "approx",
  "awbrn-bevy",
  "awbrn-content",
  "awbrn-game",
@@ -468,7 +467,6 @@ dependencies = [
  "awvm-awbw",
  "bevy",
  "highway",
- "indexmap",
  "insta",
  "serde",
  "serde_json",
@@ -493,6 +491,7 @@ version = "0.1.0"
 dependencies = [
  "awbrn-client",
  "awbrn-map",
+ "awbrn-render-bevy",
  "awbw-replay",
  "bevy",
 ]
@@ -554,6 +553,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "awbrn-render-bevy"
+version = "0.1.0"
+dependencies = [
+ "awbrn-bevy",
+ "awbrn-client",
+ "awbrn-content",
+ "awbrn-map",
+ "awbrn-types",
+ "awbw-replay",
+ "awbw-types",
+ "awvm-awbw",
+ "bevy",
+ "insta",
+ "serde_json",
+]
+
+[[package]]
 name = "awbrn-server"
 version = "0.1.0"
 dependencies = [
@@ -593,6 +609,7 @@ dependencies = [
  "awbrn-content",
  "awbrn-game",
  "awbrn-map",
+ "awbrn-render-bevy",
  "awbrn-types",
  "awbw-replay",
  "awbw-types",

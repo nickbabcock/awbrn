@@ -1,0 +1,30 @@
+[package]
+name = "awbrn-render-bevy"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+awbrn-client = { path = "../awbrn-client" }
+awbrn-content = { path = "../awbrn-content" }
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_log",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_window",
+]}
+
+[dev-dependencies]
+awbrn-bevy = { path = "../awbrn-bevy" }
+awbrn-map = { path = "../awbrn-map" }
+awbrn-types = { path = "../awbrn-types" }
+awbw-replay = { path = "../awbw-replay" }
+awbw-types = { path = "../awbw-types" }
+awvm-awbw = { path = "../awvm-awbw" }
+insta.workspace = true
+serde_json.workspace = true

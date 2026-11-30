@@ -1,7 +1,7 @@
 //! Scene tilings as a mesh with a repeating texture.
 
-use super::atlases::AtlasImages;
-use crate::scene::{SceneAtlas, SceneTiled};
+use crate::atlases::AtlasImages;
+use awbrn_client::scene::{SceneAtlas, SceneTiled};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor, TextureFormatPixelInfo};
 use bevy::math::Affine2;
@@ -135,9 +135,9 @@ fn repeating_tile(source: &Image, rect: URect) -> Image {
 
 #[cfg(test)]
 mod tests {
-    use super::super::atlases::TerrainAtlasResource;
-    use super::super::scene_test_app;
     use super::*;
+    use crate::atlases::TerrainAtlasResource;
+    use crate::scene_test_app;
     use bevy::mesh::VertexAttributeValues;
 
     /// An RGBA8 image whose texel at (x, y) is `[x, y, 0, 255]`.

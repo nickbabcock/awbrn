@@ -347,7 +347,7 @@ impl BevyApp {
                 asset_config.static_asset_urls,
             )));
 
-        app.add_plugins(awbrn_plugin);
+        app.add_plugins((awbrn_plugin, awbrn_render_bevy::BevyRenderPlugin));
         #[cfg(feature = "scene-extract")]
         app.add_plugins(awbrn_client::scene::extract::SceneExtractPlugin);
 

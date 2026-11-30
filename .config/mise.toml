@@ -136,6 +136,9 @@ description = "Lint the web and Rust code. Run before creating PR"
 depends = ["pnpm-install"]
 run = [
     "cargo clippy --all-targets --all-features --workspace -- -D warnings",
+    # Alone, the client builds without Bevy's sprite and render crates and
+    # can't name camera or window types. The workspace build unifies them in.
+    "cargo clippy --all-targets --all-features -p awbrn-client -- -D warnings",
     "pnpm run lint --deny-warnings"
 ]
 

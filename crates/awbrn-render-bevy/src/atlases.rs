@@ -1,7 +1,7 @@
 //! The images behind each [`SceneAtlas`], as Bevy assets.
 
-use crate::loading::StaticPathResolver;
-use crate::scene::{SceneAtlas, SceneFilter, SceneTextures};
+use awbrn_client::loading::StaticPathResolver;
+use awbrn_client::scene::{SceneAtlas, SceneFilter, SceneTextures};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageSampler;

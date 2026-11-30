@@ -1,14 +1,12 @@
 //! Scene sprites, quads and visibility as Bevy sprites and visibility.
 
-use super::atlases::AtlasImages;
-use crate::scene::{Rgba, SceneQuad, SceneSprite, SceneVisibility};
+use crate::atlases::AtlasImages;
+use awbrn_client::scene::{Rgba, SceneQuad, SceneSprite, SceneVisibility};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-impl From<Rgba> for Color {
-    fn from(c: Rgba) -> Self {
-        Color::srgba(c.r, c.g, c.b, c.a)
-    }
+pub(super) fn color(c: Rgba) -> Color {
+    Color::srgba(c.r, c.g, c.b, c.a)
 }
 
 pub(super) fn sync_sprites(
@@ -28,7 +26,7 @@ pub(super) fn sync_sprites(
                     layout: layout.clone(),
                     index: sprite.frame,
                 }),
-                color: sprite.tint.into(),
+                color: color(sprite.tint),
                 flip_x: sprite.flip_x,
                 custom_size: sprite.custom_size,
                 rect: sprite.rect,
@@ -44,9 +42,10 @@ pub(super) fn sync_quads(
     quads: Query<(Entity, &SceneQuad), Changed<SceneQuad>>,
 ) {
     for (entity, quad) in &quads {
-        commands
-            .entity(entity)
-            .try_insert((Sprite::from_color(quad.color, quad.size), Anchor::default()));
+        commands.entity(entity).try_insert((
+            Sprite::from_color(color(quad.color), quad.size),
+            Anchor::default(),
+        ));
     }
 }
 
@@ -87,21 +86,22 @@ pub(super) fn remove_sprites(
 
 #[cfg(test)]
 mod tests {
-    use super::super::atlases::UnitAtlasResource;
-    use super::super::scene_test_app;
     use super::*;
-    use crate::scene::{SceneAtlas, SceneFilter, SceneTexture, SceneTextures};
+    use crate::atlases::UnitAtlasResource;
+    use crate::scene_test_app;
+    use awbrn_client::scene::extract::{SceneExtract, SceneExtractPlugin, layout};
+    use awbrn_client::scene::{SceneAtlas, SceneFilter, SceneTexture, SceneTextures};
 
     #[test]
     fn converts_to_the_same_bevy_color() {
         let rgba = Rgba::new(0.18, 0.82, 0.9, 0.28);
-        assert_eq!(Color::from(rgba), Color::srgba(0.18, 0.82, 0.9, 0.28));
+        assert_eq!(color(rgba), Color::srgba(0.18, 0.82, 0.9, 0.28));
         assert_eq!(
-            Color::from(Rgba::rgb_u8(0x0a, 0x11, 0x28)),
+            color(Rgba::rgb_u8(0x0a, 0x11, 0x28)),
             Color::srgb_u8(0x0a, 0x11, 0x28)
         );
         assert_eq!(
-            Color::from(Rgba::WHITE.with_alpha(0.5)),
+            color(Rgba::WHITE.with_alpha(0.5)),
             Color::srgba(1.0, 1.0, 1.0, 0.5)
         );
     }
@@ -115,7 +115,7 @@ mod tests {
         ] {
             assert_eq!(
                 rgba.to_rgba8(),
-                Color::from(rgba).to_srgba().to_u8_array(),
+                color(rgba).to_srgba().to_u8_array(),
                 "{rgba:?}"
             );
         }
@@ -265,6 +265,24 @@ mod tests {
         );
     }
 
+    /// The editor hides a tile under a landing on the frame its sprite first
+    /// appears, and the sprite must not bring it back.
+    #[test]
+    fn a_sprite_hidden_on_its_first_frame_stays_hidden() {
+        let mut app = scene_test_app();
+        let entity = app
+            .world_mut()
+            .spawn((
+                SceneSprite::new(SceneAtlas::Terrain, 1),
+                SceneVisibility::Hidden,
+            ))
+            .id();
+        app.update();
+        let entity = app.world().entity(entity);
+        assert!(entity.contains::<Sprite>());
+        assert_eq!(entity.get::<Visibility>(), Some(&Visibility::Hidden));
+    }
+
     #[test]
     fn a_parent_that_loses_its_visibility_shows_its_children() {
         let mut app = scene_test_app();
@@ -325,5 +343,55 @@ mod tests {
         let sprite = entity.get::<Sprite>().unwrap();
         assert_eq!(sprite.custom_size, Some(Vec2::ONE));
         assert_eq!(sprite.texture_atlas, None);
+    }
+
+    /// Drains, and checks the extracted visibility against Bevy's.
+    fn shown(app: &mut App, entity: Entity) -> bool {
+        app.update();
+        app.world_mut().resource_mut::<SceneExtract>().drain();
+        let extract = app.world().resource::<SceneExtract>();
+        let id = extract.id(entity).unwrap() as usize;
+        let extracted = extract.nodes()[id * layout::STRIDE + layout::VISIBLE] == 1.0;
+        let bevy = app.world().get::<InheritedVisibility>(entity).unwrap();
+        assert_eq!(extracted, bevy.get(), "extracted and Bevy visibility");
+        extracted
+    }
+
+    #[test]
+    fn extracted_visibility_is_resolved_as_bevy_resolves_it() {
+        let mut app = scene_test_app();
+        app.add_plugins((
+            TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            SceneExtractPlugin,
+        ))
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>();
+        let sprite = || SceneSprite::new(SceneAtlas::Unit, 0);
+        let world = app.world_mut();
+        let hidden = world.spawn(SceneVisibility::Hidden).id();
+        let root = world.spawn(SceneVisibility::Visible).id();
+        let middle = world
+            .spawn((SceneVisibility::Inherited, ChildOf(hidden)))
+            .id();
+        let child = world.spawn((sprite(), ChildOf(middle))).id();
+        let pinned = (world.spawn((sprite(), SceneVisibility::Visible, ChildOf(hidden)))).id();
+        let orphan = world.spawn((sprite(), ChildOf(hidden))).id();
+        assert!(!shown(&mut app, child));
+        assert!(shown(&mut app, pinned));
+
+        app.world_mut().entity_mut(middle).insert(ChildOf(root));
+        assert!(shown(&mut app, child));
+        app.world_mut().entity_mut(middle).insert(ChildOf(hidden));
+        assert!(!shown(&mut app, child));
+
+        // Without its own visibility, the middle is a visible root.
+        app.world_mut()
+            .entity_mut(middle)
+            .remove::<SceneVisibility>();
+        assert!(shown(&mut app, child));
+
+        assert!(!shown(&mut app, orphan));
+        app.world_mut().entity_mut(orphan).remove::<ChildOf>();
+        assert!(shown(&mut app, orphan));
     }
 }

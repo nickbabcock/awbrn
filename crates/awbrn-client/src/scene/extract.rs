@@ -647,27 +647,16 @@ mod tests {
         assert_eq!(next.changed, [1]);
     }
 
-    /// Drains, and checks the extracted visibility against Bevy's.
-    #[allow(clippy::disallowed_types)]
     fn shown(app: &mut App, entity: Entity) -> bool {
         drain(app);
         let extract = app.world().resource::<SceneExtract>();
         let id = extract.id(entity).unwrap() as usize;
-        let extracted = extract.nodes()[id * layout::STRIDE + layout::VISIBLE] == 1.0;
-        let bevy = app.world().get::<InheritedVisibility>(entity).unwrap();
-        assert_eq!(extracted, bevy.get(), "extracted and Bevy visibility");
-        extracted
+        extract.nodes()[id * layout::STRIDE + layout::VISIBLE] == 1.0
     }
 
     #[test]
-    fn visibility_is_resolved_as_bevy_resolves_it() {
-        let mut app = crate::bevy_adapter::scene_test_app();
-        app.add_plugins((
-            TransformPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
-            SceneExtractPlugin,
-        ))
-        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>();
+    fn visibility_is_inherited_through_parents() {
+        let mut app = app();
         let world = app.world_mut();
         let hidden = world.spawn(SceneVisibility::Hidden).id();
         let root = world.spawn(SceneVisibility::Visible).id();

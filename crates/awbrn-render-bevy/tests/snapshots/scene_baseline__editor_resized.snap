@@ -1,5 +1,5 @@
 ---
-source: crates/awbrn-client/tests/scene_baseline.rs
+source: crates/awbrn-render-bevy/tests/scene_baseline.rs
 expression: render_scene(&mut app)
 ---
 camera at=(0,0,0) scale=0.25

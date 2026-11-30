@@ -1,6 +1,5 @@
 //! What Bevy draws, per scene, as text: the net that porting each visual to
 //! backend-neutral scene components must leave byte-identical.
-#![allow(clippy::disallowed_types)] // reads what Bevy draws
 
 #[path = "scene_baseline/extract.rs"]
 mod extract;
@@ -42,6 +41,7 @@ use awbrn_client::{
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbwMap, AwbwMapData, Pos};
+use awbrn_render_bevy::BevyRenderPlugin;
 use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, PropertyKind, VisualHp};
 use awbw_replay::AwbwGamePlayerId;
 use awbw_replay::game_models::CoPower;
@@ -105,6 +105,7 @@ fn scene_app_with<M>(plugins: impl bevy::app::Plugins<M>) -> App {
         TransformPlugin,
         bevy::camera::visibility::VisibilityPlugin,
         AwbrnPlugin::new(Arc::new(FixtureMaps)).with_static_asset_resolver(Arc::new(NoTextures)),
+        BevyRenderPlugin,
     ))
     .add_plugins(plugins);
     // The visibility pass bounds meshes, and the backdrop is one.

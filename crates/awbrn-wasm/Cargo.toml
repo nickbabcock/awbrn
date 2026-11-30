@@ -17,6 +17,7 @@ awbrn-client = { path = "../awbrn-client" }
 awbrn-content = { path = "../awbrn-content" }
 awbrn-game = { path = "../awbrn-game" }
 awbrn-map = { path = "../awbrn-map", features = ["typescript"] }
+awbrn-render-bevy = { path = "../awbrn-render-bevy" }
 awbrn-types = { path = "../awbrn-types", features = ["bevy", "typescript"] }
 awbw-types = { path = "../awbw-types" }
 awbw-replay = { path = "../awbw-replay" }

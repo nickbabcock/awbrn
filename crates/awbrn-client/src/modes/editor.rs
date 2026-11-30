@@ -869,10 +869,7 @@ mod tests {
     /// from a command to the tiles on the board, which is the part that has to
     /// hold whether or not anything is on screen.
     fn editor_world(width: u8, height: u8) -> App {
-        editor_world_in(App::new(), width, height)
-    }
-
-    fn editor_world_in(mut app: App, width: u8, height: u8) -> App {
+        let mut app = App::new();
         app.add_plugins(awbrn_bevy::GameWorldPlugin);
         app.init_resource::<EditorCommandQueue>()
             .add_message::<CameraCommand>()
@@ -1294,11 +1291,10 @@ mod tests {
     }
 
     /// An editor opened under the pointer hides the tile in the frame its
-    /// sprite first appears, which the adapter must not undo.
+    /// sprite first appears.
     #[test]
-    #[allow(clippy::disallowed_types)] // reads what the adapter drew
     fn a_landing_hides_its_tile_on_the_frame_the_board_is_drawn() {
-        let mut app = editor_world_in(crate::bevy_adapter::scene_test_app(), 5, 5);
+        let mut app = editor_world(5, 5);
         app.init_resource::<crate::features::ViewerVisibility>()
             .init_resource::<crate::features::FriendlyFactions>()
             .init_resource::<crate::features::weather::CurrentWeather>()
@@ -1333,8 +1329,8 @@ mod tests {
                 .contains::<crate::scene::SceneSprite>()
         );
         assert_eq!(
-            app.world().get::<Visibility>(plain),
-            Some(&Visibility::Hidden)
+            app.world().get::<SceneVisibility>(plain),
+            Some(&SceneVisibility::Hidden)
         );
     }
 

@@ -3,6 +3,7 @@ use awbrn_client::{
     AwbrnPlugin, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot, ProductionOptionsChanged,
     ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
 };
+use awbrn_render_bevy::BevyRenderPlugin;
 use bevy::{asset::AssetMetaCheck, prelude::*};
 use std::{fs, sync::Arc};
 
@@ -19,7 +20,10 @@ impl Plugin for AwbrnDesktopPlugin {
                     ..AssetPlugin::default()
                 }),
         )
-        .add_plugins(AwbrnPlugin::new(Arc::new(WebMapAssetPathResolver)))
+        .add_plugins((
+            AwbrnPlugin::new(Arc::new(WebMapAssetPathResolver)),
+            BevyRenderPlugin,
+        ))
         .insert_resource(EventSink::<NewDay>::new(|e| {
             info!("New Day: Day {}", e.day);
         }))

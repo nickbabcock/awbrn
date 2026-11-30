@@ -1,22 +1,21 @@
 //! Bevy's window and camera, kept in step with the client's view state, and
 //! the scene drawn as Bevy sprites and meshes.
-#![allow(clippy::disallowed_types)]
 
 mod atlases;
 mod sprites;
 mod tiled;
 
-use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
-use crate::scene::{SceneGlobals, SceneTextures, SceneTiled};
+use awbrn_client::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
+use awbrn_client::scene::{SceneGlobals, SceneTextures, SceneTiled};
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraUpdateSystems, ScalingMode};
 use bevy::prelude::*;
 
 #[derive(Debug)]
-pub struct BevyAdapterPlugin;
+pub struct BevyRenderPlugin;
 
-impl Plugin for BevyAdapterPlugin {
+impl Plugin for BevyRenderPlugin {
     fn build(&self, app: &mut App) {
         add_scene_systems(app);
         app.add_systems(Startup, (spawn_camera, atlases::load_atlases))
@@ -118,7 +117,7 @@ fn spawn_camera(mut commands: Commands, view: Res<ViewTransform>) {
 }
 
 fn clear_color_from_globals(mut commands: Commands, globals: Res<SceneGlobals>) {
-    commands.insert_resource(ClearColor(globals.clear_color.into()));
+    commands.insert_resource(ClearColor(sprites::color(globals.clear_color)));
 }
 
 fn viewport_from_window(windows: Query<&Window>, mut viewport: ResMut<Viewport>) {
@@ -187,7 +186,45 @@ fn camera_from_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use awbrn_client::AwbrnPlugin;
     use bevy::window::WindowResolution;
+
+    /// The adapter orders itself against Bevy's and the client's systems, and
+    /// a bad edge only shows once the schedules are built.
+    #[test]
+    fn every_schedule_builds() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::state::app::StatesPlugin,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                ..default()
+            },
+            TransformPlugin,
+            AwbrnPlugin::default(),
+            BevyRenderPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+
+        let world = app.world_mut();
+        let labels: Vec<_> = world
+            .resource::<Schedules>()
+            .iter()
+            .map(|(_, schedule)| schedule.label())
+            .collect();
+        for label in labels {
+            let mut schedule = world.resource_mut::<Schedules>().remove(label).unwrap();
+            schedule
+                .initialize(world)
+                .unwrap_or_else(|error| panic!("{label:?}: {error}"));
+            world.add_schedule(schedule);
+        }
+    }
 
     fn adapter_app() -> App {
         let mut app = App::new();

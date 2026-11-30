@@ -124,8 +124,15 @@ impl PendingLiveTransitions {
 #[derive(Resource, Clone)]
 pub(crate) struct MapPathResolver(pub(crate) Arc<dyn MapAssetPathResolver>);
 
+/// Where static assets live, for a backend that loads its own textures.
 #[derive(Resource, Clone)]
-pub(crate) struct StaticPathResolver(pub(crate) Arc<dyn StaticAssetPathResolver>);
+pub struct StaticPathResolver(pub Arc<dyn StaticAssetPathResolver>);
+
+impl std::fmt::Debug for StaticPathResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StaticPathResolver").finish_non_exhaustive()
+    }
+}
 
 #[derive(Resource)]
 pub(crate) struct MapAssetHandle(Handle<AwbwMapAsset>);

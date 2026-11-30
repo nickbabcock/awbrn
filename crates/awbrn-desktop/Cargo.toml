@@ -12,6 +12,7 @@ default = ["bevy/dynamic_linking"]
 [dependencies]
 awbrn-client = { path = "../awbrn-client" }
 awbrn-map = { path = "../awbrn-map" }
+awbrn-render-bevy = { path = "../awbrn-render-bevy" }
 awbw-replay = { path = "../awbw-replay" }
 bevy = { workspace = true, features = [
     "bevy_asset",

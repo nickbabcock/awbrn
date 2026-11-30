@@ -90,7 +90,6 @@ impl Plugin for AwbrnPlugin {
             // After the play mode, whose selection a reading follows.
             crate::modes::play::inspect::InspectionPlugin,
             crate::modes::editor::EditorPlugin,
-            crate::bevy_adapter::BevyAdapterPlugin,
         ));
 
         // Cross-plugin OnEnter(Complete) scheduling
@@ -135,13 +134,8 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
-            bevy::image::ImagePlugin::default(),
             bevy::state::app::StatesPlugin,
             bevy::input::InputPlugin,
-            bevy::window::WindowPlugin {
-                primary_window: None,
-                ..default()
-            },
             TransformPlugin,
             AwbrnPlugin::default(),
         ));
