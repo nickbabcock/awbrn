@@ -1,6 +1,6 @@
-#![allow(clippy::disallowed_types)] // ported in the terrain and units ports
 use crate::core::INACTIVE_UNIT_COLOR;
 use crate::modes::replay::navigation;
+use crate::scene::SceneSprite;
 use awbrn_bevy::world::{Faction, Unit};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_types::GraphicalMovement;
@@ -85,6 +85,7 @@ pub(crate) fn flip_x_for_movement(movement: GraphicalMovement, moving_right: boo
     matches!(movement, GraphicalMovement::Lateral) && !moving_right
 }
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn set_unit_pose(
     sprite: &mut Sprite,
     visual_state: UnitVisualState,
@@ -99,6 +100,7 @@ pub(crate) fn set_unit_pose(
     animation_frames
 }
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn set_unit_animation_state(
     commands: &mut Commands,
     entity: Entity,
@@ -121,6 +123,7 @@ pub(crate) fn set_unit_animation_state(
     }
 }
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn restore_unit_visual_state(
     commands: &mut Commands,
     entity: Entity,
@@ -149,6 +152,7 @@ pub(crate) fn ease_out_quint(progress: f32) -> f32 {
     1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(5)
 }
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut Sprite)>) {
     for (mut animation, mut sprite) in query.iter_mut() {
         animation.frame_timer.tick(time.delta());
@@ -183,17 +187,14 @@ pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &
 
 pub(crate) fn animate_terrain(
     time: Res<Time>,
-    mut query: Query<(&mut TerrainAnimation, &mut Sprite)>,
+    mut query: Query<(&mut TerrainAnimation, &mut SceneSprite)>,
 ) {
     for (mut animation, mut sprite) in query.iter_mut() {
         animation.frame_timer.tick(time.delta());
 
         if animation.frame_timer.just_finished() {
             animation.current_frame = (animation.current_frame + 1) % animation.frame_count;
-
-            if let Some(atlas) = &mut sprite.texture_atlas {
-                atlas.index = animation.start_index as usize + animation.current_frame as usize;
-            }
+            sprite.frame = animation.start_index as usize + animation.current_frame as usize;
 
             let next_duration = animation
                 .frame_durations

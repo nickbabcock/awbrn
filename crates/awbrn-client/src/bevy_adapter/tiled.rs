@@ -1,6 +1,6 @@
 //! Scene tilings as a mesh with a repeating texture.
 
-use super::atlases::{AtlasImages, TerrainAtlasResource};
+use super::atlases::AtlasImages;
 use crate::scene::{SceneAtlas, SceneTiled};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor, TextureFormatPixelInfo};
@@ -10,18 +10,28 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension};
 use bevy::sprite_render::AlphaMode2d;
 
-/// Each repeated part of a frame, cut once into its own image.
+/// Each repeated part of a frame, cut once into its own image, with the run
+/// of [`sync_tiled`] that cut it.
 #[derive(Debug, Resource, Default)]
-pub(super) struct TileImages(HashMap<(SceneAtlas, URect), Handle<Image>>);
+pub(super) struct TileImages {
+    tiles: HashMap<(SceneAtlas, URect), (Handle<Image>, u64)>,
+    run: u64,
+}
+
+/// A drawn tiling whose new tile was cut this frame. Bevy drops the old
+/// material at once but can wait a frame to prepare one whose image is that
+/// new, so the old mesh stays until the image has been out for a frame.
+#[derive(Component)]
+pub(super) struct AwaitingTile;
 
 /// A tiling is drawn once its atlas image has loaded, so one without a mesh is
 /// tried again each frame.
-type Undrawn = Or<(Changed<SceneTiled>, Without<Mesh2d>)>;
+type Undrawn = Or<(Changed<SceneTiled>, Without<Mesh2d>, With<AwaitingTile>)>;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_tiled(
     mut commands: Commands,
-    tilings: Query<(Entity, &SceneTiled), Undrawn>,
+    tilings: Query<(Entity, &SceneTiled, Has<Mesh2d>), Undrawn>,
     atlases: AtlasImages,
     layouts: Res<Assets<TextureAtlasLayout>>,
     mut images: ResMut<Assets<Image>>,
@@ -29,7 +39,9 @@ pub(super) fn sync_tiled(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    for (entity, tiled) in &tilings {
+    tiles.run += 1;
+    let run = tiles.run;
+    for (entity, tiled, drawn) in &tilings {
         let tile = atlases.get(tiled.atlas).and_then(|(image, layout)| {
             let frame = match layout {
                 Some(layout) => *layouts.get(layout)?.textures.get(tiled.frame)?,
@@ -38,27 +50,34 @@ pub(super) fn sync_tiled(
             let rect = tiled.rect.as_urect();
             let cut = URect::from_corners(frame.min + rect.min, frame.min + rect.max);
             let key = (tiled.atlas, cut);
-            if !tiles.0.contains_key(&key) {
+            if !tiles.tiles.contains_key(&key) {
                 let tile = repeating_tile(images.get(image)?, cut);
-                tiles.0.insert(key, images.add(tile));
+                tiles.tiles.insert(key, (images.add(tile), run));
             }
-            tiles.0.get(&key).cloned()
+            tiles.tiles.get(&key).cloned()
         });
-        let Some(tile) = tile else {
+        let Some((tile, cut_in)) = tile else {
             commands
                 .entity(entity)
-                .try_remove::<(Mesh2d, MeshMaterial2d<ColorMaterial>)>();
+                .try_remove::<(Mesh2d, MeshMaterial2d<ColorMaterial>, AwaitingTile)>();
             continue;
         };
-        commands.entity(entity).try_insert((
-            Mesh2d(meshes.add(Rectangle::from_size(tiled.size))),
-            MeshMaterial2d(materials.add(ColorMaterial {
-                texture: Some(tile),
-                uv_transform: Affine2::from_scale(tiled.size / tiled.rect.size()),
-                alpha_mode: AlphaMode2d::Opaque,
-                ..default()
-            })),
-        ));
+        if drawn && cut_in == run {
+            commands.entity(entity).try_insert(AwaitingTile);
+            continue;
+        }
+        commands
+            .entity(entity)
+            .try_insert((
+                Mesh2d(meshes.add(Rectangle::from_size(tiled.size))),
+                MeshMaterial2d(materials.add(ColorMaterial {
+                    texture: Some(tile),
+                    uv_transform: Affine2::from_scale(tiled.size / tiled.rect.size()),
+                    alpha_mode: AlphaMode2d::Opaque,
+                    ..default()
+                })),
+            ))
+            .try_remove::<AwaitingTile>();
     }
 }
 
@@ -71,7 +90,7 @@ pub(super) fn remove_tiled(
         if let Ok(false) = remaining.get(entity) {
             commands
                 .entity(entity)
-                .try_remove::<(Mesh2d, MeshMaterial2d<ColorMaterial>)>();
+                .try_remove::<(Mesh2d, MeshMaterial2d<ColorMaterial>, AwaitingTile)>();
         }
     }
 }
@@ -114,57 +133,9 @@ fn repeating_tile(source: &Image, rect: URect) -> Image {
     image
 }
 
-/// The map backdrop's plain tile in each weather, until the backdrop is drawn
-/// as a [`SceneTiled`].
-#[derive(Resource, Clone)]
-pub(crate) struct BackdropTexturesResource {
-    pub(crate) clear: Handle<Image>,
-    pub(crate) snow: Handle<Image>,
-    pub(crate) rain: Handle<Image>,
-}
-
-impl BackdropTexturesResource {
-    pub(crate) fn texture_for(&self, weather: awbrn_types::Weather) -> Handle<Image> {
-        match weather {
-            awbrn_types::Weather::Clear => self.clear.clone(),
-            awbrn_types::Weather::Snow => self.snow.clone(),
-            awbrn_types::Weather::Rain => self.rain.clone(),
-        }
-    }
-}
-
-pub(super) fn initialize_backdrop_textures(
-    mut commands: Commands,
-    terrain_atlas: Res<TerrainAtlasResource>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    let Some(atlas_image) = images.get(&terrain_atlas.texture) else {
-        return;
-    };
-    let [clear, snow, rain] = [
-        awbrn_types::Weather::Clear,
-        awbrn_types::Weather::Snow,
-        awbrn_types::Weather::Rain,
-    ]
-    .map(|weather| {
-        let rect = awbrn_content::plain_backdrop_rect(weather);
-        let min = UVec2::new(rect.x, rect.y);
-        repeating_tile(
-            atlas_image,
-            URect::from_corners(min, min + UVec2::new(rect.width, rect.height)),
-        )
-    });
-
-    commands.insert_resource(BackdropTexturesResource {
-        clear: images.add(clear),
-        snow: images.add(snow),
-        rain: images.add(rain),
-    });
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::scene_test_app;
+    use super::super::{TerrainAtlasResource, scene_test_app};
     use super::*;
     use bevy::mesh::VertexAttributeValues;
 
@@ -249,10 +220,19 @@ mod tests {
         assert_eq!(uv, Affine2::from_scale(Vec2::new(4.0, 4.0)));
         assert_eq!(mesh, Vec2::new(8.0, 4.0));
 
+        // A new tile is drawn a frame after it is cut, a cut one at once.
         app.world_mut().get_mut::<SceneTiled>(entity).unwrap().frame = 0;
         app.update();
         let (data, ..) = tile_of(&app, entity).unwrap();
+        assert_eq!(data, [2, 3, 0, 255, 3, 3, 0, 255]);
+        app.update();
+        let (data, ..) = tile_of(&app, entity).unwrap();
         assert_eq!(data, [0, 1, 0, 255, 1, 1, 0, 255]);
+
+        app.world_mut().get_mut::<SceneTiled>(entity).unwrap().frame = 3;
+        app.update();
+        let (data, ..) = tile_of(&app, entity).unwrap();
+        assert_eq!(data, [2, 3, 0, 255, 3, 3, 0, 255]);
 
         app.world_mut().entity_mut(entity).remove::<SceneTiled>();
         app.update();
@@ -262,47 +242,5 @@ mod tests {
                 .entity(entity)
                 .contains::<MeshMaterial2d<ColorMaterial>>()
         );
-    }
-
-    #[test]
-    fn the_backdrop_is_the_bottom_of_each_plain_cell() {
-        let mut app = scene_test_app();
-        app.add_systems(Update, initialize_backdrop_textures);
-        app.update();
-        assert!(!app.world().contains_resource::<BackdropTexturesResource>());
-
-        let width = awbrn_content::TILESHEET_COLUMNS * awbrn_content::TERRAIN_SPRITE_WIDTH;
-        let height = awbrn_content::TILESHEET_ROWS * awbrn_content::TERRAIN_SPRITE_HEIGHT;
-        load_terrain(&mut app, numbered_image(width, height));
-        app.update();
-
-        let backdrops = app.world().resource::<BackdropTexturesResource>().clone();
-        for weather in [
-            awbrn_types::Weather::Clear,
-            awbrn_types::Weather::Snow,
-            awbrn_types::Weather::Rain,
-        ] {
-            let images = app.world().resource::<Assets<Image>>();
-            let image = images.get(&backdrops.texture_for(weather)).unwrap();
-            let cell =
-                awbrn_content::spritesheet_index(weather, awbrn_types::GraphicalTerrain::Plain)
-                    .index() as u32;
-            let x = cell % awbrn_content::TILESHEET_COLUMNS * awbrn_content::TERRAIN_SPRITE_WIDTH;
-            let y = (cell / awbrn_content::TILESHEET_COLUMNS + 1)
-                * awbrn_content::TERRAIN_SPRITE_HEIGHT
-                - awbrn_content::TILE_SIZE;
-            assert_eq!(image.size(), UVec2::splat(awbrn_content::TILE_SIZE));
-            let texel = |dx: u32, dy: u32| image.pixel_bytes(UVec3::new(dx, dy, 0)).unwrap();
-            assert_eq!(texel(0, 0), [x as u8, y as u8, 0, 255], "{weather:?}");
-            assert_eq!(
-                texel(15, 15),
-                [(x + 15) as u8, (y + 15) as u8, 0, 255],
-                "{weather:?}"
-            );
-            let ImageSampler::Descriptor(sampler) = &image.sampler else {
-                panic!("a backdrop repeats");
-            };
-            assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
-        }
     }
 }

@@ -1,10 +1,9 @@
-#![allow(clippy::disallowed_types)] // ported in the fog overlay port
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
 use crate::core::{AppState, SpriteSize};
 use crate::features::visibility::ViewerVisibility;
-use crate::scene::{RenderLayer, Rgba};
+use crate::scene::{RenderLayer, Rgba, SceneQuad};
 use awbrn_bevy::world::GameMap;
 use awbrn_content::FOG_OVERLAY_ALPHA;
 
@@ -43,13 +42,13 @@ pub fn spawn_fog_overlay_tiles(
             commands.spawn((
                 FogOverlayTile,
                 FogTilePosition(pos),
-                Sprite::from_color(
-                    FOG_OVERLAY_COLOR,
-                    Vec2::new(
+                SceneQuad {
+                    size: Vec2::new(
                         FOG_OVERLAY_SPRITE_SIZE.width,
                         FOG_OVERLAY_SPRITE_SIZE.height,
                     ),
-                ),
+                    color: FOG_OVERLAY_COLOR,
+                },
                 FOG_OVERLAY_SPRITE_SIZE,
                 Transform::from_translation(world_pos),
             ));
@@ -59,15 +58,18 @@ pub fn spawn_fog_overlay_tiles(
 
 fn update_fog_overlay(
     visibility: Res<ViewerVisibility>,
-    mut query: Query<(&FogTilePosition, &mut Sprite), With<FogOverlayTile>>,
+    mut query: Query<(&FogTilePosition, &mut SceneQuad), With<FogOverlayTile>>,
 ) {
-    for (tile_pos, mut sprite) in &mut query {
+    for (tile_pos, mut quad) in &mut query {
         let target_alpha = if visibility.is_fogged(tile_pos.0) {
             FOG_OVERLAY_ALPHA
         } else {
             0.0
         };
-        sprite.color = FOG_OVERLAY_COLOR.with_alpha(target_alpha).into();
+        quad.set_if_neq(SceneQuad {
+            color: FOG_OVERLAY_COLOR.with_alpha(target_alpha),
+            ..*quad
+        });
     }
 }
 
@@ -145,10 +147,10 @@ mod tests {
 
         let mut query = app
             .world_mut()
-            .query_filtered::<&Sprite, With<FogOverlayTile>>();
-        for sprite in query.iter(app.world()) {
+            .query_filtered::<&SceneQuad, With<FogOverlayTile>>();
+        for quad in query.iter(app.world()) {
             assert!(
-                (sprite.color.alpha() - FOG_OVERLAY_ALPHA).abs() < f32::EPSILON,
+                (quad.color.a - FOG_OVERLAY_ALPHA).abs() < f32::EPSILON,
                 "fogged tile overlay alpha should be {}",
                 FOG_OVERLAY_ALPHA
             );
@@ -172,10 +174,10 @@ mod tests {
 
         let mut query = app
             .world_mut()
-            .query_filtered::<&Sprite, With<FogOverlayTile>>();
-        for sprite in query.iter(app.world()) {
+            .query_filtered::<&SceneQuad, With<FogOverlayTile>>();
+        for quad in query.iter(app.world()) {
             assert!(
-                sprite.color.alpha().abs() < f32::EPSILON,
+                quad.color.a.abs() < f32::EPSILON,
                 "inactive fog overlay alpha should be 0"
             );
         }
@@ -202,16 +204,16 @@ mod tests {
 
         let mut query = app
             .world_mut()
-            .query_filtered::<(&FogTilePosition, &Sprite), With<FogOverlayTile>>();
-        for (tile_pos, sprite) in query.iter(app.world()) {
+            .query_filtered::<(&FogTilePosition, &SceneQuad), With<FogOverlayTile>>();
+        for (tile_pos, quad) in query.iter(app.world()) {
             if tile_pos.0 == Pos::new(0, 0) {
                 assert!(
-                    sprite.color.alpha().abs() < f32::EPSILON,
+                    quad.color.a.abs() < f32::EPSILON,
                     "revealed tile should have alpha 0"
                 );
             } else {
                 assert!(
-                    (sprite.color.alpha() - FOG_OVERLAY_ALPHA).abs() < f32::EPSILON,
+                    (quad.color.a - FOG_OVERLAY_ALPHA).abs() < f32::EPSILON,
                     "hidden tile should have alpha {}",
                     FOG_OVERLAY_ALPHA
                 );

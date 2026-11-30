@@ -853,6 +853,7 @@ impl Plugin for EditorPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::SceneVisibility;
     use awbrn_map::editor::Connection;
     use awbrn_types::{GraphicalTerrain, PropertyKind};
 
@@ -869,7 +870,10 @@ mod tests {
     /// from a command to the tiles on the board, which is the part that has to
     /// hold whether or not anything is on screen.
     fn editor_world(width: u8, height: u8) -> App {
-        let mut app = App::new();
+        editor_world_in(App::new(), width, height)
+    }
+
+    fn editor_world_in(mut app: App, width: u8, height: u8) -> App {
         app.add_plugins(awbrn_bevy::GameWorldPlugin);
         app.init_resource::<EditorCommandQueue>()
             .add_message::<CameraCommand>()
@@ -1242,8 +1246,8 @@ mod tests {
             .terrain_entity(Pos::new(2, 2))
             .expect("the board holds this tile");
         assert_ne!(
-            app.world().get::<Visibility>(plain),
-            Some(&Visibility::Hidden),
+            app.world().get::<SceneVisibility>(plain),
+            Some(&SceneVisibility::Hidden),
             "a unit stands on the ground it lands on"
         );
     }
@@ -1287,16 +1291,60 @@ mod tests {
             GraphicalTerrain::Mountain
         );
         assert_eq!(
-            app.world().get::<Visibility>(mountain),
-            Some(&Visibility::Hidden)
+            app.world().get::<SceneVisibility>(mountain),
+            Some(&SceneVisibility::Hidden)
         );
 
         app.insert_resource(crate::features::input::KeyboardCursor(Some(Pos::new(0, 0))));
         app.update();
 
         assert_eq!(
-            app.world().get::<Visibility>(mountain),
-            Some(&Visibility::Inherited)
+            app.world().get::<SceneVisibility>(mountain),
+            Some(&SceneVisibility::Inherited)
+        );
+    }
+
+    /// An editor opened under the pointer hides the tile in the frame its
+    /// sprite first appears, which the adapter must not undo.
+    #[test]
+    fn a_landing_hides_its_tile_on_the_frame_the_board_is_drawn() {
+        let mut app = editor_world_in(crate::bevy_adapter::scene_test_app(), 5, 5);
+        app.init_resource::<crate::features::ViewerVisibility>()
+            .init_resource::<crate::features::FriendlyFactions>()
+            .init_resource::<crate::features::weather::CurrentWeather>()
+            .add_systems(
+                Update,
+                (
+                    crate::projection::project_terrain_render_state,
+                    crate::render::map::sync_changed_terrain_visuals,
+                )
+                    .chain(),
+            );
+        queue(
+            &mut app,
+            EditorCommand::SetBrush {
+                brush: Brush::Terrain {
+                    terrain: AwbwTerrain::Mountain,
+                },
+            },
+        );
+        run_editor_commands(app.world_mut());
+
+        draw_landings_at(&mut app, Pos::new(2, 2));
+
+        let plain = app
+            .world()
+            .resource::<BoardIndex>()
+            .terrain_entity(Pos::new(2, 2))
+            .expect("the board holds this tile");
+        assert!(
+            app.world()
+                .entity(plain)
+                .contains::<crate::scene::SceneSprite>()
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(plain),
+            Some(&Visibility::Hidden)
         );
     }
 

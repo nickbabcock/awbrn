@@ -7,7 +7,7 @@ use crate::bevy_adapter::{TerrainAtlasResource, UnitAtlasResource};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{GameMode, SpriteSize};
 use crate::features::input::BoardCursor;
-use crate::scene::{RenderLayer, Rgba};
+use crate::scene::{RenderLayer, Rgba, SceneVisibility};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{Dimensions, Pos};
@@ -258,10 +258,10 @@ pub(crate) struct UnderLanding;
 /// Shows again every tile a landing hid.
 pub(crate) fn uncover_tiles(
     mut commands: Commands,
-    mut covered: Query<(Entity, &mut Visibility), With<UnderLanding>>,
+    mut covered: Query<(Entity, &mut SceneVisibility), With<UnderLanding>>,
 ) {
     for (entity, mut visibility) in &mut covered {
-        visibility.set_if_neq(Visibility::Inherited);
+        visibility.set_if_neq(SceneVisibility::Inherited);
         commands.entity(entity).remove::<UnderLanding>();
     }
 }
@@ -282,7 +282,7 @@ pub(crate) fn draw_landings(
     unit_atlas: Res<UnitAtlasResource>,
     drawn: Query<Entity, With<LandingMark>>,
     placed: Query<&Transform, With<TerrainTile>>,
-    covered: Query<(Entity, &mut Visibility), With<UnderLanding>>,
+    covered: Query<(Entity, &mut SceneVisibility), With<UnderLanding>>,
     mut last: Local<Vec<Landing>>,
 ) {
     let landings = match cursor.tile() {
@@ -312,7 +312,7 @@ pub(crate) fn draw_landings(
         if let Some(entity) = tile {
             commands
                 .entity(entity)
-                .insert((UnderLanding, Visibility::Hidden));
+                .insert((UnderLanding, SceneVisibility::Hidden));
         }
         let ground = tile
             .and_then(|entity| placed.get(entity).ok())

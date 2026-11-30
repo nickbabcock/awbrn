@@ -7,10 +7,10 @@ mod sprites;
 mod tiled;
 
 pub(crate) use atlases::{TerrainAtlasResource, UiAtlasResource, UnitAtlasResource};
-pub(crate) use tiled::BackdropTexturesResource;
 
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::scene::{SceneTextures, SceneTiled};
+use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraUpdateSystems, ScalingMode};
 use bevy::prelude::*;
@@ -27,12 +27,6 @@ impl Plugin for BevyAdapterPlugin {
                 (viewport_from_window, pointer_from_cursor).chain(),
             )
             .add_systems(
-                Update,
-                tiled::initialize_backdrop_textures
-                    .run_if(resource_exists::<TerrainAtlasResource>)
-                    .run_if(not(resource_exists::<BackdropTexturesResource>)),
-            )
-            .add_systems(
                 PostUpdate,
                 camera_from_view
                     .before(TransformSystems::Propagate)
@@ -41,7 +35,9 @@ impl Plugin for BevyAdapterPlugin {
     }
 }
 
-/// Runs before Bevy bounds, propagates and culls what it draws.
+/// Runs before Bevy bounds, propagates and culls what it draws, and before
+/// asset events, so the images and meshes made here reach the renderer this
+/// frame.
 fn add_scene_systems(app: &mut App) {
     app.init_resource::<atlases::SceneTextureImages>()
         .init_resource::<tiled::TileImages>()
@@ -61,14 +57,15 @@ fn add_scene_systems(app: &mut App) {
                 .chain()
                 .before(TransformSystems::Propagate)
                 .before(VisibilitySystems::CalculateBounds)
-                .before(VisibilitySystems::VisibilityPropagate),
+                .before(VisibilitySystems::VisibilityPropagate)
+                .before(AssetEventSystems),
         );
 }
 
 /// The scene systems, with stand-in atlases: a ui, unit and terrain atlas of
 /// four 2×2 frames each, whose images are not loaded.
 #[cfg(test)]
-fn scene_test_app() -> App {
+pub(crate) fn scene_test_app() -> App {
     let mut app = App::new();
     app.init_resource::<Assets<Image>>()
         .init_resource::<Assets<TextureAtlasLayout>>()
