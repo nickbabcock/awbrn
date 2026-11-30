@@ -90,6 +90,7 @@ impl Plugin for AwbrnPlugin {
             // After the play mode, whose selection a reading follows.
             crate::modes::play::inspect::InspectionPlugin,
             crate::modes::editor::EditorPlugin,
+            crate::bevy_adapter::BevyAdapterPlugin,
         ));
 
         // Cross-plugin OnEnter(Complete) scheduling

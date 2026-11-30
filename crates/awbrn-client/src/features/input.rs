@@ -2,6 +2,7 @@ use crate::core::SpriteSize;
 use crate::core::coords::{
     LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
 };
+use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -169,7 +170,7 @@ pub struct KeyboardCursor(pub Option<Pos>);
 
 /// Give the cursor back to the pointer as soon as the pointer moves.
 pub(crate) fn release_keyboard_cursor_to_pointer(
-    mut moves: MessageReader<CursorMoved>,
+    mut moves: MessageReader<PointerMoved>,
     mut touches: MessageReader<TouchInput>,
     mut cursor: ResMut<KeyboardCursor>,
 ) {
@@ -204,9 +205,7 @@ pub(crate) fn spawn_tile_cursor(mut commands: Commands, ui_atlas: UiAtlas) {
 }
 
 fn update_tile_cursor(
-    windows: Query<&Window>,
-    camera_q: Query<(&Camera, &GlobalTransform)>,
-    game_map: Res<GameMap>,
+    projection: BoardProjection<'_>,
     keyboard_cursor: Res<KeyboardCursor>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
@@ -215,6 +214,7 @@ fn update_tile_cursor(
     let Ok((mut transform, mut visibility)) = cursor_q.single_mut() else {
         return;
     };
+    let game_map = &projection.game_map;
 
     // The keyboard names a tile rather than a point, so it needs none of the
     // projection below. It is also the only cursor a player steering with the
@@ -231,21 +231,12 @@ fn update_tile_cursor(
         return;
     }
 
-    let Ok(window) = windows.single() else {
+    let Some(cursor_pos) = projection.pointer.0 else {
         *visibility = Visibility::Hidden;
         return;
     };
-
-    let Ok((camera, camera_transform)) = camera_q.single() else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(cursor_pos) = window.cursor_position() else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(world_pos) =
-        LogicalPx::from_window_position(cursor_pos).to_world(camera, camera_transform)
+    let Some(world_pos) = LogicalPx::from_window_position(cursor_pos)
+        .to_world(&projection.viewport, &projection.view)
     else {
         *visibility = Visibility::Hidden;
         return;
@@ -506,7 +497,7 @@ fn hover_payload(key: &HoverKey) -> Option<HoveredTile> {
 
 /// Report the tile under the mouse when its visible information changes.
 fn emit_tile_hover_changed(
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     info: HoverInfo<'_, '_>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
@@ -538,30 +529,25 @@ fn emit_tile_hover_changed(
 
 /// Turning a point on the screen into a point on the board.
 ///
-/// Three queries travel together everywhere this is needed, so they travel as
-/// one parameter.
+/// These resources travel together everywhere this is needed, so they travel
+/// as one parameter.
 #[derive(SystemParam)]
-pub(crate) struct BoardProjection<'w, 's> {
-    windows: Query<'w, 's, &'static Window>,
-    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform)>,
+pub(crate) struct BoardProjection<'w> {
+    viewport: Res<'w, Viewport>,
+    view: Res<'w, ViewTransform>,
+    pointer: Res<'w, PointerPosition>,
     game_map: Res<'w, GameMap>,
 }
 
-impl BoardProjection<'_, '_> {
+impl BoardProjection<'_> {
     /// Where a viewport point lands in the world, when it is over the surface.
     pub(crate) fn world_at(&self, viewport: Vec2) -> Option<Vec2> {
-        let window = self.windows.single().ok()?;
-        if viewport.x < 0.0
-            || viewport.y < 0.0
-            || viewport.x > window.width()
-            || viewport.y > window.height()
-        {
+        if !self.viewport.contains(viewport) {
             return None;
         }
 
-        let (camera, transform) = self.cameras.single().ok()?;
         LogicalPx::from_window_position(viewport)
-            .to_world(camera, transform)
+            .to_world(&self.viewport, &self.view)
             .map(|world| world.to_vec2())
     }
 
@@ -579,21 +565,23 @@ impl BoardProjection<'_, '_> {
     /// This is `tile_at` run backwards, and it is what lets a menu open beside
     /// the tile it is about rather than beside the press that opened it.
     pub(crate) fn tile_viewport(&self, tile: Pos) -> Option<Vec2> {
-        let (camera, transform) = self.cameras.single().ok()?;
+        if self.viewport.is_empty() {
+            return None;
+        }
         let world = crate::core::coords::position_to_world_translation(
             &TILE_CORE_SPRITE_SIZE,
             tile,
             self.game_map.as_ref(),
         );
-        camera
-            .world_to_viewport(transform, Vec3::new(world.x, world.y, 0.0))
-            .ok()
+        Some(
+            self.view
+                .world_to_viewport(&self.viewport, world.truncate()),
+        )
     }
 
     /// The tile under the mouse cursor, when there is one over the board.
     pub(crate) fn pointer_tile(&self) -> Option<Pos> {
-        let cursor = self.windows.single().ok()?.cursor_position()?;
-        self.tile_at(cursor)
+        self.tile_at(self.pointer.0?)
     }
 }
 
@@ -603,12 +591,12 @@ impl BoardProjection<'_, '_> {
 /// moves the cursor must hold it mutably, and a system that only reads where the
 /// board is pointing must not stop it.
 #[derive(SystemParam)]
-pub(crate) struct BoardCursor<'w, 's> {
-    projection: BoardProjection<'w, 's>,
+pub(crate) struct BoardCursor<'w> {
+    projection: BoardProjection<'w>,
     keyboard: Res<'w, KeyboardCursor>,
 }
 
-impl BoardCursor<'_, '_> {
+impl BoardCursor<'_> {
     /// The tile the player is pointing at, by whichever cursor is steering.
     pub(crate) fn tile(&self) -> Option<Pos> {
         self.keyboard.0.or_else(|| self.projection.pointer_tile())
@@ -626,17 +614,15 @@ impl BoardCursor<'_, '_> {
 /// [`GESTURE_MOVE_THRESHOLD`] before a press becomes a drag, so neither can
 /// commit something the player was only reaching for.
 pub(crate) fn recognize_pointer_gestures(
-    projection: BoardProjection<'_, '_>,
+    projection: BoardProjection<'_>,
     mut button_reader: MessageReader<MouseButtonInput>,
-    mut cursor_reader: MessageReader<CursorMoved>,
+    mut cursor_reader: MessageReader<PointerMoved>,
     mut touch_reader: MessageReader<TouchInput>,
     mut state: ResMut<PointerState>,
     mut coarse: ResMut<PointerIsCoarse>,
     mut gestures: MessageWriter<PointerGesture>,
 ) {
-    let Ok(window) = projection.windows.single() else {
-        return;
-    };
+    let pointer = projection.pointer.0;
     let locate = |viewport: Vec2| projection.tile_at(viewport);
 
     let press = |state: &mut PointerState,
@@ -759,18 +745,14 @@ pub(crate) fn recognize_pointer_gestures(
         }
         match event.state {
             ButtonState::Pressed => {
-                let Some(viewport) = window.cursor_position() else {
+                let Some(viewport) = pointer else {
                     continue;
                 };
                 press(&mut state, &mut gestures, PointerId::Mouse, viewport, false);
             }
-            ButtonState::Released => release(
-                &mut state,
-                &mut gestures,
-                PointerId::Mouse,
-                window.cursor_position(),
-                false,
-            ),
+            ButtonState::Released => {
+                release(&mut state, &mut gestures, PointerId::Mouse, pointer, false)
+            }
         }
     }
 
@@ -942,7 +924,6 @@ mod tests {
     use awbrn_map::Dimensions;
     use awbrn_types::PlayerFaction;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::window::WindowResolution;
 
     fn hover_app() -> App {
         let mut app = App::new();
@@ -952,6 +933,9 @@ mod tests {
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<KeyboardCursor>();
+        app.init_resource::<Viewport>();
+        app.init_resource::<ViewTransform>();
+        app.init_resource::<PointerPosition>();
 
         for x in 0..2 {
             let position = Pos::new(x, 0);
@@ -1013,7 +997,7 @@ mod tests {
     #[test]
     fn a_moving_pointer_takes_the_cursor_back_from_the_keyboard() {
         let mut app = App::new();
-        app.add_message::<CursorMoved>();
+        app.add_message::<PointerMoved>();
         app.add_message::<TouchInput>();
         app.insert_resource(KeyboardCursor(Some(Pos::new(1, 1))));
         app.add_systems(Update, release_keyboard_cursor_to_pointer);
@@ -1025,10 +1009,8 @@ mod tests {
             "a still pointer takes nothing"
         );
 
-        app.world_mut().write_message(CursorMoved {
-            window: Entity::PLACEHOLDER,
+        app.world_mut().write_message(PointerMoved {
             position: Vec2::new(10.0, 10.0),
-            delta: None,
         });
         app.update();
         assert_eq!(app.world().resource::<KeyboardCursor>().0, None);
@@ -1048,12 +1030,10 @@ mod tests {
             .init_resource::<KeyboardCursor>()
             .insert_resource(PointerIsCoarse(true))
             .insert_resource(InspectedTile(Some(Pos::new(2, 1))))
+            .insert_resource(Viewport::from_physical(1280, 720, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(1.0, 1.0))))
             .add_systems(Update, update_tile_cursor);
-        let mut window = Window::default();
-        window.set_cursor_position(Some(Vec2::new(1.0, 1.0)));
-        app.world_mut().spawn(window);
-        app.world_mut()
-            .spawn((Camera::default(), GlobalTransform::default()));
         let cursor = app
             .world_mut()
             .spawn((Transform::default(), Visibility::Hidden, TileCursor))
@@ -1240,19 +1220,14 @@ mod tests {
             .init_resource::<PointerState>()
             .init_resource::<PointerIsCoarse>()
             .add_message::<MouseButtonInput>()
-            .add_message::<CursorMoved>()
+            .add_message::<PointerMoved>()
             .add_message::<TouchInput>()
             .add_message::<PointerGesture>()
+            .insert_resource(Viewport::from_physical(400, 300, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(100.0, 100.0))))
             .add_systems(Update, recognize_pointer_gestures);
-
-        let mut window = Window {
-            resolution: WindowResolution::new(400, 300),
-            ..default()
-        };
-        window.set_cursor_position(Some(Vec2::new(100.0, 100.0)));
-        let window_entity = app.world_mut().spawn(window).id();
-        app.world_mut()
-            .spawn((Camera::default(), GlobalTransform::default()));
+        let window_entity = Entity::PLACEHOLDER;
 
         app.world_mut()
             .resource_mut::<Messages<MouseButtonInput>>()
@@ -1264,11 +1239,7 @@ mod tests {
         app.update();
         assert!(app.world().resource::<PointerState>().primary.is_some());
 
-        app.world_mut()
-            .entity_mut(window_entity)
-            .get_mut::<Window>()
-            .unwrap()
-            .set_cursor_position(None);
+        app.world_mut().resource_mut::<PointerPosition>().0 = None;
         app.world_mut()
             .resource_mut::<Messages<MouseButtonInput>>()
             .write(MouseButtonInput {

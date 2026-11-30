@@ -38,6 +38,7 @@ use super::{
     handle_tap, select_unit, selectable_unit_at, turn_readiness, unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::view::{ViewTransform, Viewport};
 use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{EndTurnRequested, EventSink};
 use crate::features::input::{BoardProjection, KeyboardCursor};
@@ -112,7 +113,7 @@ fn on_board(tile: Pos, game_map: &GameMap) -> bool {
 /// at the origin instead would send the first arrow key to a corner.
 fn steering_tile(
     cursor: &KeyboardCursor,
-    projection: &BoardProjection<'_, '_>,
+    projection: &BoardProjection<'_>,
     selection: &PlaySelectionState<'_>,
     game_map: &GameMap,
 ) -> Option<Pos> {
@@ -228,7 +229,7 @@ fn cycle_units(
 /// units on the board would answer.
 #[derive(SystemParam)]
 pub(crate) struct KeyboardBoard<'w, 's> {
-    projection: BoardProjection<'w, 's>,
+    projection: BoardProjection<'w>,
     cursor: ResMut<'w, KeyboardCursor>,
     sites: Res<'w, BuildableSites>,
     end_turn: Option<Res<'w, EventSink<EndTurnRequested>>>,
@@ -353,8 +354,8 @@ pub(crate) fn handle_play_keyboard(
 pub(crate) fn follow_keyboard_cursor(
     cursor: Res<KeyboardCursor>,
     game_map: Res<GameMap>,
-    windows: Query<&Window>,
-    cameras: Query<(&Projection, &GlobalTransform), With<Camera>>,
+    viewport: Res<Viewport>,
+    view: Res<ViewTransform>,
     mut focus: MessageWriter<FocusBoardOn>,
 ) {
     if !cursor.is_changed() {
@@ -363,23 +364,15 @@ pub(crate) fn follow_keyboard_cursor(
     let Some(tile) = cursor.0 else {
         return;
     };
-    let (Ok(window), Ok((projection, camera_transform))) = (windows.single(), cameras.single())
-    else {
-        return;
-    };
-    let Projection::Orthographic(orthographic) = projection else {
-        return;
-    };
 
     let target =
         position_to_world_translation(&super::MOVE_RANGE_SPRITE_SIZE, tile, game_map.as_ref())
             .truncate();
-    let half_view =
-        Vec2::new(window.width(), window.height()) * 0.5 * orthographic.scale.max(f32::EPSILON);
+    let half_view = viewport.size * 0.5 * view.world_units_per_pixel().max(f32::EPSILON);
     let margin = Vec2::splat(TILE_SIZE * CURSOR_KEEP_IN_VIEW_TILES);
     let comfortable = (half_view - margin).max(Vec2::ZERO);
 
-    let offset = (target - camera_transform.translation().truncate()).abs();
+    let offset = (target - view.center).abs();
     if offset.x > comfortable.x || offset.y > comfortable.y {
         focus.write(FocusBoardOn { world: target });
     }

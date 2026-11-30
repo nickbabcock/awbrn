@@ -1178,6 +1178,9 @@ mod tests {
         app.init_resource::<Assets<Image>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(crate::features::input::KeyboardCursor(Some(pointer)))
+            .init_resource::<crate::core::view::Viewport>()
+            .init_resource::<crate::core::view::ViewTransform>()
+            .init_resource::<crate::core::view::PointerPosition>()
             .insert_resource(TerrainAtlasResource {
                 texture: Handle::default(),
                 layout: Handle::default(),

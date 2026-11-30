@@ -11,6 +11,7 @@ use awbrn_client::{
     TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
     UnloadCommandRequested,
     core::coords::LogicalPx,
+    core::view::{PointerMoved, PointerPosition, Viewport},
     editor_document, editor_is_open,
     features::{CameraCommand, ReducedMotion},
 };
@@ -277,7 +278,8 @@ impl BevyApp {
         let mut app = App::new();
         register_awbw_asset_source(&mut app);
 
-        let mut resolution = WindowResolution::new(display.width as u32, display.height as u32);
+        let (width, height) = (display.width as u32, display.height as u32);
+        let mut resolution = WindowResolution::new(width, height);
         resolution.set_scale_factor_override(Some(display.scale_factor));
 
         app.add_plugins(
@@ -311,6 +313,7 @@ impl BevyApp {
             )));
 
         app.add_plugins(awbrn_plugin);
+        app.insert_resource(Viewport::from_physical(width, height, display.scale_factor));
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -373,20 +376,20 @@ impl BevyApp {
         let size = size.to_rust()?;
         let world = self.app.world_mut();
         let scale_factor = size.scale_factor;
+        let (width, height) = (size.width as u32, size.height as u32);
+        world.insert_resource(Viewport::from_physical(width, height, scale_factor));
 
         if let Some(canvas) = world.get_non_send_mut::<OffscreenCanvas>() {
-            canvas.set_width(size.width as u32);
-            canvas.set_height(size.height as u32);
+            canvas.set_width(width);
+            canvas.set_height(height);
         }
 
-        // Update window resolutions
+        // Bevy still draws into the window, so it is sized with the canvas.
         for mut window in world.query::<&mut Window>().iter_mut(world) {
             window
                 .resolution
                 .set_scale_factor_override(Some(scale_factor));
-            window
-                .resolution
-                .set_physical_resolution(size.width as u32, size.height as u32);
+            window.resolution.set_physical_resolution(width, height);
         }
 
         // Find all the cameras and update their projections if they're orthographic
@@ -452,18 +455,10 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) {
         let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
         // x and y are CSS / logical pixels (offsetX / offsetY from the DOM PointerEvent).
         let position = LogicalPx::new(x, y).to_vec2();
-        let previous = update_cursor_position(world, window, Some(position));
-
-        let _ = world.write_message(CursorMoved {
-            window,
-            position,
-            delta: previous.map(|previous| position - previous),
-        });
+        world.insert_resource(PointerPosition(Some(position)));
+        let _ = world.write_message(PointerMoved { position });
     }
 
     #[wasm_bindgen]
@@ -498,13 +493,7 @@ impl BevyApp {
 
     #[wasm_bindgen]
     pub fn handle_mouse_leave(&mut self) {
-        let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
-
-        update_cursor_position(world, window, None);
-        let _ = world.write_message(CursorLeft { window });
+        self.app.world_mut().insert_resource(PointerPosition(None));
     }
 
     #[wasm_bindgen]
@@ -1059,24 +1048,6 @@ fn primary_window_entity(world: &mut World) -> Option<Entity> {
     };
 
     Some(window)
-}
-
-fn update_cursor_position(
-    world: &mut World,
-    window: Entity,
-    position: Option<Vec2>,
-) -> Option<Vec2> {
-    let previous = world
-        .get::<Window>(window)
-        .and_then(Window::cursor_position);
-
-    let Some(mut window_ref) = world.get_mut::<Window>(window) else {
-        warn!("Window entity {:?} missing for input event", window);
-        return previous;
-    };
-
-    window_ref.set_cursor_position(position);
-    previous
 }
 
 fn mouse_button_from_web(button: i16) -> MouseButton {

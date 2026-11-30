@@ -84,6 +84,34 @@ impl Plugin for RenderPlugin {
             map::MapVisualsPlugin,
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,
-        ));
+        ))
+        .add_systems(Startup, setup_unit_atlas);
     }
+}
+
+fn setup_unit_atlas(
+    mut commands: Commands,
+    asset_loader: crate::loading::ClientAssetLoader,
+    mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
+) {
+    let texture = asset_loader.load_unit_texture();
+    let layout = TextureAtlasLayout::from_grid(
+        UVec2::new(
+            awbrn_content::UNIT_SPRITE_WIDTH,
+            awbrn_content::UNIT_SPRITE_HEIGHT,
+        ),
+        awbrn_content::UNIT_SPRITESHEET_COLUMNS,
+        awbrn_content::UNIT_SPRITESHEET_ROWS,
+        Some(UVec2::new(
+            awbrn_content::UNIT_SPRITESHEET_PADDING_X,
+            awbrn_content::UNIT_SPRITESHEET_PADDING_Y,
+        )),
+        Some(UVec2::new(
+            awbrn_content::UNIT_SPRITESHEET_OFFSET_X,
+            awbrn_content::UNIT_SPRITESHEET_OFFSET_Y,
+        )),
+    );
+    let layout = texture_atlas_layouts.add(layout);
+
+    commands.insert_resource(UnitAtlasResource { texture, layout });
 }

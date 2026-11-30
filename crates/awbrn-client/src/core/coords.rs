@@ -27,6 +27,7 @@ use awbrn_map::Pos;
 use bevy::prelude::*;
 
 use crate::core::SpriteSize;
+use crate::core::view::{ViewTransform, Viewport};
 
 /// The size in logical pixels of one tile cell.
 pub const TILE_SIZE: f32 = 16.0;
@@ -36,7 +37,7 @@ pub const TILE_SIZE: f32 = 16.0;
 /// - Origin: canvas top-left
 /// - Y axis: down
 ///
-/// This is the space of `Window::cursor_position()`, Bevy's `CursorMoved.position`,
+/// This is the space of [`PointerPosition`](crate::core::view::PointerPosition), touch events,
 /// and JS pointer events (`offsetX` / `offsetY`).
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq, Default)]
@@ -47,8 +48,8 @@ impl LogicalPx {
         Self(Vec2::new(x, y))
     }
 
-    /// Wrap a `Vec2` obtained from `Window::cursor_position()` or a Bevy
-    /// cursor/touch event (both already in logical-pixel space).
+    /// Wrap a `Vec2` from the pointer position or a touch event (both already
+    /// in logical-pixel space).
     pub fn from_window_position(v: Vec2) -> Self {
         Self(v)
     }
@@ -61,20 +62,17 @@ impl LogicalPx {
         self.0.y
     }
 
-    /// Unwrap for Bevy APIs that take logical pixels
-    /// (e.g., `Camera::viewport_to_world_2d`).
+    /// Unwrap for APIs that take logical pixels.
     pub fn to_vec2(self) -> Vec2 {
         self.0
     }
 
-    /// Project into Bevy world space via the given camera.
+    /// Project into world space through the board view.
     ///
-    /// Returns `None` if the position is outside the camera's viewport.
-    pub fn to_world(self, camera: &Camera, camera_transform: &GlobalTransform) -> Option<WorldPos> {
-        camera
-            .viewport_to_world_2d(camera_transform, self.0)
-            .ok()
-            .map(WorldPos::from_bevy)
+    /// Returns `None` while the viewport has no size.
+    pub fn to_world(self, viewport: &Viewport, view: &ViewTransform) -> Option<WorldPos> {
+        (!viewport.is_empty())
+            .then(|| WorldPos::from_bevy(view.viewport_to_world(viewport, self.0)))
     }
 }
 
@@ -129,7 +127,7 @@ impl WorldPos {
     }
 
     /// Wrap a raw `Vec2` from a Bevy world-space API
-    /// (e.g., after `Camera::viewport_to_world_2d` or `Transform::translation.truncate()`).
+    /// (e.g., after [`ViewTransform::viewport_to_world`] or `Transform::translation.truncate()`).
     pub fn from_bevy(v: Vec2) -> Self {
         Self(v)
     }
