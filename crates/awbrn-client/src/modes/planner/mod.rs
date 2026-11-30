@@ -114,6 +114,10 @@ pub struct AreaStrikeBadge {
     pub number: u8,
 }
 
+/// A badge whose digit sprite is painted.
+#[derive(Component, Debug)]
+pub(crate) struct BadgeDigitPainted;
+
 /// The state of the planner board, and the strikes of the previewed power, in
 /// firing order.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -621,7 +625,7 @@ fn show_hp_after_strikes(world: &mut World, after: &HashMap<UnitId, u8>) {
 /// here, on the first frame that the atlas is ready.
 pub(crate) fn paint_badge_digits(
     mut commands: Commands,
-    badges: Query<(Entity, &AreaStrikeBadge), Without<Sprite>>,
+    badges: Query<(Entity, &AreaStrikeBadge), Without<BadgeDigitPainted>>,
     atlas: Option<Res<UiAtlasResource>>,
     atlas_assets: Option<Res<Assets<crate::UiAtlasAsset>>>,
 ) {
@@ -638,12 +642,15 @@ pub(crate) fn paint_badge_digits(
         let Some(index) = index_map.get(&format!("Healthv2/{}.png", badge.number)) else {
             continue;
         };
-        commands.entity(entity).insert(Sprite::from_atlas_image(
-            atlas.texture.clone(),
-            TextureAtlas {
-                layout: atlas.layout.clone(),
-                index: *index,
-            },
+        commands.entity(entity).insert((
+            Sprite::from_atlas_image(
+                atlas.texture.clone(),
+                TextureAtlas {
+                    layout: atlas.layout.clone(),
+                    index: *index,
+                },
+            ),
+            BadgeDigitPainted,
         ));
     }
 }

@@ -32,11 +32,10 @@ pub struct UnitPathAnimation {
     pub total_duration: Duration,
     pub elapsed: Duration,
     pub current_movement: GraphicalMovement,
-    pub idle_flip_x: bool,
 }
 
 impl UnitPathAnimation {
-    pub fn new(path: Vec<awbrn_map::Pos>, idle_flip_x: bool) -> Option<Self> {
+    pub fn new(path: Vec<awbrn_map::Pos>) -> Option<Self> {
         if path.len() < 2 {
             return None;
         }
@@ -50,7 +49,6 @@ impl UnitPathAnimation {
             motion,
             total_duration,
             elapsed: Duration::ZERO,
-            idle_flip_x,
         })
     }
 }
@@ -82,16 +80,8 @@ pub(crate) struct UnitVisualState {
     pub(crate) flip_x: bool,
 }
 
-pub(crate) fn flip_x_for_movement(idle_flip_x: bool, movement: GraphicalMovement) -> bool {
-    match movement {
-        GraphicalMovement::Idle => idle_flip_x,
-        GraphicalMovement::Up | GraphicalMovement::Down => false,
-        GraphicalMovement::Lateral => idle_flip_x,
-    }
-}
-
-pub(crate) fn flip_x_for_lateral_direction(moving_right: bool) -> bool {
-    !moving_right
+pub(crate) fn flip_x_for_movement(movement: GraphicalMovement, moving_right: bool) -> bool {
+    matches!(movement, GraphicalMovement::Lateral) && !moving_right
 }
 
 pub(crate) fn set_unit_pose(

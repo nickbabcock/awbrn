@@ -256,7 +256,7 @@ pub(crate) fn sync_projected_unit_render_state(
         let visual_state = UnitVisualState {
             unit: projected.unit,
             faction: projected.faction,
-            flip_x: sprite.flip_x,
+            flip_x: false,
         };
         restore_unit_visual_state(
             &mut commands,
@@ -335,12 +335,16 @@ fn align_unit_sprites(mut query: Query<(&Sprite, &SpriteSize, &mut Anchor), With
     }
 }
 
+/// Marks a unit whose sprite exists, so a rewritten `Unit` does not respawn it.
+#[derive(Component, Debug)]
+pub(crate) struct UnitVisualSpawned;
+
 /// Observer that handles unit spawning - creates the base sprite bundle.
 pub(crate) fn handle_unit_spawn(
     trigger: On<Insert<Unit>>,
     mut commands: Commands,
     unit_atlas: Res<UnitAtlasResource>,
-    query: Query<(&Unit, &Faction, Has<UnitActive>), Without<Sprite>>,
+    query: Query<(&Unit, &Faction, Has<UnitActive>), Without<UnitVisualSpawned>>,
 ) {
     let entity = trigger.entity;
     let Ok((unit, faction, has_active)) = query.get(entity) else {
@@ -372,9 +376,12 @@ pub(crate) fn handle_unit_spawn(
     );
     sprite.color = color;
 
-    commands
-        .entity(entity)
-        .insert((sprite, Anchor::default(), Visibility::Hidden));
+    commands.entity(entity).insert((
+        sprite,
+        Anchor::default(),
+        Visibility::Hidden,
+        UnitVisualSpawned,
+    ));
 }
 
 #[derive(Debug)]
@@ -612,71 +619,70 @@ mod tests {
             (Pos::new(0, 0), Pos::new(1, 0)),
             (Pos::new(1, 0), Pos::new(0, 0)),
         ] {
-            for idle_flip_x in [false, true] {
-                let mut app = App::new();
-                let mut map = GameMap::default();
-                map.set(awbrn_map::AwbrnMap::new(
-                    awbrn_map::Dimensions::new(2, 1),
-                    awbrn_types::GraphicalTerrain::Plain,
-                ));
-                let size = SpriteSize {
-                    width: 23.0,
-                    height: 24.0,
-                    z_index: 2,
-                };
-                let start = position_to_world_translation(&size, from, &map);
-                let end = position_to_world_translation(&size, to, &map);
-                app.insert_resource(map)
-                    .insert_resource(Time::<()>::default())
-                    .init_resource::<ReplayAdvanceLock>()
-                    .init_resource::<ViewerVisibility>()
-                    .add_systems(
-                        Update,
-                        (navigation::animate_unit_paths, align_unit_sprites).chain(),
-                    );
-                let entity = app
-                    .world_mut()
-                    .spawn((
-                        Unit(awbrn_types::Unit::Infantry),
-                        Faction(PlayerFaction::GreenEarth),
-                        Sprite::default(),
-                        Anchor::default(),
-                        size,
-                        Transform::from_translation(start),
-                        Visibility::Inherited,
-                        UnitPathAnimation::new(vec![from, to], idle_flip_x).unwrap(),
-                    ))
-                    .id();
+            let mut app = App::new();
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(2, 1),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            let size = SpriteSize {
+                width: 23.0,
+                height: 24.0,
+                z_index: 2,
+            };
+            let start = position_to_world_translation(&size, from, &map);
+            let end = position_to_world_translation(&size, to, &map);
+            app.insert_resource(map)
+                .insert_resource(Time::<()>::default())
+                .init_resource::<ReplayAdvanceLock>()
+                .init_resource::<ViewerVisibility>()
+                .add_systems(
+                    Update,
+                    (navigation::animate_unit_paths, align_unit_sprites).chain(),
+                );
+            let entity = app
+                .world_mut()
+                .spawn((
+                    Unit(awbrn_types::Unit::Infantry),
+                    Faction(PlayerFaction::GreenEarth),
+                    Sprite::default(),
+                    Anchor::default(),
+                    size,
+                    Transform::from_translation(start),
+                    Visibility::Inherited,
+                    UnitPathAnimation::new(vec![from, to]).unwrap(),
+                ))
+                .id();
 
-                for _ in 0..30 {
-                    app.world_mut()
-                        .resource_mut::<Time>()
-                        .advance_by(Duration::from_millis(10));
-                    app.update();
-                    let unit = app.world().entity(entity);
-                    let sprite = unit.get::<Sprite>().unwrap();
-                    let anchor = unit.get::<Anchor>().unwrap();
-                    let translation = unit.get::<Transform>().unwrap().translation;
-                    // A 16-pixel frame has 7 pixels of padding on its left.
-                    // The padding moves to the right when the frame is flipped.
-                    let padding = if sprite.flip_x {
-                        0.0
-                    } else {
-                        size.width - TILE_SIZE
-                    };
-                    let frame_left =
-                        translation.x - size.width / 2.0 - anchor.x * size.width + padding;
-                    let tile_left =
-                        translation.x + (size.width - TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
-                    assert!((frame_left - tile_left).abs() < 1e-5);
-                    assert!(translation.x >= start.x.min(end.x));
-                    assert!(translation.x <= start.x.max(end.x));
-                }
+            let mut flipped = false;
+            for _ in 0..30 {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(10));
+                app.update();
                 let unit = app.world().entity(entity);
-                assert!(unit.get::<UnitPathAnimation>().is_none());
-                assert_eq!(unit.get::<Transform>().unwrap().translation, end);
-                assert_eq!(unit.get::<Sprite>().unwrap().flip_x, idle_flip_x);
+                let sprite = unit.get::<Sprite>().unwrap();
+                flipped |= sprite.flip_x;
+                let anchor = unit.get::<Anchor>().unwrap();
+                let translation = unit.get::<Transform>().unwrap().translation;
+                // A 16-pixel frame has 7 pixels of padding on its left.
+                // The padding moves to the right when the frame is flipped.
+                let padding = if sprite.flip_x {
+                    0.0
+                } else {
+                    size.width - TILE_SIZE
+                };
+                let frame_left = translation.x - size.width / 2.0 - anchor.x * size.width + padding;
+                let tile_left = translation.x + (size.width - TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
+                assert!((frame_left - tile_left).abs() < 1e-5);
+                assert!(translation.x >= start.x.min(end.x));
+                assert!(translation.x <= start.x.max(end.x));
             }
+            assert_eq!(flipped, to.x < from.x);
+            let unit = app.world().entity(entity);
+            assert!(unit.get::<UnitPathAnimation>().is_none());
+            assert_eq!(unit.get::<Transform>().unwrap().translation, end);
+            assert!(!unit.get::<Sprite>().unwrap().flip_x);
         }
     }
 
