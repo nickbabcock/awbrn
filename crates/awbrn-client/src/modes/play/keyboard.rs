@@ -32,10 +32,12 @@
 //! menu is a page element and keeps its own keyboard, so a menu that is open
 //! holds the cursor and none of this runs.
 
+use super::pointer::{TileAnswer, handle_tap};
+use super::production::{BuildableSites, close_production_options};
 use super::{
-    BoardAnswers, BuildableSites, PlaySelectionState, PlayUnitSelectionParams, PointerPolicy,
-    ProductionOptionsParams, TileAnswer, clear_selection_state, close_production_options,
-    handle_tap, select_unit, selectable_unit_at, turn_readiness, unit_is_selectable,
+    BoardAnswers, PlaySelectionState, PlayUnitSelectionParams, PointerPolicy,
+    ProductionOptionsParams, clear_selection_state, select_unit, selectable_unit_at,
+    turn_readiness, unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::core::view::{ViewTransform, Viewport};
@@ -365,9 +367,12 @@ pub(crate) fn follow_keyboard_cursor(
         return;
     };
 
-    let target =
-        position_to_world_translation(&super::MOVE_RANGE_SPRITE_SIZE, tile, game_map.as_ref())
-            .truncate();
+    let target = position_to_world_translation(
+        &super::visuals::MOVE_RANGE_SPRITE_SIZE,
+        tile,
+        game_map.as_ref(),
+    )
+    .truncate();
     let half_view = viewport.size * 0.5 * view.world_units_per_pixel().max(f32::EPSILON);
     let margin = Vec2::splat(TILE_SIZE * CURSOR_KEEP_IN_VIEW_TILES);
     let comfortable = (half_view - margin).max(Vec2::ZERO);
@@ -381,10 +386,21 @@ pub(crate) fn follow_keyboard_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::event_bus::{
+        Dismissal, ProductionOptionsChanged, UnitActionsChanged, UnloadCommandRequested,
+    };
+    use crate::modes::play::test_support::*;
+    use crate::modes::play::{
+        DropTargets, PendingMoveDestination, PlayUiPhase, ProposedMovePath, SelectedUnit,
+        UnitActionChosen, UnitActionDismissed,
+    };
     use awbrn_bevy::world::{BoardIndex, FriendlyFactions, UnitActive};
     use awbrn_map::Dimensions;
     use awbrn_types::PlayerFaction;
+    use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use bevy::ecs::system::RunSystemOnce;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
 
     /// The walk offers every unit before it offers the first base.
     ///
@@ -441,8 +457,12 @@ mod tests {
         ));
         let center = Pos::new(10, 10);
         let target_of = |tile| {
-            position_to_world_translation(&super::super::MOVE_RANGE_SPRITE_SIZE, tile, &game_map)
-                .truncate()
+            position_to_world_translation(
+                &super::super::visuals::MOVE_RANGE_SPRITE_SIZE,
+                tile,
+                &game_map,
+            )
+            .truncate()
         };
         let view = ViewTransform {
             center: target_of(center),
@@ -468,5 +488,375 @@ mod tests {
         app.insert_resource(KeyboardCursor(Some(Pos::new(19, 19))));
         app.update();
         assert_eq!(focused(&mut app), [FocusBoardOn { world: far }]);
+    }
+
+    fn keyboard_cursor(app: &App) -> Option<Pos> {
+        app.world()
+            .resource::<crate::features::input::KeyboardCursor>()
+            .0
+    }
+
+    /// The arrows walk the cursor, and the board holds it at its own edge.
+    #[test]
+    fn arrow_keys_walk_the_cursor_within_the_board() {
+        let mut app = keyboard_board(5, 5);
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        // Nothing has been pointed at yet, so the cursor starts in the middle.
+        press_key(&mut app, KeyCode::ArrowRight);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 2)));
+
+        press_key(&mut app, KeyCode::KeyW);
+        press_key(&mut app, KeyCode::ArrowUp);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 0)));
+
+        // The top edge is an edge, not a wrap.
+        press_key(&mut app, KeyCode::ArrowUp);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 0)));
+    }
+
+    /// Tab picks up the next unit that can still act, and wraps.
+    #[test]
+    fn tab_cycles_the_units_that_can_still_act() {
+        let mut app = keyboard_board(6, 6);
+        let first = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let second = spawn_unit(
+            &mut app,
+            Pos::new(4, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        // Neither of these may be given an order, so neither is offered.
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(first)
+        );
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(1, 1)));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(second)
+        );
+
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(first),
+            "the cycle wraps"
+        );
+
+        press_key(&mut app, KeyCode::KeyQ);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(second),
+            "and walks backwards"
+        );
+    }
+
+    /// The walk stops on a base that can still build, and Enter opens it.
+    ///
+    /// A turn is spent on production as much as on movement, so a cycle that
+    /// only knew about units would walk the player past half of what they have
+    /// left to do.
+    #[test]
+    fn tab_stops_on_a_base_that_can_still_build() {
+        let fixture = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../spec/fixtures/commander/hachi-scop.json"),
+        )
+        .unwrap();
+        let mut fixture: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+        let state = &mut fixture["initial_state"];
+        state["board"]["tiles"][0][0]["owner"] = serde_json::json!("0");
+        state["players"][0]["id"] = serde_json::json!("0");
+        state["turn"]["active_player"] = serde_json::json!("0");
+        state["turn"]["order"][0] = serde_json::json!("0");
+        let state: State = serde_json::from_value(state.clone()).unwrap();
+        let recipient = state.players[0].id().clone();
+        let observation = observe(&AwbwVisibility, &state, &recipient).unwrap();
+
+        let mut app = play_test_app();
+        app.world_mut().remove_resource::<TestObservationSync>();
+        set_plain_map(&mut app, 1, 1);
+        let mut observations = awbrn_bevy::replay::RecipientObservations::default();
+        observations.set(vec![observation]);
+        app.world_mut().insert_resource(observations);
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayViewpoint::Player(PlayerId::from(
+                "0",
+            )));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<ProductionOptionsChanged>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(0, 0)));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::Idle,
+            "a base takes the cursor without taking a unit in hand"
+        );
+        assert!(
+            received
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|event| event.site.is_none()),
+            "walking past a base does not open the order that would take the keyboard"
+        );
+
+        press_key(&mut app, KeyCode::Enter);
+        let received = received.lock().unwrap();
+        let event = received.last().expect("production event");
+        assert_eq!(
+            event.site.as_ref().unwrap().facility,
+            awvm::ruleset::Terrain::City
+        );
+    }
+
+    /// The chord asks; it never ends the turn itself.
+    #[test]
+    fn ctrl_enter_asks_the_page_to_end_the_turn() {
+        let mut app = keyboard_board(5, 5);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<EndTurnRequested>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+
+        // Enter on its own answers the tile under the cursor, as it always does.
+        press_key(&mut app, KeyCode::Enter);
+        assert!(received.lock().unwrap().is_empty());
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        press_key(&mut app, KeyCode::Enter);
+
+        let received = received.lock().unwrap();
+        assert_eq!(
+            received.as_slice(),
+            [EndTurnRequested {
+                idle_units: 1,
+                free_sites: 0,
+            }],
+            "the ask carries what the turn still has in hand"
+        );
+    }
+
+    /// Shift+Tab is the page's, not the board's.
+    #[test]
+    fn shift_tab_leaves_the_board_alone() {
+        let mut app = keyboard_board(5, 5);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        press_key(&mut app, KeyCode::Tab);
+
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+    }
+
+    /// Walking to a tile and confirming proposes exactly that destination.
+    #[test]
+    fn arrows_route_the_selected_unit_and_enter_confirms_it() {
+        let mut app = keyboard_board(6, 6);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::ArrowRight);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 2)));
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            vec![Pos::new(2, 2), Pos::new(3, 2)]
+        );
+
+        press_key(&mut app, KeyCode::Enter);
+        let pending = app
+            .world()
+            .resource::<PendingMoveDestination>()
+            .0
+            .clone()
+            .expect("a destination was proposed");
+        assert_eq!(pending.unit, unit);
+        assert_eq!(pending.destination, Pos::new(3, 2));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "escape steps back one stage, as it does for a pointer"
+        );
+    }
+
+    /// Armed, the arrows aim the cargo and send nothing; Enter drops it.
+    /// Back and Escape still step back with the cursor on a drop tile, where
+    /// only a press outside the menu is read as the aim arriving.
+    #[test]
+    fn arrows_aim_an_armed_cargo_and_enter_drops_it() {
+        let mut app = keyboard_board(5, 5);
+        let apc = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(70),
+        );
+        let cargo = load(&mut app, apc, awbrn_types::Unit::Infantry, 99);
+        let sent = capture::<UnloadCommandRequested>(&mut app);
+        let menus = capture::<UnitActionsChanged>(&mut app);
+
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Enter);
+        let row = unload_row(&app);
+        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            menu.preselected,
+            Some(row),
+            "the caret opens on the lit cargo"
+        );
+        let arm = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<UnitActionChosen>>()
+                .write(UnitActionChosen { index: row });
+            app.update();
+        };
+        arm(&mut app);
+        press_key(&mut app, KeyCode::ArrowUp);
+        assert_eq!(
+            app.world().resource::<DropTargets>().aim,
+            Some(Pos::new(2, 1))
+        );
+        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(menu.aim.map(|aim| aim.row), Some(row));
+
+        for (how, armed) in [
+            (Dismissal::PressOutside, Some(row)),
+            (Dismissal::Back, None),
+        ] {
+            app.world_mut()
+                .resource_mut::<Messages<UnitActionDismissed>>()
+                .write(UnitActionDismissed(how));
+            app.update();
+            assert_eq!(
+                app.world().resource::<DropTargets>().armed,
+                armed,
+                "{how:?}"
+            );
+        }
+        arm(&mut app);
+        press_key(&mut app, KeyCode::ArrowUp);
+        assert!(sent.lock().unwrap().is_empty(), "arrows only aim");
+
+        press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            sent.lock().unwrap().as_slice(),
+            &[UnloadCommandRequested {
+                transport_id: unit_id_of(&app, apc),
+                cargo_id: unit_id_of(&app, cargo),
+                position: Pos::new(2, 1),
+            }]
+        );
+    }
+
+    /// A held key walks the cursor; it never gives the order twice.
+    #[test]
+    fn a_held_confirm_commits_once() {
+        let mut app = keyboard_board(6, 6);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::ArrowRight);
+        press_key_repeat(&mut app, KeyCode::ArrowRight, true);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 2)));
+
+        press_key(&mut app, KeyCode::Enter);
+        press_key_repeat(&mut app, KeyCode::Enter, true);
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected,
+            "the repeat did not answer the menu's tile as well"
+        );
     }
 }
