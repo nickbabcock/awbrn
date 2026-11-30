@@ -445,8 +445,20 @@ impl BevyApp {
         let world = self.app.world_mut();
         // x and y are CSS / logical pixels (offsetX / offsetY from the DOM PointerEvent).
         let position = LogicalPx::new(x, y).to_vec2();
-        let over = PointerPosition::over(world.resource::<Viewport>(), position);
-        world.insert_resource(over);
+        // The window, not the Viewport resource, so a move just after a resize
+        // is judged against the new size.
+        let mut windows = world.query::<&Window>();
+        let viewport = windows.single(world).map_or_else(
+            |_| *world.resource::<Viewport>(),
+            |window| {
+                Viewport::from_physical(
+                    window.physical_width(),
+                    window.physical_height(),
+                    window.scale_factor(),
+                )
+            },
+        );
+        world.insert_resource(PointerPosition::over(&viewport, position));
         let _ = world.write_message(PointerMoved { position });
     }
 
