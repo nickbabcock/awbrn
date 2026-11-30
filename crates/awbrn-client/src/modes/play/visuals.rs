@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_types)] // ported in the play overlay ports
 use super::production::BuildableSites;
 use super::{
     AttackTargets, DropTargets, MoveRange, OfferedActions, PendingMoveDestination, PlayUiPhase,
@@ -8,9 +7,9 @@ use crate::core::SpriteSize;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::features::event_bus::UnitOrder;
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
-use crate::render::UiAtlas;
 use crate::render::course_arrow::{COURSE_ARROW_SPRITE_SIZE, build_course_arrow_spawns};
-use crate::scene::{RenderLayer, Rgba};
+use crate::render::units::UnitLooks;
+use crate::scene::{RenderLayer, Rgba, SceneQuad, SceneSprite};
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{CarriedBy, GameMap, GraphicalHp};
 use awbrn_content::{UnitOverlay, unit_overlay_spec};
@@ -137,7 +136,10 @@ fn spawn_tile_glass(
 ) {
     commands.spawn((
         marker,
-        Sprite::from_color(glass.fill, Vec2::splat(TILE_SIZE)),
+        SceneQuad {
+            size: Vec2::splat(TILE_SIZE),
+            color: glass.fill,
+        },
         *size,
         Transform::from_translation(center),
     ));
@@ -153,7 +155,10 @@ fn spawn_tile_glass(
     for (edge_size, offset, color) in edges {
         commands.spawn((
             marker,
-            Sprite::from_color(color, edge_size),
+            SceneQuad {
+                size: edge_size,
+                color,
+            },
             Transform::from_translation(center + offset),
         ));
     }
@@ -215,7 +220,10 @@ pub(crate) fn sync_move_range_highlights(
         let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, position, &game_map);
         commands.spawn((
             MoveRangeHighlight,
-            Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
+            SceneQuad {
+                size: Vec2::splat(TILE_SIZE),
+                color: MOVE_RANGE_GLASS_COLOR,
+            },
             MOVE_RANGE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
@@ -253,14 +261,14 @@ pub(crate) fn sync_move_range_highlights(
             };
             commands.spawn((
                 MoveRangeHighlight,
-                Sprite::from_color(
-                    if is_light {
+                SceneQuad {
+                    size: edge_size,
+                    color: if is_light {
                         MOVE_RANGE_GLASS_LIGHT_EDGE
                     } else {
                         MOVE_RANGE_GLASS_DARK_EDGE
                     },
-                    edge_size,
-                ),
+                },
                 Transform::from_translation(center + offset),
             ));
         }
@@ -346,7 +354,10 @@ pub(crate) fn sync_drop_target_highlights(
         let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
         commands.spawn((
             DropTargetHighlight,
-            Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
+            SceneQuad {
+                size: Vec2::splat(TILE_SIZE),
+                color: MOVE_RANGE_GLASS_COLOR,
+            },
             MOVE_RANGE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
@@ -369,7 +380,7 @@ pub(crate) fn sync_drop_target_highlights(
         for (size, offset, color) in bars {
             commands.spawn((
                 DropTargetHighlight,
-                Sprite::from_color(color, size),
+                SceneQuad { size, color },
                 Transform::from_translation(center + offset.extend(0.01)),
             ));
         }
@@ -381,7 +392,6 @@ pub(crate) fn sync_proposed_path_arrows(
     game_map: Res<GameMap>,
     proposed: Res<ProposedMovePath>,
     drop: Res<DropTargets>,
-    ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
     mut was_hidden: Local<bool>,
 ) {
@@ -399,8 +409,10 @@ pub(crate) fn sync_proposed_path_arrows(
         return;
     }
     for spawn in build_course_arrow_spawns(&proposed.path) {
-        let mut sprite = ui_atlas.sprite_for(spawn.kind.sprite_name());
-        sprite.color = PROPOSED_PATH_COLOR.into();
+        let sprite = SceneSprite {
+            tint: PROPOSED_PATH_COLOR,
+            ..SceneSprite::ui(spawn.kind.sprite_name())
+        };
         let mut transform = Transform::from_translation(position_to_world_translation(
             &COURSE_ARROW_SPRITE_SIZE,
             spawn.position,
@@ -415,7 +427,6 @@ pub(crate) fn sync_attack_target_reticle(
     mut commands: Commands,
     game_map: Res<GameMap>,
     proposed: Res<ProposedMovePath>,
-    ui_atlas: UiAtlas,
     reticles: Query<Entity, With<AttackTargetReticle>>,
 ) {
     if !proposed.is_changed() {
@@ -430,7 +441,7 @@ pub(crate) fn sync_attack_target_reticle(
 
     commands.spawn((
         AttackTargetReticle,
-        ui_atlas.sprite_for("Effects/Target.png"),
+        SceneSprite::ui("Effects/Target.png"),
         Transform::from_translation(position_to_world_translation(
             &TARGET_RETICLE_SPRITE_SIZE,
             target,
@@ -476,7 +487,8 @@ pub(crate) fn sync_destination_ghost(
     mut commands: Commands,
     game_map: Res<GameMap>,
     pending: Res<PendingMoveDestination>,
-    sprites: Query<(&Sprite, &SpriteSize)>,
+    looks: UnitLooks<'_, '_>,
+    sizes: Query<&SpriteSize>,
     ghosts: Query<Entity, With<DestinationGhost>>,
 ) {
     if !pending.is_changed() {
@@ -491,7 +503,7 @@ pub(crate) fn sync_destination_ghost(
     if pending.destination == pending.origin {
         return;
     }
-    let Ok((sprite, sprite_size)) = sprites.get(pending.unit) else {
+    let (Some(look), Ok(sprite_size)) = (looks.get(pending.unit), sizes.get(pending.unit)) else {
         return;
     };
 
@@ -503,8 +515,10 @@ pub(crate) fn sync_destination_ghost(
         z_index: DESTINATION_GHOST_Z,
         ..*sprite_size
     };
-    let mut ghost = sprite.clone();
-    ghost.color = ghost.color.with_alpha(GHOST_ALPHA);
+    let ghost = SceneSprite {
+        tint: look.tint.with_alpha(GHOST_ALPHA),
+        ..look
+    };
     commands.spawn((
         DestinationGhost,
         ghost,
@@ -528,8 +542,8 @@ pub(crate) fn sync_drop_aim_ghost(
     game_map: Res<GameMap>,
     drop: Res<DropTargets>,
     offered: Res<OfferedActions>,
-    ui_atlas: UiAtlas,
-    cargo: Query<(&UnitId, &Sprite, &SpriteSize, Option<&GraphicalHp>), With<CarriedBy>>,
+    looks: UnitLooks<'_, '_>,
+    cargo: Query<(Entity, &UnitId, &SpriteSize, Option<&GraphicalHp>), With<CarriedBy>>,
     ghosts: Query<Entity, With<DropAimGhost>>,
 ) {
     if !drop.is_changed() && !offered.is_changed() {
@@ -547,8 +561,12 @@ pub(crate) fn sync_drop_aim_ghost(
     let Some((aim, cargo_id)) = aimed else {
         return;
     };
-    let Some((_, sprite, sprite_size, hp)) = cargo.iter().find(|(id, ..)| id.0.get() == cargo_id)
+    let Some((carried, _, sprite_size, hp)) =
+        cargo.iter().find(|(_, id, ..)| id.0.get() == cargo_id)
     else {
+        return;
+    };
+    let Some(look) = looks.get(carried) else {
         return;
     };
 
@@ -556,8 +574,10 @@ pub(crate) fn sync_drop_aim_ghost(
         z_index: DESTINATION_GHOST_Z,
         ..*sprite_size
     };
-    let mut ghost = sprite.clone();
-    ghost.color = Rgba::WHITE.with_alpha(DROP_GHOST_ALPHA).into();
+    let ghost = SceneSprite {
+        tint: Rgba::WHITE.with_alpha(DROP_GHOST_ALPHA),
+        ..look
+    };
     let mut entity = commands.spawn((
         DropAimGhost,
         ghost,
@@ -568,13 +588,13 @@ pub(crate) fn sync_drop_aim_ghost(
         .and_then(|hp| unit_overlay_spec(UnitOverlay::Health(hp)))
     {
         entity.with_child((
-            ui_atlas.sprite_for(&digit.sprite_name),
+            SceneSprite::ui(&digit.sprite_name),
             Transform::from_translation(Vec3::new(digit.offset.x, -digit.offset.y, 1.0)),
         ));
     }
     commands.spawn((
         DropAimGhost,
-        ui_atlas.sprite_for("Effects/TileCursor.png"),
+        SceneSprite::ui("Effects/TileCursor.png"),
         Transform::from_translation(position_to_world_translation(
             &TILE_CORE_SPRITE_SIZE,
             aim,

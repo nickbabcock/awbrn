@@ -10,7 +10,6 @@
 //! sits beside the selection, so it cannot reach a menu and cannot commit. The
 //! selection implies it: a commanded unit is an inspected unit, and the two
 //! draw the same fields, so a player learns one language rather than two.
-#![allow(clippy::disallowed_types)] // ported in the outline and glass ports
 
 use std::collections::HashSet;
 
@@ -27,7 +26,7 @@ use crate::render::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
     spawn_segment,
 };
-use crate::scene::Rgba;
+use crate::scene::{Rgba, SceneQuad};
 
 use crate::features::event_bus::{
     EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged,
@@ -822,10 +821,10 @@ pub(crate) fn sync_inspection_move_glass(
         let center = position_to_world_translation(&OUTLINE_SPRITE_SIZE, tile, &game_map);
         commands.spawn((
             InspectionMoveGlass,
-            Sprite::from_color(
-                super::visuals::MOVE_RANGE_GLASS_COLOR,
-                Vec2::splat(TILE_SIZE),
-            ),
+            SceneQuad {
+                size: Vec2::splat(TILE_SIZE),
+                color: super::visuals::MOVE_RANGE_GLASS_COLOR,
+            },
             OUTLINE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
@@ -844,7 +843,7 @@ pub(crate) fn sync_inspection_move_glass(
             };
             commands.spawn((
                 InspectionMoveGlass,
-                Sprite::from_color(color, size),
+                SceneQuad { size, color },
                 OUTLINE_SPRITE_SIZE,
                 Transform::from_translation(center + edge_offset(index) - Vec3::Z * 0.01),
             ));

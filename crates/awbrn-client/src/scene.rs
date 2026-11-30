@@ -95,6 +95,13 @@ impl SceneSprite {
             rect: None,
         }
     }
+
+    /// A UI atlas frame by name; panics if missing.
+    pub fn ui(name: &str) -> Self {
+        let frame = awbrn_content::ui_atlas_index(name)
+            .unwrap_or_else(|| panic!("{name} not found in UI atlas"));
+        Self::new(SceneAtlas::Ui, frame)
+    }
 }
 
 /// A plain rectangle of colour, centred on the translation. It replaces any

@@ -12,8 +12,7 @@ use crate::features::weather::CurrentWeather;
 use crate::projection::{
     ClientProjectionSet, ProjectedTerrainRenderState, ProjectedUnitRenderState,
 };
-use crate::render::UiAtlas;
-use crate::scene::RenderLayer;
+use crate::scene::{RenderLayer, SceneSprite, SceneVisibility};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     Ammo, BoardIndex, CaptureProgress, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,
@@ -192,26 +191,21 @@ pub struct ReturnToTouchFloor {
     pub tile: Pos,
 }
 
-fn tile_cursor_bundle(ui_atlas: UiAtlas) -> impl Bundle {
-    (
-        ui_atlas.sprite_for("Effects/TileCursor.png"),
+pub(crate) fn spawn_tile_cursor(mut commands: Commands) {
+    commands.spawn((
+        SceneSprite::ui("Effects/TileCursor.png"),
         Transform::from_translation(Vec3::new(0.0, 0.0, TILE_CORE_SPRITE_SIZE.z_index as f32)),
-        Visibility::Hidden,
+        SceneVisibility::Hidden,
         TileCursor,
-    )
+    ));
 }
 
-pub(crate) fn spawn_tile_cursor(mut commands: Commands, ui_atlas: UiAtlas) {
-    commands.spawn(tile_cursor_bundle(ui_atlas));
-}
-
-#[allow(clippy::disallowed_types)] // ported in the tile cursor port
 fn update_tile_cursor(
     projection: BoardProjection<'_>,
     keyboard_cursor: Res<KeyboardCursor>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
-    mut cursor_q: Query<(&mut Transform, &mut Visibility), With<TileCursor>>,
+    mut cursor_q: Query<(&mut Transform, &mut SceneVisibility), With<TileCursor>>,
 ) {
     let Ok((mut transform, mut visibility)) = cursor_q.single_mut() else {
         return;
@@ -229,22 +223,22 @@ fn update_tile_cursor(
         transform.translation.x = center.x;
         transform.translation.y = center.y;
         transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(SceneVisibility::Visible);
         return;
     }
 
     let Some(cursor_pos) = projection.pointer.0 else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(SceneVisibility::Hidden);
         return;
     };
     let Some(world_pos) = LogicalPx::from_window_position(cursor_pos)
         .to_world(&projection.viewport, &projection.view)
     else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(SceneVisibility::Hidden);
         return;
     };
     let Some(map_position) = world_pos.to_map_position(game_map.as_ref()) else {
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(SceneVisibility::Hidden);
         return;
     };
     let center =
@@ -253,7 +247,7 @@ fn update_tile_cursor(
     transform.translation.x = center.x;
     transform.translation.y = center.y;
     transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-    *visibility = Visibility::Visible;
+    visibility.set_if_neq(SceneVisibility::Visible);
 }
 
 type HoveredUnitQueryItem<'a> = (
@@ -1024,7 +1018,6 @@ mod tests {
     /// A finger's cursor stays on the tile it tapped. The point the finger
     /// left behind names another tile once the camera eases.
     #[test]
-    #[allow(clippy::disallowed_types)] // ported in the tile cursor port
     fn a_touch_cursor_stays_on_the_tapped_tile() {
         let mut app = App::new();
         let mut game_map = GameMap::default();
@@ -1042,7 +1035,7 @@ mod tests {
             .add_systems(Update, update_tile_cursor);
         let cursor = app
             .world_mut()
-            .spawn((Transform::default(), Visibility::Hidden, TileCursor))
+            .spawn((Transform::default(), SceneVisibility::Hidden, TileCursor))
             .id();
 
         app.update();
@@ -1053,7 +1046,10 @@ mod tests {
             app.world().resource::<GameMap>(),
         );
         let entity = app.world().entity(cursor);
-        assert_eq!(entity.get::<Visibility>(), Some(&Visibility::Visible));
+        assert_eq!(
+            entity.get::<SceneVisibility>(),
+            Some(&SceneVisibility::Visible)
+        );
         assert_eq!(
             entity.get::<Transform>().unwrap().translation.truncate(),
             expected.truncate()

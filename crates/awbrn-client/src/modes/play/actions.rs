@@ -1079,9 +1079,16 @@ mod tests {
             true,
             Some(99),
         );
-        app.world_mut()
-            .entity_mut(unit)
-            .insert((Sprite::default(), MOVE_RANGE_SPRITE_SIZE));
+        app.world_mut().entity_mut(unit).insert((
+            Sprite::from_atlas_image(
+                Handle::default(),
+                TextureAtlas {
+                    layout: Handle::default(),
+                    index: 0,
+                },
+            ),
+            MOVE_RANGE_SPRITE_SIZE,
+        ));
 
         click_tile(&mut app, origin);
         click_tile(&mut app, origin);

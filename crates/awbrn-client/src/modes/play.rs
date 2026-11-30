@@ -1,4 +1,4 @@
-use crate::core::coords::position_to_world_translation;
+use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode};
 use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{
@@ -39,10 +39,10 @@ use live::{apply_pending_live_transition, return_to_transport, send_chained_unlo
 use pointer::{aim_drop_at_cursor, claim_unit_drag, update_proposed_move_path};
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
-    MOVE_RANGE_SPRITE_SIZE, SelectionMarks, animate_attack_target_reticle,
-    sync_attack_target_highlights, sync_attack_target_reticle, sync_buildable_site_highlight,
-    sync_destination_ghost, sync_drop_aim_ghost, sync_drop_target_highlights,
-    sync_move_range_highlights, sync_proposed_path_arrows,
+    SelectionMarks, animate_attack_target_reticle, sync_attack_target_highlights,
+    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
+    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
+    sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -315,8 +315,8 @@ fn frame_selection(
         max = Pos::new(max.x.max(tile.x), max.y.max(tile.y));
     }
 
-    let low = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, min, game_map).truncate();
-    let high = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, max, game_map).truncate();
+    let low = tile_center_world_position(min, game_map).to_vec2();
+    let high = tile_center_world_position(max, game_map).to_vec2();
     focus.write(FocusBoardOn {
         world: (low + high) * 0.5,
     });
@@ -1038,16 +1038,10 @@ impl Plugin for PlayPlugin {
                         sync_attack_target_highlights,
                         sync_drop_target_highlights,
                     ),
+                    (sync_destination_ghost, sync_drop_aim_ghost),
+                    sync_proposed_path_arrows,
                     (
-                        sync_destination_ghost,
-                        sync_drop_aim_ghost
-                            .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
-                    ),
-                    sync_proposed_path_arrows
-                        .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
-                    (
-                        sync_attack_target_reticle
-                            .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
+                        sync_attack_target_reticle,
                         animate_attack_target_reticle.run_if(resource_exists::<Time>),
                     )
                         .chain(),

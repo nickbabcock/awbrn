@@ -1,7 +1,5 @@
-#![allow(clippy::disallowed_types)] // ported in the course arrow port
 use crate::core::SpriteSize;
 use crate::core::coords::position_to_world_translation;
-use crate::render::UiAtlas;
 use crate::render::animation::{
     Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_movement,
     restore_unit_visual_state, set_unit_animation_state,
@@ -9,6 +7,7 @@ use crate::render::animation::{
 use crate::render::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowSpriteKind, course_arrow_tip,
 };
+use crate::scene::{SceneSprite, SceneVisibility};
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{Faction, GameMap, Unit, UnitActive};
 use awbrn_map::Pos;
@@ -259,7 +258,6 @@ fn current_segment_and_progress(path_animation: &UnitPathAnimation) -> (usize, f
 pub(crate) fn spawn_pending_course_arrows(
     trigger: On<Insert<PendingCourseArrows>>,
     mut commands: Commands,
-    ui_atlas: UiAtlas,
     game_map: Res<GameMap>,
     query: Query<&PendingCourseArrows>,
     existing_arrows: Query<(Entity, &CourseArrowPiece)>,
@@ -290,9 +288,9 @@ pub(crate) fn spawn_pending_course_arrows(
         transform.scale = Vec3::splat(COURSE_ARROW_BASE_SCALE);
 
         commands.spawn((
-            ui_atlas.sprite_for(spawn.kind.sprite_name()),
+            SceneSprite::ui(spawn.kind.sprite_name()),
             transform,
-            Visibility::Hidden,
+            SceneVisibility::Hidden,
             CourseArrowPiece {
                 owner,
                 kind: spawn.kind,
@@ -315,18 +313,18 @@ pub(crate) fn animate_course_arrows(
         Entity,
         &mut CourseArrowPiece,
         &mut Transform,
-        &mut Visibility,
+        &mut SceneVisibility,
     )>,
 ) {
     for (entity, mut arrow, mut transform, mut visibility) in &mut query {
         arrow.elapsed += time.delta();
 
         if arrow.elapsed < arrow.start_delay {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(SceneVisibility::Hidden);
             continue;
         }
 
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(SceneVisibility::Visible);
         let visible_elapsed = arrow.elapsed.saturating_sub(arrow.start_delay);
         let reveal_progress = if arrow.reveal_duration.is_zero() {
             1.0
@@ -343,6 +341,7 @@ pub(crate) fn animate_course_arrows(
     }
 }
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 type UnitPathAnimationQuery<'w, 's> = Query<
     'w,
     's,
@@ -361,6 +360,7 @@ type UnitPathAnimationQuery<'w, 's> = Query<
     ),
 >;
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 pub(crate) fn animate_unit_paths(
     mut commands: Commands,
     time: Res<Time>,

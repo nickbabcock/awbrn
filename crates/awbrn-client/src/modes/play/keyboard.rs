@@ -39,7 +39,7 @@ use super::{
     ProductionOptionsParams, clear_selection_state, select_unit, selectable_unit_at,
     turn_readiness, unit_is_selectable,
 };
-use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::{ViewTransform, Viewport};
 use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{EndTurnRequested, EventSink};
@@ -367,12 +367,7 @@ pub(crate) fn follow_keyboard_cursor(
         return;
     };
 
-    let target = position_to_world_translation(
-        &super::visuals::MOVE_RANGE_SPRITE_SIZE,
-        tile,
-        game_map.as_ref(),
-    )
-    .truncate();
+    let target = tile_center_world_position(tile, game_map.as_ref()).to_vec2();
     let half_view = viewport.size * 0.5 * view.world_units_per_pixel().max(f32::EPSILON);
     let margin = Vec2::splat(TILE_SIZE * CURSOR_KEEP_IN_VIEW_TILES);
     let comfortable = (half_view - margin).max(Vec2::ZERO);
@@ -456,14 +451,7 @@ mod tests {
             awbrn_types::GraphicalTerrain::Plain,
         ));
         let center = Pos::new(10, 10);
-        let target_of = |tile| {
-            position_to_world_translation(
-                &super::super::visuals::MOVE_RANGE_SPRITE_SIZE,
-                tile,
-                &game_map,
-            )
-            .truncate()
-        };
+        let target_of = |tile| tile_center_world_position(tile, &game_map).to_vec2();
         let view = ViewTransform {
             center: target_of(center),
             scale: 2.0,

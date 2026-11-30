@@ -10,9 +10,11 @@ use crate::render::UiAtlas;
 use crate::render::animation::{
     Animation, UnitPathAnimation, UnitVisualState, restore_unit_visual_state,
 };
+use crate::scene::{Rgba, SceneAtlas, SceneSprite};
 use awbrn_bevy::world::{Faction, Unit, UnitActive};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
+use bevy::ecs::system::SystemParam;
 use bevy::sprite::Anchor;
 use bevy::{log, prelude::*};
 
@@ -337,6 +339,28 @@ fn align_unit_sprites(mut query: Query<(&Sprite, &SpriteSize, &mut Anchor), With
     }
 }
 
+/// A unit's current frame, tint and facing, centred, for drawing copies of it.
+/// Read off its Bevy sprite until units draw through the scene.
+#[derive(SystemParam)]
+pub(crate) struct UnitLooks<'w, 's> {
+    sprites: Query<'w, 's, &'static Sprite, With<Unit>>,
+}
+
+impl UnitLooks<'_, '_> {
+    pub(crate) fn get(&self, unit: Entity) -> Option<SceneSprite> {
+        let sprite = self.sprites.get(unit).ok()?;
+        let frame = sprite.texture_atlas.as_ref()?.index;
+        let tint = sprite.color.to_srgba();
+        Some(SceneSprite {
+            tint: Rgba::new(tint.red, tint.green, tint.blue, tint.alpha),
+            flip_x: sprite.flip_x,
+            custom_size: sprite.custom_size,
+            rect: sprite.rect,
+            ..SceneSprite::new(SceneAtlas::Unit, frame)
+        })
+    }
+}
+
 /// Marks a unit whose sprite exists, so a rewritten `Unit` does not respawn it.
 #[derive(Component, Debug)]
 pub(crate) struct UnitVisualSpawned;
@@ -633,6 +657,31 @@ mod tests {
         assert_eq!(animation.start_index, expected.start_index());
         assert_eq!(animation.frame_durations, expected.raw());
         assert_eq!(animation.current_frame, 0);
+    }
+
+    #[test]
+    fn a_units_look_carries_its_frame_tint_and_facing() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = unit_render_test_app();
+        let entity = spawn_test_unit(&mut app, PlayerFaction::GreenEarth, false);
+        app.update();
+        let mut sprite = app.world_mut().get_mut::<Sprite>(entity).unwrap();
+        sprite.flip_x = true;
+        let frame = sprite.texture_atlas.as_ref().unwrap().index;
+
+        let look = app
+            .world_mut()
+            .run_system_once(move |looks: UnitLooks| looks.get(entity))
+            .unwrap();
+        assert_eq!(
+            look,
+            Some(SceneSprite {
+                tint: INACTIVE_UNIT_COLOR,
+                flip_x: true,
+                ..SceneSprite::new(SceneAtlas::Unit, frame)
+            })
+        );
     }
 
     /// Transition sync rewrites `Unit` on every action.

@@ -3,7 +3,6 @@
 //! The inspection draws a unit's fire and vision fields with these helpers,
 //! and the move planner draws each strike area with them. One implementation
 //! keeps every field boundary on the board in the same form.
-#![allow(clippy::disallowed_types)] // ported in the outline port
 
 use std::collections::HashSet;
 
@@ -12,7 +11,7 @@ use bevy::prelude::*;
 
 use crate::core::SpriteSize;
 use crate::core::coords::TILE_SIZE;
-use crate::scene::{RenderLayer, Rgba};
+use crate::scene::{RenderLayer, Rgba, SceneQuad};
 
 /// Outlines share the movement field's layer and separate by their own depth,
 /// so the three fields stack in one predictable order.
@@ -56,16 +55,16 @@ pub(crate) fn spawn_segment<B: Bundle + Clone>(
 ) {
     commands.spawn((
         marker.clone(),
-        Sprite::from_color(
-            OUTLINE_CASING_COLOR,
-            size + Vec2::splat(OUTLINE_CASING_BLEED),
-        ),
+        SceneQuad {
+            size: size + Vec2::splat(OUTLINE_CASING_BLEED),
+            color: OUTLINE_CASING_COLOR,
+        },
         OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation - Vec3::Z * CASING_Z),
     ));
     commands.spawn((
         marker,
-        Sprite::from_color(color, size),
+        SceneQuad { size, color },
         OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation),
     ));
