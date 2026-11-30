@@ -1,11 +1,12 @@
 //! What the editor draws over the map: where a stroke would land, and where
 //! the board falls short of a match.
+#![allow(clippy::disallowed_types)] // ported in the editor marks port
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
+use crate::bevy_adapter::{TerrainAtlasResource, UnitAtlasResource};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{GameMode, SpriteSize};
 use crate::features::input::BoardCursor;
-use crate::render::{TerrainAtlasResource, UnitAtlasResource};
 use crate::scene::{RenderLayer, Rgba};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};

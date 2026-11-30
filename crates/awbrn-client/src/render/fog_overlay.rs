@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_types)] // ported in the fog overlay port
 use awbrn_map::Pos;
 use bevy::prelude::*;
 

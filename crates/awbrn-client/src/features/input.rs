@@ -205,6 +205,7 @@ pub(crate) fn spawn_tile_cursor(mut commands: Commands, ui_atlas: UiAtlas) {
     commands.spawn(tile_cursor_bundle(ui_atlas));
 }
 
+#[allow(clippy::disallowed_types)] // ported in the tile cursor port
 fn update_tile_cursor(
     projection: BoardProjection<'_>,
     keyboard_cursor: Res<KeyboardCursor>,
@@ -1023,6 +1024,7 @@ mod tests {
     /// A finger's cursor stays on the tile it tapped. The point the finger
     /// left behind names another tile once the camera eases.
     #[test]
+    #[allow(clippy::disallowed_types)] // ported in the tile cursor port
     fn a_touch_cursor_stays_on_the_tapped_tile() {
         let mut app = App::new();
         let mut game_map = GameMap::default();

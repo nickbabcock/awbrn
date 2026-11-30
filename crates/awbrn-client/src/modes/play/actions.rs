@@ -1061,6 +1061,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_types)] // ported in the units port
     fn clicking_selected_units_tile_offers_in_place_actions_without_a_ghost() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 5);

@@ -1041,13 +1041,13 @@ impl Plugin for PlayPlugin {
                     (
                         sync_destination_ghost,
                         sync_drop_aim_ghost
-                            .run_if(resource_exists::<crate::render::UiAtlasResource>),
+                            .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
                     ),
                     sync_proposed_path_arrows
-                        .run_if(resource_exists::<crate::render::UiAtlasResource>),
+                        .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
                     (
                         sync_attack_target_reticle
-                            .run_if(resource_exists::<crate::render::UiAtlasResource>),
+                            .run_if(resource_exists::<crate::bevy_adapter::UiAtlasResource>),
                         animate_attack_target_reticle.run_if(resource_exists::<Time>),
                     )
                         .chain(),

@@ -1,13 +1,15 @@
+#![allow(clippy::disallowed_types)] // ported in the units port
+use crate::bevy_adapter::UnitAtlasResource;
 use crate::core::INACTIVE_UNIT_COLOR;
 use crate::core::SpriteSize;
 use crate::core::coords::TILE_SIZE;
 use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
+use crate::render::UiAtlas;
 use crate::render::animation::{
     Animation, UnitPathAnimation, UnitVisualState, restore_unit_visual_state,
 };
-use crate::render::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::{Faction, Unit, UnitActive};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
@@ -409,8 +411,8 @@ impl Plugin for UnitRenderingPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bevy_adapter::UiAtlasResource;
     use crate::projection::project_unit_render_state;
-    use crate::render::UiAtlasResource;
     use awbrn_bevy::world::{
         Ammo, CaptureProgress, CarriedBy, FriendlyFactions, Fuel, GraphicalHp, ViewerVisibility,
     };

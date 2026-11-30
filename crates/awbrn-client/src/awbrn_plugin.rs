@@ -101,7 +101,7 @@ impl Plugin for AwbrnPlugin {
         );
         app.add_systems(
             OnEnter(LoadingState::Complete),
-            crate::features::input::spawn_tile_cursor.after(crate::loading::setup_ui_atlas),
+            crate::features::input::spawn_tile_cursor,
         );
         app.add_systems(
             OnEnter(LoadingState::Complete),

@@ -1,6 +1,17 @@
-//! Bevy's window and camera, kept in step with the client's view state.
+//! Bevy's window and camera, kept in step with the client's view state, and
+//! the scene drawn as Bevy sprites and meshes.
+#![allow(clippy::disallowed_types)]
+
+mod atlases;
+mod sprites;
+mod tiled;
+
+pub(crate) use atlases::{TerrainAtlasResource, UiAtlasResource, UnitAtlasResource};
+pub(crate) use tiled::BackdropTexturesResource;
 
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
+use crate::scene::{SceneTextures, SceneTiled};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraUpdateSystems, ScalingMode};
 use bevy::prelude::*;
 
@@ -9,10 +20,17 @@ pub struct BevyAdapterPlugin;
 
 impl Plugin for BevyAdapterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_camera)
+        add_scene_systems(app);
+        app.add_systems(Startup, (spawn_camera, atlases::load_atlases))
             .add_systems(
                 PreUpdate,
                 (viewport_from_window, pointer_from_cursor).chain(),
+            )
+            .add_systems(
+                Update,
+                tiled::initialize_backdrop_textures
+                    .run_if(resource_exists::<TerrainAtlasResource>)
+                    .run_if(not(resource_exists::<BackdropTexturesResource>)),
             )
             .add_systems(
                 PostUpdate,
@@ -21,6 +39,71 @@ impl Plugin for BevyAdapterPlugin {
                     .before(CameraUpdateSystems),
             );
     }
+}
+
+/// Runs before Bevy bounds, propagates and culls what it draws.
+fn add_scene_systems(app: &mut App) {
+    app.init_resource::<atlases::SceneTextureImages>()
+        .init_resource::<tiled::TileImages>()
+        .add_systems(
+            PostUpdate,
+            (
+                atlases::realise_scene_textures.run_if(resource_changed::<SceneTextures>),
+                (
+                    sprites::remove_sprites,
+                    tiled::remove_tiled,
+                    sprites::sync_visibility,
+                    sprites::sync_sprites,
+                    sprites::sync_quads,
+                    tiled::sync_tiled.run_if(any_with_component::<SceneTiled>),
+                ),
+            )
+                .chain()
+                .before(TransformSystems::Propagate)
+                .before(VisibilitySystems::CalculateBounds)
+                .before(VisibilitySystems::VisibilityPropagate),
+        );
+}
+
+/// The scene systems, with stand-in atlases: a ui, unit and terrain atlas of
+/// four 2×2 frames each, whose images are not loaded.
+#[cfg(test)]
+fn scene_test_app() -> App {
+    let mut app = App::new();
+    app.init_resource::<Assets<Image>>()
+        .init_resource::<Assets<TextureAtlasLayout>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .init_resource::<SceneTextures>();
+    let world = app.world_mut();
+    let mut layout = || {
+        world
+            .resource_mut::<Assets<TextureAtlasLayout>>()
+            .add(TextureAtlasLayout::from_grid(
+                UVec2::splat(2),
+                2,
+                2,
+                None,
+                None,
+            ))
+    };
+    let (ui, unit, terrain) = (layout(), layout(), layout());
+    let mut image = || world.resource_mut::<Assets<Image>>().reserve_handle();
+    let (ui_image, unit_image, terrain_image) = (image(), image(), image());
+    app.insert_resource(UiAtlasResource {
+        texture: ui_image,
+        layout: ui,
+    })
+    .insert_resource(UnitAtlasResource {
+        texture: unit_image,
+        layout: unit,
+    })
+    .insert_resource(TerrainAtlasResource {
+        texture: terrain_image,
+        layout: terrain,
+    });
+    add_scene_systems(&mut app);
+    app
 }
 
 fn spawn_camera(mut commands: Commands, view: Res<ViewTransform>) {

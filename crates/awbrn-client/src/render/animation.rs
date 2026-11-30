@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_types)] // ported in the terrain and units ports
 use crate::core::INACTIVE_UNIT_COLOR;
 use crate::modes::replay::navigation;
 use awbrn_bevy::world::{Faction, Unit};

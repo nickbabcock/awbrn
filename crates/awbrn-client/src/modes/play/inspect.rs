@@ -10,6 +10,7 @@
 //! sits beside the selection, so it cannot reach a menu and cannot commit. The
 //! selection implies it: a commanded unit is an inspected unit, and the two
 //! draw the same fields, so a player learns one language rather than two.
+#![allow(clippy::disallowed_types)] // ported in the outline and glass ports
 
 use std::collections::HashSet;
 

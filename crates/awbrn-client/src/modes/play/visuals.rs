@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_types)] // ported in the play overlay ports
 use super::production::BuildableSites;
 use super::{
     AttackTargets, DropTargets, MoveRange, OfferedActions, PendingMoveDestination, PlayUiPhase,

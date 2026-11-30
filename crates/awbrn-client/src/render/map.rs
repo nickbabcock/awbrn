@@ -1,18 +1,15 @@
+#![allow(clippy::disallowed_types)] // ported in the terrain and backdrop port
+use crate::bevy_adapter::{BackdropTexturesResource, TerrainAtlasResource};
 use crate::core::AppState;
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
 use crate::features::weather::CurrentWeather;
-use crate::loading::ClientAssetLoader;
 use crate::projection::{ClientProjectionSet, ProjectedTerrainRenderState};
-use crate::render::TerrainAtlasResource;
 use crate::render::animation::TerrainAnimation;
 use crate::scene::RenderLayer;
 use awbrn_bevy::world::GameMap;
 use awbrn_types::GraphicalTerrain;
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor, TextureFormatPixelInfo};
 use bevy::math::Affine2;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension};
 use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
 use std::time::Duration;
@@ -22,67 +19,6 @@ pub struct MapBackdrop;
 
 #[derive(Component)]
 pub(crate) struct AnimatedTerrain;
-
-#[derive(Resource, Clone)]
-pub(crate) struct BackdropTexturesResource {
-    clear: Handle<Image>,
-    snow: Handle<Image>,
-    rain: Handle<Image>,
-}
-
-impl BackdropTexturesResource {
-    fn texture_for(&self, weather: awbrn_types::Weather) -> Handle<Image> {
-        match weather {
-            awbrn_types::Weather::Clear => self.clear.clone(),
-            awbrn_types::Weather::Snow => self.snow.clone(),
-            awbrn_types::Weather::Rain => self.rain.clone(),
-        }
-    }
-}
-
-pub(crate) fn setup_terrain_atlas(
-    mut commands: Commands,
-    asset_loader: ClientAssetLoader,
-    mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
-) {
-    let texture = asset_loader.load_terrain_texture();
-    let layout = texture_atlas_layouts.add(TextureAtlasLayout::from_grid(
-        UVec2::new(
-            awbrn_content::TERRAIN_SPRITE_WIDTH,
-            awbrn_content::TERRAIN_SPRITE_HEIGHT,
-        ),
-        awbrn_content::TILESHEET_COLUMNS,
-        awbrn_content::TILESHEET_ROWS,
-        None,
-        None,
-    ));
-
-    commands.insert_resource(TerrainAtlasResource { texture, layout });
-}
-
-pub(crate) fn initialize_backdrop_textures(
-    mut commands: Commands,
-    terrain_atlas: Res<TerrainAtlasResource>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    let (clear_image, snow_image, rain_image) = {
-        let Some(atlas_image) = images.get(&terrain_atlas.texture) else {
-            return;
-        };
-
-        (
-            extract_plain_backdrop_image(atlas_image, awbrn_types::Weather::Clear),
-            extract_plain_backdrop_image(atlas_image, awbrn_types::Weather::Snow),
-            extract_plain_backdrop_image(atlas_image, awbrn_types::Weather::Rain),
-        )
-    };
-
-    let clear = images.add(clear_image);
-    let snow = images.add(snow_image);
-    let rain = images.add(rain_image);
-
-    commands.insert_resource(BackdropTexturesResource { clear, snow, rain });
-}
 
 pub(crate) fn setup_map_backdrops(
     mut commands: Commands,
@@ -218,85 +154,37 @@ fn insert_terrain_visual(
     }
 }
 
-fn extract_plain_backdrop_image(source: &Image, weather: awbrn_types::Weather) -> Image {
-    let backdrop = awbrn_content::plain_backdrop_rect(weather);
-    let source_width = source.texture_descriptor.size.width as usize;
-    let pixel_size = source
-        .texture_descriptor
-        .format
-        .pixel_size()
-        .expect("terrain atlas image must use a byte-addressable texture format");
-    let source_data = source
-        .data
-        .as_ref()
-        .expect("terrain atlas image should have CPU-side pixel data");
-    let row_stride = source_width * pixel_size;
-    let copy_width = backdrop.width as usize * pixel_size;
-
-    let mut data = Vec::with_capacity((backdrop.width * backdrop.height) as usize * pixel_size);
-
-    for y in 0..backdrop.height {
-        let row_start =
-            (backdrop.y as usize + y as usize) * row_stride + backdrop.x as usize * pixel_size;
-        let row_end = row_start + copy_width;
-        data.extend_from_slice(&source_data[row_start..row_end]);
-    }
-
-    let mut image = Image::new(
-        Extent3d {
-            width: backdrop.width,
-            height: backdrop.height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        source.texture_descriptor.format,
-        RenderAssetUsages::default(),
-    );
-    let mut sampler = ImageSamplerDescriptor::nearest();
-    sampler.set_address_mode(ImageAddressMode::Repeat);
-    image.sampler = ImageSampler::Descriptor(sampler);
-    image
-}
-
 #[derive(Debug)]
 pub struct MapVisualsPlugin;
 
 impl Plugin for MapVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_terrain_atlas)
-            .add_systems(
-                Update,
-                initialize_backdrop_textures
-                    .run_if(resource_exists::<TerrainAtlasResource>)
-                    .run_if(not(resource_exists::<BackdropTexturesResource>)),
-            )
-            .add_systems(
-                Update,
-                setup_map_backdrops
-                    .run_if(resource_exists::<BackdropTexturesResource>)
-                    .run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                refresh_map_backdrop_on_weather_change
-                    .run_if(resource_exists::<BackdropTexturesResource>)
-                    .run_if(resource_changed::<CurrentWeather>)
-                    .run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                sync_changed_terrain_visuals
-                    .in_set(ClientProjectionSet::SyncRender)
-                    .run_if(resource_exists::<TerrainAtlasResource>),
-            )
-            .add_systems(
-                Update,
-                sync_all_terrain_visuals_on_weather_change
-                    .in_set(ClientProjectionSet::SyncRender)
-                    .run_if(resource_exists::<TerrainAtlasResource>)
-                    .run_if(resource_changed::<CurrentWeather>),
-            );
+        app.add_systems(
+            Update,
+            setup_map_backdrops
+                .run_if(resource_exists::<BackdropTexturesResource>)
+                .run_if(in_state(AppState::InGame)),
+        )
+        .add_systems(
+            Update,
+            refresh_map_backdrop_on_weather_change
+                .run_if(resource_exists::<BackdropTexturesResource>)
+                .run_if(resource_changed::<CurrentWeather>)
+                .run_if(in_state(AppState::InGame)),
+        )
+        .add_systems(
+            Update,
+            sync_changed_terrain_visuals
+                .in_set(ClientProjectionSet::SyncRender)
+                .run_if(resource_exists::<TerrainAtlasResource>),
+        )
+        .add_systems(
+            Update,
+            sync_all_terrain_visuals_on_weather_change
+                .in_set(ClientProjectionSet::SyncRender)
+                .run_if(resource_exists::<TerrainAtlasResource>)
+                .run_if(resource_changed::<CurrentWeather>),
+        );
     }
 }
 
@@ -526,69 +414,6 @@ mod tests {
             awbrn_content::spritesheet_index(Weather::Snow, GraphicalTerrain::Plain).index()
                 as usize
         );
-    }
-
-    #[test]
-    fn extracts_plain_backdrop_tile_from_bottom_of_atlas_cell() {
-        let mut atlas = Image::new(
-            Extent3d {
-                width: awbrn_content::TERRAIN_SPRITE_WIDTH * awbrn_content::TILESHEET_COLUMNS,
-                height: awbrn_content::TERRAIN_SPRITE_HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            vec![
-                0;
-                (awbrn_content::TERRAIN_SPRITE_WIDTH
-                    * awbrn_content::TILESHEET_COLUMNS
-                    * awbrn_content::TERRAIN_SPRITE_HEIGHT
-                    * 4) as usize
-            ],
-            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        );
-
-        let plain_index =
-            awbrn_content::spritesheet_index(Weather::Clear, GraphicalTerrain::Plain).index();
-        let col = u32::from(plain_index) % awbrn_content::TILESHEET_COLUMNS;
-        let x = col * awbrn_content::TERRAIN_SPRITE_WIDTH;
-
-        for y in 0..awbrn_content::TERRAIN_SPRITE_HEIGHT {
-            for dx in 0..awbrn_content::TERRAIN_SPRITE_WIDTH {
-                let pixel = atlas
-                    .pixel_bytes_mut(UVec3::new(x + dx, y, 0))
-                    .expect("pixel should be writable");
-                pixel.copy_from_slice(&[10, y as u8, 20, 255]);
-            }
-        }
-
-        let image = extract_plain_backdrop_image(&atlas, Weather::Clear);
-
-        assert_eq!(
-            image.texture_descriptor.size.width,
-            awbrn_content::TILE_SIZE
-        );
-        assert_eq!(
-            image.texture_descriptor.size.height,
-            awbrn_content::TILE_SIZE
-        );
-        assert_eq!(
-            image
-                .pixel_bytes(UVec3::new(0, 0, 0))
-                .expect("cropped pixel should exist"),
-            &[10, 16, 20, 255]
-        );
-        assert_eq!(
-            image
-                .pixel_bytes(UVec3::new(0, awbrn_content::TILE_SIZE - 1, 0))
-                .expect("cropped pixel should exist"),
-            &[10, 31, 20, 255]
-        );
-        let ImageSampler::Descriptor(sampler) = &image.sampler else {
-            panic!("backdrop image should use a custom repeat sampler");
-        };
-        assert_eq!(sampler.address_mode_u, ImageAddressMode::Repeat);
-        assert_eq!(sampler.address_mode_v, ImageAddressMode::Repeat);
     }
 
     #[test]

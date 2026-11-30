@@ -44,6 +44,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
+use crate::bevy_adapter::UiAtlasResource;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::core::{AppState, GameMode, LoadingState, SpriteSize};
 use crate::features::event_bus::{EventSink, js_player_id};
@@ -51,7 +52,6 @@ use crate::loading::{LiveMatchPlayer, MapAssetHandle};
 use crate::modes::play::PendingCommandRejected;
 use crate::modes::play::inspect::InspectedUnit;
 use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanceLock};
-use crate::render::UiAtlasResource;
 use crate::render::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
 use crate::render::units::HealthOverlayOverride;
 use crate::scene::{RenderLayer, Rgba};
@@ -624,6 +624,7 @@ fn show_hp_after_strikes(world: &mut World, after: &HashMap<UnitId, u8>) {
 ///
 /// The board can open before the UI atlas is ready, so a badge gets its digit
 /// here, on the first frame that the atlas is ready.
+#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 pub(crate) fn paint_badge_digits(
     mut commands: Commands,
     badges: Query<(Entity, &AreaStrikeBadge), Without<BadgeDigitPainted>>,
@@ -794,6 +795,7 @@ fn strike_area(strike: &PreviewedAreaStrike, game_map: &GameMap) -> HashSet<Pos>
 }
 
 /// Draw the shade, the outlines and the center marks of the strikes.
+#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_map: &GameMap) {
     let areas = strikes
         .iter()
@@ -869,6 +871,7 @@ const STRIKE_MARK_CORNERS: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1
 /// tile never cover each other. Brackets in the first strike's color fill the
 /// other corners, and make the tile read as an aim point and not as a
 /// selected tile.
+#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 fn spawn_center_marks(
     commands: &mut Commands,
     center: Pos,
@@ -953,6 +956,7 @@ pub(crate) fn close_planner_board(
     }
 }
 
+#[allow(clippy::disallowed_types)] // ported in the planner strike shades port
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -849,6 +849,7 @@ impl Plugin for EditorPlugin {
     }
 }
 
+#[allow(clippy::disallowed_types)] // ported in the editor marks port
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1174,7 +1175,7 @@ mod tests {
 
     /// Points the keyboard cursor at `pointer` and draws the landings there.
     fn draw_landings_at(app: &mut App, pointer: Pos) {
-        use crate::render::{TerrainAtlasResource, UnitAtlasResource};
+        use crate::bevy_adapter::{TerrainAtlasResource, UnitAtlasResource};
 
         app.init_resource::<Assets<Image>>()
             .init_resource::<ButtonInput<KeyCode>>()

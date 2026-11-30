@@ -1,6 +1,8 @@
 //! Backend-neutral vocabulary for what the client draws.
 
-use bevy::prelude::Color;
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
+use bevy::prelude::*;
 
 /// An sRGB-encoded colour with straight alpha.
 ///
@@ -34,12 +36,6 @@ impl Rgba {
     }
 }
 
-impl From<Rgba> for Color {
-    fn from(c: Rgba) -> Self {
-        Color::srgba(c.r, c.g, c.b, c.a)
-    }
-}
-
 /// Z-layer ordering for rendering. Higher values render on top.
 /// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.
 #[derive(Debug)]
@@ -58,21 +54,158 @@ impl RenderLayer {
     pub const CURSOR: i8 = 10;
 }
 
+/// Where a sprite's frames come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SceneAtlas {
+    Ui,
+    Unit,
+    Terrain,
+    /// A whole texture from [`SceneTextures`], with no frames.
+    Texture(SceneTextureId),
+}
+
+/// An image cut from an atlas frame, or a whole texture. It replaces any
+/// [`SceneQuad`]: an entity draws one thing.
+#[derive(Component, Debug, Clone, PartialEq)]
+#[require(Transform, SceneVisibility)]
+#[component(on_add = replaces::<Self, SceneQuad>)]
+pub struct SceneSprite {
+    pub atlas: SceneAtlas,
+    pub frame: usize,
+    pub tint: Rgba,
+    pub flip_x: bool,
+    /// The point placed at the translation, from -0.5 to 0.5 of the drawn
+    /// size on each axis, y up; zero is the centre.
+    pub anchor: Vec2,
+    /// The drawn size, when not the size of the frame.
+    pub custom_size: Option<Vec2>,
+    /// The part of the frame drawn, in texels from its top left.
+    pub rect: Option<Rect>,
+}
+
+impl SceneSprite {
+    pub fn new(atlas: SceneAtlas, frame: usize) -> Self {
+        Self {
+            atlas,
+            frame,
+            tint: Rgba::WHITE,
+            flip_x: false,
+            anchor: Vec2::ZERO,
+            custom_size: None,
+            rect: None,
+        }
+    }
+}
+
+/// A plain rectangle of colour, centred on the translation. It replaces any
+/// [`SceneSprite`].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[require(Transform, SceneVisibility)]
+#[component(on_add = replaces::<Self, SceneSprite>)]
+pub struct SceneQuad {
+    pub size: Vec2,
+    pub color: Rgba,
+}
+
+fn replaces<S: Component, T: Component>(mut world: DeferredWorld, context: HookContext) {
+    let entity = world.entity(context.entity);
+    let Some(old) = entity.get_change_ticks::<T>() else {
+        return;
+    };
+    // Added together, each would remove the other and nothing would be drawn.
+    debug_assert!(
+        entity.get_change_ticks::<S>().map(|new| new.added) != Some(old.added),
+        "{} and {} added to {} at once",
+        std::any::type_name::<S>(),
+        std::any::type_name::<T>(),
+        context.entity
+    );
+    world.commands().entity(context.entity).try_remove::<T>();
+}
+
+/// `rect` of an atlas frame repeated over `size`, centred on the translation.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[require(Transform, SceneVisibility)]
+pub struct SceneTiled {
+    pub atlas: SceneAtlas,
+    pub frame: usize,
+    /// The repeated part of the frame, in texels from its top left.
+    pub rect: Rect,
+    pub size: Vec2,
+}
+
+/// Whether an entity is drawn; `Inherited` follows its parent.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SceneVisibility {
+    #[default]
+    Inherited,
+    Visible,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SceneTextureId(u32);
+
+impl SceneTextureId {
+    /// The order the texture was added in, from zero.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneFilter {
+    Nearest,
+    Linear,
+}
+
+/// An image made at run time: sRGB-encoded RGBA8 with straight alpha, rows
+/// from the top.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneTexture {
+    pub size: UVec2,
+    pub rgba8: Vec<u8>,
+    pub filter: SceneFilter,
+}
+
+/// Every [`SceneTexture`] made so far. Textures are only ever added.
+#[derive(Resource, Debug, Default)]
+pub struct SceneTextures(Vec<SceneTexture>);
+
+impl SceneTextures {
+    pub fn add(&mut self, texture: SceneTexture) -> SceneTextureId {
+        assert_eq!(
+            texture.rgba8.len(),
+            (texture.size.x * texture.size.y * 4) as usize,
+            "texture data must match its size"
+        );
+        self.0.push(texture);
+        SceneTextureId(self.0.len() as u32 - 1)
+    }
+
+    /// Textures from `start` on, with their ids.
+    pub fn since(&self, start: usize) -> impl Iterator<Item = (SceneTextureId, &SceneTexture)> {
+        self.0
+            .iter()
+            .enumerate()
+            .skip(start)
+            .map(|(index, texture)| (SceneTextureId(index as u32), texture))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn converts_to_the_same_bevy_color() {
-        let rgba = Rgba::new(0.18, 0.82, 0.9, 0.28);
-        assert_eq!(Color::from(rgba), Color::srgba(0.18, 0.82, 0.9, 0.28));
-        assert_eq!(
-            Color::from(Rgba::rgb_u8(0x0a, 0x11, 0x28)),
-            Color::srgb_u8(0x0a, 0x11, 0x28)
-        );
-        assert_eq!(
-            Color::from(Rgba::WHITE.with_alpha(0.5)),
-            Color::srgba(1.0, 1.0, 1.0, 0.5)
-        );
+    #[should_panic(expected = "added to")]
+    fn a_sprite_and_a_quad_cannot_be_added_together() {
+        World::new().spawn((
+            SceneSprite::new(SceneAtlas::Ui, 0),
+            SceneQuad {
+                size: Vec2::ONE,
+                color: Rgba::WHITE,
+            },
+        ));
     }
 }

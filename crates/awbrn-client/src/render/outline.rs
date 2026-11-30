@@ -3,6 +3,7 @@
 //! The inspection draws a unit's fire and vision fields with these helpers,
 //! and the move planner draws each strike area with them. One implementation
 //! keeps every field boundary on the board in the same form.
+#![allow(clippy::disallowed_types)] // ported in the outline port
 
 use std::collections::HashSet;
 

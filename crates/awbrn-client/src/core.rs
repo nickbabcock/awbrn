@@ -62,6 +62,7 @@ pub(crate) fn on_map_position_insert(
 #[derive(Debug)]
 pub struct CorePlugin;
 
+#[allow(clippy::disallowed_types)] // ported in the units port
 impl Plugin for CorePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(GameWorldPlugin)
@@ -71,6 +72,7 @@ impl Plugin for CorePlugin {
             .init_resource::<view::Viewport>()
             .init_resource::<view::ViewTransform>()
             .init_resource::<view::PointerPosition>()
+            .init_resource::<crate::scene::SceneTextures>()
             .add_message::<view::PointerMoved>()
             .add_observer(on_map_position_insert);
 

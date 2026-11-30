@@ -1,7 +1,6 @@
 use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
-use crate::render::UiAtlasResource;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::co_portrait_by_awbw_id;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
@@ -146,9 +145,6 @@ impl MapAssetHandle {
 pub(crate) struct PendingLoadedMatchMap(AwbrnMap);
 
 #[derive(Resource)]
-pub(crate) struct UiAtlasTexture(Handle<Image>);
-
-#[derive(Resource)]
 struct PendingReplayLoadedEvent(ReplayLoaded);
 
 #[derive(SystemParam)]
@@ -169,7 +165,6 @@ impl LoadingTransitions<'_> {
 #[derive(SystemParam)]
 pub(crate) struct ClientAssetLoader<'w> {
     map_resolver: Res<'w, MapPathResolver>,
-    static_resolver: Res<'w, StaticPathResolver>,
     asset_server: Res<'w, AssetServer>,
 }
 
@@ -203,23 +198,6 @@ impl ClientAssetLoader<'_> {
     pub fn load_map(&self, map_id: u32) -> Handle<AwbwMapAsset> {
         let asset_path = self.map_resolver.0.resolve_path(map_id);
         self.asset_server.load(asset_path)
-    }
-
-    fn load_static<A: Asset>(&self, logical_path: &str) -> Handle<A> {
-        let asset_path = self.static_resolver.0.resolve_path(logical_path);
-        self.asset_server.load(asset_path)
-    }
-
-    pub fn load_ui_texture(&self) -> Handle<Image> {
-        self.load_static("textures/ui.png")
-    }
-
-    pub fn load_unit_texture(&self) -> Handle<Image> {
-        self.load_static("textures/units.png")
-    }
-
-    pub fn load_terrain_texture(&self) -> Handle<Image> {
-        self.load_static("textures/tiles.png")
     }
 }
 
@@ -553,27 +531,6 @@ fn replay_loaded_player(player: &AwbwPlayer, team_game: bool) -> ReplayLoadedPla
     }
 }
 
-// Requested at startup, like the unit and terrain textures, so it is in
-// flight before any board loads.
-fn load_ui_atlas_texture(mut commands: Commands, asset_loader: ClientAssetLoader) {
-    commands.insert_resource(UiAtlasTexture(asset_loader.load_ui_texture()));
-}
-
-pub(crate) fn setup_ui_atlas(
-    mut commands: Commands,
-    texture: Res<UiAtlasTexture>,
-    mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
-) {
-    let layout_handle = texture_atlas_layouts.add(crate::render::ui_atlas_layout());
-
-    commands.insert_resource(UiAtlasResource {
-        texture: texture.0.clone(),
-        layout: layout_handle,
-    });
-
-    info!("UI atlas resource initialized");
-}
-
 pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppState>>) {
     next_app_state.set(AppState::InGame);
 }
@@ -606,7 +563,6 @@ impl Plugin for LoadingPlugin {
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
             .insert_resource(MapPathResolver(Arc::clone(&self.map_resolver)))
             .insert_resource(StaticPathResolver(Arc::clone(&self.static_asset_resolver)))
-            .add_systems(Startup, load_ui_atlas_texture)
             .add_systems(
                 Update,
                 (
@@ -629,10 +585,7 @@ impl Plugin for LoadingPlugin {
                         .run_if(resource_exists::<PendingReplayLoadedEvent>),
                 ),
             )
-            .add_systems(
-                OnEnter(LoadingState::Complete),
-                (setup_ui_atlas, transition_to_in_game),
-            );
+            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game);
     }
 }
 

@@ -1,5 +1,6 @@
 //! What Bevy draws, per scene, as text: the net that porting each visual to
 //! backend-neutral scene components must leave byte-identical.
+#![allow(clippy::disallowed_types)] // reads what Bevy draws
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

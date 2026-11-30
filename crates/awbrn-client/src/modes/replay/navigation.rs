@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_types)] // ported in the course arrow port
 use crate::core::SpriteSize;
 use crate::core::coords::position_to_world_translation;
 use crate::render::UiAtlas;
