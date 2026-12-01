@@ -822,6 +822,7 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 marks::draw_landings
+                    .after(crate::features::camera::CameraSet)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>)
@@ -1178,6 +1179,9 @@ mod tests {
         app.init_resource::<Assets<Image>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(crate::features::input::KeyboardCursor(Some(pointer)))
+            .init_resource::<crate::core::view::Viewport>()
+            .init_resource::<crate::core::view::ViewTransform>()
+            .init_resource::<crate::core::view::PointerPosition>()
             .insert_resource(TerrainAtlasResource {
                 texture: Handle::default(),
                 layout: Handle::default(),

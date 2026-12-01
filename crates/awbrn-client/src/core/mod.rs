@@ -1,4 +1,5 @@
 pub mod coords;
+pub mod view;
 
 use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
@@ -83,6 +84,15 @@ impl Plugin for CorePlugin {
             .init_state::<AppState>()
             .init_state::<GameMode>()
             .add_sub_state::<LoadingState>()
+            .init_resource::<view::Viewport>()
+            .init_resource::<view::ViewTransform>()
+            .init_resource::<view::PointerPosition>()
+            .add_message::<view::PointerMoved>()
+            .add_message::<view::PointerInput>()
+            .add_systems(
+                PreUpdate,
+                view::track_pointer.in_set(view::ViewInputSystems),
+            )
             .add_observer(on_map_position_insert);
 
         // Register visual required components for game types defined in awbrn-bevy

@@ -11,6 +11,7 @@ use awbrn_client::{
     TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
     UnloadCommandRequested,
     core::coords::LogicalPx,
+    core::view::PointerInput,
     editor_document, editor_is_open,
     features::{CameraCommand, ReducedMotion},
 };
@@ -373,31 +374,21 @@ impl BevyApp {
         let size = size.to_rust()?;
         let world = self.app.world_mut();
         let scale_factor = size.scale_factor;
+        let (width, height) = (size.width as u32, size.height as u32);
 
         if let Some(canvas) = world.get_non_send_mut::<OffscreenCanvas>() {
-            canvas.set_width(size.width as u32);
-            canvas.set_height(size.height as u32);
+            canvas.set_width(width);
+            canvas.set_height(height);
         }
 
-        // Update window resolutions
+        // The Bevy adapter derives the client's viewport from this window.
         for mut window in world.query::<&mut Window>().iter_mut(world) {
             window
                 .resolution
                 .set_scale_factor_override(Some(scale_factor));
-            window
-                .resolution
-                .set_physical_resolution(size.width as u32, size.height as u32);
+            window.resolution.set_physical_resolution(width, height);
         }
 
-        // Find all the cameras and update their projections if they're orthographic
-        for (_camera, mut projection) in world.query::<(&Camera, &mut Projection)>().iter_mut(world)
-        {
-            if let Projection::Orthographic(ref mut ortho) = *projection {
-                ortho.scaling_mode = bevy::camera::ScalingMode::WindowSize;
-            }
-        }
-
-        // TODO: do we send a WindowResized event here?
         Ok(())
     }
 
@@ -452,18 +443,9 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) {
         let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
         // x and y are CSS / logical pixels (offsetX / offsetY from the DOM PointerEvent).
         let position = LogicalPx::new(x, y).to_vec2();
-        let previous = update_cursor_position(world, window, Some(position));
-
-        let _ = world.write_message(CursorMoved {
-            window,
-            position,
-            delta: previous.map(|previous| position - previous),
-        });
+        let _ = world.write_message(PointerInput::Moved(position));
     }
 
     #[wasm_bindgen]
@@ -498,13 +480,7 @@ impl BevyApp {
 
     #[wasm_bindgen]
     pub fn handle_mouse_leave(&mut self) {
-        let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
-
-        update_cursor_position(world, window, None);
-        let _ = world.write_message(CursorLeft { window });
+        let _ = self.app.world_mut().write_message(PointerInput::Left);
     }
 
     #[wasm_bindgen]
@@ -1059,24 +1035,6 @@ fn primary_window_entity(world: &mut World) -> Option<Entity> {
     };
 
     Some(window)
-}
-
-fn update_cursor_position(
-    world: &mut World,
-    window: Entity,
-    position: Option<Vec2>,
-) -> Option<Vec2> {
-    let previous = world
-        .get::<Window>(window)
-        .and_then(Window::cursor_position);
-
-    let Some(mut window_ref) = world.get_mut::<Window>(window) else {
-        warn!("Window entity {:?} missing for input event", window);
-        return previous;
-    };
-
-    window_ref.set_cursor_position(position);
-    previous
 }
 
 fn mouse_button_from_web(button: i16) -> MouseButton {

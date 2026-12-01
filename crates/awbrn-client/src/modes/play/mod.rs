@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::core::{AppState, DrawLayer, GameMode, SpriteSize};
-use crate::features::camera::{CameraScale, FocusBoardOn};
+use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{
     AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
     Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
@@ -374,7 +374,7 @@ pub struct BuildableSiteHighlight;
 /// find out. This is the same answer given before the question.
 pub(crate) fn sync_buildable_site_highlight(
     mut commands: Commands,
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     sites: Res<BuildableSites>,
     phase: Res<PlayUiPhase>,
     game_map: Res<GameMap>,
@@ -534,7 +534,7 @@ pub(crate) struct ProductionOptionsParams<'w> {
 /// What a gesture is allowed to do, and how to ask the board to move.
 #[derive(SystemParam)]
 pub(crate) struct PointerPolicy<'w> {
-    camera_scale: Res<'w, CameraScale>,
+    view: Res<'w, crate::core::view::ViewTransform>,
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
     focus: MessageWriter<'w, FocusBoardOn>,
@@ -577,12 +577,12 @@ pub(crate) struct HoverState<'w> {
 }
 
 #[derive(SystemParam)]
-pub(crate) struct UnitActionParams<'w, 's> {
+pub(crate) struct UnitActionParams<'w> {
     observations: Option<Res<'w, awbrn_bevy::replay::RecipientObservations>>,
     viewpoint: Option<Res<'w, awbrn_bevy::replay::ReplayViewpoint>>,
     sink: Option<Res<'w, EventSink<UnitActionsChanged>>>,
     emitted: ResMut<'w, EmittedUnitActions>,
-    projection: BoardProjection<'w, 's>,
+    projection: BoardProjection<'w>,
 }
 
 /// Where an order goes, and what is kept to take the sending back.
@@ -1061,7 +1061,7 @@ fn selectable_unit_at(
 
 pub(crate) fn handle_play_pointer_gestures(
     mut gestures: MessageReader<PointerGesture>,
-    projection: BoardProjection<'_, '_>,
+    projection: BoardProjection<'_>,
     mut policy: PointerPolicy<'_>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     production_options: ProductionOptionsParams<'_>,
@@ -1130,7 +1130,7 @@ pub(crate) struct TileAnswer {
 /// none.
 fn handle_tap(
     answer: TileAnswer,
-    projection: &BoardProjection<'_, '_>,
+    projection: &BoardProjection<'_>,
     answers: &mut BoardAnswers<'_>,
     policy: &mut PointerPolicy<'_>,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
@@ -1151,7 +1151,7 @@ fn handle_tap(
         && let Some(row) = selection.drop.row
     {
         if selection.drop.tiles.contains(&tapped) {
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -1182,7 +1182,7 @@ fn handle_tap(
             &selection.attack_targets,
             selection.move_field.0.as_ref(),
         ) {
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -1237,7 +1237,7 @@ fn handle_tap(
             // A tile too small to hit is a tile too small to commit to. The
             // selection survives and the board comes back up to a size the
             // finger can work at.
-            if coarse && policy.camera_scale.is_below_touch_floor() {
+            if coarse && policy.view.is_below_touch_floor() {
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
@@ -1443,7 +1443,7 @@ fn close_production_options(sink: Option<&EventSink<ProductionOptionsChanged>>) 
 
 fn emit_production_options(
     position: Pos,
-    projection: &BoardProjection<'_, '_>,
+    projection: &BoardProjection<'_>,
     observations: Option<&awbrn_bevy::replay::RecipientObservations>,
     viewpoint: Option<&awbrn_bevy::replay::ReplayViewpoint>,
     sink: Option<&EventSink<ProductionOptionsChanged>>,
@@ -1565,7 +1565,7 @@ pub(crate) fn clear_selection_on_escape(
 }
 
 pub(crate) fn update_proposed_move_path(
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     keys: Res<ButtonInput<KeyCode>>,
     coarse: Res<PointerIsCoarse>,
     hover: HoverState<'_>,
@@ -1689,7 +1689,7 @@ pub(crate) fn update_proposed_move_path(
 /// Hover aims, as it does at an enemy. Only a change of tile or of cargo moves
 /// the aim, so a finger's tap is not undone by a cursor that did not move.
 pub(crate) fn aim_drop_at_cursor(
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     coarse: Res<PointerIsCoarse>,
     mut drop: ResMut<DropTargets>,
     mut seen: Local<Option<(Option<Pos>, Option<usize>)>>,
@@ -2369,7 +2369,7 @@ pub(crate) fn return_to_transport(
     lock: Res<ReplayAdvanceLock>,
     mut returning: ResMut<ReturningTransport>,
     mut inspect: MessageWriter<crate::features::input::InspectTile>,
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     mut selection: PlaySelectionState<'_>,
 ) {
@@ -2466,7 +2466,7 @@ pub struct CommittedCommand(pub Option<CommittedSnapshot>);
 ///
 /// Rounded to whole pixels, because that is the resolution a menu is placed at
 /// and it keeps the event comparable.
-fn screen_anchor(projection: &BoardProjection<'_, '_>, tile: Pos) -> Option<ScreenPoint> {
+fn screen_anchor(projection: &BoardProjection<'_>, tile: Pos) -> Option<ScreenPoint> {
     projection.tile_viewport(tile).map(|viewport| ScreenPoint {
         x: viewport.x.round() as i32,
         y: viewport.y.round() as i32,
@@ -2496,7 +2496,7 @@ fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
 pub(crate) fn emit_unit_actions(
     pending: Res<PendingMoveDestination>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
-    mut actions: UnitActionParams<'_, '_>,
+    mut actions: UnitActionParams<'_>,
     mut confirmation: ResMut<PendingAttackConfirmation>,
     mut chosen: MessageWriter<UnitActionChosen>,
     mut offered: ResMut<OfferedActions>,
@@ -2987,7 +2987,7 @@ pub(crate) fn handle_unit_action_chosen(
     mut chosen: MessageReader<UnitActionChosen>,
     offered: Res<OfferedActions>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
-    mut actions: UnitActionParams<'_, '_>,
+    mut actions: UnitActionParams<'_>,
     mut command_sinks: UnitCommandSinks<'_>,
     mut cursor: ResMut<KeyboardCursor>,
     mut selection: PlaySelectionState<'_>,
@@ -3138,7 +3138,7 @@ pub(crate) fn handle_pending_command_rejected(
 /// unit.
 pub(crate) fn handle_unit_action_dismissed(
     mut dismissed: MessageReader<UnitActionDismissed>,
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     mut selection: PlaySelectionState<'_>,
 ) {
     let Some(UnitActionDismissed(how)) = dismissed.read().last().copied() else {
@@ -3453,7 +3453,7 @@ impl Plugin for PlayPlugin {
                     // The cursor moves before the route follows it, so a key
                     // press draws its step in the frame it was pressed in.
                     keyboard::handle_play_keyboard,
-                    keyboard::follow_keyboard_cursor,
+                    keyboard::follow_keyboard_cursor.run_if(crate::core::view::viewport_has_area),
                     (update_proposed_move_path, aim_drop_at_cursor),
                     handle_play_pointer_gestures,
                     handle_unit_action_chosen,
@@ -3464,7 +3464,7 @@ impl Plugin for PlayPlugin {
                     send_chained_unload,
                     clear_invalid_selection,
                     return_to_transport,
-                    emit_unit_actions,
+                    emit_unit_actions.after(crate::features::camera::CameraSet),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     emit_attack_preview,
                     (
@@ -3574,7 +3574,9 @@ mod tests {
         app.init_resource::<TestNextUnitId>();
         app.init_resource::<TestFog>();
         app.insert_resource(TestObservationSync);
-        app.init_resource::<CameraScale>();
+        app.init_resource::<crate::core::view::Viewport>();
+        app.init_resource::<crate::core::view::ViewTransform>();
+        app.init_resource::<crate::core::view::PointerPosition>();
         app.add_message::<FocusBoardOn>();
         app.add_plugins((PlayPlugin, inspect::InspectionPlugin));
         app
@@ -5130,8 +5132,8 @@ mod tests {
         set_plain_map(&mut app, 5, 3);
         // Above the touch floor, where a tap is allowed to commit at all.
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(3.0, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(3.0, 0.2);
         app.world_mut()
             .resource_mut::<FriendlyFactions>()
             .0
@@ -6072,8 +6074,8 @@ mod tests {
         let mut app = friendly_board(5, 5);
         // Above the touch floor, where a tap is allowed to commit at all.
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(3.0, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(3.0, 0.2);
         let apc = spawn_unit(
             &mut app,
             Pos::new(2, 2),
@@ -6880,8 +6882,8 @@ mod tests {
             Some(99),
         );
         app.world_mut()
-            .resource_mut::<CameraScale>()
-            .set_clamped(0.5, 0.2);
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(0.5, 0.2);
 
         click_tile(&mut app, Pos::new(2, 2));
         app.world_mut()

@@ -268,7 +268,7 @@ pub(crate) fn uncover_tiles(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_landings(
     mut commands: Commands,
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     keys: Res<ButtonInput<KeyCode>>,
     game_map: Res<GameMap>,
     board: Res<BoardIndex>,

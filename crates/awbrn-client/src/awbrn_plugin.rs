@@ -90,6 +90,7 @@ impl Plugin for AwbrnPlugin {
             // After the play mode, whose selection a reading follows.
             crate::modes::play::inspect::InspectionPlugin,
             crate::modes::editor::EditorPlugin,
+            crate::bevy_adapter::BevyAdapterPlugin,
         ));
 
         // Cross-plugin OnEnter(Complete) scheduling
@@ -119,5 +120,46 @@ impl Plugin for AwbrnPlugin {
             OnEnter(LoadingState::Complete),
             crate::render::fog_overlay::spawn_fog_overlay_tiles,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// System ordering spans several plugins, and a cycle or a bad edge only
+    /// shows once the schedules are built.
+    #[test]
+    fn every_schedule_builds() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::state::app::StatesPlugin,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                ..default()
+            },
+            TransformPlugin,
+            AwbrnPlugin::default(),
+        ));
+        app.finish();
+        app.cleanup();
+
+        let world = app.world_mut();
+        let labels: Vec<_> = world
+            .resource::<Schedules>()
+            .iter()
+            .map(|(_, schedule)| schedule.label())
+            .collect();
+        for label in labels {
+            let mut schedule = world.resource_mut::<Schedules>().remove(label).unwrap();
+            schedule
+                .initialize(world)
+                .unwrap_or_else(|error| panic!("{label:?}: {error}"));
+            world.add_schedule(schedule);
+        }
     }
 }
