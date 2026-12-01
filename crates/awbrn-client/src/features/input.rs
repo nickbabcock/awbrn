@@ -1,7 +1,7 @@
 use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::core::{DrawLayer, VisualFootprint};
-use crate::features::camera::CameraSet;
+use crate::features::camera::CameraSystems;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -66,15 +66,45 @@ enum PointerId {
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct PointerGesture {
     pub kind: PointerGestureKind,
-    /// Logical viewport position, for the camera and for anchoring a menu.
-    pub viewport: Vec2,
     /// Viewport travel: cumulative from `start_viewport` for [`PointerGestureKind::DragStart`],
     /// and since the previous report for [`PointerGestureKind::DragMove`].
     pub delta: Vec2,
-    /// The tile under the pointer, when it is over the board.
-    pub tile: Option<Pos>,
+    /// Where the pointer is on the board, when it is over it.
+    pub board: Option<BoardPoint>,
     /// Whether the pointer is a finger rather than a mouse.
     pub coarse: bool,
+}
+
+impl PointerGesture {
+    pub fn tile(&self) -> Option<Pos> {
+        self.board.map(BoardPoint::tile)
+    }
+}
+
+/// A point on the board and the tile it is in, measured together on the view
+/// the pointer saw, so a camera move later in the frame cannot split them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoardPoint {
+    tile: Pos,
+    world: Vec2,
+}
+
+impl BoardPoint {
+    /// The middle of `tile`.
+    pub fn tile_center(tile: Pos, game_map: &GameMap) -> Self {
+        Self {
+            tile,
+            world: tile_center_world_position(tile, game_map).to_vec2(),
+        }
+    }
+
+    pub fn tile(self) -> Pos {
+        self.tile
+    }
+
+    pub fn world(self) -> Vec2 {
+        self.world
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +138,7 @@ pub enum PointerSet {
 struct ActivePointer {
     id: PointerId,
     start_viewport: Vec2,
-    start_tile: Option<Pos>,
+    start: Option<BoardPoint>,
     viewport: Vec2,
     dragging: bool,
     /// A gesture that a second contact interrupted. It is tracked to its
@@ -347,7 +377,7 @@ fn track_inspected_tile(
                 // A pointer off the board reports no tile. The tile it last
                 // stood on is still the last thing the player asked about, so
                 // the readout holds there rather than emptying.
-                if let Some(tile) = gesture.tile {
+                if let Some(tile) = gesture.tile() {
                     inspected.0 = Some(tile);
                 }
             }
@@ -551,10 +581,16 @@ impl BoardProjection<'_> {
 
     /// The tile under a viewport position, when that position is over the board.
     pub(crate) fn tile_at(&self, viewport: Vec2) -> Option<Pos> {
+        self.board_at(viewport).map(BoardPoint::tile)
+    }
+
+    /// Where a viewport position lands on the board, when it is over it.
+    pub(crate) fn board_at(&self, viewport: Vec2) -> Option<BoardPoint> {
         let world = self.world_at(viewport)?;
-        crate::core::coords::WorldPos::from_bevy(world)
-            .to_map_position(self.game_map.as_ref())
-            .map(|map_position| map_position.position())
+        let tile = crate::core::coords::WorldPos::from_bevy(world)
+            .to_map_position(self.game_map.as_ref())?
+            .position();
+        Some(BoardPoint { tile, world })
     }
 
     /// Where the middle of a tile sits on the canvas, in the same logical
@@ -614,7 +650,7 @@ pub(crate) fn recognize_pointer_gestures(
     mut gestures: MessageWriter<PointerGesture>,
 ) {
     let pointer = projection.pointer.0;
-    let locate = |viewport: Vec2| projection.tile_at(viewport);
+    let locate = |viewport: Vec2| projection.board_at(viewport);
 
     let press = |state: &mut PointerState,
                  gestures: &mut MessageWriter<PointerGesture>,
@@ -630,9 +666,8 @@ pub(crate) fn recognize_pointer_gestures(
                 if active.dragging {
                     gestures.write(PointerGesture {
                         kind: PointerGestureKind::DragCancel,
-                        viewport: active.viewport,
                         delta: Vec2::ZERO,
-                        tile: None,
+                        board: None,
                         coarse: active.coarse,
                     });
                 }
@@ -643,7 +678,7 @@ pub(crate) fn recognize_pointer_gestures(
         state.primary = Some(ActivePointer {
             id,
             start_viewport: viewport,
-            start_tile: locate(viewport),
+            start: locate(viewport),
             viewport,
             dragging: false,
             abandoned: false,
@@ -671,18 +706,16 @@ pub(crate) fn recognize_pointer_gestures(
             active.dragging = true;
             gestures.write(PointerGesture {
                 kind: PointerGestureKind::DragStart,
-                viewport,
                 delta: viewport - active.start_viewport,
-                tile: active.start_tile,
+                board: active.start,
                 coarse: active.coarse,
             });
         }
 
         gestures.write(PointerGesture {
             kind: PointerGestureKind::DragMove,
-            viewport,
             delta,
-            tile: locate(viewport),
+            board: locate(viewport),
             coarse: active.coarse,
         });
     };
@@ -708,9 +741,8 @@ pub(crate) fn recognize_pointer_gestures(
             if active.dragging {
                 gestures.write(PointerGesture {
                     kind: PointerGestureKind::DragCancel,
-                    viewport,
                     delta: Vec2::ZERO,
-                    tile: None,
+                    board: None,
                     coarse: active.coarse,
                 });
             }
@@ -723,9 +755,8 @@ pub(crate) fn recognize_pointer_gestures(
             } else {
                 PointerGestureKind::Tap
             },
-            viewport,
             delta: Vec2::ZERO,
-            tile: locate(viewport),
+            board: locate(viewport),
             coarse: active.coarse,
         });
     };
@@ -798,7 +829,7 @@ pub(crate) fn emit_tile_clicked_from_taps(
         if gesture.kind != PointerGestureKind::Tap {
             continue;
         }
-        if let Some(position) = gesture.tile {
+        if let Some(position) = gesture.tile() {
             click_writer.write(TileClicked { position });
         }
     }
@@ -885,7 +916,7 @@ impl Plugin for InputPlugin {
         app.add_systems(
             Update,
             update_tile_cursor
-                .after(CameraSet)
+                .after(CameraSystems::Settle)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -893,7 +924,7 @@ impl Plugin for InputPlugin {
             emit_tile_hover_changed
                 .after(ClientProjectionSet::DerivePresentation)
                 .after(PointerSet::Recognize)
-                .after(CameraSet)
+                .after(CameraSystems::Settle)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(

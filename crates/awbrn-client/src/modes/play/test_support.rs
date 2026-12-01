@@ -2,7 +2,7 @@ use crate::core::{AppState, GameMode};
 use crate::features::camera::FocusBoardOn;
 use crate::features::event_bus::{EventSink, UnitOrder};
 use crate::features::input::{
-    DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, ReturnToTouchFloor,
+    BoardPoint, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, ReturnToTouchFloor,
 };
 use crate::modes::play::inspect;
 use crate::modes::play::{OfferedActions, PlayPlugin, orthogonal_neighbors};
@@ -80,21 +80,23 @@ fn test_app(mode: GameMode) -> App {
     app
 }
 
-pub(super) fn gesture(kind: PointerGestureKind, tile: Option<Pos>) -> PointerGesture {
+/// A gesture on the middle of `tile`.
+pub(super) fn gesture(app: &App, kind: PointerGestureKind, tile: Option<Pos>) -> PointerGesture {
+    let game_map = app.world().resource::<GameMap>();
     PointerGesture {
         kind,
-        viewport: Vec2::ZERO,
         delta: Vec2::ZERO,
-        tile,
+        board: tile.map(|tile| BoardPoint::tile_center(tile, game_map)),
         coarse: false,
     }
 }
 
 pub(super) fn send(app: &mut App, kind: PointerGestureKind, tile: Option<Pos>) {
     sync_test_observation(app);
+    let gesture = gesture(app, kind, tile);
     app.world_mut()
         .resource_mut::<Messages<PointerGesture>>()
-        .write(gesture(kind, tile));
+        .write(gesture);
     app.update();
 }
 
@@ -286,7 +288,7 @@ pub(super) fn click_tile(app: &mut App, position: Pos) {
 pub(super) fn tap_tile(app: &mut App, position: Pos, coarse: bool) {
     sync_test_observation(app);
     app.world_mut().resource_mut::<PointerIsCoarse>().0 = coarse;
-    let mut tap = gesture(PointerGestureKind::Tap, Some(position));
+    let mut tap = gesture(app, PointerGestureKind::Tap, Some(position));
     tap.coarse = coarse;
     app.world_mut()
         .resource_mut::<Messages<PointerGesture>>()
@@ -404,6 +406,41 @@ pub(super) fn press_key_repeat(app: &mut App, key_code: KeyCode, repeat: bool) {
         window: Entity::PLACEHOLDER,
     });
     app.update();
+}
+
+/// A board with the camera and the pointer recognizer running, on a 400x300
+/// canvas at 2x centered on (8, -16), the middle of tile (10, 10) on a 20x20
+/// map.
+pub(super) fn camera_board() -> App {
+    use crate::features::input::{PointerSet, PointerState, recognize_pointer_gestures};
+    let mut app = keyboard_board(20, 20);
+    app.init_resource::<Time>()
+        .init_resource::<PointerState>()
+        .add_message::<bevy::input::mouse::MouseButtonInput>()
+        .add_message::<bevy::input::mouse::MouseWheel>()
+        .add_message::<TouchInput>()
+        .add_message::<crate::core::view::PointerMoved>()
+        .insert_resource(crate::core::view::Viewport::from_physical(400, 300, 1.0))
+        .insert_resource(crate::core::view::ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 2.0,
+        })
+        .insert_resource(crate::features::ReducedMotion(true))
+        .configure_sets(
+            Update,
+            (
+                PointerSet::Recognize,
+                PointerSet::Claim,
+                PointerSet::Consume,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            recognize_pointer_gestures.in_set(PointerSet::Recognize),
+        )
+        .add_plugins(crate::features::camera::CameraPlugin);
+    app
 }
 
 pub(super) fn keyboard_board(width: u8, height: u8) -> App {

@@ -18,7 +18,7 @@ use awbrn_client::core::AppState;
 use awbrn_client::core::coords::tile_center_world_position;
 use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
 use awbrn_client::features::input::{
-    KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
+    BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
 };
 use awbrn_client::features::{CameraCommand, ReducedMotion};
 use awbrn_client::modes::editor::EditorTile;
@@ -180,16 +180,11 @@ fn hover(app: &mut App, tile: Option<Pos>) {
 }
 
 fn tap(app: &mut App, tile: Pos) {
-    let world = app.world();
-    let center = tile_center_world_position(tile, world.resource::<GameMap>()).to_vec2();
-    let viewport = world
-        .resource::<ViewTransform>()
-        .world_to_viewport(world.resource::<Viewport>(), center);
+    let board = BoardPoint::tile_center(tile, app.world().resource::<GameMap>());
     app.world_mut().write_message(PointerGesture {
         kind: PointerGestureKind::Tap,
-        viewport,
         delta: Vec2::ZERO,
-        tile: Some(tile),
+        board: Some(board),
         coarse: false,
     });
     app.update();

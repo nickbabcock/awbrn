@@ -2,7 +2,7 @@
 source: crates/awbrn-client/tests/scene_baseline.rs
 expression: render_scene(&mut app)
 ---
-camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
+camera at=(0,28,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 160x160 frames=48
 layout textures/units.png 1598x2338 frames=5760

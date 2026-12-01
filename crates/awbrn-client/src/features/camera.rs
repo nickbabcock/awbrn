@@ -757,10 +757,19 @@ fn emit_map_dimensions_on_scale_change(
     sink.emit(compute_map_dimensions(&game_map, view.scale));
 }
 
-/// Every system that moves the view. Whatever reads the view for this frame's
-/// picture, such as a menu anchor, runs after it.
+/// The camera's phases in a frame, inside [`PointerSet::Consume`]. Focus asked
+/// for between [`CameraSystems::Input`] and [`CameraSystems::Focus`] lands this
+/// frame, and later requests the next. Whatever reads the view for this
+/// frame's picture, such as a menu anchor, runs after [`CameraSystems::Settle`].
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct CameraSet;
+pub(crate) enum CameraSystems {
+    /// Move the camera as the player and the page asked directly.
+    Input,
+    /// Take the focus requests this frame's input led to.
+    Focus,
+    /// Ease toward the goal and keep the view on the canvas.
+    Settle,
+}
 
 #[derive(Debug)]
 pub struct CameraPlugin;
@@ -777,35 +786,44 @@ impl Plugin for CameraPlugin {
             .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
             .add_message::<FocusBoardOn>()
             .add_message::<CameraCommand>()
+            .configure_sets(
+                Update,
+                (
+                    CameraSystems::Input,
+                    CameraSystems::Focus,
+                    CameraSystems::Settle,
+                )
+                    .chain()
+                    .in_set(PointerSet::Consume),
+            )
             .add_systems(
                 Update,
                 (
                     // Touch bookkeeping and requests run without a viewport,
                     // so nothing they read expires while it is empty.
-                    handle_touch_camera.before(accept_focus_requests),
-                    accept_focus_requests.after(pan_camera_on_unclaimed_drag),
-                    apply_camera_commands
-                        .after(accept_focus_requests)
-                        .after(handle_touch_camera)
-                        .after(handle_camera_scaling),
                     (
-                        handle_camera_scaling.before(accept_focus_requests),
-                        pan_camera_on_unclaimed_drag
-                            .before(crate::modes::play::handle_play_pointer_gestures),
-                        keep_scale_at_or_above_fit
-                            .run_if(in_state(crate::core::AppState::InGame))
-                            .after(apply_camera_commands),
-                        ease_camera_toward_goal.after(apply_camera_commands),
-                        snap_camera_to_device_pixels
-                            .after(handle_touch_camera)
-                            .after(handle_camera_scaling)
-                            .after(keep_scale_at_or_above_fit)
-                            .after(ease_camera_toward_goal),
+                        apply_touch_floor_on_first_board.run_if(
+                            in_state(crate::core::AppState::InGame).and_then(viewport_has_area),
+                        ),
+                        handle_touch_camera,
+                        // Before the zoom, so the board grabbed stays under
+                        // the pointer the zoom is anchored on.
+                        pan_camera_on_unclaimed_drag.run_if(viewport_has_area),
+                        handle_camera_scaling.run_if(viewport_has_area),
+                        apply_camera_commands,
                     )
-                        .run_if(viewport_has_area),
-                )
-                    .in_set(PointerSet::Consume)
-                    .in_set(CameraSet),
+                        .chain()
+                        .in_set(CameraSystems::Input),
+                    accept_focus_requests.in_set(CameraSystems::Focus),
+                    (
+                        keep_scale_at_or_above_fit.run_if(in_state(crate::core::AppState::InGame)),
+                        ease_camera_toward_goal,
+                        snap_camera_to_device_pixels,
+                    )
+                        .chain()
+                        .run_if(viewport_has_area)
+                        .in_set(CameraSystems::Settle),
+                ),
             )
             .add_systems(OnExit(crate::core::AppState::InGame), forget_board_views)
             .add_systems(
@@ -817,15 +835,7 @@ impl Plugin for CameraPlugin {
                             .and_then(viewport_has_area),
                     )
                     .after(PointerSet::Consume)
-                    .after(CameraSet),
-            )
-            .add_systems(
-                Update,
-                apply_touch_floor_on_first_board
-                    .run_if(in_state(crate::core::AppState::InGame).and_then(viewport_has_area))
-                    .after(PointerSet::Recognize)
-                    .before(PointerSet::Consume)
-                    .in_set(CameraSet),
+                    .after(CameraSystems::Settle),
             )
             .add_systems(
                 Update,
@@ -834,7 +844,8 @@ impl Plugin for CameraPlugin {
                         in_state(crate::core::AppState::InGame)
                             .and_then(resource_exists::<EventSink<MapDimensions>>),
                     )
-                    .after(PointerSet::Consume),
+                    .after(PointerSet::Consume)
+                    .after(CameraSystems::Settle),
             );
     }
 }
@@ -1631,9 +1642,8 @@ mod tests {
             );
         let drag = |kind, delta| PointerGesture {
             kind,
-            viewport: Vec2::ZERO,
             delta,
-            tile: None,
+            board: None,
             coarse: false,
         };
         let recognize = |app: &mut App, gestures: Vec<PointerGesture>| {
@@ -1665,6 +1675,55 @@ mod tests {
         app.insert_resource(DragOwner::Camera);
         recognize(&mut app, Vec::new());
         assert_eq!(camera_pose(&mut app).center, Vec2::new(6.0, 8.0));
+    }
+
+    /// A page command and a focus request in one frame: the focus moves from
+    /// the view the page asked for.
+    #[test]
+    fn focus_in_the_same_frame_moves_from_the_page_view() {
+        let mut app = camera_plugin_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(true));
+        app.world_mut().write_message(CameraCommand::ZoomTo {
+            scale: 3.0,
+            tile: Some(Pos::new(0, 0)),
+        });
+        app.world_mut().write_message(FocusBoardOn {
+            world: Vec2::new(100.0, 50.0),
+        });
+        app.update();
+
+        assert_eq!(
+            camera_pose(&mut app),
+            ViewTransform {
+                center: Vec2::new(100.0, 50.0),
+                scale: 3.0,
+            }
+        );
+    }
+
+    #[test]
+    fn a_wheel_during_a_drag_keeps_the_grabbed_point_under_the_pointer() {
+        let viewport = test_viewport(400, 300);
+        let mut app = camera_plugin_app(viewport);
+        let pointer = Vec2::new(300.0, 150.0);
+        let delta = Vec2::new(40.0, 0.0);
+        let grabbed = test_view(2.0).viewport_to_world(&viewport, pointer - delta);
+
+        app.insert_resource(PointerPosition(Some(pointer)));
+        app.world_mut().write_message(PointerGesture {
+            kind: PointerGestureKind::DragMove,
+            delta,
+            board: None,
+            coarse: false,
+        });
+        wheel(-3.0)(app.world_mut());
+        app.update();
+
+        let view = camera_pose(&mut app);
+        assert!(view.scale > 2.0);
+        // The device-pixel snap may move it by up to half a pixel.
+        let landed = view.world_to_viewport(&viewport, grabbed);
+        assert!(landed.abs_diff_eq(pointer, 0.5), "{landed} != {pointer}");
     }
 
     #[test]

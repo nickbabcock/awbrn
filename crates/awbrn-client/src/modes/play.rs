@@ -1,6 +1,6 @@
 use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode};
-use crate::features::camera::FocusBoardOn;
+use crate::features::camera::{CameraSystems, FocusBoardOn};
 use crate::features::event_bus::{
     AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
     ProductionOptionsChanged, ScreenPoint, TurnReadinessChanged, UnitActionOption,
@@ -1016,11 +1016,19 @@ impl Plugin for PlayPlugin {
                     // to it and before the board can light it.
                     (refresh_buildable_sites, mark_droppable_transports),
                     // The cursor moves before the route follows it, so a key
-                    // press draws its step in the frame it was pressed in.
-                    keyboard::handle_play_keyboard,
-                    keyboard::follow_keyboard_cursor.run_if(crate::core::view::viewport_has_area),
+                    // press draws its step in the frame it was pressed in. Both
+                    // read the view after this frame's direct camera input.
+                    keyboard::handle_play_keyboard.after(CameraSystems::Input),
+                    keyboard::follow_keyboard_cursor
+                        .run_if(crate::core::view::viewport_has_area)
+                        .before(CameraSystems::Focus),
                     (update_proposed_move_path, aim_drop_at_cursor),
-                    handle_play_pointer_gestures,
+                    // After the camera pans with the drag this releases, and
+                    // before it takes focus requests, so one lands in the
+                    // frame it is made.
+                    handle_play_pointer_gestures
+                        .after(CameraSystems::Input)
+                        .before(CameraSystems::Focus),
                     handle_unit_action_chosen,
                     handle_pending_command_rejected,
                     clear_selection_on_escape,
@@ -1029,7 +1037,7 @@ impl Plugin for PlayPlugin {
                     send_chained_unload,
                     clear_invalid_selection,
                     return_to_transport,
-                    emit_unit_actions.after(crate::features::camera::CameraSet),
+                    emit_unit_actions.after(CameraSystems::Settle),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     emit_attack_preview,
                     (

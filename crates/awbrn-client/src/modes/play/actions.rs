@@ -1920,9 +1920,10 @@ mod tests {
         app.world_mut()
             .resource_mut::<Messages<UnitActionDismissed>>()
             .write(UnitActionDismissed(Dismissal::PressOutside));
+        let tap = gesture(&app, PointerGestureKind::Tap, Some(Pos::new(1, 2)));
         app.world_mut()
             .resource_mut::<Messages<PointerGesture>>()
-            .write(gesture(PointerGestureKind::Tap, Some(Pos::new(1, 2))));
+            .write(tap);
         app.update();
 
         assert_eq!(

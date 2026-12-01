@@ -477,6 +477,42 @@ mod tests {
         assert_eq!(focus_for(10, 13), [Vec2::new(8.0, -64.0)]);
     }
 
+    /// A key pressed with a zoom steps from the tile the zoom left under the
+    /// mouse, and the view follows it in the same frame.
+    #[test]
+    fn a_key_with_a_zoom_steps_from_the_zoomed_board_and_is_followed() {
+        use bevy::input::keyboard::{Key, NativeKey};
+
+        let mut app = camera_board();
+        // Over (10, 14) at 2x, and over (10, 15) once zoomed out to 1.6x.
+        app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
+            200.0, 266.0,
+        ))));
+        sync_test_observation(&mut app);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::ArrowRight,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Minus);
+        app.update();
+
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(11, 15)));
+        // Toward (11, 15) at (24, -96), held inside the map and snapped to
+        // device pixels.
+        let view = *app.world().resource::<ViewTransform>();
+        assert_eq!(view.scale, 1.6);
+        assert!(
+            view.center.abs_diff_eq(Vec2::new(23.75, -74.375), 1e-4),
+            "{view:?}"
+        );
+    }
+
     fn keyboard_cursor(app: &App) -> Option<Pos> {
         app.world()
             .resource::<crate::features::input::KeyboardCursor>()

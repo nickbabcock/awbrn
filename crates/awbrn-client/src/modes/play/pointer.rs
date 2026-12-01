@@ -76,7 +76,7 @@ pub(crate) fn claim_unit_drag(
         if gesture.kind == PointerGestureKind::DragStart {
             let claimed = *selection.phase != PlayUiPhase::AwaitingServer
                 && gesture
-                    .tile
+                    .tile()
                     .and_then(|tile| selectable_unit_at(tile, &unit_selection))
                     .is_some_and(|selectable| {
                         if selectable.field.is_none() {
@@ -110,13 +110,13 @@ pub(crate) fn handle_play_pointer_gestures(
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::Tap => {
-                let Some(tapped) = gesture.tile else {
+                let Some(point) = gesture.board else {
                     continue;
                 };
                 handle_tap(
                     TileAnswer {
-                        tile: tapped,
-                        world: projection.world_at(gesture.viewport),
+                        tile: point.tile(),
+                        world: Some(point.world()),
                         coarse: gesture.coarse,
                     },
                     &projection,
@@ -128,11 +128,11 @@ pub(crate) fn handle_play_pointer_gestures(
                 );
             }
             PointerGestureKind::DragMove if *policy.owner == DragOwner::Unit => {
-                extend_drag_route(gesture.tile, &mut selection);
+                extend_drag_route(gesture.tile(), &mut selection);
             }
             PointerGestureKind::DragEnd => {
                 if *policy.owner == DragOwner::Unit {
-                    finish_drag(gesture.tile, &unit_selection, &mut selection);
+                    finish_drag(gesture.tile(), &unit_selection, &mut selection);
                 }
                 *policy.owner = DragOwner::Camera;
             }
@@ -846,6 +846,57 @@ mod tests {
         );
     }
 
+    /// A near miss is judged where the press landed on the board the player
+    /// saw, not on the board a zoom in the same frame left.
+    #[test]
+    fn a_near_miss_holds_through_a_zoom_in_the_same_frame() {
+        use bevy::input::ButtonState;
+        use bevy::input::mouse::MouseButtonInput;
+
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(10, 10));
+
+        // Two units into (10, 14), just past the reach of three, and pulled
+        // back onto (10, 13). The zoom out leaves (10, 15) under the pointer.
+        app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
+            200.0, 266.0,
+        ))));
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Minus);
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<crate::core::view::ViewTransform>()
+                .scale,
+            1.6
+        );
+        assert_eq!(
+            app.world()
+                .resource::<PendingMoveDestination>()
+                .0
+                .as_ref()
+                .map(|pending| pending.destination),
+            Some(Pos::new(10, 13))
+        );
+    }
+
     #[test]
     fn clicking_reachable_tile_sets_pending_destination() {
         let mut app = play_test_app();
@@ -1155,15 +1206,13 @@ mod tests {
             .set_scale_clamped(0.5, 0.2);
 
         click_tile(&mut app, Pos::new(2, 2));
+        let tap = PointerGesture {
+            coarse: true,
+            ..gesture(&app, PointerGestureKind::Tap, Some(Pos::new(2, 1)))
+        };
         app.world_mut()
             .resource_mut::<Messages<PointerGesture>>()
-            .write(PointerGesture {
-                kind: PointerGestureKind::Tap,
-                viewport: Vec2::ZERO,
-                delta: Vec2::ZERO,
-                tile: Some(Pos::new(2, 1)),
-                coarse: true,
-            });
+            .write(tap);
         app.update();
 
         assert_eq!(

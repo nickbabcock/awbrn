@@ -635,7 +635,7 @@ pub(crate) fn claim_drag_for_brush(
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::DragStart => {
-                if !keys.pressed(KeyCode::Space) && gesture.tile.is_some() {
+                if !keys.pressed(KeyCode::Space) && gesture.tile().is_some() {
                     *owner = DragOwner::Brush;
                 }
             }
@@ -673,7 +673,7 @@ pub(crate) fn paint_from_pointer(
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::Tap => {
-                let Some(position) = gesture.tile else {
+                let Some(position) = gesture.tile() else {
                     continue;
                 };
                 queue.push(match picking {
@@ -692,7 +692,7 @@ pub(crate) fn paint_from_pointer(
                 // held reads the tile it started on and opens no stroke. The
                 // drag is still claimed, so the board does not slide under it.
                 if let Some(ground_only) = picking {
-                    if let Some(position) = gesture.tile {
+                    if let Some(position) = gesture.tile() {
                         queue.push(EditorCommand::PickBrush {
                             position,
                             ground_only,
@@ -701,16 +701,18 @@ pub(crate) fn paint_from_pointer(
                     continue;
                 }
                 queue.push(EditorCommand::BeginStroke);
-                if let Some(position) = gesture.tile {
+                if let Some(position) = gesture.tile() {
                     queue.push(EditorCommand::Paint { position });
                 }
-                *stroke = StrokeInFlight::Open { last: gesture.tile };
+                *stroke = StrokeInFlight::Open {
+                    last: gesture.tile(),
+                };
             }
             PointerGestureKind::DragMove => {
                 let StrokeInFlight::Open { last } = &mut *stroke else {
                     continue;
                 };
-                let Some(position) = gesture.tile else {
+                let Some(position) = gesture.tile() else {
                     continue;
                 };
                 // A fast pointer jumps tiles between two moves. The tiles it
@@ -817,7 +819,7 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 marks::draw_landings
-                    .after(crate::features::camera::CameraSet)
+                    .after(crate::features::camera::CameraSystems::Settle)
                     .before(crate::projection::ClientProjectionSet::SyncRender)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor))
