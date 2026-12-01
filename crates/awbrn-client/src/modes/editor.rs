@@ -284,6 +284,11 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
         .resource_mut::<GameMap>()
         .set(session.editor.drawn().clone());
     world.insert_resource(session);
+    // The editor has no fog, and the last board's must not shade this one.
+    let dimensions = world.resource::<GameMap>().dimensions();
+    world
+        .resource_mut::<crate::features::visibility::ViewerVisibility>()
+        .reset(false, dimensions);
 
     rebuild_board(world);
     report_state(world);
@@ -312,16 +317,6 @@ fn rebuild_board(world: &mut World) {
 
     for (position, unit, faction, hp) in units {
         spawn_editor_unit(world, root, position, unit, faction, hp);
-    }
-
-    // The backdrop is sized from the board, so a board of a new shape needs a
-    // new one. Taking it away is what asks for it to be drawn again.
-    let backdrops: Vec<Entity> = world
-        .query_filtered::<Entity, With<crate::visuals::map::MapBackdrop>>()
-        .iter(world)
-        .collect();
-    for backdrop in backdrops {
-        world.entity_mut(backdrop).despawn();
     }
 }
 
@@ -1489,7 +1484,7 @@ mod tests {
     #[test]
     fn the_fog_overlay_follows_a_resize_and_its_undo() {
         use crate::visuals::fog_overlay::{
-            FogOverlayTile, fog_grid_stale, respawn_fog_overlay_tiles, spawn_fog_overlay_tiles,
+            FogOverlayTile, fog_grid_stale, respawn_fog_overlay_tiles,
         };
         use bevy::ecs::system::RunSystemOnce;
 
@@ -1519,7 +1514,7 @@ mod tests {
         queue(&mut app, EditorCommand::Undo);
         run_editor_commands(app.world_mut());
         app.world_mut()
-            .run_system_once(spawn_fog_overlay_tiles)
+            .run_system_once(respawn_fog_overlay_tiles)
             .unwrap();
         queue(&mut app, resize(12, 8));
         queue(&mut app, resize(10, 10));

@@ -21,6 +21,7 @@ use awvm::semantic::PlayerId;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use crate::core::GameMode;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
 use crate::visuals::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
@@ -571,33 +572,11 @@ pub(crate) fn clear_missing_inspection(
     }
 }
 
-/// Everything the three fields are painted out of.
-///
-/// Held together because they are raised and cleared as one thing: a board
-/// showing one field of a reading that is over would be reporting on nothing.
-#[derive(SystemParam)]
-pub(crate) struct PaintedFields<'w, 's> {
-    move_glass: Query<'w, 's, Entity, With<InspectionMoveGlass>>,
-    fire: Query<'w, 's, Entity, With<InspectionFireOutline>>,
-    vision: Query<'w, 's, Entity, With<InspectionVisionOutline>>,
-}
-
-impl PaintedFields<'_, '_> {
-    fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
-        self.move_glass
-            .iter()
-            .chain(self.fire.iter())
-            .chain(self.vision.iter())
-    }
-}
-
 pub(crate) fn cleanup_inspection(
-    mut commands: Commands,
     mut inspected: ResMut<InspectedUnit>,
     mut fields: ResMut<InspectionFields>,
     mut emitted: ResMut<EmittedInspection>,
     mut turn: ResMut<InspectionTurn>,
-    painted: PaintedFields<'_, '_>,
 ) {
     inspected.0 = None;
     fields.clear();
@@ -605,18 +584,23 @@ pub(crate) fn cleanup_inspection(
     // The next match starts on its own first turn rather than on a boundary
     // out of the last one.
     *turn = InspectionTurn::default();
+}
 
-    for entity in painted.iter() {
-        commands.entity(entity).try_despawn();
-    }
+/// A reading is shown in both Game and Replay, so leaving either clears it.
+fn despawn_on_leaving_a_read_board() -> DespawnWhen<GameMode> {
+    DespawnWhen::new(|transition| {
+        matches!(transition.exited, Some(GameMode::Game | GameMode::Replay))
+    })
 }
 
 /// The solid outline that says what a unit can hit.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnWhen<GameMode> = despawn_on_leaving_a_read_board())]
 pub struct InspectionFireOutline;
 
 /// The dashed outline that says what a unit can see.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnWhen<GameMode> = despawn_on_leaving_a_read_board())]
 pub struct InspectionVisionOutline;
 
 /// The firing band, in the same red the board already uses for damage.
@@ -790,6 +774,7 @@ fn stipple_lattice() -> impl Iterator<Item = (f32, f32)> {
 
 /// The cyan glass that says where a unit can go.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnWhen<GameMode> = despawn_on_leaving_a_read_board())]
 pub struct InspectionMoveGlass;
 
 /// Draw the movement field of a unit the player is reading rather than moving.

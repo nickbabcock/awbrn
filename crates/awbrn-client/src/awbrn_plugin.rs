@@ -116,10 +116,6 @@ impl Plugin for AwbrnPlugin {
             OnEnter(LoadingState::Complete),
             crate::modes::editor::initialize_editor_world.run_if(in_state(GameMode::Editor)),
         );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::visuals::fog_overlay::spawn_fog_overlay_tiles,
-        );
     }
 }
 

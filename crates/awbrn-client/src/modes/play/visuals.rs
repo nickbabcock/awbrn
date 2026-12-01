@@ -4,7 +4,7 @@ use super::{
     ProposedMovePath,
 };
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{DrawLayer, VisualFootprint};
+use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::event_bus::UnitOrder;
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
 use crate::visuals::UiAtlas;
@@ -69,6 +69,7 @@ const TARGET_RETICLE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
 };
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct BuildableSiteHighlight;
 
 /// Light the base under the cursor when there is something to build on it.
@@ -92,7 +93,8 @@ pub(crate) fn sync_buildable_site_highlight(
         .flatten()
         .filter(|tile| sites.tiles.contains(tile));
 
-    if target == *lit && !sites.is_changed() {
+    // The glass goes with the board, so a reloaded board lights it again.
+    if target == *lit && !sites.is_changed() && highlights.is_empty() == target.is_none() {
         return;
     }
     *lit = target;
@@ -158,18 +160,23 @@ fn spawn_tile_glass(
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct MoveRangeHighlight;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct AttackTargetHighlight;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct AttackTargetReticle;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct ProposedPathArrow;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct DestinationGhost;
 
 /// How solid the unit looks standing on the tile it has not reached yet.
@@ -319,6 +326,7 @@ pub(crate) fn sync_attack_target_highlights(
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct DropTargetHighlight;
 
 /// Light where the cargo may land, each tile framed on its own.
@@ -515,6 +523,7 @@ pub(crate) fn sync_destination_ghost(
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct DropAimGhost;
 
 /// Draw the cargo where it would land, with its health and the tile cursor.

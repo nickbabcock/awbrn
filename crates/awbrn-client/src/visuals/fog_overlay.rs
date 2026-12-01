@@ -22,24 +22,13 @@ const FOG_OVERLAY_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     z_index: DrawLayer::FOG_OVERLAY,
 };
 
-pub fn spawn_fog_overlay_tiles(
-    mut commands: Commands,
-    game_map: Res<GameMap>,
-    existing: Query<Entity, With<FogOverlayTile>>,
-) {
-    if !existing.is_empty() {
-        return;
-    }
-    spawn_grid(&mut commands, &game_map);
-}
-
 /// Whether the overlay is laid out for a board of another shape.
 pub(crate) fn fog_grid_stale(game_map: Res<GameMap>, grid: Option<Res<FogGrid>>) -> bool {
     grid.is_some_and(|grid| grid.0 != game_map.dimensions())
 }
 
-/// Lays the overlay out for the board's shape. Fog is never on in the editor,
-/// so every tile starts clear.
+/// Lays the overlay out for the board's shape, every tile clear until
+/// [`ViewerVisibility`] next changes.
 pub(crate) fn respawn_fog_overlay_tiles(
     mut commands: Commands,
     game_map: Res<GameMap>,
@@ -48,10 +37,6 @@ pub(crate) fn respawn_fog_overlay_tiles(
     for tile in &tiles {
         commands.entity(tile).despawn();
     }
-    spawn_grid(&mut commands, &game_map);
-}
-
-fn spawn_grid(commands: &mut Commands, game_map: &GameMap) {
     commands.insert_resource(FogGrid(game_map.dimensions()));
     for y in 0..game_map.height() {
         for x in 0..game_map.width() {
@@ -59,7 +44,7 @@ fn spawn_grid(commands: &mut Commands, game_map: &GameMap) {
             let world_pos = crate::core::coords::position_to_world_translation(
                 &FOG_OVERLAY_SPRITE_SIZE,
                 pos,
-                game_map,
+                &game_map,
             );
 
             commands.spawn((
@@ -98,22 +83,26 @@ pub struct FogOverlayPlugin;
 
 impl Plugin for FogOverlayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            update_fog_overlay
-                .run_if(in_state(AppState::InGame))
-                .run_if(resource_changed::<ViewerVisibility>),
-        )
-        // After every Update write to the board, so several resizes in one
-        // frame lay the overlay out once.
-        .add_systems(
-            PostUpdate,
-            respawn_fog_overlay_tiles
-                .run_if(in_state(AppState::InGame))
-                .run_if(in_state(GameMode::Editor))
-                .run_if(fog_grid_stale)
-                .before(TransformSystems::Propagate),
-        );
+        // After the mode's bootstrap has set the board.
+        app.add_systems(OnEnter(AppState::InGame), respawn_fog_overlay_tiles)
+            .add_systems(
+                Update,
+                // Short-circuited, so a board that sets its fog while loading
+                // still reads as changed once it is in game.
+                update_fog_overlay.run_if(
+                    in_state(AppState::InGame)
+                        .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay)))
+                        .and_then(resource_changed::<ViewerVisibility>),
+                ),
+            )
+            // After every Update write to the board, so several resizes in one
+            // frame lay the overlay out once.
+            .add_systems(
+                PostUpdate,
+                respawn_fog_overlay_tiles
+                    .run_if(in_state(AppState::InGame).and_then(fog_grid_stale))
+                    .before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -147,7 +136,7 @@ mod tests {
             ));
 
         app.world_mut()
-            .run_system_once(spawn_fog_overlay_tiles)
+            .run_system_once(respawn_fog_overlay_tiles)
             .unwrap();
 
         let count = app
@@ -170,7 +159,7 @@ mod tests {
         fog_everything(&mut app, 2, 2);
 
         app.world_mut()
-            .run_system_once(spawn_fog_overlay_tiles)
+            .run_system_once(respawn_fog_overlay_tiles)
             .unwrap();
         app.world_mut().run_system_once(update_fog_overlay).unwrap();
 
@@ -197,7 +186,7 @@ mod tests {
             ));
 
         app.world_mut()
-            .run_system_once(spawn_fog_overlay_tiles)
+            .run_system_once(respawn_fog_overlay_tiles)
             .unwrap();
         app.world_mut().run_system_once(update_fog_overlay).unwrap();
 
@@ -227,7 +216,7 @@ mod tests {
             .set_tile_visible(Pos::new(0, 0));
 
         app.world_mut()
-            .run_system_once(spawn_fog_overlay_tiles)
+            .run_system_once(respawn_fog_overlay_tiles)
             .unwrap();
         app.world_mut().run_system_once(update_fog_overlay).unwrap();
 

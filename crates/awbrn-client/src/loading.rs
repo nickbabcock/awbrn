@@ -322,6 +322,7 @@ fn begin_replay(
                 ),
             );
             commands.insert_resource(PendingLoadedMatchMap(map));
+            commands.remove_resource::<MapAssetHandle>();
         }
     }
 
@@ -364,6 +365,7 @@ pub(crate) fn detect_pending_match_map(
     let awbrn_map = AwbrnMap::from_map(pending_map.0.map());
 
     commands.insert_resource(PendingLoadedMatchMap(awbrn_map));
+    commands.remove_resource::<MapAssetHandle>();
     commands.remove_resource::<PendingMatchMap>();
     commands.remove_resource::<PlannerToOpen>();
     transitions.begin_loading(GameMode::Game);
@@ -384,6 +386,7 @@ pub(crate) fn detect_pending_live_match(
         .collect();
     let map = pending.map.map().with_seat_armies(&armies);
     commands.insert_resource(PendingLoadedMatchMap(AwbrnMap::from_map(&map)));
+    commands.remove_resource::<MapAssetHandle>();
     commands.insert_resource(LiveMatchBootstrap {
         players: pending.players.clone(),
         observation: pending.observation.clone(),
@@ -404,6 +407,7 @@ pub(crate) fn detect_pending_editor_map(
 ) {
     // The previous board must not answer for this one while it loads.
     commands.remove_resource::<crate::modes::editor::EditorSession>();
+    commands.remove_resource::<MapAssetHandle>();
     commands.insert_resource(LoadedEditorMap(pending.0.clone()));
     commands.remove_resource::<PendingEditorMap>();
     commands.remove_resource::<PlannerToOpen>();
@@ -1109,6 +1113,31 @@ mod tests {
             Some(&awbrn_bevy::replay::ReplayViewpoint::Player(viewer))
         );
         assert!(!app.world().contains_resource::<PendingLiveMatch>());
+    }
+
+    #[test]
+    fn an_editor_opened_after_a_fetched_map_takes_the_board() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fetched: AwbwMapData =
+            serde_json::from_slice(&std::fs::read(root.join("assets/maps/162795.json")).unwrap())
+                .unwrap();
+        let mut app = loading_app();
+        insert_loaded_awbw_map(app.world_mut(), fetched);
+        app.insert_resource(PendingEditorMap(AwbwMap::new(
+            Dimensions::new(4, 3),
+            AwbwTerrain::Plain,
+        )));
+
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        assert_eq!(
+            app.world().resource::<GameMap>().dimensions(),
+            Dimensions::new(4, 3)
+        );
+        assert!(!app.world().contains_resource::<MapAssetHandle>());
     }
 
     #[test]

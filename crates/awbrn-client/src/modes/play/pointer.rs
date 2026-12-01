@@ -1133,7 +1133,7 @@ mod tests {
                 Some(Pos::new(2, 0)),
             ),
             Pos::new(2, 0),
-            "the selected unit's tile must not be pulled onto a neighbour"
+            "the selected unit's tile must not be pulled onto a neighbor"
         );
     }
 

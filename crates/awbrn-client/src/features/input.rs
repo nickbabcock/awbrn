@@ -198,6 +198,8 @@ fn tile_cursor_bundle(ui_atlas: UiAtlas) -> impl Bundle {
         Transform::from_translation(Vec3::new(0.0, 0.0, TILE_CORE_SPRITE_SIZE.z_index as f32)),
         Visibility::Hidden,
         TileCursor,
+        // Each board that loads spawns its own.
+        DespawnOnExit(crate::core::AppState::InGame),
     )
 }
 

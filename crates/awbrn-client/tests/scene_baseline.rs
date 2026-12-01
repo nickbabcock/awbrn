@@ -13,10 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use awbrn_bevy::MapPosition;
-use awbrn_bevy::world::{CurrentWeather, GameMap, TerrainTile, Unit, UnitId};
+use awbrn_bevy::world::{CurrentWeather, GameMap, TerrainTile, Unit, UnitId, ViewerVisibility};
 use awbrn_client::core::AppState;
 use awbrn_client::core::coords::tile_center_world_position;
-use awbrn_client::core::view::{ViewTransform, Viewport};
+use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
 use awbrn_client::features::input::{
     KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
 };
@@ -39,11 +39,12 @@ use awbrn_client::visuals::map::MapBackdrop;
 use awbrn_client::visuals::units::{OverlayKind, OverlayVisual};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
-    AwbrnPlugin, EditorCommand, EditorCommandQueue, MapAssetPathResolver, MovePlannerToLoad,
-    PendingEditorMap, PlannerAfterStrikes, ReplayToLoad, StaticAssetPathResolver,
+    AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
+    MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
+    StaticAssetPathResolver,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
-use awbrn_map::{AwbwMap, AwbwMapData, Pos};
+use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos};
 use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, PropertyKind, VisualHp};
 use awbw_replay::AwbwGamePlayerId;
 use awbw_replay::game_models::CoPower;
@@ -146,6 +147,13 @@ fn scene_app() -> App {
 /// Loading waits on the map asset, so it is pumped with the clock stopped:
 /// however many frames it takes, the board starts at time zero.
 fn load(app: &mut App) {
+    update_until_in_game(app);
+    app.update();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+}
+
+/// Updates until the frame that first shows the board.
+fn update_until_in_game(app: &mut App) {
     for _ in 0..5000 {
         app.update();
         let in_game = app
@@ -153,8 +161,6 @@ fn load(app: &mut App) {
             .get_resource::<State<AppState>>()
             .is_some_and(|state| *state.get() == AppState::InGame);
         if in_game {
-            app.update();
-            app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
             return;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -779,10 +785,13 @@ fn render_scene(app: &mut App) -> String {
     out
 }
 
+fn replay(file: &str) -> ReplayToLoad {
+    ReplayToLoad(std::fs::read(assets_root().join("replays").join(file)).unwrap())
+}
+
 fn replay_app(file: &str) -> App {
     let mut app = scene_app();
-    let bytes = std::fs::read(assets_root().join("replays").join(file)).unwrap();
-    app.insert_resource(ReplayToLoad(bytes));
+    app.insert_resource(replay(file));
     load(&mut app);
     app
 }
@@ -800,12 +809,16 @@ const MISSILE_BOMB: &str = "replay_1699315_missle-bomb_2026-07-28.zip";
 #[test]
 fn replay_fog_midgame() {
     let mut app = replay_app(D_DAY);
+    fog_midgame(&mut app);
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn fog_midgame(app: &mut App) {
     app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(app.world_mut(), None, true);
-    navigate(&mut app, ReplayTarget::Jump(340));
-    frames(&mut app, 70);
-    tap(&mut app, Pos::new(15, 6));
-    insta::assert_snapshot!(render_scene(&mut app));
+    navigate(app, ReplayTarget::Jump(340));
+    frames(app, 70);
+    tap(app, Pos::new(15, 6));
 }
 
 /// A walk up, left and down: heading up under its curved arrows and tip, then
@@ -858,6 +871,17 @@ fn planner_app(
     preview: bool,
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> App {
+    let mut app = scene_app();
+    app.insert_resource(planner(first, preview, edit));
+    load(&mut app);
+    app
+}
+
+fn planner(
+    first: PlayerFaction,
+    preview: bool,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> MovePlannerToLoad {
     let root = assets_root();
     let mut fixture: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("move_planners/cowboy.json")).unwrap())
@@ -881,14 +905,11 @@ fn planner_app(
         seats,
         first_player: Some(id(first)),
     });
-    let mut app = scene_app();
-    app.insert_resource(MovePlannerToLoad {
+    MovePlannerToLoad {
         replay,
         previewed_player: preview.then(|| awvm_awbw::player_id(id(PlayerFaction::BlueMoon))),
         power_uses: Vec::new(),
-    });
-    load(&mut app);
-    app
+    }
 }
 
 /// Blue Moon's strikes shown while Amber Blossom plays, and a lit airport.
@@ -905,6 +926,11 @@ fn planner_strikes() {
 /// and a route aimed at one.
 #[test]
 fn planner_attack_aim() {
+    let mut app = attack_aim_app();
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn attack_aim_app() -> App {
     // Blue Moon's B-Copter, flown to Amber Blossom's corner.
     let mut app = planner_app(PlayerFaction::BlueMoon, false, |planner| {
         let copter = planner
@@ -916,12 +942,17 @@ fn planner_attack_aim() {
     frames(&mut app, 2);
     tap(&mut app, Pos::new(3, 3));
     hover(&mut app, Some(Pos::new(2, 1)));
-    insta::assert_snapshot!(render_scene(&mut app));
+    app
 }
 
 /// A T-Copter moved, and its damaged Mech aimed at a landing tile.
 #[test]
 fn planner_drop_aim() {
+    let mut app = drop_aim_app();
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn drop_aim_app() -> App {
     let mut app = planner_app(PlayerFaction::RedFire, false, |planner| {
         let mech = planner
             .pointer_mut("/unitsState/201285613")
@@ -932,15 +963,19 @@ fn planner_drop_aim() {
     tap(&mut app, Pos::new(13, 21));
     tap(&mut app, Pos::new(12, 19));
     hover(&mut app, Some(Pos::new(12, 18)));
-    insta::assert_snapshot!(render_scene(&mut app));
+    app
 }
 
-fn editor_app() -> App {
+fn editor_map() -> PendingEditorMap {
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(assets_root().join("maps/187835.json")).unwrap())
             .unwrap();
+    PendingEditorMap(AwbwMap::try_from(&map).unwrap())
+}
+
+fn editor_app() -> App {
     let mut app = scene_app();
-    app.insert_resource(PendingEditorMap(AwbwMap::try_from(&map).unwrap()));
+    app.insert_resource(editor_map());
     load(&mut app);
     app
 }
@@ -1069,4 +1104,179 @@ fn editor_undo_under_a_unit_landing() {
             "frame {frame}"
         );
     }
+}
+
+/// Loads a second board into `app`, which is already showing one, with the
+/// clock stopped as for the first.
+fn load_again(app: &mut App, board: impl Resource) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.insert_resource(board);
+    app.update();
+    load(app);
+}
+
+fn count<T: Component>(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world.query_filtered::<(), With<T>>().iter(world).count()
+}
+
+fn play_marks(app: &mut App) -> [usize; 8] {
+    [
+        count::<BuildableSiteHighlight>(app),
+        count::<MoveRangeHighlight>(app),
+        count::<AttackTargetHighlight>(app),
+        count::<AttackTargetReticle>(app),
+        count::<ProposedPathArrow>(app),
+        count::<DestinationGhost>(app),
+        count::<DropTargetHighlight>(app),
+        count::<DropAimGhost>(app),
+    ]
+}
+
+fn inspection_marks(app: &mut App) -> [usize; 3] {
+    [
+        count::<InspectionMoveGlass>(app),
+        count::<InspectionFireOutline>(app),
+        count::<InspectionVisionOutline>(app),
+    ]
+}
+
+/// Each board below is left for the editor with its marks on screen.
+#[test]
+fn leaving_a_mode_takes_its_marks() {
+    let mut lit = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
+    frames(&mut lit, 2);
+    hover(&mut lit, Some(Pos::new(2, 11)));
+    let mut cases = [
+        (lit, [5, 0, 0, 0, 0, 0, 0, 0]),
+        (attack_aim_app(), [0, 115, 35, 1, 2, 0, 0, 0]),
+        (drop_aim_app(), [0, 0, 0, 0, 0, 1, 28, 2]),
+    ];
+    for (app, on_screen) in &mut cases {
+        assert_eq!(play_marks(app), *on_screen);
+        load_again(app, editor_map());
+        assert_eq!(play_marks(app), [0; 8]);
+    }
+
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(340));
+    tap(&mut app, Pos::new(15, 6));
+    assert_eq!(inspection_marks(&mut app), [45, 64, 120]);
+    load_again(&mut app, editor_map());
+    assert_eq!(inspection_marks(&mut app), [0; 3]);
+}
+
+/// The same board loaded again under a mouse that never moved.
+#[test]
+fn a_reloaded_board_lights_the_base_under_the_mouse() {
+    let mut app = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
+    let world = app.world();
+    let center = tile_center_world_position(Pos::new(2, 11), world.resource::<GameMap>());
+    let at = world
+        .resource::<ViewTransform>()
+        .world_to_viewport(world.resource::<Viewport>(), center.to_vec2());
+    app.world_mut().write_message(PointerInput::Moved(at));
+    app.update();
+    let lit = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<BuildableSiteHighlight>>()
+            .iter(world)
+            .collect::<Vec<_>>()
+    };
+    let first = lit(&mut app);
+    assert_eq!(first.len(), 5);
+
+    let board = planner(PlayerFaction::AmberBlossom, false, |_| {});
+    load_again(&mut app, board);
+    assert!(
+        first
+            .iter()
+            .all(|entity| app.world().get_entity(*entity).is_err()),
+        "the first board's highlight is gone"
+    );
+    assert_eq!(lit(&mut app).len(), 5);
+}
+
+/// A board of another shape, then the fogged one the snapshot was taken from.
+#[test]
+fn a_second_board_draws_as_if_it_were_the_first() {
+    let mut app = replay_app(MISSILE_BOMB);
+    load_again(&mut app, replay(D_DAY));
+    fog_midgame(&mut app);
+    insta::assert_snapshot!("replay_fog_midgame", render_scene(&mut app));
+}
+
+/// D-Day's opening, live and under fog, as its first player sees it.
+#[test]
+fn a_fogged_live_board_opens_fogged() {
+    let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
+    let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
+    let game = &replay.games[0];
+    let path = format!("maps/{}.json", game.maps_id.as_u32());
+    let map: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap();
+    let state = awvm_awbw::initial_state(&replay, &map).unwrap();
+    let viewer = state.players[0].id();
+    let observation =
+        awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, viewer).unwrap();
+    let players = game
+        .players
+        .iter()
+        .map(|player| LiveMatchPlayer {
+            player_id: player.id.as_u32(),
+            faction_id: player.faction.awbw_id().as_u8(),
+        })
+        .collect();
+    let document = AwbrnMapDocument::from_awbw_map(
+        &AwbwMap::try_from(&map).unwrap(),
+        AwbrnMapMetadata {
+            name: "D-Day".to_string(),
+            author: "test".to_string(),
+            player_count: 2,
+        },
+    )
+    .validate()
+    .unwrap();
+    let mut app = scene_app();
+    app.insert_resource(PendingLiveMatch {
+        map: document,
+        players,
+        observation,
+    });
+    update_until_in_game(&mut app);
+
+    let world = app.world_mut();
+    let fogged = world
+        .query_filtered::<&Sprite, With<FogOverlayTile>>()
+        .iter(world)
+        .filter(|sprite| sprite.color.alpha() > 0.0)
+        .count();
+    assert_eq!(fogged, 352);
+}
+
+/// An editor opened over a replay of another shape whose last frame fogged
+/// every tile, a change the fog overlay has not read yet.
+#[test]
+fn an_editor_after_a_fogged_replay_opens_on_its_own_clear_grid() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.insert_resource(editor_map());
+    app.update();
+    let dimensions = app.world().resource::<GameMap>().dimensions();
+    app.world_mut()
+        .resource_mut::<ViewerVisibility>()
+        .reset(true, dimensions);
+    update_until_in_game(&mut app);
+
+    let world = app.world_mut();
+    let alphas: Vec<_> = world
+        .query_filtered::<&Sprite, With<FogOverlayTile>>()
+        .iter(world)
+        .map(|sprite| sprite.color.alpha())
+        .collect();
+    // The editor's map is 10×10.
+    assert_eq!(alphas.len(), 100);
+    assert!(alphas.iter().all(|alpha| *alpha == 0.0));
 }

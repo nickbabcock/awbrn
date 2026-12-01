@@ -68,41 +68,36 @@ fn backdrop_sprite(
     }
 }
 
-pub(crate) fn setup_map_backdrops(
+pub(crate) fn sync_map_backdrop(
     mut commands: Commands,
     terrain_atlas: Res<TerrainAtlasResource>,
     current_weather: Res<CurrentWeather>,
     game_map: Res<GameMap>,
-    backdrops: Query<Entity, With<MapBackdrop>>,
+    mut backdrops: Query<&mut Sprite, With<MapBackdrop>>,
 ) {
+    let size = map_tile_world_size(&game_map);
+    let frame = plain_frame(current_weather.weather());
     if !backdrops.is_empty() {
+        // A board of another shape or weather can load or change under it.
+        for mut sprite in &mut backdrops {
+            sprite
+                .reborrow()
+                .map_unchanged(|sprite| &mut sprite.custom_size)
+                .set_if_neq(Some(size));
+            if let Some(mut index) = sprite.filter_map_unchanged(|sprite| {
+                sprite.texture_atlas.as_mut().map(|atlas| &mut atlas.index)
+            }) {
+                index.set_if_neq(frame);
+            }
+        }
         return;
     }
 
     commands.spawn((
-        backdrop_sprite(
-            &terrain_atlas,
-            current_weather.weather(),
-            map_tile_world_size(&game_map),
-        ),
+        backdrop_sprite(&terrain_atlas, current_weather.weather(), size),
         Transform::from_translation(backdrop_world_translation(DrawLayer::BACKDROP as f32)),
         MapBackdrop,
     ));
-}
-
-pub(crate) fn refresh_map_backdrop_on_weather_change(
-    current_weather: Res<CurrentWeather>,
-    mut backdrop: Query<&mut Sprite, With<MapBackdrop>>,
-) {
-    let frame = plain_frame(current_weather.weather());
-    for sprite in &mut backdrop {
-        let index = sprite.filter_map_unchanged(|sprite| {
-            sprite.texture_atlas.as_mut().map(|atlas| &mut atlas.index)
-        });
-        if let Some(mut index) = index {
-            index.set_if_neq(frame);
-        }
-    }
 }
 
 type TerrainVisualItem<'a> = (Entity, &'a ProjectedTerrainRenderState);
@@ -194,15 +189,19 @@ pub struct MapVisualsPlugin;
 impl Plugin for MapVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_terrain_atlas)
+            // After every Update write to the board, so an editor resize and
+            // the backdrop land in the same frame.
             .add_systems(
-                Update,
-                setup_map_backdrops.run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                refresh_map_backdrop_on_weather_change
-                    .run_if(resource_changed::<CurrentWeather>)
-                    .run_if(in_state(AppState::InGame)),
+                PostUpdate,
+                sync_map_backdrop
+                    .run_if(
+                        in_state(AppState::InGame).and_then(
+                            resource_changed::<GameMap>
+                                .or_else(resource_changed::<CurrentWeather>)
+                                .or_else(not(any_with_component::<MapBackdrop>)),
+                        ),
+                    )
+                    .before(TransformSystems::Propagate),
             )
             .add_systems(
                 Update,
@@ -254,17 +253,24 @@ mod tests {
     #[test]
     fn the_backdrop_changes_only_with_the_weather() {
         let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(2, 2),
+            GraphicalTerrain::Plain,
+        ));
         app.insert_resource(CurrentWeather::default())
-            .add_systems(Update, refresh_map_backdrop_on_weather_change);
-        let atlas = TerrainAtlasResource {
-            texture: Handle::default(),
-            layout: Handle::default(),
-        };
+            .insert_resource(game_map)
+            .insert_resource(TerrainAtlasResource {
+                texture: Handle::default(),
+                layout: Handle::default(),
+            })
+            .add_systems(Update, sync_map_backdrop);
+        app.update();
         let backdrop = app
             .world_mut()
-            .spawn(backdrop_sprite(&atlas, Weather::Clear, Vec2::ONE))
-            .insert(MapBackdrop)
-            .id();
+            .query_filtered::<Entity, With<MapBackdrop>>()
+            .single(app.world())
+            .unwrap();
         app.update();
         let changed = |app: &App| {
             app.world()
