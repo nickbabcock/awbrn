@@ -539,12 +539,7 @@ fn start_typed_movement_animation(
     let Some(entity) = entity_for_observed_unit(unit, origin, world) else {
         return false;
     };
-    let idle_flip_x = world
-        .entity(entity)
-        .get::<Sprite>()
-        .map(|sprite| sprite.flip_x)
-        .unwrap_or(false);
-    let Some(animation) = UnitPathAnimation::new(path.clone(), idle_flip_x) else {
+    let Some(animation) = UnitPathAnimation::new(path.clone()) else {
         return false;
     };
     // A move the viewer could watch nowhere reports an empty path and was

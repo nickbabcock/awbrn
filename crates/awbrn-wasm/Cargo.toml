@@ -31,7 +31,6 @@ bevy = { workspace = true, features = [
     "bevy_state",
     "bevy_window",
     "png",
-    "sprite_picking",
     "std",
     "webgpu",
 ]}

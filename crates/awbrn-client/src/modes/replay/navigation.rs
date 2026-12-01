@@ -2,8 +2,8 @@ use crate::core::SpriteSize;
 use crate::core::coords::position_to_world_translation;
 use crate::render::UiAtlas;
 use crate::render::animation::{
-    Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_lateral_direction,
-    flip_x_for_movement, restore_unit_visual_state, set_unit_animation_state,
+    Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_movement,
+    restore_unit_visual_state, set_unit_animation_state,
 };
 use crate::render::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowSpriteKind, course_arrow_tip,
@@ -382,12 +382,6 @@ pub(crate) fn animate_unit_paths(
         mut visibility,
     ) in &mut query
     {
-        let idle_visual_state = UnitVisualState {
-            unit: *unit,
-            faction: *faction,
-            flip_x: path_animation.idle_flip_x,
-        };
-
         if path_animation.path.len() < 2 {
             commands.entity(entity).remove::<UnitPathAnimation>();
             restore_unit_visual_state(
@@ -395,7 +389,8 @@ pub(crate) fn animate_unit_paths(
                 entity,
                 &mut sprite,
                 animation,
-                idle_visual_state,
+                *unit,
+                *faction,
                 has_active,
             );
             continue;
@@ -419,11 +414,7 @@ pub(crate) fn animate_unit_paths(
         } else {
             path_animation.current_movement
         };
-        let flip_x = if matches!(movement, GraphicalMovement::Lateral) {
-            flip_x_for_lateral_direction(moving_right)
-        } else {
-            flip_x_for_movement(path_animation.idle_flip_x, movement)
-        };
+        let flip_x = flip_x_for_movement(movement, moving_right);
         let moving_visual_state = UnitVisualState {
             unit: *unit,
             faction: *faction,
@@ -481,7 +472,8 @@ pub(crate) fn animate_unit_paths(
                 entity,
                 &mut sprite,
                 None,
-                idle_visual_state,
+                *unit,
+                *faction,
                 has_active,
             );
 
