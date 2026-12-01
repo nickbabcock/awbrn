@@ -14,9 +14,9 @@ pub const INACTIVE_UNIT_COLOR: Color = Color::srgb(
 /// Z-layer ordering for rendering. Higher values render on top.
 /// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.
 #[derive(Debug)]
-pub struct RenderLayer;
+pub struct DrawLayer;
 
-impl RenderLayer {
+impl DrawLayer {
     pub const BACKDROP: i8 = 0;
     pub const TERRAIN: i8 = 1;
     pub const FOG_OVERLAY: i8 = 2;
@@ -90,7 +90,7 @@ impl Plugin for CorePlugin {
             .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
                 width: 23.0,
                 height: 24.0,
-                z_index: RenderLayer::UNIT,
+                z_index: DrawLayer::UNIT,
             });
         app.world_mut()
             .register_required_components::<Unit, Visibility>();
@@ -98,7 +98,7 @@ impl Plugin for CorePlugin {
             .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
                 width: 16.0,
                 height: 32.0,
-                z_index: RenderLayer::TERRAIN,
+                z_index: DrawLayer::TERRAIN,
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();
@@ -149,13 +149,13 @@ mod tests {
             .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
                 width: 23.0,
                 height: 24.0,
-                z_index: RenderLayer::UNIT,
+                z_index: DrawLayer::UNIT,
             });
         app.world_mut()
             .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
                 width: 16.0,
                 height: 32.0,
-                z_index: RenderLayer::TERRAIN,
+                z_index: DrawLayer::TERRAIN,
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();

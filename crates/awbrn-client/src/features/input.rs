@@ -1,7 +1,7 @@
 use crate::core::coords::{
     LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
 };
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, SpriteSize};
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -38,7 +38,7 @@ pub struct TileClicked {
 pub(crate) const TILE_CORE_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::CURSOR,
+    z_index: DrawLayer::CURSOR,
 };
 
 /// How far a pointer may travel and still be a tap.

@@ -45,7 +45,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, GameMode, LoadingState, RenderLayer, SpriteSize};
+use crate::core::{AppState, DrawLayer, GameMode, LoadingState, SpriteSize};
 use crate::features::event_bus::{EventSink, js_player_id};
 use crate::loading::{LiveMatchPlayer, MapAssetHandle};
 use crate::modes::play::PendingCommandRejected;
@@ -241,13 +241,13 @@ impl Plugin for PlannerPlugin {
 const STRIKE_SHADE_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::MOVE_RANGE_OVERLAY,
+    z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
 const STRIKE_MARK_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::STRIKE_MARK,
+    z_index: DrawLayer::STRIKE_MARK,
 };
 
 /// The dark ink of the shade, the badges and the casings.

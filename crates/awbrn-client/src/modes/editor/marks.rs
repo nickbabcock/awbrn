@@ -3,7 +3,7 @@
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
-use crate::core::{GameMode, RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, GameMode, SpriteSize};
 use crate::features::input::BoardCursor;
 use crate::render::{TerrainAtlasResource, UnitAtlasResource};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
@@ -43,9 +43,9 @@ const SWATCH_SIZE: f32 = TILE_SIZE * 5.0 / 8.0;
 
 // Problem frames sit under the units, the focus ring over them, and the
 // landing ghosts under the pointer's own cursor.
-const FRAME_Z: f32 = RenderLayer::UNIT as f32 - 0.5;
-const RING_Z: f32 = RenderLayer::STRIKE_MARK as f32;
-const GHOST_Z: f32 = RenderLayer::CURSOR as f32 - 0.5;
+const FRAME_Z: f32 = DrawLayer::UNIT as f32 - 0.5;
+const RING_Z: f32 = DrawLayer::STRIKE_MARK as f32;
+const GHOST_Z: f32 = DrawLayer::CURSOR as f32 - 0.5;
 
 #[derive(Resource, Debug)]
 pub(crate) struct MarkArt {

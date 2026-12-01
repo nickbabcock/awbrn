@@ -1,10 +1,10 @@
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, SpriteSize};
 use awbrn_map::Pos;
 
 pub(crate) const COURSE_ARROW_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: 16.0,
     height: 16.0,
-    z_index: RenderLayer::COURSE_ARROW,
+    z_index: DrawLayer::COURSE_ARROW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

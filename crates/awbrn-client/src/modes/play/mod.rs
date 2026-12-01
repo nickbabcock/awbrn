@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, GameMode, RenderLayer, SpriteSize};
+use crate::core::{AppState, DrawLayer, GameMode, SpriteSize};
 use crate::features::camera::{CameraScale, FocusBoardOn};
 use crate::features::event_bus::{
     AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
@@ -59,19 +59,19 @@ const TARGET_RETICLE_PULSE_SCALE: f32 = 0.1;
 const MOVE_RANGE_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::MOVE_RANGE_OVERLAY,
+    z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
 const ATTACK_TARGET_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::UNIT + 1,
+    z_index: DrawLayer::UNIT + 1,
 };
 
 const TARGET_RETICLE_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::COURSE_ARROW + 1,
+    z_index: DrawLayer::COURSE_ARROW + 1,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -477,7 +477,7 @@ const DROP_GHOST_ALPHA: f32 = 0.6;
 
 /// The layer the ghost draws on: above the range wash and above the units, so
 /// it reads as the unit having already arrived.
-const DESTINATION_GHOST_Z: i8 = RenderLayer::UNIT + 1;
+const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
 
 #[derive(SystemParam)]
 pub(crate) struct PlaySelectionState<'w> {

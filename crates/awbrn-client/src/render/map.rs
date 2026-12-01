@@ -1,5 +1,5 @@
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
-use crate::core::{AppState, RenderLayer};
+use crate::core::{AppState, DrawLayer};
 use crate::features::weather::CurrentWeather;
 use crate::loading::ClientAssetLoader;
 use crate::projection::{ClientProjectionSet, ProjectedTerrainRenderState};
@@ -112,7 +112,7 @@ pub(crate) fn setup_map_backdrops(
     commands.spawn((
         Mesh2d(mesh),
         MeshMaterial2d(material),
-        Transform::from_translation(backdrop_world_translation(RenderLayer::BACKDROP as f32)),
+        Transform::from_translation(backdrop_world_translation(DrawLayer::BACKDROP as f32)),
         MapBackdrop,
     ));
 }
@@ -638,7 +638,7 @@ mod tests {
         let (mesh_handle, material_handle, transform, _) = items[0];
         assert_eq!(
             transform.translation,
-            Vec3::new(0.0, -TILE_SIZE / 2.0, RenderLayer::BACKDROP as f32)
+            Vec3::new(0.0, -TILE_SIZE / 2.0, DrawLayer::BACKDROP as f32)
         );
 
         let materials = app.world().resource::<Assets<ColorMaterial>>();

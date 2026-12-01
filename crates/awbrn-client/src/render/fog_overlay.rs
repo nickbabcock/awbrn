@@ -1,7 +1,7 @@
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
-use crate::core::{AppState, RenderLayer, SpriteSize};
+use crate::core::{AppState, DrawLayer, SpriteSize};
 use crate::features::visibility::ViewerVisibility;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::FOG_OVERLAY_ALPHA;
@@ -15,7 +15,7 @@ struct FogTilePosition(Pos);
 const FOG_OVERLAY_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: 16.0,
     height: 16.0,
-    z_index: RenderLayer::FOG_OVERLAY,
+    z_index: DrawLayer::FOG_OVERLAY,
 };
 
 pub fn spawn_fog_overlay_tiles(

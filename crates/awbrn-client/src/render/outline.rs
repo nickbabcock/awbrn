@@ -10,14 +10,14 @@ use awbrn_map::Pos;
 use bevy::prelude::*;
 
 use crate::core::coords::TILE_SIZE;
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, SpriteSize};
 
 /// Outlines share the movement field's layer and separate by their own depth,
 /// so the three fields stack in one predictable order.
 pub(crate) const OUTLINE_SPRITE_SIZE: SpriteSize = SpriteSize {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::MOVE_RANGE_OVERLAY,
+    z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
 pub(crate) const OUTLINE_WIDTH: f32 = 1.0;
