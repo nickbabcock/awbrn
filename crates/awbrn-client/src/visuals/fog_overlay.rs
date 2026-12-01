@@ -57,7 +57,6 @@ pub(crate) fn respawn_fog_overlay_tiles(
                         FOG_OVERLAY_SPRITE_SIZE.height,
                     ),
                 ),
-                FOG_OVERLAY_SPRITE_SIZE,
                 Transform::from_translation(world_pos),
             ));
         }
@@ -74,7 +73,9 @@ fn update_fog_overlay(
         } else {
             0.0
         };
-        sprite.color.set_alpha(target_alpha);
+        if sprite.color.alpha() != target_alpha {
+            sprite.color.set_alpha(target_alpha);
+        }
     }
 }
 

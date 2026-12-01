@@ -809,7 +809,6 @@ pub(crate) fn sync_inspection_move_glass(
                 super::visuals::MOVE_RANGE_GLASS_COLOR,
                 Vec2::splat(TILE_SIZE),
             ),
-            OUTLINE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
         for index in boundary_edges(tile, &fields.movement) {
@@ -828,7 +827,6 @@ pub(crate) fn sync_inspection_move_glass(
             commands.spawn((
                 InspectionMoveGlass,
                 Sprite::from_color(color, size),
-                OUTLINE_SPRITE_SIZE,
                 Transform::from_translation(center + edge_offset(index) - Vec3::Z * 0.01),
             ));
         }

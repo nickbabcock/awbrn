@@ -109,7 +109,6 @@ pub(crate) fn sync_buildable_site_highlight(
     spawn_tile_glass(
         &mut commands,
         BuildableSiteHighlight,
-        &MOVE_RANGE_SPRITE_SIZE,
         position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map),
         TileGlass {
             fill: BUILD_SITE_GLASS_COLOR,
@@ -131,14 +130,12 @@ struct TileGlass {
 fn spawn_tile_glass(
     commands: &mut Commands,
     marker: impl Component + Copy,
-    size: &VisualFootprint,
     center: Vec3,
     glass: TileGlass,
 ) {
     commands.spawn((
         marker,
         Sprite::from_color(glass.fill, Vec2::splat(TILE_SIZE)),
-        *size,
         Transform::from_translation(center),
     ));
     let half = (TILE_SIZE - MOVE_RANGE_EDGE_WIDTH) * 0.5;
@@ -221,7 +218,6 @@ pub(crate) fn sync_move_range_highlights(
         commands.spawn((
             MoveRangeHighlight,
             Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
-            MOVE_RANGE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
 
@@ -314,7 +310,6 @@ pub(crate) fn sync_attack_target_highlights(
         spawn_tile_glass(
             &mut commands,
             AttackTargetHighlight,
-            &ATTACK_TARGET_SPRITE_SIZE,
             position_to_world_translation(&ATTACK_TARGET_SPRITE_SIZE, position, &game_map),
             TileGlass {
                 fill: ATTACK_TARGET_GLASS_COLOR,
@@ -353,7 +348,6 @@ pub(crate) fn sync_drop_target_highlights(
         commands.spawn((
             DropTargetHighlight,
             Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
-            MOVE_RANGE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
         // Light on all four sides carries over sea, shoal and river; the dark

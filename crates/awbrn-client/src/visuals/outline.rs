@@ -58,13 +58,11 @@ pub(crate) fn spawn_segment<B: Bundle + Clone>(
             OUTLINE_CASING_COLOR,
             size + Vec2::splat(OUTLINE_CASING_BLEED),
         ),
-        OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation - Vec3::Z * CASING_Z),
     ));
     commands.spawn((
         marker,
         Sprite::from_color(color, size),
-        OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation),
     ));
 }

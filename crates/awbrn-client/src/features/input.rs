@@ -1,6 +1,4 @@
-use crate::core::coords::{
-    LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
-};
+use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::core::{DrawLayer, VisualFootprint};
 use crate::features::camera::CameraSet;
@@ -217,6 +215,25 @@ fn update_tile_cursor(
     let Ok((mut transform, mut visibility)) = cursor_q.single_mut() else {
         return;
     };
+    let Some(center) = tile_cursor_center(&projection, &keyboard_cursor, &coarse, &inspected)
+    else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let translation = center.extend(TILE_CORE_SPRITE_SIZE.z_index as f32);
+    if transform.translation != translation {
+        transform.translation = translation;
+    }
+    visibility.set_if_neq(Visibility::Visible);
+}
+
+/// Where the tile cursor stands, or `None` when it names no tile.
+fn tile_cursor_center(
+    projection: &BoardProjection<'_>,
+    keyboard_cursor: &KeyboardCursor,
+    coarse: &PointerIsCoarse,
+    inspected: &InspectedTile,
+) -> Option<Vec2> {
     let game_map = &projection.game_map;
 
     // The keyboard names a tile rather than a point, so it needs none of the
@@ -226,35 +243,13 @@ fn update_tile_cursor(
     // another tile as soon as the camera moves.
     let named = keyboard_cursor.0.or(inspected.0.filter(|_| coarse.0));
     if let Some(tile) = named {
-        let center = position_to_world_translation(&TILE_CORE_SPRITE_SIZE, tile, game_map.as_ref());
-        transform.translation.x = center.x;
-        transform.translation.y = center.y;
-        transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-        *visibility = Visibility::Visible;
-        return;
+        return Some(tile_center_world_position(tile, game_map.as_ref()).to_vec2());
     }
 
-    let Some(cursor_pos) = projection.pointer.0 else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(world_pos) = LogicalPx::from_window_position(cursor_pos)
-        .to_world(&projection.viewport, &projection.view)
-    else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(map_position) = world_pos.to_map_position(game_map.as_ref()) else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let center =
-        map_position_to_world_translation(&TILE_CORE_SPRITE_SIZE, map_position, game_map.as_ref());
-
-    transform.translation.x = center.x;
-    transform.translation.y = center.y;
-    transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-    *visibility = Visibility::Visible;
+    let world_pos = LogicalPx::from_window_position(projection.pointer.0?)
+        .to_world(&projection.viewport, &projection.view)?;
+    let map_position = world_pos.to_map_position(game_map.as_ref())?;
+    Some(tile_center_world_position(map_position.position(), game_map.as_ref()).to_vec2())
 }
 
 type HoveredUnitQueryItem<'a> = (
@@ -571,15 +566,8 @@ impl BoardProjection<'_> {
         if self.viewport.is_empty() {
             return None;
         }
-        let world = crate::core::coords::position_to_world_translation(
-            &TILE_CORE_SPRITE_SIZE,
-            tile,
-            self.game_map.as_ref(),
-        );
-        Some(
-            self.view
-                .world_to_viewport(&self.viewport, world.truncate()),
-        )
+        let world = tile_center_world_position(tile, self.game_map.as_ref()).to_vec2();
+        Some(self.view.world_to_viewport(&self.viewport, world))
     }
 
     /// The tile under the mouse cursor, when there is one over the board.
@@ -925,6 +913,7 @@ impl Plugin for InputPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::coords::position_to_world_translation;
     use crate::projection::ProjectedUnitOverlayFlags;
     use awbrn_bevy::world::{CarriedBy, Hiding};
     use awbrn_map::Dimensions;
@@ -1058,6 +1047,75 @@ mod tests {
             entity.get::<Transform>().unwrap().translation.truncate(),
             expected.truncate()
         );
+    }
+
+    /// A cursor that stays put must not read as moved to change detection.
+    #[test]
+    fn an_idle_cursor_is_not_marked_changed() {
+        #[derive(Resource, Default, Debug, PartialEq)]
+        struct CursorWrites {
+            transform: usize,
+            visibility: usize,
+        }
+
+        let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            Dimensions::new(3, 2),
+            GraphicalTerrain::Plain,
+        ));
+        app.insert_resource(game_map)
+            .init_resource::<KeyboardCursor>()
+            .init_resource::<PointerIsCoarse>()
+            .init_resource::<InspectedTile>()
+            .init_resource::<CursorWrites>()
+            .insert_resource(Viewport::from_physical(1280, 720, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(640.0, 360.0))))
+            .add_systems(
+                Update,
+                (
+                    update_tile_cursor,
+                    |changed: Query<Ref<Transform>, With<TileCursor>>,
+                     visibility: Query<Ref<Visibility>, With<TileCursor>>,
+                     mut writes: ResMut<CursorWrites>| {
+                        writes.transform += changed.iter().filter(|t| t.is_changed()).count();
+                        writes.visibility += visibility.iter().filter(|v| v.is_changed()).count();
+                    },
+                )
+                    .chain(),
+            );
+        let cursor = app
+            .world_mut()
+            .spawn((Transform::default(), Visibility::Hidden, TileCursor))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(cursor),
+            Some(&Visibility::Visible)
+        );
+        let writes = |transform, visibility| CursorWrites {
+            transform,
+            visibility,
+        };
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(1, 1));
+        app.update();
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(1, 1));
+
+        // Tile (2, 1) is centered on world (16, -16), 32 px right of and
+        // below the middle of the canvas at 2x.
+        app.insert_resource(PointerPosition(Some(Vec2::new(672.0, 392.0))));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Transform>(cursor)
+                .unwrap()
+                .translation
+                .truncate(),
+            Vec2::new(16.0, -16.0)
+        );
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(2, 1));
     }
 
     /// What the readout would report for `position`, without a camera.

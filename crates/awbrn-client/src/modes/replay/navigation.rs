@@ -321,11 +321,11 @@ pub(crate) fn animate_course_arrows(
         arrow.elapsed += time.delta();
 
         if arrow.elapsed < arrow.start_delay {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
 
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(Visibility::Visible);
         let visible_elapsed = arrow.elapsed.saturating_sub(arrow.start_delay);
         let reveal_progress = if arrow.reveal_duration.is_zero() {
             1.0
@@ -334,7 +334,10 @@ pub(crate) fn animate_course_arrows(
         };
         let scale = COURSE_ARROW_BASE_SCALE
             + (1.0 - COURSE_ARROW_BASE_SCALE) * ease_out_quint(reveal_progress);
-        transform.scale = Vec3::splat(scale);
+        let scale = Vec3::splat(scale);
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
 
         if visible_elapsed >= arrow.total_duration {
             commands.entity(entity).despawn();

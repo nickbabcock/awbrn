@@ -1,5 +1,4 @@
 use super::production::{close_production_options, emit_production_options};
-use super::visuals::MOVE_RANGE_SPRITE_SIZE;
 use super::{
     AttackTargets, BoardAnswers, DropTargets, HoverState, MoveRange, PlaySelectionState,
     PlayUiPhase, PlayUnitSelectionParams, PointerPolicy, ProductionOptionsParams, ProposedMovePath,
@@ -7,7 +6,7 @@ use super::{
     field_path, field_route_cost, frame_selection, orthogonal_neighbors, pick_up,
     return_to_unit_selected, select_unit, selectable_unit_at,
 };
-use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::features::input::{
     BoardCursor, BoardProjection, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse,
     ReturnToTouchFloor,
@@ -45,9 +44,8 @@ fn resolve_tap_target(
     orthogonal_neighbors(tapped)
         .filter(|candidate| move_range.tiles.contains_key(candidate))
         .filter_map(|candidate| {
-            let center =
-                position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, candidate, game_map);
-            let distance = world.distance(center.truncate());
+            let center = tile_center_world_position(candidate, game_map).to_vec2();
+            let distance = world.distance(center);
             (distance <= TILE_SIZE * 0.5 + TAP_SLOP_WORLD).then_some((candidate, distance))
         })
         .min_by(|(left_pos, left), (right_pos, right)| {
@@ -1099,20 +1097,17 @@ mod tests {
             GraphicalTerrain::Plain,
         ));
 
-        let center =
-            position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, Pos::new(2, 1), &game_map)
-                .truncate();
-
-        // Just over the border into the tile above, but still within the slop
-        // of the reachable tile below it.
-        let just_outside = center + Vec2::new(0.0, TILE_SIZE * 0.6);
+        // Tile (2, 1) of the 5x5 board is centered on world (0, 8) and its top
+        // border is at y = 16. Just over that border, but still within the
+        // slop of the reachable tile.
+        let just_outside = Vec2::new(0.0, 18.0);
         assert_eq!(
             resolve_tap_target(Pos::new(2, 0), Some(just_outside), &range, &game_map, None,),
             Pos::new(2, 1),
         );
 
         // Far enough away that the player meant the tile they hit.
-        let clearly_elsewhere = center + Vec2::new(0.0, TILE_SIZE * 1.4);
+        let clearly_elsewhere = Vec2::new(0.0, 30.0);
         assert_eq!(
             resolve_tap_target(
                 Pos::new(2, 0),

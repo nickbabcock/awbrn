@@ -14,9 +14,6 @@ use std::time::Duration;
 #[derive(Component, Debug)]
 pub struct MapBackdrop;
 
-#[derive(Component)]
-pub(crate) struct AnimatedTerrain;
-
 pub(crate) fn setup_terrain_atlas(
     mut commands: Commands,
     asset_loader: ClientAssetLoader,
@@ -165,21 +162,18 @@ fn insert_terrain_visual(
             .as_ref()
             .map(|f| f.get_duration(0))
             .unwrap_or(300);
-        entity_commands.insert((
-            TerrainAnimation {
-                start_index: sprite_index.index(),
-                frame_count: sprite_index.animation_frames(),
-                current_frame: 0,
-                frame_timer: Timer::new(
-                    Duration::from_millis(initial_duration as u64),
-                    TimerMode::Once,
-                ),
-                frame_durations,
-            },
-            AnimatedTerrain,
-        ));
+        entity_commands.insert(TerrainAnimation {
+            start_index: sprite_index.index(),
+            frame_count: sprite_index.animation_frames(),
+            current_frame: 0,
+            frame_timer: Timer::new(
+                Duration::from_millis(initial_duration as u64),
+                TimerMode::Once,
+            ),
+            frame_durations,
+        });
     } else {
-        entity_commands.remove::<(TerrainAnimation, AnimatedTerrain)>();
+        entity_commands.remove::<TerrainAnimation>();
     }
 }
 
@@ -328,12 +322,6 @@ mod tests {
                 .get::<TerrainAnimation>()
                 .is_none()
         );
-        assert!(
-            app.world()
-                .entity(entity)
-                .get::<AnimatedTerrain>()
-                .is_none()
-        );
     }
 
     #[test]
@@ -354,7 +342,6 @@ mod tests {
         app.update();
 
         assert!(app.world().entity(entity).contains::<TerrainAnimation>());
-        assert!(app.world().entity(entity).contains::<AnimatedTerrain>());
 
         app.world_mut().entity_mut(entity).insert(TerrainTile {
             terrain: GraphicalTerrain::Sea(SeaDirection::N_E_S_W),
@@ -376,12 +363,6 @@ mod tests {
             app.world()
                 .entity(entity)
                 .get::<TerrainAnimation>()
-                .is_none()
-        );
-        assert!(
-            app.world()
-                .entity(entity)
-                .get::<AnimatedTerrain>()
                 .is_none()
         );
 
@@ -406,7 +387,6 @@ mod tests {
             .index() as usize
         );
         assert!(app.world().entity(entity).contains::<TerrainAnimation>());
-        assert!(app.world().entity(entity).contains::<AnimatedTerrain>());
     }
 
     #[test]

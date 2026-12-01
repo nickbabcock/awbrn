@@ -796,7 +796,6 @@ fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_
             AreaStrikeHighlight,
             AreaStrikeShade { hits: count },
             Sprite::from_color(STRIKE_INK.with_alpha(alpha), Vec2::splat(TILE_SIZE)),
-            STRIKE_SHADE_SPRITE_SIZE,
             Transform::from_translation(position_to_world_translation(
                 &STRIKE_SHADE_SPRITE_SIZE,
                 tile,
@@ -896,13 +895,11 @@ fn spawn_center_marks(
         commands.spawn((
             AreaStrikeHighlight,
             Sprite::from_color(color, STRIKE_BADGE_SIZE),
-            STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge),
         ));
         commands.spawn((
             AreaStrikeHighlight,
             Sprite::from_color(STRIKE_INK, STRIKE_DIGIT_SIZE),
-            STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge + Vec3::Z * 0.0002),
         ));
         // `paint_badge_digits` gives this entity its digit sprite.
@@ -911,7 +908,6 @@ fn spawn_center_marks(
             AreaStrikeBadge {
                 number: (order + 1) as u8,
             },
-            STRIKE_MARK_SPRITE_SIZE,
             Transform::from_translation(badge + Vec3::Z * 0.0004),
         ));
     }

@@ -115,15 +115,12 @@ type ProjectedUnitRenderQueryItem<'a> = (
     &'a mut Sprite,
     Option<&'a mut Animation>,
     &'a mut UnitOverlayRegistry,
-    Has<UnitPathAnimation>,
 );
 
 type ProjectedUnitRenderFilter = (
-    Or<(
-        Added<ProjectedUnitRenderState>,
-        Changed<ProjectedUnitRenderState>,
-    )>,
+    Changed<ProjectedUnitRenderState>,
     Without<OverlayVisual>,
+    Without<UnitPathAnimation>,
 );
 
 type HealthOverlayQuery<'w, 's> = Query<
@@ -141,6 +138,13 @@ fn health_overlay(health: awbrn_bevy::world::GraphicalHp) -> Option<UnitOverlayS
 
 fn overlay_translation(spec: &UnitOverlaySpec) -> Vec3 {
     Vec3::new(spec.offset.x, -spec.offset.y, 1.0)
+}
+
+fn set_overlay_translation(mut transform: Mut<Transform>, spec: &UnitOverlaySpec) {
+    let translation = overlay_translation(spec);
+    if transform.translation != translation {
+        transform.translation = translation;
+    }
 }
 
 fn spawn_overlay_entity(
@@ -179,9 +183,9 @@ fn reconcile_health_overlay(
     let existing = registry
         .overlay(kind)
         .and_then(|existing| overlay_query.get_mut(existing).ok());
-    if let Some((mut sprite, mut transform)) = existing {
-        *sprite = ui_atlas.sprite(spec.frame);
-        transform.translation = overlay_translation(&spec);
+    if let Some((mut sprite, transform)) = existing {
+        sprite.set_if_neq(ui_atlas.sprite(spec.frame));
+        set_overlay_translation(transform, &spec);
     } else {
         let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &spec, ui_atlas);
         registry.set_overlay(kind, overlay_entity);
@@ -229,11 +233,7 @@ pub(crate) fn sync_projected_unit_render_state(
     mut health_overlays: HealthOverlayQuery,
     mut corners: Query<&mut StatusCorner>,
 ) {
-    for (entity, projected, mut sprite, animation, mut registry, has_path_animation) in &mut units {
-        if has_path_animation {
-            continue;
-        }
-
+    for (entity, projected, mut sprite, animation, mut registry) in &mut units {
         restore_unit_visual_state(
             &mut commands,
             entity,
@@ -282,7 +282,7 @@ fn cycle_status_corners(
     let clock = (time.elapsed().as_secs(), reduced_motion.0);
     let previous = last_clock.replace(clock);
 
-    for (corner, mut sprite, mut transform, mut visibility) in &mut corners {
+    for (corner, mut sprite, transform, mut visibility) in &mut corners {
         let shown = corner.frame(clock.0, clock.1);
         let unchanged = previous.map(|(second, reduced)| corner.frame(second, reduced));
         if !corner.is_changed() && unchanged == Some(shown) {
@@ -293,8 +293,8 @@ fn cycle_status_corners(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        *sprite = ui_atlas.sprite(spec.frame);
-        transform.translation = overlay_translation(&spec);
+        sprite.set_if_neq(ui_atlas.sprite(spec.frame));
+        set_overlay_translation(transform, &spec);
         visibility.set_if_neq(Visibility::Inherited);
     }
 }
