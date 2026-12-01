@@ -12,6 +12,7 @@ pub mod replay_archive;
 pub mod visuals;
 
 pub use awbrn_plugin::AwbrnPlugin;
+pub use bevy_adapter::BoardCamera;
 pub use features::event_bus::{
     AttackPreviewChanged, BoardView, DeleteUnitCommandRequested, EndTurnRequested, EventSink,
     HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout, MapDimensions,

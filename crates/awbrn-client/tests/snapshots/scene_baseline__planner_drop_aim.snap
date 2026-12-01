@@ -41,7 +41,7 @@ DropTargetHighlight | blank rgba(0.02,0.34,0.42,0.72) size=(12,1) shown at=(0,-1
 DropTargetHighlight | blank rgba(0.82,1,1,0.82) size=(16,2) shown at=(0,-143,3.03)
 fog at=(-192,184,2)
 fog ......................... x25
-MapBackdrop | mesh (-200,-200)..(200,200) white texture:16x16:Rgba8UnormSrgb:Nearest/Nearest/Nearest/Repeat,Repeat:2a82311b7e117325 uv=(25,0,0,25)+(0,0) Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(400,400) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
 terrain y=0 at=(-192,192,1)        597  579  673  598   33  597  669   34   37  583   28  597  579  579  579  598  597  579  598   28   28   28   28  671  253
 terrain y=1 at=(-192,176,1.001)    575    2  208  583   28  649   35   15   23  672  589  669    1   34    1  640  632    1  583   28   33   28   28  596  667
 terrain y=2 at=(-192,160,1.002)    671  208  666  595   28  655   34    3  310    2  557   36    1    0    1   34   15   34  640  607   28   28   33   28   28

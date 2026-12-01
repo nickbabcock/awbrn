@@ -9,7 +9,7 @@ layout textures/units.png 1598x2338 frames=5760
 drawn=463
 fog at=(-208,48,2)
 fog ........................... x8
-MapBackdrop | mesh (-216,-64)..(216,64) white texture:16x16:Rgba8UnormSrgb:Nearest/Nearest/Nearest/Repeat,Repeat:9a8391a1bbab0565 uv=(27,0,0,8)+(0,0) Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#677[592,320,16,32] white size=(432,128) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
 terrain y=0 at=(-208,56,1)       729  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677
 terrain y=1 at=(-208,40,1.001)   677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  747  677  677  677  677  677  677  677  677  677  677  677
 terrain y=2 at=(-208,24,1.002)   677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677  677

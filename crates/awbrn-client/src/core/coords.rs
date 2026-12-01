@@ -209,7 +209,7 @@ pub fn map_visual_top_world_y(map: &GameMap) -> f32 {
     map.height() as f32 * TILE_SIZE * 0.5
 }
 
-/// World-space center of the repeated plain-tile backdrop mesh.
+/// World-space center of the tiled plain backdrop.
 pub fn backdrop_world_translation(z: f32) -> Vec3 {
     Vec3::new(0.0, -TILE_SIZE / 2.0, z)
 }

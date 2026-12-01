@@ -45,7 +45,7 @@ AttackTargetHighlight | blank rgba(0.42,0.01,0.03,0.82) size=(16,1) shown at=(-1
 AttackTargetReticle | textures/ui.png#13:Effects/Target.png[74,122,26,26] white shown at=(-160,168,6.001) rot=(0,0,11.52) scale=(1.032,1.032,1.032)
 fog at=(-192,184,2)
 fog ......................... x25
-MapBackdrop | mesh (-200,-200)..(200,200) white texture:16x16:Rgba8UnormSrgb:Nearest/Nearest/Nearest/Repeat,Repeat:2a82311b7e117325 uv=(25,0,0,25)+(0,0) Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(400,400) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
 MoveRangeHighlight | blank rgba(0.82,1,1,0.82) size=(16,1) shown at=(-192,191.5,3.01)
 MoveRangeHighlight | blank rgba(0.82,1,1,0.82) size=(16,1) shown at=(-176,191.5,3.01)
 MoveRangeHighlight | blank rgba(0.82,1,1,0.82) size=(16,1) shown at=(-160,191.5,3.01)

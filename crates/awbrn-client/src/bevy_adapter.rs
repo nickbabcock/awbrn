@@ -8,6 +8,11 @@ use bevy::window::WindowScaleFactorChanged;
 #[derive(Debug)]
 pub struct BevyAdapterPlugin;
 
+/// The camera that draws the board. Hosts give it their render settings as
+/// required components.
+#[derive(Component, Debug, Default)]
+pub struct BoardCamera;
+
 impl Plugin for BevyAdapterPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_camera)
@@ -29,9 +34,10 @@ impl Plugin for BevyAdapterPlugin {
 
 fn spawn_camera(mut commands: Commands, view: Res<ViewTransform>) {
     commands.spawn((
+        // First, so its required components win over the ones Camera2d brings.
+        BoardCamera,
         Camera2d,
         Transform::from_translation(view.center.extend(0.0)),
-        Msaa::Off,
     ));
 }
 
@@ -93,6 +99,7 @@ fn camera_from_view(
 mod tests {
     use super::*;
     use crate::core::view::{PointerMoved, PointerPosition};
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::window::WindowResolution;
 
     fn adapter_app() -> App {
@@ -252,6 +259,25 @@ mod tests {
             .iter_current_update_messages()
             .count();
         assert_eq!(moves, 0);
+    }
+
+    #[test]
+    fn the_board_cameras_own_requirements_win() {
+        #[derive(Component, Debug, PartialEq)]
+        struct Setting(u8);
+
+        let mut app = App::new();
+        app.register_required_components_with::<Camera, Setting>(|| Setting(1))
+            .register_required_components_with::<BoardCamera, Setting>(|| Setting(2))
+            .init_resource::<ViewTransform>();
+        app.world_mut().run_system_once(spawn_camera).unwrap();
+
+        let world = app.world_mut();
+        let setting = world
+            .query_filtered::<&Setting, With<BoardCamera>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(*setting, Setting(2));
     }
 
     #[test]

@@ -25,7 +25,7 @@ fog .........#...######
 fog #....#.####.#######
 fog .....##############
 fog ##..###############
-MapBackdrop | mesh (-152,-152)..(152,152) white texture:16x16:Rgba8UnormSrgb:Nearest/Nearest/Nearest/Repeat,Repeat:2a82311b7e117325 uv=(19,0,0,19)+(0,0) Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(304,304) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
 Sprite | textures/ui.png#2:Arrow_Curved.png[130,140,16,16] white shown at=(32,-40,5.511) rot=(0,0,180)
 Sprite | textures/ui.png#1:Arrow_Body.png[130,122,16,16] white shown at=(48,-40,5.511) rot=(0,0,-90)
 Sprite | textures/ui.png#2:Arrow_Curved.png[130,140,16,16] white shown at=(64,-40,5.511) rot=(0,0,90)

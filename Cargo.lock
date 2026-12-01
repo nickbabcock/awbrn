@@ -474,6 +474,7 @@ dependencies = [
  "serde_json",
  "tsify",
  "wasm-bindgen",
+ "wgpu-types",
 ]
 
 [[package]]

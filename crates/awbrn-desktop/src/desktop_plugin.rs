@@ -1,7 +1,7 @@
 use crate::web_asset_plugin::WebMapAssetPathResolver;
 use awbrn_client::{
-    AwbrnPlugin, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot, ProductionOptionsChanged,
-    ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
+    AwbrnPlugin, BoardCamera, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot,
+    ProductionOptionsChanged, ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
 };
 use bevy::{asset::AssetMetaCheck, prelude::*};
 use std::{fs, sync::Arc};
@@ -20,6 +20,7 @@ impl Plugin for AwbrnDesktopPlugin {
                 }),
         )
         .add_plugins(AwbrnPlugin::new(Arc::new(WebMapAssetPathResolver)))
+        .register_required_components_with::<BoardCamera, Msaa>(|| Msaa::Off)
         .insert_resource(EventSink::<NewDay>::new(|e| {
             info!("New Day: Day {}", e.day);
         }))

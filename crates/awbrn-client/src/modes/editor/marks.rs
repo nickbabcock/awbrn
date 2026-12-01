@@ -13,7 +13,7 @@ use awbrn_types::{AwbwTerrain, GraphicalMovement, GraphicalTerrain, PlayerFactio
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 const INK_950: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
 const WARN_FILL: Color = Color::srgb_u8(0xf4, 0xb7, 0x3a);

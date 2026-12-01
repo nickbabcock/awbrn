@@ -49,11 +49,8 @@ use awbw_replay::AwbwGamePlayerId;
 use awbw_replay::game_models::CoPower;
 use awbw_replay::move_planner::{MovePlanner, PlannerSeat, PlannerSetup};
 use awbw_types::{AwbwCoId, AwbwMapId};
-use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
-use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::time::TimeUpdateStrategy;
 
@@ -102,11 +99,10 @@ fn scene_app() -> App {
         },
         TransformPlugin,
         bevy::camera::visibility::VisibilityPlugin,
-        // The visibility pass bounds meshes, and the backdrop is one.
+        // The visibility pass reads mesh assets, even with no meshes.
         bevy::mesh::MeshPlugin,
         AwbrnPlugin::new(Arc::new(FixtureMaps)).with_static_asset_resolver(Arc::new(NoTextures)),
     ));
-    app.init_asset::<ColorMaterial>();
     // Some board answers are only worked out for a page that listens, so
     // every event the web client hears is heard here too.
     macro_rules! sinks {
@@ -150,16 +146,6 @@ fn scene_app() -> App {
 /// Loading waits on the map asset, so it is pumped with the clock stopped:
 /// however many frames it takes, the board starts at time zero.
 fn load(app: &mut App) {
-    app.update();
-    let texture = app
-        .world()
-        .resource::<AssetServer>()
-        .get_handle::<Image>(format!("{MISSING_TEXTURES}textures/tiles.png"))
-        .expect("the terrain sheet is requested at startup");
-    app.world_mut()
-        .resource_mut::<Assets<Image>>()
-        .insert(&texture, terrain_sheet())
-        .unwrap();
     for _ in 0..5000 {
         app.update();
         let in_game = app
@@ -174,30 +160,6 @@ fn load(app: &mut App) {
         std::thread::sleep(Duration::from_millis(1));
     }
     panic!("the board never finished loading");
-}
-
-/// A terrain sheet whose every texel differs, so the backdrop the board cuts
-/// from it is told apart by its pixels.
-fn terrain_sheet() -> Image {
-    let width = awbrn_content::TILESHEET_COLUMNS * awbrn_content::TERRAIN_SPRITE_WIDTH;
-    let height = awbrn_content::TILESHEET_ROWS * awbrn_content::TERRAIN_SPRITE_HEIGHT;
-    let data = (0..height)
-        .flat_map(|y| {
-            (0..width)
-                .flat_map(move |x| [x as u8, y as u8, ((x >> 8) | ((y >> 8) << 2)) as u8, 255])
-        })
-        .collect();
-    Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    )
 }
 
 fn frames(app: &mut App, count: usize) {
@@ -463,7 +425,9 @@ fn sprite_line(world: &World, entity: Entity, sprite: &Sprite) -> String {
         line.push_str(" flip_y");
     }
     if let Some(size) = sprite.custom_size {
-        let _ = write!(line, " size={}", vec2(size));
+        // Read like board coordinates, as the backdrop spans the board.
+        let size = [size.x, size.y].map(|axis| round_to(axis, 1e-3));
+        let _ = write!(line, " size=({})", size.join(","));
     }
     if let Some(rect) = sprite.rect {
         let _ = write!(line, " rect={}..{}", vec2(rect.min), vec2(rect.max));
@@ -477,56 +441,6 @@ fn sprite_line(world: &World, entity: Entity, sprite: &Sprite) -> String {
     let anchor = world.get::<Anchor>(entity).copied().unwrap_or_default();
     if anchor != Anchor::default() {
         let _ = write!(line, " anchor={}", vec2(anchor.0));
-    }
-    line
-}
-
-/// A mesh by the rect its vertices span, and the material it is drawn with.
-fn mesh_line(world: &World, entity: Entity) -> String {
-    let e = world.entity(entity);
-    let mesh = e
-        .get::<Mesh2d>()
-        .and_then(|mesh| world.resource::<Assets<Mesh>>().get(&mesh.0));
-    let positions = mesh.and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION));
-    let mut line = match positions {
-        Some(VertexAttributeValues::Float32x3(points)) => {
-            let (min, max) = points.iter().fold(
-                (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
-                |(min, max), p| {
-                    (
-                        min.min(Vec2::new(p[0], p[1])),
-                        max.max(Vec2::new(p[0], p[1])),
-                    )
-                },
-            );
-            let corner = |p: Vec2| format!("({},{})", round_to(p.x, 1e-3), round_to(p.y, 1e-3));
-            format!("mesh {}..{}", corner(min), corner(max))
-        }
-        _ => "mesh ?".to_string(),
-    };
-    let material = e
-        .get::<MeshMaterial2d<ColorMaterial>>()
-        .and_then(|material| world.resource::<Assets<ColorMaterial>>().get(&material.0));
-    match material {
-        Some(material) => {
-            let texture = material
-                .texture
-                .as_ref()
-                .map_or("none".to_string(), |image| image_name(world, image));
-            let uv = material.uv_transform;
-            let _ = write!(
-                line,
-                " {} {texture} uv=({},{},{},{})+{} {:?}",
-                color(material.color),
-                round(uv.matrix2.x_axis.x),
-                round(uv.matrix2.x_axis.y),
-                round(uv.matrix2.y_axis.x),
-                round(uv.matrix2.y_axis.y),
-                vec2(uv.translation),
-                material.alpha_mode,
-            );
-        }
-        None => line.push_str(" material?"),
     }
     line
 }
@@ -806,7 +720,7 @@ fn print_rows(world: &World, rows: &[Row]) -> Vec<String> {
 /// Everything drawn, sorted by what it is rather than by entity.
 fn render_scene(app: &mut App) -> String {
     let world = app.world_mut();
-    let mut drawn = world.query_filtered::<Entity, Or<(With<Sprite>, With<Mesh2d>)>>();
+    let mut drawn = world.query_filtered::<Entity, With<Sprite>>();
     let entities: Vec<_> = drawn.iter(world).collect();
     let mut rows: Vec<Row> = entities
         .into_iter()
@@ -815,15 +729,10 @@ fn render_scene(app: &mut App) -> String {
                 .get::<GlobalTransform>(entity)
                 .copied()
                 .unwrap_or_default();
-            let body = match world.get::<Sprite>(entity) {
-                Some(sprite) => sprite_line(world, entity, sprite),
-                None => mesh_line(world, entity),
-            };
+            let sprite = world.get::<Sprite>(entity).unwrap();
+            let body = sprite_line(world, entity, sprite);
             let line = format!("{body} {} {}", shown(world, entity), transform(&global));
-            let frame = world
-                .get::<Sprite>(entity)
-                .and_then(|sprite| sprite.texture_atlas.as_ref())
-                .map(|atlas| atlas.index);
+            let frame = sprite.texture_atlas.as_ref().map(|atlas| atlas.index);
             Row {
                 key: path(world, entity),
                 at: global.translation(),

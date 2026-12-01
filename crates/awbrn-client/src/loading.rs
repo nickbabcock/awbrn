@@ -9,6 +9,7 @@ use awbw_replay::game_models::AwbwPlayer;
 use awbw_replay::{AwbwReplay, game_models::AwbwBuilding};
 use awvm::semantic::{Observation, ObservedTransition, PlayerId};
 use bevy::ecs::system::SystemParam;
+use bevy::image::{ImageLoaderSettings, ImageSampler};
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -216,7 +217,15 @@ impl ClientAssetLoader<'_> {
     }
 
     pub fn load_terrain_texture(&self) -> Handle<Image> {
-        self.load_static("textures/tiles.png")
+        let asset_path = self.static_resolver.0.resolve_path("textures/tiles.png");
+        // The backdrop repeats a crop of one frame, which a linear sampler
+        // would blend with its neighbors in the sheet.
+        self.asset_server
+            .load_builder()
+            .with_settings(|settings: &mut ImageLoaderSettings| {
+                settings.sampler = ImageSampler::nearest();
+            })
+            .load(asset_path)
     }
 }
 
