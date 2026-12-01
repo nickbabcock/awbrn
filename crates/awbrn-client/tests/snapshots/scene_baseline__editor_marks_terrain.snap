@@ -6,11 +6,10 @@ camera at=(0,0,0) scale=0.25 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 160x160 frames=48
 layout textures/units.png 1598x2338 frames=5760
-drawn=231
+drawn=229
 fog at=(-72,64,2)
 fog .......... x10
 MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(160,160) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
-Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-56,48,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-56,48,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-8,48,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(24,48,3.5)
@@ -21,7 +20,6 @@ Sprite | textures/tiles.png#2[32,0,16,32] white shown at=(-24,8,1.0042)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-40,0,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(40,0,3.5)
 Sprite | textures/tiles.png#2[32,0,16,32] white shown at=(24,-8,1.0052)
-Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-40,-16,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-40,-16,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ac4bb9c4cfeee625 white size=(16,16) shown at=(24,-16,9.8)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(40,-16,3.5)

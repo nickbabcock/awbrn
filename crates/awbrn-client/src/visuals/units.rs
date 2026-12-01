@@ -114,7 +114,6 @@ type ProjectedUnitRenderQueryItem<'a> = (
     &'a ProjectedUnitRenderState,
     &'a mut Sprite,
     Option<&'a mut Animation>,
-    &'a mut Visibility,
     &'a mut UnitOverlayRegistry,
     Has<UnitPathAnimation>,
 );
@@ -230,26 +229,10 @@ pub(crate) fn sync_projected_unit_render_state(
     mut health_overlays: HealthOverlayQuery,
     mut corners: Query<&mut StatusCorner>,
 ) {
-    for (
-        entity,
-        projected,
-        mut sprite,
-        animation,
-        mut visibility,
-        mut registry,
-        has_path_animation,
-    ) in &mut units
-    {
+    for (entity, projected, mut sprite, animation, mut registry, has_path_animation) in &mut units {
         if has_path_animation {
             continue;
         }
-
-        let target = if projected.visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        visibility.set_if_neq(target);
 
         restore_unit_visual_state(
             &mut commands,
@@ -371,6 +354,38 @@ pub(crate) fn handle_unit_spawn(
         .insert((sprite, Anchor::default(), Visibility::Hidden));
 }
 
+/// A sprite that an editor landing stands in for, hidden until the landing
+/// leaves it.
+#[derive(Component, Debug)]
+pub(crate) struct UnderLanding;
+
+type VisibilityInputsChanged = Or<(Changed<ProjectedUnitRenderState>, Added<UnderLanding>)>;
+
+/// A unit shows when the viewer can see it and no landing covers it.
+fn sync_unit_visibility(
+    changed: Query<Entity, VisibilityInputsChanged>,
+    mut uncovered: RemovedComponents<UnderLanding>,
+    mut units: Query<
+        (
+            &ProjectedUnitRenderState,
+            Has<UnderLanding>,
+            &mut Visibility,
+        ),
+        Without<UnitPathAnimation>,
+    >,
+) {
+    for entity in changed.iter().chain(uncovered.read()) {
+        let Ok((projected, covered, mut visibility)) = units.get_mut(entity) else {
+            continue;
+        };
+        visibility.set_if_neq(if projected.visible && !covered {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
 #[derive(Debug)]
 pub struct UnitVisualsPlugin;
 
@@ -385,6 +400,9 @@ impl Plugin for UnitVisualsPlugin {
                         .in_set(ClientProjectionSet::SyncRender)
                         .after(navigation::animate_unit_paths)
                         .before(crate::visuals::animation::animate_units),
+                    sync_unit_visibility
+                        .in_set(ClientProjectionSet::SyncRender)
+                        .after(navigation::animate_unit_paths),
                     cycle_status_corners.after(sync_projected_unit_render_state),
                     align_unit_sprites.after(sync_projected_unit_render_state),
                 )
@@ -428,6 +446,7 @@ mod tests {
                     project_unit_render_state,
                     sync_projected_unit_render_state
                         .before(crate::visuals::animation::animate_units),
+                    sync_unit_visibility,
                     cycle_status_corners,
                 )
                     .chain(),
@@ -849,6 +868,30 @@ mod tests {
         app.update();
         let registry = app.world().get::<UnitOverlayRegistry>(entity).unwrap();
         assert!(registry.overlay(OverlayKind::Health).is_none());
+    }
+
+    #[test]
+    fn a_unit_under_a_landing_stays_hidden_until_uncovered() {
+        let mut app = unit_render_test_app();
+        let unit = spawn_test_unit(&mut app, PlayerFaction::OrangeStar, true);
+        let visibility = |app: &App| *app.world().get::<Visibility>(unit).unwrap();
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Inherited);
+
+        app.world_mut().entity_mut(unit).insert(UnderLanding);
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Hidden);
+
+        // A new projection under the landing does not show it.
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(GraphicalHp::from(awbrn_types::ExactHp::new(50)));
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Hidden);
+
+        app.world_mut().entity_mut(unit).remove::<UnderLanding>();
+        app.update();
+        assert_eq!(visibility(&app), Visibility::Inherited);
     }
 
     #[test]

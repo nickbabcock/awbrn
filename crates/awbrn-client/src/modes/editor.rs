@@ -823,6 +823,7 @@ impl Plugin for EditorPlugin {
                 Update,
                 marks::draw_landings
                     .after(crate::features::camera::CameraSet)
+                    .before(crate::projection::ClientProjectionSet::SyncRender)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>)
@@ -852,6 +853,7 @@ impl Plugin for EditorPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::visuals::units::UnderLanding;
     use awbrn_map::editor::Connection;
     use awbrn_types::{GraphicalTerrain, PropertyKind};
 
@@ -870,6 +872,10 @@ mod tests {
     fn editor_world(width: u8, height: u8) -> App {
         let mut app = App::new();
         app.add_plugins(awbrn_bevy::GameWorldPlugin);
+        open_editor(app, width, height)
+    }
+
+    fn open_editor(mut app: App, width: u8, height: u8) -> App {
         app.init_resource::<EditorCommandQueue>()
             .add_message::<CameraCommand>()
             .add_message::<FocusBoardOn>();
@@ -1248,6 +1254,93 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_landing_is_drawn_over_the_ground_and_covers_the_unit_it_replaces() {
+        let mut app = App::new();
+        app.add_plugins((bevy::state::app::StatesPlugin, crate::core::CorePlugin));
+        let mut app = open_editor(app, 5, 5);
+        let unit = |unit| EditorCommand::SetBrush {
+            brush: Brush::Unit {
+                unit,
+                faction: FactionCode::new(PlayerFaction::OrangeStar),
+                hp: VisualHp::new(10),
+            },
+        };
+        queue(&mut app, unit(awbrn_types::Unit::Tank));
+        queue(
+            &mut app,
+            EditorCommand::Paint {
+                position: Pos::new(2, 2),
+            },
+        );
+        queue(&mut app, unit(awbrn_types::Unit::Infantry));
+        run_editor_commands(app.world_mut());
+        draw_landings_at(&mut app, Pos::new(2, 2));
+
+        let ghost = app
+            .world_mut()
+            .query_filtered::<Entity, With<marks::LandingMark>>()
+            .single(app.world())
+            .unwrap();
+        let index = app.world().resource::<BoardIndex>();
+        let ground = index.terrain_entity(Pos::new(2, 2)).unwrap();
+        let tank = index.unit_entity(Pos::new(2, 2)).unwrap().unwrap();
+        let z = |entity| app.world().get::<Transform>(entity).unwrap().translation.z;
+        let (ghost_z, ground_z) = (z(ghost), z(ground));
+
+        assert!(
+            ghost_z > ground_z,
+            "{ghost_z} over the ground at {ground_z}"
+        );
+        let covered = |app: &App| app.world().entity(tank).contains::<UnderLanding>();
+        assert!(covered(&app));
+
+        app.insert_resource(crate::features::input::KeyboardCursor(Some(Pos::new(0, 0))));
+        app.update();
+
+        assert!(!covered(&app));
+    }
+
+    #[test]
+    fn an_undo_under_a_unit_landing_covers_the_unit_it_brings_back() {
+        let mut app = App::new();
+        app.add_plugins((bevy::state::app::StatesPlugin, crate::core::CorePlugin));
+        let mut app = open_editor(app, 5, 5);
+        let unit = |unit| EditorCommand::SetBrush {
+            brush: Brush::Unit {
+                unit,
+                faction: FactionCode::new(PlayerFaction::OrangeStar),
+                hp: VisualHp::new(10),
+            },
+        };
+        let paint = EditorCommand::Paint {
+            position: Pos::new(2, 2),
+        };
+        queue(&mut app, unit(awbrn_types::Unit::Mech));
+        queue(&mut app, paint.clone());
+        queue(&mut app, unit(awbrn_types::Unit::Tank));
+        queue(&mut app, paint);
+        queue(&mut app, unit(awbrn_types::Unit::Infantry));
+        run_editor_commands(app.world_mut());
+        draw_landings_at(&mut app, Pos::new(2, 2));
+
+        queue(&mut app, EditorCommand::Undo);
+        run_editor_commands(app.world_mut());
+        app.update();
+
+        let mech = app
+            .world()
+            .resource::<BoardIndex>()
+            .unit_entity(Pos::new(2, 2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            app.world().get::<Unit>(mech),
+            Some(&Unit(awbrn_types::Unit::Mech))
+        );
+        assert!(app.world().entity(mech).contains::<UnderLanding>());
+    }
+
+    #[test]
     fn a_landing_hides_the_tall_tile_it_replaces_until_it_moves_away() {
         let mut app = editor_world(5, 5);
         queue(
@@ -1391,6 +1484,53 @@ mod tests {
         index
             .terrain_entity(Pos::new(9, 7))
             .expect_err("the corner the resize added is gone");
+    }
+
+    #[test]
+    fn the_fog_overlay_follows_a_resize_and_its_undo() {
+        use crate::visuals::fog_overlay::{
+            FogOverlayTile, fog_grid_stale, respawn_fog_overlay_tiles, spawn_fog_overlay_tiles,
+        };
+        use bevy::ecs::system::RunSystemOnce;
+
+        let fog_tiles = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<(), With<FogOverlayTile>>()
+                .iter(app.world())
+                .count()
+        };
+        let resize = |width, height| EditorCommand::Resize {
+            width,
+            height,
+            anchor: ResizeAnchor::TopLeft,
+        };
+        // As the plugin runs it: a rebuild only for a grid of another shape.
+        let follow = |app: &mut App| {
+            let world = app.world_mut();
+            if world.run_system_once(fog_grid_stale).unwrap() {
+                world.run_system_once(respawn_fog_overlay_tiles).unwrap();
+            }
+        };
+        let mut app = editor_world(6, 6);
+        queue(&mut app, resize(12, 8));
+        run_editor_commands(app.world_mut());
+        assert_eq!(fog_tiles(&mut app), 0, "an editor without fog draws none");
+
+        queue(&mut app, EditorCommand::Undo);
+        run_editor_commands(app.world_mut());
+        app.world_mut()
+            .run_system_once(spawn_fog_overlay_tiles)
+            .unwrap();
+        queue(&mut app, resize(12, 8));
+        queue(&mut app, resize(10, 10));
+        run_editor_commands(app.world_mut());
+        follow(&mut app);
+        assert_eq!(fog_tiles(&mut app), 100);
+
+        queue(&mut app, EditorCommand::Undo);
+        run_editor_commands(app.world_mut());
+        follow(&mut app);
+        assert_eq!(fog_tiles(&mut app), 96);
     }
 
     #[test]

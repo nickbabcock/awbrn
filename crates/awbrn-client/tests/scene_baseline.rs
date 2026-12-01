@@ -1025,3 +1025,48 @@ fn editor_marks() {
     frames(&mut app, 1);
     insta::assert_snapshot!("editor_resized", render_scene(&mut app));
 }
+
+/// An undo under a unit's landing brings back a unit that stays hidden while
+/// the cursor holds still.
+#[test]
+fn editor_undo_under_a_unit_landing() {
+    let mut app = editor_app();
+    let tile = Pos::new(6, 6);
+    let unit = |unit| EditorCommand::SetBrush {
+        brush: Brush::Unit {
+            unit,
+            faction: FactionCode::new(PlayerFaction::OrangeStar),
+            hp: VisualHp::new(10),
+        },
+    };
+    let paint = EditorCommand::Paint { position: tile };
+    edit(
+        &mut app,
+        [
+            unit(awbrn_types::Unit::Mech),
+            paint.clone(),
+            unit(awbrn_types::Unit::Tank),
+            paint,
+            unit(awbrn_types::Unit::Infantry),
+        ],
+    );
+    hover(&mut app, Some(tile));
+    edit(&mut app, [EditorCommand::Undo]);
+
+    for frame in 0..5 {
+        app.update();
+        let mut units = app
+            .world_mut()
+            .query::<(&Unit, &MapPosition, &Visibility)>();
+        let shown: Vec<_> = units
+            .iter(app.world())
+            .filter(|(_, position, _)| position.position() == tile)
+            .map(|(unit, _, visibility)| (unit.0, *visibility))
+            .collect();
+        assert_eq!(
+            shown,
+            [(awbrn_types::Unit::Mech, Visibility::Hidden)],
+            "frame {frame}"
+        );
+    }
+}

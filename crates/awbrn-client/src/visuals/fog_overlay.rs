@@ -1,7 +1,7 @@
-use awbrn_map::Pos;
+use awbrn_map::{Dimensions, Pos};
 use bevy::prelude::*;
 
-use crate::core::{AppState, DrawLayer, VisualFootprint};
+use crate::core::{AppState, DrawLayer, GameMode, VisualFootprint};
 use crate::features::visibility::ViewerVisibility;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::FOG_OVERLAY_ALPHA;
@@ -11,6 +11,10 @@ pub struct FogOverlayTile;
 
 #[derive(Component)]
 struct FogTilePosition(Pos);
+
+/// The board shape the overlay is laid out for.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FogGrid(Dimensions);
 
 const FOG_OVERLAY_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: 16.0,
@@ -26,14 +30,36 @@ pub fn spawn_fog_overlay_tiles(
     if !existing.is_empty() {
         return;
     }
+    spawn_grid(&mut commands, &game_map);
+}
 
+/// Whether the overlay is laid out for a board of another shape.
+pub(crate) fn fog_grid_stale(game_map: Res<GameMap>, grid: Option<Res<FogGrid>>) -> bool {
+    grid.is_some_and(|grid| grid.0 != game_map.dimensions())
+}
+
+/// Lays the overlay out for the board's shape. Fog is never on in the editor,
+/// so every tile starts clear.
+pub(crate) fn respawn_fog_overlay_tiles(
+    mut commands: Commands,
+    game_map: Res<GameMap>,
+    tiles: Query<Entity, With<FogOverlayTile>>,
+) {
+    for tile in &tiles {
+        commands.entity(tile).despawn();
+    }
+    spawn_grid(&mut commands, &game_map);
+}
+
+fn spawn_grid(commands: &mut Commands, game_map: &GameMap) {
+    commands.insert_resource(FogGrid(game_map.dimensions()));
     for y in 0..game_map.height() {
         for x in 0..game_map.width() {
             let pos = Pos::new(x, y);
             let world_pos = crate::core::coords::position_to_world_translation(
                 &FOG_OVERLAY_SPRITE_SIZE,
                 pos,
-                &game_map,
+                game_map,
             );
 
             commands.spawn((
@@ -77,6 +103,16 @@ impl Plugin for FogOverlayPlugin {
             update_fog_overlay
                 .run_if(in_state(AppState::InGame))
                 .run_if(resource_changed::<ViewerVisibility>),
+        )
+        // After every Update write to the board, so several resizes in one
+        // frame lay the overlay out once.
+        .add_systems(
+            PostUpdate,
+            respawn_fog_overlay_tiles
+                .run_if(in_state(AppState::InGame))
+                .run_if(in_state(GameMode::Editor))
+                .run_if(fog_grid_stale)
+                .before(TransformSystems::Propagate),
         );
     }
 }
@@ -84,7 +120,6 @@ impl Plugin for FogOverlayPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use awbrn_map::Dimensions;
     use awbrn_types::GraphicalTerrain;
     use bevy::ecs::system::RunSystemOnce;
 
