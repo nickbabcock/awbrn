@@ -1,3 +1,5 @@
+#![warn(clippy::mod_module_files)]
+
 mod awbrn_plugin;
 mod bevy_adapter;
 pub mod core;
@@ -6,8 +8,8 @@ mod json_plugin;
 pub mod loading;
 pub mod modes;
 pub mod projection;
-pub mod render;
 pub mod replay_archive;
+pub mod visuals;
 
 pub use awbrn_plugin::AwbrnPlugin;
 pub use features::event_bus::{

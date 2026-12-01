@@ -1,11 +1,11 @@
-use crate::core::SpriteSize;
+use crate::core::VisualFootprint;
 use crate::core::coords::position_to_world_translation;
-use crate::render::UiAtlas;
-use crate::render::animation::{
+use crate::visuals::UiAtlas;
+use crate::visuals::animation::{
     Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_movement,
     restore_unit_visual_state, set_unit_animation_state,
 };
-use crate::render::course_arrow::{
+use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowSpriteKind, course_arrow_tip,
 };
 use awbrn_bevy::world::UnitId;
@@ -218,7 +218,7 @@ pub(crate) struct CourseArrowPiece {
 
 fn build_course_arrow_spawns(path: &[ReplayPathTile]) -> Vec<ReplayCourseArrowSpawn> {
     let positions: Vec<_> = path.iter().map(|tile| tile.position).collect();
-    crate::render::course_arrow::build_course_arrow_spawns(&positions)
+    crate::visuals::course_arrow::build_course_arrow_spawns(&positions)
         .into_iter()
         .filter(|spawn| path[spawn.path_index].unit_visible)
         .map(|mut spawn| {
@@ -348,7 +348,7 @@ type UnitPathAnimationQuery<'w, 's> = Query<
     (
         Entity,
         &'static mut Transform,
-        &'static SpriteSize,
+        &'static VisualFootprint,
         &'static mut UnitPathAnimation,
         &'static mut Sprite,
         &'static Unit,
@@ -495,7 +495,7 @@ impl Plugin for NavigationPlugin {
             Update,
             (
                 animate_course_arrows,
-                animate_unit_paths.before(crate::render::animation::animate_units),
+                animate_unit_paths.before(crate::visuals::animation::animate_units),
             )
                 .run_if(in_state(crate::core::AppState::InGame)),
         );

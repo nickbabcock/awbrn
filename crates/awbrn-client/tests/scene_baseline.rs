@@ -34,9 +34,9 @@ use awbrn_client::modes::play::{
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
-use awbrn_client::render::fog_overlay::FogOverlayTile;
-use awbrn_client::render::map::MapBackdrop;
-use awbrn_client::render::units::{OverlayKind, OverlayVisual};
+use awbrn_client::visuals::fog_overlay::FogOverlayTile;
+use awbrn_client::visuals::map::MapBackdrop;
+use awbrn_client::visuals::units::{OverlayKind, OverlayVisual};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, EditorCommand, EditorCommandQueue, MapAssetPathResolver, MovePlannerToLoad,

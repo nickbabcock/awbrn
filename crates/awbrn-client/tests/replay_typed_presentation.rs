@@ -13,7 +13,7 @@ use awbrn_client::modes::replay::presentation::{
     ReplayAdvanceLock, ReplayFollowupCommand, ReplaySeekCommand, ReplayTransitionFailed,
     ReplayTransitionSource, ReplayTurnCommand,
 };
-use awbrn_client::render::animation::UnitPathAnimation;
+use awbrn_client::visuals::animation::UnitPathAnimation;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData};
 use awbw_replay::ReplayParser;
 use awvm_awbw::RecordedAdapter;

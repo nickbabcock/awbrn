@@ -3,9 +3,9 @@
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
-use crate::core::{DrawLayer, GameMode, SpriteSize};
+use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::input::BoardCursor;
-use crate::render::{TerrainAtlasResource, UnitAtlasResource};
+use crate::visuals::{TerrainAtlasResource, UnitAtlasResource};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{Dimensions, Pos};
@@ -386,7 +386,7 @@ fn tile_center(tile: Pos, game_map: &GameMap) -> Vec2 {
 
 /// Where the board places a unit sprite on `tile`, and its depth.
 fn unit_translation(game_map: &GameMap, tile: Pos) -> Vec3 {
-    let unit_sprite = SpriteSize {
+    let unit_sprite = VisualFootprint {
         width: awbrn_content::UNIT_SPRITE_WIDTH as f32,
         height: awbrn_content::UNIT_SPRITE_HEIGHT as f32,
         z_index: 0,

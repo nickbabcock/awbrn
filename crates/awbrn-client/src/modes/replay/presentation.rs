@@ -16,7 +16,7 @@ use crate::features::player_roster::{
 };
 use crate::modes::replay::navigation::PendingCourseArrows;
 use crate::modes::replay::roster::player_roster_seed_from_replay;
-use crate::render::animation::UnitPathAnimation;
+use crate::visuals::animation::UnitPathAnimation;
 use awbrn_bevy::replay::{
     NewDay, ReplayState, ReplayTerrainKnowledge, ReplayViewpoint, TransitionApplyError,
     apply_observed_transition, apply_observed_transitions,

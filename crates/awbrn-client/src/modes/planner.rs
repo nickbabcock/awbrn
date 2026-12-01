@@ -46,15 +46,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, DrawLayer, GameMode, LoadingState, SpriteSize};
+use crate::core::{AppState, DrawLayer, GameMode, LoadingState, VisualFootprint};
 use crate::features::event_bus::{EventSink, js_player_id};
 use crate::loading::{LiveMatchPlayer, MapAssetHandle};
 use crate::modes::play::PendingCommandRejected;
 use crate::modes::play::inspect::InspectedUnit;
 use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanceLock};
-use crate::render::UiAtlas;
-use crate::render::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
-use crate::render::units::HealthOverlayOverride;
+use crate::visuals::UiAtlas;
+use crate::visuals::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
+use crate::visuals::units::HealthOverlayOverride;
 
 /// A move planner board to open when its map is ready.
 #[derive(Debug, Resource)]
@@ -239,13 +239,13 @@ impl Plugin for PlannerPlugin {
     }
 }
 
-const STRIKE_SHADE_SPRITE_SIZE: SpriteSize = SpriteSize {
+const STRIKE_SHADE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
     z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
-const STRIKE_MARK_SPRITE_SIZE: SpriteSize = SpriteSize {
+const STRIKE_MARK_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
     z_index: DrawLayer::STRIKE_MARK,
@@ -948,7 +948,7 @@ mod tests {
     use crate::modes::play::PlayPlugin;
     use crate::modes::replay::ReplayPlugin;
     use crate::modes::replay::presentation::ReplayFollowupCommand;
-    use crate::render::UiAtlasResource;
+    use crate::visuals::UiAtlasResource;
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::{CarriedBy, UnitActive};
     use awbrn_game::{GameCommand, PostMoveAction, ServerUnitId};

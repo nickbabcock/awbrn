@@ -83,7 +83,7 @@ impl Plugin for AwbrnPlugin {
             ),
             crate::features::FeaturesPlugin,
             crate::projection::ClientProjectionPlugin,
-            crate::render::RenderPlugin,
+            crate::visuals::VisualsPlugin,
             crate::modes::replay::ReplayPlugin,
             crate::modes::play::PlayPlugin,
             crate::modes::planner::PlannerPlugin,
@@ -118,7 +118,7 @@ impl Plugin for AwbrnPlugin {
         );
         app.add_systems(
             OnEnter(LoadingState::Complete),
-            crate::render::fog_overlay::spawn_fog_overlay_tiles,
+            crate::visuals::fog_overlay::spawn_fog_overlay_tiles,
         );
     }
 }

@@ -317,7 +317,7 @@ fn rebuild_board(world: &mut World) {
     // The backdrop is sized from the board, so a board of a new shape needs a
     // new one. Taking it away is what asks for it to be drawn again.
     let backdrops: Vec<Entity> = world
-        .query_filtered::<Entity, With<crate::render::map::MapBackdrop>>()
+        .query_filtered::<Entity, With<crate::visuals::map::MapBackdrop>>()
         .iter(world)
         .collect();
     for backdrop in backdrops {
@@ -1174,7 +1174,7 @@ mod tests {
 
     /// Points the keyboard cursor at `pointer` and draws the landings there.
     fn draw_landings_at(app: &mut App, pointer: Pos) {
-        use crate::render::{TerrainAtlasResource, UnitAtlasResource};
+        use crate::visuals::{TerrainAtlasResource, UnitAtlasResource};
 
         app.init_resource::<Assets<Image>>()
             .init_resource::<ButtonInput<KeyCode>>()

@@ -22,7 +22,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::render::outline::{
+use crate::visuals::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
     spawn_segment,
 };
@@ -820,7 +820,10 @@ pub(crate) fn sync_inspection_move_glass(
         let center = position_to_world_translation(&OUTLINE_SPRITE_SIZE, tile, &game_map);
         commands.spawn((
             InspectionMoveGlass,
-            Sprite::from_color(super::MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
+            Sprite::from_color(
+                super::visuals::MOVE_RANGE_GLASS_COLOR,
+                Vec2::splat(TILE_SIZE),
+            ),
             OUTLINE_SPRITE_SIZE,
             Transform::from_translation(center),
         ));
@@ -833,9 +836,9 @@ pub(crate) fn sync_inspection_move_glass(
             // The light edge falls on the sides that face the light, exactly as
             // the selection's own glass does.
             let color = if index < 2 {
-                super::MOVE_RANGE_GLASS_LIGHT_EDGE
+                super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE
             } else {
-                super::MOVE_RANGE_GLASS_DARK_EDGE
+                super::visuals::MOVE_RANGE_GLASS_DARK_EDGE
             };
             commands.spawn((
                 InspectionMoveGlass,
@@ -962,6 +965,12 @@ impl Plugin for InspectionPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modes::play::inspect;
+    use crate::modes::play::test_support::*;
+    use crate::modes::play::{AttackTargets, PlayUiPhase};
+    use awbrn_bevy::world::FriendlyFactions;
+    use awbrn_bevy::world::initialize_terrain_semantic_world;
+    use awbrn_types::{GraphicalTerrain, PlayerFaction};
 
     /// A two-army match on day 1, the first army to move, with one unit of
     /// each army per `(owner, action)`.
@@ -1019,5 +1028,687 @@ mod tests {
             .map(|unit| has_moved(&state, unit))
             .collect();
         assert_eq!(moved, [false, true, true, false]);
+    }
+
+    /// The enemy a player taps is the enemy the board reports on.
+    ///
+    /// This is the whole entry point of inspection: the tap a curious player
+    /// already makes, on the units that until now answered nothing.
+    #[test]
+    fn tapping_an_enemy_unit_reads_it() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        let enemy = spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+
+        click_tile(&mut app, Pos::new(4, 4));
+
+        assert_eq!(
+            app.world().resource::<inspect::InspectedUnit>().0,
+            Some(enemy),
+            "tapping an enemy should read it"
+        );
+        // Reading a unit must never pick it up, because a selection is the one
+        // thing on this board that can reach a command.
+        assert!(app.world().resource::<SelectedUnit>().0.is_none());
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
+    }
+
+    /// A finger has no second gesture, so the same tap lets go.
+    #[test]
+    fn tapping_the_same_unit_twice_stops_reading_it() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+
+        click_tile(&mut app, Pos::new(4, 4));
+        click_tile(&mut app, Pos::new(4, 4));
+
+        assert_eq!(app.world().resource::<inspect::InspectedUnit>().0, None);
+    }
+
+    /// An inspected enemy gets all three fields, and the indirect's band is
+    /// measured from where it stands rather than from where it could go.
+    #[test]
+    fn reading_an_indirect_reports_its_band_and_its_sight() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        // An enemy under fog is only there to be read while something of ours
+        // is watching it.
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 4),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, Pos::new(5, 5));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        let readout = fields.readout.expect("a read unit reports its numbers");
+        assert_eq!(readout.range, Some((2, 3)), "artillery fires two to three");
+
+        // The band is a diamond around the origin. A tile one step away is
+        // inside the minimum and therefore outside the band.
+        assert!(fields.fire.contains(&Pos::new(5, 2)));
+        assert!(!fields.fire.contains(&Pos::new(5, 4)));
+        assert!(!fields.fire.contains(&Pos::new(5, 1)));
+
+        assert!(
+            fields.vision.contains(&Pos::new(5, 5)),
+            "a unit sees itself"
+        );
+        assert!(
+            !fields.movement.is_empty(),
+            "an enemy still reports a reach"
+        );
+    }
+
+    /// A direct carries its reach with it, so its band grows out of the tiles
+    /// it can stop on rather than out of the one it holds.
+    #[test]
+    fn reading_a_direct_measures_its_band_from_everywhere_it_could_go() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, Pos::new(5, 5));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.readout.expect("numbers").range, Some((1, 1)));
+        // Infantry walk three, so a tile four away is reachable by a shot and
+        // not by a step.
+        assert!(fields.fire.contains(&Pos::new(5, 1)));
+        assert!(!fields.movement.contains(&Pos::new(5, 1)));
+    }
+
+    /// Commanding a unit is a way of reading it, so the two subjects agree and
+    /// the movement glass is drawn once.
+    #[test]
+    fn selecting_a_unit_reads_it_and_keeps_one_movement_field() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        let friendly = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.update();
+
+        click_tile(&mut app, Pos::new(2, 2));
+
+        assert_eq!(
+            app.world().resource::<inspect::InspectedUnit>().0,
+            Some(friendly)
+        );
+        assert!(
+            app.world()
+                .resource::<inspect::InspectionFields>()
+                .movement_drawn_by_selection,
+            "the selection owns the glass when it holds the same unit"
+        );
+    }
+
+    /// A route held open moves the question. Sight is answered from the tile
+    /// under the ghost, because what a move uncovers is the reason to weigh it.
+    #[test]
+    fn proposing_a_destination_moves_the_sight_onto_the_ghost() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.update();
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 5));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(fields.origin, Some(Pos::new(2, 2)));
+        assert_eq!(fields.vantage, Some(Pos::new(2, 5)));
+        assert!(
+            fields.vision.contains(&Pos::new(2, 6)),
+            "the ring travels with the ghost"
+        );
+        assert!(
+            !fields.vision.contains(&Pos::new(2, 1)),
+            "and leaves the tile the unit is standing on"
+        );
+        assert!(
+            fields.fire.is_empty(),
+            "a commanded unit leaves the band to the targets the board marks"
+        );
+    }
+
+    /// Opening a route does not bring the band back. The tiles a direct would
+    /// threaten from the ghost are the four beside it, which the player reads
+    /// off the ghost; an outline around what is already on screen is a second
+    /// copy of the question rather than an answer to it.
+    #[test]
+    fn a_route_held_open_does_not_bring_a_commanded_bands_outline_back() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.update();
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 3));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert!(fields.fire.is_empty());
+        assert_eq!(
+            fields.readout.expect("numbers").range,
+            Some((1, 1)),
+            "the reading still answers how far it fires"
+        );
+    }
+
+    /// An ally in the way is walked through, not walked around. Cutting its
+    /// tile out of the field would draw it as a wall, and the shot the unit
+    /// cannot take from there is a separate question from the step it can.
+    #[test]
+    fn an_ally_in_the_way_stays_inside_the_movement_field() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        // Three steps out, which is the whole walk, so the tiles past it are
+        // reachable only by standing on it.
+        let ally = Pos::new(2, 5);
+        spawn_unit(
+            &mut app,
+            ally,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, Pos::new(2, 2));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(
+            fields.movement.contains(&ally),
+            "the walk goes through an ally rather than stopping at one"
+        );
+        assert!(
+            fields.fire.contains(&ally),
+            "and the tile is reachable by a shot from the step before it"
+        );
+        assert!(
+            !fields.fire.contains(&Pos::new(2, 6)),
+            "but a shot comes from a standstill, and the unit cannot stand on \
+             its ally"
+        );
+    }
+
+    /// Commanding a unit marks every enemy it can reach, on the enemies
+    /// themselves. The envelope would say the same thing again on the ground,
+    /// and spend red on a region when red here names who rather than where.
+    #[test]
+    fn commanding_a_unit_leaves_its_band_to_the_targets_the_board_marks() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 4),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.update();
+
+        click_tile(&mut app, Pos::new(2, 2));
+
+        assert!(
+            app.world()
+                .resource::<AttackTargets>()
+                .approaches
+                .contains_key(&Pos::new(2, 4)),
+            "the enemy it can reach is marked"
+        );
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(fields.fire.is_empty(), "so the ground is left alone");
+        assert_eq!(
+            fields.readout.expect("numbers").range,
+            Some((1, 1)),
+            "the reading still answers how far it fires"
+        );
+    }
+
+    /// Sight is only a fact where something can be hidden. Without fog the
+    /// board paints no ring and the readout names no sight, so the legend and
+    /// the board go on agreeing.
+    #[test]
+    fn a_match_without_fog_reads_a_unit_without_its_sight() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, Pos::new(5, 5));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        let readout = fields
+            .readout
+            .expect("a read unit still reports its numbers");
+        assert_eq!(readout.sight, None, "nothing is hidden, so nothing is seen");
+        assert!(fields.vision.is_empty() && fields.blind.is_empty());
+        assert_eq!(
+            readout.range,
+            Some((2, 3)),
+            "the other two answers are untouched"
+        );
+        assert!(!fields.fire.is_empty() && !fields.movement.is_empty());
+    }
+
+    /// A wood a unit is looking straight at is inside its sight, not outside
+    /// it. The ring says how far the unit watches; the mark inside says where
+    /// watching stops paying.
+    #[test]
+    fn concealing_terrain_stays_inside_the_ring_it_is_marked_in() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        // Infantry see two tiles, and a wood is only seen into from next to
+        // it, so a wood two steps out is inside the reach and still hides.
+        let wood = Pos::new(7, 5);
+        app.world_mut()
+            .resource_mut::<GameMap>()
+            .set_terrain(wood, GraphicalTerrain::Wood);
+        initialize_terrain_semantic_world(app.world_mut());
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.update();
+        click_tile(&mut app, Pos::new(5, 5));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(
+            fields.blind.contains(&wood),
+            "a wood at the edge of the reach conceals a ground unit"
+        );
+        assert!(
+            !fields.vision.contains(&wood),
+            "and is therefore not revealed"
+        );
+        assert!(
+            fields.sight_reach().contains(&wood),
+            "but the ring encloses it: cutting it out would say the unit is not \
+             looking there at all"
+        );
+    }
+
+    /// Letting go of a unit stops reporting on it. A field painted under no
+    /// unit is a field the player cannot dismiss.
+    #[test]
+    fn tapping_open_ground_stops_reading() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+
+        click_tile(&mut app, Pos::new(4, 4));
+        click_tile(&mut app, Pos::new(0, 0));
+
+        assert_eq!(app.world().resource::<inspect::InspectedUnit>().0, None);
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(fields.fire.is_empty() && fields.vision.is_empty());
+    }
+
+    /// Following the turn is a seat that changes hands, not a seat given up.
+    ///
+    /// The board a replay draws on this viewpoint is fogged to whoever is
+    /// playing, so a reading that answered past that fog would contradict the
+    /// picture around it.
+    #[test]
+    fn a_replay_following_the_turn_reads_as_the_player_it_follows() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(9, 9),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayViewpoint::ActivePlayer);
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayState {
+                active_player_id: Some(PlayerId::from("0")),
+                ..Default::default()
+            });
+        app.update();
+
+        click_tile(&mut app, Pos::new(9, 9));
+
+        assert!(
+            app.world()
+                .resource::<inspect::InspectionFields>()
+                .readout
+                .is_none(),
+            "the fog of the seat being followed still holds"
+        );
+    }
+
+    /// A viewer with no seat reads a unit out of that unit's own projection.
+    ///
+    /// Under fog a seated player is told nothing about an enemy their own
+    /// units are not watching, and that limit is the fog working. A spectator
+    /// is outside the match and nothing is being kept from them, so the answer
+    /// comes from the commander who owns the unit — the one view that
+    /// describes it fully rather than as a silhouette.
+    #[test]
+    fn a_spectator_reads_an_enemy_no_seated_player_could_see() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(9, 9),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        // Far from anything of ours, so the seated player's own projection
+        // does not carry it at all.
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayViewpoint::Spectator);
+        app.update();
+
+        click_tile(&mut app, Pos::new(9, 9));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        let readout = fields
+            .readout
+            .expect("a spectator's tap still reports numbers");
+        assert_eq!(readout.range, Some((2, 3)));
+        assert!(
+            fields.vision.contains(&Pos::new(9, 9)),
+            "and the unit's own sight, which only its commander knows"
+        );
+        assert!(!fields.movement.is_empty());
+    }
+
+    /// A seat still reads only what its own projection carries.
+    ///
+    /// The spectator's reach must not become a way for a player to ask what
+    /// their opponent knows, so the same board answers nothing from a seat the
+    /// fog has kept the unit from.
+    #[test]
+    fn a_seated_player_reads_nothing_the_fog_keeps_from_them() {
+        let mut app = play_test_app();
+        set_fog(&mut app);
+        set_plain_map(&mut app, 12, 12);
+        spawn_unit(
+            &mut app,
+            Pos::new(9, 9),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            None,
+        );
+        app.update();
+
+        click_tile(&mut app, Pos::new(9, 9));
+
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(fields.readout.is_none());
+        assert!(fields.fire.is_empty() && fields.vision.is_empty());
+    }
+
+    /// Playback has no orders, so the tap that commands a unit reads it.
+    #[test]
+    fn a_tap_during_playback_reads_the_unit_under_it() {
+        let mut app = replay_test_app();
+        set_plain_map(&mut app, 12, 12);
+        let artillery = spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+
+        tap_in_playback(&mut app, Pos::new(5, 5));
+        assert_eq!(
+            app.world().resource::<inspect::InspectedUnit>().0,
+            Some(artillery)
+        );
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert_eq!(
+            fields.readout.expect("playback reports numbers too").range,
+            Some((2, 3))
+        );
+
+        // The same tap lets go, exactly as it does in a match.
+        tap_in_playback(&mut app, Pos::new(5, 5));
+        assert_eq!(app.world().resource::<inspect::InspectedUnit>().0, None);
+
+        // And the play mode never wakes: playback has no selection to make.
+        assert!(app.world().resource::<SelectedUnit>().0.is_none());
+    }
+
+    /// A rule that moves under a held reading repaints it.
+    ///
+    /// Every rule change — a commander power lengthening a range, weather
+    /// closing an eye, fuel spent down to a shorter reach — arrives as a new
+    /// projection, so a changed projection is the one signal that catches all
+    /// of them. A stale field is worse than none, because a player trusts a
+    /// painted answer.
+    #[test]
+    fn a_rule_moving_under_a_held_reading_repaints_it() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 12, 12);
+        let artillery = spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.update();
+
+        click_tile(&mut app, Pos::new(5, 5));
+        assert_eq!(
+            app.world()
+                .resource::<inspect::InspectionFields>()
+                .readout
+                .expect("numbers")
+                .movement,
+            5
+        );
+
+        app.world_mut()
+            .entity_mut(artillery)
+            .insert(awbrn_bevy::world::Fuel(1));
+        sync_test_observation(&mut app);
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<inspect::InspectionFields>()
+                .readout
+                .expect("numbers")
+                .movement,
+            1,
+            "the reading follows the rules rather than the tap that opened it"
+        );
+    }
+
+    /// The turn passing puts a reading down.
+    ///
+    /// Every number in it describes a board that has just been replaced, and a
+    /// field that comes back under a new turn is a claim the player never
+    /// made.
+    #[test]
+    fn the_turn_passing_puts_a_reading_down() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::BlueMoon,
+            false,
+            None,
+        );
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayState::default());
+        app.update();
+
+        click_tile(&mut app, Pos::new(4, 4));
+        assert!(app.world().resource::<inspect::InspectedUnit>().0.is_some());
+
+        app.world_mut()
+            .resource_mut::<awbrn_bevy::replay::ReplayState>()
+            .day = 2;
+        app.update();
+
+        assert_eq!(app.world().resource::<inspect::InspectedUnit>().0, None);
+        let fields = app.world().resource::<inspect::InspectionFields>();
+        assert!(fields.fire.is_empty() && fields.movement.is_empty());
+    }
+
+    /// A tap on the board while a replay is being stepped through.
+    fn tap_in_playback(app: &mut App, position: Pos) {
+        sync_test_observation(app);
+        app.world_mut()
+            .resource_mut::<Messages<crate::features::input::TileClicked>>()
+            .write(crate::features::input::TileClicked { position });
+        app.update();
     }
 }

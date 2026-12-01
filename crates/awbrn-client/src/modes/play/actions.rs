@@ -1,0 +1,1941 @@
+use super::{
+    CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, EmittedAttackPreview,
+    EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
+    PendingCommandRejected, PendingMoveDestination, PendingMoveDestinationSelection,
+    PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, ProposedMovePath, SelectedUnit,
+    SelectedUnitSelection, UnitActionChosen, UnitActionDismissed, UnitActionHighlighted,
+    UnitActionParams, UnitCommandSinks, clear_selection_state, frame_selection, pick_up,
+    return_to_unit_selected, screen_anchor, selectable_unit_at, unit_session,
+};
+use crate::features::camera::FocusBoardOn;
+use crate::features::event_bus::{
+    AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
+    Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
+    UnitActionOption, UnitActionsChanged, UnitBadge, UnitOrder, UnloadCommandRequested,
+};
+use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
+use awbrn_bevy::world::GameMap;
+use awbrn_map::Pos;
+use awbrn_types::UnitExt;
+use bevy::prelude::*;
+
+/// The only Unload row on offer, when there is exactly one.
+fn lone_unload_row(offered: &[UnitActionOption]) -> Option<usize> {
+    let mut rows = (0..offered.len()).filter(|row| unload_tiles(offered, *row).is_some());
+    match (rows.next(), rows.next()) {
+        (Some(row), None) => Some(row),
+        _ => None,
+    }
+}
+
+/// The tiles an offered row may put its cargo on, when it is an Unload row.
+fn unload_tiles(offered: &[UnitActionOption], row: usize) -> Option<&[Pos]> {
+    match offered.get(row).map(|option| &option.action) {
+        Some(UnitOrder::Unload { tiles, .. }) => Some(tiles),
+        _ => None,
+    }
+}
+
+/// Light the tiles of whichever Unload row the board is answering about.
+pub(crate) fn relight_drop_targets(
+    offered: Res<OfferedActions>,
+    move_range: Res<MoveRange>,
+    phase: Res<PlayUiPhase>,
+    mut drop: ResMut<DropTargets>,
+) {
+    let is_unload = |row: &usize| unload_tiles(&offered.0, *row).is_some();
+    let keeps_reach = drop.returned && !move_range.tiles.is_empty();
+    let row = (*phase == PlayUiPhase::DestinationSelected)
+        .then(|| {
+            drop.armed.or(match drop.caret {
+                // A caret on another order, such as Wait, lights nothing.
+                Some(caret) => Some(caret).filter(is_unload),
+                None => lone_unload_row(&offered.0).filter(|_| !keeps_reach),
+            })
+        })
+        .flatten();
+    let tiles = row
+        .and_then(|row| unload_tiles(&offered.0, row))
+        .map(<[Pos]>::to_vec)
+        .unwrap_or_default();
+    let aim = drop.aim.filter(|aim| tiles.contains(aim));
+    if drop.row != row || drop.tiles != tiles || drop.aim != aim {
+        drop.row = row;
+        drop.tiles = tiles;
+        drop.aim = aim;
+    }
+}
+
+/// Bring newly lit drop tiles into view with the transport they surround.
+///
+/// A finger has no caret to preview with, and the order dock stands over the
+/// foot of the board, where the transport may be.
+pub(crate) fn frame_drop_targets(
+    drop: Res<DropTargets>,
+    coarse: Res<PointerIsCoarse>,
+    pending: Res<PendingMoveDestination>,
+    game_map: Res<GameMap>,
+    mut focus: MessageWriter<FocusBoardOn>,
+    mut framed: Local<Vec<Pos>>,
+) {
+    if !drop.is_changed() || *framed == drop.tiles {
+        return;
+    }
+    framed.clone_from(&drop.tiles);
+    if let Some(pending) = pending.0.as_ref()
+        && coarse.0
+        && !drop.tiles.is_empty()
+    {
+        frame_selection(
+            pending.destination,
+            drop.tiles.iter().copied(),
+            &game_map,
+            &mut focus,
+        );
+    }
+}
+
+/// What the crosshair costs, sent while the crosshair is up.
+///
+/// The reticle says a shot is available and the red glass says where from; this
+/// says what the shot is worth. Without it the only way to read the exchange is
+/// to commit the unit to a firing tile first, which is the one step in the
+/// decision that cannot be taken back.
+pub(crate) fn emit_attack_preview(
+    selected: Res<SelectedUnit>,
+    proposed: Res<ProposedMovePath>,
+    phase: Res<PlayUiPhase>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    sink: Option<Res<EventSink<AttackPreviewChanged>>>,
+    mut emitted: ResMut<EmittedAttackPreview>,
+) {
+    let Some(sink) = sink.as_deref() else {
+        return;
+    };
+    // Reifying the projection is the expensive half of a forecast, so the aim
+    // is only priced when the aim moves.
+    if !(proposed.is_changed() || selected.is_changed() || phase.is_changed()) {
+        return;
+    }
+
+    let forecast = aimed_forecast(&selected, &proposed, &phase, &unit_selection);
+    let attacker = selected
+        .0
+        .filter(|_| forecast.is_some())
+        .and_then(|selected| unit_badge(selected.entity, &unit_selection));
+    if emitted.forecast == forecast && emitted.attacker == attacker {
+        return;
+    }
+    emitted.forecast = forecast.clone();
+    emitted.attacker = attacker.clone();
+    sink.emit(AttackPreviewChanged { forecast, attacker });
+}
+
+/// The exchange the current aim would open, if it is aimed at anything.
+///
+/// The firing tile is the end of the route already on screen, which is the tile
+/// the shot would be taken from. Asking from anywhere else would price an
+/// attack the player is not being offered.
+fn aimed_forecast(
+    selected: &SelectedUnit,
+    proposed: &ProposedMovePath,
+    phase: &PlayUiPhase,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<AttackForecast> {
+    if *phase != PlayUiPhase::UnitSelected {
+        return None;
+    }
+    let target = proposed.attack_intent?;
+    let selected = selected.0?;
+    let approach = proposed.path.last().copied().unwrap_or(selected.origin);
+    let (session, index) = unit_session(selected.entity, unit_selection)?;
+    let dimensions = session.state().board.dimensions();
+    let from = dimensions.cell_index(approach)?;
+    let target_cell = dimensions.cell_index(target)?;
+    let estimate = session.legal().estimate(index, from, target_cell)?;
+    describe_forecast(estimate, target, unit_selection)
+}
+
+fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
+    if let Some(sink) = sink {
+        sink.emit(UnitActionsChanged {
+            destination: None,
+            options: Vec::new(),
+            preselected: None,
+            attacker: None,
+            anchor: None,
+            opens_with_caret: true,
+            armed: None,
+            aim: None,
+        });
+    }
+}
+
+/// Ask AWVM what this unit may do where it is going, and offer exactly that.
+///
+/// Nothing here decides whether an order is legal. The reducer answers against
+/// the recipient's own observation, and this only names and orders what came
+/// back.
+pub(crate) fn emit_unit_actions(
+    pending: Res<PendingMoveDestination>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    mut actions: UnitActionParams<'_>,
+    mut confirmation: ResMut<PendingAttackConfirmation>,
+    mut chosen: MessageWriter<UnitActionChosen>,
+    mut offered: ResMut<OfferedActions>,
+    mut drop: ResMut<DropTargets>,
+) {
+    if !pending.is_changed() {
+        return;
+    }
+    // The answer belongs to the proposal that arrived with it. Taking it here
+    // rather than on the way out means a proposal that turns out to have no
+    // attack on it cannot fire the next one.
+    let confirmed_target = confirmation.0.take();
+    drop.forget_menu();
+    actions.emitted.0 = None;
+
+    let Some(pending) = pending.0.as_ref() else {
+        offered.0.clear();
+        close_unit_actions(actions.sink.as_deref());
+        return;
+    };
+    let (Some(observations), Some(viewpoint), Some(sink)) = (
+        actions.observations.as_deref(),
+        actions.viewpoint.as_deref(),
+        actions.sink.as_deref(),
+    ) else {
+        return;
+    };
+    let awbrn_bevy::replay::ReplayViewpoint::Player(player) = viewpoint else {
+        close_unit_actions(Some(sink));
+        return;
+    };
+    let (Some(observation), Ok(unit_id)) = (
+        observations.for_player(player),
+        unit_selection.unit_ids.get(pending.unit),
+    ) else {
+        close_unit_actions(Some(sink));
+        return;
+    };
+    let semantic_unit_id = unit_id.0;
+    // One session answers the whole menu: what may be done here, what may be
+    // put down, whether the unit may go, and what each strike would do.
+    let Ok(mut session) = awvm::session::Session::from_observation(observation) else {
+        close_unit_actions(Some(sink));
+        return;
+    };
+    let destination = pending.destination;
+    let dimensions = session.state().board.dimensions();
+    let (Some(seat), Some(cell)) = (
+        session.index_of(semantic_unit_id),
+        dimensions.cell_index(destination),
+    ) else {
+        close_unit_actions(Some(sink));
+        return;
+    };
+    let legal = session.legal();
+    let is_in_place = pending.destination == pending.origin;
+    let mut unloads = Vec::new();
+    if is_in_place {
+        legal.unloads(seat, &mut unloads);
+    }
+    let carries_cargo = unit_selection
+        .units
+        .get(pending.unit)
+        .is_ok_and(|(.., has_cargo)| has_cargo);
+    let can_delete = is_in_place && legal.can_delete(seat);
+    let mut orders = Vec::new();
+    legal.orders_at(seat, cell, &mut orders);
+    // One forecast for every attack row. A forecast the session could not
+    // compute is left empty rather than guessed at, and the row falls back to
+    // naming its target alone.
+    let attacks: Vec<_> = orders
+        .iter()
+        .filter_map(|order| match order.kind() {
+            awvm::session::OrderKind::Attack(target) => Some(target),
+            _ => None,
+        })
+        .map(|target| (target, legal.estimate(seat, cell, target)))
+        .collect();
+    if !is_in_place && carries_cargo {
+        // Where cargo may land after a move is asked of the board the move
+        // would leave. Nothing is sent: the copy is this menu's alone.
+        let moved = session.apply_command(
+            awvm::transition::Command::MoveWait {
+                player: observation.recipient.clone(),
+                unit: semantic_unit_id,
+                path: pending.path.clone(),
+            },
+            &mut awvm::random::RandomTape::new(&[]),
+            &mut (),
+        );
+        if moved.is_ok() {
+            session.legal().unloads(seat, &mut unloads);
+        }
+    }
+    let cargo_rows = unload_options(&session, &unloads, pending.unit, &unit_selection);
+    let mut options = build_options(
+        &orders,
+        &dimensions,
+        cargo_rows,
+        can_delete,
+        pending,
+        &unit_selection,
+        &attacks,
+    );
+    let attack_intent = pending.attack_intent.filter(|target| {
+        options.iter().any(|option| {
+            matches!(
+                option.action,
+                UnitOrder::Move {
+                    action: PostMoveAction::Attack { target: at }
+                } if at == *target
+            )
+        })
+    });
+    if let Some(target) = attack_intent {
+        // Selecting a unit on the board is a complete target choice. Other
+        // attacks from the same firing tile must not ask the player to choose
+        // the target a second time.
+        options.retain(|option| {
+            matches!(
+                option.action,
+                UnitOrder::Move {
+                    action: PostMoveAction::Attack { target: at }
+                } if at == target
+            )
+        });
+    }
+    if options.is_empty() {
+        offered.0.clear();
+        close_unit_actions(Some(sink));
+        return;
+    }
+
+    let preselected = attack_intent
+        .and_then(|target| {
+            options.iter().position(|option| {
+                matches!(
+                    option.action,
+                    UnitOrder::Move {
+                        action: PostMoveAction::Attack { target: at }
+                    } if at == target
+                )
+            })
+        })
+        // A lone cargo's tiles are lit as the orders open, so the caret opens
+        // on its row: the caret means one thing.
+        .or_else(|| lone_unload_row(&options).filter(|_| !drop.returned));
+
+    // A target picked on the board is a whole order: which unit, from where,
+    // at what. The menu would have exactly one row on it, already answered, so
+    // the order goes instead of the menu. `handle_unit_action_chosen` runs
+    // earlier in the frame, so it reads this on the next one, and presentation
+    // is never told about a menu it would have to close again.
+    if let (Some(target), Some(index)) = (confirmed_target, preselected)
+        && attack_intent == Some(target)
+    {
+        offered.0 = options;
+        chosen.write(UnitActionChosen { index });
+        return;
+    }
+
+    offered.0 = options.clone();
+    let menu = UnitActionsChanged {
+        destination: Some(pending.destination),
+        options,
+        preselected,
+        attacker: unit_badge(pending.unit, &unit_selection),
+        anchor: screen_anchor(&actions.projection, pending.destination),
+        opens_with_caret: !drop.returned,
+        armed: None,
+        aim: None,
+    };
+    sink.emit(menu.clone());
+    actions.emitted.0 = Some(menu);
+}
+
+/// One Unload row per cargo, each carrying every tile it may land on.
+///
+/// Cargo that would draw the same on the board, the same kind with the same
+/// health, fuel and ammo, shares a row: which of the two lands is not a choice
+/// the player can see, so it is not one they are asked to make.
+fn unload_options(
+    session: &awvm::session::Session,
+    unloads: &[awvm::session::Unload],
+    transport: Entity,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Vec<UnitActionOption> {
+    let dimensions = session.state().board.dimensions();
+    let faction_code = unit_selection
+        .units
+        .get(transport)
+        .map(|(_, faction, ..)| faction.0.country_code().to_string())
+        .unwrap_or_default();
+    let mut rows: Vec<(awvm::semantic::Unit, UnitActionOption)> = Vec::new();
+    for unload in unloads {
+        let Some(tile) = dimensions.position_of(unload.destination) else {
+            continue;
+        };
+        let Some(cargo) = session.state().units.get(unload.cargo) else {
+            continue;
+        };
+        let looks_the_same = |seen: &awvm::semantic::Unit| {
+            seen.id == cargo.id
+                || (seen.kind, seen.hp, seen.fuel, seen.ammo)
+                    == (cargo.kind, cargo.hp, cargo.fuel, cargo.ammo)
+        };
+        if let Some((seen, row)) = rows.iter_mut().find(|(seen, _)| looks_the_same(seen)) {
+            if seen.id == cargo.id
+                && let UnitOrder::Unload { tiles, .. } = &mut row.action
+            {
+                tiles.push(tile);
+            }
+            continue;
+        }
+        let profile = awvm::ruleset::profile(cargo.kind);
+        rows.push((
+            *cargo,
+            UnitActionOption {
+                name: format!("Unload {}", cargo.kind.name()),
+                action: UnitOrder::Unload {
+                    cargo_id: cargo.id.get(),
+                    tiles: vec![tile],
+                },
+                forecast: None,
+                cargo: Some(CargoBadge {
+                    unit: cargo.kind,
+                    name: cargo.kind.name().to_string(),
+                    faction_code: faction_code.clone(),
+                    health: Some(awbrn_types::ExactHp::new(cargo.hp).visual().get()),
+                    low_fuel: crate::projection::is_low(cargo.fuel, profile.max_fuel),
+                    low_ammo: crate::projection::is_low(cargo.ammo, profile.max_ammo),
+                }),
+            },
+        ));
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Name the available orders, in the order the source game lists them.
+///
+/// An attack carries what it would cost, so a player choosing between two of
+/// them is choosing between two brackets rather than two coordinates. The
+/// numbers come from AWVM in one call for the whole menu: reifying the
+/// observation is the expensive half of the question and asking per row would
+/// pay it once a row.
+/// The menu rows for one destination, in the order a player reads them.
+///
+/// The orders arrive as the session names them, by the tile a target stands
+/// on, and the menu renames them the way the interface reads. Nothing here
+/// decides what is legal. The reducer decided that once.
+fn build_options(
+    orders: &[awvm::session::Order],
+    dimensions: &awvm::semantic::Dimensions,
+    unloads: Vec<UnitActionOption>,
+    can_delete: bool,
+    pending: &PendingMoveDestinationSelection,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    attacks: &[(awvm::semantic::CellIdx, Option<awvm::session::Estimate>)],
+) -> Vec<UnitActionOption> {
+    use awvm::session::OrderKind;
+
+    let mut options = Vec::new();
+    let offers = |wanted: OrderKind| orders.iter().any(|order| order.kind() == wanted);
+    let targets = |pick: fn(OrderKind) -> Option<awvm::semantic::CellIdx>| {
+        orders
+            .iter()
+            .filter_map(|order| pick(order.kind()))
+            .filter_map(|cell| dimensions.position_of(cell))
+            .collect::<Vec<_>>()
+    };
+    let repairs = targets(|kind| match kind {
+        OrderKind::Repair(cell) => Some(cell),
+        _ => None,
+    });
+    let launches = targets(|kind| match kind {
+        OrderKind::Launch(cell) => Some(cell),
+        _ => None,
+    });
+
+    for (target, forecast) in attacks {
+        let Some(position) = dimensions.position_of(*target) else {
+            continue;
+        };
+        options.push(UnitActionOption {
+            name: "Fire".to_string(),
+            action: UnitOrder::Move {
+                action: PostMoveAction::Attack { target: position },
+            },
+            forecast: forecast
+                .clone()
+                .and_then(|forecast| describe_forecast(forecast, position, unit_selection)),
+            cargo: None,
+        });
+    }
+    if offers(OrderKind::Capture) {
+        options.push(UnitActionOption::plain(
+            "Capture",
+            UnitOrder::Move {
+                action: PostMoveAction::Capture,
+            },
+        ));
+    }
+    if offers(OrderKind::Supply) {
+        options.push(UnitActionOption::plain(
+            "Supply",
+            UnitOrder::Move {
+                action: PostMoveAction::Supply,
+            },
+        ));
+    }
+    for target in &repairs {
+        let target = *target;
+        if let Some(target_id) = unit_id_at_position(target, unit_selection) {
+            options.push(UnitActionOption::plain(
+                "Repair",
+                UnitOrder::Move {
+                    action: PostMoveAction::Repair {
+                        target_id: u64::from(target_id),
+                    },
+                },
+            ));
+        }
+    }
+    // Join and Load name the unit already standing there, which is friendly by
+    // definition and therefore has a real id in the projection.
+    if let Some(occupant) = unit_id_at_position(pending.destination, unit_selection) {
+        if offers(OrderKind::Join) {
+            options.push(UnitActionOption::plain(
+                "Join",
+                UnitOrder::Move {
+                    action: PostMoveAction::Join {
+                        target_id: u64::from(occupant),
+                    },
+                },
+            ));
+        }
+        if offers(OrderKind::Load) {
+            options.push(UnitActionOption::plain(
+                "Load",
+                UnitOrder::Move {
+                    action: PostMoveAction::Load {
+                        transport_id: u64::from(occupant),
+                    },
+                },
+            ));
+        }
+    }
+    if offers(OrderKind::Hide) {
+        options.push(UnitActionOption::plain(
+            "Dive",
+            UnitOrder::Move {
+                action: PostMoveAction::Hide,
+            },
+        ));
+    }
+    if offers(OrderKind::Reveal) {
+        options.push(UnitActionOption::plain(
+            "Surface",
+            UnitOrder::Move {
+                action: PostMoveAction::Unhide,
+            },
+        ));
+    }
+    options.extend(unloads);
+    for target in &launches {
+        options.push(UnitActionOption::plain(
+            "Launch",
+            UnitOrder::Move {
+                action: PostMoveAction::Launch { target: *target },
+            },
+        ));
+    }
+    if offers(OrderKind::Explode) {
+        options.push(UnitActionOption::plain(
+            "Explode",
+            UnitOrder::Move {
+                action: PostMoveAction::Explode,
+            },
+        ));
+    }
+    if offers(OrderKind::Wait) {
+        options.push(UnitActionOption::plain(
+            "Wait",
+            UnitOrder::Move {
+                action: PostMoveAction::Wait,
+            },
+        ));
+    }
+    if can_delete {
+        options.push(UnitActionOption::plain("Delete", UnitOrder::Delete));
+    }
+
+    options
+}
+
+/// Put a name and a sprite on what the numbers are about.
+///
+/// The bracket itself is AWVM's; everything added here is identity, read off
+/// the board the player is looking at. A target with neither a unit nor a
+/// destructible tile standing on it is a target this client cannot name, and an
+/// unnamed forecast is worse than none.
+fn describe_forecast(
+    estimate: awvm::session::Estimate,
+    position: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<AttackForecast> {
+    let target = forecast_target(position, unit_selection)?;
+    let awvm::session::Estimate {
+        forecast,
+        assumes_full_health,
+    } = estimate;
+    Some(AttackForecast {
+        target,
+        damage: DamageBracket {
+            low: forecast.attack.low,
+            high: forecast.attack.high,
+        },
+        counter: forecast.counter.map(|range| DamageBracket {
+            low: range.low,
+            high: range.high,
+        }),
+        counter_first: forecast.counter_first,
+        // Raw damage is compared against the health it would land on, which is
+        // the one place the uncapped figure has to be read as a capped one.
+        destroys: forecast.attack.low >= u16::from(forecast.target_hp),
+        may_destroy: forecast.attack.low < u16::from(forecast.target_hp)
+            && forecast.attack.high >= u16::from(forecast.target_hp),
+        assumes_full_health,
+    })
+}
+
+/// How one unit is drawn and named beside a number.
+fn unit_badge(
+    entity: Entity,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<UnitBadge> {
+    let (unit, faction, _, _, _, _, _) = unit_selection.units.get(entity).ok()?;
+    Some(UnitBadge {
+        unit: unit.0,
+        name: unit.0.name().to_string(),
+        faction_code: faction.0.country_code().to_string(),
+        health: unit_selection
+            .graphical_hp
+            .get(entity)
+            .ok()
+            .and_then(|hp| hp.visible())
+            .map(awbrn_types::VisualHp::get),
+    })
+}
+
+/// Who or what is standing on the targeted tile.
+fn forecast_target(
+    position: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<ForecastTarget> {
+    if let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position)
+        && let Some(badge) = unit_badge(entity, unit_selection)
+    {
+        return Some(ForecastTarget::Unit {
+            unit: badge.unit,
+            name: badge.name,
+            faction_code: badge.faction_code,
+            health: badge.health,
+        });
+    }
+    let terrain = unit_selection.game_map.terrain_at(position)?;
+    Some(ForecastTarget::Tile {
+        name: terrain.as_terrain().type_name().to_string(),
+    })
+}
+
+fn unit_id_at_position(
+    position: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<u32> {
+    let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position) else {
+        return None;
+    };
+    unit_selection
+        .unit_ids
+        .get(entity)
+        .ok()
+        .map(|id| id.0.get())
+}
+
+/// Send the chosen order, and remember enough to undo the sending.
+pub(crate) fn handle_unit_action_chosen(
+    mut chosen: MessageReader<UnitActionChosen>,
+    offered: Res<OfferedActions>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    mut actions: UnitActionParams<'_>,
+    mut command_sinks: UnitCommandSinks<'_>,
+    mut cursor: ResMut<KeyboardCursor>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    let Some(UnitActionChosen { index }) = chosen.read().last().copied() else {
+        return;
+    };
+    let (Some(option), Some(pending)) = (
+        offered.0.get(index),
+        selection.pending_destination.0.clone(),
+    ) else {
+        return;
+    };
+    let Ok(unit_id) = unit_selection.unit_ids.get(pending.unit) else {
+        return;
+    };
+
+    // An Unload row names the cargo, and the board names the tile. The first
+    // press arms the row, and with nothing aimed a second has nothing to send.
+    if matches!(option.action, UnitOrder::Unload { .. })
+        && (selection.drop.armed != Some(index) || selection.drop.aim.is_none())
+    {
+        if selection.drop.armed != Some(index) {
+            selection.drop.armed = Some(index);
+            selection.drop.aim = None;
+            // The keyboard picks the tile up from the transport, whose
+            // neighbors are where the cargo may land.
+            cursor.set_if_neq(KeyboardCursor(Some(pending.destination)));
+        }
+        return;
+    }
+
+    let unit_id = unit_id.0.get();
+    let kind = match &option.action {
+        UnitOrder::Delete => command_sinks.delete_unit_command.as_deref().map(|sink| {
+            sink.emit(DeleteUnitCommandRequested { unit_id });
+            CommittedKind::Delete
+        }),
+        UnitOrder::Move { action } => command_sinks.move_command.as_deref().map(|sink| {
+            sink.emit(MoveCommandRequested {
+                unit_id,
+                path: pending.path.clone(),
+                action: action.clone(),
+            });
+            CommittedKind::Move
+        }),
+        UnitOrder::Unload { cargo_id, .. } => {
+            let position = selection
+                .drop
+                .aim
+                .expect("an unaimed unload was armed above");
+            if pending.destination == pending.origin {
+                command_sinks.unload_command.as_deref().map(|sink| {
+                    sink.emit(UnloadCommandRequested {
+                        transport_id: unit_id,
+                        cargo_id: *cargo_id,
+                        position,
+                    });
+                    CommittedKind::Unload
+                })
+            } else {
+                // Nothing was sent while the drop was being aimed. The move
+                // goes now, and the unload once it has landed.
+                command_sinks.move_command.as_deref().map(|sink| {
+                    sink.emit(MoveCommandRequested {
+                        unit_id,
+                        path: pending.path.clone(),
+                        action: PostMoveAction::Wait,
+                    });
+                    CommittedKind::MoveThenUnload {
+                        cargo_id: *cargo_id,
+                        position,
+                    }
+                })
+            }
+        }
+    };
+    let Some(kind) = kind else {
+        return;
+    };
+    command_sinks.committed.0 = Some(CommittedSnapshot {
+        unit: pending.unit,
+        origin: pending.origin,
+        range: selection.move_range.tiles.clone(),
+        attack_targets: selection.attack_targets.approaches.clone(),
+        path: pending.path.clone(),
+        destination: pending.destination,
+        attack_intent: pending.attack_intent,
+        kind,
+    });
+
+    // The order is on its way. The board stops offering anything until the
+    // server has spoken, but the unit stays selected so the ordinary
+    // invalidation pass can retire the selection once it actually moves.
+    close_unit_actions(actions.sink.as_deref());
+    actions.emitted.0 = None;
+    *selection.drop = DropTargets::default();
+    selection.pending_destination.0 = None;
+    selection.move_range.tiles.clear();
+    selection.attack_targets.approaches.clear();
+    selection.proposed_path.path.clear();
+    selection.proposed_path.drawn_path.clear();
+    selection.proposed_path.hovered = None;
+    selection.proposed_path.attack_intent = None;
+    *selection.phase = PlayUiPhase::AwaitingServer;
+}
+
+/// Put the board back after a refusal, at the origin with the route intact.
+pub(crate) fn handle_pending_command_rejected(
+    mut rejected: MessageReader<PendingCommandRejected>,
+    mut committed: ResMut<CommittedCommand>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    if rejected.read().last().is_none() {
+        return;
+    }
+    let Some(snapshot) = committed.0.take() else {
+        return;
+    };
+    if snapshot.kind == CommittedKind::Unload {
+        // A drop chained to a move is refused after the move stood, so the
+        // transport is picked up again from the board as it now is.
+        clear_selection_state(&mut selection);
+        if let Some(selectable) = selectable_unit_at(snapshot.origin, &unit_selection)
+            .filter(|selectable| selectable.entity == snapshot.unit)
+        {
+            pick_up(selectable, &unit_selection, &mut selection);
+        }
+        return;
+    }
+
+    selection.selected.0 = Some(SelectedUnitSelection {
+        entity: snapshot.unit,
+        origin: snapshot.origin,
+    });
+    selection.move_range.tiles = snapshot.range;
+    selection.attack_targets.approaches = snapshot.attack_targets;
+    selection.proposed_path.path = snapshot.path;
+    selection.proposed_path.drawn_path.clear();
+    selection.proposed_path.hovered = None;
+    selection.proposed_path.attack_intent = snapshot.attack_intent;
+    selection.pending_destination.0 = None;
+    *selection.phase = PlayUiPhase::UnitSelected;
+}
+
+/// A dismissal steps back one stage, or closes the orders; it never drops the
+/// unit.
+pub(crate) fn handle_unit_action_dismissed(
+    mut dismissed: MessageReader<UnitActionDismissed>,
+    cursor: BoardCursor<'_>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    let Some(UnitActionDismissed(how)) = dismissed.read().last().copied() else {
+        return;
+    };
+    match how {
+        // A press on a lit drop tile is the aim arriving, not a change of mind.
+        Dismissal::PressOutside
+            if cursor
+                .tile()
+                .is_some_and(|tile| selection.drop.tiles.contains(&tile)) => {}
+        Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
+            selection.drop.disarm();
+        }
+        _ => return_to_unit_selected(&mut selection),
+    }
+}
+
+/// A caret on an Unload row lights where that cargo may land.
+pub(crate) fn handle_unit_action_highlighted(
+    mut highlighted: MessageReader<UnitActionHighlighted>,
+    mut drop: ResMut<DropTargets>,
+) {
+    let Some(UnitActionHighlighted { index }) = highlighted.read().last().copied() else {
+        return;
+    };
+    if drop.caret != index {
+        drop.caret = index;
+    }
+}
+
+/// Tell the page when the armed cargo or its aim changes.
+///
+/// The orders themselves are unchanged, so the menu last sent is sent again
+/// with the new aim rather than asking the rules a second time.
+pub(crate) fn emit_drop_state(
+    drop: Res<DropTargets>,
+    game_map: Res<GameMap>,
+    sink: Option<Res<EventSink<UnitActionsChanged>>>,
+    mut emitted: ResMut<EmittedUnitActions>,
+) {
+    if !drop.is_changed() {
+        return;
+    }
+    let (Some(sink), Some(menu)) = (sink.as_deref(), emitted.0.as_mut()) else {
+        return;
+    };
+    let aim = drop.aim.and_then(|tile| {
+        let terrain = game_map.terrain_at(tile)?;
+        Some(DropAim {
+            row: drop.row?,
+            x: tile.x,
+            y: tile.y,
+            terrain_name: terrain.as_terrain().type_name().to_string(),
+            defense_stars: terrain.defense_stars(),
+        })
+    });
+    if menu.armed == drop.armed && menu.aim == aim {
+        return;
+    }
+    menu.armed = drop.armed;
+    menu.aim = aim;
+    sink.emit(menu.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
+    use crate::modes::play::SelectedMoveField;
+    use crate::modes::play::test_support::*;
+    use crate::modes::play::visuals::{
+        DestinationGhost, DropTargetHighlight, MOVE_RANGE_SPRITE_SIZE, MoveRangeHighlight,
+    };
+    use awbrn_bevy::MapPosition;
+    use awbrn_bevy::world::UnitId;
+    use awbrn_bevy::world::{BoardIndex, CarriedBy, Faction, FriendlyFactions, Unit, UnitActive};
+    use awbrn_types::{GraphicalTerrain, PlayerFaction};
+    use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    /// A press on a target the pointer is already aimed at fires: the crosshair
+    /// asked the question and the forecast answered it.
+    #[test]
+    fn a_confirmed_target_commits_without_a_menu() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let menus = Arc::new(Mutex::new(Vec::new()));
+        let menus_by_sink = Arc::clone(&menus);
+        app.world_mut()
+            .insert_resource(EventSink::<UnitActionsChanged>::new(move |event| {
+                menus_by_sink.lock().unwrap().push(event);
+            }));
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let commands_by_sink = Arc::clone(&commands);
+        app.world_mut()
+            .insert_resource(EventSink::<MoveCommandRequested>::new(move |event| {
+                commands_by_sink.lock().unwrap().push(event);
+            }));
+
+        let origin = Pos::new(0, 1);
+        let target = Pos::new(3, 1);
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            target,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, origin);
+        click_tile(&mut app, target);
+
+        assert!(
+            menus
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|menu| menu.destination.is_none()),
+            "the order goes instead of a menu the player has already answered"
+        );
+        let offered = app.world().resource::<OfferedActions>().0.clone();
+        assert!(
+            offered.iter().all(|option| matches!(
+                option.action,
+                UnitOrder::Move {
+                    action: PostMoveAction::Attack { .. }
+                }
+            )),
+            "the only order on offer is the attack that was aimed"
+        );
+
+        // The choice is read on the next frame, which is where the order is
+        // sent and the board starts waiting on the server.
+        app.update();
+        let commands = commands.lock().unwrap();
+        let command = commands.last().expect("the aimed attack was sent");
+        assert_eq!(
+            command.action,
+            PostMoveAction::Attack { target },
+            "the order fires on the target the crosshair was on"
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+    }
+
+    /// The forecast is what the crosshair is worth, and it arrives with it.
+    #[test]
+    fn aiming_prices_the_exchange() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let previews_by_sink = Arc::clone(&previews);
+        app.world_mut()
+            .insert_resource(EventSink::<AttackPreviewChanged>::new(move |event| {
+                previews_by_sink.lock().unwrap().push(event);
+            }));
+
+        let origin = Pos::new(0, 1);
+        let target = Pos::new(3, 1);
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            target,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, origin);
+        assert!(
+            previews.lock().unwrap().is_empty(),
+            "a selection with nothing aimed at has nothing to price"
+        );
+
+        // Aim the way a hovering cursor does, without pressing anything.
+        {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            proposed.attack_intent = Some(target);
+        };
+        app.update();
+
+        let previews = previews.lock().unwrap();
+        let forecast = previews
+            .last()
+            .expect("aiming prices the exchange")
+            .forecast
+            .as_ref()
+            .expect("a tank can answer for what it would do to an infantry");
+        assert!(forecast.damage.low > 0);
+        assert!(!forecast.assumes_full_health, "its health is in plain view");
+        assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
+                if *unit == awvm::ruleset::UnitKind::Infantry));
+    }
+
+    #[test]
+    fn clicking_selected_units_tile_offers_in_place_actions_without_a_ghost() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let origin = Pos::new(2, 2);
+        let unit = spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut()
+            .entity_mut(unit)
+            .insert((Sprite::default(), MOVE_RANGE_SPRITE_SIZE));
+
+        click_tile(&mut app, origin);
+        click_tile(&mut app, origin);
+
+        assert_eq!(
+            app.world().resource::<PendingMoveDestination>().0,
+            Some(PendingMoveDestinationSelection {
+                unit,
+                origin,
+                destination: origin,
+                path: vec![origin],
+                attack_intent: None,
+            })
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<DestinationGhost>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn clicking_a_teleporter_unit_offers_delete_when_it_cannot_stay() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let origin = Pos::new(2, 2);
+        let teleporter = app
+            .world()
+            .resource::<BoardIndex>()
+            .terrain_entity(origin)
+            .unwrap();
+        app.world_mut()
+            .entity_mut(teleporter)
+            .insert(awbrn_bevy::world::TerrainTile {
+                terrain: GraphicalTerrain::Teleporter,
+            });
+        app.world_mut()
+            .resource_mut::<GameMap>()
+            .set_terrain(origin, GraphicalTerrain::Teleporter);
+
+        let unit = spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut()
+            .insert_resource(EventSink::<UnitActionsChanged>::new(|_| {}));
+
+        click_tile(&mut app, origin);
+        click_tile(&mut app, origin);
+
+        assert_eq!(
+            app.world().resource::<PendingMoveDestination>().0,
+            Some(PendingMoveDestinationSelection {
+                unit,
+                origin,
+                destination: origin,
+                path: vec![origin],
+                attack_intent: None,
+            })
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert!(
+            app.world()
+                .resource::<OfferedActions>()
+                .0
+                .iter()
+                .any(|option| option.action == UnitOrder::Delete)
+        );
+    }
+
+    #[test]
+    fn clicking_capturing_units_tile_offers_capture_again() {
+        let fixture = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../spec/fixtures/capture/capture-city-partial.json"),
+        )
+        .unwrap();
+        let mut fixture: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+        let state = &mut fixture["initial_state"];
+        state["board"]["tiles"][0][0]["capture_points"] = serde_json::json!(10);
+        state["players"][0]["id"] = serde_json::json!("0");
+        state["units"][0]["owner"] = serde_json::json!("0");
+        state["turn"]["active_player"] = serde_json::json!("0");
+        state["turn"]["order"][0] = serde_json::json!("0");
+        let state: State = serde_json::from_value(state.clone()).unwrap();
+        let observation = observe(&AwbwVisibility, &state, state.players[0].id()).unwrap();
+
+        let mut app = play_test_app();
+        app.world_mut().remove_resource::<TestObservationSync>();
+        set_plain_map(&mut app, 1, 1);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let mut observations = awbrn_bevy::replay::RecipientObservations::default();
+        observations.set(vec![observation]);
+        app.world_mut().insert_resource(observations);
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayViewpoint::Player(PlayerId::from(
+                "0",
+            )));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<UnitActionsChanged>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+
+        click_tile(&mut app, Pos::new(0, 0));
+        click_tile(&mut app, Pos::new(0, 0));
+
+        let received = received.lock().unwrap();
+        let menu = received.last().expect("unit action menu");
+        assert_eq!(menu.destination, Some(Pos::new(0, 0)));
+        assert!(menu.options.iter().any(|option| option.action
+            == UnitOrder::Move {
+                action: PostMoveAction::Capture,
+            }));
+    }
+
+    #[test]
+    fn choosing_an_order_sends_it_and_keeps_a_way_back() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(UnitId(awvm::semantic::UnitId::new(42)));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<MoveCommandRequested>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+
+        // A destination on its own commits nothing. That is the whole point of
+        // the menu: arriving somewhere is not an order.
+        assert!(received.lock().unwrap().is_empty());
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+
+        app.world_mut()
+            .resource_mut::<OfferedActions>()
+            .0
+            .push(UnitActionOption::plain(
+                "Wait",
+                UnitOrder::Move {
+                    action: PostMoveAction::Wait,
+                },
+            ));
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: 0 });
+        app.update();
+
+        assert_eq!(
+            received.lock().unwrap().as_slice(),
+            &[MoveCommandRequested {
+                unit_id: 42,
+                path: vec![Pos::new(2, 2), Pos::new(2, 1)],
+                action: PostMoveAction::Wait,
+            }]
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+        assert!(app.world().resource::<MoveRange>().tiles.is_empty());
+        assert!(app.world().resource::<CommittedCommand>().0.is_some());
+    }
+
+    /// The row names the cargo and the board names the tile, so the first
+    /// press only arms the row, and nothing is sent until a tile is aimed.
+    #[test]
+    fn choosing_unload_arms_it_and_an_aimed_drop_sends_a_standalone_command() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 3, 3);
+        let transport = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            false,
+            Some(99),
+        );
+        app.world_mut()
+            .entity_mut(transport)
+            .insert(UnitId(awvm::semantic::UnitId::new(42)));
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.world_mut().spawn((
+            Unit(awbrn_types::Unit::Infantry),
+            Faction(PlayerFaction::OrangeStar),
+            UnitId(awvm::semantic::UnitId::new(7)),
+            CarriedBy(transport),
+        ));
+
+        app.world_mut().resource_mut::<SelectedUnit>().0 = Some(SelectedUnitSelection {
+            entity: transport,
+            origin: Pos::new(1, 1),
+        });
+        app.world_mut().resource_mut::<PendingMoveDestination>().0 =
+            Some(PendingMoveDestinationSelection {
+                unit: transport,
+                origin: Pos::new(1, 1),
+                destination: Pos::new(1, 1),
+                path: vec![Pos::new(1, 1)],
+                attack_intent: None,
+            });
+        *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::DestinationSelected;
+        app.world_mut()
+            .resource_mut::<OfferedActions>()
+            .0
+            .push(UnitActionOption::plain(
+                "Unload #7",
+                UnitOrder::Unload {
+                    cargo_id: 7,
+                    tiles: vec![Pos::new(1, 0), Pos::new(0, 1)],
+                },
+            ));
+
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<UnloadCommandRequested>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+        app.update();
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<Messages<UnitActionChosen>>()
+                .write(UnitActionChosen { index: 0 });
+            app.update();
+        }
+        assert!(received.lock().unwrap().is_empty(), "nothing is aimed");
+        assert_eq!(
+            app.world().resource::<DropTargets>().tiles,
+            vec![Pos::new(1, 0), Pos::new(0, 1)]
+        );
+
+        app.world_mut().resource_mut::<DropTargets>().aim = Some(Pos::new(1, 0));
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: 0 });
+        app.update();
+
+        assert_eq!(
+            received.lock().unwrap().as_slice(),
+            &[UnloadCommandRequested {
+                transport_id: 42,
+                cargo_id: 7,
+                position: Pos::new(1, 0),
+            }]
+        );
+    }
+
+    #[test]
+    fn ready_unit_offers_delete_and_sends_a_standalone_command() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 3, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(UnitId(awvm::semantic::UnitId::new(42)));
+
+        let menus = Arc::new(Mutex::new(Vec::new()));
+        let menus_by_sink = std::sync::Arc::clone(&menus);
+        app.world_mut()
+            .insert_resource(EventSink::<UnitActionsChanged>::new(move |event| {
+                menus_by_sink.lock().unwrap().push(event);
+            }));
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let commands_by_sink = std::sync::Arc::clone(&commands);
+        app.world_mut()
+            .insert_resource(EventSink::<DeleteUnitCommandRequested>::new(move |event| {
+                commands_by_sink.lock().unwrap().push(event);
+            }));
+
+        click_tile(&mut app, Pos::new(1, 1));
+        click_tile(&mut app, Pos::new(1, 1));
+
+        let delete_index = app
+            .world()
+            .resource::<OfferedActions>()
+            .0
+            .iter()
+            .position(|option| option.action == UnitOrder::Delete)
+            .expect("the current-tile menu must offer deletion");
+        assert!(menus.lock().unwrap().iter().any(|menu| {
+            menu.options
+                .iter()
+                .any(|option| option.action == UnitOrder::Delete)
+        }));
+
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen {
+                index: delete_index,
+            });
+        app.update();
+
+        assert_eq!(
+            commands.lock().unwrap().as_slice(),
+            &[DeleteUnitCommandRequested { unit_id: 42 }]
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+    }
+
+    #[test]
+    fn spent_loaded_transport_offers_standalone_unload() {
+        let fixture = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../spec/fixtures/transport/unload-infantry-from-apc.json"),
+        )
+        .unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+        let mut state: State = serde_json::from_value(fixture["initial_state"].clone()).unwrap();
+        let mut seated = state.players[0].renamed("0".into());
+        seated.commanders[0].id = awvm::semantic::CommanderId::Neutral;
+        state.players = awvm::semantic::Roster::new(vec![seated]).unwrap();
+        state.turn.active_player = "0".into();
+        state.turn.order = vec!["0".into()];
+        let seat = state.player_index(&"0".into()).unwrap();
+        state.units[0].owner = seat;
+        state.units[0].action = awvm::semantic::UnitAction::Spent;
+        state.units[1].owner = seat;
+        let observation = observe(&AwbwVisibility, &state, state.players[0].id()).unwrap();
+
+        let mut app = play_test_app();
+        app.world_mut().remove_resource::<TestObservationSync>();
+        set_plain_map(&mut app, 2, 1);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let transport = spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            false,
+            Some(70),
+        );
+        app.world_mut().spawn((
+            Unit(awbrn_types::Unit::Infantry),
+            Faction(PlayerFaction::OrangeStar),
+            UnitId(awvm::semantic::UnitId::new(1)),
+            CarriedBy(transport),
+        ));
+        let mut observations = awbrn_bevy::replay::RecipientObservations::default();
+        observations.set(vec![observation]);
+        app.world_mut().insert_resource(observations);
+        app.world_mut()
+            .insert_resource(awbrn_bevy::replay::ReplayViewpoint::Player(PlayerId::from(
+                "0",
+            )));
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<UnitActionsChanged>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+
+        send(
+            &mut app,
+            PointerGestureKind::DragStart,
+            Some(Pos::new(1, 0)),
+        );
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+
+        // A unit that cannot move has only its orders to show, so one press
+        // opens them, with the lone cargo's tile already lit.
+        click_tile(&mut app, Pos::new(1, 0));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert_eq!(
+            app.world().resource::<DropTargets>().tiles,
+            vec![Pos::new(0, 0)]
+        );
+
+        let received = received.lock().unwrap();
+        let menu = received.last().expect("unload menu");
+        assert_eq!(menu.destination, Some(Pos::new(1, 0)));
+        assert_eq!(
+            menu.options,
+            vec![UnitActionOption {
+                cargo: Some(CargoBadge {
+                    unit: awbrn_types::Unit::Infantry,
+                    name: "Infantry".to_string(),
+                    faction_code: PlayerFaction::OrangeStar.country_code().to_string(),
+                    health: Some(10),
+                    low_fuel: false,
+                    low_ammo: false,
+                }),
+                ..UnitActionOption::plain(
+                    "Unload Infantry",
+                    UnitOrder::Unload {
+                        cargo_id: 1,
+                        tiles: vec![Pos::new(0, 0)],
+                    },
+                )
+            }]
+        );
+    }
+
+    /// One row per cargo, each holding every tile it may land on. Cargo that
+    /// would draw the same shares a row, and cargo that would not does not.
+    #[test]
+    fn each_cargo_is_one_unload_row_carrying_its_tiles() {
+        for (second, second_fuel, rows) in [
+            (awbrn_types::Unit::Mech, 70, 2),
+            (awbrn_types::Unit::Infantry, 99, 1),
+            (awbrn_types::Unit::Infantry, 20, 2),
+        ] {
+            let mut app = friendly_board(5, 5);
+            let lander = lander_on_a_port(&mut app, Pos::new(2, 2));
+            let first = load(&mut app, lander, awbrn_types::Unit::Infantry, 99);
+            load(&mut app, lander, second, second_fuel);
+            let menus = capture::<UnitActionsChanged>(&mut app);
+
+            click_tile(&mut app, Pos::new(2, 2));
+            click_tile(&mut app, Pos::new(2, 2));
+
+            let unloads = offered_unloads(&app);
+            assert_eq!(unloads.len(), rows, "{second:?} with {second_fuel} fuel");
+            assert_eq!(
+                unloads[0],
+                (unit_id_of(&app, first), neighbors_of(Pos::new(2, 2)))
+            );
+            let menu = menus.lock().unwrap().last().cloned().expect("orders");
+            let badge = menu.options[0]
+                .cargo
+                .clone()
+                .expect("a cargo row draws its cargo");
+            assert_eq!(badge.unit, awbrn_types::Unit::Infantry);
+            assert_eq!(badge.health, Some(10));
+            if rows == 2 && second == awbrn_types::Unit::Infantry {
+                let low = menu.options[1].cargo.as_ref().unwrap();
+                assert!(low.low_fuel, "20 of 99 fuel is under the quarter mark");
+            }
+        }
+    }
+
+    /// With one cargo the orders open lighting its tiles in place of the
+    /// reach. A finger's first tap on one aims, its second drops, and nothing
+    /// is sent in between.
+    #[test]
+    fn a_lone_cargo_lights_its_tiles_and_a_second_tap_drops_it() {
+        let mut app = friendly_board(5, 5);
+        // Above the touch floor, where a tap is allowed to commit at all.
+        app.world_mut()
+            .resource_mut::<crate::core::view::ViewTransform>()
+            .set_scale_clamped(3.0, 0.2);
+        let apc = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(70),
+        );
+        let cargo = load(&mut app, apc, awbrn_types::Unit::Infantry, 99);
+        let sent = capture::<UnloadCommandRequested>(&mut app);
+        let menus = capture::<UnitActionsChanged>(&mut app);
+
+        tap_tile(&mut app, Pos::new(2, 2), true);
+        assert!(!app.world().resource::<MoveRange>().tiles.is_empty());
+        tap_tile(&mut app, Pos::new(2, 2), true);
+
+        let mut lit = app.world().resource::<DropTargets>().tiles.clone();
+        lit.sort();
+        assert_eq!(lit, neighbors_of(Pos::new(2, 2)));
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<(), With<MoveRangeHighlight>>()
+                .iter(world)
+                .count(),
+            0,
+            "the reach steps aside for the drop tiles"
+        );
+        assert_eq!(
+            world
+                .query_filtered::<(), With<DropTargetHighlight>>()
+                .iter(world)
+                .count(),
+            4 * 7,
+            "each drop tile is framed on its own"
+        );
+
+        tap_tile(&mut app, Pos::new(2, 1), true);
+        assert!(sent.lock().unwrap().is_empty(), "the first tap only aims");
+        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(menu.armed, Some(unload_row(&app)));
+        assert_eq!(menu.aim.map(|aim| (aim.x, aim.y)), Some((2, 1)));
+
+        tap_tile(&mut app, Pos::new(2, 1), true);
+        assert_eq!(
+            sent.lock().unwrap().as_slice(),
+            &[UnloadCommandRequested {
+                transport_id: unit_id_of(&app, apc),
+                cargo_id: unit_id_of(&app, cargo),
+                position: Pos::new(2, 1),
+            }]
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+    }
+
+    /// Escape steps back one stage at a time: from the armed cargo to the
+    /// orders, and from the orders to the unit.
+    #[test]
+    fn escape_disarms_the_cargo_before_it_closes_the_orders() {
+        let mut app = friendly_board(5, 5);
+        let apc = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(70),
+        );
+        load(&mut app, apc, awbrn_types::Unit::Infantry, 99);
+        capture::<UnitActionsChanged>(&mut app);
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 2));
+        let row = unload_row(&app);
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: row });
+        app.update();
+        assert_eq!(app.world().resource::<DropTargets>().armed, Some(row));
+
+        for (phase, armed) in [
+            (PlayUiPhase::DestinationSelected, None),
+            (PlayUiPhase::UnitSelected, None),
+        ] {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::Escape);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .clear();
+            assert_eq!(*app.world().resource::<PlayUiPhase>(), phase);
+            assert_eq!(app.world().resource::<DropTargets>().armed, armed);
+        }
+    }
+
+    /// A drop refused after its move stood picks the transport up again
+    /// where it now stands, not with the reach it had before the move.
+    #[test]
+    fn a_refused_drop_after_a_move_picks_the_transport_up_where_it_stands() {
+        let mut app = friendly_board(6, 4);
+        let apc = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(70),
+        );
+        load(&mut app, apc, awbrn_types::Unit::Infantry, 99);
+        capture::<MoveCommandRequested>(&mut app);
+        let unloads = capture::<UnloadCommandRequested>(&mut app);
+        capture::<UnitActionsChanged>(&mut app);
+
+        click_tile(&mut app, Pos::new(1, 1));
+        click_tile(&mut app, Pos::new(3, 1));
+        click_tile(&mut app, Pos::new(4, 1));
+        app.world_mut()
+            .entity_mut(apc)
+            .remove::<UnitActive>()
+            .insert(MapPosition::from(Pos::new(3, 1)));
+        sync_test_observation(&mut app);
+        app.update();
+        assert_eq!(unloads.lock().unwrap().len(), 1);
+
+        app.world_mut()
+            .resource_mut::<Messages<PendingCommandRejected>>()
+            .write(PendingCommandRejected);
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0,
+            Some(SelectedUnitSelection {
+                entity: apc,
+                origin: Pos::new(3, 1),
+            })
+        );
+        assert!(
+            app.world()
+                .resource::<SelectedMoveField>()
+                .0
+                .as_ref()
+                .is_none_or(|field| field.origin() == Pos::new(3, 1)),
+            "no reach from before the move"
+        );
+        assert!(app.world().resource::<MoveRange>().tiles.is_empty());
+        assert_eq!(
+            offered_unloads(&app),
+            vec![(
+                unit_id_of(&app, load_of(&app, apc)),
+                neighbors_of(Pos::new(3, 1))
+            )],
+            "its orders come back with the drop still on offer"
+        );
+    }
+
+    fn load_of(app: &App, transport: Entity) -> Entity {
+        let world = app.world();
+        world
+            .iter_entities()
+            .find(|entity| {
+                entity
+                    .get::<CarriedBy>()
+                    .is_some_and(|by| by.0 == transport)
+            })
+            .map(|entity| entity.id())
+            .expect("cargo aboard")
+    }
+
+    /// A refusal used to cost the player the unit, the range, and the route.
+    #[test]
+    fn a_refused_command_restores_the_selection_at_the_origin() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(UnitId(awvm::semantic::UnitId::new(42)));
+        app.world_mut()
+            .insert_resource(EventSink::<MoveCommandRequested>::new(|_| {}));
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+        let target = Pos::new(3, 1);
+        app.world_mut()
+            .resource_mut::<PendingMoveDestination>()
+            .0
+            .as_mut()
+            .unwrap()
+            .attack_intent = Some(target);
+        app.world_mut()
+            .resource_mut::<ProposedMovePath>()
+            .attack_intent = Some(target);
+        app.world_mut()
+            .resource_mut::<OfferedActions>()
+            .0
+            .push(UnitActionOption::plain(
+                "Wait",
+                UnitOrder::Move {
+                    action: PostMoveAction::Wait,
+                },
+            ));
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: 0 });
+        app.update();
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().attack_intent,
+            None
+        );
+
+        app.world_mut()
+            .resource_mut::<Messages<PendingCommandRejected>>()
+            .write(PendingCommandRejected);
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0,
+            Some(SelectedUnitSelection {
+                entity: unit,
+                origin: Pos::new(2, 2),
+            })
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+        assert!(
+            app.world()
+                .resource::<MoveRange>()
+                .tiles
+                .contains_key(&Pos::new(2, 1)),
+            "the range the player was working with comes back"
+        );
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            vec![Pos::new(2, 2), Pos::new(2, 1)],
+            "and so does the route, so a retry is one tap"
+        );
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().attack_intent,
+            Some(target)
+        );
+    }
+
+    /// Dismissing steps back to the unit; it never drops it. A mis-tap that
+    /// used to cost the whole selection now costs the destination only.
+    #[test]
+    fn dismissing_and_escape_step_back_to_the_unit() {
+        for dismiss_with_escape in [false, true] {
+            let mut app = play_test_app();
+            set_plain_map(&mut app, 5, 5);
+            app.world_mut()
+                .resource_mut::<FriendlyFactions>()
+                .0
+                .insert(PlayerFaction::OrangeStar);
+
+            let unit = spawn_unit(
+                &mut app,
+                Pos::new(2, 2),
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::OrangeStar,
+                true,
+                Some(99),
+            );
+
+            click_tile(&mut app, Pos::new(2, 2));
+            click_tile(&mut app, Pos::new(2, 1));
+
+            if dismiss_with_escape {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::Escape);
+            } else {
+                app.world_mut()
+                    .resource_mut::<Messages<UnitActionDismissed>>()
+                    .write(UnitActionDismissed(Dismissal::Back));
+            }
+            app.update();
+
+            assert_eq!(
+                app.world().resource::<SelectedUnit>().0,
+                Some(SelectedUnitSelection {
+                    entity: unit,
+                    origin: Pos::new(2, 2),
+                }),
+                "escape: {dismiss_with_escape}"
+            );
+            assert_eq!(
+                *app.world().resource::<PlayUiPhase>(),
+                PlayUiPhase::UnitSelected
+            );
+            assert_eq!(app.world().resource::<PendingMoveDestination>().0, None);
+        }
+    }
+
+    #[test]
+    fn same_frame_dismissal_does_not_discard_a_new_destination() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionDismissed>>()
+            .write(UnitActionDismissed(Dismissal::PressOutside));
+        app.world_mut()
+            .resource_mut::<Messages<PointerGesture>>()
+            .write(gesture(PointerGestureKind::Tap, Some(Pos::new(1, 2))));
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<PendingMoveDestination>()
+                .0
+                .as_ref()
+                .map(|pending| pending.destination),
+            Some(Pos::new(1, 2))
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+    }
+}

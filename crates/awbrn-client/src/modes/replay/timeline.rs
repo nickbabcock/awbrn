@@ -17,8 +17,8 @@ use crate::modes::replay::controls::advance_replay_action;
 use crate::modes::replay::presentation::{
     ReplayAdvanceLock, ReplayFollowupCommand, ReplaySeekCommand,
 };
-use crate::render::animation::UnitPathAnimation;
 use crate::replay_archive::ReplayBoundary;
+use crate::visuals::animation::UnitPathAnimation;
 use awbrn_bevy::replay::ReplayState;
 use awvm::semantic::PlayerId;
 

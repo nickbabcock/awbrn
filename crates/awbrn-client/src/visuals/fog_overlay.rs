@@ -1,7 +1,7 @@
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
-use crate::core::{AppState, DrawLayer, SpriteSize};
+use crate::core::{AppState, DrawLayer, VisualFootprint};
 use crate::features::visibility::ViewerVisibility;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::FOG_OVERLAY_ALPHA;
@@ -12,7 +12,7 @@ pub struct FogOverlayTile;
 #[derive(Component)]
 struct FogTilePosition(Pos);
 
-const FOG_OVERLAY_SPRITE_SIZE: SpriteSize = SpriteSize {
+const FOG_OVERLAY_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: 16.0,
     height: 16.0,
     z_index: DrawLayer::FOG_OVERLAY,

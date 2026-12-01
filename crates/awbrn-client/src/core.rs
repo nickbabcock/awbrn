@@ -31,7 +31,7 @@ impl DrawLayer {
 }
 
 #[derive(Component, Copy, Clone, Debug)]
-pub struct SpriteSize {
+pub struct VisualFootprint {
     pub width: f32,
     pub height: f32,
     pub z_index: i8,
@@ -42,9 +42,9 @@ pub(crate) fn on_map_position_insert(
     trigger: On<Insert<MapPosition>>,
     mut query: Query<(
         &mut Transform,
-        &SpriteSize,
+        &VisualFootprint,
         &MapPosition,
-        Option<&crate::render::animation::UnitPathAnimation>,
+        Option<&crate::visuals::animation::UnitPathAnimation>,
     )>,
     game_map: Res<GameMap>,
 ) {
@@ -97,7 +97,7 @@ impl Plugin for CorePlugin {
 
         // Register visual required components for game types defined in awbrn-bevy
         app.world_mut()
-            .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
+            .register_required_components_with::<Unit, VisualFootprint>(|| VisualFootprint {
                 width: 23.0,
                 height: 24.0,
                 z_index: DrawLayer::UNIT,
@@ -105,10 +105,12 @@ impl Plugin for CorePlugin {
         app.world_mut()
             .register_required_components::<Unit, Visibility>();
         app.world_mut()
-            .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
-                width: 16.0,
-                height: 32.0,
-                z_index: DrawLayer::TERRAIN,
+            .register_required_components_with::<TerrainTile, VisualFootprint>(|| {
+                VisualFootprint {
+                    width: 16.0,
+                    height: 32.0,
+                    z_index: DrawLayer::TERRAIN,
+                }
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();
@@ -156,16 +158,18 @@ mod tests {
 
         // Register visual required components needed for the observer
         app.world_mut()
-            .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
+            .register_required_components_with::<Unit, VisualFootprint>(|| VisualFootprint {
                 width: 23.0,
                 height: 24.0,
                 z_index: DrawLayer::UNIT,
             });
         app.world_mut()
-            .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
-                width: 16.0,
-                height: 32.0,
-                z_index: DrawLayer::TERRAIN,
+            .register_required_components_with::<TerrainTile, VisualFootprint>(|| {
+                VisualFootprint {
+                    width: 16.0,
+                    height: 32.0,
+                    z_index: DrawLayer::TERRAIN,
+                }
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();

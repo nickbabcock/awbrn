@@ -68,12 +68,12 @@ impl<'w> UiAtlas<'w> {
 }
 
 #[derive(Debug)]
-pub struct RenderPlugin;
+pub struct VisualsPlugin;
 
-impl Plugin for RenderPlugin {
+impl Plugin for VisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
-            units::UnitRenderingPlugin,
+            units::UnitVisualsPlugin,
             map::MapVisualsPlugin,
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,

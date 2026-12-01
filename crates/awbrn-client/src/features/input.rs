@@ -2,7 +2,7 @@ use crate::core::coords::{
     LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
 };
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
-use crate::core::{DrawLayer, SpriteSize};
+use crate::core::{DrawLayer, VisualFootprint};
 use crate::features::camera::CameraSet;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
@@ -12,7 +12,7 @@ use crate::features::weather::CurrentWeather;
 use crate::projection::{
     ClientProjectionSet, ProjectedTerrainRenderState, ProjectedUnitRenderState,
 };
-use crate::render::UiAtlas;
+use crate::visuals::UiAtlas;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     Ammo, BoardIndex, CaptureProgress, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,
@@ -38,7 +38,7 @@ pub struct TileClicked {
     pub position: Pos,
 }
 
-pub(crate) const TILE_CORE_SPRITE_SIZE: SpriteSize = SpriteSize {
+pub(crate) const TILE_CORE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
     z_index: DrawLayer::CURSOR,

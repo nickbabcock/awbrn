@@ -1,11 +1,11 @@
 use crate::core::INACTIVE_UNIT_COLOR;
-use crate::core::SpriteSize;
+use crate::core::VisualFootprint;
 use crate::core::coords::TILE_SIZE;
 use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
-use crate::render::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
-use crate::render::{UiAtlas, UnitAtlasResource};
+use crate::visuals::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
+use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::{Faction, Unit, UnitActive};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
@@ -316,7 +316,7 @@ fn cycle_status_corners(
     }
 }
 
-fn align_unit_sprites(mut query: Query<(&Sprite, &SpriteSize, &mut Anchor), With<Unit>>) {
+fn align_unit_sprites(mut query: Query<(&Sprite, &VisualFootprint, &mut Anchor), With<Unit>>) {
     for (sprite, size, mut anchor) in &mut query {
         // Atlas frames align with the right edge of the cell. Move a flipped
         // frame by the extra cell width to keep its tile position constant.
@@ -372,9 +372,9 @@ pub(crate) fn handle_unit_spawn(
 }
 
 #[derive(Debug)]
-pub struct UnitRenderingPlugin;
+pub struct UnitVisualsPlugin;
 
-impl Plugin for UnitRenderingPlugin {
+impl Plugin for UnitVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<Unit, UnitOverlayRegistry>()
             .add_observer(handle_unit_spawn)
@@ -384,7 +384,7 @@ impl Plugin for UnitRenderingPlugin {
                     sync_projected_unit_render_state
                         .in_set(ClientProjectionSet::SyncRender)
                         .after(navigation::animate_unit_paths)
-                        .before(crate::render::animation::animate_units),
+                        .before(crate::visuals::animation::animate_units),
                     cycle_status_corners.after(sync_projected_unit_render_state),
                     align_unit_sprites.after(sync_projected_unit_render_state),
                 )
@@ -397,7 +397,7 @@ impl Plugin for UnitRenderingPlugin {
 mod tests {
     use super::*;
     use crate::projection::project_unit_render_state;
-    use crate::render::UiAtlasResource;
+    use crate::visuals::UiAtlasResource;
     use awbrn_bevy::world::{
         Ammo, CaptureProgress, CarriedBy, FriendlyFactions, Fuel, GraphicalHp, ViewerVisibility,
     };
@@ -410,7 +410,7 @@ mod tests {
             layout: Handle::default(),
         });
         let mut layouts = Assets::<TextureAtlasLayout>::default();
-        let layout = layouts.add(crate::render::ui_atlas_layout());
+        let layout = layouts.add(crate::visuals::ui_atlas_layout());
         app.insert_resource(layouts);
         app.insert_resource(UiAtlasResource {
             texture: Handle::default(),
@@ -427,7 +427,7 @@ mod tests {
                 (
                     project_unit_render_state,
                     sync_projected_unit_render_state
-                        .before(crate::render::animation::animate_units),
+                        .before(crate::visuals::animation::animate_units),
                     cycle_status_corners,
                 )
                     .chain(),
@@ -551,7 +551,7 @@ mod tests {
                 awbrn_map::Dimensions::new(2, 1),
                 awbrn_types::GraphicalTerrain::Plain,
             ));
-            let size = SpriteSize {
+            let size = VisualFootprint {
                 width: 23.0,
                 height: 24.0,
                 z_index: 2,

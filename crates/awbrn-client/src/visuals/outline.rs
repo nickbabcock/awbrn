@@ -10,11 +10,11 @@ use awbrn_map::Pos;
 use bevy::prelude::*;
 
 use crate::core::coords::TILE_SIZE;
-use crate::core::{DrawLayer, SpriteSize};
+use crate::core::{DrawLayer, VisualFootprint};
 
 /// Outlines share the movement field's layer and separate by their own depth,
 /// so the three fields stack in one predictable order.
-pub(crate) const OUTLINE_SPRITE_SIZE: SpriteSize = SpriteSize {
+pub(crate) const OUTLINE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
     z_index: DrawLayer::MOVE_RANGE_OVERLAY,

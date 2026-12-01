@@ -1,7 +1,7 @@
 use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
-use crate::render::UiAtlasResource;
+use crate::visuals::UiAtlasResource;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::co_portrait_by_awbw_id;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
@@ -559,7 +559,7 @@ fn setup_ui_atlas(
 ) {
     commands.insert_resource(UiAtlasResource {
         texture: asset_loader.load_ui_texture(),
-        layout: texture_atlas_layouts.add(crate::render::ui_atlas_layout()),
+        layout: texture_atlas_layouts.add(crate::visuals::ui_atlas_layout()),
     });
 }
 

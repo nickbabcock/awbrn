@@ -26,7 +26,7 @@ use awbrn_bevy::{MapPosition, world::GameMap};
 use awbrn_map::Pos;
 use bevy::prelude::*;
 
-use crate::core::SpriteSize;
+use crate::core::VisualFootprint;
 use crate::core::view::{ViewTransform, Viewport};
 
 /// The size in logical pixels of one tile cell.
@@ -286,7 +286,7 @@ fn world_to_map_position(world: WorldPos, map: &GameMap) -> Option<MapPosition> 
 /// `z_index` sets the layer; a small per-row bias (`y * 0.001`) breaks ties
 /// within the same layer.
 pub fn map_position_to_world_translation(
-    sprite_size: &SpriteSize,
+    sprite_size: &VisualFootprint,
     map_position: MapPosition,
     game_map: &GameMap,
 ) -> Vec3 {
@@ -310,7 +310,7 @@ pub fn map_position_to_world_translation(
 ///
 /// Kept for call sites (e.g., fog overlay) that work with [`Pos`] directly.
 pub fn position_to_world_translation(
-    sprite_size: &SpriteSize,
+    sprite_size: &VisualFootprint,
     position: Pos,
     game_map: &GameMap,
 ) -> Vec3 {
@@ -332,7 +332,7 @@ mod tests {
     }
 
     /// A 16×16 sprite that exactly fills one tile cell (cursor / fog overlay size).
-    const TILE_SPRITE: SpriteSize = SpriteSize {
+    const TILE_SPRITE: VisualFootprint = VisualFootprint {
         width: TILE_SIZE,
         height: TILE_SIZE,
         z_index: 0,
