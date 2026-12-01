@@ -6,6 +6,7 @@ members = ["crates/*"]
 anyhow = "1.0.104"
 approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
+bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 gungraun = "0.20.0"

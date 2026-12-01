@@ -467,6 +467,7 @@ dependencies = [
  "awvm",
  "awvm-awbw",
  "bevy",
+ "bitflags 2.13.2",
  "highway",
  "indexmap",
  "insta",

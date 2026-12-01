@@ -6,6 +6,9 @@
 //! down and 0.001 nearer per row from `at`, repeats as `xN`. A tile that
 //! breaks its row's pattern prints in full, with `_` in its place.
 
+#[path = "scene_baseline/draw_list.rs"]
+mod draw_list;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -104,6 +107,7 @@ fn scene_app() -> App {
         bevy::mesh::MeshPlugin,
         AwbrnPlugin::new(Arc::new(FixtureMaps)).with_static_asset_resolver(Arc::new(NoTextures)),
     ));
+    draw_list::add_model(&mut app);
     // Some board answers are only worked out for a page that listens, so
     // every event the web client hears is heard here too.
     macro_rules! sinks {
@@ -719,6 +723,7 @@ fn print_rows(world: &World, rows: &[Row]) -> Vec<String> {
 
 /// Everything drawn, sorted by what it is rather than by entity.
 fn render_scene(app: &mut App) -> String {
+    draw_list::check(app);
     let world = app.world_mut();
     let mut drawn = world.query_filtered::<Entity, With<Sprite>>();
     let entities: Vec<_> = drawn.iter(world).collect();

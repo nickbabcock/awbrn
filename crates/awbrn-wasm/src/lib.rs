@@ -42,6 +42,8 @@ mod offscreen_window_handle;
 mod web_key_code_generated;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
+/// Where the default asset source reads, from the worker's URL.
+const ASSET_ROOT: &str = "../../assets";
 
 #[cfg(target_arch = "wasm32")]
 use bevy::asset::io::{AssetSourceBuilder, wasm::HttpWasmAssetReader};
@@ -261,6 +263,114 @@ impl std::fmt::Debug for BevyApp {
     }
 }
 
+/// A drain of the draw list, with its nodes left in wasm memory.
+#[cfg(feature = "draw-list")]
+#[derive(Debug, Serialize, tsify::Tsify)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawListFrame<'a> {
+    changes: &'a [awbrn_client::draw_list::DrawChange],
+    changed_ptr: usize,
+    changed_len: usize,
+    nodes_ptr: usize,
+    node_count: usize,
+}
+
+/// How a draw list node lies in wasm memory.
+#[cfg(feature = "draw-list")]
+#[derive(Debug, Serialize, tsify::Tsify)]
+#[serde(transparent)]
+pub struct DrawNodeLayout(awbrn_client::draw_list::NodeLayout);
+
+/// How a draw list node lies in wasm memory: read once, before any drain.
+#[cfg(feature = "draw-list")]
+#[wasm_bindgen(js_name = drawNodeLayout)]
+pub fn draw_node_layout() -> Result<Ts<DrawNodeLayout>, JsError> {
+    let layout = DrawNodeLayout(awbrn_client::draw_list::DrawNode::layout());
+    Ts::from_rust(&layout).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The absolute URL Bevy's asset server fetches for `path`. A label is
+/// dropped, so two labeled images of one file would share a URL.
+#[cfg(feature = "draw-list")]
+fn texture_url(path: &bevy::asset::AssetPath) -> String {
+    static LABELED: std::sync::Once = std::sync::Once::new();
+    if path.label().is_some() {
+        LABELED.call_once(|| warn!("The draw list sends {path} without its label"));
+    }
+    absolute_url(&fetch_path(path))
+}
+
+/// What the reader for `path`'s source fetches: its root and the path joined
+/// as a URL, so a rooted path replaces the root, as Bevy's readers have it.
+#[cfg(feature = "draw-list")]
+fn fetch_path(path: &bevy::asset::AssetPath) -> String {
+    use bevy::asset::io::AssetSourceId;
+    let file = path.path().to_string_lossy();
+    if file.starts_with('/') {
+        return file.into_owned();
+    }
+    let root = match path.source() {
+        AssetSourceId::Default => ASSET_ROOT.to_string(),
+        AssetSourceId::Name(name) if &**name == AWBW_API_ASSET_SOURCE => "/".to_string(),
+        // http and https, whose paths are the rest of a URL.
+        AssetSourceId::Name(scheme) => format!("{scheme}://"),
+    };
+    if root.ends_with('/') {
+        format!("{root}{file}")
+    } else {
+        format!("{root}/{file}")
+    }
+}
+
+/// `url` resolved against this context's location, as `fetch` resolves it.
+#[cfg(all(feature = "draw-list", target_arch = "wasm32"))]
+fn absolute_url(url: &str) -> String {
+    let location = js_sys::Reflect::get(&js_sys::global(), &"location".into());
+    let base = location.and_then(|location| js_sys::Reflect::get(&location, &"href".into()));
+    let base = base.ok().and_then(|base| base.as_string());
+    let resolved = base.and_then(|base| web_sys::Url::new_with_base(url, &base).ok());
+    resolved.map_or_else(|| url.to_string(), |resolved| resolved.href())
+}
+
+#[cfg(all(feature = "draw-list", not(target_arch = "wasm32")))]
+fn absolute_url(url: &str) -> String {
+    url.to_string()
+}
+
+#[cfg(feature = "draw-list")]
+#[wasm_bindgen]
+impl BevyApp {
+    /// What to draw has changed since the last call: apply `changes`, then
+    /// the `changedLen` u32 node ids at `changedPtr`, each read from the
+    /// nodes at `nodesPtr` as `drawNodeLayout` says. The pointers hold until
+    /// the next call into the app; view them through the current
+    /// `memory.buffer`, as growth detaches an old one.
+    #[wasm_bindgen]
+    pub fn drain_draw_list(&mut self) -> Result<Ts<DrawListFrame<'static>>, JsError> {
+        let mut list = (self.app.world_mut()).resource_mut::<awbrn_client::draw_list::DrawList>();
+        let frame = list.drain();
+        let view = DrawListFrame {
+            changes: frame.changes,
+            changed_ptr: frame.changed.as_ptr() as usize,
+            changed_len: frame.changed.len(),
+            nodes_ptr: frame.nodes.as_ptr() as usize,
+            node_count: frame.nodes.len(),
+        };
+        let js = Ts::from_rust(&view).map_err(|error| JsError::new(&error.to_string()))?;
+        // Serializing copied the changes into JS, so nothing borrowed outlives the call.
+        Ok(Ts::new_unchecked(js.js_value()))
+    }
+
+    /// Makes the next drain a reset and the whole scene, for a backend that
+    /// lost or never had what came before.
+    #[wasm_bindgen]
+    pub fn request_draw_list_snapshot(&mut self) {
+        (self.app.world_mut())
+            .resource_mut::<awbrn_client::draw_list::DrawList>()
+            .request_snapshot();
+    }
+}
+
 #[wasm_bindgen]
 impl BevyApp {
     #[wasm_bindgen(constructor)]
@@ -293,7 +403,7 @@ impl BevyApp {
                 })
                 .set(ImagePlugin::default_nearest())
                 .set(AssetPlugin {
-                    file_path: String::from("../../assets"),
+                    file_path: String::from(ASSET_ROOT),
                     meta_check: bevy::asset::AssetMetaCheck::Never,
                     ..AssetPlugin::default()
                 })
@@ -314,6 +424,10 @@ impl BevyApp {
             )));
 
         app.add_plugins(awbrn_plugin);
+        #[cfg(feature = "draw-list")]
+        app.add_plugins(awbrn_client::draw_list::DrawListPlugin::with_texture_url(
+            texture_url,
+        ));
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -1079,4 +1193,24 @@ fn setup_added_window(
         .expect("to create offscreen raw handle wrapper. If this fails, multiple threads are trying to access the same canvas!");
 
     commands.entity(entity).insert(handle);
+}
+
+#[cfg(all(test, feature = "draw-list"))]
+mod draw_list_tests {
+    use super::texture_url;
+    use bevy::asset::AssetPath;
+
+    #[test]
+    fn a_texture_url_reads_where_the_asset_source_does() {
+        let url = |path| texture_url(&AssetPath::parse(path));
+        assert_eq!(url("textures/ui.png"), "../../assets/textures/ui.png");
+        assert_eq!(
+            url("https://cdn.test/ui.png#frame"),
+            "https://cdn.test/ui.png"
+        );
+        assert_eq!(url("awbw_api://api/ui.png"), "/api/ui.png");
+        // Bevy's readers join, so a rooted path replaces the root.
+        assert_eq!(url("/textures/ui.png"), "/textures/ui.png");
+        assert_eq!(url("awbw_api:///api/ui.png"), "/api/ui.png");
+    }
 }

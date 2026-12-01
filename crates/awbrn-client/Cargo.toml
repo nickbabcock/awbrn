@@ -26,6 +26,7 @@ bevy = { workspace = true, features = [
     "bevy_state",
     "bevy_window",
 ]}
+bitflags.workspace = true
 indexmap.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

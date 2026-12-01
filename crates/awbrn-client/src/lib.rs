@@ -3,6 +3,7 @@
 mod awbrn_plugin;
 mod bevy_adapter;
 pub mod core;
+pub mod draw_list;
 pub mod features;
 mod json_plugin;
 pub mod loading;

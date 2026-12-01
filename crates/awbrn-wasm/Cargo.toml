@@ -20,6 +20,8 @@ bevy-render = [
     "bevy/png",
     "bevy/webgpu",
 ]
+# Streams what to draw to a renderer outside Bevy; see awbrn_client::draw_list.
+draw-list = []
 
 [dependencies]
 awbrn-client = { path = "../awbrn-client" }
@@ -47,7 +49,7 @@ serde.workspace = true
 serde-wasm-bindgen.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["Url"] }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false
