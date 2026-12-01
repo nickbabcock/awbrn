@@ -117,6 +117,29 @@ jobs:
     - name: Ensure no git diff
       run: git diff --exit-code
 
+  # The client and a Wasm build without the bevy-render feature must leave
+  # out Bevy's renderer, so another renderer can draw the board.
+  renderless:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup toolchain install
+    - name: Lint the renderless Wasm build
+      run: cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --all-targets -- -D warnings
+    - name: Check that nothing depends on Bevy's renderer
+      run: |
+        check_tree() {
+          deps=$(cargo tree --locked -e normal --prefix none --format "{p}" "$@")
+          if grep -E "^(bevy_render|bevy_core_pipeline|bevy_sprite_render|wgpu) " <<< "$deps"; then
+            echo "error: $* depends on Bevy's renderer" >&2
+            exit 1
+          fi
+        }
+        check_tree -p awbrn-client
+        check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features
+
   # Check that all files are formatted properly.
   format-check:
     runs-on: ubuntu-latest

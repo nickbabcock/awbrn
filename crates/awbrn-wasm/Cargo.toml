@@ -9,6 +9,18 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
+[features]
+default = ["bevy-render"]
+# Bevy draws the board. Without it the build has no renderer.
+# Images don't load without it either: PNG decoding comes with it.
+bevy-render = [
+    "bevy/bevy_core_pipeline",
+    "bevy/bevy_render",
+    "bevy/bevy_sprite_render",
+    "bevy/png",
+    "bevy/webgpu",
+]
+
 [dependencies]
 awbrn-client = { path = "../awbrn-client" }
 awbrn-content = { path = "../awbrn-content" }
@@ -21,18 +33,13 @@ awvm = { path = "../awvm", features = ["typescript"] }
 bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_camera",
-    "bevy_core_pipeline",
     "http",
     "https",
     "bevy_log",
-    "bevy_render",
-    "bevy_sprite_render",
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
-    "png",
     "std",
-    "webgpu",
 ]}
 js-sys.workspace = true
 raw-window-handle.workspace = true

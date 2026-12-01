@@ -1,7 +1,7 @@
 use awbrn_client::features::event_bus::player_id_from_js;
 use awbrn_client::{
-    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardCamera,
-    BoardView, DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
+    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
+    DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
     EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer, MapAssetPathResolver,
     MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay, PendingEditorMap,
     PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
@@ -304,8 +304,9 @@ impl BevyApp {
                     silence_startup_warning: true,
                 }),
         )
-        .add_systems(PreStartup, setup_added_window)
-        .register_required_components_with::<BoardCamera, Msaa>(|| Msaa::Off);
+        .add_systems(PreStartup, setup_added_window);
+        #[cfg(feature = "bevy-render")]
+        app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
 
         let awbrn_plugin = AwbrnPlugin::new(Arc::new(WasmMapAssetPathResolver))
             .with_static_asset_resolver(Arc::new(WasmStaticAssetPathResolver::new(
