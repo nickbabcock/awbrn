@@ -16,6 +16,7 @@ use awbrn_bevy::world::{
     Ammo, BoardIndex, CaptureProgress, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,
     HasCargo, TerrainTile, Unit, ViewerVisibility,
 };
+use awbrn_content::UiFrame;
 use awbrn_map::Pos;
 use awbrn_types::{GraphicalTerrain, UnitExt};
 use bevy::ecs::system::SystemParam;
@@ -191,7 +192,7 @@ pub struct ReturnToTouchFloor {
 
 fn tile_cursor_bundle(ui_atlas: UiAtlas) -> impl Bundle {
     (
-        ui_atlas.sprite_for("Effects/TileCursor.png"),
+        ui_atlas.sprite(UiFrame::EffectsTileCursor),
         Transform::from_translation(Vec3::new(0.0, 0.0, TILE_CORE_SPRITE_SIZE.z_index as f32)),
         Visibility::Hidden,
         TileCursor,

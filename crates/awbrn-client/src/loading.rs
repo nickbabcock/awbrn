@@ -1,4 +1,3 @@
-use crate::UiAtlasAsset;
 use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
@@ -147,12 +146,6 @@ impl MapAssetHandle {
 pub(crate) struct PendingLoadedMatchMap(AwbrnMap);
 
 #[derive(Resource)]
-pub(crate) struct PendingUiAtlas {
-    pub(crate) atlas: Handle<UiAtlasAsset>,
-    pub(crate) texture: Handle<Image>,
-}
-
-#[derive(Resource)]
 struct PendingReplayLoadedEvent(ReplayLoaded);
 
 #[derive(SystemParam)]
@@ -180,7 +173,6 @@ pub(crate) struct ClientAssetLoader<'w> {
 #[derive(SystemParam)]
 pub(crate) struct ReplayAssetInputs<'w> {
     maps: Res<'w, Assets<AwbwMapAsset>>,
-    ui_atlases: Res<'w, Assets<UiAtlasAsset>>,
     replay: Option<Res<'w, LoadedReplay>>,
     planner: Option<Res<'w, PlannerToOpen>>,
 }
@@ -219,22 +211,12 @@ impl ClientAssetLoader<'_> {
         self.load_static("textures/ui.png")
     }
 
-    pub fn load_ui_atlas(&self) -> Handle<UiAtlasAsset> {
-        self.load_static("data/ui_atlas.json")
-    }
-
     pub fn load_unit_texture(&self) -> Handle<Image> {
         self.load_static("textures/units.png")
     }
 
     pub fn load_terrain_texture(&self) -> Handle<Image> {
         self.load_static("textures/tiles.png")
-    }
-
-    fn load_pending_ui_atlas(&self) -> PendingUiAtlas {
-        let atlas = self.load_ui_atlas();
-        let texture = self.load_ui_texture();
-        PendingUiAtlas { atlas, texture }
     }
 }
 
@@ -284,7 +266,6 @@ pub(crate) fn detect_move_planner_to_load(
         previewed_player: planner.previewed_player.take(),
         power_uses: std::mem::take(&mut planner.power_uses),
     });
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
     transitions.begin_loading(GameMode::Game);
     info!("Started loading a move planner board");
 }
@@ -335,8 +316,6 @@ fn begin_replay(
         }
     }
 
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     commands.insert_resource(LoadedReplay(replay));
     transitions.begin_loading(GameMode::Replay);
     info!("Started loading replay mode");
@@ -364,8 +343,6 @@ pub(crate) fn detect_pending_game_start(
     commands.remove_resource::<PendingGameStart>();
     commands.remove_resource::<PlannerToOpen>();
 
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Game);
     info!("Started game mode");
 }
@@ -374,15 +351,12 @@ pub(crate) fn detect_pending_match_map(
     mut commands: Commands,
     pending_map: Res<PendingMatchMap>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     let awbrn_map = AwbrnMap::from_map(pending_map.0.map());
 
     commands.insert_resource(PendingLoadedMatchMap(awbrn_map));
     commands.remove_resource::<PendingMatchMap>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Game);
     info!("Started game mode from match map data");
 }
@@ -391,7 +365,6 @@ pub(crate) fn detect_pending_live_match(
     mut commands: Commands,
     pending: Res<PendingLiveMatch>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     // Draw the map as the engine set it up, with each seat's holdings in the
     // army its player picked, so fogged properties show the right colors.
@@ -408,43 +381,32 @@ pub(crate) fn detect_pending_live_match(
     });
     commands.remove_resource::<PendingLiveMatch>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
     transitions.begin_loading(GameMode::Game);
     info!("Started loading active match from typed observation");
 }
 
 /// Starts the editor on the map the browser handed over.
 ///
-/// There is no map asset to fetch: the board arrived with the command. Only the
-/// atlases are waited for, which is what `check_editor_assets_loaded` does.
+/// There is no map asset to fetch: the board arrived with the command.
 pub(crate) fn detect_pending_editor_map(
     mut commands: Commands,
     pending: Res<PendingEditorMap>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     // The previous board must not answer for this one while it loads.
     commands.remove_resource::<crate::modes::editor::EditorSession>();
     commands.insert_resource(LoadedEditorMap(pending.0.clone()));
     commands.remove_resource::<PendingEditorMap>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Editor);
     info!("Started the map editor");
 }
 
-pub(crate) fn check_editor_assets_loaded(
+pub(crate) fn finish_editor_loading(
     loaded: Res<LoadedEditorMap>,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
 ) {
-    if ui_atlas_assets.get(&pending_ui.atlas).is_none() {
-        return;
-    }
-
     // The board is set here, as the other modes set theirs, so every system
     // that runs as loading completes reads this map.
     game_map.set(AwbrnMap::from_map(&loaded.0));
@@ -454,7 +416,6 @@ pub(crate) fn check_editor_assets_loaded(
 pub(crate) fn check_assets_loaded(
     mut commands: Commands,
     map_handle: Res<MapAssetHandle>,
-    pending_ui: Res<PendingUiAtlas>,
     assets: ReplayAssetInputs,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
@@ -462,10 +423,6 @@ pub(crate) fn check_assets_loaded(
     let Some(awbw_map_asset) = assets.maps.get(&map_handle.0) else {
         return;
     };
-
-    if assets.ui_atlases.get(&pending_ui.atlas).is_none() {
-        return;
-    }
 
     let mut awbw_map = awbw_map_asset.to_awbw_map();
     if let Some(replay) = assets.replay
@@ -497,7 +454,7 @@ pub(crate) fn check_assets_loaded(
     let awbrn_map = AwbrnMap::from_map(&awbw_map);
 
     info!(
-        "Map asset processed: {}x{}. UI atlas loaded. Transitioning to Complete state.",
+        "Map asset processed: {}x{}. Transitioning to Complete state.",
         awbrn_map.width(),
         awbrn_map.height()
     );
@@ -506,20 +463,14 @@ pub(crate) fn check_assets_loaded(
     next_state.set(LoadingState::Complete);
 }
 
-pub(crate) fn check_match_map_loaded(
+pub(crate) fn finish_match_map_loading(
     mut commands: Commands,
     pending_map: Res<PendingLoadedMatchMap>,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
 ) {
-    if ui_atlas_assets.get(&pending_ui.atlas).is_none() {
-        return;
-    }
-
     info!(
-        "Match map data processed: {}x{}. UI atlas loaded. Transitioning to Complete state.",
+        "Match map data processed: {}x{}. Transitioning to Complete state.",
         pending_map.0.width(),
         pending_map.0.height()
     );
@@ -599,26 +550,29 @@ fn replay_loaded_player(player: &AwbwPlayer, team_game: bool) -> ReplayLoadedPla
     }
 }
 
-pub(crate) fn setup_ui_atlas(
+// Built at startup, like the unit and terrain atlases, so the texture is in
+// flight before any board loads.
+fn setup_ui_atlas(
     mut commands: Commands,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
+    asset_loader: ClientAssetLoader,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    let ui_atlas = ui_atlas_assets
-        .get(&pending_ui.atlas)
-        .expect("UI atlas should be loaded before setup");
-
-    let layout = ui_atlas.layout();
-    let layout_handle = texture_atlas_layouts.add(layout);
-
     commands.insert_resource(UiAtlasResource {
-        handle: pending_ui.atlas.clone(),
-        texture: pending_ui.texture.clone(),
-        layout: layout_handle,
+        texture: asset_loader.load_ui_texture(),
+        layout: texture_atlas_layouts.add(crate::render::ui_atlas_layout()),
     });
+}
 
-    info!("UI atlas resource initialized");
+/// A new board asks again for a UI texture that failed to load, since
+/// `AssetServer::load` retries a failed path.
+fn retry_failed_ui_texture(
+    asset_loader: ClientAssetLoader,
+    asset_server: Res<AssetServer>,
+    atlas: Res<UiAtlasResource>,
+) {
+    if asset_server.load_state(&atlas.texture).is_failed() {
+        asset_loader.load_ui_texture();
+    }
 }
 
 pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppState>>) {
@@ -651,17 +605,19 @@ impl LoadingPlugin {
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
-            .add_plugins(crate::JsonAssetPlugin::<UiAtlasAsset>::new())
             .insert_resource(MapPathResolver(Arc::clone(&self.map_resolver)))
             .insert_resource(StaticPathResolver(Arc::clone(&self.static_asset_resolver)))
+            .add_systems(Startup, setup_ui_atlas)
+            .add_systems(
+                OnEnter(LoadingState::LoadingAssets),
+                retry_failed_ui_texture,
+            )
             .add_systems(
                 Update,
                 (
                     check_assets_loaded.run_if(resource_exists::<MapAssetHandle>),
-                    check_match_map_loaded.run_if(resource_exists::<PendingLoadedMatchMap>),
-                    check_editor_assets_loaded
-                        .run_if(resource_exists::<LoadedEditorMap>)
-                        .run_if(resource_exists::<PendingUiAtlas>),
+                    finish_match_map_loading.run_if(resource_exists::<PendingLoadedMatchMap>),
+                    finish_editor_loading.run_if(resource_exists::<LoadedEditorMap>),
                 )
                     .run_if(in_state(LoadingState::LoadingAssets)),
             )
@@ -678,10 +634,7 @@ impl Plugin for LoadingPlugin {
                         .run_if(resource_exists::<PendingReplayLoadedEvent>),
                 ),
             )
-            .add_systems(
-                OnEnter(LoadingState::Complete),
-                (setup_ui_atlas, transition_to_in_game),
-            );
+            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game);
     }
 }
 
@@ -705,6 +658,51 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(|| logical_path.to_string())
         }
+    }
+
+    #[test]
+    fn a_new_board_retries_a_ui_texture_that_failed_to_load() {
+        use std::time::{Duration, Instant};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::state::app::StatesPlugin,
+            crate::core::CorePlugin,
+            LoadingPlugin::new(
+                Arc::new(DefaultMapAssetPathResolver),
+                Arc::new(MappingStaticAssetPathResolver {
+                    entries: HashMap::from([(
+                        "textures/ui.png".to_string(),
+                        "textures/no-such-ui.png".to_string(),
+                    )]),
+                }),
+            ),
+        ))
+        .init_asset::<Image>()
+        .init_asset::<TextureAtlasLayout>();
+
+        let load_state = |app: &App| {
+            let texture = &app.world().resource::<UiAtlasResource>().texture;
+            app.world().resource::<AssetServer>().load_state(texture)
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        app.update();
+        while !load_state(&app).is_failed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+            app.update();
+        }
+        assert!(load_state(&app).is_failed());
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Loading);
+        app.world_mut()
+            .resource_mut::<NextState<LoadingState>>()
+            .set(LoadingState::LoadingAssets);
+        app.update();
+        assert!(load_state(&app).is_loading());
     }
 
     #[test]

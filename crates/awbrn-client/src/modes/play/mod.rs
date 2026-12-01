@@ -22,7 +22,7 @@ use awbrn_bevy::world::{
     BoardIndex, CarriedBy, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp, HasCargo, Unit,
     UnitActive,
 };
-use awbrn_content::{UnitOverlay, unit_overlay_spec};
+use awbrn_content::{UiFrame, UnitOverlay, unit_overlay_spec};
 use awbrn_map::Pos;
 use awbrn_types::UnitExt;
 use bevy::ecs::system::SystemParam;
@@ -2069,7 +2069,7 @@ pub(crate) fn sync_proposed_path_arrows(
         return;
     }
     for spawn in build_course_arrow_spawns(&proposed.path) {
-        let mut sprite = ui_atlas.sprite_for(spawn.kind.sprite_name());
+        let mut sprite = ui_atlas.sprite(spawn.kind.frame());
         sprite.color = PROPOSED_PATH_COLOR;
         let mut transform = Transform::from_translation(position_to_world_translation(
             &COURSE_ARROW_SPRITE_SIZE,
@@ -2100,7 +2100,7 @@ pub(crate) fn sync_attack_target_reticle(
 
     commands.spawn((
         AttackTargetReticle,
-        ui_atlas.sprite_for("Effects/Target.png"),
+        ui_atlas.sprite(UiFrame::EffectsTarget),
         Transform::from_translation(position_to_world_translation(
             &TARGET_RETICLE_SPRITE_SIZE,
             target,
@@ -3311,13 +3311,13 @@ pub(crate) fn sync_drop_aim_ghost(
         .and_then(|hp| unit_overlay_spec(UnitOverlay::Health(hp)))
     {
         entity.with_child((
-            ui_atlas.sprite_for(&digit.sprite_name),
+            ui_atlas.sprite(digit.frame),
             Transform::from_translation(Vec3::new(digit.offset.x, -digit.offset.y, 1.0)),
         ));
     }
     commands.spawn((
         DropAimGhost,
-        ui_atlas.sprite_for("Effects/TileCursor.png"),
+        ui_atlas.sprite(UiFrame::EffectsTileCursor),
         Transform::from_translation(position_to_world_translation(
             &TILE_CORE_SPRITE_SIZE,
             aim,

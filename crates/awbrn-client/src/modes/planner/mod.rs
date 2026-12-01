@@ -27,6 +27,7 @@ mod fixture;
 
 use awbrn_bevy::replay::ReplayViewpoint;
 use awbrn_bevy::world::GameMap;
+use awbrn_content::UiFrame;
 use awbrn_map::Pos;
 use awbrn_types::{ExactHp, GraphicalHp, UnitExt};
 use awbw_replay::AwbwReplay;
@@ -51,7 +52,7 @@ use crate::loading::{LiveMatchPlayer, MapAssetHandle};
 use crate::modes::play::PendingCommandRejected;
 use crate::modes::play::inspect::InspectedUnit;
 use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanceLock};
-use crate::render::UiAtlasResource;
+use crate::render::UiAtlas;
 use crate::render::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
 use crate::render::units::HealthOverlayOverride;
 
@@ -622,29 +623,18 @@ fn show_hp_after_strikes(world: &mut World, after: &HashMap<UnitId, u8>) {
 pub(crate) fn paint_badge_digits(
     mut commands: Commands,
     badges: Query<(Entity, &AreaStrikeBadge), Without<Sprite>>,
-    atlas: Option<Res<UiAtlasResource>>,
-    atlas_assets: Option<Res<Assets<crate::UiAtlasAsset>>>,
+    atlas: Option<UiAtlas>,
 ) {
     if badges.is_empty() {
         return;
     }
-    let (Some(atlas), Some(atlas_assets)) = (atlas, atlas_assets) else {
-        return;
-    };
-    let Some(index_map) = atlas_assets.get(&atlas.handle).map(|ui| ui.index_map()) else {
+    let Some(atlas) = atlas else {
         return;
     };
     for (entity, badge) in &badges {
-        let Some(index) = index_map.get(&format!("Healthv2/{}.png", badge.number)) else {
-            continue;
-        };
-        commands.entity(entity).insert(Sprite::from_atlas_image(
-            atlas.texture.clone(),
-            TextureAtlas {
-                layout: atlas.layout.clone(),
-                index: *index,
-            },
-        ));
+        if let Some(digit) = UiFrame::health_digit(badge.number) {
+            commands.entity(entity).insert(atlas.sprite(digit));
+        }
     }
 }
 
@@ -958,6 +948,7 @@ mod tests {
     use crate::modes::play::PlayPlugin;
     use crate::modes::replay::ReplayPlugin;
     use crate::modes::replay::presentation::ReplayFollowupCommand;
+    use crate::render::UiAtlasResource;
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::{CarriedBy, UnitActive};
     use awbrn_game::{GameCommand, PostMoveAction, ServerUnitId};
@@ -1034,41 +1025,11 @@ mod tests {
         planner_app_as(RACHEL, 0)
     }
 
-    /// A UI atlas that holds only the digits of the strike badges and the
-    /// course arrows of a move.
     fn insert_test_atlas(app: &mut App) {
-        let mut atlas_assets = Assets::<crate::UiAtlasAsset>::default();
-        let digits = (1..=3).map(|digit| format!("Healthv2/{digit}.png"));
-        let arrows = ["Arrow_Body.png", "Arrow_Curved.png", "Arrow_Tip.png"].map(String::from);
-        let handle = atlas_assets.add(crate::UiAtlasAsset(awbrn_content::UiAtlasManifest {
-            size: crate::UiAtlasSize {
-                width: 64,
-                height: 8,
-            },
-            sprites: digits
-                .chain(arrows)
-                .enumerate()
-                .map(|(index, name)| crate::UiAtlasSprite {
-                    name,
-                    x: index as u32 * 8,
-                    y: 0,
-                    width: 8,
-                    height: 7,
-                })
-                .collect(),
-        }));
         app.insert_resource(UiAtlasResource {
-            handle,
             texture: Handle::default(),
             layout: Handle::default(),
         });
-        app.insert_resource(atlas_assets);
-    }
-
-    fn atlas_index(app: &App, sprite_name: &str) -> usize {
-        let atlas = app.world().resource::<UiAtlasResource>();
-        let assets = app.world().resource::<Assets<crate::UiAtlasAsset>>();
-        assets.get(&atlas.handle).unwrap().index_map()[sprite_name]
     }
 
     /// The hit count and the shade alpha of each shaded tile.
@@ -1088,14 +1049,15 @@ mod tests {
     }
 
     /// The firing number and the atlas digit of each badge, in firing order.
-    fn badges(app: &mut App) -> Vec<(u8, usize)> {
+    fn badges(app: &mut App) -> Vec<(u8, &'static str)> {
         let mut badges = app
             .world_mut()
             .query::<(&AreaStrikeBadge, Option<&Sprite>)>()
             .iter(app.world())
             .map(|(badge, sprite)| {
                 let digit = sprite.and_then(|sprite| sprite.texture_atlas.as_ref());
-                (badge.number, digit.map_or(usize::MAX, |atlas| atlas.index))
+                let name = digit.map_or("", |atlas| UiFrame::ALL[atlas.index].name());
+                (badge.number, name)
             })
             .collect::<Vec<_>>();
         badges.sort();
@@ -1242,10 +1204,14 @@ mod tests {
         // One badge per strike, with its firing number. The badge gets its
         // digit on the next frame.
         app.update();
-        let expected = (1..=3)
-            .map(|number| (number, atlas_index(&app, &format!("Healthv2/{number}.png"))))
-            .collect::<Vec<_>>();
-        assert_eq!(badges(&mut app), expected);
+        assert_eq!(
+            badges(&mut app),
+            [
+                (1, "Healthv2/1.png"),
+                (2, "Healthv2/2.png"),
+                (3, "Healthv2/3.png"),
+            ]
+        );
 
         // The view of the current HP has no overrides.
         assert_eq!(overrides(&mut app), 0);

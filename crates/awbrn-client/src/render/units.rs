@@ -153,7 +153,7 @@ fn spawn_overlay_entity(
 ) -> Entity {
     commands
         .spawn((
-            ui_atlas.sprite_for(&spec.sprite_name),
+            ui_atlas.sprite(spec.frame),
             Transform::from_translation(overlay_translation(spec)),
             ChildOf(unit_entity),
             OverlayVisual { kind },
@@ -181,7 +181,7 @@ fn reconcile_health_overlay(
         .overlay(kind)
         .and_then(|existing| overlay_query.get_mut(existing).ok());
     if let Some((mut sprite, mut transform)) = existing {
-        *sprite = ui_atlas.sprite_for(&spec.sprite_name);
+        *sprite = ui_atlas.sprite(spec.frame);
         transform.translation = overlay_translation(&spec);
     } else {
         let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &spec, ui_atlas);
@@ -310,7 +310,7 @@ fn cycle_status_corners(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        *sprite = ui_atlas.sprite_for(&spec.sprite_name);
+        *sprite = ui_atlas.sprite(spec.frame);
         transform.translation = overlay_translation(&spec);
         visibility.set_if_neq(Visibility::Inherited);
     }
@@ -405,89 +405,17 @@ mod tests {
 
     fn unit_render_test_app() -> App {
         let mut app = App::new();
-        let mut atlas_assets = Assets::<crate::UiAtlasAsset>::default();
-        let atlas_handle = atlas_assets.add(crate::UiAtlasAsset(awbrn_content::UiAtlasManifest {
-            size: crate::UiAtlasSize {
-                width: 128,
-                height: 128,
-            },
-            sprites: vec![
-                crate::UiAtlasSprite {
-                    name: "HasCargo.png".to_string(),
-                    x: 0,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Capturing.png".to_string(),
-                    x: 8,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/1.png".to_string(),
-                    x: 16,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/5.png".to_string(),
-                    x: 24,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/9.png".to_string(),
-                    x: 32,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Healthv2/Question.png".to_string(),
-                    x: 40,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "Dive.png".to_string(),
-                    x: 48,
-                    y: 0,
-                    width: 8,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "LowFuel.png".to_string(),
-                    x: 56,
-                    y: 0,
-                    width: 7,
-                    height: 8,
-                },
-                crate::UiAtlasSprite {
-                    name: "LowAmmo.png".to_string(),
-                    x: 64,
-                    y: 0,
-                    width: 7,
-                    height: 8,
-                },
-            ],
-        }));
-
         app.insert_resource(UnitAtlasResource {
             texture: Handle::default(),
             layout: Handle::default(),
         });
+        let mut layouts = Assets::<TextureAtlasLayout>::default();
+        let layout = layouts.add(crate::render::ui_atlas_layout());
+        app.insert_resource(layouts);
         app.insert_resource(UiAtlasResource {
-            handle: atlas_handle,
             texture: Handle::default(),
-            layout: Handle::default(),
+            layout,
         });
-        app.insert_resource(atlas_assets);
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<ReducedMotion>();
@@ -530,16 +458,7 @@ mod tests {
         if app.world().get::<Visibility>(corner) == Some(&Visibility::Hidden) {
             return None;
         }
-        let index = overlay_sprite_index(app, corner);
-        [
-            "Capturing.png",
-            "HasCargo.png",
-            "Dive.png",
-            "LowFuel.png",
-            "LowAmmo.png",
-        ]
-        .into_iter()
-        .find(|name| atlas_index(app, name) == index)
+        Some(overlay_frame(app, corner))
     }
 
     fn corner_children(app: &mut App, unit: Entity) -> usize {
@@ -576,22 +495,42 @@ mod tests {
         entity
     }
 
-    fn atlas_index(app: &App, sprite_name: &str) -> usize {
-        let atlas_res = app.world().resource::<UiAtlasResource>();
-        let atlas_assets = app.world().resource::<Assets<crate::UiAtlasAsset>>();
-        let atlas = atlas_assets.get(&atlas_res.handle).unwrap();
-        *atlas.index_map().get(sprite_name).unwrap()
+    const fn frame_rect(x: u32, y: u32, width: u32, height: u32) -> URect {
+        URect {
+            min: UVec2::new(x, y),
+            max: UVec2::new(x + width, y + height),
+        }
     }
 
-    fn overlay_sprite_index(app: &App, overlay_entity: Entity) -> usize {
-        app.world()
-            .entity(overlay_entity)
-            .get::<Sprite>()
+    /// Frames as `ui_atlas.json` places them, written out so the atlas lookup
+    /// isn't its own oracle.
+    const FRAMES: [(&str, URect); 9] = [
+        ("Healthv2/1.png", frame_rect(46, 150, 8, 7)),
+        ("Healthv2/5.png", frame_rect(21, 151, 8, 7)),
+        ("Healthv2/9.png", frame_rect(145, 1, 8, 7)),
+        ("Healthv2/Question.png", frame_rect(145, 10, 8, 7)),
+        ("Capturing.png", frame_rect(151, 20, 8, 8)),
+        ("HasCargo.png", frame_rect(112, 150, 8, 8)),
+        ("Dive.png", frame_rect(102, 150, 8, 8)),
+        ("LowFuel.png", frame_rect(152, 67, 7, 8)),
+        ("LowAmmo.png", frame_rect(93, 150, 7, 8)),
+    ];
+
+    /// The frame an overlay draws, found through the atlas layout.
+    fn overlay_frame(app: &App, overlay_entity: Entity) -> &'static str {
+        let atlas = app
+            .world()
+            .get::<Sprite>(overlay_entity)
             .unwrap()
             .texture_atlas
             .as_ref()
-            .unwrap()
-            .index
+            .unwrap();
+        let layouts = app.world().resource::<Assets<TextureAtlasLayout>>();
+        let rect = layouts.get(&atlas.layout).unwrap().textures[atlas.index];
+        FRAMES
+            .into_iter()
+            .find_map(|(name, frame)| (frame == rect).then_some(name))
+            .unwrap_or_else(|| panic!("no expected frame at {rect:?}"))
     }
 
     #[test]
@@ -861,10 +800,7 @@ mod tests {
             .unwrap()
             .overlay(OverlayKind::Health)
             .unwrap();
-        assert_eq!(
-            overlay_sprite_index(&app, initial_overlay),
-            atlas_index(&app, "Healthv2/9.png")
-        );
+        assert_eq!(overlay_frame(&app, initial_overlay), "Healthv2/9.png");
 
         app.world_mut()
             .entity_mut(unit)
@@ -879,10 +815,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(initial_overlay, updated_overlay);
-        assert_eq!(
-            overlay_sprite_index(&app, updated_overlay),
-            atlas_index(&app, "Healthv2/1.png")
-        );
+        assert_eq!(overlay_frame(&app, updated_overlay), "Healthv2/1.png");
     }
 
     #[test]
@@ -908,10 +841,7 @@ mod tests {
             .unwrap()
             .overlay(OverlayKind::Health)
             .unwrap();
-        assert_eq!(
-            overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/1.png")
-        );
+        assert_eq!(overlay_frame(&app, health), "Healthv2/1.png");
 
         app.world_mut()
             .entity_mut(entity)
@@ -968,10 +898,7 @@ mod tests {
             .unwrap()
             .overlay(OverlayKind::Health)
             .unwrap();
-        assert_eq!(
-            overlay_sprite_index(&app, overlay),
-            atlas_index(&app, "Healthv2/Question.png")
-        );
+        assert_eq!(overlay_frame(&app, overlay), "Healthv2/Question.png");
     }
 
     #[test]
@@ -997,10 +924,7 @@ mod tests {
         let corner = registry.overlay(OverlayKind::StatusCorner).unwrap();
 
         assert_ne!(health, corner);
-        assert_eq!(
-            overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/5.png")
-        );
+        assert_eq!(overlay_frame(&app, health), "Healthv2/5.png");
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }
 
@@ -1024,10 +948,7 @@ mod tests {
             .unwrap()
             .overlay(OverlayKind::Health)
             .unwrap();
-        assert_eq!(
-            overlay_sprite_index(&app, health),
-            atlas_index(&app, "Healthv2/5.png")
-        );
+        assert_eq!(overlay_frame(&app, health), "Healthv2/5.png");
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }
 
@@ -1114,7 +1035,12 @@ mod tests {
         update_at_second(&mut app, 0);
         assert_eq!(shown_mark(&app, unit), Some("LowFuel.png"));
         update_at_second(&mut app, 1);
-        assert_eq!(shown_mark(&app, unit), None, "a lone warning blinks");
+        let corner = status_corner(&app, unit).unwrap();
+        assert_eq!(
+            app.world().get::<Visibility>(corner),
+            Some(&Visibility::Hidden),
+            "a lone warning blinks"
+        );
         update_at_second(&mut app, 2);
         assert_eq!(shown_mark(&app, unit), Some("LowFuel.png"));
 

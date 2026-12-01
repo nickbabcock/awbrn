@@ -40,7 +40,7 @@ pub enum RenderError {
     #[error("the state has {seats} roster seats but {factions} display factions")]
     FactionCount { seats: usize, factions: usize },
     #[error("the UI atlas is missing {0}")]
-    MissingUiSprite(String),
+    MissingUiSprite(&'static str),
 }
 
 /// The sprite atlases needed to render a map.
@@ -385,8 +385,7 @@ impl UnitStatus {
 }
 
 /// The UI atlas is packed rather than gridded. These rectangles mirror the
-/// entries in `assets/data/ui_atlas.json`, which is also what the Bevy client
-/// uses to name these sprites.
+/// entries in `assets/data/ui_atlas.json`.
 fn draw_unit_status(
     canvas: &mut RgbaImage,
     unit_origin: (i64, i64),
@@ -428,8 +427,8 @@ fn draw_ui_sprite(
     };
     let sprite = tilesets
         .ui_atlas
-        .sprite(&spec.sprite_name)
-        .ok_or_else(|| RenderError::MissingUiSprite(spec.sprite_name.clone()))?;
+        .sprite(spec.frame.name())
+        .ok_or_else(|| RenderError::MissingUiSprite(spec.frame.name()))?;
     let rect = sprite.rect();
     let source = tilesets
         .ui

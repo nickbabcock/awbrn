@@ -7,7 +7,6 @@ pub mod modes;
 pub mod projection;
 pub mod render;
 pub mod replay_archive;
-mod ui_atlas;
 
 pub use awbrn_plugin::AwbrnPlugin;
 pub use features::event_bus::{
@@ -34,4 +33,3 @@ pub use modes::planner::{
     AreaStrikePreview, AreaStrikesPreviewed, PlannerAfterStrikes, PlannerEdit, PlannerLuck,
     PlannerSelectedUnit, PlannerSelectionChanged, PreviewedAreaStrike, StruckUnit,
 };
-pub use ui_atlas::*;

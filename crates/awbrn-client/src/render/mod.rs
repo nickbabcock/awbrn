@@ -5,6 +5,7 @@ pub mod map;
 pub(crate) mod outline;
 pub mod units;
 
+use awbrn_content::UiFrame;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -13,7 +14,6 @@ pub use units::{OverlayKind, OverlayVisual, UnitOverlayRegistry};
 /// Resource to store loaded UI atlas for reuse
 #[derive(Debug, Resource)]
 pub struct UiAtlasResource {
-    pub handle: Handle<crate::UiAtlasAsset>,
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }
@@ -32,35 +32,36 @@ pub struct TerrainAtlasResource {
     pub layout: Handle<TextureAtlasLayout>,
 }
 
-/// System parameter that bundles UI atlas resource and assets for convenient access.
+pub(crate) fn ui_atlas_layout() -> TextureAtlasLayout {
+    let mut layout = TextureAtlasLayout::new_empty(UVec2::new(
+        awbrn_content::UI_ATLAS_WIDTH,
+        awbrn_content::UI_ATLAS_HEIGHT,
+    ));
+    for frame in UiFrame::ALL {
+        let rect = frame.rect();
+        layout.textures.push(URect::new(
+            rect.x,
+            rect.y,
+            rect.x + rect.width,
+            rect.y + rect.height,
+        ));
+    }
+    layout
+}
+
+/// System parameter for building sprites from the UI atlas.
 #[derive(SystemParam)]
 pub(crate) struct UiAtlas<'w> {
     atlas_res: Res<'w, UiAtlasResource>,
-    atlas_assets: Res<'w, Assets<crate::UiAtlasAsset>>,
 }
 
 impl<'w> UiAtlas<'w> {
-    /// Creates a sprite from the UI atlas for the given sprite name.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the UI atlas is not loaded or if the sprite name is not found.
-    pub(crate) fn sprite_for(&self, sprite_name: &str) -> Sprite {
-        let ui_atlas = self
-            .atlas_assets
-            .get(&self.atlas_res.handle)
-            .expect("UI atlas should be loaded");
-
-        let index_map = ui_atlas.index_map();
-        let sprite_index = *index_map
-            .get(sprite_name)
-            .unwrap_or_else(|| panic!("{} not found in UI atlas", sprite_name));
-
+    pub(crate) fn sprite(&self, frame: UiFrame) -> Sprite {
         Sprite::from_atlas_image(
             self.atlas_res.texture.clone(),
             TextureAtlas {
                 layout: self.atlas_res.layout.clone(),
-                index: sprite_index,
+                index: frame.index(),
             },
         )
     }

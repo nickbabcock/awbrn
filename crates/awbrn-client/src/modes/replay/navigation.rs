@@ -289,7 +289,7 @@ pub(crate) fn spawn_pending_course_arrows(
         transform.scale = Vec3::splat(COURSE_ARROW_BASE_SCALE);
 
         commands.spawn((
-            ui_atlas.sprite_for(spawn.kind.sprite_name()),
+            ui_atlas.sprite(spawn.kind.frame()),
             transform,
             Visibility::Hidden,
             CourseArrowPiece {
