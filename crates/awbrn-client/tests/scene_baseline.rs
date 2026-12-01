@@ -36,7 +36,7 @@ use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
 use awbrn_client::visuals::fog_overlay::FogOverlayTile;
 use awbrn_client::visuals::map::MapBackdrop;
-use awbrn_client::visuals::units::{OverlayKind, OverlayVisual};
+use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
@@ -358,12 +358,11 @@ fn label(world: &World, entity: Entity) -> String {
     if e.contains::<TerrainTile>() {
         return format!("Terrain{tile}");
     }
-    if let Some(overlay) = e.get::<OverlayVisual>() {
-        let kind = match overlay.kind {
-            OverlayKind::Health => "Health",
-            OverlayKind::StatusCorner => "StatusCorner",
-        };
-        return kind.to_string();
+    if e.contains::<HealthDigit>() {
+        return "Health".to_string();
+    }
+    if e.contains::<StatusCorner>() {
+        return "StatusCorner".to_string();
     }
     if let Some(shade) = e.get::<AreaStrikeShade>() {
         return format!("AreaStrikeShade hits={}", shade.hits);

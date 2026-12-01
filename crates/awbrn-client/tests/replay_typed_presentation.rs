@@ -8,7 +8,7 @@ use awbrn_client::features::player_roster::PlayerPowerMeters;
 use awbrn_client::loading::LoadedReplay;
 use awbrn_client::loading::apply_replay_building_overrides;
 use awbrn_client::modes::replay::bootstrap::initialize_loaded_replay_world;
-use awbrn_client::modes::replay::navigation::PendingCourseArrows;
+use awbrn_client::modes::replay::navigation::ShowCourse;
 use awbrn_client::modes::replay::presentation::{
     ReplayAdvanceLock, ReplayFollowupCommand, ReplaySeekCommand, ReplayTransitionFailed,
     ReplayTransitionSource, ReplayTurnCommand,
@@ -19,6 +19,9 @@ use awbw_replay::ReplayParser;
 use awvm_awbw::RecordedAdapter;
 use bevy::prelude::*;
 
+#[derive(Resource, Default)]
+struct ShownCourses(Vec<ShowCourse>);
+
 #[test]
 fn archived_movement_animates_and_applies_only_typed_transitions() {
     let replay_bytes = std::fs::read(replay_fixture_path("1362397.zip")).unwrap();
@@ -26,6 +29,11 @@ fn archived_movement_animates_and_applies_only_typed_transitions() {
     let map_data: AwbwMapData =
         serde_json::from_slice(&std::fs::read(map_fixture_path("162795.json")).unwrap()).unwrap();
     let mut app = replay_test_app(&replay, &map_data);
+    app.init_resource::<ShownCourses>().add_observer(
+        |course: On<ShowCourse>, mut shown: ResMut<ShownCourses>| {
+            shown.0.push(course.event().clone());
+        },
+    );
 
     for index in 0..replay.turns.len() {
         ReplayTurnCommand { index }.apply(app.world_mut());
@@ -42,11 +50,10 @@ fn archived_movement_animates_and_applies_only_typed_transitions() {
             .clone();
         let destination = *path.last().unwrap();
 
-        let arrows = app
-            .world()
-            .entity(entity)
-            .get::<PendingCourseArrows>()
-            .expect("an animated move should queue course arrows");
+        let shown = &app.world().resource::<ShownCourses>().0;
+        assert_eq!(shown.len(), 1, "an animated move should show one course");
+        let arrows = &shown[0];
+        assert_eq!(arrows.entity, entity);
         assert_eq!(
             arrows
                 .path

@@ -6,51 +6,12 @@ use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
 use crate::visuals::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
 use crate::visuals::{UiAtlas, UnitAtlasResource};
-use awbrn_bevy::world::{Faction, Unit, UnitActive};
+use awbrn_bevy::world::{CarriedBy, Faction, Unit, UnitActive};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
+use bevy::ecs::query::{QueryData, QueryFilter};
 use bevy::sprite::Anchor;
 use bevy::{log, prelude::*};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OverlayKind {
-    Health,
-    StatusCorner,
-}
-
-#[derive(Component, Debug, Default)]
-pub struct UnitOverlayRegistry {
-    health: Option<Entity>,
-    status_corner: Option<Entity>,
-}
-
-impl UnitOverlayRegistry {
-    fn overlay(&self, kind: OverlayKind) -> Option<Entity> {
-        *self.overlay_slot(kind)
-    }
-
-    fn set_overlay(&mut self, kind: OverlayKind, entity: Entity) {
-        *self.overlay_slot_mut(kind) = Some(entity);
-    }
-
-    fn clear_overlay(&mut self, kind: OverlayKind) -> Option<Entity> {
-        self.overlay_slot_mut(kind).take()
-    }
-
-    fn overlay_slot(&self, kind: OverlayKind) -> &Option<Entity> {
-        match kind {
-            OverlayKind::Health => &self.health,
-            OverlayKind::StatusCorner => &self.status_corner,
-        }
-    }
-
-    fn overlay_slot_mut(&mut self, kind: OverlayKind) -> &mut Option<Entity> {
-        match kind {
-            OverlayKind::Health => &mut self.health,
-            OverlayKind::StatusCorner => &mut self.status_corner,
-        }
-    }
-}
 
 /// The HP that a unit's health overlay shows in place of its own HP.
 ///
@@ -60,10 +21,9 @@ impl UnitOverlayRegistry {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthOverlayOverride(pub awbrn_bevy::world::GraphicalHp);
 
+/// A unit's HP digit, drawn as a child of the unit.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OverlayVisual {
-    pub kind: OverlayKind,
-}
+pub struct HealthDigit;
 
 /// A unit's bottom-left corner, which shows one of its status marks at a time.
 ///
@@ -114,21 +74,17 @@ type ProjectedUnitRenderQueryItem<'a> = (
     &'a ProjectedUnitRenderState,
     &'a mut Sprite,
     Option<&'a mut Animation>,
-    &'a mut UnitOverlayRegistry,
+    Option<&'a Children>,
 );
 
 type ProjectedUnitRenderFilter = (
     Changed<ProjectedUnitRenderState>,
-    Without<OverlayVisual>,
+    Without<HealthDigit>,
     Without<UnitPathAnimation>,
 );
 
-type HealthOverlayQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut Sprite, &'static mut Transform),
-    (With<OverlayVisual>, Without<StatusCorner>),
->;
+type HealthOverlayQuery<'w, 's> =
+    Query<'w, 's, (&'static mut Sprite, &'static mut Transform), With<HealthDigit>>;
 
 /// `None` when the overlay has nothing to draw, as full-health and destroyed
 /// units do.
@@ -150,45 +106,48 @@ fn set_overlay_translation(mut transform: Mut<Transform>, spec: &UnitOverlaySpec
 fn spawn_overlay_entity(
     commands: &mut Commands,
     unit_entity: Entity,
-    kind: OverlayKind,
     spec: &UnitOverlaySpec,
     ui_atlas: &UiAtlas,
-) -> Entity {
-    commands
-        .spawn((
-            ui_atlas.sprite(spec.frame),
-            Transform::from_translation(overlay_translation(spec)),
-            ChildOf(unit_entity),
-            OverlayVisual { kind },
-        ))
-        .id()
+    marker: impl Bundle,
+) {
+    commands.spawn((
+        ui_atlas.sprite(spec.frame),
+        Transform::from_translation(overlay_translation(spec)),
+        ChildOf(unit_entity),
+        marker,
+    ));
+}
+
+/// The unit's child that `query` matches, if any.
+fn overlay_child<D: QueryData, F: QueryFilter>(
+    children: Option<&Children>,
+    query: &Query<D, F>,
+) -> Option<Entity> {
+    children?.iter().find(|&child| query.contains(child))
 }
 
 fn reconcile_health_overlay(
     unit_entity: Entity,
-    registry: &mut UnitOverlayRegistry,
+    children: Option<&Children>,
     desired: Option<UnitOverlaySpec>,
     commands: &mut Commands,
     ui_atlas: &UiAtlas,
     overlay_query: &mut HealthOverlayQuery,
 ) {
-    let kind = OverlayKind::Health;
+    let existing = overlay_child(children, overlay_query);
     let Some(spec) = desired else {
-        if let Some(overlay_entity) = registry.clear_overlay(kind) {
+        if let Some(overlay_entity) = existing {
             commands.entity(overlay_entity).try_despawn();
         }
         return;
     };
 
-    let existing = registry
-        .overlay(kind)
-        .and_then(|existing| overlay_query.get_mut(existing).ok());
-    if let Some((mut sprite, transform)) = existing {
-        sprite.set_if_neq(ui_atlas.sprite(spec.frame));
-        set_overlay_translation(transform, &spec);
-    } else {
-        let overlay_entity = spawn_overlay_entity(commands, unit_entity, kind, &spec, ui_atlas);
-        registry.set_overlay(kind, overlay_entity);
+    match existing.and_then(|existing| overlay_query.get_mut(existing).ok()) {
+        Some((mut sprite, transform)) => {
+            sprite.set_if_neq(ui_atlas.sprite(spec.frame));
+            set_overlay_translation(transform, &spec);
+        }
+        None => spawn_overlay_entity(commands, unit_entity, &spec, ui_atlas, HealthDigit),
     }
 }
 
@@ -196,33 +155,25 @@ fn reconcile_health_overlay(
 /// picks what it shows.
 fn reconcile_status_corner(
     unit_entity: Entity,
-    registry: &mut UnitOverlayRegistry,
+    children: Option<&Children>,
     desired: StatusCorner,
     commands: &mut Commands,
     ui_atlas: &UiAtlas,
     corners: &mut Query<&mut StatusCorner>,
 ) {
-    let kind = OverlayKind::StatusCorner;
+    let existing = overlay_child(children, corners);
     let Some(first) = desired.marks.first().copied().and_then(unit_overlay_spec) else {
-        if let Some(overlay_entity) = registry.clear_overlay(kind) {
+        if let Some(overlay_entity) = existing {
             commands.entity(overlay_entity).try_despawn();
         }
         return;
     };
 
-    match registry
-        .overlay(kind)
-        .and_then(|existing| corners.get_mut(existing).ok())
-    {
+    match existing.and_then(|existing| corners.get_mut(existing).ok()) {
         Some(mut corner) => {
             corner.set_if_neq(desired);
         }
-        None => {
-            let overlay_entity =
-                spawn_overlay_entity(commands, unit_entity, kind, &first, ui_atlas);
-            commands.entity(overlay_entity).insert(desired);
-            registry.set_overlay(kind, overlay_entity);
-        }
+        None => spawn_overlay_entity(commands, unit_entity, &first, ui_atlas, desired),
     }
 }
 
@@ -233,7 +184,7 @@ pub(crate) fn sync_projected_unit_render_state(
     mut health_overlays: HealthOverlayQuery,
     mut corners: Query<&mut StatusCorner>,
 ) {
-    for (entity, projected, mut sprite, animation, mut registry) in &mut units {
+    for (entity, projected, mut sprite, animation, children) in &mut units {
         restore_unit_visual_state(
             &mut commands,
             entity,
@@ -246,7 +197,7 @@ pub(crate) fn sync_projected_unit_render_state(
 
         reconcile_health_overlay(
             entity,
-            &mut registry,
+            children,
             projected.overlays.health.and_then(health_overlay),
             &mut commands,
             &ui_atlas,
@@ -254,7 +205,7 @@ pub(crate) fn sync_projected_unit_render_state(
         );
         reconcile_status_corner(
             entity,
-            &mut registry,
+            children,
             StatusCorner::from_flags(projected.overlays),
             &mut commands,
             &ui_atlas,
@@ -386,13 +337,29 @@ fn sync_unit_visibility(
     }
 }
 
+/// Hide a unit as it boards a transport.
+fn on_carried_by_insert(trigger: On<Insert<CarriedBy>>, mut units: Query<&mut Visibility>) {
+    if let Ok(mut visibility) = units.get_mut(trigger.entity) {
+        visibility.set_if_neq(Visibility::Hidden);
+    }
+}
+
+/// Keep an unloaded unit hidden until the projection decides whether it is
+/// visible.
+fn on_carried_by_remove(trigger: On<Remove<CarriedBy>>, mut units: Query<&mut Visibility>) {
+    if let Ok(mut visibility) = units.get_mut(trigger.entity) {
+        visibility.set_if_neq(Visibility::Hidden);
+    }
+}
+
 #[derive(Debug)]
 pub struct UnitVisualsPlugin;
 
 impl Plugin for UnitVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.register_required_components::<Unit, UnitOverlayRegistry>()
-            .add_observer(handle_unit_spawn)
+        app.add_observer(handle_unit_spawn)
+            .add_observer(on_carried_by_insert)
+            .add_observer(on_carried_by_remove)
             .add_systems(
                 Update,
                 (
@@ -417,7 +384,7 @@ mod tests {
     use crate::projection::project_unit_render_state;
     use crate::visuals::UiAtlasResource;
     use awbrn_bevy::world::{
-        Ammo, CaptureProgress, CarriedBy, FriendlyFactions, Fuel, GraphicalHp, ViewerVisibility,
+        Ammo, CaptureProgress, FriendlyFactions, Fuel, GraphicalHp, ViewerVisibility,
     };
     use awbrn_types::{GraphicalMovement, PlayerFaction};
 
@@ -438,19 +405,16 @@ mod tests {
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<ReducedMotion>();
         app.insert_resource(Time::<()>::default());
-        app.register_required_components::<Unit, UnitOverlayRegistry>()
-            .add_observer(handle_unit_spawn)
-            .add_systems(
-                Update,
-                (
-                    project_unit_render_state,
-                    sync_projected_unit_render_state
-                        .before(crate::visuals::animation::animate_units),
-                    sync_unit_visibility,
-                    cycle_status_corners,
-                )
-                    .chain(),
-            );
+        app.add_observer(handle_unit_spawn).add_systems(
+            Update,
+            (
+                project_unit_render_state,
+                sync_projected_unit_render_state.before(crate::visuals::animation::animate_units),
+                sync_unit_visibility,
+                cycle_status_corners,
+            )
+                .chain(),
+        );
         app
     }
 
@@ -464,11 +428,19 @@ mod tests {
         app.update();
     }
 
+    fn overlay<T: Component>(app: &App, unit: Entity) -> Option<Entity> {
+        let children = app.world().get::<Children>(unit)?;
+        children
+            .iter()
+            .find(|&child| app.world().entity(child).contains::<T>())
+    }
+
     fn status_corner(app: &App, unit: Entity) -> Option<Entity> {
-        app.world()
-            .get::<UnitOverlayRegistry>(unit)
-            .unwrap()
-            .overlay(OverlayKind::StatusCorner)
+        overlay::<StatusCorner>(app, unit)
+    }
+
+    fn health_digit(app: &App, unit: Entity) -> Option<Entity> {
+        overlay::<HealthDigit>(app, unit)
     }
 
     /// The mark the unit's corner shows now, or `None` for blank.
@@ -483,7 +455,7 @@ mod tests {
     fn corner_children(app: &mut App, unit: Entity) -> usize {
         let mut query = app
             .world_mut()
-            .query_filtered::<&ChildOf, (With<OverlayVisual>, With<StatusCorner>)>();
+            .query_filtered::<&ChildOf, With<StatusCorner>>();
         query
             .iter(app.world())
             .filter(|parent| parent.parent() == unit)
@@ -812,26 +784,14 @@ mod tests {
             .entity_mut(unit)
             .insert(GraphicalHp::from(awvm::semantic::ObservedUnitHp::Exact(90)));
         app.update();
-        let initial_overlay = app
-            .world()
-            .entity(unit)
-            .get::<UnitOverlayRegistry>()
-            .unwrap()
-            .overlay(OverlayKind::Health)
-            .unwrap();
+        let initial_overlay = health_digit(&app, unit).unwrap();
         assert_eq!(overlay_frame(&app, initial_overlay), "Healthv2/9.png");
 
         app.world_mut()
             .entity_mut(unit)
             .insert(GraphicalHp::from(awvm::semantic::ObservedUnitHp::Exact(10)));
         app.update();
-        let updated_overlay = app
-            .world()
-            .entity(unit)
-            .get::<UnitOverlayRegistry>()
-            .unwrap()
-            .overlay(OverlayKind::Health)
-            .unwrap();
+        let updated_overlay = health_digit(&app, unit).unwrap();
 
         assert_eq!(initial_overlay, updated_overlay);
         assert_eq!(overlay_frame(&app, updated_overlay), "Healthv2/1.png");
@@ -845,8 +805,7 @@ mod tests {
             .entity_mut(entity)
             .insert(GraphicalHp::from(awbrn_types::ExactHp::new(100)));
         app.update();
-        let registry = app.world().get::<UnitOverlayRegistry>(entity).unwrap();
-        assert!(registry.overlay(OverlayKind::Health).is_none());
+        assert!(health_digit(&app, entity).is_none());
 
         app.world_mut()
             .entity_mut(entity)
@@ -854,20 +813,14 @@ mod tests {
                 awbrn_types::ExactHp::new(1),
             )));
         app.update();
-        let health = app
-            .world()
-            .get::<UnitOverlayRegistry>(entity)
-            .unwrap()
-            .overlay(OverlayKind::Health)
-            .unwrap();
+        let health = health_digit(&app, entity).unwrap();
         assert_eq!(overlay_frame(&app, health), "Healthv2/1.png");
 
         app.world_mut()
             .entity_mut(entity)
             .remove::<HealthOverlayOverride>();
         app.update();
-        let registry = app.world().get::<UnitOverlayRegistry>(entity).unwrap();
-        assert!(registry.overlay(OverlayKind::Health).is_none());
+        assert!(health_digit(&app, entity).is_none());
     }
 
     #[test]
@@ -904,27 +857,13 @@ mod tests {
             .entity_mut(unit)
             .insert(GraphicalHp::from(awvm::semantic::ObservedUnitHp::Exact(90)));
         app.update();
-        assert!(
-            app.world()
-                .entity(unit)
-                .get::<UnitOverlayRegistry>()
-                .unwrap()
-                .overlay(OverlayKind::Health)
-                .is_some()
-        );
+        assert!(health_digit(&app, unit).is_some());
 
         app.world_mut().entity_mut(unit).insert(GraphicalHp::from(
             awvm::semantic::ObservedUnitHp::Exact(100),
         ));
         app.update();
-        assert!(
-            app.world()
-                .entity(unit)
-                .get::<UnitOverlayRegistry>()
-                .unwrap()
-                .overlay(OverlayKind::Health)
-                .is_none()
-        );
+        assert!(health_digit(&app, unit).is_none());
     }
 
     #[test]
@@ -934,13 +873,7 @@ mod tests {
         app.world_mut().entity_mut(unit).insert(GraphicalHp::Hidden);
         app.update();
 
-        let overlay = app
-            .world()
-            .entity(unit)
-            .get::<UnitOverlayRegistry>()
-            .unwrap()
-            .overlay(OverlayKind::Health)
-            .unwrap();
+        let overlay = health_digit(&app, unit).unwrap();
         assert_eq!(overlay_frame(&app, overlay), "Healthv2/Question.png");
     }
 
@@ -958,13 +891,8 @@ mod tests {
             .insert(CaptureProgress::new(10).unwrap());
         app.update();
 
-        let registry = app
-            .world()
-            .entity(unit)
-            .get::<UnitOverlayRegistry>()
-            .unwrap();
-        let health = registry.overlay(OverlayKind::Health).unwrap();
-        let corner = registry.overlay(OverlayKind::StatusCorner).unwrap();
+        let health = health_digit(&app, unit).unwrap();
+        let corner = status_corner(&app, unit).unwrap();
 
         assert_ne!(health, corner);
         assert_eq!(overlay_frame(&app, health), "Healthv2/5.png");
@@ -985,12 +913,7 @@ mod tests {
 
         app.update();
 
-        let health = app
-            .world()
-            .get::<UnitOverlayRegistry>(unit)
-            .unwrap()
-            .overlay(OverlayKind::Health)
-            .unwrap();
+        let health = health_digit(&app, unit).unwrap();
         assert_eq!(overlay_frame(&app, health), "Healthv2/5.png");
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }
@@ -1011,6 +934,31 @@ mod tests {
         app.world_mut().entity_mut(cargo).remove::<CarriedBy>();
         app.update();
         assert!(status_corner(&app, transport).is_none());
+    }
+
+    #[test]
+    fn boarding_and_unloading_hide_the_unit() {
+        let mut app = App::new();
+        app.add_observer(on_carried_by_insert)
+            .add_observer(on_carried_by_remove);
+        let transport = app.world_mut().spawn_empty().id();
+        let cargo = app
+            .world_mut()
+            .spawn((CarriedBy(transport), Visibility::Inherited))
+            .id();
+        assert_eq!(app.world().get(cargo), Some(&Visibility::Hidden));
+
+        let mut unit = app.world_mut().entity_mut(cargo);
+        unit.insert(Visibility::Inherited);
+        unit.remove::<CarriedBy>();
+        assert_eq!(app.world().get(cargo), Some(&Visibility::Hidden));
+
+        // A carried unit can be despawned, which a queued insert would trip on.
+        app.world_mut()
+            .entity_mut(cargo)
+            .insert(CarriedBy(transport));
+        app.world_mut().despawn(cargo);
+        app.update();
     }
 
     /// Every mark shares the bottom-left corner, so they take turns in one

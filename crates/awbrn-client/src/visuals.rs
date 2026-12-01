@@ -9,8 +9,6 @@ use awbrn_content::UiFrame;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-pub use units::{OverlayKind, OverlayVisual, UnitOverlayRegistry};
-
 /// Resource to store loaded UI atlas for reuse
 #[derive(Debug, Resource)]
 pub struct UiAtlasResource {
