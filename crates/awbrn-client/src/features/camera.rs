@@ -1495,4 +1495,242 @@ mod tests {
 
         assert!(origin_physical.abs_diff_eq(origin_physical.round(), 0.000_001));
     }
+
+    #[test]
+    fn the_fit_scale_follows_the_axis_that_binds() {
+        // 160 / 160 across against 400 / 176 down: the width binds.
+        assert_eq!(
+            minimum_camera_scale(
+                &test_map(10, 10),
+                &test_viewport(160, 400),
+                FitCeiling::Opening
+            ),
+            1.0
+        );
+        // A board with no width has nothing to fit, even on a canvas one tile tall.
+        assert_eq!(
+            minimum_camera_scale(
+                &test_map(0, 10),
+                &test_viewport(400, 16),
+                FitCeiling::Opening
+            ),
+            DEFAULT_CAMERA_SCALE
+        );
+    }
+
+    #[test]
+    fn a_tile_drawn_at_forty_pixels_is_on_the_touch_floor() {
+        assert_eq!(touch_floor_scale(), 2.5);
+        assert!(!test_view(2.5).is_below_touch_floor());
+        assert!(test_view(2.49).is_below_touch_floor());
+    }
+
+    #[test]
+    fn map_dimensions_are_sent_once_per_scale() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sink_sent = Arc::clone(&sent);
+        let mut app = App::new();
+        app.insert_resource(test_map(10, 10))
+            .insert_resource(test_view(2.0))
+            .insert_resource(EventSink::<MapDimensions>::new(move |map| {
+                sink_sent.lock().unwrap().push((map.width, map.height));
+            }))
+            .add_systems(Update, emit_map_dimensions_on_scale_change);
+
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<ViewTransform>().center = Vec2::new(30.0, -12.0);
+        app.update();
+        assert_eq!(sent.lock().unwrap().len(), 1, "a pan keeps the scale");
+        app.world_mut().resource_mut::<ViewTransform>().scale = 0.5;
+        app.update();
+
+        // 160 by 176 world units: ten tiles across, ten down plus the overhang row.
+        assert_eq!(*sent.lock().unwrap(), [(320.0, 352.0), (80.0, 88.0)]);
+    }
+
+    fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> TouchInput {
+        TouchInput {
+            phase,
+            position: Vec2::new(x, y),
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        }
+    }
+
+    fn touches(app: &mut App, events: &[TouchInput]) {
+        for event in events {
+            app.world_mut().write_message(*event);
+        }
+        app.update();
+    }
+
+    #[test]
+    fn a_pinch_zooms_about_the_fingers_and_follows_them() {
+        let mut app = App::new();
+        app.insert_resource(test_map(40, 40))
+            .init_resource::<FitCeiling>()
+            .init_resource::<TouchCameraState>()
+            .insert_resource(CameraGoal(Some(Vec2::new(100.0, 100.0))))
+            .insert_resource(test_viewport(400, 300))
+            .insert_resource(test_view(2.0))
+            .add_message::<TouchInput>()
+            .add_systems(Update, handle_touch_camera);
+
+        touches(
+            &mut app,
+            &[
+                touch(0, TouchPhase::Started, 50.0, 100.0),
+                touch(1, TouchPhase::Started, 150.0, 100.0),
+            ],
+        );
+
+        // The fingers spread from 100 px apart to 150 and their middle moves
+        // from (100, 100) to (125, 100). The board point that was under it,
+        // (-50, 25), is under it still.
+        touches(&mut app, &[touch(1, TouchPhase::Moved, 200.0, 100.0)]);
+        let pose = camera_pose(&mut app);
+        assert_eq!(pose.scale, 3.0);
+        assert!(pose.center.abs_diff_eq(Vec2::new(-25.0, 8.3333), 0.001));
+        assert_eq!(app.world().resource::<CameraGoal>().0, None);
+
+        // Fingers that meet or part from one point zoom nothing, nor does one alone.
+        touches(&mut app, &[touch(1, TouchPhase::Moved, 50.0, 100.0)]);
+        touches(&mut app, &[touch(1, TouchPhase::Moved, 250.0, 100.0)]);
+        touches(&mut app, &[touch(0, TouchPhase::Ended, 50.0, 100.0)]);
+        touches(&mut app, &[touch(1, TouchPhase::Moved, 300.0, 200.0)]);
+        assert_eq!(camera_pose(&mut app), pose);
+    }
+
+    #[test]
+    fn an_unclaimed_drag_pans_the_board_with_the_pointer() {
+        /// Gestures the recognizer reports in the next frame.
+        #[derive(Resource, Default)]
+        struct Recognized(Vec<PointerGesture>);
+
+        let mut app = App::new();
+        app.init_resource::<DragOwner>()
+            .init_resource::<Recognized>()
+            .insert_resource(CameraGoal(Some(Vec2::new(100.0, 100.0))))
+            .insert_resource(ViewTransform {
+                center: Vec2::new(10.0, 10.0),
+                scale: 2.0,
+            })
+            .add_message::<PointerGesture>()
+            .add_systems(
+                Update,
+                (
+                    |mut recognized: ResMut<Recognized>,
+                     mut gestures: MessageWriter<PointerGesture>| {
+                        gestures.write_batch(recognized.0.drain(..));
+                    },
+                    pan_camera_on_unclaimed_drag,
+                )
+                    .chain(),
+            );
+        let drag = |kind, delta| PointerGesture {
+            kind,
+            viewport: Vec2::ZERO,
+            delta,
+            tile: None,
+            coarse: false,
+        };
+        let recognize = |app: &mut App, gestures: Vec<PointerGesture>| {
+            app.world_mut().resource_mut::<Recognized>().0 = gestures;
+            app.update();
+        };
+
+        // Only moves pan; a start is ignored.
+        recognize(
+            &mut app,
+            vec![
+                drag(PointerGestureKind::DragStart, Vec2::new(30.0, 30.0)),
+                drag(PointerGestureKind::DragMove, Vec2::new(8.0, -4.0)),
+            ],
+        );
+        // Eight pixels right and four up at 2x: the board moves four units
+        // right and two up, so the view's center moves the other way.
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(6.0, 8.0));
+        assert_eq!(app.world().resource::<CameraGoal>().0, None);
+
+        app.insert_resource(DragOwner::Unit);
+        recognize(
+            &mut app,
+            vec![drag(PointerGestureKind::DragMove, Vec2::new(8.0, -4.0))],
+        );
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(6.0, 8.0));
+
+        // The unit's move is still buffered when the camera gets the drag back.
+        app.insert_resource(DragOwner::Camera);
+        recognize(&mut app, Vec::new());
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(6.0, 8.0));
+    }
+
+    #[test]
+    fn the_camera_eases_toward_its_goal_and_lands_when_close() {
+        let mut time = Time::<()>::default();
+        // ln 2 / 12 s is the time to close half the remaining distance.
+        time.advance_by(std::time::Duration::from_secs_f32(
+            std::f32::consts::LN_2 / 12.0,
+        ));
+        let goal = Vec2::new(100.0, -40.0);
+        let mut app = App::new();
+        app.insert_resource(time)
+            .insert_resource(CameraGoal(Some(goal)))
+            .insert_resource(test_view(2.0))
+            .add_systems(Update, ease_camera_toward_goal);
+
+        app.update();
+        assert!(
+            camera_pose(&mut app)
+                .center
+                .abs_diff_eq(Vec2::new(50.0, -20.0), 0.01)
+        );
+        assert_eq!(app.world().resource::<CameraGoal>().0, Some(goal));
+
+        app.world_mut().resource_mut::<ViewTransform>().center = Vec2::new(99.9, -39.9);
+        app.update();
+        assert_eq!(camera_pose(&mut app).center, goal);
+        assert_eq!(app.world().resource::<CameraGoal>().0, None);
+    }
+
+    #[test]
+    fn the_camera_snaps_to_device_pixels_only_when_off_them() {
+        #[derive(Resource, Default)]
+        struct ViewChanged(bool);
+
+        let mut app = App::new();
+        app.insert_resource(Viewport::from_physical(2013, 1190, 1.25))
+            .insert_resource(test_view(2.0))
+            .init_resource::<ViewChanged>()
+            .add_systems(
+                Update,
+                (
+                    snap_camera_to_device_pixels,
+                    |view: Res<ViewTransform>, mut changed: ResMut<ViewChanged>| {
+                        changed.0 = view.is_changed();
+                    },
+                )
+                    .chain(),
+            );
+
+        app.update();
+        // An odd width puts the middle half a device pixel off, 0.2 units at
+        // 1.25 device pixels per logical pixel and 2x.
+        assert!(
+            camera_pose(&mut app)
+                .center
+                .abs_diff_eq(Vec2::new(-0.2, 0.0), 0.000_001)
+        );
+        assert!(app.world().resource::<ViewChanged>().0);
+        app.update();
+        assert!(
+            !app.world().resource::<ViewChanged>().0,
+            "a snapped view is left alone"
+        );
+
+        let even = Viewport::from_physical(2014, 1190, 1.25);
+        assert_eq!(device_pixel_snap(&test_view(2.0), &even), None);
+    }
 }

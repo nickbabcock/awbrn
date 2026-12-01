@@ -794,19 +794,42 @@ mod tests {
             "one target has a red fill and four glass edges"
         );
 
+        let glass = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<(Entity, &Sprite, &Transform), With<AttackTargetHighlight>>()
+                .iter(app.world())
+                .map(|(entity, sprite, transform)| {
+                    (entity, sprite.custom_size, transform.translation.truncate())
+                })
+                .collect::<Vec<_>>()
+        };
+        let unit_glass = glass(&mut app);
         let unit_targets = app.world().resource::<AttackTargets>().clone();
         let tile_target = Pos::new(4, 2);
         app.world_mut().resource_mut::<AttackTargets>().approaches =
             HashMap::from([(tile_target, vec![Pos::new(3, 2)])]);
         app.update();
+        let tile_glass = glass(&mut app);
         assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<AttackTargetHighlight>>()
-                .iter(app.world())
-                .count(),
+            tile_glass.len(),
             5,
             "a legal tile target has the same red glass as a unit target"
         );
+        assert!(
+            unit_glass
+                .iter()
+                .all(|(entity, ..)| app.world().get_entity(*entity).is_err()),
+            "the unit target's glass is gone"
+        );
+        let fill = tile_glass
+            .iter()
+            .find(|(_, size, _)| *size == Some(Vec2::splat(TILE_SIZE)))
+            .unwrap();
+        let center = crate::core::coords::tile_center_world_position(
+            tile_target,
+            app.world().resource::<GameMap>(),
+        );
+        assert_eq!(fill.2, center.to_vec2());
         *app.world_mut().resource_mut::<AttackTargets>() = unit_targets;
 
         let traced = vec![

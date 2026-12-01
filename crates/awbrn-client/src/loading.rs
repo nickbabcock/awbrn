@@ -651,7 +651,9 @@ impl Plugin for LoadingPlugin {
 mod tests {
     use super::*;
     use awbrn_map::Dimensions;
-    use awbrn_types::{AwbwTerrain, Faction as TerrainFaction, PlayerFaction, Property};
+    use awbrn_types::{
+        AwbwTerrain, Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property,
+    };
     use awbw_replay::AwbwDateTime;
     use awbw_replay::game_models::{AwbwGame, CoPower, MatchType};
     use std::collections::HashMap;
@@ -975,5 +977,156 @@ mod tests {
             tags_co_max_spower: None,
             interface: false,
         }
+    }
+
+    fn loading_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            bevy::state::app::StatesPlugin,
+            crate::core::CorePlugin,
+            LoadingPlugin::new(
+                Arc::new(DefaultMapAssetPathResolver),
+                Arc::new(DefaultStaticAssetPathResolver),
+            ),
+        ));
+        app
+    }
+
+    fn states(app: &App) -> (AppState, GameMode) {
+        (
+            *app.world().resource::<State<AppState>>().get(),
+            *app.world().resource::<State<GameMode>>().get(),
+        )
+    }
+
+    /// An Orange Star HQ beside a Blue Moon HQ.
+    fn two_hq_document() -> ValidatedMapDocument {
+        awbrn_map::AwbrnMapDocument::from_awbw_map(
+            &AwbwMap::parse_txt("42,47").unwrap(),
+            awbrn_map::AwbrnMapMetadata {
+                name: "Two HQs".to_string(),
+                author: "test".to_string(),
+                player_count: 2,
+            },
+        )
+        .validate()
+        .unwrap()
+    }
+
+    fn hq_owners(app: &App) -> Vec<Option<GraphicalTerrain>> {
+        let game_map = app.world().resource::<GameMap>();
+        (0..2)
+            .map(|x| game_map.terrain_at(Pos::new(x, 0)))
+            .collect()
+    }
+
+    fn hq(faction: PlayerFaction) -> Option<GraphicalTerrain> {
+        Some(GraphicalTerrain::Property(Property::HQ(faction)))
+    }
+
+    #[test]
+    fn a_match_map_loads_into_the_game() {
+        let mut app = loading_app();
+        app.insert_resource(PendingMatchMap(two_hq_document()));
+
+        // Detect, load, complete, enter the game.
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(
+            hq_owners(&app),
+            [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
+        );
+        assert!(!app.world().contains_resource::<PendingMatchMap>());
+        assert!(!app.world().contains_resource::<PendingLoadedMatchMap>());
+    }
+
+    #[test]
+    fn a_live_match_draws_each_seats_army() {
+        let document = two_hq_document();
+        let armies = [PlayerFaction::OrangeStar, PlayerFaction::YellowComet];
+        let seat = |faction| awbrn_game::PlayerSetup {
+            faction,
+            team: None,
+            starting_funds: 1000,
+            co: awbrn_types::Co::Andy,
+        };
+        let state = awbrn_game::state_from_setup(&awbrn_game::GameSetup {
+            map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
+            players: armies.map(seat).to_vec(),
+            fog_enabled: false,
+            rng_seed: 1,
+            unit_bans: Vec::new(),
+            lab_units: Vec::new(),
+        })
+        .unwrap();
+        let viewer = awbrn_game::semantic_player_id(0);
+        let observation =
+            awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, &viewer).unwrap();
+        let players = armies
+            .iter()
+            .enumerate()
+            .map(|(seat, army)| LiveMatchPlayer {
+                player_id: seat as u32,
+                faction_id: army.id(),
+            })
+            .collect();
+        let mut app = loading_app();
+        app.add_systems(
+            OnEnter(LoadingState::Complete),
+            crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
+        );
+        app.insert_resource(PendingLiveMatch {
+            map: document,
+            players,
+            observation,
+        });
+
+        // Detect, load, complete, enter the game.
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        // Nobody picked Blue Moon, so its HQ is Yellow Comet's.
+        assert_eq!(
+            hq_owners(&app),
+            [
+                hq(PlayerFaction::OrangeStar),
+                hq(PlayerFaction::YellowComet)
+            ]
+        );
+        assert!(!app.world().contains_resource::<LiveMatchBootstrap>());
+        assert_eq!(
+            app.world()
+                .get_resource::<awbrn_bevy::replay::ReplayViewpoint>(),
+            Some(&awbrn_bevy::replay::ReplayViewpoint::Player(viewer))
+        );
+        assert!(!app.world().contains_resource::<PendingLiveMatch>());
+    }
+
+    #[test]
+    fn a_new_game_requests_its_map_by_id() {
+        let mut app = loading_app();
+        app.insert_resource(PendingGameStart(7));
+
+        app.update();
+        app.update();
+
+        assert_eq!(states(&app), (AppState::Loading, GameMode::Game));
+        assert_eq!(
+            *app.world().resource::<State<LoadingState>>().get(),
+            LoadingState::LoadingAssets
+        );
+        let handle = app.world().resource::<MapAssetHandle>().id();
+        let path = app.world().resource::<AssetServer>().get_path(handle);
+        assert_eq!(path.unwrap().to_string(), "maps/7.json");
+        assert!(!app.world().contains_resource::<PendingGameStart>());
     }
 }

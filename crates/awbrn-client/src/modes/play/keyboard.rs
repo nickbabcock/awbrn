@@ -843,7 +843,19 @@ mod tests {
         press_key_repeat(&mut app, KeyCode::ArrowRight, true);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 2)));
 
+        press_key_repeat(&mut app, KeyCode::Enter, true);
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "a repeat proposes nothing"
+        );
+        assert_eq!(app.world().resource::<PendingMoveDestination>().0, None);
+
         press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
         press_key_repeat(&mut app, KeyCode::Enter, true);
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),

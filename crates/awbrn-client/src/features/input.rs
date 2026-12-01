@@ -1254,4 +1254,47 @@ mod tests {
 
         assert!(app.world().resource::<PointerState>().primary.is_none());
     }
+
+    #[test]
+    fn the_board_projection_maps_canvas_points_and_tiles_both_ways() {
+        let mut world = World::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            Dimensions::new(3, 2),
+            GraphicalTerrain::Plain,
+        ));
+        world.insert_resource(game_map);
+        world.insert_resource(Viewport::from_physical(400, 300, 1.0));
+        world.insert_resource(ViewTransform {
+            center: Vec2::new(16.0, -8.0),
+            scale: 2.0,
+        });
+        let project = |world: &mut World, pointer: Option<Vec2>| {
+            world.insert_resource(PointerPosition(pointer));
+            world
+                .run_system_once(|projection: BoardProjection| {
+                    (
+                        projection.world_at(Vec2::new(220.0, 140.0)),
+                        projection.world_at(Vec2::new(401.0, 150.0)),
+                        projection.tile_viewport(Pos::new(2, 1)),
+                        projection.pointer_tile(),
+                    )
+                })
+                .unwrap()
+        };
+
+        // Tile (2, 1) of a 3x2 board is centered on world (16, -16), 8 units
+        // below the view's center at (16, -8): 16 px below the middle at 2x.
+        let (world_at, past_the_edge, tile_viewport, pointer_tile) =
+            project(&mut world, Some(Vec2::new(200.0, 166.0)));
+        assert_eq!(world_at, Some(Vec2::new(26.0, -3.0)));
+        assert_eq!(past_the_edge, None);
+        assert_eq!(tile_viewport, Some(Vec2::new(200.0, 166.0)));
+        assert_eq!(pointer_tile, Some(Pos::new(2, 1)));
+
+        // (0, 0) is inside an empty canvas, so to_world must refuse it.
+        world.insert_resource(Viewport::default());
+        let (world_at, _, tile_viewport, pointer_tile) = project(&mut world, Some(Vec2::ZERO));
+        assert_eq!((world_at, tile_viewport, pointer_tile), (None, None, None));
+    }
 }
