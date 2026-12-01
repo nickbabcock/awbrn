@@ -33,12 +33,14 @@ use crate::features::event_bus;
 use crate::loading::{
     DefaultStaticAssetPathResolver, LoadingPlugin, MapAssetPathResolver, StaticAssetPathResolver,
 };
+use crate::textures::TextureSource;
 use bevy::prelude::*;
 use std::sync::Arc;
 
 pub struct AwbrnPlugin {
     map_resolver: Arc<dyn MapAssetPathResolver>,
     static_asset_resolver: Arc<dyn StaticAssetPathResolver>,
+    texture_source: TextureSource,
 }
 
 impl std::fmt::Debug for AwbrnPlugin {
@@ -52,6 +54,7 @@ impl AwbrnPlugin {
         Self {
             map_resolver,
             static_asset_resolver: Arc::new(DefaultStaticAssetPathResolver),
+            texture_source: TextureSource::default(),
         }
     }
 
@@ -62,6 +65,11 @@ impl AwbrnPlugin {
         self.static_asset_resolver = static_asset_resolver;
         self
     }
+
+    pub fn with_texture_source(mut self, texture_source: TextureSource) -> Self {
+        self.texture_source = texture_source;
+        self
+    }
 }
 
 impl Default for AwbrnPlugin {
@@ -69,6 +77,7 @@ impl Default for AwbrnPlugin {
         Self {
             map_resolver: Arc::new(crate::loading::DefaultMapAssetPathResolver),
             static_asset_resolver: Arc::new(DefaultStaticAssetPathResolver),
+            texture_source: TextureSource::default(),
         }
     }
 }
@@ -80,7 +89,8 @@ impl Plugin for AwbrnPlugin {
             LoadingPlugin::new(
                 Arc::clone(&self.map_resolver),
                 Arc::clone(&self.static_asset_resolver),
-            ),
+            )
+            .with_texture_source(self.texture_source),
             crate::features::FeaturesPlugin,
             crate::projection::ClientProjectionPlugin,
             crate::visuals::VisualsPlugin,

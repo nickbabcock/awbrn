@@ -6,12 +6,13 @@ use awbrn_client::draw_list::{
     DrawChange, DrawFlags, DrawFrame, DrawGlobals, DrawList, DrawListPlugin, DrawNode, DrawView,
     NodeId, TextureFilter, TextureId, update_draw_list_now,
 };
+use awbrn_client::textures::TextureKey;
 use bevy::image::ImageFilterMode;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Texture {
-    Path(String, TextureFilter),
+    Key(TextureKey, TextureFilter),
     Pixels {
         width: u32,
         height: u32,
@@ -34,8 +35,8 @@ impl Model {
         for change in frame.changes {
             match change {
                 DrawChange::Reset => *self = Model::default(),
-                DrawChange::TexturePath { id, path, filter } => {
-                    let texture = Texture::Path(path.clone(), *filter);
+                DrawChange::TextureKey { id, key, filter } => {
+                    let texture = Texture::Key(*key, *filter);
                     assert!(self.textures.insert(*id, texture).is_none());
                 }
                 DrawChange::TexturePixels {
@@ -91,7 +92,7 @@ pub struct LastFrame {
 }
 
 pub fn add_model(app: &mut App) {
-    app.add_plugins(DrawListPlugin::default())
+    app.add_plugins(DrawListPlugin)
         .init_resource::<Model>()
         .init_resource::<LastFrame>()
         .add_systems(Last, apply_frame);
@@ -215,10 +216,13 @@ pub fn check(app: &mut App) {
     let world = app.world();
     let model = world.resource::<Model>();
     for texture in model.textures.values() {
-        if let Texture::Path(path, filter) = texture {
+        if let Texture::Key(key, filter) = texture {
+            let handle = world.resource::<KeyedTextures>().get(*key);
+            let image = world.resource::<Assets<Image>>().get(handle).unwrap();
             assert_eq!(
-                *filter, default_filter,
-                "{path} samples as the app's default"
+                *filter,
+                sampler_filter(&image.sampler, default_filter),
+                "{key:?} samples as its image does"
             );
         }
     }
@@ -236,6 +240,13 @@ fn filter_of(mode: ImageFilterMode) -> TextureFilter {
     match mode {
         ImageFilterMode::Nearest => TextureFilter::Nearest,
         ImageFilterMode::Linear => TextureFilter::Linear,
+    }
+}
+
+fn sampler_filter(sampler: &ImageSampler, default_filter: TextureFilter) -> TextureFilter {
+    match sampler {
+        ImageSampler::Default => default_filter,
+        ImageSampler::Descriptor(d) => filter_of(d.mag_filter),
     }
 }
 
@@ -283,18 +294,23 @@ fn size_text(size: Option<Vec2>) -> String {
 /// What Bevy draws for `entity`, resolved as Bevy's sprite renderer does.
 fn bevy_line(world: &World, entity: Entity, default_filter: TextureFilter) -> String {
     let sprite = world.get::<Sprite>(entity).unwrap();
-    let made = (sprite.image != Handle::default())
-        && (world.resource::<AssetServer>())
-            .get_path(sprite.image.id())
-            .is_none();
-    // The draw list hides a made image it cannot send, and a quad with no area.
+    let keyed = (world.resource::<KeyedTextures>()).key(sprite.image.id());
+    let path = (world.resource::<AssetServer>()).get_path(sprite.image.id());
+    let made = sprite.image != Handle::default() && keyed.is_none() && path.is_none();
+    // The draw list hides an image loaded by path without a key, a sheet not
+    // loaded yet, a made image it cannot send, and a quad with no area.
     let mut drawable = true;
     let image = match world.resource::<Assets<Image>>().get(&sprite.image) {
+        _ if keyed.is_none() && path.is_some() => {
+            drawable = false;
+            "blank".to_string()
+        }
+        None if keyed.is_some() => {
+            drawable = false;
+            "blank".to_string()
+        }
         Some(image) if made => {
-            let filter = match &image.sampler {
-                ImageSampler::Default => default_filter,
-                ImageSampler::Descriptor(d) => filter_of(d.mag_filter),
-            };
+            let filter = sampler_filter(&image.sampler, default_filter);
             let descriptor = &image.texture_descriptor;
             let texels = (image.width() * image.height()) as usize;
             drawable &= descriptor.format == wgpu_types::TextureFormat::Rgba8UnormSrgb
@@ -369,10 +385,7 @@ fn bevy_line(world: &World, entity: Entity, default_filter: TextureFilter) -> St
 fn model_line(model: &Model, node: &DrawNode) -> String {
     let image = match model.texture(node.texture) {
         None => "blank".to_string(),
-        Some(Texture::Path(path, _)) => path
-            .strip_prefix(MISSING_TEXTURES)
-            .unwrap_or(path)
-            .to_string(),
+        Some(Texture::Key(key, _)) => key.path().to_string(),
         Some(Texture::Pixels {
             width,
             height,
@@ -460,44 +473,35 @@ fn the_draw_list_keeps_up_frame_by_frame() {
     check(&mut app);
 }
 
-/// A texture whose last sprite goes and comes back, with a fresh draw list
-/// checked every frame in between, is registered once and never removed.
+/// An image loaded by path rather than by key is hidden and never sent,
+/// with a fresh draw list checked every frame.
 #[test]
-fn a_texture_that_comes_back_is_sent_once() {
+fn an_image_loaded_by_path_is_hidden() {
     let mut app = replay_app(D_DAY);
     app.insert_resource(FreshEveryFrame);
     let image: Handle<Image> = app
         .world()
         .resource::<AssetServer>()
         .load("textures/zzz.png");
-    let texture_changes = |app: &App| -> Vec<DrawChange> {
-        let changes = app.world().resource::<LastFrame>().changes.iter();
-        let textures = changes.filter(|change| {
-            matches!(
-                change,
-                DrawChange::TexturePath { .. }
-                    | DrawChange::TexturePixels { .. }
-                    | DrawChange::TextureRemove { .. }
-            )
-        });
-        textures.cloned().collect()
-    };
-    let sprite = app
-        .world_mut()
-        .spawn(Sprite::from_image(image.clone()))
-        .id();
+    let sprite = app.world_mut().spawn(Sprite::from_image(image)).id();
     frames(&mut app, 1);
-    let first = texture_changes(&app);
-    assert!(
-        matches!(&*first, [DrawChange::TexturePath { path, .. }] if path.ends_with("zzz.png")),
-        "{first:?}"
+    let changes = &app.world().resource::<LastFrame>().changes;
+    let textures = changes.iter().filter(|change| {
+        matches!(
+            change,
+            DrawChange::TextureKey { .. }
+                | DrawChange::TexturePixels { .. }
+                | DrawChange::TextureRemove { .. }
+        )
+    });
+    assert_eq!(textures.count(), 0, "{changes:?}");
+    let list = app.world().resource::<DrawList>();
+    let node = app.world().resource::<Model>().nodes[&list.id(sprite).unwrap()];
+    assert_eq!(
+        (node.texture, node.flags),
+        (TextureId::WHITE, DrawFlags::empty())
     );
-    app.world_mut().despawn(sprite);
-    frames(&mut app, 1);
-    assert_eq!(texture_changes(&app), []);
-    app.world_mut().spawn(Sprite::from_image(image));
-    frames(&mut app, 1);
-    assert_eq!(texture_changes(&app), []);
+    check(&mut app);
 }
 
 /// Sprites the draw list hides print as the wire carries them.
@@ -530,10 +534,9 @@ fn hidden_sprites_print_as_the_wire_does() {
 #[test]
 fn a_sprite_at_its_own_size_is_placed_too() {
     let mut app = replay_app(D_DAY);
-    let image: Handle<Image> = app
-        .world()
-        .resource::<AssetServer>()
-        .load("textures/zzz.png");
+    let image = (app.world().resource::<KeyedTextures>())
+        .get(TextureKey::Units)
+        .clone();
     app.world_mut().spawn((
         Sprite::from_image(image),
         Transform::from_xyz(3.0, -5.0, 7.0).with_rotation(Quat::from_rotation_z(0.3)),

@@ -13,6 +13,7 @@ import init, {
   type GameEvent,
   type MovePlannerSetup,
   type MovePlannerSummary,
+  type TextureKey,
   BevyApp,
 } from "#/wasm/awbrn_wasm.js";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
@@ -268,7 +269,7 @@ export const loadEditorPalette = async (factionCode: string | null): Promise<Edi
 export const createGame = async (
   canvas: OffscreenCanvas,
   display: CanvasDisplay,
-  assetPaths: ReadonlyMap<string, string>,
+  assetPaths: ReadonlyMap<TextureKey, string>,
   inputConfig: SharedCanvasInputConfig,
   onEvents: (events: GameEvent[]) => void,
 ) => {

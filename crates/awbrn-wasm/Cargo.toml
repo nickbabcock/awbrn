@@ -11,8 +11,8 @@ workspace = true
 
 [features]
 default = ["bevy-render"]
-# Bevy draws the board. Without it the build has no renderer.
-# Images don't load without it either: PNG decoding comes with it.
+# Bevy draws the board. Without it the build has no renderer, and blank images
+# stand in for the texture sheets, as PNG decoding comes with it.
 bevy-render = [
     "bevy/bevy_core_pipeline",
     "bevy/bevy_render",
@@ -49,7 +49,7 @@ serde.workspace = true
 serde-wasm-bindgen.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Url"] }
+web-sys.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

@@ -10,6 +10,7 @@ pub mod loading;
 pub mod modes;
 pub mod projection;
 pub mod replay_archive;
+pub mod textures;
 pub mod visuals;
 
 pub use awbrn_plugin::AwbrnPlugin;

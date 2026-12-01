@@ -82,10 +82,10 @@ impl Plugin for VisualsPlugin {
 
 fn setup_unit_atlas(
     mut commands: Commands,
-    asset_loader: crate::loading::ClientAssetLoader,
+    textures: Res<crate::textures::KeyedTextures>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    let texture = asset_loader.load_unit_texture();
+    let texture = textures.get(crate::textures::TextureKey::Units).clone();
     let layout = TextureAtlasLayout::from_grid(
         UVec2::new(
             awbrn_content::UNIT_SPRITE_WIDTH,

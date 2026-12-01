@@ -1,6 +1,7 @@
 use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
+use crate::textures::{KeyedTextures, TextureKey, TextureSource, placeholder_textures};
 use crate::visuals::UiAtlasResource;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::co_portrait_by_awbw_id;
@@ -9,7 +10,7 @@ use awbw_replay::game_models::AwbwPlayer;
 use awbw_replay::{AwbwReplay, game_models::AwbwBuilding};
 use awvm::semantic::{Observation, ObservedTransition, PlayerId};
 use bevy::ecs::system::SystemParam;
-use bevy::image::{ImageLoaderSettings, ImageSampler};
+use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -30,9 +31,9 @@ impl MapAssetPathResolver for DefaultMapAssetPathResolver {
     }
 }
 
-/// Trait for resolving static asset paths from logical asset keys.
+/// Trait for resolving where each texture sheet loads from.
 pub trait StaticAssetPathResolver: Send + Sync + 'static {
-    fn resolve_path(&self, logical_path: &str) -> String;
+    fn resolve_path(&self, key: TextureKey) -> String;
 }
 
 /// Default implementation of StaticAssetPathResolver.
@@ -40,8 +41,8 @@ pub trait StaticAssetPathResolver: Send + Sync + 'static {
 pub struct DefaultStaticAssetPathResolver;
 
 impl StaticAssetPathResolver for DefaultStaticAssetPathResolver {
-    fn resolve_path(&self, logical_path: &str) -> String {
-        logical_path.to_string()
+    fn resolve_path(&self, key: TextureKey) -> String {
+        key.path().to_string()
     }
 }
 
@@ -203,29 +204,14 @@ impl ClientAssetLoader<'_> {
         self.asset_server.load(asset_path)
     }
 
-    fn load_static<A: Asset>(&self, logical_path: &str) -> Handle<A> {
-        let asset_path = self.static_resolver.0.resolve_path(logical_path);
-        self.asset_server.load(asset_path)
-    }
-
-    pub fn load_ui_texture(&self) -> Handle<Image> {
-        self.load_static("textures/ui.png")
-    }
-
-    pub fn load_unit_texture(&self) -> Handle<Image> {
-        self.load_static("textures/units.png")
-    }
-
-    pub fn load_terrain_texture(&self) -> Handle<Image> {
-        let asset_path = self.static_resolver.0.resolve_path("textures/tiles.png");
-        // The backdrop repeats a crop of one frame, which a linear sampler
-        // would blend with its neighbors in the sheet.
+    pub fn load_texture(&self, key: TextureKey) -> Handle<Image> {
+        let sampler = key.sampler();
         self.asset_server
             .load_builder()
-            .with_settings(|settings: &mut ImageLoaderSettings| {
-                settings.sampler = ImageSampler::nearest();
+            .with_settings(move |settings: &mut ImageLoaderSettings| {
+                settings.sampler = sampler.clone();
             })
-            .load(asset_path)
+            .load(self.static_resolver.0.resolve_path(key))
     }
 }
 
@@ -563,15 +549,18 @@ fn replay_loaded_player(player: &AwbwPlayer, team_game: bool) -> ReplayLoadedPla
     }
 }
 
-// Built at startup, like the unit and terrain atlases, so the texture is in
-// flight before any board loads.
+// Before startup, so every texture is in flight before any board loads.
+fn load_textures(mut commands: Commands, asset_loader: ClientAssetLoader) {
+    commands.insert_resource(KeyedTextures::from_fn(|key| asset_loader.load_texture(key)));
+}
+
 fn setup_ui_atlas(
     mut commands: Commands,
-    asset_loader: ClientAssetLoader,
+    textures: Res<KeyedTextures>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
     commands.insert_resource(UiAtlasResource {
-        texture: asset_loader.load_ui_texture(),
+        texture: textures.get(TextureKey::Ui).clone(),
         layout: texture_atlas_layouts.add(crate::visuals::ui_atlas_layout()),
     });
 }
@@ -584,7 +573,7 @@ fn retry_failed_ui_texture(
     atlas: Res<UiAtlasResource>,
 ) {
     if asset_server.load_state(&atlas.texture).is_failed() {
-        asset_loader.load_ui_texture();
+        asset_loader.load_texture(TextureKey::Ui);
     }
 }
 
@@ -595,6 +584,7 @@ pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppStat
 pub struct LoadingPlugin {
     map_resolver: Arc<dyn MapAssetPathResolver>,
     static_asset_resolver: Arc<dyn StaticAssetPathResolver>,
+    texture_source: TextureSource,
 }
 
 impl std::fmt::Debug for LoadingPlugin {
@@ -611,12 +601,22 @@ impl LoadingPlugin {
         Self {
             map_resolver,
             static_asset_resolver,
+            texture_source: TextureSource::default(),
         }
+    }
+
+    pub fn with_texture_source(mut self, texture_source: TextureSource) -> Self {
+        self.texture_source = texture_source;
+        self
     }
 }
 
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
+        match self.texture_source {
+            TextureSource::AssetServer => app.add_systems(PreStartup, load_textures),
+            TextureSource::Placeholder => app.add_systems(PreStartup, placeholder_textures),
+        };
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
             .insert_resource(MapPathResolver(Arc::clone(&self.map_resolver)))
             .insert_resource(StaticPathResolver(Arc::clone(&self.static_asset_resolver)))
@@ -663,15 +663,15 @@ mod tests {
     use std::collections::HashMap;
 
     struct MappingStaticAssetPathResolver {
-        entries: HashMap<String, String>,
+        entries: HashMap<TextureKey, String>,
     }
 
     impl StaticAssetPathResolver for MappingStaticAssetPathResolver {
-        fn resolve_path(&self, logical_path: &str) -> String {
+        fn resolve_path(&self, key: TextureKey) -> String {
             self.entries
-                .get(logical_path)
+                .get(&key)
                 .cloned()
-                .unwrap_or_else(|| logical_path.to_string())
+                .unwrap_or_else(|| key.path().to_string())
         }
     }
 
@@ -689,7 +689,7 @@ mod tests {
                 Arc::new(DefaultMapAssetPathResolver),
                 Arc::new(MappingStaticAssetPathResolver {
                     entries: HashMap::from([(
-                        "textures/ui.png".to_string(),
+                        TextureKey::Ui,
                         "textures/no-such-ui.png".to_string(),
                     )]),
                 }),
@@ -724,20 +724,20 @@ mod tests {
     fn default_static_asset_resolver_returns_logical_path() {
         let resolver = DefaultStaticAssetPathResolver;
 
-        assert_eq!(resolver.resolve_path("textures/ui.png"), "textures/ui.png");
+        assert_eq!(resolver.resolve_path(TextureKey::Ui), "textures/ui.png");
     }
 
     #[test]
     fn mapping_static_asset_resolver_returns_override_when_present() {
         let resolver = MappingStaticAssetPathResolver {
             entries: HashMap::from([(
-                "textures/ui.png".to_string(),
+                TextureKey::Ui,
                 "https://cdn.example.com/ui-123.png".to_string(),
             )]),
         };
 
         assert_eq!(
-            resolver.resolve_path("textures/ui.png"),
+            resolver.resolve_path(TextureKey::Ui),
             "https://cdn.example.com/ui-123.png"
         );
     }
@@ -748,7 +748,7 @@ mod tests {
             entries: HashMap::new(),
         };
 
-        assert_eq!(resolver.resolve_path("textures/ui.png"), "textures/ui.png");
+        assert_eq!(resolver.resolve_path(TextureKey::Ui), "textures/ui.png");
     }
 
     #[test]

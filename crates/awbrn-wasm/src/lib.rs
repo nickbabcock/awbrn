@@ -1,4 +1,5 @@
 use awbrn_client::features::event_bus::player_id_from_js;
+use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
     DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
@@ -196,26 +197,40 @@ pub struct MouseButtonEvent {
 #[derive(Clone, Debug, Deserialize, Serialize, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct GameAssetConfig {
-    static_asset_urls: BTreeMap<String, String>,
+    static_asset_urls: BTreeMap<TextureKey, String>,
 }
 
 struct WasmStaticAssetPathResolver {
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<TextureKey, String>,
 }
 
 impl WasmStaticAssetPathResolver {
-    fn new(entries: BTreeMap<String, String>) -> Self {
+    fn new(entries: BTreeMap<TextureKey, String>) -> Self {
         Self { entries }
     }
 }
 
 impl StaticAssetPathResolver for WasmStaticAssetPathResolver {
-    fn resolve_path(&self, logical_path: &str) -> String {
+    fn resolve_path(&self, key: TextureKey) -> String {
         self.entries
-            .get(logical_path)
+            .get(&key)
             .cloned()
-            .unwrap_or_else(|| logical_path.to_string())
+            .unwrap_or_else(|| key.path().to_string())
     }
+}
+
+/// Only Bevy's renderer decodes PNGs; without it, blank sheets stand in.
+const TEXTURE_SOURCE: TextureSource = if cfg!(feature = "bevy-render") {
+    TextureSource::AssetServer
+} else {
+    TextureSource::Placeholder
+};
+
+fn awbrn_plugin(static_asset_urls: BTreeMap<TextureKey, String>) -> AwbrnPlugin {
+    let resolver = WasmStaticAssetPathResolver::new(static_asset_urls);
+    AwbrnPlugin::new(Arc::new(WasmMapAssetPathResolver))
+        .with_static_asset_resolver(Arc::new(resolver))
+        .with_texture_source(TEXTURE_SOURCE)
 }
 
 struct WasmMapAssetPathResolver;
@@ -287,54 +302,6 @@ pub struct DrawNodeLayout(awbrn_client::draw_list::NodeLayout);
 pub fn draw_node_layout() -> Result<Ts<DrawNodeLayout>, JsError> {
     let layout = DrawNodeLayout(awbrn_client::draw_list::DrawNode::layout());
     Ts::from_rust(&layout).map_err(|error| JsError::new(&error.to_string()))
-}
-
-/// The absolute URL Bevy's asset server fetches for `path`. A label is
-/// dropped, so two labeled images of one file would share a URL.
-#[cfg(feature = "draw-list")]
-fn texture_url(path: &bevy::asset::AssetPath) -> String {
-    static LABELED: std::sync::Once = std::sync::Once::new();
-    if path.label().is_some() {
-        LABELED.call_once(|| warn!("The draw list sends {path} without its label"));
-    }
-    absolute_url(&fetch_path(path))
-}
-
-/// What the reader for `path`'s source fetches: its root and the path joined
-/// as a URL, so a rooted path replaces the root, as Bevy's readers have it.
-#[cfg(feature = "draw-list")]
-fn fetch_path(path: &bevy::asset::AssetPath) -> String {
-    use bevy::asset::io::AssetSourceId;
-    let file = path.path().to_string_lossy();
-    if file.starts_with('/') {
-        return file.into_owned();
-    }
-    let root = match path.source() {
-        AssetSourceId::Default => ASSET_ROOT.to_string(),
-        AssetSourceId::Name(name) if &**name == AWBW_API_ASSET_SOURCE => "/".to_string(),
-        // http and https, whose paths are the rest of a URL.
-        AssetSourceId::Name(scheme) => format!("{scheme}://"),
-    };
-    if root.ends_with('/') {
-        format!("{root}{file}")
-    } else {
-        format!("{root}/{file}")
-    }
-}
-
-/// `url` resolved against this context's location, as `fetch` resolves it.
-#[cfg(all(feature = "draw-list", target_arch = "wasm32"))]
-fn absolute_url(url: &str) -> String {
-    let location = js_sys::Reflect::get(&js_sys::global(), &"location".into());
-    let base = location.and_then(|location| js_sys::Reflect::get(&location, &"href".into()));
-    let base = base.ok().and_then(|base| base.as_string());
-    let resolved = base.and_then(|base| web_sys::Url::new_with_base(url, &base).ok());
-    resolved.map_or_else(|| url.to_string(), |resolved| resolved.href())
-}
-
-#[cfg(all(feature = "draw-list", not(target_arch = "wasm32")))]
-fn absolute_url(url: &str) -> String {
-    url.to_string()
 }
 
 #[cfg(feature = "draw-list")]
@@ -418,16 +385,9 @@ impl BevyApp {
         #[cfg(feature = "bevy-render")]
         app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
 
-        let awbrn_plugin = AwbrnPlugin::new(Arc::new(WasmMapAssetPathResolver))
-            .with_static_asset_resolver(Arc::new(WasmStaticAssetPathResolver::new(
-                asset_config.static_asset_urls,
-            )));
-
-        app.add_plugins(awbrn_plugin);
+        app.add_plugins(awbrn_plugin(asset_config.static_asset_urls));
         #[cfg(feature = "draw-list")]
-        app.add_plugins(awbrn_client::draw_list::DrawListPlugin::with_texture_url(
-            texture_url,
-        ));
+        app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -1195,22 +1155,85 @@ fn setup_added_window(
     commands.entity(entity).insert(handle);
 }
 
-#[cfg(all(test, feature = "draw-list"))]
-mod draw_list_tests {
-    use super::texture_url;
-    use bevy::asset::AssetPath;
+#[cfg(all(test, feature = "draw-list", not(feature = "bevy-render")))]
+mod renderless_tests {
+    use super::*;
+    use awbrn_client::core::AppState;
+    use awbrn_client::draw_list::{DrawChange, DrawFlags, DrawList, DrawListPlugin, TextureFilter};
+    use awbrn_types::{Unit, VisualHp};
 
     #[test]
-    fn a_texture_url_reads_where_the_asset_source_does() {
-        let url = |path| texture_url(&AssetPath::parse(path));
-        assert_eq!(url("textures/ui.png"), "../../assets/textures/ui.png");
+    fn a_renderless_board_loads_and_draws_every_sheet_by_key() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            bevy::state::app::StatesPlugin,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            },
+            TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::mesh::MeshPlugin,
+            awbrn_plugin(BTreeMap::new()),
+            DrawListPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.insert_resource(awbrn_client::PendingEditorMap(AwbwMap::new(
+            Dimensions::new(3, 3),
+            AwbwTerrain::Plain,
+        )));
+        let in_game =
+            |app: &App| *app.world().resource::<State<AppState>>().get() == AppState::InGame;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(in_game(&app));
+
+        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        queue.push(EditorCommand::SetBrush {
+            brush: Brush::Unit {
+                unit: Unit::Tank,
+                faction: FactionCode::new(PlayerFaction::OrangeStar),
+                // Damaged, so a health digit shows from the UI sheet.
+                hp: VisualHp::new(5),
+            },
+        });
+        queue.push(EditorCommand::Paint {
+            position: Pos::new(1, 1),
+        });
+        // A frame to apply the edit, one to draw what it spawned.
+        for _ in 0..2 {
+            app.update();
+        }
+
+        let mut list = app.world_mut().resource_mut::<DrawList>();
+        let frame = list.drain();
+        let mut keys: Vec<_> = (frame.changes.iter())
+            .filter_map(|change| match change {
+                DrawChange::TextureKey { id, key, filter } => {
+                    let shown = frame.upserts().any(|(_, node)| {
+                        node.texture == *id && node.flags.contains(DrawFlags::VISIBLE)
+                    });
+                    Some((*key, *filter, shown))
+                }
+                _ => None,
+            })
+            .collect();
+        keys.sort_by_key(|&(key, ..)| key);
         assert_eq!(
-            url("https://cdn.test/ui.png#frame"),
-            "https://cdn.test/ui.png"
+            keys,
+            [
+                (TextureKey::Tiles, TextureFilter::Nearest, true),
+                (TextureKey::Units, TextureFilter::Nearest, true),
+                (TextureKey::Ui, TextureFilter::Nearest, true),
+            ]
         );
-        assert_eq!(url("awbw_api://api/ui.png"), "/api/ui.png");
-        // Bevy's readers join, so a rooted path replaces the root.
-        assert_eq!(url("/textures/ui.png"), "/textures/ui.png");
-        assert_eq!(url("awbw_api:///api/ui.png"), "/api/ui.png");
     }
 }

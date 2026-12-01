@@ -37,6 +37,7 @@ use awbrn_client::modes::play::{
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
+use awbrn_client::textures::{KeyedTextures, TextureSource};
 use awbrn_client::visuals::fog_overlay::FogOverlayTile;
 use awbrn_client::visuals::map::MapBackdrop;
 use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
@@ -44,7 +45,6 @@ use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
     MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
-    StaticAssetPathResolver,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos};
@@ -72,18 +72,6 @@ impl MapAssetPathResolver for FixtureMaps {
     }
 }
 
-const MISSING_TEXTURES: &str = "scene-baseline-missing/";
-
-/// Points every texture at nothing, so a checkout with generated textures
-/// draws the same as one without.
-struct NoTextures;
-
-impl StaticAssetPathResolver for NoTextures {
-    fn resolve_path(&self, logical_path: &str) -> String {
-        format!("{MISSING_TEXTURES}{logical_path}")
-    }
-}
-
 fn scene_app() -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -105,7 +93,9 @@ fn scene_app() -> App {
         bevy::camera::visibility::VisibilityPlugin,
         // The visibility pass reads mesh assets, even with no meshes.
         bevy::mesh::MeshPlugin,
-        AwbrnPlugin::new(Arc::new(FixtureMaps)).with_static_asset_resolver(Arc::new(NoTextures)),
+        // Blank sheets, so a checkout with generated textures draws the same
+        // as one without.
+        AwbrnPlugin::new(Arc::new(FixtureMaps)).with_texture_source(TextureSource::Placeholder),
     ));
     draw_list::add_model(&mut app);
     // Some board answers are only worked out for a page that listens, so
@@ -283,18 +273,17 @@ fn shown(world: &World, entity: Entity) -> &'static str {
     }
 }
 
-/// An image by the path it was asked for, or by its pixels and how they are
-/// sampled when it was made in memory.
+/// An image by its key's path or the path it was asked for, or by its
+/// pixels and how they are sampled when it was made in memory.
 fn image_name(world: &World, image: &Handle<Image>) -> String {
     if *image == Handle::default() {
         return "blank".to_string();
     }
+    if let Some(key) = world.resource::<KeyedTextures>().key(image.id()) {
+        return key.path().to_string();
+    }
     if let Some(path) = world.resource::<AssetServer>().get_path(image.id()) {
-        let path = path.to_string();
-        return path
-            .strip_prefix(MISSING_TEXTURES)
-            .unwrap_or(&path)
-            .to_string();
+        return path.to_string();
     }
     let Some(image) = world.resource::<Assets<Image>>().get(image) else {
         return "unknown-image".to_string();

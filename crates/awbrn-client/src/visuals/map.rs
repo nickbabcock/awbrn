@@ -1,8 +1,8 @@
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
 use crate::core::{AppState, DrawLayer};
 use crate::features::weather::CurrentWeather;
-use crate::loading::ClientAssetLoader;
 use crate::projection::{ClientProjectionSet, ProjectedTerrainRenderState};
+use crate::textures::{KeyedTextures, TextureKey};
 use crate::visuals::TerrainAtlasResource;
 use crate::visuals::animation::TerrainAnimation;
 use awbrn_bevy::world::GameMap;
@@ -16,10 +16,10 @@ pub struct MapBackdrop;
 
 pub(crate) fn setup_terrain_atlas(
     mut commands: Commands,
-    asset_loader: ClientAssetLoader,
+    textures: Res<KeyedTextures>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    let texture = asset_loader.load_terrain_texture();
+    let texture = textures.get(TextureKey::Tiles).clone();
     let layout = texture_atlas_layouts.add(TextureAtlasLayout::from_grid(
         UVec2::new(
             awbrn_content::TERRAIN_SPRITE_WIDTH,

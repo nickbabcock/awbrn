@@ -16,12 +16,17 @@
 //! backend decodes them and the texels to linear light, tints and blends
 //! there, and encodes the result; the fog and the editor marks rely on it.
 //!
-//! Left for later: textures loaded by path are never unregistered; as in
-//! Bevy, atlas layouts are read when a sprite changes, not when they do; and
-//! the wasm export is tested from Rust only, until a JS applier has a fixture.
+//! A texture sheet is registered by its [`TextureKey`] once its image exists,
+//! and the backend brings its own pixels; an image made in memory is sent as
+//! pixels; an image loaded by path without a key is hidden.
+//!
+//! Left for later: as in Bevy, atlas layouts are read when a sprite changes,
+//! not when they do; and the wasm export is tested from Rust only, until a JS
+//! applier has a fixture.
 
 use crate::core::view::{ViewTransform, Viewport};
-use bevy::asset::{AssetEventSystems, AssetPath};
+use crate::textures::{KeyedTextures, TextureKey};
+use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::{RegisteredSystemError, SystemParam};
@@ -37,28 +42,7 @@ use wgpu_types::{TextureDimension, TextureFormat};
 /// Keeps [`DrawList`] up to date. [`crate::AwbrnPlugin`] leaves it out; a
 /// backend that is not Bevy adds it and drains the list every frame.
 #[derive(Debug, Default)]
-pub struct DrawListPlugin {
-    texture_url: Option<TextureUrl>,
-}
-
-impl DrawListPlugin {
-    /// Names each texture loaded by path with `url`, rather than with its
-    /// asset path, so a backend can fetch it.
-    pub fn with_texture_url(url: impl Fn(&AssetPath) -> String + Send + Sync + 'static) -> Self {
-        Self {
-            texture_url: Some(TextureUrl(Arc::new(url))),
-        }
-    }
-}
-
-#[derive(Clone)]
-struct TextureUrl(Arc<dyn Fn(&AssetPath) -> String + Send + Sync>);
-
-impl std::fmt::Debug for TextureUrl {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TextureUrl")
-    }
-}
+pub struct DrawListPlugin;
 
 /// Where [`DrawList`] is brought up to date, once transforms, visibility and
 /// image events are settled.
@@ -67,22 +51,19 @@ pub struct DrawListSystems;
 
 impl Plugin for DrawListPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(DrawList {
-            texture_url: self.texture_url.clone(),
-            ..default()
-        })
-        .init_resource::<ViewTransform>()
-        .init_resource::<Viewport>()
-        .init_resource::<ClearColor>()
-        .add_observer(remove_node)
-        .configure_sets(
-            PostUpdate,
-            DrawListSystems
-                .after(TransformSystems::Propagate)
-                .after(VisibilitySystems::VisibilityPropagate)
-                .after(AssetEventSystems),
-        )
-        .add_systems(PostUpdate, update_draw_list.in_set(DrawListSystems));
+        app.init_resource::<DrawList>()
+            .init_resource::<ViewTransform>()
+            .init_resource::<Viewport>()
+            .init_resource::<ClearColor>()
+            .add_observer(remove_node)
+            .configure_sets(
+                PostUpdate,
+                DrawListSystems
+                    .after(TransformSystems::Propagate)
+                    .after(VisibilitySystems::VisibilityPropagate)
+                    .after(AssetEventSystems),
+            )
+            .add_systems(PostUpdate, update_draw_list.in_set(DrawListSystems));
     }
 
     fn finish(&self, app: &mut App) {
@@ -333,11 +314,10 @@ pub struct DrawGlobals {
 pub enum DrawChange {
     /// Drop every node and texture: what follows is the whole scene.
     Reset,
-    /// A texture loaded from `path`: the asset path, or what the plugin's
-    /// texture URL makes of it.
-    TexturePath {
+    /// A texture sheet, whose pixels the backend loads itself.
+    TextureKey {
         id: TextureId,
-        path: String,
+        key: TextureKey,
         filter: TextureFilter,
     },
     /// A texture made in memory, or remade under the same id: sRGB RGBA8
@@ -393,15 +373,11 @@ enum Slot {
     Sent,
 }
 
-#[derive(Debug, Clone)]
-enum TextureKey {
-    Path(AssetPath<'static>),
-    Image(AssetId<Image>),
-}
-
 #[derive(Debug)]
 struct Texture {
-    key: TextureKey,
+    image: AssetId<Image>,
+    /// None for an image made in memory.
+    key: Option<TextureKey>,
     /// What the backend was last sent for it, while it holds it.
     registration: Option<DrawChange>,
 }
@@ -424,8 +400,6 @@ pub struct DrawList {
     /// Texture id `n` is `textures[n - 1]`.
     textures: Vec<Texture>,
     by_image: HashMap<AssetId<Image>, TextureId>,
-    by_path: HashMap<AssetPath<'static>, TextureId>,
-    texture_url: Option<TextureUrl>,
     default_filter: TextureFilter,
     view: Option<DrawView>,
     globals: Option<DrawGlobals>,
@@ -474,7 +448,6 @@ impl DrawList {
     #[doc(hidden)]
     pub fn empty_like(&self) -> Self {
         Self {
-            texture_url: self.texture_url.clone(),
             default_filter: self.default_filter,
             ..default()
         }
@@ -545,36 +518,26 @@ impl DrawList {
         if *image == Handle::default() {
             return Some(TextureId::WHITE);
         }
-        let id = match self.by_image.get(&image.id()) {
+        let image = image.id();
+        let id = match self.by_image.get(&image) {
             Some(&id) => id,
             None => {
-                let id = match sources.server.get_path(image.id()) {
-                    Some(path) => {
-                        let path = path.into_owned();
-                        match self.by_path.get(&path) {
-                            Some(&id) => id,
-                            None => {
-                                let id = self.new_texture(TextureKey::Path(path.clone()));
-                                self.by_path.insert(path, id);
-                                id
-                            }
-                        }
-                    }
-                    None => self.new_texture(TextureKey::Image(image.id())),
-                };
-                self.by_image.insert(image.id(), id);
+                let key = sources.keyed.as_ref().and_then(|keyed| keyed.key(image));
+                if key.is_none() && sources.server.get_path(image).is_some() {
+                    self.warn_once("an image loaded by path rather than by key");
+                    return None;
+                }
+                self.textures.push(Texture {
+                    image,
+                    key,
+                    registration: None,
+                });
+                let id = TextureId(self.textures.len() as u32);
+                self.by_image.insert(image, id);
                 id
             }
         };
         self.send_texture(id, sources).then_some(id)
-    }
-
-    fn new_texture(&mut self, key: TextureKey) -> TextureId {
-        self.textures.push(Texture {
-            key,
-            registration: None,
-        });
-        TextureId(self.textures.len() as u32)
     }
 
     /// Registers `id` unless the backend holds it; false while it cannot.
@@ -591,21 +554,19 @@ impl DrawList {
     }
 
     fn texture_change(&mut self, id: TextureId, sources: &TextureSources) -> Option<DrawChange> {
-        let image = match &self.textures[id.index()].key {
-            TextureKey::Path(path) => {
-                let path = match &self.texture_url {
-                    Some(url) => (url.0)(path),
-                    None => path.to_string(),
-                };
-                let filter = self.default_filter;
-                return Some(DrawChange::TexturePath { id, path, filter });
-            }
-            TextureKey::Image(image) => sources.images.get(*image),
-        };
+        let texture = &self.textures[id.index()];
+        let (image, key) = (sources.images.get(texture.image), texture.key);
         let Some(image) = image else {
-            self.warn_once("an image that is not made yet");
+            // A sheet still loading is not worth a warning.
+            if key.is_none() {
+                self.warn_once("an image that is not made yet");
+            }
             return None;
         };
+        if let Some(key) = key {
+            let filter = self.filter(&key.sampler());
+            return Some(DrawChange::TextureKey { id, key, filter });
+        }
         let descriptor = &image.texture_descriptor;
         let (width, height) = (image.width(), image.height());
         let readable = descriptor.format == TextureFormat::Rgba8UnormSrgb
@@ -620,21 +581,24 @@ impl DrawList {
             self.warn_once("an image that is not one sRGB RGBA8 level in memory");
             return None;
         };
-        let filter = match &image.sampler {
-            ImageSampler::Default => self.default_filter,
-            ImageSampler::Descriptor(sampler) => sampler.mag_filter.into(),
-        };
         Some(DrawChange::TexturePixels {
             id,
             width,
             height,
-            filter,
+            filter: self.filter(&image.sampler),
             rgba8: Arc::from(rgba8.as_slice()),
         })
     }
 
-    /// Follows a made image as it appears, changes and goes. Returns the
-    /// image when the nodes drawing it must be written again.
+    fn filter(&self, sampler: &ImageSampler) -> TextureFilter {
+        match sampler {
+            ImageSampler::Default => self.default_filter,
+            ImageSampler::Descriptor(sampler) => sampler.mag_filter.into(),
+        }
+    }
+
+    /// Follows an image as it appears, changes and goes. Returns the image
+    /// when the nodes drawing it must be written again.
     fn image_event(
         &mut self,
         event: &AssetEvent<Image>,
@@ -649,13 +613,10 @@ impl DrawList {
         };
         let &texture = self.by_image.get(&id)?;
         let entry = &self.textures[texture.index()];
-        if !matches!(entry.key, TextureKey::Image(_)) {
-            return None;
-        }
-        let sent = entry.registration.is_some();
+        let (sent, made) = (entry.registration.is_some(), entry.key.is_none());
         let change = match event {
             AssetEvent::Removed { .. } => None,
-            AssetEvent::Modified { .. } => self.texture_change(texture, sources),
+            AssetEvent::Modified { .. } if made => self.texture_change(texture, sources),
             _ if sent => return None,
             _ => self.texture_change(texture, sources),
         };
@@ -778,6 +739,7 @@ fn remove_node(
 #[derive(SystemParam)]
 struct TextureSources<'w> {
     server: Res<'w, AssetServer>,
+    keyed: Option<Res<'w, KeyedTextures>>,
     images: Res<'w, Assets<Image>>,
     layouts: Res<'w, Assets<TextureAtlasLayout>>,
 }
@@ -881,7 +843,7 @@ mod tests {
             TransformPlugin,
             bevy::camera::visibility::VisibilityPlugin,
             bevy::mesh::MeshPlugin,
-            DrawListPlugin::default(),
+            DrawListPlugin,
         ));
         app.finish();
         app.cleanup();
@@ -1082,7 +1044,7 @@ mod tests {
             bevy::mesh::MeshPlugin,
         ));
         app.world_mut().spawn(Sprite::default());
-        app.add_plugins(DrawListPlugin::default());
+        app.add_plugins(DrawListPlugin);
         app.finish();
         app.cleanup();
         assert_eq!(drain(&mut app).upserts.len(), 1);
@@ -1313,18 +1275,72 @@ mod tests {
 
     fn textures(drained: &Drained) -> Vec<(u32, String)> {
         let textures = drained.changes.iter().filter_map(|change| match change {
-            DrawChange::TexturePath { id, path, .. } => Some((id.0, path.clone())),
+            DrawChange::TextureKey { id, key, .. } => Some((id.0, key.path().to_string())),
             DrawChange::TexturePixels { id, rgba8, .. } => Some((id.0, format!("{rgba8:?}"))),
             _ => None,
         });
         textures.collect()
     }
 
-    /// Fails every load, so a dropped image is freed.
-    #[derive(TypePath)]
-    struct NoImages;
+    /// Keyed images reserved but not yet made.
+    fn reserve_keyed(app: &mut App) {
+        let images = app.world().resource::<Assets<Image>>();
+        let keyed = KeyedTextures::from_fn(|_| images.reserve_handle());
+        app.insert_resource(keyed);
+    }
 
-    impl bevy::asset::AssetLoader for NoImages {
+    fn keyed(app: &App, key: TextureKey) -> Handle<Image> {
+        app.world().resource::<KeyedTextures>().get(key).clone()
+    }
+
+    fn make_keyed(app: &mut App, key: TextureKey) {
+        let handle = keyed(app, key);
+        let image = Image {
+            sampler: key.sampler(),
+            ..default()
+        };
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        images.insert(&handle, image).unwrap();
+    }
+
+    #[test]
+    fn a_sheet_is_sent_by_key_once_its_image_exists() {
+        let mut app = app();
+        reserve_keyed(&mut app);
+        let units = keyed(&app, TextureKey::Units);
+        app.world_mut().spawn(Sprite::from_image(units.clone()));
+        let waiting = drain(&mut app);
+        assert_eq!(textures(&waiting), []);
+        assert_eq!(waiting.upserts[0].1.flags, DrawFlags::empty());
+
+        make_keyed(&mut app, TextureKey::Units);
+        let made = drain(&mut app);
+        let key = DrawChange::TextureKey {
+            id: TextureId(1),
+            key: TextureKey::Units,
+            filter: TextureFilter::Nearest,
+        };
+        assert_eq!(made.changes, [key]);
+        let node = made.upserts[0].1;
+        assert_eq!(
+            (node.texture, node.flags),
+            (TextureId(1), DrawFlags::VISIBLE)
+        );
+
+        // Its pixels are the backend's, so a change to them sends nothing.
+        app.world_mut().spawn(Sprite::from_image(units.clone()));
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        images.get_mut(&units).unwrap().data = Some(vec![9; 4]);
+        let next = drain(&mut app);
+        assert_eq!(textures(&next), []);
+        assert_eq!(next.upserts[0].1.texture, TextureId(1));
+    }
+
+    /// Loads a manifest as one white texel.
+    #[derive(TypePath)]
+    struct BlankImages;
+
+    impl bevy::asset::AssetLoader for BlankImages {
         type Asset = Image;
         type Settings = ();
         type Error = std::io::Error;
@@ -1335,52 +1351,48 @@ mod tests {
             _: &(),
             _: &mut bevy::asset::LoadContext<'_>,
         ) -> Result<Image, Self::Error> {
-            Err(std::io::Error::other("no images here"))
+            Ok(Image::default())
         }
 
         fn extensions(&self) -> &[&str] {
-            &["missing"]
+            &["toml"]
         }
     }
 
     #[test]
-    fn a_texture_is_sent_once_per_path() {
-        let mut app = app();
-        app.register_asset_loader(NoImages);
-        let image = app.world().resource::<AssetServer>().load("a.missing");
-        let old = image.id();
-        let sprites = [(); 2].map(|_| {
-            app.world_mut()
-                .spawn(Sprite::from_image(image.clone()))
-                .id()
-        });
-        drop(image);
-        let sent = drain(&mut app);
-        assert_eq!(textures(&sent), [(1, "a.missing".to_string())]);
-
-        // Freed with its last handle, the image is loaded again under a new
-        // asset id, and keeps its texture.
-        for sprite in sprites {
-            app.world_mut().despawn(sprite);
-        }
+    fn an_image_loaded_by_path_without_a_key_is_hidden() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin {
+                file_path: ".".to_string(),
+                ..default()
+            },
+            ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            TransformPlugin,
+            DrawListPlugin,
+        ))
+        .register_asset_loader(BlankImages);
+        reserve_keyed(&mut app);
+        let image = app.world().resource::<AssetServer>().load("Cargo.toml");
+        app.world_mut().spawn(Sprite::from_image(image.clone()));
+        // Only a loaded image could be sent as pixels.
         for _ in 0..1000 {
-            drain(&mut app);
-            let server = app.world().resource::<AssetServer>();
-            if server.get_load_state(old).is_none() {
+            if app.world().resource::<Assets<Image>>().contains(&image) {
                 break;
             }
+            app.update();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let again = app
-            .world()
-            .resource::<AssetServer>()
-            .load::<Image>("a.missing");
-        assert_ne!(again.id(), old);
-        let entity = app.world_mut().spawn(Sprite::from_image(again)).id();
-        let next = drain(&mut app);
-        assert_eq!(textures(&next), []);
-        assert_eq!(next.upserts[0].1.texture, TextureId(1));
-        assert_eq!(next.upserts[0].0.0, id(&app, entity));
+        assert!(app.world().resource::<Assets<Image>>().contains(&image));
+        let drained = drain(&mut app);
+        assert_eq!(textures(&drained), []);
+        let node = drained.upserts[0].1;
+        assert_eq!(
+            (node.texture, node.flags),
+            (TextureId::WHITE, DrawFlags::empty())
+        );
     }
 
     #[test]
@@ -1480,25 +1492,6 @@ mod tests {
     }
 
     #[test]
-    fn a_texture_url_names_textures_loaded_by_path() {
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            AssetPlugin::default(),
-            ImagePlugin::default(),
-            bevy::image::TextureAtlasPlugin,
-            TransformPlugin,
-            DrawListPlugin::with_texture_url(|path| format!("https://example.test/{path}")),
-        ));
-        app.finish();
-        app.cleanup();
-        let image = app.world().resource::<AssetServer>().load("a.png");
-        app.world_mut().spawn(Sprite::from_image(image));
-        let urls = textures(&drain(&mut app));
-        assert_eq!(urls, [(1, "https://example.test/a.png".to_string())]);
-    }
-
-    #[test]
     fn a_hidden_parent_hides_its_children() {
         let mut app = app();
         let parent = app.world_mut().spawn(Visibility::Visible).id();
@@ -1553,26 +1546,33 @@ mod tests {
 
     #[test]
     fn a_texture_samples_as_the_image_plugin_says_unless_it_says_otherwise() {
-        let mut app = app_with(ImagePlugin::default_nearest());
-        let image = app.world().resource::<AssetServer>().load("a.png");
-        app.world_mut().spawn(Sprite::from_image(image));
-        let made = Image::new(
-            Extent3d::default(),
-            TextureDimension::D2,
-            vec![0; 4],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::default(),
-        );
-        let made = app.world_mut().resource_mut::<Assets<Image>>().add(made);
-        app.world_mut().spawn(Sprite::from_image(made));
-        let filters: Vec<_> = (drain(&mut app).changes.iter())
-            .filter_map(|change| match change {
-                DrawChange::TexturePath { filter, .. }
-                | DrawChange::TexturePixels { filter, .. } => Some(*filter),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(filters, [TextureFilter::Nearest; 2]);
+        use TextureFilter::{Linear, Nearest};
+        for (images, expected) in [
+            (
+                ImagePlugin::default_linear(),
+                [Nearest, Nearest, Nearest, Linear],
+            ),
+            (ImagePlugin::default_nearest(), [Nearest; 4]),
+        ] {
+            let mut app = app_with(images);
+            reserve_keyed(&mut app);
+            for key in TextureKey::ALL {
+                make_keyed(&mut app, key);
+                let image = keyed(&app, key);
+                app.world_mut().spawn(Sprite::from_image(image));
+            }
+            let made = texel(vec![0; 4], TextureFormat::Rgba8UnormSrgb);
+            let made = app.world_mut().resource_mut::<Assets<Image>>().add(made);
+            app.world_mut().spawn(Sprite::from_image(made));
+            let filters: Vec<_> = (drain(&mut app).changes.iter())
+                .filter_map(|change| match change {
+                    DrawChange::TextureKey { filter, .. }
+                    | DrawChange::TexturePixels { filter, .. } => Some(*filter),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(filters, expected);
+        }
     }
 
     #[test]
@@ -1590,7 +1590,9 @@ mod tests {
     #[test]
     fn a_snapshot_sends_everything_again() {
         let mut app = app();
-        let image = app.world().resource::<AssetServer>().load("a.png");
+        reserve_keyed(&mut app);
+        make_keyed(&mut app, TextureKey::Ui);
+        let image = keyed(&app, TextureKey::Ui);
         app.world_mut().spawn(Sprite::from_image(image));
         app.world_mut().spawn(Sprite::default());
         let sorted = |drained: Drained| {
