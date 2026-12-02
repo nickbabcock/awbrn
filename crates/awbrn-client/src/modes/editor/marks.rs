@@ -3,9 +3,10 @@
 
 use super::{EditorSession, EditorStateChanged, eyedropper};
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
-use crate::core::{GameMode, RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::input::BoardCursor;
-use crate::render::{TerrainAtlasResource, UnitAtlasResource};
+use crate::visuals::units::UnderLanding;
+use crate::visuals::{TerrainAtlasResource, UnitAtlasResource};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
 use awbrn_map::{Dimensions, Pos};
@@ -13,7 +14,8 @@ use awbrn_types::{AwbwTerrain, GraphicalMovement, GraphicalTerrain, PlayerFactio
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use std::collections::HashSet;
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 const INK_950: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
 const WARN_FILL: Color = Color::srgb_u8(0xf4, 0xb7, 0x3a);
@@ -43,9 +45,9 @@ const SWATCH_SIZE: f32 = TILE_SIZE * 5.0 / 8.0;
 
 // Problem frames sit under the units, the focus ring over them, and the
 // landing ghosts under the pointer's own cursor.
-const FRAME_Z: f32 = RenderLayer::UNIT as f32 - 0.5;
-const RING_Z: f32 = RenderLayer::STRIKE_MARK as f32;
-const GHOST_Z: f32 = RenderLayer::CURSOR as f32 - 0.5;
+const FRAME_Z: f32 = DrawLayer::UNIT as f32 - 0.5;
+const RING_Z: f32 = DrawLayer::STRIKE_MARK as f32;
+const GHOST_Z: f32 = DrawLayer::CURSOR as f32 - 0.5;
 
 #[derive(Resource, Debug)]
 pub(crate) struct MarkArt {
@@ -131,7 +133,13 @@ pub(crate) fn problem_tiles(state: &EditorStateChanged) -> Vec<Pos> {
         .iter()
         .filter(|army| army.hq_at.len() > 1)
         .flat_map(|army| army.hq_at.iter());
-    uneven.chain(extra_hqs).map(|tile| tile.pos()).collect()
+    // An uneven headquarters is in both lists and takes one frame.
+    let mut seen = HashSet::new();
+    uneven
+        .chain(extra_hqs)
+        .map(|tile| tile.pos())
+        .filter(|tile| seen.insert(*tile))
+        .collect()
 }
 
 /// The marks last drawn, and on which board shape.
@@ -246,18 +254,16 @@ fn landing_art(brush: Brush) -> LandingArt {
 #[derive(Component, Debug)]
 pub(crate) struct LandingMark;
 
-/// A terrain tile whose sprite a landing stands in for, hidden until the
-/// landing leaves it.
-#[derive(Component, Debug)]
-pub(crate) struct UnderLanding;
-
-/// Shows again every tile a landing hid.
+/// Shows again every tile a landing hid. Units follow their coverage in the
+/// unit visuals.
 pub(crate) fn uncover_tiles(
     mut commands: Commands,
-    mut covered: Query<(Entity, &mut Visibility), With<UnderLanding>>,
+    mut covered: Query<(Entity, &mut Visibility, Has<awbrn_bevy::world::Unit>), With<UnderLanding>>,
 ) {
-    for (entity, mut visibility) in &mut covered {
-        visibility.set_if_neq(Visibility::Inherited);
+    for (entity, mut visibility, is_unit) in &mut covered {
+        if !is_unit {
+            visibility.set_if_neq(Visibility::Inherited);
+        }
         commands.entity(entity).remove::<UnderLanding>();
     }
 }
@@ -268,7 +274,7 @@ pub(crate) fn uncover_tiles(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_landings(
     mut commands: Commands,
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     keys: Res<ButtonInput<KeyCode>>,
     game_map: Res<GameMap>,
     board: Res<BoardIndex>,
@@ -278,7 +284,7 @@ pub(crate) fn draw_landings(
     unit_atlas: Res<UnitAtlasResource>,
     drawn: Query<Entity, With<LandingMark>>,
     placed: Query<&Transform, With<TerrainTile>>,
-    covered: Query<(Entity, &mut Visibility), With<UnderLanding>>,
+    covered: Query<(Entity, &mut Visibility, Has<awbrn_bevy::world::Unit>), With<UnderLanding>>,
     mut last: Local<Vec<Landing>>,
 ) {
     let landings = match cursor.tile() {
@@ -287,8 +293,9 @@ pub(crate) fn draw_landings(
         }
         _ => Vec::new(),
     };
-    // A resize moves every tile on screen, so the same tiles are drawn again.
-    if *last == landings && !game_map.is_changed() {
+    // A resize moves every tile on screen, and an undo can swap the unit a
+    // landing hides, so the same tiles are drawn again.
+    if *last == landings && !game_map.is_changed() && !board.is_changed() {
         return;
     }
 
@@ -301,7 +308,8 @@ pub(crate) fn draw_landings(
         // Ground and buildings replace the tile, so its own sprite is hidden
         // and the ghost stands where that sprite stood: over the row behind,
         // under units and under the overhang of the row in front, as it will
-        // once painted. Units and erasers leave the ground as it is.
+        // once painted. Units and erasers leave the ground as it is, and a
+        // unit hides the unit it replaces.
         let tile = matches!(landing.art, LandingArt::Tile(_) | LandingArt::Swatch(_))
             .then(|| board.terrain_entity(landing.tile).ok())
             .flatten();
@@ -309,6 +317,11 @@ pub(crate) fn draw_landings(
             commands
                 .entity(entity)
                 .insert((UnderLanding, Visibility::Hidden));
+        }
+        if let LandingArt::Unit(..) = landing.art
+            && let Ok(Some(unit)) = board.unit_entity(landing.tile)
+        {
+            commands.entity(unit).insert(UnderLanding);
         }
         let ground = tile
             .and_then(|entity| placed.get(entity).ok())
@@ -368,7 +381,7 @@ pub(crate) fn draw_landings(
                         index: frames.start_index() as usize,
                     },
                 );
-                // Over any unit already on the tile, which this one replaces.
+                // A hair over the unit layer, so nothing left there ties with it.
                 let placed = unit_translation(&game_map, landing.tile);
                 spawn(sprite, placed.truncate() - center, placed.z + 0.0002);
             }
@@ -386,10 +399,10 @@ fn tile_center(tile: Pos, game_map: &GameMap) -> Vec2 {
 
 /// Where the board places a unit sprite on `tile`, and its depth.
 fn unit_translation(game_map: &GameMap, tile: Pos) -> Vec3 {
-    let unit_sprite = SpriteSize {
+    let unit_sprite = VisualFootprint {
         width: awbrn_content::UNIT_SPRITE_WIDTH as f32,
         height: awbrn_content::UNIT_SPRITE_HEIGHT as f32,
-        z_index: 0,
+        z_index: DrawLayer::UNIT,
     };
     position_to_world_translation(&unit_sprite, tile, game_map)
 }
@@ -612,6 +625,19 @@ mod tests {
                 Pos::new(2, 2),
                 Pos::new(5, 5)
             ]
+        );
+    }
+
+    #[test]
+    fn an_uneven_headquarters_of_an_army_with_two_is_framed_once() {
+        let session = EditorSession::new(AwbwMap::new(Dimensions::new(8, 8), AwbwTerrain::Plain));
+        let mut state = super::super::read_state(&session);
+        state.uneven_groups = vec![vec![EditorTile { x: 2, y: 2 }, EditorTile { x: 5, y: 2 }]];
+        state.armies = vec![army(PlayerFaction::BlueMoon, &[(2, 2), (5, 5)])];
+
+        assert_eq!(
+            problem_tiles(&state),
+            vec![Pos::new(2, 2), Pos::new(5, 2), Pos::new(5, 5)]
         );
     }
 

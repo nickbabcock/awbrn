@@ -467,6 +467,7 @@ dependencies = [
  "awvm",
  "awvm-awbw",
  "bevy",
+ "bitflags 2.13.2",
  "highway",
  "indexmap",
  "insta",
@@ -474,6 +475,7 @@ dependencies = [
  "serde_json",
  "tsify",
  "wasm-bindgen",
+ "wgpu-types",
 ]
 
 [[package]]
@@ -1349,7 +1351,6 @@ dependencies = [
  "bevy_math",
  "bevy_mesh",
  "bevy_pbr",
- "bevy_picking",
  "bevy_platform",
  "bevy_post_process",
  "bevy_ptr",
@@ -1832,7 +1833,6 @@ dependencies = [
  "bevy_log",
  "bevy_math",
  "bevy_mesh",
- "bevy_picking",
  "bevy_reflect",
  "bevy_text",
  "bevy_transform",

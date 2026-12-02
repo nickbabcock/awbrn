@@ -1,10 +1,11 @@
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, VisualFootprint};
+use awbrn_content::UiFrame;
 use awbrn_map::Pos;
 
-pub(crate) const COURSE_ARROW_SPRITE_SIZE: SpriteSize = SpriteSize {
+pub(crate) const COURSE_ARROW_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: 16.0,
     height: 16.0,
-    z_index: RenderLayer::COURSE_ARROW,
+    z_index: DrawLayer::COURSE_ARROW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,11 +16,11 @@ pub(crate) enum CourseArrowSpriteKind {
 }
 
 impl CourseArrowSpriteKind {
-    pub(crate) fn sprite_name(self) -> &'static str {
+    pub(crate) fn frame(self) -> UiFrame {
         match self {
-            Self::Body => "Arrow_Body.png",
-            Self::Curved => "Arrow_Curved.png",
-            Self::Tip => "Arrow_Tip.png",
+            Self::Body => UiFrame::ArrowBody,
+            Self::Curved => UiFrame::ArrowCurved,
+            Self::Tip => UiFrame::ArrowTip,
         }
     }
 }

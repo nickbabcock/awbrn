@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::{
     TILESHEET_COLUMNS, UNIT_SPRITE_HEIGHT, UNIT_SPRITE_WIDTH, UNIT_SPRITESHEET_COLUMNS,
     UNIT_SPRITESHEET_OFFSET_X, UNIT_SPRITESHEET_OFFSET_Y, UNIT_SPRITESHEET_PADDING_X,
-    UNIT_SPRITESHEET_PADDING_Y, spritesheet_index,
+    UNIT_SPRITESHEET_PADDING_Y, UiFrame, spritesheet_index,
 };
 
 pub const TILE_SIZE: u32 = 16;
@@ -159,36 +159,27 @@ pub enum UnitOverlay {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnitOverlaySpec {
-    pub sprite_name: String,
+    pub frame: UiFrame,
     /// Center-relative offset in logical pixels, with positive Y pointing down.
     pub offset: LogicalOffset,
 }
 
 pub fn unit_overlay_spec(overlay: UnitOverlay) -> Option<UnitOverlaySpec> {
-    let (sprite_name, offset) = match overlay {
-        UnitOverlay::Health(GraphicalHp::Visible(health))
-            if health.get() >= 10 || health.get() == 0 =>
-        {
-            return None;
-        }
+    let (frame, offset) = match overlay {
         UnitOverlay::Health(GraphicalHp::Visible(health)) => (
-            format!("Healthv2/{}.png", health.get()),
+            UiFrame::health_digit(health.get())?,
             LogicalOffset::new(7.5, 8.0),
         ),
-        UnitOverlay::Health(GraphicalHp::Hidden) => (
-            "Healthv2/Question.png".to_owned(),
-            LogicalOffset::new(7.5, 8.0),
-        ),
-        UnitOverlay::Capturing => ("Capturing.png".to_owned(), LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::Cargo => ("HasCargo.png".to_owned(), LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::Dive => ("Dive.png".to_owned(), LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::LowFuel => ("LowFuel.png".to_owned(), LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::LowAmmo => ("LowAmmo.png".to_owned(), LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::Health(GraphicalHp::Hidden) => {
+            (UiFrame::HealthQuestion, LogicalOffset::new(7.5, 8.0))
+        }
+        UnitOverlay::Capturing => (UiFrame::Capturing, LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::Cargo => (UiFrame::HasCargo, LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::Dive => (UiFrame::Dive, LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::LowFuel => (UiFrame::LowFuel, LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::LowAmmo => (UiFrame::LowAmmo, LogicalOffset::new(0.0, 8.0)),
     };
-    Some(UnitOverlaySpec {
-        sprite_name,
-        offset,
-    })
+    Some(UnitOverlaySpec { frame, offset })
 }
 
 #[cfg(test)]
@@ -218,7 +209,7 @@ mod tests {
     fn overlays_share_names_and_logical_offsets() {
         let health =
             unit_overlay_spec(UnitOverlay::Health(GraphicalHp::Visible(VisualHp::new(9)))).unwrap();
-        assert_eq!(health.sprite_name, "Healthv2/9.png");
+        assert_eq!(health.frame, UiFrame::Health9);
         assert_eq!(health.offset, LogicalOffset::new(7.5, 8.0));
         assert!(
             unit_overlay_spec(UnitOverlay::Health(GraphicalHp::Visible(VisualHp::new(10))))

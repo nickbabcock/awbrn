@@ -1,0 +1,1476 @@
+use crate::core::coords::tile_center_world_position;
+use crate::core::{AppState, GameMode};
+use crate::features::camera::{CameraSystems, FocusBoardOn};
+use crate::features::event_bus::{
+    AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
+    ProductionOptionsChanged, ScreenPoint, TurnReadinessChanged, UnitActionOption,
+    UnitActionsChanged, UnitBadge, UnloadCommandRequested,
+};
+use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
+use crate::modes::replay::presentation::ReplayAdvanceLock;
+use awbrn_bevy::MapPosition;
+use awbrn_bevy::world::UnitId;
+use awbrn_bevy::world::{
+    BoardIndex, CarriedBy, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp, HasCargo, Unit,
+    UnitActive,
+};
+use awbrn_map::Pos;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+mod actions;
+pub mod inspect;
+mod keyboard;
+mod live;
+mod pointer;
+mod production;
+pub mod review;
+#[cfg(test)]
+mod test_support;
+mod visuals;
+
+use actions::{
+    emit_attack_preview, emit_drop_state, emit_unit_actions, frame_drop_targets,
+    handle_pending_command_rejected, handle_unit_action_chosen, handle_unit_action_dismissed,
+    handle_unit_action_highlighted, relight_drop_targets,
+};
+use live::{apply_pending_live_transition, return_to_transport, send_chained_unload};
+use pointer::{aim_drop_at_cursor, claim_unit_drag, update_proposed_move_path};
+use production::{close_production_options, refresh_buildable_sites};
+use visuals::{
+    SelectionMarks, animate_attack_target_reticle, sync_attack_target_highlights,
+    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
+    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
+    sync_proposed_path_arrows,
+};
+
+pub(crate) use live::{
+    initialize_live_semantic_world, seed_live_presentation, settle_committed_unload,
+};
+pub(crate) use pointer::handle_play_pointer_gestures;
+pub use production::BuildableSites;
+pub use visuals::{
+    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
+    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectedUnitSelection {
+    pub entity: Entity,
+    pub origin: Pos,
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SelectedUnit(pub Option<SelectedUnitSelection>);
+
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct MoveRange {
+    pub tiles: HashMap<Pos, u8>,
+}
+
+#[derive(Resource, Debug, Clone, Default)]
+struct SelectedMoveField(Option<awvm::query::MoveField>);
+
+/// Legal firing tiles, grouped by the unit or destructible tile they target.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct AttackTargets {
+    pub approaches: HashMap<Pos, Vec<Pos>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMoveDestinationSelection {
+    pub unit: Entity,
+    pub origin: Pos,
+    pub destination: Pos,
+    pub path: Vec<Pos>,
+    /// The enemy a drag was aimed at, when the destination was reached by
+    /// releasing on one. It decides which order the menu opens on.
+    pub attack_intent: Option<Pos>,
+}
+
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct PendingMoveDestination(pub Option<PendingMoveDestinationSelection>);
+
+/// The route currently shown beneath the pointer. `drawn_path` is the exact
+/// prefix retained while the pointer moves, allowing a player to deliberately
+/// route around a tile instead of being forced onto the cheapest path.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProposedMovePath {
+    pub path: Vec<Pos>,
+    pub drawn_path: Vec<Pos>,
+    hovered: Option<Pos>,
+    was_shift_down: bool,
+    /// The enemy the route is currently aimed at, when a drag is being held on
+    /// one. Carried into the proposal so the menu can open on Fire.
+    attack_intent: Option<Pos>,
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayUiPhase {
+    #[default]
+    Idle,
+    UnitSelected,
+    DestinationSelected,
+    /// A command has been sent and the server has not yet answered.
+    AwaitingServer,
+}
+
+/// A target the player has already answered for, waiting to be fired on.
+///
+/// Aiming and firing are two separate answers on a touch screen and one answer
+/// with a mouse, but both end here: the destination is proposed the ordinary
+/// way, and the menu that would ask which order to give commits the attack
+/// instead of drawing itself.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PendingAttackConfirmation(pub Option<Pos>);
+
+/// Where cargo may be put down, and where it would land.
+///
+/// The menu picks what and the board picks where, as Fire does. One set of
+/// tiles is lit at a time: the armed row's, else the row under the desktop
+/// caret, else a lone cargo's. Two sets would read as one.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct DropTargets {
+    /// The lit tiles, which are those of `row`.
+    pub tiles: Vec<Pos>,
+    /// The offered Unload row the lit tiles belong to.
+    row: Option<usize>,
+    /// The row whose cargo is being put down. A press on its tiles aims.
+    armed: Option<usize>,
+    /// The row under the menu's caret.
+    caret: Option<usize>,
+    /// The tile the cargo would land on.
+    pub aim: Option<Pos>,
+    /// The orders came back after a drop. A transport that can still drive
+    /// keeps its reach on show instead of lighting its next cargo unasked.
+    returned: bool,
+}
+
+impl DropTargets {
+    /// Forget the cargo the last menu was about.
+    fn forget_menu(&mut self) {
+        *self = Self {
+            returned: self.returned,
+            ..Self::default()
+        };
+    }
+
+    fn disarm(&mut self) {
+        self.armed = None;
+        self.aim = None;
+    }
+}
+
+/// The menu last sent, so a change of aim can be sent without asking the
+/// rules again.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EmittedUnitActions(Option<UnitActionsChanged>);
+
+/// A transport whose drop was accepted, to be picked up again once the board
+/// shows the cargo standing beside it.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ReturningTransport(Option<Entity>);
+
+/// A spent transport that can still put cargo down.
+///
+/// Color on the board means a unit still has an order to give, so this one is
+/// drawn in color until nothing aboard can land.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanUnload;
+
+/// The exchange presentation was last told about, so an unchanged aim is not
+/// re-sent every frame.
+///
+/// The firing unit is kept beside the forecast because the two can move apart:
+/// a different unit can offer the same exchange, and the readout names the unit.
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct EmittedAttackPreview {
+    forecast: Option<AttackForecast>,
+    attacker: Option<UnitBadge>,
+}
+
+/// The readiness the page was last told about, so an unchanged turn is not
+/// re-sent every frame.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct EmittedTurnReadiness(Option<TurnReadinessChanged>);
+
+/// What the player still has in hand: units that have not acted, and the
+/// properties they could still build from.
+///
+/// The unit half counts units that have not acted. A spent transport that can
+/// still drop is left out: carrying cargo forward is a choice, not something
+/// left undone.
+fn turn_readiness(
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    sites: &BuildableSites,
+) -> TurnReadinessChanged {
+    let idle_units = unit_selection
+        .units
+        .iter()
+        .filter(|(_, faction, _, _, is_active, is_carried, _)| {
+            *is_active && !*is_carried && unit_selection.friendly_factions.0.contains(&faction.0)
+        })
+        .count();
+    TurnReadinessChanged {
+        idle_units: idle_units as u32,
+        free_sites: sites.tiles.len() as u32,
+    }
+}
+
+/// Tell the page what is still in hand, when it changes.
+pub(crate) fn emit_turn_readiness(
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    sites: Res<BuildableSites>,
+    mut emitted: ResMut<EmittedTurnReadiness>,
+    sink: Option<Res<EventSink<TurnReadinessChanged>>>,
+) {
+    let Some(sink) = sink.as_deref() else {
+        return;
+    };
+    let readiness = turn_readiness(&unit_selection, &sites);
+    if emitted.0 == Some(readiness) {
+        return;
+    }
+    emitted.0 = Some(readiness);
+    sink.emit(readiness);
+}
+
+#[derive(SystemParam)]
+pub(crate) struct PlaySelectionState<'w> {
+    selected: ResMut<'w, SelectedUnit>,
+    move_range: ResMut<'w, MoveRange>,
+    move_field: ResMut<'w, SelectedMoveField>,
+    attack_targets: ResMut<'w, AttackTargets>,
+    pending_destination: ResMut<'w, PendingMoveDestination>,
+    proposed_path: ResMut<'w, ProposedMovePath>,
+    phase: ResMut<'w, PlayUiPhase>,
+    inspected: ResMut<'w, inspect::InspectedUnit>,
+    drop: ResMut<'w, DropTargets>,
+}
+
+type UnitSelectionQueryItem<'a> = (
+    &'a Unit,
+    &'a Faction,
+    &'a MapPosition,
+    Option<&'a Fuel>,
+    Has<UnitActive>,
+    Has<CarriedBy>,
+    Has<HasCargo>,
+);
+
+type SelectionValidityQueryItem<'a> = (
+    &'a Faction,
+    &'a MapPosition,
+    Has<UnitActive>,
+    Has<CarriedBy>,
+    Has<HasCargo>,
+);
+
+#[derive(SystemParam)]
+pub(crate) struct PlayUnitSelectionParams<'w, 's> {
+    board_index: Res<'w, BoardIndex>,
+    game_map: Res<'w, GameMap>,
+    friendly_factions: Res<'w, FriendlyFactions>,
+    units: Query<'w, 's, UnitSelectionQueryItem<'static>, With<Unit>>,
+    unit_ids: Query<'w, 's, &'static UnitId, With<Unit>>,
+    graphical_hp: Query<'w, 's, &'static GraphicalHp, With<Unit>>,
+    observations: Option<Res<'w, awbrn_bevy::replay::RecipientObservations>>,
+    viewpoint: Option<Res<'w, awbrn_bevy::replay::ReplayViewpoint>>,
+    /// Which player a viewpoint that follows the turn is currently on.
+    replay_state: Option<Res<'w, awbrn_bevy::replay::ReplayState>>,
+}
+
+#[derive(SystemParam)]
+pub(crate) struct ProductionOptionsParams<'w> {
+    observations: Option<Res<'w, awbrn_bevy::replay::RecipientObservations>>,
+    viewpoint: Option<Res<'w, awbrn_bevy::replay::ReplayViewpoint>>,
+    sink: Option<Res<'w, EventSink<ProductionOptionsChanged>>>,
+}
+
+/// What a gesture is allowed to do, and how to ask the board to move.
+#[derive(SystemParam)]
+pub(crate) struct PointerPolicy<'w> {
+    view: Res<'w, crate::core::view::ViewTransform>,
+    owner: ResMut<'w, DragOwner>,
+    floor: MessageWriter<'w, ReturnToTouchFloor>,
+    focus: MessageWriter<'w, FocusBoardOn>,
+}
+
+/// Bring the selected unit and everywhere it can go into view.
+///
+/// A selection whose consequences are off screen is a selection the player
+/// cannot act on, and on a phone at a workable zoom that is most of them. The
+/// middle of the range, rather than the unit, is what needs to be centered: the
+/// unit is at the edge of its own reach as often as not.
+fn frame_selection(
+    origin: Pos,
+    range: impl IntoIterator<Item = Pos>,
+    game_map: &GameMap,
+    focus: &mut MessageWriter<FocusBoardOn>,
+) {
+    let (mut min, mut max) = (origin, origin);
+    for tile in range {
+        min = Pos::new(min.x.min(tile.x), min.y.min(tile.y));
+        max = Pos::new(max.x.max(tile.x), max.y.max(tile.y));
+    }
+
+    let low = tile_center_world_position(min, game_map).to_vec2();
+    let high = tile_center_world_position(max, game_map).to_vec2();
+    focus.write(FocusBoardOn {
+        world: (low + high) * 0.5,
+    });
+}
+
+/// The read-only view of a selection that the hover preview needs.
+#[derive(SystemParam)]
+pub(crate) struct HoverState<'w> {
+    selected: Res<'w, SelectedUnit>,
+    move_range: Res<'w, MoveRange>,
+    move_field: Res<'w, SelectedMoveField>,
+    attack_targets: Res<'w, AttackTargets>,
+    phase: Res<'w, PlayUiPhase>,
+    owner: Res<'w, DragOwner>,
+}
+
+#[derive(SystemParam)]
+pub(crate) struct UnitActionParams<'w> {
+    observations: Option<Res<'w, awbrn_bevy::replay::RecipientObservations>>,
+    viewpoint: Option<Res<'w, awbrn_bevy::replay::ReplayViewpoint>>,
+    sink: Option<Res<'w, EventSink<UnitActionsChanged>>>,
+    emitted: ResMut<'w, EmittedUnitActions>,
+    projection: BoardProjection<'w>,
+}
+
+/// Where an order goes, and what is kept to take the sending back.
+#[derive(SystemParam)]
+pub(crate) struct UnitCommandSinks<'w> {
+    delete_unit_command: Option<Res<'w, EventSink<DeleteUnitCommandRequested>>>,
+    move_command: Option<Res<'w, EventSink<MoveCommandRequested>>>,
+    unload_command: Option<Res<'w, EventSink<UnloadCommandRequested>>>,
+    committed: ResMut<'w, CommittedCommand>,
+}
+
+/// The orders a press on the board can answer without the menu: firing on
+/// an aimed target, and putting down an aimed cargo.
+#[derive(SystemParam)]
+pub(crate) struct BoardAnswers<'w> {
+    confirmation: ResMut<'w, PendingAttackConfirmation>,
+    chosen: MessageWriter<'w, UnitActionChosen>,
+}
+
+fn unit_is_selectable(
+    faction: Faction,
+    is_active: bool,
+    is_carried: bool,
+    has_cargo: bool,
+    friendly_factions: &FriendlyFactions,
+) -> bool {
+    (is_active || has_cargo) && !is_carried && friendly_factions.0.contains(&faction.0)
+}
+
+/// The tiles sharing an edge with this one, in map order.
+///
+/// Positions are unsigned, so the two neighbors off the top and left edges are
+/// dropped rather than clamped. The right and bottom edges need no guard: the
+/// callers all test membership of a set that only holds on-board tiles.
+fn orthogonal_neighbors(position: Pos) -> impl Iterator<Item = Pos> {
+    [
+        (position.y > 0).then(|| Pos::new(position.x, position.y - 1)),
+        (position.x > 0).then(|| Pos::new(position.x - 1, position.y)),
+        Some(Pos::new(position.x, position.y + 1)),
+        Some(Pos::new(position.x + 1, position.y)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn field_path(field: &awvm::query::MoveField, destination: Pos) -> Option<Vec<Pos>> {
+    field.path_to(destination)
+}
+
+fn field_route_cost(field: &awvm::query::MoveField, path: &[Pos]) -> Option<u64> {
+    field.route_cost(path)
+}
+
+fn friendly_unit_at(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, '_>) -> bool {
+    let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position) else {
+        return false;
+    };
+    unit_selection
+        .units
+        .get(entity)
+        .is_ok_and(|(_, faction, _, _, _, is_carried, _)| {
+            !is_carried && unit_selection.friendly_factions.0.contains(&faction.0)
+        })
+}
+
+fn move_range(
+    field: &awvm::query::MoveField,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> HashMap<Pos, u8> {
+    field
+        .reach()
+        .filter(|(position, _)| *position != field.origin())
+        .filter(|(position, _)| {
+            field.can_stop_at(*position) || friendly_unit_at(*position, unit_selection)
+        })
+        .filter_map(|(position, cost)| Some((position, u8::try_from(cost).ok()?)))
+        .collect()
+}
+
+/// The session a rules question about `entity` is asked through, and the seat
+/// the unit holds in it.
+///
+/// One reification answers everything a selection asks. Each `observed_*`
+/// function this replaced reified the projection for itself, so opening one
+/// unit's menu paid for four of them.
+fn unit_session(
+    entity: Entity,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<(awvm::session::Session, awvm::session::UnitIdx)> {
+    let (Some(observations), Some(viewpoint), Ok(id)) = (
+        unit_selection.observations.as_deref(),
+        unit_selection.viewpoint.as_deref(),
+        unit_selection.unit_ids.get(entity),
+    ) else {
+        return None;
+    };
+    let awbrn_bevy::replay::ReplayViewpoint::Player(player) = viewpoint else {
+        return None;
+    };
+    let observation = observations.for_player(player)?;
+    let session = awvm::session::Session::from_observation(observation).ok()?;
+    let index = session.index_of(id.0)?;
+    Some((session, index))
+}
+
+fn unit_move_field(
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
+) -> Option<awvm::query::MoveField> {
+    // Cloned out because the selection outlives the session. The field
+    // describes the projection it was taken from, and a new projection
+    // replaces it.
+    session.legal().field(index, Clone::clone)
+}
+
+fn unit_attack_targets(
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
+    field: Option<&awvm::query::MoveField>,
+) -> HashMap<Pos, Vec<Pos>> {
+    let Some(field) = field else {
+        return HashMap::new();
+    };
+    let legal = session.legal();
+    let dimensions = session.state().board.dimensions();
+
+    let mut targets = HashMap::<Pos, Vec<Pos>>::new();
+    let mut firing = Vec::new();
+    for (from, _) in field.destinations() {
+        let Some(cell) = dimensions.cell_index(from) else {
+            continue;
+        };
+        firing.clear();
+        legal.targets(index, cell, awvm::session::TargetKind::Attack, &mut firing);
+        for target in firing
+            .iter()
+            .filter_map(|cell| dimensions.position_of(*cell))
+        {
+            targets.entry(target).or_default().push(from);
+        }
+    }
+    for approaches in targets.values_mut() {
+        approaches.sort_by_key(|approach| {
+            (
+                field.step(*approach).map_or(u64::MAX, |step| step.cost),
+                *approach,
+            )
+        });
+        approaches.dedup();
+    }
+    targets
+}
+
+fn unit_unloads(
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
+) -> Vec<awvm::session::Unload> {
+    let mut unloads = Vec::new();
+    session.legal().unloads(index, &mut unloads);
+    unloads
+}
+
+/// Whether the unit can act on the tile it already holds.
+///
+/// Most units can stay where they stand, but a teleporter moves whatever enters
+/// it, so a unit that starts on one has no order that keeps it there. Such a
+/// unit can still unload or delete, because these actions do not move the unit.
+fn can_act_in_place(
+    entity: Entity,
+    origin: Pos,
+    field: Option<&awvm::query::MoveField>,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> bool {
+    if field.is_some_and(|field| field.can_stop_at(origin)) {
+        return true;
+    }
+    // One session answers both of the remaining questions. Opening one per
+    // question reifies the projection once per question.
+    let Some((session, index)) = unit_session(entity, unit_selection) else {
+        return false;
+    };
+    !unit_unloads(&session, index).is_empty() || unit_can_delete(&session, index)
+}
+
+fn unit_can_delete(session: &awvm::session::Session, index: awvm::session::UnitIdx) -> bool {
+    session.legal().can_delete(index)
+}
+
+fn clear_selection_state(selection: &mut PlaySelectionState<'_>) {
+    selection.selected.0 = None;
+    selection.move_range.tiles.clear();
+    selection.move_field.0 = None;
+    selection.attack_targets.approaches.clear();
+    selection.pending_destination.0 = None;
+    *selection.proposed_path = ProposedMovePath::default();
+    *selection.phase = PlayUiPhase::Idle;
+    *selection.drop = DropTargets::default();
+}
+
+/// A unit a press would pick up, with the session its answers were read from.
+///
+/// The session is carried rather than reopened, because opening one reifies
+/// the projection, and everything a selection needs is a question about the
+/// same position: the range, the attack approaches, whether the unit can
+/// unload or be deleted. Four helpers each opening their own reified four
+/// times per press.
+struct SelectableUnit {
+    entity: Entity,
+    origin: Pos,
+    field: Option<awvm::query::MoveField>,
+    session: awvm::session::Session,
+    index: awvm::session::UnitIdx,
+}
+
+fn select_unit(
+    selectable: SelectableUnit,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &mut PlaySelectionState<'_>,
+) {
+    let SelectableUnit {
+        entity,
+        origin,
+        field,
+        session,
+        index,
+    } = selectable;
+    let range = field
+        .as_ref()
+        .map(|field| move_range(field, unit_selection))
+        .unwrap_or_default();
+    let attack_targets = unit_attack_targets(&session, index, field.as_ref());
+    selection.selected.0 = Some(SelectedUnitSelection { entity, origin });
+    selection.move_range.tiles = range;
+    selection.move_field.0 = field;
+    selection.attack_targets.approaches = attack_targets;
+    selection.pending_destination.0 = None;
+    *selection.proposed_path = ProposedMovePath::default();
+    *selection.phase = PlayUiPhase::UnitSelected;
+}
+
+fn confirm_selected_destination(
+    destination: Pos,
+    proposed_path: &[Pos],
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &mut PlaySelectionState<'_>,
+) {
+    let Some(selected_unit) = selection.selected.0 else {
+        return;
+    };
+    let Ok((_, faction, map_position, _, is_active, is_carried, has_cargo)) =
+        unit_selection.units.get(selected_unit.entity)
+    else {
+        clear_selection_state(selection);
+        return;
+    };
+
+    if !unit_is_selectable(
+        *faction,
+        is_active,
+        is_carried,
+        has_cargo,
+        &unit_selection.friendly_factions,
+    ) || map_position.position() != selected_unit.origin
+    {
+        clear_selection_state(selection);
+        return;
+    }
+
+    *selection.drop = DropTargets::default();
+    if destination == selected_unit.origin {
+        // A unit that cannot stay here has no orders to offer. Keep it in hand
+        // instead of moving to a menu that would come up empty.
+        if !can_act_in_place(
+            selected_unit.entity,
+            selected_unit.origin,
+            selection.move_field.0.as_ref(),
+            unit_selection,
+        ) {
+            return_to_unit_selected(selection);
+            return;
+        }
+
+        propose_in_place(selected_unit, selection);
+        return;
+    }
+
+    let Some(field) = selection.move_field.0.as_ref() else {
+        clear_selection_state(selection);
+        return;
+    };
+    if field.step(destination).is_none() {
+        clear_selection_state(selection);
+        return;
+    }
+    let path = if proposed_path.first() == Some(&selected_unit.origin)
+        && proposed_path.last() == Some(&destination)
+    {
+        field
+            .route_cost(proposed_path)
+            .map(|_| proposed_path.to_vec())
+    } else {
+        None
+    }
+    .or_else(|| field.path_to(destination));
+    let Some(path) = path else {
+        clear_selection_state(selection);
+        return;
+    };
+
+    selection.proposed_path.path = path.clone();
+    selection.proposed_path.hovered = Some(destination);
+    selection.pending_destination.0 = Some(PendingMoveDestinationSelection {
+        unit: selected_unit.entity,
+        origin: selected_unit.origin,
+        destination,
+        path,
+        attack_intent: selection.proposed_path.attack_intent,
+    });
+    *selection.phase = PlayUiPhase::DestinationSelected;
+}
+
+/// Open the orders the unit can give where it stands.
+fn propose_in_place(selected: SelectedUnitSelection, selection: &mut PlaySelectionState<'_>) {
+    let path = vec![selected.origin];
+    selection.proposed_path.path = path.clone();
+    selection.proposed_path.hovered = Some(selected.origin);
+    selection.pending_destination.0 = Some(PendingMoveDestinationSelection {
+        unit: selected.entity,
+        origin: selected.origin,
+        destination: selected.origin,
+        path,
+        attack_intent: selection.proposed_path.attack_intent,
+    });
+    *selection.phase = PlayUiPhase::DestinationSelected;
+}
+
+/// Pick a unit up from a press on it.
+///
+/// A unit that cannot move has nothing to show but its orders, so a spent
+/// transport opens them at once rather than asking for a second press.
+fn pick_up(
+    selectable: SelectableUnit,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &mut PlaySelectionState<'_>,
+) {
+    select_unit(selectable, unit_selection, selection);
+    if selection.move_field.0.is_none()
+        && let Some(selected) = selection.selected.0
+    {
+        propose_in_place(selected, selection);
+    }
+}
+
+/// The unit a press on this tile would pick up, with the range it would show.
+fn selectable_unit_at(
+    position: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> Option<SelectableUnit> {
+    let Ok(Some(entity)) = unit_selection.board_index.unit_entity(position) else {
+        return None;
+    };
+    let Ok((_, faction, map_position, _, is_active, is_carried, has_cargo)) =
+        unit_selection.units.get(entity)
+    else {
+        return None;
+    };
+    if !unit_is_selectable(
+        *faction,
+        is_active,
+        is_carried,
+        has_cargo,
+        &unit_selection.friendly_factions,
+    ) {
+        return None;
+    }
+
+    let origin = map_position.position();
+    let (session, index) = unit_session(entity, unit_selection)?;
+    let field = is_active
+        .then(|| unit_move_field(&session, index))
+        .flatten();
+    let can_unload = !unit_unloads(&session, index).is_empty();
+    let can_delete = unit_can_delete(&session, index);
+    (field.is_some() || can_unload || can_delete).then_some(SelectableUnit {
+        entity,
+        origin,
+        field,
+        session,
+        index,
+    })
+}
+
+/// Step back to the unit with its range still shown.
+///
+/// This is what cancelling means everywhere: the menu's Cancel, a press outside
+/// it, Escape, an abandoned drag. Dropping to `Idle` here is what used to make
+/// a single mis-tap cost the player the whole selection.
+fn return_to_unit_selected(selection: &mut PlaySelectionState<'_>) {
+    if selection.selected.0.is_none() {
+        return;
+    }
+    selection.pending_destination.0 = None;
+    *selection.proposed_path = ProposedMovePath::default();
+    *selection.phase = PlayUiPhase::UnitSelected;
+    *selection.drop = DropTargets::default();
+}
+
+/// Escape steps back one stage rather than dropping everything.
+///
+/// With a destination proposed it returns to the unit, which is what Cancel on
+/// the menu and a press outside it also do. Only pressing it again lets the
+/// unit go, so the keyboard and the two pointers all cancel the same way.
+pub(crate) fn clear_selection_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    production_sink: Option<Res<EventSink<ProductionOptionsChanged>>>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    if *selection.phase == PlayUiPhase::AwaitingServer {
+        return;
+    }
+
+    if selection.drop.armed.is_some() {
+        selection.drop.disarm();
+    } else if *selection.phase == PlayUiPhase::DestinationSelected {
+        return_to_unit_selected(&mut selection);
+    } else {
+        clear_selection_state(&mut selection);
+    }
+    close_production_options(production_sink.as_deref());
+}
+
+pub(crate) fn clear_invalid_selection(
+    friendly_factions: Res<FriendlyFactions>,
+    units: Query<SelectionValidityQueryItem<'_>, With<Unit>>,
+    mut committed: ResMut<CommittedCommand>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    let Some(selected_unit) = selection.selected.0 else {
+        return;
+    };
+    let Ok((faction, map_position, is_active, is_carried, has_cargo)) =
+        units.get(selected_unit.entity)
+    else {
+        if *selection.phase == PlayUiPhase::AwaitingServer {
+            committed.0 = None;
+        }
+        clear_selection_state(&mut selection);
+        return;
+    };
+
+    let accepted_move_finished = *selection.phase == PlayUiPhase::AwaitingServer
+        && !is_active
+        && committed.0.as_ref().is_some_and(|snapshot| {
+            matches!(
+                snapshot.kind,
+                CommittedKind::Move | CommittedKind::MoveThenUnload { .. }
+            )
+        });
+    if accepted_move_finished
+        || !unit_is_selectable(
+            *faction,
+            is_active,
+            is_carried,
+            has_cargo,
+            &friendly_factions,
+        )
+        || map_position.position() != selected_unit.origin
+    {
+        if *selection.phase == PlayUiPhase::AwaitingServer {
+            committed.0 = None;
+        }
+        clear_selection_state(&mut selection);
+    }
+}
+
+pub(crate) fn cleanup_play_selection(
+    mut commands: Commands,
+    mut selection: PlaySelectionState<'_>,
+    marks: Query<Entity, SelectionMarks>,
+    droppable: Query<Entity, With<CanUnload>>,
+) {
+    clear_selection_state(&mut selection);
+    for entity in &marks {
+        commands.entity(entity).try_despawn();
+    }
+    // A board being read shows that moment, not what may be dropped now.
+    for entity in &droppable {
+        commands.entity(entity).remove::<CanUnload>();
+    }
+}
+
+/// The player picked an order off the destination menu.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitActionChosen {
+    pub index: usize,
+}
+
+/// The destination menu was dismissed, and how.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitActionDismissed(pub Dismissal);
+
+/// The server refused the command that was sent.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingCommandRejected;
+
+/// The orders last put on offer, so a chosen index means something.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct OfferedActions(pub Vec<UnitActionOption>);
+
+/// Everything needed to put the board back the way it was before a command was
+/// sent.
+///
+/// The interface commits optimistically, which is what makes it feel immediate,
+/// but a refusal used to leave the player with a generic banner and no unit,
+/// range, or route — every part of the decision they had just made, gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedSnapshot {
+    pub unit: Entity,
+    pub origin: Pos,
+    pub range: HashMap<Pos, u8>,
+    pub attack_targets: HashMap<Pos, Vec<Pos>>,
+    pub path: Vec<Pos>,
+    pub destination: Pos,
+    pub attack_intent: Option<Pos>,
+    pub kind: CommittedKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommittedKind {
+    Delete,
+    Move,
+    Unload,
+    /// A move ending in Wait, with an unload to send once it has landed.
+    MoveThenUnload {
+        cargo_id: u32,
+        position: Pos,
+    },
+}
+
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommittedCommand(pub Option<CommittedSnapshot>);
+
+/// The menu's caret moved onto an order, or off every order.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitActionHighlighted {
+    pub index: Option<usize>,
+}
+
+type DroppableQueryItem<'a> = (
+    Entity,
+    &'a UnitId,
+    Has<HasCargo>,
+    Has<UnitActive>,
+    Has<CanUnload>,
+);
+
+/// Mark the moving army's spent transports whose cargo can still land.
+///
+/// Asked of AWVM once per observation, so the mark follows every command: a
+/// drop, a unit moving onto the last open tile, the turn passing.
+pub(crate) fn mark_droppable_transports(
+    mut commands: Commands,
+    observations: Option<Res<awbrn_bevy::replay::RecipientObservations>>,
+    viewpoint: Option<Res<awbrn_bevy::replay::ReplayViewpoint>>,
+    units: Query<DroppableQueryItem<'_>, With<Unit>>,
+) {
+    let observations_changed = observations.as_ref().is_some_and(DetectChanges::is_changed);
+    let viewpoint_changed = viewpoint.as_ref().is_some_and(DetectChanges::is_changed);
+    if !observations_changed && !viewpoint_changed {
+        return;
+    }
+    let session = match (observations.as_deref(), viewpoint.as_deref()) {
+        (Some(observations), Some(awbrn_bevy::replay::ReplayViewpoint::Player(player))) => {
+            observations
+                .for_player(player)
+                .and_then(|observation| awvm::session::Session::from_observation(observation).ok())
+        }
+        _ => None,
+    };
+    let mut unloads = Vec::new();
+    for (entity, id, has_cargo, is_active, is_marked) in &units {
+        let can_unload = has_cargo
+            && !is_active
+            && session.as_ref().is_some_and(|session| {
+                session.index_of(id.0).is_some_and(|index| {
+                    unloads.clear();
+                    session.legal().unloads(index, &mut unloads);
+                    !unloads.is_empty()
+                })
+            });
+        if can_unload && !is_marked {
+            commands.entity(entity).insert(CanUnload);
+        } else if !can_unload && is_marked {
+            commands.entity(entity).remove::<CanUnload>();
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct PlayPlugin;
+
+impl Plugin for PlayPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SelectedUnit>()
+            .init_resource::<MoveRange>()
+            .init_resource::<SelectedMoveField>()
+            .init_resource::<AttackTargets>()
+            .init_resource::<PendingMoveDestination>()
+            .init_resource::<PendingAttackConfirmation>()
+            .init_resource::<EmittedAttackPreview>()
+            .init_resource::<ProposedMovePath>()
+            .init_resource::<PlayUiPhase>()
+            .init_resource::<BuildableSites>()
+            .init_resource::<EmittedTurnReadiness>()
+            .init_resource::<OfferedActions>()
+            .init_resource::<DropTargets>()
+            .init_resource::<EmittedUnitActions>()
+            .init_resource::<ReturningTransport>()
+            .init_resource::<CommittedCommand>()
+            .init_resource::<ReplayAdvanceLock>()
+            .init_resource::<review::BoardReview>()
+            .init_resource::<review::PendingReviewTransition>()
+            .add_message::<review::BoardReviewEntered>()
+            .add_message::<review::BoardReviewExited>()
+            .add_message::<UnitActionChosen>()
+            .add_message::<crate::features::input::InspectTile>()
+            .add_message::<UnitActionDismissed>()
+            .add_message::<UnitActionHighlighted>()
+            .add_message::<PendingCommandRejected>()
+            // Whether the board is being read or played is settled before
+            // anything reads the board, so no frame is half of each. The
+            // selection goes on the frame the reading starts, cleared by the
+            // play systems' own cleanup before those systems stop running: a
+            // unit left lit up would be lit up on a board it is no longer on.
+            .add_systems(
+                Update,
+                (
+                    review::handle_board_review_entered,
+                    review::handle_board_review_exited,
+                    cleanup_play_selection.run_if(review::board_review_started),
+                )
+                    .chain()
+                    .before(PointerSet::Claim)
+                    .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
+            )
+            .add_systems(
+                Update,
+                review::apply_pending_review_transition
+                    .in_set(PointerSet::Consume)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(review::board_is_under_review),
+                    ),
+            )
+            // A drag is claimed before anything can act on it, so the camera
+            // never pans a unit and a unit never rides a pan.
+            .add_systems(
+                Update,
+                claim_unit_drag.in_set(PointerSet::Claim).run_if(
+                    in_state(GameMode::Game)
+                        .and_then(in_state(AppState::InGame))
+                        .and_then(not(review::board_is_under_review)),
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    (handle_unit_action_dismissed, handle_unit_action_highlighted),
+                    // What can still be built is settled before a key can walk
+                    // to it and before the board can light it.
+                    (refresh_buildable_sites, mark_droppable_transports),
+                    // The cursor moves before the route follows it, so a key
+                    // press draws its step in the frame it was pressed in. Both
+                    // read the view after this frame's direct camera input.
+                    keyboard::handle_play_keyboard.after(CameraSystems::Input),
+                    keyboard::follow_keyboard_cursor
+                        .run_if(crate::core::view::viewport_has_area)
+                        .before(CameraSystems::Focus),
+                    (update_proposed_move_path, aim_drop_at_cursor),
+                    // After the camera pans with the drag this releases, and
+                    // before it takes focus requests, so one lands in the
+                    // frame it is made.
+                    handle_play_pointer_gestures
+                        .after(CameraSystems::Input)
+                        .before(CameraSystems::Focus),
+                    handle_unit_action_chosen,
+                    handle_pending_command_rejected,
+                    clear_selection_on_escape,
+                    // A move carrying an unload is finished before the pass
+                    // that retires a moved unit's selection reads it.
+                    send_chained_unload,
+                    clear_invalid_selection,
+                    return_to_transport,
+                    emit_unit_actions.after(CameraSystems::Settle),
+                    (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
+                    emit_attack_preview,
+                    (
+                        sync_move_range_highlights,
+                        sync_buildable_site_highlight,
+                        sync_attack_target_highlights,
+                        sync_drop_target_highlights,
+                    ),
+                    (
+                        sync_destination_ghost,
+                        sync_drop_aim_ghost
+                            .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                    ),
+                    sync_proposed_path_arrows
+                        .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                    (
+                        sync_attack_target_reticle
+                            .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                        animate_attack_target_reticle.run_if(resource_exists::<Time>),
+                    )
+                        .chain(),
+                    (emit_turn_readiness, apply_pending_live_transition).chain(),
+                )
+                    .chain()
+                    .in_set(PointerSet::Consume)
+                    // A board under review is a board the match has moved on
+                    // from. Nothing may be selected on it, and the live match
+                    // waits at the edge rather than landing on top of it.
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(not(review::board_is_under_review)),
+                    ),
+            )
+            .add_systems(OnExit(GameMode::Game), cleanup_play_selection);
+    }
+}
+
+/// Where a menu about this tile belongs on the canvas.
+///
+/// Rounded to whole pixels, because that is the resolution a menu is placed at
+/// and it keeps the event comparable.
+fn screen_anchor(projection: &BoardProjection<'_>, tile: Pos) -> Option<ScreenPoint> {
+    projection.tile_viewport(tile).map(|viewport| ScreenPoint {
+        x: viewport.x.round() as i32,
+        y: viewport.y.round() as i32,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loading::PendingLiveTransitions;
+    use crate::modes::play::test_support::*;
+    use awbrn_types::{GraphicalTerrain, PlayerFaction};
+    use awvm::semantic::PlayerId;
+
+    #[test]
+    fn spent_and_enemy_units_are_not_selectable() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            false,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(3, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(1, 1));
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+
+        click_tile(&mut app, Pos::new(3, 3));
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+    }
+
+    #[test]
+    fn fuel_limits_move_range() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 7, 7);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(3, 3),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(2),
+        );
+
+        click_tile(&mut app, Pos::new(3, 3));
+
+        let range = &app.world().resource::<MoveRange>().tiles;
+        assert!(range.contains_key(&Pos::new(5, 3)));
+        assert!(!range.contains_key(&Pos::new(6, 3)));
+    }
+
+    /// A spent transport is drawn in color while its cargo can still land,
+    /// a press opens its orders, and the walk stops on it. Hemmed in, it is
+    /// as done as any spent unit.
+    #[test]
+    fn a_spent_transport_keeps_its_color_while_its_cargo_can_land() {
+        let mut app = friendly_board(3, 3);
+        let apc = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Apc,
+            PlayerFaction::OrangeStar,
+            false,
+            Some(70),
+        );
+        load(&mut app, apc, awbrn_types::Unit::Infantry, 99);
+
+        sync_test_observation(&mut app);
+        app.update();
+        assert!(app.world().get::<CanUnload>(apc).is_some());
+
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(apc),
+            "the walk stops on a transport that can still drop"
+        );
+        press_key(&mut app, KeyCode::Escape);
+        click_tile(&mut app, Pos::new(1, 1));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected,
+            "one press opens its orders"
+        );
+
+        for tile in neighbors_of(Pos::new(1, 1)) {
+            spawn_unit(
+                &mut app,
+                tile,
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::BlueMoon,
+                false,
+                Some(99),
+            );
+        }
+        sync_test_observation(&mut app);
+        app.update();
+        assert!(app.world().get::<CanUnload>(apc).is_none());
+    }
+
+    #[test]
+    fn destination_confirmation_uses_the_field_cached_at_selection() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 7, 7);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(3, 3),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(2),
+        );
+
+        click_tile(&mut app, Pos::new(3, 3));
+        assert!(
+            app.world()
+                .resource::<MoveRange>()
+                .tiles
+                .contains_key(&Pos::new(5, 3))
+        );
+
+        app.world_mut().entity_mut(unit).insert(Fuel(1));
+        click_tile(&mut app, Pos::new(5, 3));
+
+        assert!(app.world().resource::<PendingMoveDestination>().0.is_some());
+        assert!(app.world().resource::<SelectedUnit>().0.is_some());
+    }
+
+    #[test]
+    fn a_new_blocker_does_not_leak_into_an_existing_advisory_field() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(2, 2));
+        assert!(
+            app.world()
+                .resource::<MoveRange>()
+                .tiles
+                .contains_key(&Pos::new(2, 1))
+        );
+
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(2, 1));
+
+        assert!(app.world().resource::<PendingMoveDestination>().0.is_some());
+        assert!(app.world().resource::<SelectedUnit>().0.is_some());
+    }
+
+    #[test]
+    fn moving_selected_unit_clears_selection_and_range() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(2, 2));
+        assert!(app.world().resource::<SelectedUnit>().0.is_some());
+        assert!(!app.world().resource::<MoveRange>().tiles.is_empty());
+
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(MapPosition::from(Pos::new(2, 1)));
+        app.update();
+
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert_eq!(app.world().resource::<PendingMoveDestination>().0, None);
+        assert!(app.world().resource::<MoveRange>().tiles.is_empty());
+    }
+
+    #[test]
+    fn accepted_command_discards_its_rejection_snapshot() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(2, 2));
+        *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
+        let range = app.world().resource::<MoveRange>().tiles.clone();
+        app.world_mut().resource_mut::<CommittedCommand>().0 = Some(CommittedSnapshot {
+            unit,
+            origin: Pos::new(2, 2),
+            range,
+            attack_targets: HashMap::new(),
+            path: vec![Pos::new(2, 2), Pos::new(2, 1)],
+            destination: Pos::new(2, 1),
+            attack_intent: None,
+            kind: CommittedKind::Move,
+        });
+
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(MapPosition::from(Pos::new(2, 1)));
+        app.update();
+
+        assert!(app.world().resource::<CommittedCommand>().0.is_none());
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+    }
+
+    #[test]
+    fn unrelated_transition_preserves_move_rejection_snapshot() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(2, 2));
+        *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
+        let range = app.world().resource::<MoveRange>().tiles.clone();
+        let snapshot = CommittedSnapshot {
+            unit,
+            origin: Pos::new(2, 2),
+            range,
+            attack_targets: HashMap::new(),
+            path: vec![Pos::new(2, 2), Pos::new(2, 1)],
+            destination: Pos::new(2, 1),
+            attack_intent: None,
+            kind: CommittedKind::Move,
+        };
+        app.world_mut().resource_mut::<CommittedCommand>().0 = Some(snapshot.clone());
+
+        let observation = app
+            .world()
+            .resource::<awbrn_bevy::replay::RecipientObservations>()
+            .for_player(&PlayerId::from("0"))
+            .unwrap()
+            .clone();
+        app.world_mut()
+            .insert_resource(PendingLiveTransitions(std::collections::VecDeque::from([
+                awvm::semantic::ObservedTransition {
+                    post: observation,
+                    events: Vec::new(),
+                },
+            ])));
+        app.update();
+
+        assert_eq!(app.world().resource::<CommittedCommand>().0, Some(snapshot));
+    }
+
+    #[test]
+    fn clicking_unreachable_tile_or_escape_clears_selection() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(4, 4));
+
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert!(app.world().resource::<MoveRange>().tiles.is_empty());
+
+        click_tile(&mut app, Pos::new(2, 2));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert!(app.world().resource::<MoveRange>().tiles.is_empty());
+    }
+
+    #[test]
+    fn terrain_costs_are_respected() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+
+        let mountain_entity = app
+            .world()
+            .resource::<BoardIndex>()
+            .terrain_entity(Pos::new(2, 1))
+            .unwrap();
+        app.world_mut()
+            .entity_mut(mountain_entity)
+            .insert(awbrn_bevy::world::TerrainTile {
+                terrain: GraphicalTerrain::Mountain,
+            });
+        app.world_mut()
+            .resource_mut::<GameMap>()
+            .set_terrain(Pos::new(2, 1), GraphicalTerrain::Mountain);
+
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(2, 2));
+
+        assert_eq!(
+            app.world()
+                .resource::<MoveRange>()
+                .tiles
+                .get(&Pos::new(2, 1)),
+            Some(&2)
+        );
+    }
+}

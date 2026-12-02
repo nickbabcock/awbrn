@@ -1,15 +1,20 @@
+#![warn(clippy::mod_module_files)]
+
 mod awbrn_plugin;
+mod bevy_adapter;
 pub mod core;
+pub mod draw_list;
 pub mod features;
 mod json_plugin;
 pub mod loading;
 pub mod modes;
 pub mod projection;
-pub mod render;
 pub mod replay_archive;
-mod ui_atlas;
+pub mod textures;
+pub mod visuals;
 
 pub use awbrn_plugin::AwbrnPlugin;
+pub use bevy_adapter::BoardCamera;
 pub use features::event_bus::{
     AttackPreviewChanged, BoardView, DeleteUnitCommandRequested, EndTurnRequested, EventSink,
     HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout, MapDimensions,
@@ -34,4 +39,3 @@ pub use modes::planner::{
     AreaStrikePreview, AreaStrikesPreviewed, PlannerAfterStrikes, PlannerEdit, PlannerLuck,
     PlannerSelectedUnit, PlannerSelectionChanged, PreviewedAreaStrike, StruckUnit,
 };
-pub use ui_atlas::*;

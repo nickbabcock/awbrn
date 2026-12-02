@@ -206,7 +206,7 @@ mod tests {
     use crate::modes::replay::timeline::{
         ReplayNavigate, ReplayOutline, ReplayTarget, handle_replay_navigation,
     };
-    use crate::render::animation::UnitPathAnimation;
+    use crate::visuals::animation::UnitPathAnimation;
     use awbrn_bevy::GameWorldPlugin;
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::UnitId;
@@ -427,7 +427,7 @@ mod tests {
             .active_entity()
             .expect("the step is being watched");
         app.add_observer(crate::core::on_map_position_insert);
-        let size = crate::core::SpriteSize {
+        let size = crate::core::VisualFootprint {
             width: 23.0,
             height: 24.0,
             z_index: 0,

@@ -1,11 +1,11 @@
-use crate::core::SpriteSize;
+use crate::core::VisualFootprint;
 use crate::core::coords::position_to_world_translation;
-use crate::render::UiAtlas;
-use crate::render::animation::{
-    Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_lateral_direction,
-    flip_x_for_movement, restore_unit_visual_state, set_unit_animation_state,
+use crate::visuals::UiAtlas;
+use crate::visuals::animation::{
+    Animation, UnitPathAnimation, UnitVisualState, ease_out_quint, flip_x_for_movement,
+    restore_unit_visual_state, set_unit_animation_state,
 };
-use crate::render::course_arrow::{
+use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowSpriteKind, course_arrow_tip,
 };
 use awbrn_bevy::world::UnitId;
@@ -40,9 +40,10 @@ pub struct ReplayPathTile {
     pub unit_visible: bool,
 }
 
-#[derive(Component, Debug, Clone)]
-#[component(storage = "SparseSet")]
-pub struct PendingCourseArrows {
+/// Draw the arrows for a unit's move, replacing any it still shows.
+#[derive(EntityEvent, Debug, Clone)]
+pub struct ShowCourse {
+    pub entity: Entity,
     pub path: Vec<ReplayPathTile>,
 }
 
@@ -204,12 +205,17 @@ struct ReplayCourseArrowSpawn {
     pub(crate) start_delay: Duration,
 }
 
-#[allow(dead_code)]
+/// Not linked: a piece outlives a unit that leaves the board mid-move.
+#[derive(Component, Debug)]
+#[relationship(relationship_target = CourseArrows)]
+pub(crate) struct CourseArrowOf(pub(crate) Entity);
+
+#[derive(Component, Debug, Default)]
+#[relationship_target(relationship = CourseArrowOf)]
+pub(crate) struct CourseArrows(Vec<Entity>);
+
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct CourseArrowPiece {
-    pub(crate) owner: Entity,
-    pub(crate) kind: CourseArrowSpriteKind,
-    pub(crate) rotation_degrees: f32,
     pub(crate) start_delay: Duration,
     pub(crate) reveal_duration: Duration,
     pub(crate) total_duration: Duration,
@@ -218,7 +224,7 @@ pub(crate) struct CourseArrowPiece {
 
 fn build_course_arrow_spawns(path: &[ReplayPathTile]) -> Vec<ReplayCourseArrowSpawn> {
     let positions: Vec<_> = path.iter().map(|tile| tile.position).collect();
-    crate::render::course_arrow::build_course_arrow_spawns(&positions)
+    crate::visuals::course_arrow::build_course_arrow_spawns(&positions)
         .into_iter()
         .filter(|spawn| path[spawn.path_index].unit_visible)
         .map(|mut spawn| {
@@ -255,56 +261,48 @@ fn current_segment_and_progress(path_animation: &UnitPathAnimation) -> (usize, f
     (segment_index, distance - segment_index as f32)
 }
 
-pub(crate) fn spawn_pending_course_arrows(
-    trigger: On<Insert<PendingCourseArrows>>,
+pub(crate) fn spawn_course_arrows(
+    course: On<ShowCourse>,
     mut commands: Commands,
     ui_atlas: UiAtlas,
     game_map: Res<GameMap>,
-    query: Query<&PendingCourseArrows>,
-    existing_arrows: Query<(Entity, &CourseArrowPiece)>,
 ) {
-    let owner = trigger.entity;
+    let owner = course.entity;
+    let pieces: Vec<_> = build_course_arrow_spawns(&course.path)
+        .into_iter()
+        .map(|spawn| {
+            let mut transform = Transform::from_translation(
+                position_to_world_translation(
+                    &COURSE_ARROW_SPRITE_SIZE,
+                    spawn.position,
+                    game_map.as_ref(),
+                ) + Vec3::new(0.0, 0.0, COURSE_ARROW_LAYER_OFFSET),
+            );
+            transform.rotation = Quat::from_rotation_z(spawn.rotation_degrees.to_radians());
+            transform.scale = Vec3::splat(COURSE_ARROW_BASE_SCALE);
+            (
+                ui_atlas.sprite(spawn.kind.frame()),
+                transform,
+                Visibility::Hidden,
+                CourseArrowOf(owner),
+                CourseArrowPiece {
+                    start_delay: spawn.start_delay,
+                    reveal_duration: scaled_animation_duration(COURSE_ARROW_REVEAL_MS),
+                    total_duration: scaled_animation_duration(COURSE_ARROW_LIFETIME_MS),
+                    elapsed: Duration::ZERO,
+                },
+            )
+        })
+        .collect();
 
-    let Ok(pending) = query.get(owner) else {
-        return;
-    };
-
-    for (entity, arrow) in &existing_arrows {
-        if arrow.owner == owner {
-            commands.entity(entity).despawn();
-        }
-    }
-
-    let spawns = build_course_arrow_spawns(&pending.path);
-
-    for spawn in spawns {
-        let mut transform = Transform::from_translation(
-            position_to_world_translation(
-                &COURSE_ARROW_SPRITE_SIZE,
-                spawn.position,
-                game_map.as_ref(),
-            ) + Vec3::new(0.0, 0.0, COURSE_ARROW_LAYER_OFFSET),
-        );
-        transform.rotation = Quat::from_rotation_z(spawn.rotation_degrees.to_radians());
-        transform.scale = Vec3::splat(COURSE_ARROW_BASE_SCALE);
-
-        commands.spawn((
-            ui_atlas.sprite_for(spawn.kind.sprite_name()),
-            transform,
-            Visibility::Hidden,
-            CourseArrowPiece {
-                owner,
-                kind: spawn.kind,
-                rotation_degrees: spawn.rotation_degrees,
-                start_delay: spawn.start_delay,
-                reveal_duration: scaled_animation_duration(COURSE_ARROW_REVEAL_MS),
-                total_duration: scaled_animation_duration(COURSE_ARROW_LIFETIME_MS),
-                elapsed: Duration::ZERO,
-            },
-        ));
-    }
-
-    commands.entity(owner).remove::<PendingCourseArrows>();
+    // One command, checked when it runs: the owner can be gone by then.
+    commands.queue(move |world: &mut World| {
+        let Ok(mut owner) = world.get_entity_mut(owner) else {
+            return;
+        };
+        owner.despawn_related::<CourseArrows>();
+        world.spawn_batch(pieces);
+    });
 }
 
 pub(crate) fn animate_course_arrows(
@@ -321,11 +319,11 @@ pub(crate) fn animate_course_arrows(
         arrow.elapsed += time.delta();
 
         if arrow.elapsed < arrow.start_delay {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
 
-        *visibility = Visibility::Visible;
+        visibility.set_if_neq(Visibility::Visible);
         let visible_elapsed = arrow.elapsed.saturating_sub(arrow.start_delay);
         let reveal_progress = if arrow.reveal_duration.is_zero() {
             1.0
@@ -334,7 +332,10 @@ pub(crate) fn animate_course_arrows(
         };
         let scale = COURSE_ARROW_BASE_SCALE
             + (1.0 - COURSE_ARROW_BASE_SCALE) * ease_out_quint(reveal_progress);
-        transform.scale = Vec3::splat(scale);
+        let scale = Vec3::splat(scale);
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
 
         if visible_elapsed >= arrow.total_duration {
             commands.entity(entity).despawn();
@@ -348,7 +349,7 @@ type UnitPathAnimationQuery<'w, 's> = Query<
     (
         Entity,
         &'static mut Transform,
-        &'static SpriteSize,
+        &'static VisualFootprint,
         &'static mut UnitPathAnimation,
         &'static mut Sprite,
         &'static Unit,
@@ -382,12 +383,6 @@ pub(crate) fn animate_unit_paths(
         mut visibility,
     ) in &mut query
     {
-        let idle_visual_state = UnitVisualState {
-            unit: *unit,
-            faction: *faction,
-            flip_x: path_animation.idle_flip_x,
-        };
-
         if path_animation.path.len() < 2 {
             commands.entity(entity).remove::<UnitPathAnimation>();
             restore_unit_visual_state(
@@ -395,7 +390,8 @@ pub(crate) fn animate_unit_paths(
                 entity,
                 &mut sprite,
                 animation,
-                idle_visual_state,
+                *unit,
+                *faction,
                 has_active,
             );
             continue;
@@ -419,11 +415,7 @@ pub(crate) fn animate_unit_paths(
         } else {
             path_animation.current_movement
         };
-        let flip_x = if matches!(movement, GraphicalMovement::Lateral) {
-            flip_x_for_lateral_direction(moving_right)
-        } else {
-            flip_x_for_movement(path_animation.idle_flip_x, movement)
-        };
+        let flip_x = flip_x_for_movement(movement, moving_right);
         let moving_visual_state = UnitVisualState {
             unit: *unit,
             faction: *faction,
@@ -481,7 +473,8 @@ pub(crate) fn animate_unit_paths(
                 entity,
                 &mut sprite,
                 None,
-                idle_visual_state,
+                *unit,
+                *faction,
                 has_active,
             );
 
@@ -499,11 +492,11 @@ pub struct NavigationPlugin;
 
 impl Plugin for NavigationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(spawn_pending_course_arrows).add_systems(
+        app.add_observer(spawn_course_arrows).add_systems(
             Update,
             (
                 animate_course_arrows,
-                animate_unit_paths.before(crate::render::animation::animate_units),
+                animate_unit_paths.before(crate::visuals::animation::animate_units),
             )
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
@@ -513,6 +506,86 @@ impl Plugin for NavigationPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn course_app() -> App {
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(4, 4),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        let mut app = App::new();
+        app.insert_resource(game_map)
+            .insert_resource(crate::visuals::UiAtlasResource {
+                texture: Handle::default(),
+                layout: Handle::default(),
+            })
+            .insert_resource(Time::<()>::default())
+            .add_observer(spawn_course_arrows)
+            .add_systems(Update, animate_course_arrows);
+        app
+    }
+
+    fn course(entity: Entity, tiles: &[(u8, u8)]) -> ShowCourse {
+        ShowCourse {
+            entity,
+            path: tiles
+                .iter()
+                .map(|&(x, y)| ReplayPathTile {
+                    position: Pos::new(x, y),
+                    unit_visible: true,
+                })
+                .collect(),
+        }
+    }
+
+    fn pieces(app: &mut App) -> Vec<Entity> {
+        app.world_mut()
+            .query_filtered::<Entity, With<CourseArrowPiece>>()
+            .iter(app.world())
+            .collect()
+    }
+
+    #[test]
+    fn a_new_course_replaces_the_last_and_outlives_its_unit() {
+        let mut app = course_app();
+        let unit = app.world_mut().spawn_empty().id();
+
+        app.world_mut()
+            .trigger(course(unit, &[(0, 0), (1, 0), (2, 0)]));
+        app.world_mut().flush();
+        let first = pieces(&mut app);
+        assert_eq!(first.len(), 2);
+
+        app.world_mut().trigger(course(unit, &[(0, 1), (0, 2)]));
+        app.world_mut().flush();
+        let second = pieces(&mut app);
+        assert_eq!(second.len(), 1);
+        assert!(first.iter().all(|piece| !second.contains(piece)));
+
+        app.world_mut().despawn(unit);
+        app.update();
+        assert_eq!(pieces(&mut app), second);
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(scaled_animation_duration(COURSE_ARROW_LIFETIME_MS * 2));
+        app.update();
+        assert!(pieces(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_course_for_a_unit_gone_before_it_draws_is_dropped() {
+        let mut app = course_app();
+        let unit = app.world_mut().spawn_empty().id();
+        app.add_systems(Update, move |mut commands: Commands| {
+            commands.entity(unit).despawn();
+            commands.trigger(course(unit, &[(0, 0), (1, 0)]));
+        });
+
+        app.update();
+
+        assert!(pieces(&mut app).is_empty());
+    }
 
     #[test]
     fn course_arrow_generation_matches_expected_rotations() {

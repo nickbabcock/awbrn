@@ -6,6 +6,7 @@ members = ["crates/*"]
 anyhow = "1.0.104"
 approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
+bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 gungraun = "0.20.0"
@@ -35,6 +36,7 @@ tracing = "0.1.44"
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }
 walkdir = "2.5"
 wasm-bindgen = "0.2.130"
+wgpu-types = { version = "30.0.2", default-features = false }
 web-sys = { version = "0.3.107", features = ["OffscreenCanvas"] }
 
 [workspace.lints.rust]

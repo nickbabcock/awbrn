@@ -10,14 +10,14 @@ use awbrn_map::Pos;
 use bevy::prelude::*;
 
 use crate::core::coords::TILE_SIZE;
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::{DrawLayer, VisualFootprint};
 
 /// Outlines share the movement field's layer and separate by their own depth,
 /// so the three fields stack in one predictable order.
-pub(crate) const OUTLINE_SPRITE_SIZE: SpriteSize = SpriteSize {
+pub(crate) const OUTLINE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::MOVE_RANGE_OVERLAY,
+    z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
 pub(crate) const OUTLINE_WIDTH: f32 = 1.0;
@@ -58,13 +58,11 @@ pub(crate) fn spawn_segment<B: Bundle + Clone>(
             OUTLINE_CASING_COLOR,
             size + Vec2::splat(OUTLINE_CASING_BLEED),
         ),
-        OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation - Vec3::Z * CASING_Z),
     ));
     commands.spawn((
         marker,
         Sprite::from_color(color, size),
-        OUTLINE_SPRITE_SIZE,
         Transform::from_translation(translation),
     ));
 }

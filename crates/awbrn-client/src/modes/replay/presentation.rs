@@ -14,15 +14,15 @@ use crate::features::player_roster::{
     PlayerFunds, PlayerPowerMeters, PlayerRosterConfig, PlayerUnitCosts, active_power_meter,
     emit_player_roster_updated, power_meters_from_observation,
 };
-use crate::modes::replay::navigation::PendingCourseArrows;
+use crate::modes::replay::navigation::ShowCourse;
 use crate::modes::replay::roster::player_roster_seed_from_replay;
-use crate::render::animation::UnitPathAnimation;
+use crate::visuals::animation::UnitPathAnimation;
 use awbrn_bevy::replay::{
     NewDay, ReplayState, ReplayTerrainKnowledge, ReplayViewpoint, TransitionApplyError,
     apply_observed_transition, apply_observed_transitions,
 };
 use awbrn_bevy::world::UnitId;
-use awbrn_bevy::world::{BoardIndex, CarriedBy, StrongIdMap};
+use awbrn_bevy::world::{BoardIndex, StrongIdMap};
 use awbrn_types::UnitExt;
 
 /// Historical replay source for the typed presentation boundary.
@@ -539,20 +539,17 @@ fn start_typed_movement_animation(
     let Some(entity) = entity_for_observed_unit(unit, origin, world) else {
         return false;
     };
-    let idle_flip_x = world
-        .entity(entity)
-        .get::<Sprite>()
-        .map(|sprite| sprite.flip_x)
-        .unwrap_or(false);
-    let Some(animation) = UnitPathAnimation::new(path.clone(), idle_flip_x) else {
+    let Some(animation) = UnitPathAnimation::new(path.clone()) else {
         return false;
     };
     // A move the viewer could watch nowhere reports an empty path and was
     // already rejected above, so the state change applies without motion.
     let arrow_path = typed_path_for_current_view(&path);
-    world
-        .entity_mut(entity)
-        .insert((animation, PendingCourseArrows { path: arrow_path }));
+    world.entity_mut(entity).insert(animation);
+    world.trigger(ShowCourse {
+        entity,
+        path: arrow_path,
+    });
     match deferred {
         DeferredTransitions::Complete(transitions) => world
             .resource_mut::<ReplayAdvanceLock>()
@@ -642,42 +639,7 @@ fn entity_for_observed_unit(
     }
 }
 
-/// Observer: when `CarriedBy` is added to an entity, hide it visually.
-pub(crate) fn on_carried_by_add(trigger: On<Insert<CarriedBy>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert(Visibility::Hidden);
-}
-
-/// Observer: when `CarriedBy` is removed, keep the entity hidden until the
-/// projection pass decides whether it is visible.
-///
-/// A unit despawned while it is carried loses `CarriedBy` on its way out, and
-/// is gone by the time the insert would apply.
-pub(crate) fn on_carried_by_remove(trigger: On<Remove<CarriedBy>>, mut commands: Commands) {
-    commands
-        .entity(trigger.entity)
-        .try_insert(Visibility::Hidden);
-}
-
 /// Forward semantic day changes to registered client sinks.
 pub(crate) fn on_new_day(trigger: On<NewDay>, sink: If<Res<EventSink<ExternalNewDay>>>) {
     sink.emit(ExternalNewDay { day: trigger.day });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_unit_can_leave_the_board_while_it_is_carried() {
-        let mut app = App::new();
-        app.add_observer(on_carried_by_remove);
-        let transport = app.world_mut().spawn_empty().id();
-        let cargo = app.world_mut().spawn(CarriedBy(transport)).id();
-        app.update();
-
-        app.world_mut().despawn(cargo);
-        app.update();
-
-        assert!(app.world().get_entity(cargo).is_err());
-    }
 }

@@ -26,7 +26,6 @@ bevy = { workspace = true, features = [
     "http",
     "https",
     "png",
-    "sprite_picking",
     "std",
     "x11",
 ]}

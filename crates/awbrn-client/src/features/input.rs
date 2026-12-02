@@ -1,7 +1,7 @@
-use crate::core::coords::{
-    LogicalPx, TILE_SIZE, map_position_to_world_translation, position_to_world_translation,
-};
-use crate::core::{RenderLayer, SpriteSize};
+use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
+use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
+use crate::core::{DrawLayer, VisualFootprint};
+use crate::features::camera::CameraSystems;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -10,12 +10,13 @@ use crate::features::weather::CurrentWeather;
 use crate::projection::{
     ClientProjectionSet, ProjectedTerrainRenderState, ProjectedUnitRenderState,
 };
-use crate::render::UiAtlas;
+use crate::visuals::UiAtlas;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     Ammo, BoardIndex, CaptureProgress, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,
     HasCargo, TerrainTile, Unit, ViewerVisibility,
 };
+use awbrn_content::UiFrame;
 use awbrn_map::Pos;
 use awbrn_types::{GraphicalTerrain, UnitExt};
 use bevy::ecs::system::SystemParam;
@@ -35,10 +36,10 @@ pub struct TileClicked {
     pub position: Pos,
 }
 
-pub(crate) const TILE_CORE_SPRITE_SIZE: SpriteSize = SpriteSize {
+pub(crate) const TILE_CORE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: RenderLayer::CURSOR,
+    z_index: DrawLayer::CURSOR,
 };
 
 /// How far a pointer may travel and still be a tap.
@@ -65,15 +66,45 @@ enum PointerId {
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct PointerGesture {
     pub kind: PointerGestureKind,
-    /// Logical viewport position, for the camera and for anchoring a menu.
-    pub viewport: Vec2,
     /// Viewport travel: cumulative from `start_viewport` for [`PointerGestureKind::DragStart`],
     /// and since the previous report for [`PointerGestureKind::DragMove`].
     pub delta: Vec2,
-    /// The tile under the pointer, when it is over the board.
-    pub tile: Option<Pos>,
+    /// Where the pointer is on the board, when it is over it.
+    pub board: Option<BoardPoint>,
     /// Whether the pointer is a finger rather than a mouse.
     pub coarse: bool,
+}
+
+impl PointerGesture {
+    pub fn tile(&self) -> Option<Pos> {
+        self.board.map(BoardPoint::tile)
+    }
+}
+
+/// A point on the board and the tile it is in, measured together on the view
+/// the pointer saw, so a camera move later in the frame cannot split them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoardPoint {
+    tile: Pos,
+    world: Vec2,
+}
+
+impl BoardPoint {
+    /// The middle of `tile`.
+    pub fn tile_center(tile: Pos, game_map: &GameMap) -> Self {
+        Self {
+            tile,
+            world: tile_center_world_position(tile, game_map).to_vec2(),
+        }
+    }
+
+    pub fn tile(self) -> Pos {
+        self.tile
+    }
+
+    pub fn world(self) -> Vec2 {
+        self.world
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +138,7 @@ pub enum PointerSet {
 struct ActivePointer {
     id: PointerId,
     start_viewport: Vec2,
-    start_tile: Option<Pos>,
+    start: Option<BoardPoint>,
     viewport: Vec2,
     dragging: bool,
     /// A gesture that a second contact interrupted. It is tracked to its
@@ -168,7 +199,7 @@ pub struct KeyboardCursor(pub Option<Pos>);
 
 /// Give the cursor back to the pointer as soon as the pointer moves.
 pub(crate) fn release_keyboard_cursor_to_pointer(
-    mut moves: MessageReader<CursorMoved>,
+    mut moves: MessageReader<PointerMoved>,
     mut touches: MessageReader<TouchInput>,
     mut cursor: ResMut<KeyboardCursor>,
 ) {
@@ -191,10 +222,12 @@ pub struct ReturnToTouchFloor {
 
 fn tile_cursor_bundle(ui_atlas: UiAtlas) -> impl Bundle {
     (
-        ui_atlas.sprite_for("Effects/TileCursor.png"),
+        ui_atlas.sprite(UiFrame::EffectsTileCursor),
         Transform::from_translation(Vec3::new(0.0, 0.0, TILE_CORE_SPRITE_SIZE.z_index as f32)),
         Visibility::Hidden,
         TileCursor,
+        // Each board that loads spawns its own.
+        DespawnOnExit(crate::core::AppState::InGame),
     )
 }
 
@@ -203,9 +236,7 @@ pub(crate) fn spawn_tile_cursor(mut commands: Commands, ui_atlas: UiAtlas) {
 }
 
 fn update_tile_cursor(
-    windows: Query<&Window>,
-    camera_q: Query<(&Camera, &GlobalTransform)>,
-    game_map: Res<GameMap>,
+    projection: BoardProjection<'_>,
     keyboard_cursor: Res<KeyboardCursor>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
@@ -214,6 +245,26 @@ fn update_tile_cursor(
     let Ok((mut transform, mut visibility)) = cursor_q.single_mut() else {
         return;
     };
+    let Some(center) = tile_cursor_center(&projection, &keyboard_cursor, &coarse, &inspected)
+    else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let translation = center.extend(TILE_CORE_SPRITE_SIZE.z_index as f32);
+    if transform.translation != translation {
+        transform.translation = translation;
+    }
+    visibility.set_if_neq(Visibility::Visible);
+}
+
+/// Where the tile cursor stands, or `None` when it names no tile.
+fn tile_cursor_center(
+    projection: &BoardProjection<'_>,
+    keyboard_cursor: &KeyboardCursor,
+    coarse: &PointerIsCoarse,
+    inspected: &InspectedTile,
+) -> Option<Vec2> {
+    let game_map = &projection.game_map;
 
     // The keyboard names a tile rather than a point, so it needs none of the
     // projection below. It is also the only cursor a player steering with the
@@ -222,44 +273,13 @@ fn update_tile_cursor(
     // another tile as soon as the camera moves.
     let named = keyboard_cursor.0.or(inspected.0.filter(|_| coarse.0));
     if let Some(tile) = named {
-        let center = position_to_world_translation(&TILE_CORE_SPRITE_SIZE, tile, game_map.as_ref());
-        transform.translation.x = center.x;
-        transform.translation.y = center.y;
-        transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-        *visibility = Visibility::Visible;
-        return;
+        return Some(tile_center_world_position(tile, game_map.as_ref()).to_vec2());
     }
 
-    let Ok(window) = windows.single() else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-
-    let Ok((camera, camera_transform)) = camera_q.single() else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(cursor_pos) = window.cursor_position() else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(world_pos) =
-        LogicalPx::from_window_position(cursor_pos).to_world(camera, camera_transform)
-    else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let Some(map_position) = world_pos.to_map_position(game_map.as_ref()) else {
-        *visibility = Visibility::Hidden;
-        return;
-    };
-    let center =
-        map_position_to_world_translation(&TILE_CORE_SPRITE_SIZE, map_position, game_map.as_ref());
-
-    transform.translation.x = center.x;
-    transform.translation.y = center.y;
-    transform.translation.z = TILE_CORE_SPRITE_SIZE.z_index as f32;
-    *visibility = Visibility::Visible;
+    let world_pos = LogicalPx::from_window_position(projection.pointer.0?)
+        .to_world(&projection.viewport, &projection.view)?;
+    let map_position = world_pos.to_map_position(game_map.as_ref())?;
+    Some(tile_center_world_position(map_position.position(), game_map.as_ref()).to_vec2())
 }
 
 type HoveredUnitQueryItem<'a> = (
@@ -357,7 +377,7 @@ fn track_inspected_tile(
                 // A pointer off the board reports no tile. The tile it last
                 // stood on is still the last thing the player asked about, so
                 // the readout holds there rather than emptying.
-                if let Some(tile) = gesture.tile {
+                if let Some(tile) = gesture.tile() {
                     inspected.0 = Some(tile);
                 }
             }
@@ -505,7 +525,7 @@ fn hover_payload(key: &HoverKey) -> Option<HoveredTile> {
 
 /// Report the tile under the mouse when its visible information changes.
 fn emit_tile_hover_changed(
-    cursor: BoardCursor<'_, '_>,
+    cursor: BoardCursor<'_>,
     info: HoverInfo<'_, '_>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
@@ -537,39 +557,40 @@ fn emit_tile_hover_changed(
 
 /// Turning a point on the screen into a point on the board.
 ///
-/// Three queries travel together everywhere this is needed, so they travel as
-/// one parameter.
+/// These resources travel together everywhere this is needed, so they travel
+/// as one parameter.
 #[derive(SystemParam)]
-pub(crate) struct BoardProjection<'w, 's> {
-    windows: Query<'w, 's, &'static Window>,
-    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform)>,
+pub(crate) struct BoardProjection<'w> {
+    viewport: Res<'w, Viewport>,
+    view: Res<'w, ViewTransform>,
+    pointer: Res<'w, PointerPosition>,
     game_map: Res<'w, GameMap>,
 }
 
-impl BoardProjection<'_, '_> {
+impl BoardProjection<'_> {
     /// Where a viewport point lands in the world, when it is over the surface.
     pub(crate) fn world_at(&self, viewport: Vec2) -> Option<Vec2> {
-        let window = self.windows.single().ok()?;
-        if viewport.x < 0.0
-            || viewport.y < 0.0
-            || viewport.x > window.width()
-            || viewport.y > window.height()
-        {
+        if !self.viewport.contains(viewport) {
             return None;
         }
 
-        let (camera, transform) = self.cameras.single().ok()?;
         LogicalPx::from_window_position(viewport)
-            .to_world(camera, transform)
+            .to_world(&self.viewport, &self.view)
             .map(|world| world.to_vec2())
     }
 
     /// The tile under a viewport position, when that position is over the board.
     pub(crate) fn tile_at(&self, viewport: Vec2) -> Option<Pos> {
+        self.board_at(viewport).map(BoardPoint::tile)
+    }
+
+    /// Where a viewport position lands on the board, when it is over it.
+    pub(crate) fn board_at(&self, viewport: Vec2) -> Option<BoardPoint> {
         let world = self.world_at(viewport)?;
-        crate::core::coords::WorldPos::from_bevy(world)
-            .to_map_position(self.game_map.as_ref())
-            .map(|map_position| map_position.position())
+        let tile = crate::core::coords::WorldPos::from_bevy(world)
+            .to_map_position(self.game_map.as_ref())?
+            .position();
+        Some(BoardPoint { tile, world })
     }
 
     /// Where the middle of a tile sits on the canvas, in the same logical
@@ -578,21 +599,16 @@ impl BoardProjection<'_, '_> {
     /// This is `tile_at` run backwards, and it is what lets a menu open beside
     /// the tile it is about rather than beside the press that opened it.
     pub(crate) fn tile_viewport(&self, tile: Pos) -> Option<Vec2> {
-        let (camera, transform) = self.cameras.single().ok()?;
-        let world = crate::core::coords::position_to_world_translation(
-            &TILE_CORE_SPRITE_SIZE,
-            tile,
-            self.game_map.as_ref(),
-        );
-        camera
-            .world_to_viewport(transform, Vec3::new(world.x, world.y, 0.0))
-            .ok()
+        if self.viewport.is_empty() {
+            return None;
+        }
+        let world = tile_center_world_position(tile, self.game_map.as_ref()).to_vec2();
+        Some(self.view.world_to_viewport(&self.viewport, world))
     }
 
     /// The tile under the mouse cursor, when there is one over the board.
     pub(crate) fn pointer_tile(&self) -> Option<Pos> {
-        let cursor = self.windows.single().ok()?.cursor_position()?;
-        self.tile_at(cursor)
+        self.tile_at(self.pointer.0?)
     }
 }
 
@@ -602,12 +618,12 @@ impl BoardProjection<'_, '_> {
 /// moves the cursor must hold it mutably, and a system that only reads where the
 /// board is pointing must not stop it.
 #[derive(SystemParam)]
-pub(crate) struct BoardCursor<'w, 's> {
-    projection: BoardProjection<'w, 's>,
+pub(crate) struct BoardCursor<'w> {
+    projection: BoardProjection<'w>,
     keyboard: Res<'w, KeyboardCursor>,
 }
 
-impl BoardCursor<'_, '_> {
+impl BoardCursor<'_> {
     /// The tile the player is pointing at, by whichever cursor is steering.
     pub(crate) fn tile(&self) -> Option<Pos> {
         self.keyboard.0.or_else(|| self.projection.pointer_tile())
@@ -625,18 +641,16 @@ impl BoardCursor<'_, '_> {
 /// [`GESTURE_MOVE_THRESHOLD`] before a press becomes a drag, so neither can
 /// commit something the player was only reaching for.
 pub(crate) fn recognize_pointer_gestures(
-    projection: BoardProjection<'_, '_>,
+    projection: BoardProjection<'_>,
     mut button_reader: MessageReader<MouseButtonInput>,
-    mut cursor_reader: MessageReader<CursorMoved>,
+    mut cursor_reader: MessageReader<PointerMoved>,
     mut touch_reader: MessageReader<TouchInput>,
     mut state: ResMut<PointerState>,
     mut coarse: ResMut<PointerIsCoarse>,
     mut gestures: MessageWriter<PointerGesture>,
 ) {
-    let Ok(window) = projection.windows.single() else {
-        return;
-    };
-    let locate = |viewport: Vec2| projection.tile_at(viewport);
+    let pointer = projection.pointer.0;
+    let locate = |viewport: Vec2| projection.board_at(viewport);
 
     let press = |state: &mut PointerState,
                  gestures: &mut MessageWriter<PointerGesture>,
@@ -652,9 +666,8 @@ pub(crate) fn recognize_pointer_gestures(
                 if active.dragging {
                     gestures.write(PointerGesture {
                         kind: PointerGestureKind::DragCancel,
-                        viewport: active.viewport,
                         delta: Vec2::ZERO,
-                        tile: None,
+                        board: None,
                         coarse: active.coarse,
                     });
                 }
@@ -665,7 +678,7 @@ pub(crate) fn recognize_pointer_gestures(
         state.primary = Some(ActivePointer {
             id,
             start_viewport: viewport,
-            start_tile: locate(viewport),
+            start: locate(viewport),
             viewport,
             dragging: false,
             abandoned: false,
@@ -693,18 +706,16 @@ pub(crate) fn recognize_pointer_gestures(
             active.dragging = true;
             gestures.write(PointerGesture {
                 kind: PointerGestureKind::DragStart,
-                viewport,
                 delta: viewport - active.start_viewport,
-                tile: active.start_tile,
+                board: active.start,
                 coarse: active.coarse,
             });
         }
 
         gestures.write(PointerGesture {
             kind: PointerGestureKind::DragMove,
-            viewport,
             delta,
-            tile: locate(viewport),
+            board: locate(viewport),
             coarse: active.coarse,
         });
     };
@@ -730,9 +741,8 @@ pub(crate) fn recognize_pointer_gestures(
             if active.dragging {
                 gestures.write(PointerGesture {
                     kind: PointerGestureKind::DragCancel,
-                    viewport,
                     delta: Vec2::ZERO,
-                    tile: None,
+                    board: None,
                     coarse: active.coarse,
                 });
             }
@@ -745,9 +755,8 @@ pub(crate) fn recognize_pointer_gestures(
             } else {
                 PointerGestureKind::Tap
             },
-            viewport,
             delta: Vec2::ZERO,
-            tile: locate(viewport),
+            board: locate(viewport),
             coarse: active.coarse,
         });
     };
@@ -758,18 +767,14 @@ pub(crate) fn recognize_pointer_gestures(
         }
         match event.state {
             ButtonState::Pressed => {
-                let Some(viewport) = window.cursor_position() else {
+                let Some(viewport) = pointer else {
                     continue;
                 };
                 press(&mut state, &mut gestures, PointerId::Mouse, viewport, false);
             }
-            ButtonState::Released => release(
-                &mut state,
-                &mut gestures,
-                PointerId::Mouse,
-                window.cursor_position(),
-                false,
-            ),
+            ButtonState::Released => {
+                release(&mut state, &mut gestures, PointerId::Mouse, pointer, false)
+            }
         }
     }
 
@@ -824,7 +829,7 @@ pub(crate) fn emit_tile_clicked_from_taps(
         if gesture.kind != PointerGestureKind::Tap {
             continue;
         }
-        if let Some(position) = gesture.tile {
+        if let Some(position) = gesture.tile() {
             click_writer.write(TileClicked { position });
         }
     }
@@ -910,13 +915,16 @@ impl Plugin for InputPlugin {
         );
         app.add_systems(
             Update,
-            update_tile_cursor.run_if(in_state(crate::core::AppState::InGame)),
+            update_tile_cursor
+                .after(CameraSystems::Settle)
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
             Update,
             emit_tile_hover_changed
                 .after(ClientProjectionSet::DerivePresentation)
                 .after(PointerSet::Recognize)
+                .after(CameraSystems::Settle)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -936,12 +944,12 @@ impl Plugin for InputPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::coords::position_to_world_translation;
     use crate::projection::ProjectedUnitOverlayFlags;
     use awbrn_bevy::world::{CarriedBy, Hiding};
     use awbrn_map::Dimensions;
     use awbrn_types::PlayerFaction;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::window::WindowResolution;
 
     fn hover_app() -> App {
         let mut app = App::new();
@@ -951,6 +959,9 @@ mod tests {
         app.init_resource::<ViewerVisibility>();
         app.init_resource::<FriendlyFactions>();
         app.init_resource::<KeyboardCursor>();
+        app.init_resource::<Viewport>();
+        app.init_resource::<ViewTransform>();
+        app.init_resource::<PointerPosition>();
 
         for x in 0..2 {
             let position = Pos::new(x, 0);
@@ -1012,7 +1023,7 @@ mod tests {
     #[test]
     fn a_moving_pointer_takes_the_cursor_back_from_the_keyboard() {
         let mut app = App::new();
-        app.add_message::<CursorMoved>();
+        app.add_message::<PointerMoved>();
         app.add_message::<TouchInput>();
         app.insert_resource(KeyboardCursor(Some(Pos::new(1, 1))));
         app.add_systems(Update, release_keyboard_cursor_to_pointer);
@@ -1024,10 +1035,8 @@ mod tests {
             "a still pointer takes nothing"
         );
 
-        app.world_mut().write_message(CursorMoved {
-            window: Entity::PLACEHOLDER,
+        app.world_mut().write_message(PointerMoved {
             position: Vec2::new(10.0, 10.0),
-            delta: None,
         });
         app.update();
         assert_eq!(app.world().resource::<KeyboardCursor>().0, None);
@@ -1047,12 +1056,10 @@ mod tests {
             .init_resource::<KeyboardCursor>()
             .insert_resource(PointerIsCoarse(true))
             .insert_resource(InspectedTile(Some(Pos::new(2, 1))))
+            .insert_resource(Viewport::from_physical(1280, 720, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(1.0, 1.0))))
             .add_systems(Update, update_tile_cursor);
-        let mut window = Window::default();
-        window.set_cursor_position(Some(Vec2::new(1.0, 1.0)));
-        app.world_mut().spawn(window);
-        app.world_mut()
-            .spawn((Camera::default(), GlobalTransform::default()));
         let cursor = app
             .world_mut()
             .spawn((Transform::default(), Visibility::Hidden, TileCursor))
@@ -1071,6 +1078,75 @@ mod tests {
             entity.get::<Transform>().unwrap().translation.truncate(),
             expected.truncate()
         );
+    }
+
+    /// A cursor that stays put must not read as moved to change detection.
+    #[test]
+    fn an_idle_cursor_is_not_marked_changed() {
+        #[derive(Resource, Default, Debug, PartialEq)]
+        struct CursorWrites {
+            transform: usize,
+            visibility: usize,
+        }
+
+        let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            Dimensions::new(3, 2),
+            GraphicalTerrain::Plain,
+        ));
+        app.insert_resource(game_map)
+            .init_resource::<KeyboardCursor>()
+            .init_resource::<PointerIsCoarse>()
+            .init_resource::<InspectedTile>()
+            .init_resource::<CursorWrites>()
+            .insert_resource(Viewport::from_physical(1280, 720, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(640.0, 360.0))))
+            .add_systems(
+                Update,
+                (
+                    update_tile_cursor,
+                    |changed: Query<Ref<Transform>, With<TileCursor>>,
+                     visibility: Query<Ref<Visibility>, With<TileCursor>>,
+                     mut writes: ResMut<CursorWrites>| {
+                        writes.transform += changed.iter().filter(|t| t.is_changed()).count();
+                        writes.visibility += visibility.iter().filter(|v| v.is_changed()).count();
+                    },
+                )
+                    .chain(),
+            );
+        let cursor = app
+            .world_mut()
+            .spawn((Transform::default(), Visibility::Hidden, TileCursor))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(cursor),
+            Some(&Visibility::Visible)
+        );
+        let writes = |transform, visibility| CursorWrites {
+            transform,
+            visibility,
+        };
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(1, 1));
+        app.update();
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(1, 1));
+
+        // Tile (2, 1) is centered on world (16, -16), 32 px right of and
+        // below the middle of the canvas at 2x.
+        app.insert_resource(PointerPosition(Some(Vec2::new(672.0, 392.0))));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Transform>(cursor)
+                .unwrap()
+                .translation
+                .truncate(),
+            Vec2::new(16.0, -16.0)
+        );
+        assert_eq!(*app.world().resource::<CursorWrites>(), writes(2, 1));
     }
 
     /// What the readout would report for `position`, without a camera.
@@ -1239,44 +1315,77 @@ mod tests {
             .init_resource::<PointerState>()
             .init_resource::<PointerIsCoarse>()
             .add_message::<MouseButtonInput>()
-            .add_message::<CursorMoved>()
+            .add_message::<PointerMoved>()
             .add_message::<TouchInput>()
             .add_message::<PointerGesture>()
+            .insert_resource(Viewport::from_physical(400, 300, 1.0))
+            .init_resource::<ViewTransform>()
+            .insert_resource(PointerPosition(Some(Vec2::new(100.0, 100.0))))
             .add_systems(Update, recognize_pointer_gestures);
-
-        let mut window = Window {
-            resolution: WindowResolution::new(400, 300),
-            ..default()
-        };
-        window.set_cursor_position(Some(Vec2::new(100.0, 100.0)));
-        let window_entity = app.world_mut().spawn(window).id();
-        app.world_mut()
-            .spawn((Camera::default(), GlobalTransform::default()));
 
         app.world_mut()
             .resource_mut::<Messages<MouseButtonInput>>()
             .write(MouseButtonInput {
                 button: MouseButton::Left,
                 state: ButtonState::Pressed,
-                window: window_entity,
+                window: Entity::PLACEHOLDER,
             });
         app.update();
         assert!(app.world().resource::<PointerState>().primary.is_some());
 
-        app.world_mut()
-            .entity_mut(window_entity)
-            .get_mut::<Window>()
-            .unwrap()
-            .set_cursor_position(None);
+        app.world_mut().resource_mut::<PointerPosition>().0 = None;
         app.world_mut()
             .resource_mut::<Messages<MouseButtonInput>>()
             .write(MouseButtonInput {
                 button: MouseButton::Left,
                 state: ButtonState::Released,
-                window: window_entity,
+                window: Entity::PLACEHOLDER,
             });
         app.update();
 
         assert!(app.world().resource::<PointerState>().primary.is_none());
+    }
+
+    #[test]
+    fn the_board_projection_maps_canvas_points_and_tiles_both_ways() {
+        let mut world = World::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            Dimensions::new(3, 2),
+            GraphicalTerrain::Plain,
+        ));
+        world.insert_resource(game_map);
+        world.insert_resource(Viewport::from_physical(400, 300, 1.0));
+        world.insert_resource(ViewTransform {
+            center: Vec2::new(16.0, -8.0),
+            scale: 2.0,
+        });
+        let project = |world: &mut World, pointer: Option<Vec2>| {
+            world.insert_resource(PointerPosition(pointer));
+            world
+                .run_system_once(|projection: BoardProjection| {
+                    (
+                        projection.world_at(Vec2::new(220.0, 140.0)),
+                        projection.world_at(Vec2::new(401.0, 150.0)),
+                        projection.tile_viewport(Pos::new(2, 1)),
+                        projection.pointer_tile(),
+                    )
+                })
+                .unwrap()
+        };
+
+        // Tile (2, 1) of a 3x2 board is centered on world (16, -16), 8 units
+        // below the view's center at (16, -8): 16 px below the middle at 2x.
+        let (world_at, past_the_edge, tile_viewport, pointer_tile) =
+            project(&mut world, Some(Vec2::new(200.0, 166.0)));
+        assert_eq!(world_at, Some(Vec2::new(26.0, -3.0)));
+        assert_eq!(past_the_edge, None);
+        assert_eq!(tile_viewport, Some(Vec2::new(200.0, 166.0)));
+        assert_eq!(pointer_tile, Some(Pos::new(2, 1)));
+
+        // (0, 0) is inside an empty canvas, so to_world must refuse it.
+        world.insert_resource(Viewport::default());
+        let (world_at, _, tile_viewport, pointer_tile) = project(&mut world, Some(Vec2::ZERO));
+        assert_eq!((world_at, tile_viewport, pointer_tile), (None, None, None));
     }
 }

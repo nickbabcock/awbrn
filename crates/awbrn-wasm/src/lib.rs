@@ -1,4 +1,5 @@
 use awbrn_client::features::event_bus::player_id_from_js;
+use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
     DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
@@ -11,6 +12,7 @@ use awbrn_client::{
     TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
     UnloadCommandRequested,
     core::coords::LogicalPx,
+    core::view::PointerInput,
     editor_document, editor_is_open,
     features::{CameraCommand, ReducedMotion},
 };
@@ -41,6 +43,8 @@ mod offscreen_window_handle;
 mod web_key_code_generated;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
+/// Where the default asset source reads, from the worker's URL.
+const ASSET_ROOT: &str = "../../assets";
 
 #[cfg(target_arch = "wasm32")]
 use bevy::asset::io::{AssetSourceBuilder, wasm::HttpWasmAssetReader};
@@ -193,26 +197,40 @@ pub struct MouseButtonEvent {
 #[derive(Clone, Debug, Deserialize, Serialize, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct GameAssetConfig {
-    static_asset_urls: BTreeMap<String, String>,
+    static_asset_urls: BTreeMap<TextureKey, String>,
 }
 
 struct WasmStaticAssetPathResolver {
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<TextureKey, String>,
 }
 
 impl WasmStaticAssetPathResolver {
-    fn new(entries: BTreeMap<String, String>) -> Self {
+    fn new(entries: BTreeMap<TextureKey, String>) -> Self {
         Self { entries }
     }
 }
 
 impl StaticAssetPathResolver for WasmStaticAssetPathResolver {
-    fn resolve_path(&self, logical_path: &str) -> String {
+    fn resolve_path(&self, key: TextureKey) -> String {
         self.entries
-            .get(logical_path)
+            .get(&key)
             .cloned()
-            .unwrap_or_else(|| logical_path.to_string())
+            .unwrap_or_else(|| key.path().to_string())
     }
+}
+
+/// Only Bevy's renderer decodes PNGs; without it, blank sheets stand in.
+const TEXTURE_SOURCE: TextureSource = if cfg!(feature = "bevy-render") {
+    TextureSource::AssetServer
+} else {
+    TextureSource::Placeholder
+};
+
+fn awbrn_plugin(static_asset_urls: BTreeMap<TextureKey, String>) -> AwbrnPlugin {
+    let resolver = WasmStaticAssetPathResolver::new(static_asset_urls);
+    AwbrnPlugin::new(Arc::new(WasmMapAssetPathResolver))
+        .with_static_asset_resolver(Arc::new(resolver))
+        .with_texture_source(TEXTURE_SOURCE)
 }
 
 struct WasmMapAssetPathResolver;
@@ -260,6 +278,66 @@ impl std::fmt::Debug for BevyApp {
     }
 }
 
+/// A drain of the draw list, with its nodes left in wasm memory.
+#[cfg(feature = "draw-list")]
+#[derive(Debug, Serialize, tsify::Tsify)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawListFrame<'a> {
+    changes: &'a [awbrn_client::draw_list::DrawChange],
+    changed_ptr: usize,
+    changed_len: usize,
+    nodes_ptr: usize,
+    node_count: usize,
+}
+
+/// How a draw list node lies in wasm memory.
+#[cfg(feature = "draw-list")]
+#[derive(Debug, Serialize, tsify::Tsify)]
+#[serde(transparent)]
+pub struct DrawNodeLayout(awbrn_client::draw_list::NodeLayout);
+
+/// How a draw list node lies in wasm memory: read once, before any drain.
+#[cfg(feature = "draw-list")]
+#[wasm_bindgen(js_name = drawNodeLayout)]
+pub fn draw_node_layout() -> Result<Ts<DrawNodeLayout>, JsError> {
+    let layout = DrawNodeLayout(awbrn_client::draw_list::DrawNode::layout());
+    Ts::from_rust(&layout).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[cfg(feature = "draw-list")]
+#[wasm_bindgen]
+impl BevyApp {
+    /// What to draw has changed since the last call: apply `changes`, then
+    /// the `changedLen` u32 node ids at `changedPtr`, each read from the
+    /// nodes at `nodesPtr` as `drawNodeLayout` says. The pointers hold until
+    /// the next call into the app; view them through the current
+    /// `memory.buffer`, as growth detaches an old one.
+    #[wasm_bindgen]
+    pub fn drain_draw_list(&mut self) -> Result<Ts<DrawListFrame<'static>>, JsError> {
+        let mut list = (self.app.world_mut()).resource_mut::<awbrn_client::draw_list::DrawList>();
+        let frame = list.drain();
+        let view = DrawListFrame {
+            changes: frame.changes,
+            changed_ptr: frame.changed.as_ptr() as usize,
+            changed_len: frame.changed.len(),
+            nodes_ptr: frame.nodes.as_ptr() as usize,
+            node_count: frame.nodes.len(),
+        };
+        let js = Ts::from_rust(&view).map_err(|error| JsError::new(&error.to_string()))?;
+        // Serializing copied the changes into JS, so nothing borrowed outlives the call.
+        Ok(Ts::new_unchecked(js.js_value()))
+    }
+
+    /// Makes the next drain a reset and the whole scene, for a backend that
+    /// lost or never had what came before.
+    #[wasm_bindgen]
+    pub fn request_draw_list_snapshot(&mut self) {
+        (self.app.world_mut())
+            .resource_mut::<awbrn_client::draw_list::DrawList>()
+            .request_snapshot();
+    }
+}
+
 #[wasm_bindgen]
 impl BevyApp {
     #[wasm_bindgen(constructor)]
@@ -292,7 +370,7 @@ impl BevyApp {
                 })
                 .set(ImagePlugin::default_nearest())
                 .set(AssetPlugin {
-                    file_path: String::from("../../assets"),
+                    file_path: String::from(ASSET_ROOT),
                     meta_check: bevy::asset::AssetMetaCheck::Never,
                     ..AssetPlugin::default()
                 })
@@ -304,13 +382,12 @@ impl BevyApp {
                 }),
         )
         .add_systems(PreStartup, setup_added_window);
+        #[cfg(feature = "bevy-render")]
+        app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
 
-        let awbrn_plugin = AwbrnPlugin::new(Arc::new(WasmMapAssetPathResolver))
-            .with_static_asset_resolver(Arc::new(WasmStaticAssetPathResolver::new(
-                asset_config.static_asset_urls,
-            )));
-
-        app.add_plugins(awbrn_plugin);
+        app.add_plugins(awbrn_plugin(asset_config.static_asset_urls));
+        #[cfg(feature = "draw-list")]
+        app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -373,31 +450,21 @@ impl BevyApp {
         let size = size.to_rust()?;
         let world = self.app.world_mut();
         let scale_factor = size.scale_factor;
+        let (width, height) = (size.width as u32, size.height as u32);
 
         if let Some(canvas) = world.get_non_send_mut::<OffscreenCanvas>() {
-            canvas.set_width(size.width as u32);
-            canvas.set_height(size.height as u32);
+            canvas.set_width(width);
+            canvas.set_height(height);
         }
 
-        // Update window resolutions
+        // The Bevy adapter derives the client's viewport from this window.
         for mut window in world.query::<&mut Window>().iter_mut(world) {
             window
                 .resolution
                 .set_scale_factor_override(Some(scale_factor));
-            window
-                .resolution
-                .set_physical_resolution(size.width as u32, size.height as u32);
+            window.resolution.set_physical_resolution(width, height);
         }
 
-        // Find all the cameras and update their projections if they're orthographic
-        for (_camera, mut projection) in world.query::<(&Camera, &mut Projection)>().iter_mut(world)
-        {
-            if let Projection::Orthographic(ref mut ortho) = *projection {
-                ortho.scaling_mode = bevy::camera::ScalingMode::WindowSize;
-            }
-        }
-
-        // TODO: do we send a WindowResized event here?
         Ok(())
     }
 
@@ -452,18 +519,9 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn handle_mouse_move(&mut self, x: f32, y: f32) {
         let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
         // x and y are CSS / logical pixels (offsetX / offsetY from the DOM PointerEvent).
         let position = LogicalPx::new(x, y).to_vec2();
-        let previous = update_cursor_position(world, window, Some(position));
-
-        let _ = world.write_message(CursorMoved {
-            window,
-            position,
-            delta: previous.map(|previous| position - previous),
-        });
+        let _ = world.write_message(PointerInput::Moved(position));
     }
 
     #[wasm_bindgen]
@@ -498,13 +556,7 @@ impl BevyApp {
 
     #[wasm_bindgen]
     pub fn handle_mouse_leave(&mut self) {
-        let world = self.app.world_mut();
-        let Some(window) = primary_window_entity(world) else {
-            return;
-        };
-
-        update_cursor_position(world, window, None);
-        let _ = world.write_message(CursorLeft { window });
+        let _ = self.app.world_mut().write_message(PointerInput::Left);
     }
 
     #[wasm_bindgen]
@@ -1061,24 +1113,6 @@ fn primary_window_entity(world: &mut World) -> Option<Entity> {
     Some(window)
 }
 
-fn update_cursor_position(
-    world: &mut World,
-    window: Entity,
-    position: Option<Vec2>,
-) -> Option<Vec2> {
-    let previous = world
-        .get::<Window>(window)
-        .and_then(Window::cursor_position);
-
-    let Some(mut window_ref) = world.get_mut::<Window>(window) else {
-        warn!("Window entity {:?} missing for input event", window);
-        return previous;
-    };
-
-    window_ref.set_cursor_position(position);
-    previous
-}
-
 fn mouse_button_from_web(button: i16) -> MouseButton {
     match button {
         0 => MouseButton::Left,
@@ -1119,4 +1153,87 @@ fn setup_added_window(
         .expect("to create offscreen raw handle wrapper. If this fails, multiple threads are trying to access the same canvas!");
 
     commands.entity(entity).insert(handle);
+}
+
+#[cfg(all(test, feature = "draw-list", not(feature = "bevy-render")))]
+mod renderless_tests {
+    use super::*;
+    use awbrn_client::core::AppState;
+    use awbrn_client::draw_list::{DrawChange, DrawFlags, DrawList, DrawListPlugin, TextureFilter};
+    use awbrn_types::{Unit, VisualHp};
+
+    #[test]
+    fn a_renderless_board_loads_and_draws_every_sheet_by_key() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            bevy::state::app::StatesPlugin,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            },
+            TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::mesh::MeshPlugin,
+            awbrn_plugin(BTreeMap::new()),
+            DrawListPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.insert_resource(awbrn_client::PendingEditorMap(AwbwMap::new(
+            Dimensions::new(3, 3),
+            AwbwTerrain::Plain,
+        )));
+        let in_game =
+            |app: &App| *app.world().resource::<State<AppState>>().get() == AppState::InGame;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(in_game(&app));
+
+        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        queue.push(EditorCommand::SetBrush {
+            brush: Brush::Unit {
+                unit: Unit::Tank,
+                faction: FactionCode::new(PlayerFaction::OrangeStar),
+                // Damaged, so a health digit shows from the UI sheet.
+                hp: VisualHp::new(5),
+            },
+        });
+        queue.push(EditorCommand::Paint {
+            position: Pos::new(1, 1),
+        });
+        // A frame to apply the edit, one to draw what it spawned.
+        for _ in 0..2 {
+            app.update();
+        }
+
+        let mut list = app.world_mut().resource_mut::<DrawList>();
+        let frame = list.drain();
+        let mut keys: Vec<_> = (frame.changes.iter())
+            .filter_map(|change| match change {
+                DrawChange::TextureKey { id, key, filter } => {
+                    let shown = frame.upserts().any(|(_, node)| {
+                        node.texture == *id && node.flags.contains(DrawFlags::VISIBLE)
+                    });
+                    Some((*key, *filter, shown))
+                }
+                _ => None,
+            })
+            .collect();
+        keys.sort_by_key(|&(key, ..)| key);
+        assert_eq!(
+            keys,
+            [
+                (TextureKey::Tiles, TextureFilter::Nearest, true),
+                (TextureKey::Units, TextureFilter::Nearest, true),
+                (TextureKey::Ui, TextureFilter::Nearest, true),
+            ]
+        );
+    }
 }

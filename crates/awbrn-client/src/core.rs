@@ -1,4 +1,5 @@
 pub mod coords;
+pub mod view;
 
 use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
@@ -14,9 +15,9 @@ pub const INACTIVE_UNIT_COLOR: Color = Color::srgb(
 /// Z-layer ordering for rendering. Higher values render on top.
 /// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.
 #[derive(Debug)]
-pub struct RenderLayer;
+pub struct DrawLayer;
 
-impl RenderLayer {
+impl DrawLayer {
     pub const BACKDROP: i8 = 0;
     pub const TERRAIN: i8 = 1;
     pub const FOG_OVERLAY: i8 = 2;
@@ -30,7 +31,7 @@ impl RenderLayer {
 }
 
 #[derive(Component, Copy, Clone, Debug)]
-pub struct SpriteSize {
+pub struct VisualFootprint {
     pub width: f32,
     pub height: f32,
     pub z_index: i8,
@@ -41,9 +42,9 @@ pub(crate) fn on_map_position_insert(
     trigger: On<Insert<MapPosition>>,
     mut query: Query<(
         &mut Transform,
-        &SpriteSize,
+        &VisualFootprint,
         &MapPosition,
-        Option<&crate::render::animation::UnitPathAnimation>,
+        Option<&crate::visuals::animation::UnitPathAnimation>,
     )>,
     game_map: Res<GameMap>,
 ) {
@@ -83,22 +84,33 @@ impl Plugin for CorePlugin {
             .init_state::<AppState>()
             .init_state::<GameMode>()
             .add_sub_state::<LoadingState>()
+            .init_resource::<view::Viewport>()
+            .init_resource::<view::ViewTransform>()
+            .init_resource::<view::PointerPosition>()
+            .add_message::<view::PointerMoved>()
+            .add_message::<view::PointerInput>()
+            .add_systems(
+                PreUpdate,
+                view::track_pointer.in_set(view::ViewInputSystems),
+            )
             .add_observer(on_map_position_insert);
 
         // Register visual required components for game types defined in awbrn-bevy
         app.world_mut()
-            .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
+            .register_required_components_with::<Unit, VisualFootprint>(|| VisualFootprint {
                 width: 23.0,
                 height: 24.0,
-                z_index: RenderLayer::UNIT,
+                z_index: DrawLayer::UNIT,
             });
         app.world_mut()
             .register_required_components::<Unit, Visibility>();
         app.world_mut()
-            .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
-                width: 16.0,
-                height: 32.0,
-                z_index: RenderLayer::TERRAIN,
+            .register_required_components_with::<TerrainTile, VisualFootprint>(|| {
+                VisualFootprint {
+                    width: 16.0,
+                    height: 32.0,
+                    z_index: DrawLayer::TERRAIN,
+                }
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();
@@ -146,16 +158,18 @@ mod tests {
 
         // Register visual required components needed for the observer
         app.world_mut()
-            .register_required_components_with::<Unit, SpriteSize>(|| SpriteSize {
+            .register_required_components_with::<Unit, VisualFootprint>(|| VisualFootprint {
                 width: 23.0,
                 height: 24.0,
-                z_index: RenderLayer::UNIT,
+                z_index: DrawLayer::UNIT,
             });
         app.world_mut()
-            .register_required_components_with::<TerrainTile, SpriteSize>(|| SpriteSize {
-                width: 16.0,
-                height: 32.0,
-                z_index: RenderLayer::TERRAIN,
+            .register_required_components_with::<TerrainTile, VisualFootprint>(|| {
+                VisualFootprint {
+                    width: 16.0,
+                    height: 32.0,
+                    z_index: DrawLayer::TERRAIN,
+                }
             });
         app.world_mut()
             .register_required_components::<MapPosition, Transform>();

@@ -1,3 +1,5 @@
+#![warn(clippy::mod_module_files)]
+
 pub mod replay;
 pub mod snapshot;
 pub mod world;

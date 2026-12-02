@@ -4,7 +4,7 @@ use crate::features::player_display::{
 };
 use crate::features::player_roster::PlayerRosterConfig;
 use crate::modes::play::CanUnload;
-use crate::render::units::HealthOverlayOverride;
+use crate::visuals::units::HealthOverlayOverride;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::{
     ReplayKnowledgeKey, ReplayPlayerRegistry, ReplayState, ReplayTerrainKnowledge, ReplayViewpoint,

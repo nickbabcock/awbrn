@@ -1,0 +1,1270 @@
+//! What Bevy draws, per scene, as text, which later refactors must leave
+//! byte-identical.
+//!
+//! Terrain prints a line per map row: its frames on the sheet grid, a tile
+//! apart from `at`. Fog prints a row of `#` (shaded) and `.` (clear), a tile
+//! down and 0.001 nearer per row from `at`, repeats as `xN`. A tile that
+//! breaks its row's pattern prints in full, with `_` in its place.
+
+#[path = "scene_baseline/draw_list.rs"]
+mod draw_list;
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use awbrn_bevy::MapPosition;
+use awbrn_bevy::world::{CurrentWeather, GameMap, TerrainTile, Unit, UnitId, ViewerVisibility};
+use awbrn_client::core::AppState;
+use awbrn_client::core::coords::tile_center_world_position;
+use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
+use awbrn_client::features::input::{
+    BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
+};
+use awbrn_client::features::{CameraCommand, ReducedMotion};
+use awbrn_client::modes::editor::EditorTile;
+use awbrn_client::modes::planner::{
+    AreaStrikeBadge, AreaStrikeHighlight, AreaStrikeOutline, AreaStrikeShade,
+};
+use awbrn_client::modes::play::inspect::{
+    InspectionFireOutline, InspectionMoveGlass, InspectionVisionOutline,
+};
+use awbrn_client::modes::play::{
+    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
+    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
+};
+use awbrn_client::modes::replay::controls::set_replay_viewpoint;
+use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
+use awbrn_client::textures::{KeyedTextures, TextureSource};
+use awbrn_client::visuals::fog_overlay::FogOverlayTile;
+use awbrn_client::visuals::map::MapBackdrop;
+use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
+use awbrn_client::{self as ev, EventSink};
+use awbrn_client::{
+    AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
+    MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
+};
+use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
+use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos};
+use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, PropertyKind, VisualHp};
+use awbw_replay::AwbwGamePlayerId;
+use awbw_replay::game_models::CoPower;
+use awbw_replay::move_planner::{MovePlanner, PlannerSeat, PlannerSetup};
+use awbw_types::{AwbwCoId, AwbwMapId};
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::sprite::Anchor;
+use bevy::time::TimeUpdateStrategy;
+
+const FRAME: Duration = Duration::from_millis(16);
+
+fn assets_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+}
+
+struct FixtureMaps;
+
+impl MapAssetPathResolver for FixtureMaps {
+    fn resolve_path(&self, map_id: u32) -> String {
+        format!("maps/{map_id}.json")
+    }
+}
+
+fn scene_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin {
+            file_path: assets_root().to_string_lossy().into_owned(),
+            ..default()
+        },
+        bevy::image::ImagePlugin::default(),
+        bevy::image::TextureAtlasPlugin,
+        bevy::state::app::StatesPlugin,
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: None,
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            ..default()
+        },
+        TransformPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+        // The visibility pass reads mesh assets, even with no meshes.
+        bevy::mesh::MeshPlugin,
+        // Blank sheets, so a checkout with generated textures draws the same
+        // as one without.
+        AwbrnPlugin::new(Arc::new(FixtureMaps)).with_texture_source(TextureSource::Placeholder),
+    ));
+    draw_list::add_model(&mut app);
+    // Some board answers are only worked out for a page that listens, so
+    // every event the web client hears is heard here too.
+    macro_rules! sinks {
+        ($($payload:ty),* $(,)?) => {
+            $(app.insert_resource(EventSink::<$payload>::new(|_| {}));)*
+        };
+    }
+    sinks!(
+        ev::NewDay,
+        ev::UnitMoved,
+        ev::UnitBuilt,
+        ev::TileSelected,
+        ev::TileHoverChanged,
+        ev::ProductionOptionsChanged,
+        ev::MoveCommandRequested,
+        ev::UnloadCommandRequested,
+        ev::DeleteUnitCommandRequested,
+        ev::UnitActionsChanged,
+        ev::TurnReadinessChanged,
+        ev::EndTurnRequested,
+        ev::UnitInspectionChanged,
+        ev::AttackPreviewChanged,
+        ev::MapDimensions,
+        ev::BoardView,
+        ev::ReplayLoaded,
+        ev::ReplayPositionChanged,
+        ev::ReplayViewpointChanged,
+        ev::PlayerRosterSnapshot,
+        ev::AreaStrikesPreviewed,
+        ev::PlannerSelectionChanged,
+        ev::EditorStateChanged,
+    );
+    app.finish();
+    app.cleanup();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+        .insert_resource(ReducedMotion(true))
+        .insert_resource(Viewport::from_physical(1280, 720, 1.0));
+    app
+}
+
+/// Loading waits on the map asset, so it is pumped with the clock stopped:
+/// however many frames it takes, the board starts at time zero.
+fn load(app: &mut App) {
+    update_until_in_game(app);
+    app.update();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+}
+
+/// Updates until the frame that first shows the board.
+fn update_until_in_game(app: &mut App) {
+    for _ in 0..5000 {
+        app.update();
+        let in_game = app
+            .world()
+            .get_resource::<State<AppState>>()
+            .is_some_and(|state| *state.get() == AppState::InGame);
+        if in_game {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the board never finished loading");
+}
+
+fn frames(app: &mut App, count: usize) {
+    for _ in 0..count {
+        app.update();
+    }
+}
+
+fn hover(app: &mut App, tile: Option<Pos>) {
+    app.world_mut().resource_mut::<KeyboardCursor>().0 = tile;
+    app.update();
+}
+
+fn tap(app: &mut App, tile: Pos) {
+    let board = BoardPoint::tile_center(tile, app.world().resource::<GameMap>());
+    app.world_mut().write_message(PointerGesture {
+        kind: PointerGestureKind::Tap,
+        delta: Vec2::ZERO,
+        board: Some(board),
+        coarse: false,
+    });
+    app.update();
+}
+
+/// `value` to the nearest `step`, as short text.
+///
+/// Libm differs by an ulp or two between platforms, so a value that close to
+/// halfway between two steps would read differently on another machine. The
+/// scene must be moved off it rather than snapshotted.
+fn round_to(value: f32, step: f64) -> String {
+    let scaled = f64::from(value) / step;
+    let ulp = f64::from(f32::from_bits(value.abs().to_bits() + 1) - value.abs());
+    let from_halfway = ((scaled - scaled.floor()) - 0.5).abs() * step;
+    assert!(
+        from_halfway > 4.0 * ulp,
+        "{value} sits on a rounding boundary at {step}"
+    );
+    let decimals = (-step.log10()).round().max(0.0) as usize;
+    decimal(scaled.round() * step, decimals)
+}
+
+/// `value` to `decimals` places, without trailing zeros.
+fn decimal(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    let text = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &text
+    };
+    match text {
+        "-0" => "0".to_string(),
+        text => text.to_string(),
+    }
+}
+
+fn round(value: f32) -> String {
+    round_to(value, 1e-4)
+}
+
+/// A board coordinate as printed, so rows sort by what the snapshot shows.
+fn fixed(value: f32) -> f64 {
+    round_to(value, 1e-3).parse().unwrap()
+}
+
+fn vec2(value: Vec2) -> String {
+    format!("({},{})", round(value.x), round(value.y))
+}
+
+fn color(value: Color) -> String {
+    let c = value.to_srgba();
+    let channels = [c.red, c.green, c.blue, c.alpha].map(round);
+    if channels == ["1"; 4] {
+        return "white".to_string();
+    }
+    format!("rgba({})", channels.join(","))
+}
+
+/// Translation, rotation and scale. Rotation and scale come out of
+/// trigonometry, so they are read more coarsely.
+fn transform(global: &GlobalTransform) -> String {
+    let (scale, rotation, translation) = global.to_scale_rotation_translation();
+    // Board coordinates run to hundreds, where an f32 ulp is near 1e-4.
+    let mut out = format!(
+        "at=({},{},{})",
+        round_to(translation.x, 1e-3),
+        round_to(translation.y, 1e-3),
+        round(translation.z)
+    );
+    // A half turn reads the same either way round.
+    let degrees = |radians: f32| match radians.to_degrees() {
+        d if d <= -179.995 => d + 360.0,
+        d => d,
+    };
+    let (z, y, x) = rotation.to_euler(EulerRot::ZYX);
+    let rotation = [x, y, z].map(|angle| round_to(degrees(angle), 1e-2));
+    if rotation != ["0"; 3] {
+        let _ = write!(out, " rot=({})", rotation.join(","));
+    }
+    let scale = [scale.x, scale.y, scale.z].map(|axis| round_to(axis, 1e-3));
+    if scale != ["1"; 3] {
+        let _ = write!(out, " scale=({})", scale.join(","));
+    }
+    out
+}
+
+fn shown(world: &World, entity: Entity) -> &'static str {
+    match world.get::<InheritedVisibility>(entity) {
+        Some(visible) if visible.get() => "shown",
+        Some(_) => "hidden",
+        None => "visibility?",
+    }
+}
+
+/// An image by its key's path or the path it was asked for, or by its
+/// pixels and how they are sampled when it was made in memory.
+fn image_name(world: &World, image: &Handle<Image>) -> String {
+    if *image == Handle::default() {
+        return "blank".to_string();
+    }
+    if let Some(key) = world.resource::<KeyedTextures>().key(image.id()) {
+        return key.path().to_string();
+    }
+    if let Some(path) = world.resource::<AssetServer>().get_path(image.id()) {
+        return path.to_string();
+    }
+    let Some(image) = world.resource::<Assets<Image>>().get(image) else {
+        return "unknown-image".to_string();
+    };
+    let sampler = match &image.sampler {
+        ImageSampler::Default => "default".to_string(),
+        ImageSampler::Descriptor(d) => format!(
+            "{:?}/{:?}/{:?}/{:?},{:?}",
+            d.mag_filter, d.min_filter, d.mipmap_filter, d.address_mode_u, d.address_mode_v
+        ),
+    };
+    let size = image.size();
+    let data = image.data.as_deref().unwrap_or_default();
+    format!(
+        "texture:{}x{}:{:?}:{sampler}:{:016x}",
+        size.x,
+        size.y,
+        image.texture_descriptor.format,
+        fnv1a(data)
+    )
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// An atlas frame by its index and the rect the layout gives it.
+fn frame_name(world: &World, image: &str, atlas: &TextureAtlas) -> String {
+    let index = atlas.index;
+    let name = match image {
+        "textures/ui.png" => awbrn_content::UiFrame::ALL
+            .get(index)
+            .map_or(":?".to_string(), |frame| format!(":{}", frame.name())),
+        _ => String::new(),
+    };
+    let layouts = world.resource::<Assets<TextureAtlasLayout>>();
+    let rect = match layouts.get(&atlas.layout).map(|l| l.textures.get(index)) {
+        Some(Some(r)) => format!("[{},{},{},{}]", r.min.x, r.min.y, r.width(), r.height()),
+        Some(None) => "[out of layout]".to_string(),
+        None => "[no layout]".to_string(),
+    };
+    format!("#{index}{name}{rect}")
+}
+
+/// What an entity is, by the marker that names it, with its tile and unit.
+fn label(world: &World, entity: Entity) -> String {
+    let e = world.entity(entity);
+    let tile = e
+        .get::<MapPosition>()
+        .map(|p| format!(" @{},{}", p.position().x, p.position().y))
+        .unwrap_or_default();
+    if let Some(id) = e.get::<UnitId>() {
+        return format!("Unit u{}{tile}", id.0);
+    }
+    if e.contains::<Unit>() {
+        return format!("Unit{tile}");
+    }
+    if e.contains::<TerrainTile>() {
+        return format!("Terrain{tile}");
+    }
+    if e.contains::<HealthDigit>() {
+        return "Health".to_string();
+    }
+    if e.contains::<StatusCorner>() {
+        return "StatusCorner".to_string();
+    }
+    if let Some(shade) = e.get::<AreaStrikeShade>() {
+        return format!("AreaStrikeShade hits={}", shade.hits);
+    }
+    if let Some(badge) = e.get::<AreaStrikeBadge>() {
+        return format!("AreaStrikeBadge {}", badge.number);
+    }
+    let markers: [(bool, &str); 16] = [
+        (e.contains::<FogOverlayTile>(), "Fog"),
+        (e.contains::<TileCursor>(), "TileCursor"),
+        (e.contains::<MapBackdrop>(), "MapBackdrop"),
+        (e.contains::<MoveRangeHighlight>(), "MoveRangeHighlight"),
+        (
+            e.contains::<AttackTargetHighlight>(),
+            "AttackTargetHighlight",
+        ),
+        (e.contains::<AttackTargetReticle>(), "AttackTargetReticle"),
+        (e.contains::<ProposedPathArrow>(), "ProposedPathArrow"),
+        (e.contains::<DestinationGhost>(), "DestinationGhost"),
+        (e.contains::<DropAimGhost>(), "DropAimGhost"),
+        (e.contains::<DropTargetHighlight>(), "DropTargetHighlight"),
+        (
+            e.contains::<BuildableSiteHighlight>(),
+            "BuildableSiteHighlight",
+        ),
+        (
+            e.contains::<InspectionFireOutline>(),
+            "InspectionFireOutline",
+        ),
+        (
+            e.contains::<InspectionVisionOutline>(),
+            "InspectionVisionOutline",
+        ),
+        (e.contains::<InspectionMoveGlass>(), "InspectionMoveGlass"),
+        (e.contains::<AreaStrikeOutline>(), "AreaStrikeOutline"),
+        (e.contains::<AreaStrikeHighlight>(), "AreaStrikeHighlight"),
+    ];
+    let name = markers
+        .iter()
+        .find_map(|(has, name)| has.then_some(*name))
+        .unwrap_or("Sprite");
+    format!("{name}{tile}")
+}
+
+/// The label of an entity and of every ancestor, outermost first.
+fn path(world: &World, entity: Entity) -> String {
+    let own = label(world, entity);
+    match world.get::<ChildOf>(entity) {
+        Some(parent) => format!("{} > {own}", path(world, parent.parent())),
+        None => own,
+    }
+}
+
+fn sprite_line(world: &World, entity: Entity, sprite: &Sprite) -> String {
+    let image = image_name(world, &sprite.image);
+    let mut line = match &sprite.texture_atlas {
+        Some(atlas) => format!("{image}{}", frame_name(world, &image, atlas)),
+        None => image,
+    };
+    let _ = write!(line, " {}", color(sprite.color));
+    if sprite.flip_x {
+        line.push_str(" flip_x");
+    }
+    if sprite.flip_y {
+        line.push_str(" flip_y");
+    }
+    if let Some(size) = sprite.custom_size {
+        // Read like board coordinates, as the backdrop spans the board.
+        let size = [size.x, size.y].map(|axis| round_to(axis, 1e-3));
+        let _ = write!(line, " size=({})", size.join(","));
+    }
+    if let Some(rect) = sprite.rect {
+        let _ = write!(line, " rect={}..{}", vec2(rect.min), vec2(rect.max));
+    }
+    if sprite.image_mode != default() {
+        let _ = write!(line, " mode={:?}", sprite.image_mode);
+    }
+    if sprite.alpha_mode != default() {
+        let _ = write!(line, " alpha={:?}", sprite.alpha_mode);
+    }
+    let anchor = world.get::<Anchor>(entity).copied().unwrap_or_default();
+    if anchor != Anchor::default() {
+        let _ = write!(line, " anchor={}", vec2(anchor.0));
+    }
+    line
+}
+
+/// The one active camera, which must be the board's.
+fn camera_line(world: &mut World) -> String {
+    let default_clear = world.resource::<ClearColor>().0;
+    let mut cameras = world.query::<(&Camera, Has<Camera2d>, &GlobalTransform, &Projection)>();
+    let active: Vec<_> = cameras
+        .iter(world)
+        .filter(|(camera, ..)| camera.is_active)
+        .collect();
+    let [(camera, true, global, Projection::Orthographic(projection))] = active[..] else {
+        panic!("expected one active orthographic Camera2d");
+    };
+    let clear = match camera.clear_color {
+        ClearColorConfig::Default => default_clear.to_srgba().to_hex(),
+        ClearColorConfig::Custom(color) => color.to_srgba().to_hex(),
+        ClearColorConfig::None => "none".to_string(),
+    };
+    format!(
+        "camera {} scale={} scaling={:?} clear={clear}",
+        transform(global),
+        round(projection.scale),
+        projection.scaling_mode
+    )
+}
+
+/// One drawn entity: its labels, where it is and how it prints, with the tile
+/// and atlas frame that terrain and fog rows are read from.
+struct Row {
+    key: String,
+    at: Vec3,
+    line: String,
+    tile: Option<Pos>,
+    frame: Option<usize>,
+}
+
+impl Row {
+    fn full(&self) -> String {
+        format!("{} | {}", self.key, self.line)
+    }
+}
+
+/// A position as `transform` prints it, in thousandths, and ten-thousandths
+/// for z.
+type Units = [i64; 3];
+
+/// One tile apart, in [`Units`].
+const TILE: i64 = 16_000;
+
+fn units(at: Vec3) -> Units {
+    [
+        (f64::from(at.x) / 1e-3).round() as i64,
+        (f64::from(at.y) / 1e-3).round() as i64,
+        (f64::from(at.z) / 1e-4).round() as i64,
+    ]
+}
+
+fn units_text(at: Units) -> String {
+    format!(
+        "({},{},{})",
+        decimal(at[0] as f64 * 1e-3, 3),
+        decimal(at[1] as f64 * 1e-3, 3),
+        decimal(at[2] as f64 * 1e-4, 4)
+    )
+}
+
+/// The most common key, the first seen on a tie.
+fn most_common<K: PartialEq>(keys: impl IntoIterator<Item = K>) -> Option<K> {
+    let mut counts: Vec<(K, usize)> = Vec::new();
+    for key in keys {
+        match counts.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((key, 1)),
+        }
+    }
+    let best = counts.iter().map(|(_, count)| *count).max()?;
+    counts
+        .into_iter()
+        .find_map(|(key, count)| (count == best).then_some(key))
+}
+
+/// Rows placed on a grid, by (row, column), from the origin most of them
+/// share, and the rows that do not fit it.
+struct Fit<'a, V> {
+    origin: Option<Units>,
+    cells: BTreeMap<(usize, usize), V>,
+    misfits: Vec<&'a Row>,
+}
+
+/// `cell` places a row on the grid, `offset` is a cell's place from the
+/// origin, and `value` is what a row holds when it prints exactly as its
+/// template would at its own position.
+fn fit<'a, V>(
+    rows: &[&'a Row],
+    cell: impl Fn(&Row) -> Option<(usize, usize)>,
+    offset: impl Fn((usize, usize)) -> Units,
+    value: impl Fn(&Row, Units) -> Option<V>,
+) -> Fit<'a, V> {
+    let fits: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let cell = cell(row)?;
+            let at = units(row.at);
+            let value = value(row, at)?;
+            let offset = offset(cell);
+            Some((cell, value, [0, 1, 2].map(|axis| at[axis] - offset[axis])))
+        })
+        .collect();
+    let origin = most_common(fits.iter().flatten().map(|fit| fit.2));
+    let mut cells = BTreeMap::new();
+    let mut misfits = Vec::new();
+    for (row, fit) in rows.iter().zip(fits) {
+        match fit {
+            Some((cell, value, own)) if Some(own) == origin && !cells.contains_key(&cell) => {
+                cells.insert(cell, value);
+            }
+            _ => misfits.push(*row),
+        }
+    }
+    Fit {
+        origin,
+        cells,
+        misfits,
+    }
+}
+
+/// A terrain tile as it prints when it fits its row: its frame on the sheet
+/// grid, untinted and shown.
+fn terrain_line(frame: usize, at: Units) -> String {
+    let columns = awbrn_content::TILESHEET_COLUMNS as usize;
+    let width = awbrn_content::TERRAIN_SPRITE_WIDTH as usize;
+    let height = awbrn_content::TERRAIN_SPRITE_HEIGHT as usize;
+    format!(
+        "textures/tiles.png#{frame}[{},{},{width},{height}] white shown at={}",
+        frame % columns * width,
+        frame / columns * height,
+        units_text(at),
+    )
+}
+
+fn terrain_rows(rows: &[&Row]) -> Vec<String> {
+    let mut by_row = BTreeMap::<usize, Vec<&Row>>::new();
+    let mut loose = Vec::new();
+    for row in rows {
+        match row.tile {
+            Some(tile) => by_row.entry(tile.y as usize).or_default().push(*row),
+            None => loose.push(*row),
+        }
+    }
+    let fits: Vec<_> = by_row
+        .into_iter()
+        .map(|(y, tiles)| {
+            let fit = fit(
+                &tiles,
+                |row| Some((0, row.tile?.x as usize)),
+                |(_, x)| [TILE * x as i64, 0, 0],
+                |row, at| {
+                    let frame = row.frame?;
+                    (terrain_line(frame, at) == row.line).then_some(frame)
+                },
+            );
+            let head = fit
+                .origin
+                .map(|origin| format!("terrain y={y} at={}", units_text(origin)));
+            (head, fit)
+        })
+        .collect();
+    let width = fits
+        .iter()
+        .filter_map(|(head, _)| head.as_ref().map(String::len))
+        .max();
+    let mut out = Vec::new();
+    for (head, fit) in fits {
+        if let Some(head) = head {
+            let last = fit.cells.keys().map(|cell| cell.1).max().unwrap_or(0);
+            let frames: String = (0..=last)
+                .map(|x| match fit.cells.get(&(0, x)) {
+                    Some(frame) => format!(" {frame:>4}"),
+                    None => format!(" {:>4}", "_"),
+                })
+                .collect();
+            out.push(format!(
+                "{head:<width$}{frames}",
+                width = width.unwrap_or(0)
+            ));
+        }
+        out.extend(fit.misfits.iter().map(|row| row.full()));
+    }
+    out.extend(loose.iter().map(|row| row.full()));
+    out
+}
+
+/// A fog tile as it prints when it fits the grid: a black square, shaded or
+/// clear.
+fn fog_line(shade: char, at: Units) -> String {
+    let alpha = if shade == '#' { "0.75" } else { "0" };
+    format!(
+        "blank rgba(0,0,0,{alpha}) size=(16,16) shown at={}",
+        units_text(at)
+    )
+}
+
+fn fog_rows(world: &World, rows: &[&Row]) -> Vec<String> {
+    let first = tile_center_world_position(Pos::new(0, 0), world.resource::<GameMap>());
+    let first = units(first.to_vec2().extend(0.0));
+    let tiles_from_first =
+        |distance: i64| usize::try_from((distance as f64 / TILE as f64).round() as i64).ok();
+    let fit = fit(
+        rows,
+        |row| {
+            let at = units(row.at);
+            Some((
+                tiles_from_first(first[1] - at[1])?,
+                tiles_from_first(at[0] - first[0])?,
+            ))
+        },
+        // A row down is 0.001 nearer.
+        |(y, x)| [TILE * x as i64, -TILE * y as i64, 10 * y as i64],
+        |row, at| {
+            ['#', '.']
+                .into_iter()
+                .find(|shade| fog_line(*shade, at) == row.line)
+        },
+    );
+    let (height, width) = fit
+        .cells
+        .keys()
+        .fold((0, 0), |(h, w), &(y, x)| (h.max(y + 1), w.max(x + 1)));
+    let lines: Vec<String> = (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| fit.cells.get(&(y, x)).copied().unwrap_or('_'))
+                .collect()
+        })
+        .collect();
+    let mut out = Vec::new();
+    if let Some(origin) = fit.origin {
+        out.push(format!("fog at={}", units_text(origin)));
+    }
+    for run in lines.chunk_by(|a, b| a == b) {
+        match run.len() {
+            1 => out.push(format!("fog {}", run[0])),
+            n => out.push(format!("fog {} x{n}", run[0])),
+        }
+    }
+    out.extend(fit.misfits.iter().map(|row| row.full()));
+    out
+}
+
+/// Every row as printed, terrain and fog folded into one line per tile row
+/// where they fit it.
+fn print_rows(world: &World, rows: &[Row]) -> Vec<String> {
+    let is_terrain = |row: &Row| row.key.starts_with("Terrain") && !row.key.contains(" > ");
+    let is_fog = |row: &Row| row.key == "Fog";
+    let terrain: Vec<_> = rows.iter().filter(|row| is_terrain(row)).collect();
+    let fog: Vec<_> = rows.iter().filter(|row| is_fog(row)).collect();
+    let mut out = Vec::new();
+    let (mut terrain_done, mut fog_done) = (false, false);
+    for row in rows {
+        if is_terrain(row) {
+            if !std::mem::replace(&mut terrain_done, true) {
+                out.extend(terrain_rows(&terrain));
+            }
+        } else if is_fog(row) {
+            if !std::mem::replace(&mut fog_done, true) {
+                out.extend(fog_rows(world, &fog));
+            }
+        } else {
+            out.push(row.full());
+        }
+    }
+    out
+}
+
+/// Everything drawn, sorted by what it is rather than by entity.
+fn render_scene(app: &mut App) -> String {
+    draw_list::check(app);
+    let world = app.world_mut();
+    let mut drawn = world.query_filtered::<Entity, With<Sprite>>();
+    let entities: Vec<_> = drawn.iter(world).collect();
+    let mut rows: Vec<Row> = entities
+        .into_iter()
+        .map(|entity| {
+            let global = world
+                .get::<GlobalTransform>(entity)
+                .copied()
+                .unwrap_or_default();
+            let sprite = world.get::<Sprite>(entity).unwrap();
+            let body = sprite_line(world, entity, sprite);
+            let line = format!("{body} {} {}", shown(world, entity), transform(&global));
+            let frame = sprite.texture_atlas.as_ref().map(|atlas| atlas.index);
+            Row {
+                key: path(world, entity),
+                at: global.translation(),
+                line,
+                tile: world.get::<MapPosition>(entity).map(MapPosition::position),
+                frame,
+            }
+        })
+        .collect();
+    // Top to bottom, then left to right, within each kind of sprite.
+    rows.sort_by(|a, b| {
+        (a.key.cmp(&b.key))
+            .then(fixed(b.at.y).total_cmp(&fixed(a.at.y)))
+            .then(fixed(a.at.x).total_cmp(&fixed(b.at.x)))
+            .then(a.line.cmp(&b.line))
+    });
+    let mut out = camera_line(world);
+    let mut layouts = world.query::<&Sprite>();
+    let mut sizes: Vec<_> = layouts
+        .iter(world)
+        .filter_map(|sprite| {
+            let atlas = sprite.texture_atlas.as_ref()?;
+            let layout = world
+                .resource::<Assets<TextureAtlasLayout>>()
+                .get(&atlas.layout)?;
+            Some(format!(
+                "layout {} {}x{} frames={}",
+                image_name(world, &sprite.image),
+                layout.size.x,
+                layout.size.y,
+                layout.textures.len()
+            ))
+        })
+        .collect();
+    sizes.sort();
+    sizes.dedup();
+    for size in sizes {
+        let _ = write!(out, "\n{size}");
+    }
+    let _ = writeln!(out, "\ndrawn={}", rows.len());
+    for line in print_rows(world, &rows) {
+        let _ = writeln!(out, "{line}");
+    }
+    out
+}
+
+fn replay(file: &str) -> ReplayToLoad {
+    ReplayToLoad(std::fs::read(assets_root().join("replays").join(file)).unwrap())
+}
+
+fn replay_app(file: &str) -> App {
+    let mut app = scene_app();
+    app.insert_resource(replay(file));
+    load(&mut app);
+    app
+}
+
+fn navigate(app: &mut App, target: ReplayTarget) {
+    app.world_mut().write_message(ReplayNavigate { target });
+    app.update();
+}
+
+const D_DAY: &str = "replay_1578186_d-day_2026-01-14.zip";
+const MISSILE_BOMB: &str = "replay_1699315_missle-bomb_2026-07-28.zip";
+
+/// Status corners, HP digits and spent units, and a tapped unit read out.
+/// With full motion, a lone warning is off in odd seconds, as here.
+#[test]
+fn replay_fog_midgame() {
+    let mut app = replay_app(D_DAY);
+    fog_midgame(&mut app);
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn fog_midgame(app: &mut App) {
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(app, ReplayTarget::Jump(340));
+    frames(app, 70);
+    tap(app, Pos::new(15, 6));
+}
+
+/// A walk up, left and down: heading up under its curved arrows and tip, then
+/// flipped heading left, then unflipped heading down.
+#[test]
+fn replay_walk() {
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(794));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 4);
+    insta::assert_snapshot!("replay_walk_up", render_scene(&mut app));
+    frames(&mut app, 3);
+    insta::assert_snapshot!("replay_walk_left", render_scene(&mut app));
+    frames(&mut app, 6);
+    insta::assert_snapshot!("replay_walk_down", render_scene(&mut app));
+}
+
+/// Snow, with the camera zoomed in off the middle of the board.
+#[test]
+fn replay_snow() {
+    let mut app = replay_app(MISSILE_BOMB);
+    app.world_mut()
+        .resource_mut::<CurrentWeather>()
+        .set(awbrn_types::Weather::Snow);
+    frames(&mut app, 10);
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 3.0,
+        tile: Some(Pos::new(20, 5)),
+    });
+    frames(&mut app, 1);
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn seat(player: AwbwGamePlayerId, co_id: AwbwCoId) -> PlannerSeat {
+    PlannerSeat {
+        player,
+        co_id,
+        team: None,
+        funds: 50_000,
+        co_power: 0,
+        co_power_on: CoPower::None,
+    }
+}
+
+/// The cowboy planner board after `edit`, Blue Moon as Rachel, with `first`
+/// to move as Andy unless it is Blue Moon.
+fn planner_app(
+    first: PlayerFaction,
+    preview: bool,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> App {
+    let mut app = scene_app();
+    app.insert_resource(planner(first, preview, edit));
+    load(&mut app);
+    app
+}
+
+fn planner(
+    first: PlayerFaction,
+    preview: bool,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> MovePlannerToLoad {
+    let root = assets_root();
+    let mut fixture: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("move_planners/cowboy.json")).unwrap())
+            .unwrap();
+    edit(&mut fixture);
+    let planner = MovePlanner::from_slice(&serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let players = planner.players();
+    let id = |faction| {
+        players
+            .iter()
+            .find(|player| player.faction == faction)
+            .unwrap()
+            .id
+    };
+    let mut seats = vec![seat(id(PlayerFaction::BlueMoon), AwbwCoId::new(28))];
+    if first != PlayerFaction::BlueMoon {
+        seats.push(seat(id(first), AwbwCoId::new(1)));
+    }
+    let replay = planner.to_replay(&PlannerSetup {
+        map_id: AwbwMapId::new(186800),
+        seats,
+        first_player: Some(id(first)),
+    });
+    MovePlannerToLoad {
+        replay,
+        previewed_player: preview.then(|| awvm_awbw::player_id(id(PlayerFaction::BlueMoon))),
+        power_uses: Vec::new(),
+    }
+}
+
+/// Blue Moon's strikes shown while Amber Blossom plays, and a lit airport.
+#[test]
+fn planner_strikes() {
+    let mut app = planner_app(PlayerFaction::AmberBlossom, true, |_| {});
+    app.insert_resource(PlannerAfterStrikes(true));
+    frames(&mut app, 4);
+    hover(&mut app, Some(Pos::new(2, 11)));
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+/// A selected unit's reach, out to the top and left edges, its attack targets,
+/// and a route aimed at one.
+#[test]
+fn planner_attack_aim() {
+    let mut app = attack_aim_app();
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn attack_aim_app() -> App {
+    // Blue Moon's B-Copter, flown to Amber Blossom's corner.
+    let mut app = planner_app(PlayerFaction::BlueMoon, false, |planner| {
+        let copter = planner
+            .pointer_mut("/unitsState/201279162")
+            .expect("the B-Copter in cowboy.json");
+        copter["units_x"] = 3.into();
+        copter["units_y"] = 3.into();
+    });
+    frames(&mut app, 2);
+    tap(&mut app, Pos::new(3, 3));
+    hover(&mut app, Some(Pos::new(2, 1)));
+    app
+}
+
+/// A T-Copter moved, and its damaged Mech aimed at a landing tile.
+#[test]
+fn planner_drop_aim() {
+    let mut app = drop_aim_app();
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
+fn drop_aim_app() -> App {
+    let mut app = planner_app(PlayerFaction::RedFire, false, |planner| {
+        let mech = planner
+            .pointer_mut("/unitsState/201285613")
+            .expect("the T-Copter's Mech in cowboy.json");
+        mech["units_hit_points"] = 7.into();
+    });
+    frames(&mut app, 2);
+    tap(&mut app, Pos::new(13, 21));
+    tap(&mut app, Pos::new(12, 19));
+    hover(&mut app, Some(Pos::new(12, 18)));
+    app
+}
+
+fn editor_map() -> PendingEditorMap {
+    let map: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(assets_root().join("maps/187835.json")).unwrap())
+            .unwrap();
+    PendingEditorMap(AwbwMap::try_from(&map).unwrap())
+}
+
+fn editor_app() -> App {
+    let mut app = scene_app();
+    app.insert_resource(editor_map());
+    load(&mut app);
+    app
+}
+
+fn edit(app: &mut App, commands: impl IntoIterator<Item = EditorCommand>) {
+    let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+    for command in commands {
+        queue.push(command);
+    }
+    app.update();
+}
+
+/// Problem frames, the focus ring, a stroke's landing tile and its image,
+/// and the board resized under them.
+#[test]
+fn editor_marks() {
+    let mut app = editor_app();
+    let orange_star = FactionCode::new(PlayerFaction::OrangeStar);
+    edit(
+        &mut app,
+        [
+            EditorCommand::SetBrush {
+                brush: Brush::Property {
+                    property: PropertyKind::HQ,
+                    faction: Some(orange_star),
+                },
+            },
+            EditorCommand::Paint {
+                position: Pos::new(1, 1),
+            },
+            EditorCommand::FocusTiles {
+                tiles: vec![EditorTile { x: 7, y: 5 }],
+                center: false,
+            },
+            EditorCommand::SetSymmetry {
+                symmetry: Symmetry::Rotate180,
+            },
+            EditorCommand::SetBrush {
+                brush: Brush::Terrain {
+                    terrain: AwbwTerrain::Mountain,
+                },
+            },
+        ],
+    );
+    hover(&mut app, Some(Pos::new(3, 4)));
+    insta::assert_snapshot!("editor_marks_terrain", render_scene(&mut app));
+
+    edit(
+        &mut app,
+        [EditorCommand::SetBrush {
+            brush: Brush::Terrain {
+                terrain: AwbwTerrain::Sea,
+            },
+        }],
+    );
+    // A new brush reaches the landings a frame after it is loaded.
+    frames(&mut app, 1);
+    insta::assert_snapshot!("editor_marks_swatch", render_scene(&mut app));
+
+    edit(
+        &mut app,
+        [EditorCommand::SetBrush {
+            brush: Brush::Unit {
+                unit: awbrn_types::Unit::Tank,
+                faction: orange_star,
+                hp: VisualHp::new(10),
+            },
+        }],
+    );
+    hover(&mut app, Some(Pos::new(6, 6)));
+    insta::assert_snapshot!("editor_marks_unit", render_scene(&mut app));
+
+    edit(
+        &mut app,
+        [EditorCommand::Resize {
+            width: 12,
+            height: 8,
+            anchor: ResizeAnchor::Center,
+        }],
+    );
+    // The board is redrawn a frame after it changes shape.
+    frames(&mut app, 1);
+    insta::assert_snapshot!("editor_resized", render_scene(&mut app));
+}
+
+/// An undo under a unit's landing brings back a unit that stays hidden while
+/// the cursor holds still.
+#[test]
+fn editor_undo_under_a_unit_landing() {
+    let mut app = editor_app();
+    let tile = Pos::new(6, 6);
+    let unit = |unit| EditorCommand::SetBrush {
+        brush: Brush::Unit {
+            unit,
+            faction: FactionCode::new(PlayerFaction::OrangeStar),
+            hp: VisualHp::new(10),
+        },
+    };
+    let paint = EditorCommand::Paint { position: tile };
+    edit(
+        &mut app,
+        [
+            unit(awbrn_types::Unit::Mech),
+            paint.clone(),
+            unit(awbrn_types::Unit::Tank),
+            paint,
+            unit(awbrn_types::Unit::Infantry),
+        ],
+    );
+    hover(&mut app, Some(tile));
+    edit(&mut app, [EditorCommand::Undo]);
+
+    for frame in 0..5 {
+        app.update();
+        let mut units = app
+            .world_mut()
+            .query::<(&Unit, &MapPosition, &Visibility)>();
+        let shown: Vec<_> = units
+            .iter(app.world())
+            .filter(|(_, position, _)| position.position() == tile)
+            .map(|(unit, _, visibility)| (unit.0, *visibility))
+            .collect();
+        assert_eq!(
+            shown,
+            [(awbrn_types::Unit::Mech, Visibility::Hidden)],
+            "frame {frame}"
+        );
+    }
+}
+
+/// Loads a second board into `app`, which is already showing one, with the
+/// clock stopped as for the first.
+fn load_again(app: &mut App, board: impl Resource) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.insert_resource(board);
+    app.update();
+    load(app);
+}
+
+fn count<T: Component>(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world.query_filtered::<(), With<T>>().iter(world).count()
+}
+
+fn play_marks(app: &mut App) -> [usize; 8] {
+    [
+        count::<BuildableSiteHighlight>(app),
+        count::<MoveRangeHighlight>(app),
+        count::<AttackTargetHighlight>(app),
+        count::<AttackTargetReticle>(app),
+        count::<ProposedPathArrow>(app),
+        count::<DestinationGhost>(app),
+        count::<DropTargetHighlight>(app),
+        count::<DropAimGhost>(app),
+    ]
+}
+
+fn inspection_marks(app: &mut App) -> [usize; 3] {
+    [
+        count::<InspectionMoveGlass>(app),
+        count::<InspectionFireOutline>(app),
+        count::<InspectionVisionOutline>(app),
+    ]
+}
+
+/// Each board below is left for the editor with its marks on screen.
+#[test]
+fn leaving_a_mode_takes_its_marks() {
+    let mut lit = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
+    frames(&mut lit, 2);
+    hover(&mut lit, Some(Pos::new(2, 11)));
+    let mut cases = [
+        (lit, [5, 0, 0, 0, 0, 0, 0, 0]),
+        (attack_aim_app(), [0, 115, 35, 1, 2, 0, 0, 0]),
+        (drop_aim_app(), [0, 0, 0, 0, 0, 1, 28, 2]),
+    ];
+    for (app, on_screen) in &mut cases {
+        assert_eq!(play_marks(app), *on_screen);
+        load_again(app, editor_map());
+        assert_eq!(play_marks(app), [0; 8]);
+    }
+
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(340));
+    tap(&mut app, Pos::new(15, 6));
+    assert_eq!(inspection_marks(&mut app), [45, 64, 120]);
+    load_again(&mut app, editor_map());
+    assert_eq!(inspection_marks(&mut app), [0; 3]);
+}
+
+/// The same board loaded again under a mouse that never moved.
+#[test]
+fn a_reloaded_board_lights_the_base_under_the_mouse() {
+    let mut app = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
+    let world = app.world();
+    let center = tile_center_world_position(Pos::new(2, 11), world.resource::<GameMap>());
+    let at = world
+        .resource::<ViewTransform>()
+        .world_to_viewport(world.resource::<Viewport>(), center.to_vec2());
+    app.world_mut().write_message(PointerInput::Moved(at));
+    app.update();
+    let lit = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<BuildableSiteHighlight>>()
+            .iter(world)
+            .collect::<Vec<_>>()
+    };
+    let first = lit(&mut app);
+    assert_eq!(first.len(), 5);
+
+    let board = planner(PlayerFaction::AmberBlossom, false, |_| {});
+    load_again(&mut app, board);
+    assert!(
+        first
+            .iter()
+            .all(|entity| app.world().get_entity(*entity).is_err()),
+        "the first board's highlight is gone"
+    );
+    assert_eq!(lit(&mut app).len(), 5);
+}
+
+/// A board of another shape, then the fogged one the snapshot was taken from.
+#[test]
+fn a_second_board_draws_as_if_it_were_the_first() {
+    let mut app = replay_app(MISSILE_BOMB);
+    load_again(&mut app, replay(D_DAY));
+    fog_midgame(&mut app);
+    insta::assert_snapshot!("replay_fog_midgame", render_scene(&mut app));
+}
+
+/// D-Day's opening, live and under fog, as its first player sees it.
+#[test]
+fn a_fogged_live_board_opens_fogged() {
+    let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
+    let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
+    let game = &replay.games[0];
+    let path = format!("maps/{}.json", game.maps_id.as_u32());
+    let map: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap();
+    let state = awvm_awbw::initial_state(&replay, &map).unwrap();
+    let viewer = state.players[0].id();
+    let observation =
+        awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, viewer).unwrap();
+    let players = game
+        .players
+        .iter()
+        .map(|player| LiveMatchPlayer {
+            player_id: player.id.as_u32(),
+            faction_id: player.faction.awbw_id().as_u8(),
+        })
+        .collect();
+    let document = AwbrnMapDocument::from_awbw_map(
+        &AwbwMap::try_from(&map).unwrap(),
+        AwbrnMapMetadata {
+            name: "D-Day".to_string(),
+            author: "test".to_string(),
+            player_count: 2,
+        },
+    )
+    .validate()
+    .unwrap();
+    let mut app = scene_app();
+    app.insert_resource(PendingLiveMatch {
+        map: document,
+        players,
+        observation,
+    });
+    update_until_in_game(&mut app);
+
+    let world = app.world_mut();
+    let fogged = world
+        .query_filtered::<&Sprite, With<FogOverlayTile>>()
+        .iter(world)
+        .filter(|sprite| sprite.color.alpha() > 0.0)
+        .count();
+    assert_eq!(fogged, 352);
+}
+
+/// An editor opened over a replay of another shape whose last frame fogged
+/// every tile, a change the fog overlay has not read yet.
+#[test]
+fn an_editor_after_a_fogged_replay_opens_on_its_own_clear_grid() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.insert_resource(editor_map());
+    app.update();
+    let dimensions = app.world().resource::<GameMap>().dimensions();
+    app.world_mut()
+        .resource_mut::<ViewerVisibility>()
+        .reset(true, dimensions);
+    update_until_in_game(&mut app);
+
+    let world = app.world_mut();
+    let alphas: Vec<_> = world
+        .query_filtered::<&Sprite, With<FogOverlayTile>>()
+        .iter(world)
+        .map(|sprite| sprite.color.alpha())
+        .collect();
+    // The editor's map is 10×10.
+    assert_eq!(alphas.len(), 100);
+    assert!(alphas.iter().all(|alpha| *alpha == 0.0));
+}

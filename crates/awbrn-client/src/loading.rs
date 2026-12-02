@@ -1,8 +1,8 @@
-use crate::UiAtlasAsset;
 use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
-use crate::render::UiAtlasResource;
+use crate::textures::{KeyedTextures, TextureKey, TextureSource, placeholder_textures};
+use crate::visuals::UiAtlasResource;
 use awbrn_bevy::world::GameMap;
 use awbrn_content::co_portrait_by_awbw_id;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
@@ -10,6 +10,7 @@ use awbw_replay::game_models::AwbwPlayer;
 use awbw_replay::{AwbwReplay, game_models::AwbwBuilding};
 use awvm::semantic::{Observation, ObservedTransition, PlayerId};
 use bevy::ecs::system::SystemParam;
+use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -30,9 +31,9 @@ impl MapAssetPathResolver for DefaultMapAssetPathResolver {
     }
 }
 
-/// Trait for resolving static asset paths from logical asset keys.
+/// Trait for resolving where each texture sheet loads from.
 pub trait StaticAssetPathResolver: Send + Sync + 'static {
-    fn resolve_path(&self, logical_path: &str) -> String;
+    fn resolve_path(&self, key: TextureKey) -> String;
 }
 
 /// Default implementation of StaticAssetPathResolver.
@@ -40,8 +41,8 @@ pub trait StaticAssetPathResolver: Send + Sync + 'static {
 pub struct DefaultStaticAssetPathResolver;
 
 impl StaticAssetPathResolver for DefaultStaticAssetPathResolver {
-    fn resolve_path(&self, logical_path: &str) -> String {
-        logical_path.to_string()
+    fn resolve_path(&self, key: TextureKey) -> String {
+        key.path().to_string()
     }
 }
 
@@ -147,12 +148,6 @@ impl MapAssetHandle {
 pub(crate) struct PendingLoadedMatchMap(AwbrnMap);
 
 #[derive(Resource)]
-pub(crate) struct PendingUiAtlas {
-    pub(crate) atlas: Handle<UiAtlasAsset>,
-    pub(crate) texture: Handle<Image>,
-}
-
-#[derive(Resource)]
 struct PendingReplayLoadedEvent(ReplayLoaded);
 
 #[derive(SystemParam)]
@@ -180,7 +175,6 @@ pub(crate) struct ClientAssetLoader<'w> {
 #[derive(SystemParam)]
 pub(crate) struct ReplayAssetInputs<'w> {
     maps: Res<'w, Assets<AwbwMapAsset>>,
-    ui_atlases: Res<'w, Assets<UiAtlasAsset>>,
     replay: Option<Res<'w, LoadedReplay>>,
     planner: Option<Res<'w, PlannerToOpen>>,
 }
@@ -210,31 +204,14 @@ impl ClientAssetLoader<'_> {
         self.asset_server.load(asset_path)
     }
 
-    fn load_static<A: Asset>(&self, logical_path: &str) -> Handle<A> {
-        let asset_path = self.static_resolver.0.resolve_path(logical_path);
-        self.asset_server.load(asset_path)
-    }
-
-    pub fn load_ui_texture(&self) -> Handle<Image> {
-        self.load_static("textures/ui.png")
-    }
-
-    pub fn load_ui_atlas(&self) -> Handle<UiAtlasAsset> {
-        self.load_static("data/ui_atlas.json")
-    }
-
-    pub fn load_unit_texture(&self) -> Handle<Image> {
-        self.load_static("textures/units.png")
-    }
-
-    pub fn load_terrain_texture(&self) -> Handle<Image> {
-        self.load_static("textures/tiles.png")
-    }
-
-    fn load_pending_ui_atlas(&self) -> PendingUiAtlas {
-        let atlas = self.load_ui_atlas();
-        let texture = self.load_ui_texture();
-        PendingUiAtlas { atlas, texture }
+    pub fn load_texture(&self, key: TextureKey) -> Handle<Image> {
+        let sampler = key.sampler();
+        self.asset_server
+            .load_builder()
+            .with_settings(move |settings: &mut ImageLoaderSettings| {
+                settings.sampler = sampler.clone();
+            })
+            .load(self.static_resolver.0.resolve_path(key))
     }
 }
 
@@ -284,7 +261,6 @@ pub(crate) fn detect_move_planner_to_load(
         previewed_player: planner.previewed_player.take(),
         power_uses: std::mem::take(&mut planner.power_uses),
     });
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
     transitions.begin_loading(GameMode::Game);
     info!("Started loading a move planner board");
 }
@@ -332,10 +308,9 @@ fn begin_replay(
                 ),
             );
             commands.insert_resource(PendingLoadedMatchMap(map));
+            commands.remove_resource::<MapAssetHandle>();
         }
     }
-
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
 
     commands.insert_resource(LoadedReplay(replay));
     transitions.begin_loading(GameMode::Replay);
@@ -364,8 +339,6 @@ pub(crate) fn detect_pending_game_start(
     commands.remove_resource::<PendingGameStart>();
     commands.remove_resource::<PlannerToOpen>();
 
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Game);
     info!("Started game mode");
 }
@@ -374,15 +347,13 @@ pub(crate) fn detect_pending_match_map(
     mut commands: Commands,
     pending_map: Res<PendingMatchMap>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     let awbrn_map = AwbrnMap::from_map(pending_map.0.map());
 
     commands.insert_resource(PendingLoadedMatchMap(awbrn_map));
+    commands.remove_resource::<MapAssetHandle>();
     commands.remove_resource::<PendingMatchMap>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Game);
     info!("Started game mode from match map data");
 }
@@ -391,7 +362,6 @@ pub(crate) fn detect_pending_live_match(
     mut commands: Commands,
     pending: Res<PendingLiveMatch>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     // Draw the map as the engine set it up, with each seat's holdings in the
     // army its player picked, so fogged properties show the right colors.
@@ -402,49 +372,40 @@ pub(crate) fn detect_pending_live_match(
         .collect();
     let map = pending.map.map().with_seat_armies(&armies);
     commands.insert_resource(PendingLoadedMatchMap(AwbrnMap::from_map(&map)));
+    commands.remove_resource::<MapAssetHandle>();
     commands.insert_resource(LiveMatchBootstrap {
         players: pending.players.clone(),
         observation: pending.observation.clone(),
     });
     commands.remove_resource::<PendingLiveMatch>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
     transitions.begin_loading(GameMode::Game);
     info!("Started loading active match from typed observation");
 }
 
 /// Starts the editor on the map the browser handed over.
 ///
-/// There is no map asset to fetch: the board arrived with the command. Only the
-/// atlases are waited for, which is what `check_editor_assets_loaded` does.
+/// There is no map asset to fetch: the board arrived with the command.
 pub(crate) fn detect_pending_editor_map(
     mut commands: Commands,
     pending: Res<PendingEditorMap>,
     mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
 ) {
     // The previous board must not answer for this one while it loads.
     commands.remove_resource::<crate::modes::editor::EditorSession>();
+    commands.remove_resource::<MapAssetHandle>();
     commands.insert_resource(LoadedEditorMap(pending.0.clone()));
     commands.remove_resource::<PendingEditorMap>();
     commands.remove_resource::<PlannerToOpen>();
-    commands.insert_resource(asset_loader.load_pending_ui_atlas());
-
     transitions.begin_loading(GameMode::Editor);
     info!("Started the map editor");
 }
 
-pub(crate) fn check_editor_assets_loaded(
+pub(crate) fn finish_editor_loading(
     loaded: Res<LoadedEditorMap>,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
 ) {
-    if ui_atlas_assets.get(&pending_ui.atlas).is_none() {
-        return;
-    }
-
     // The board is set here, as the other modes set theirs, so every system
     // that runs as loading completes reads this map.
     game_map.set(AwbrnMap::from_map(&loaded.0));
@@ -454,7 +415,6 @@ pub(crate) fn check_editor_assets_loaded(
 pub(crate) fn check_assets_loaded(
     mut commands: Commands,
     map_handle: Res<MapAssetHandle>,
-    pending_ui: Res<PendingUiAtlas>,
     assets: ReplayAssetInputs,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
@@ -462,10 +422,6 @@ pub(crate) fn check_assets_loaded(
     let Some(awbw_map_asset) = assets.maps.get(&map_handle.0) else {
         return;
     };
-
-    if assets.ui_atlases.get(&pending_ui.atlas).is_none() {
-        return;
-    }
 
     let mut awbw_map = awbw_map_asset.to_awbw_map();
     if let Some(replay) = assets.replay
@@ -497,7 +453,7 @@ pub(crate) fn check_assets_loaded(
     let awbrn_map = AwbrnMap::from_map(&awbw_map);
 
     info!(
-        "Map asset processed: {}x{}. UI atlas loaded. Transitioning to Complete state.",
+        "Map asset processed: {}x{}. Transitioning to Complete state.",
         awbrn_map.width(),
         awbrn_map.height()
     );
@@ -506,20 +462,14 @@ pub(crate) fn check_assets_loaded(
     next_state.set(LoadingState::Complete);
 }
 
-pub(crate) fn check_match_map_loaded(
+pub(crate) fn finish_match_map_loading(
     mut commands: Commands,
     pending_map: Res<PendingLoadedMatchMap>,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
     mut game_map: ResMut<GameMap>,
     mut next_state: ResMut<NextState<LoadingState>>,
 ) {
-    if ui_atlas_assets.get(&pending_ui.atlas).is_none() {
-        return;
-    }
-
     info!(
-        "Match map data processed: {}x{}. UI atlas loaded. Transitioning to Complete state.",
+        "Match map data processed: {}x{}. Transitioning to Complete state.",
         pending_map.0.width(),
         pending_map.0.height()
     );
@@ -599,26 +549,32 @@ fn replay_loaded_player(player: &AwbwPlayer, team_game: bool) -> ReplayLoadedPla
     }
 }
 
-pub(crate) fn setup_ui_atlas(
+// Before startup, so every texture is in flight before any board loads.
+fn load_textures(mut commands: Commands, asset_loader: ClientAssetLoader) {
+    commands.insert_resource(KeyedTextures::from_fn(|key| asset_loader.load_texture(key)));
+}
+
+fn setup_ui_atlas(
     mut commands: Commands,
-    pending_ui: Res<PendingUiAtlas>,
-    ui_atlas_assets: Res<Assets<UiAtlasAsset>>,
+    textures: Res<KeyedTextures>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
-    let ui_atlas = ui_atlas_assets
-        .get(&pending_ui.atlas)
-        .expect("UI atlas should be loaded before setup");
-
-    let layout = ui_atlas.layout();
-    let layout_handle = texture_atlas_layouts.add(layout);
-
     commands.insert_resource(UiAtlasResource {
-        handle: pending_ui.atlas.clone(),
-        texture: pending_ui.texture.clone(),
-        layout: layout_handle,
+        texture: textures.get(TextureKey::Ui).clone(),
+        layout: texture_atlas_layouts.add(crate::visuals::ui_atlas_layout()),
     });
+}
 
-    info!("UI atlas resource initialized");
+/// A new board asks again for a UI texture that failed to load, since
+/// `AssetServer::load` retries a failed path.
+fn retry_failed_ui_texture(
+    asset_loader: ClientAssetLoader,
+    asset_server: Res<AssetServer>,
+    atlas: Res<UiAtlasResource>,
+) {
+    if asset_server.load_state(&atlas.texture).is_failed() {
+        asset_loader.load_texture(TextureKey::Ui);
+    }
 }
 
 pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppState>>) {
@@ -628,6 +584,7 @@ pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppStat
 pub struct LoadingPlugin {
     map_resolver: Arc<dyn MapAssetPathResolver>,
     static_asset_resolver: Arc<dyn StaticAssetPathResolver>,
+    texture_source: TextureSource,
 }
 
 impl std::fmt::Debug for LoadingPlugin {
@@ -644,24 +601,36 @@ impl LoadingPlugin {
         Self {
             map_resolver,
             static_asset_resolver,
+            texture_source: TextureSource::default(),
         }
+    }
+
+    pub fn with_texture_source(mut self, texture_source: TextureSource) -> Self {
+        self.texture_source = texture_source;
+        self
     }
 }
 
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
+        match self.texture_source {
+            TextureSource::AssetServer => app.add_systems(PreStartup, load_textures),
+            TextureSource::Placeholder => app.add_systems(PreStartup, placeholder_textures),
+        };
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
-            .add_plugins(crate::JsonAssetPlugin::<UiAtlasAsset>::new())
             .insert_resource(MapPathResolver(Arc::clone(&self.map_resolver)))
             .insert_resource(StaticPathResolver(Arc::clone(&self.static_asset_resolver)))
+            .add_systems(Startup, setup_ui_atlas)
+            .add_systems(
+                OnEnter(LoadingState::LoadingAssets),
+                retry_failed_ui_texture,
+            )
             .add_systems(
                 Update,
                 (
                     check_assets_loaded.run_if(resource_exists::<MapAssetHandle>),
-                    check_match_map_loaded.run_if(resource_exists::<PendingLoadedMatchMap>),
-                    check_editor_assets_loaded
-                        .run_if(resource_exists::<LoadedEditorMap>)
-                        .run_if(resource_exists::<PendingUiAtlas>),
+                    finish_match_map_loading.run_if(resource_exists::<PendingLoadedMatchMap>),
+                    finish_editor_loading.run_if(resource_exists::<LoadedEditorMap>),
                 )
                     .run_if(in_state(LoadingState::LoadingAssets)),
             )
@@ -678,10 +647,7 @@ impl Plugin for LoadingPlugin {
                         .run_if(resource_exists::<PendingReplayLoadedEvent>),
                 ),
             )
-            .add_systems(
-                OnEnter(LoadingState::Complete),
-                (setup_ui_atlas, transition_to_in_game),
-            );
+            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game);
     }
 }
 
@@ -689,42 +655,89 @@ impl Plugin for LoadingPlugin {
 mod tests {
     use super::*;
     use awbrn_map::Dimensions;
-    use awbrn_types::{AwbwTerrain, Faction as TerrainFaction, PlayerFaction, Property};
+    use awbrn_types::{
+        AwbwTerrain, Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property,
+    };
     use awbw_replay::AwbwDateTime;
     use awbw_replay::game_models::{AwbwGame, CoPower, MatchType};
     use std::collections::HashMap;
 
     struct MappingStaticAssetPathResolver {
-        entries: HashMap<String, String>,
+        entries: HashMap<TextureKey, String>,
     }
 
     impl StaticAssetPathResolver for MappingStaticAssetPathResolver {
-        fn resolve_path(&self, logical_path: &str) -> String {
+        fn resolve_path(&self, key: TextureKey) -> String {
             self.entries
-                .get(logical_path)
+                .get(&key)
                 .cloned()
-                .unwrap_or_else(|| logical_path.to_string())
+                .unwrap_or_else(|| key.path().to_string())
         }
+    }
+
+    #[test]
+    fn a_new_board_retries_a_ui_texture_that_failed_to_load() {
+        use std::time::{Duration, Instant};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::state::app::StatesPlugin,
+            crate::core::CorePlugin,
+            LoadingPlugin::new(
+                Arc::new(DefaultMapAssetPathResolver),
+                Arc::new(MappingStaticAssetPathResolver {
+                    entries: HashMap::from([(
+                        TextureKey::Ui,
+                        "textures/no-such-ui.png".to_string(),
+                    )]),
+                }),
+            ),
+        ))
+        .init_asset::<Image>()
+        .init_asset::<TextureAtlasLayout>();
+
+        let load_state = |app: &App| {
+            let texture = &app.world().resource::<UiAtlasResource>().texture;
+            app.world().resource::<AssetServer>().load_state(texture)
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        app.update();
+        while !load_state(&app).is_failed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+            app.update();
+        }
+        assert!(load_state(&app).is_failed());
+
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Loading);
+        app.world_mut()
+            .resource_mut::<NextState<LoadingState>>()
+            .set(LoadingState::LoadingAssets);
+        app.update();
+        assert!(load_state(&app).is_loading());
     }
 
     #[test]
     fn default_static_asset_resolver_returns_logical_path() {
         let resolver = DefaultStaticAssetPathResolver;
 
-        assert_eq!(resolver.resolve_path("textures/ui.png"), "textures/ui.png");
+        assert_eq!(resolver.resolve_path(TextureKey::Ui), "textures/ui.png");
     }
 
     #[test]
     fn mapping_static_asset_resolver_returns_override_when_present() {
         let resolver = MappingStaticAssetPathResolver {
             entries: HashMap::from([(
-                "textures/ui.png".to_string(),
+                TextureKey::Ui,
                 "https://cdn.example.com/ui-123.png".to_string(),
             )]),
         };
 
         assert_eq!(
-            resolver.resolve_path("textures/ui.png"),
+            resolver.resolve_path(TextureKey::Ui),
             "https://cdn.example.com/ui-123.png"
         );
     }
@@ -735,7 +748,7 @@ mod tests {
             entries: HashMap::new(),
         };
 
-        assert_eq!(resolver.resolve_path("textures/ui.png"), "textures/ui.png");
+        assert_eq!(resolver.resolve_path(TextureKey::Ui), "textures/ui.png");
     }
 
     #[test]
@@ -968,5 +981,181 @@ mod tests {
             tags_co_max_spower: None,
             interface: false,
         }
+    }
+
+    fn loading_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            bevy::state::app::StatesPlugin,
+            crate::core::CorePlugin,
+            LoadingPlugin::new(
+                Arc::new(DefaultMapAssetPathResolver),
+                Arc::new(DefaultStaticAssetPathResolver),
+            ),
+        ));
+        app
+    }
+
+    fn states(app: &App) -> (AppState, GameMode) {
+        (
+            *app.world().resource::<State<AppState>>().get(),
+            *app.world().resource::<State<GameMode>>().get(),
+        )
+    }
+
+    /// An Orange Star HQ beside a Blue Moon HQ.
+    fn two_hq_document() -> ValidatedMapDocument {
+        awbrn_map::AwbrnMapDocument::from_awbw_map(
+            &AwbwMap::parse_txt("42,47").unwrap(),
+            awbrn_map::AwbrnMapMetadata {
+                name: "Two HQs".to_string(),
+                author: "test".to_string(),
+                player_count: 2,
+            },
+        )
+        .validate()
+        .unwrap()
+    }
+
+    fn hq_owners(app: &App) -> Vec<Option<GraphicalTerrain>> {
+        let game_map = app.world().resource::<GameMap>();
+        (0..2)
+            .map(|x| game_map.terrain_at(Pos::new(x, 0)))
+            .collect()
+    }
+
+    fn hq(faction: PlayerFaction) -> Option<GraphicalTerrain> {
+        Some(GraphicalTerrain::Property(Property::HQ(faction)))
+    }
+
+    #[test]
+    fn a_match_map_loads_into_the_game() {
+        let mut app = loading_app();
+        app.insert_resource(PendingMatchMap(two_hq_document()));
+
+        // Detect, load, complete, enter the game.
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(
+            hq_owners(&app),
+            [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
+        );
+        assert!(!app.world().contains_resource::<PendingMatchMap>());
+        assert!(!app.world().contains_resource::<PendingLoadedMatchMap>());
+    }
+
+    #[test]
+    fn a_live_match_draws_each_seats_army() {
+        let document = two_hq_document();
+        let armies = [PlayerFaction::OrangeStar, PlayerFaction::YellowComet];
+        let seat = |faction| awbrn_game::PlayerSetup {
+            faction,
+            team: None,
+            starting_funds: 1000,
+            co: awbrn_types::Co::Andy,
+        };
+        let state = awbrn_game::state_from_setup(&awbrn_game::GameSetup {
+            map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
+            players: armies.map(seat).to_vec(),
+            fog_enabled: false,
+            rng_seed: 1,
+            unit_bans: Vec::new(),
+            lab_units: Vec::new(),
+        })
+        .unwrap();
+        let viewer = awbrn_game::semantic_player_id(0);
+        let observation =
+            awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, &viewer).unwrap();
+        let players = armies
+            .iter()
+            .enumerate()
+            .map(|(seat, army)| LiveMatchPlayer {
+                player_id: seat as u32,
+                faction_id: army.id(),
+            })
+            .collect();
+        let mut app = loading_app();
+        app.add_systems(
+            OnEnter(LoadingState::Complete),
+            crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
+        );
+        app.insert_resource(PendingLiveMatch {
+            map: document,
+            players,
+            observation,
+        });
+
+        // Detect, load, complete, enter the game.
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        // Nobody picked Blue Moon, so its HQ is Yellow Comet's.
+        assert_eq!(
+            hq_owners(&app),
+            [
+                hq(PlayerFaction::OrangeStar),
+                hq(PlayerFaction::YellowComet)
+            ]
+        );
+        assert!(!app.world().contains_resource::<LiveMatchBootstrap>());
+        assert_eq!(
+            app.world()
+                .get_resource::<awbrn_bevy::replay::ReplayViewpoint>(),
+            Some(&awbrn_bevy::replay::ReplayViewpoint::Player(viewer))
+        );
+        assert!(!app.world().contains_resource::<PendingLiveMatch>());
+    }
+
+    #[test]
+    fn an_editor_opened_after_a_fetched_map_takes_the_board() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fetched: AwbwMapData =
+            serde_json::from_slice(&std::fs::read(root.join("assets/maps/162795.json")).unwrap())
+                .unwrap();
+        let mut app = loading_app();
+        insert_loaded_awbw_map(app.world_mut(), fetched);
+        app.insert_resource(PendingEditorMap(AwbwMap::new(
+            Dimensions::new(4, 3),
+            AwbwTerrain::Plain,
+        )));
+
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        assert_eq!(
+            app.world().resource::<GameMap>().dimensions(),
+            Dimensions::new(4, 3)
+        );
+        assert!(!app.world().contains_resource::<MapAssetHandle>());
+    }
+
+    #[test]
+    fn a_new_game_requests_its_map_by_id() {
+        let mut app = loading_app();
+        app.insert_resource(PendingGameStart(7));
+
+        app.update();
+        app.update();
+
+        assert_eq!(states(&app), (AppState::Loading, GameMode::Game));
+        assert_eq!(
+            *app.world().resource::<State<LoadingState>>().get(),
+            LoadingState::LoadingAssets
+        );
+        let handle = app.world().resource::<MapAssetHandle>().id();
+        let path = app.world().resource::<AssetServer>().get_path(handle);
+        assert_eq!(path.unwrap().to_string(), "maps/7.json");
+        assert!(!app.world().contains_resource::<PendingGameStart>());
     }
 }

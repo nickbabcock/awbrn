@@ -33,12 +33,14 @@ use crate::features::event_bus;
 use crate::loading::{
     DefaultStaticAssetPathResolver, LoadingPlugin, MapAssetPathResolver, StaticAssetPathResolver,
 };
+use crate::textures::TextureSource;
 use bevy::prelude::*;
 use std::sync::Arc;
 
 pub struct AwbrnPlugin {
     map_resolver: Arc<dyn MapAssetPathResolver>,
     static_asset_resolver: Arc<dyn StaticAssetPathResolver>,
+    texture_source: TextureSource,
 }
 
 impl std::fmt::Debug for AwbrnPlugin {
@@ -52,6 +54,7 @@ impl AwbrnPlugin {
         Self {
             map_resolver,
             static_asset_resolver: Arc::new(DefaultStaticAssetPathResolver),
+            texture_source: TextureSource::default(),
         }
     }
 
@@ -62,6 +65,11 @@ impl AwbrnPlugin {
         self.static_asset_resolver = static_asset_resolver;
         self
     }
+
+    pub fn with_texture_source(mut self, texture_source: TextureSource) -> Self {
+        self.texture_source = texture_source;
+        self
+    }
 }
 
 impl Default for AwbrnPlugin {
@@ -69,6 +77,7 @@ impl Default for AwbrnPlugin {
         Self {
             map_resolver: Arc::new(crate::loading::DefaultMapAssetPathResolver),
             static_asset_resolver: Arc::new(DefaultStaticAssetPathResolver),
+            texture_source: TextureSource::default(),
         }
     }
 }
@@ -80,16 +89,18 @@ impl Plugin for AwbrnPlugin {
             LoadingPlugin::new(
                 Arc::clone(&self.map_resolver),
                 Arc::clone(&self.static_asset_resolver),
-            ),
+            )
+            .with_texture_source(self.texture_source),
             crate::features::FeaturesPlugin,
             crate::projection::ClientProjectionPlugin,
-            crate::render::RenderPlugin,
+            crate::visuals::VisualsPlugin,
             crate::modes::replay::ReplayPlugin,
             crate::modes::play::PlayPlugin,
             crate::modes::planner::PlannerPlugin,
             // After the play mode, whose selection a reading follows.
             crate::modes::play::inspect::InspectionPlugin,
             crate::modes::editor::EditorPlugin,
+            crate::bevy_adapter::BevyAdapterPlugin,
         ));
 
         // Cross-plugin OnEnter(Complete) scheduling
@@ -100,7 +111,7 @@ impl Plugin for AwbrnPlugin {
         );
         app.add_systems(
             OnEnter(LoadingState::Complete),
-            crate::features::input::spawn_tile_cursor.after(crate::loading::setup_ui_atlas),
+            crate::features::input::spawn_tile_cursor,
         );
         app.add_systems(
             OnEnter(LoadingState::Complete),
@@ -115,9 +126,46 @@ impl Plugin for AwbrnPlugin {
             OnEnter(LoadingState::Complete),
             crate::modes::editor::initialize_editor_world.run_if(in_state(GameMode::Editor)),
         );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::render::fog_overlay::spawn_fog_overlay_tiles,
-        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// System ordering spans several plugins, and a cycle or a bad edge only
+    /// shows once the schedules are built.
+    #[test]
+    fn every_schedule_builds() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::state::app::StatesPlugin,
+            bevy::input::InputPlugin,
+            bevy::window::WindowPlugin {
+                primary_window: None,
+                ..default()
+            },
+            TransformPlugin,
+            AwbrnPlugin::default(),
+        ));
+        app.finish();
+        app.cleanup();
+
+        let world = app.world_mut();
+        let labels: Vec<_> = world
+            .resource::<Schedules>()
+            .iter()
+            .map(|(_, schedule)| schedule.label())
+            .collect();
+        for label in labels {
+            let mut schedule = world.resource_mut::<Schedules>().remove(label).unwrap();
+            schedule
+                .initialize(world)
+                .unwrap_or_else(|error| panic!("{label:?}: {error}"));
+            world.add_schedule(schedule);
+        }
     }
 }

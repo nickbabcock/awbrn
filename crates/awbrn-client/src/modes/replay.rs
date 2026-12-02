@@ -20,8 +20,6 @@ impl Plugin for ReplayPlugin {
             .init_resource::<timeline::ReplayOutline>()
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)
-            .add_observer(presentation::on_carried_by_add)
-            .add_observer(presentation::on_carried_by_remove)
             .add_observer(presentation::on_new_day)
             .add_systems(
                 Update,

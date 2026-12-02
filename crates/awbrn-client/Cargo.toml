@@ -23,13 +23,14 @@ bevy = { workspace = true, features = [
     "bevy_log",
     "bevy_world_serialization",
     "bevy_sprite",
-    "bevy_sprite_render",
     "bevy_state",
     "bevy_window",
 ]}
+bitflags.workspace = true
 indexmap.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+wgpu-types.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 tsify.workspace = true
