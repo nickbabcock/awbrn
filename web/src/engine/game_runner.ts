@@ -20,17 +20,18 @@ import type {
   EditorStateChanged,
   EndTurnRequested,
   GameEvent,
+  MatchPlayers,
   MoveCommandRequested,
   MovePlannerSetup,
   MovePlannerSummary,
+  ReplaySpeed,
+  Tile,
   UnloadCommandRequested,
 } from "#/wasm/awbrn_wasm.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import type {
-  BoardTile,
   CanvasPoint,
   GameSurfaces,
-  LiveMatchPlayer,
   ParityStatus,
   PlannerLuck,
   StepFramesOptions,
@@ -48,9 +49,6 @@ import type { GameWorker } from "./worker_types";
 import { spawnGameWorker } from "./spawn_worker";
 
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
-
-/** How fast an archive's moves go, as a multiple of a unit's own pace. */
-export type ReplaySpeed = 1 | 2 | 4;
 
 /** The speeds a viewer can choose, slowest first. */
 export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [1, 2, 4];
@@ -225,19 +223,16 @@ export class GameRunner {
   ): Promise<void> {
     const game = await this.requireGame();
     if (isCurrent && !isCurrent()) return;
-    useGameStore.getState().actions.setAreaStrikes(null);
-    useGameStore.getState().actions.setPlannerSelection(null);
-    useGameStore.getState().actions.clearMoment();
+    useGameStore.getState().actions.newBoard();
     await game.newReplay(source);
   }
 
   /**
    * A match's map as a smallmap, as a PNG, drawn as its board draws it: each
-   * seat's holdings in the army it sat in, where `armies` gives each seat's
-   * army, as an AWBW faction id, in seat order. No board is needed.
+   * seat's holdings in the army it sat in. No board is needed.
    */
-  async drawSeatedSmallMap(map: AwbrnMapDocument, armies: readonly number[]): Promise<Blob> {
-    return this.getWorker().drawSeatedSmallMap(map, Uint8Array.from(armies));
+  async drawSeatedSmallMap(map: AwbrnMapDocument, players: MatchPlayers): Promise<Blob> {
+    return this.getWorker().drawSeatedSmallMap(map, players);
   }
 
   /** The name, game and players of a move planner file, read without a board. */
@@ -252,9 +247,7 @@ export class GameRunner {
    */
   async loadMovePlanner(data: Uint8Array, setup: MovePlannerSetup): Promise<void> {
     const game = await this.requireGame();
-    useGameStore.getState().actions.setAreaStrikes(null);
-    useGameStore.getState().actions.setPlannerSelection(null);
-    useGameStore.getState().actions.clearMoment();
+    useGameStore.getState().actions.newBoard();
     await game.loadMovePlanner(data, setup);
   }
 
@@ -330,7 +323,7 @@ export class GameRunner {
 
   async loadMapPreview(mapId: number): Promise<void> {
     const game = await this.requireGame();
-    useGameStore.getState().actions.clearMoment();
+    useGameStore.getState().actions.newBoard();
     await game.loadMapPreview(mapId);
   }
 
@@ -344,7 +337,7 @@ export class GameRunner {
   async loadMatchMap(
     board: MatchBoardKey,
     map: AwbrnMapDocument,
-    players: LiveMatchPlayer[],
+    players: MatchPlayers,
     isUnseen = false,
   ): Promise<void> {
     const game = await this.beginBoard(board);
@@ -360,7 +353,7 @@ export class GameRunner {
   async loadLiveMatch(
     board: MatchBoardKey,
     map: AwbrnMapDocument,
-    players: LiveMatchPlayer[],
+    players: MatchPlayers,
     observation: unknown,
     keepView = false,
   ): Promise<void> {
@@ -409,7 +402,7 @@ export class GameRunner {
   private async beginBoard(board: MatchBoardKey): Promise<GameInstance> {
     if (board === this.boardKey) {
       this.liveBaselinePending = true;
-      useGameStore.getState().actions.clearMoment();
+      useGameStore.getState().actions.newBoard();
     } else {
       this.claimBoard(board);
     }
@@ -452,13 +445,14 @@ export class GameRunner {
     // The board that is being replaced has nothing to say about the one
     // arriving, so its last report is dropped rather than replayed.
     this.editorState = undefined;
-    useGameStore.getState().actions.clearMoment();
+    useGameStore.getState().actions.newBoard();
     await game.openEditor(map);
   }
 
   async openBlankEditor(width: number, height: number): Promise<void> {
     const game = await this.requireGame();
     this.editorState = undefined;
+    useGameStore.getState().actions.newBoard();
     await game.openBlankEditor(width, height);
   }
 
@@ -728,9 +722,7 @@ export class GameRunner {
         break;
       }
       case "AttackPreviewChanged": {
-        useGameStore
-          .getState()
-          .actions.setAttackPreview(event.forecast === undefined ? null : event);
+        useGameStore.getState().actions.setAttackPreview(event.aim ?? null);
         break;
       }
       case "TurnReadinessChanged": {
@@ -757,11 +749,12 @@ export class GameRunner {
       case "UnitActionsChanged": {
         const { actions } = useGameStore.getState();
         if (event.steppedBack) actions.stepBack(null);
-        actions.setUnitActions(event.destination === undefined ? null : event);
+        actions.setUnitActions(event.menu ?? null);
         break;
       }
       default: {
-        break;
+        // Every event the engine sends is read above.
+        event satisfies never;
       }
     }
   }
@@ -886,9 +879,9 @@ export class GameRunner {
   }
 
   /** Set how fast the archive's moves go: 1, 2 or 4 times a unit's own pace. */
-  async replaySetSpeed(multiple: ReplaySpeed): Promise<void> {
+  async replaySetSpeed(speed: ReplaySpeed): Promise<void> {
     const game = await this.requireGame();
-    await game.replaySetSpeed(multiple);
+    await game.replaySetSpeed(speed);
   }
 
   /**
@@ -940,7 +933,7 @@ export class GameRunner {
    * Move the view to `tile` at the same scale, sliding there unless `ease` is
    * false. Under `prefers-reduced-motion` the engine always jumps.
    */
-  async centerOn(tile: BoardTile, ease = true): Promise<void> {
+  async centerOn(tile: Tile, ease = true): Promise<void> {
     const game = await this.requireGame();
     await game.centerOn(tile, ease);
   }

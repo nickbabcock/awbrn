@@ -26,7 +26,7 @@
 //! Left for later: as in Bevy, atlas layouts are read when a sprite changes,
 //! not when they do.
 
-use crate::core::view::{Prescale, ViewTransform, Viewport};
+use crate::core::view::{Prescale, PrescaledTarget, ViewTransform, Viewport, canvas_origin};
 use crate::textures::{KeyedTextures, TextureKey};
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
@@ -302,21 +302,68 @@ impl From<ImageFilterMode> for TextureFilter {
     }
 }
 
-/// Where the board sits on the canvas.
+/// Where the board sits on the canvas, in the canvas's device pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 pub struct DrawView {
-    /// Logical pixels from the canvas's top left to world (0, 0).
-    pub origin: [f32; 2],
-    /// Logical pixels per world unit.
+    /// Device pixels from the canvas's top left to world (0, 0): whole, so
+    /// texels land on pixels as they do in Bevy.
+    pub origin: [i32; 2],
+    /// Device pixels per world unit.
     pub scale: f32,
-    /// Device pixels per logical pixel.
-    pub scale_factor: f32,
-    /// Target pixels per world unit to draw the board at before filtering
-    /// it onto the canvas at `scale` in linear light, or 0 to draw it at
-    /// `scale`; see [`Prescale`].
-    pub prescale: u32,
+    /// Where the board is drawn first when it is resampled, then filtered
+    /// onto the canvas in linear light (see [`Prescale`]); absent, it is
+    /// drawn straight onto the canvas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub prescaled: Option<DrawTarget>,
+}
+
+impl DrawView {
+    /// The board as `view` places it on `viewport`, drawn into the target
+    /// `prescale` asks for: the very target Bevy draws into.
+    pub fn new(view: &ViewTransform, viewport: &Viewport, prescale: Prescale) -> Self {
+        let origin = canvas_origin(view, viewport);
+        Self {
+            origin: [origin.x as i32, origin.y as i32],
+            scale: view.scale * viewport.scale_factor,
+            prescaled: (prescale.target(view, viewport))
+                .map(|target| DrawTarget::new(target, prescale)),
+        }
+    }
+}
+
+/// A target of its own a resampled board is drawn into: see
+/// [`PrescaledTarget`], which this is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+pub struct DrawTarget {
+    /// The target's size in its pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Target pixels per world unit.
+    pub scale: f32,
+    /// Target pixels from its top left to world (0, 0), y down: whole.
+    pub origin: [i32; 2],
+    /// Target pixels per canvas device pixel.
+    pub ratio: f32,
+    /// Canvas device pixels from the canvas's top left to the target's.
+    pub offset: [f32; 2],
+}
+
+impl DrawTarget {
+    fn new(target: PrescaledTarget, prescale: Prescale) -> Self {
+        Self {
+            width: target.size.x,
+            height: target.size.y,
+            scale: prescale.0 as f32,
+            origin: [target.origin.x as i32, target.origin.y as i32],
+            ratio: target.ratio,
+            offset: target.offset.to_array(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -870,14 +917,7 @@ fn update_draw_list(
         .filter_map(|event| list.image_event(event, &sources))
         .collect();
 
-    let current = DrawView {
-        origin: (board.view)
-            .world_to_viewport(&board.viewport, Vec2::ZERO)
-            .to_array(),
-        scale: board.view.scale,
-        scale_factor: board.viewport.scale_factor,
-        prescale: board.prescale.0,
-    };
+    let current = DrawView::new(&board.view, &board.viewport, *board.prescale);
     if list.view != Some(current) {
         list.view = Some(current);
         list.changes.push(DrawChange::View(current));
@@ -1666,19 +1706,21 @@ mod tests {
         app.world_mut().spawn(Sprite::default());
         app.insert_resource(Viewport::from_physical(200, 100, 2.0));
         let first = drain(&mut app);
+        // In device pixels: the canvas is 200 across, and 2 logical pixels
+        // per world unit are 4 device pixels.
         let view = DrawView {
-            origin: [50.0, 25.0],
-            scale: crate::core::view::DEFAULT_CAMERA_SCALE,
-            scale_factor: 2.0,
-            prescale: 0,
+            origin: [100, 50],
+            scale: 4.0,
+            prescaled: None,
         };
+        assert_eq!(crate::core::view::DEFAULT_CAMERA_SCALE, 2.0);
         assert!(first.changes.contains(&DrawChange::View(view)));
         assert!(matches!(first.changes[..], [_, DrawChange::Globals(_)]));
 
         app.world_mut().resource_mut::<ViewTransform>().center = Vec2::new(5.0, 5.0);
         let panned = drain(&mut app);
         let view = DrawView {
-            origin: [40.0, 35.0],
+            origin: [80, 70],
             ..view
         };
         assert_eq!(panned.changes, [DrawChange::View(view)]);
@@ -1693,11 +1735,74 @@ mod tests {
 
         app.insert_resource(Prescale(1));
         let prescaled = drain(&mut app);
+        // A target pixel per world unit, a quarter of a device pixel's: world
+        // (0, 0) at (20, 17.5) target pixels, rounded up to the whole (20,
+        // 18), so the target starts half a pixel above the canvas.
         let view = DrawView {
-            prescale: 1,
+            prescaled: Some(DrawTarget {
+                width: 50,
+                height: 26,
+                scale: 1.0,
+                origin: [20, 18],
+                ratio: 0.25,
+                offset: [0.0, -2.0],
+            }),
             ..view
         };
         assert_eq!(prescaled.changes, [DrawChange::View(view)]);
+    }
+
+    /// A renderer outside Bevy draws a resampled board into the very target
+    /// Bevy's sharp view draws into, at a fractional pixel ratio where the
+    /// camera rests between device pixels.
+    #[test]
+    fn a_resampled_board_is_sent_the_target_bevy_draws_into() {
+        let mut app = app();
+        let viewport = Viewport::from_physical(919, 600, 1.25);
+        let view = ViewTransform {
+            center: Vec2::new(-0.3, 0.7),
+            scale: 1.53 / 1.25,
+        };
+        let prescale = Prescale::for_scale(view.scale, &viewport);
+        assert_eq!(prescale, Prescale(1));
+        app.insert_resource(viewport)
+            .insert_resource(view)
+            .insert_resource(prescale);
+        let sent = drain(&mut app)
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                DrawChange::View(view) => Some(*view),
+                _ => None,
+            })
+            .expect("a view is sent");
+
+        let bevy = prescale.target(&view, &viewport).unwrap();
+        let target = sent.prescaled.expect("a target");
+        assert_eq!([target.width, target.height], bevy.size.to_array());
+        assert_eq!(target.origin.map(|at| at as f32), bevy.origin.to_array());
+        assert_eq!(target.offset, bevy.offset.to_array());
+        assert_eq!(target.ratio, bevy.ratio);
+        assert_eq!(target.scale, 1.0);
+        // World (0, 0), 459.96 and 301.07 device pixels in, is the whole
+        // pixel (460, 301) the camera snaps to.
+        assert_eq!(sent.origin, [460, 301]);
+        assert!((sent.scale - 1.53).abs() < 1e-6);
+        // The target covers the canvas, a texel to a target pixel. Its right
+        // edge falls on 301 + 459 / 1.53 = 601 target pixels exactly, which
+        // f32 rounds just under and f64 just over: worked out apart, the web
+        // made a target 602 wide where Bevy's is 601.
+        assert_eq!(
+            target,
+            DrawTarget {
+                width: 601,
+                height: 393,
+                scale: 1.0,
+                origin: [301, 197],
+                ratio: target.ratio,
+                offset: target.offset,
+            }
+        );
     }
 
     #[test]

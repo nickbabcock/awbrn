@@ -956,6 +956,7 @@ mod tests {
     use awbrn_bevy::MapPosition;
     use awbrn_bevy::world::{CarriedBy, UnitActive};
     use awbrn_game::{GameCommand, PostMoveAction, ServerUnitId};
+    use awbrn_map::Tile;
     use awbrn_map::{AwbrnMap, AwbwMap};
     use awbrn_types::PlayerFaction;
     use awbw_types::AwbwCoId;
@@ -1239,7 +1240,12 @@ mod tests {
         app.world_mut()
             .write_message(PlannerEdit::Order(GameCommand::MoveUnit {
                 unit_id: ServerUnitId(u64::from(tank.get())),
-                path: field.path_to(to).unwrap(),
+                path: field
+                    .path_to(to)
+                    .unwrap()
+                    .into_iter()
+                    .map(Tile::from)
+                    .collect(),
                 action: Some(PostMoveAction::Wait),
             }));
         app.update();
@@ -1344,7 +1350,12 @@ mod tests {
         app.world_mut()
             .write_message(PlannerEdit::Order(GameCommand::MoveUnit {
                 unit_id: ServerUnitId(u64::from(tank.get())),
-                path: field.path_to(to).unwrap(),
+                path: field
+                    .path_to(to)
+                    .unwrap()
+                    .into_iter()
+                    .map(Tile::from)
+                    .collect(),
                 action: Some(PostMoveAction::Wait),
             }));
         app.world_mut()
@@ -1544,7 +1555,12 @@ mod tests {
         app.world_mut()
             .write_message(PlannerEdit::Order(GameCommand::MoveUnit {
                 unit_id: ServerUnitId(u64::from(tank.get())),
-                path: field.path_to(to).unwrap(),
+                path: field
+                    .path_to(to)
+                    .unwrap()
+                    .into_iter()
+                    .map(Tile::from)
+                    .collect(),
                 action: Some(PostMoveAction::Wait),
             }));
         app.update();

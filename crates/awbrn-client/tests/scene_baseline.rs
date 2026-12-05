@@ -56,7 +56,7 @@ use awbrn_client::{
     leave_match_board,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
-use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos};
+use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos, Tile};
 use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, PropertyKind, VisualHp};
 use awbw_replay::AwbwGamePlayerId;
 use awbw_replay::game_models::CoPower;
@@ -119,9 +119,6 @@ fn scene_app() -> App {
     }
     sinks!(
         ev::NewDay,
-        ev::UnitMoved,
-        ev::UnitBuilt,
-        ev::TileSelected,
         ev::TileHoverChanged,
         ev::ProductionOptionsChanged,
         ev::MoveCommandRequested,
@@ -133,7 +130,6 @@ fn scene_app() -> App {
         ev::EndTurnRequested,
         ev::UnitInspectionChanged,
         ev::AttackPreviewChanged,
-        ev::MapDimensions,
         ev::BoardView,
         ev::ReplayLoaded,
         ev::ReplayPositionChanged,
@@ -1293,7 +1289,7 @@ fn editor_marks() {
                 },
             },
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
             EditorCommand::FocusTiles {
                 tiles: vec![EditorTile { x: 7, y: 5 }],
@@ -1363,7 +1359,9 @@ fn editor_undo_under_a_unit_landing() {
             hp: VisualHp::new(10),
         },
     };
-    let paint = EditorCommand::Paint { position: tile };
+    let paint = EditorCommand::Paint {
+        position: tile.into(),
+    };
     edit(
         &mut app,
         [
@@ -1737,7 +1735,7 @@ fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) 
         .lock()
         .unwrap()
         .last()
-        .is_some_and(|told| told.forecast.is_some());
+        .is_some_and(|told| told.aim.is_some());
     let read = readings
         .lock()
         .unwrap()
@@ -2301,8 +2299,10 @@ fn planned_strike(
         .write_message(awbrn_client::PlannerEdit::Order(
             awbrn_game::GameCommand::MoveUnit {
                 unit_id: awbrn_game::ServerUnitId(u64::from(unit.get())),
-                path: vec![attacker],
-                action: Some(awbrn_game::PostMoveAction::Attack { target }),
+                path: vec![attacker.into()],
+                action: Some(awbrn_game::PostMoveAction::Attack {
+                    target: target.into(),
+                }),
             },
         ));
 

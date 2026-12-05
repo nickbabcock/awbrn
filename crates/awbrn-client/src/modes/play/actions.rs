@@ -11,13 +11,14 @@ use super::{
 };
 use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
-    AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
-    Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
-    UnitActionOption, UnitActionsChanged, UnitBadge, UnitOrder, UnloadCommandRequested,
+    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket,
+    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget,
+    MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
+    UnitBadge, UnitOrder, UnloadCommandRequested,
 };
 use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
 use awbrn_bevy::world::GameMap;
-use awbrn_map::Pos;
+use awbrn_map::{Pos, Tile};
 use awbrn_types::UnitExt;
 use bevy::prelude::*;
 
@@ -31,7 +32,7 @@ fn lone_unload_row(offered: &[UnitActionOption]) -> Option<usize> {
 }
 
 /// The tiles an offered row may put its cargo on, when it is an Unload row.
-fn unload_tiles(offered: &[UnitActionOption], row: usize) -> Option<&[Pos]> {
+fn unload_tiles(offered: &[UnitActionOption], row: usize) -> Option<&[Tile]> {
     match offered.get(row).map(|option| &option.action) {
         Some(UnitOrder::Unload { tiles, .. }) => Some(tiles),
         _ => None,
@@ -58,7 +59,7 @@ pub(crate) fn relight_drop_targets(
         .flatten();
     let tiles = row
         .and_then(|row| unload_tiles(&offered.0, row))
-        .map(<[Pos]>::to_vec)
+        .map(|tiles| tiles.iter().copied().map(Pos::from).collect::<Vec<_>>())
         .unwrap_or_default();
     let aim = drop.aim.filter(|aim| tiles.contains(aim));
     if drop.row != row || drop.tiles != tiles || drop.aim != aim {
@@ -120,27 +121,21 @@ pub(crate) fn emit_attack_preview(
         return;
     }
 
-    let forecast = aimed_forecast(&selected, &proposed, &phase, &unit_selection);
-    let attacker = selected
-        .0
-        .filter(|_| forecast.is_some())
-        .and_then(|selected| unit_badge(selected.entity, &unit_selection));
+    let aim = aimed_forecast(&selected, &proposed, &phase, &unit_selection)
+        .zip(proposed.attack_intent)
+        .map(|(forecast, target)| AttackAim {
+            forecast,
+            target: target.into(),
+            attacker: selected
+                .0
+                .and_then(|selected| unit_badge(selected.entity, &unit_selection)),
+        });
     // Two targets can price the same: the tile still moves the panel.
-    let target_tile = forecast.as_ref().and(proposed.attack_intent);
-    if emitted.forecast == forecast
-        && emitted.attacker == attacker
-        && emitted.target_tile == target_tile
-    {
+    if emitted.0 == aim {
         return;
     }
-    emitted.forecast = forecast.clone();
-    emitted.attacker = attacker.clone();
-    emitted.target_tile = target_tile;
-    sink.emit(AttackPreviewChanged {
-        forecast,
-        target_tile,
-        attacker,
-    });
+    emitted.0.clone_from(&aim);
+    sink.emit(AttackPreviewChanged { aim });
 }
 
 /// The exchange the current aim would open, if it is aimed at anything.
@@ -170,17 +165,7 @@ fn aimed_forecast(
 
 fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>, stepped_back: bool) {
     if let Some(sink) = sink {
-        sink.emit(UnitActionsChanged {
-            destination: None,
-            options: Vec::new(),
-            preselected: None,
-            attacker: None,
-            anchor: None,
-            opens_with_caret: true,
-            armed: None,
-            aim: None,
-            stepped_back,
-        });
+        sink.emit(UnitActionsChanged::closed(stepped_back));
     }
 }
 
@@ -308,7 +293,7 @@ pub(crate) fn emit_unit_actions(
                 option.action,
                 UnitOrder::Move {
                     action: PostMoveAction::Attack { target: at }
-                } if at == *target
+                } if Pos::from(at) == *target
             )
         })
     });
@@ -321,7 +306,7 @@ pub(crate) fn emit_unit_actions(
                 option.action,
                 UnitOrder::Move {
                     action: PostMoveAction::Attack { target: at }
-                } if at == target
+                } if Pos::from(at) == target
             )
         });
     }
@@ -342,7 +327,7 @@ pub(crate) fn emit_unit_actions(
                     option.action,
                     UnitOrder::Move {
                         action: PostMoveAction::Attack { target: at }
-                    } if at == target
+                    } if Pos::from(at) == target
                 )
             })
         })
@@ -364,8 +349,8 @@ pub(crate) fn emit_unit_actions(
     }
 
     offered.0 = options.clone();
-    let menu = UnitActionsChanged {
-        destination: Some(pending.destination),
+    let menu = UnitActionsMenu {
+        destination: pending.destination.into(),
         options,
         preselected,
         attacker: unit_badge(pending.unit, &unit_selection),
@@ -373,9 +358,8 @@ pub(crate) fn emit_unit_actions(
         opens_with_caret: !drop.returned,
         armed: None,
         aim: None,
-        stepped_back: false,
     };
-    sink.emit(menu.clone());
+    sink.emit(UnitActionsChanged::open(menu.clone()));
     actions.emitted.0 = Some(menu);
 }
 
@@ -413,7 +397,7 @@ fn unload_options(
             if seen.id == cargo.id
                 && let UnitOrder::Unload { tiles, .. } = &mut row.action
             {
-                tiles.push(tile);
+                tiles.push(tile.into());
             }
             continue;
         }
@@ -424,7 +408,7 @@ fn unload_options(
                 name: format!("Unload {}", cargo.kind.name()),
                 action: UnitOrder::Unload {
                     cargo_id: cargo.id.get(),
-                    tiles: vec![tile],
+                    tiles: vec![tile.into()],
                 },
                 forecast: None,
                 cargo: Some(CargoBadge {
@@ -489,7 +473,9 @@ fn build_options(
         options.push(UnitActionOption {
             name: "Fire".to_string(),
             action: UnitOrder::Move {
-                action: PostMoveAction::Attack { target: position },
+                action: PostMoveAction::Attack {
+                    target: position.into(),
+                },
             },
             forecast: forecast
                 .clone()
@@ -571,7 +557,9 @@ fn build_options(
         options.push(UnitActionOption::plain(
             "Launch",
             UnitOrder::Move {
-                action: PostMoveAction::Launch { target: *target },
+                action: PostMoveAction::Launch {
+                    target: (*target).into(),
+                },
             },
         ));
     }
@@ -756,7 +744,7 @@ pub(crate) fn handle_unit_action_chosen(
         UnitOrder::Move { action } => command_sinks.move_command.as_deref().map(|sink| {
             sink.emit(MoveCommandRequested {
                 unit_id,
-                path: pending.path.clone(),
+                path: pending.path.iter().copied().map(Tile::from).collect(),
                 action: action.clone(),
             });
             CommittedKind::Move
@@ -771,7 +759,7 @@ pub(crate) fn handle_unit_action_chosen(
                     sink.emit(UnloadCommandRequested {
                         transport_id: unit_id,
                         cargo_id: *cargo_id,
-                        position,
+                        position: position.into(),
                     });
                     CommittedKind::Unload
                 })
@@ -781,7 +769,7 @@ pub(crate) fn handle_unit_action_chosen(
                 command_sinks.move_command.as_deref().map(|sink| {
                     sink.emit(MoveCommandRequested {
                         unit_id,
-                        path: pending.path.clone(),
+                        path: pending.path.iter().copied().map(Tile::from).collect(),
                         action: PostMoveAction::Wait,
                     });
                     CommittedKind::MoveThenUnload {
@@ -944,7 +932,7 @@ pub(crate) fn emit_drop_state(
     }
     menu.armed = drop.armed;
     menu.aim = aim;
-    sink.emit(menu.clone());
+    sink.emit(UnitActionsChanged::open(menu.clone()));
 }
 
 #[cfg(test)]
@@ -1081,15 +1069,16 @@ mod tests {
             .unwrap()
             .iter()
             .rev()
-            .find(|menu| menu.destination.is_some())
-            .cloned()
+            .find_map(|event| event.menu.clone())
             .expect("the click opened the orders");
-        assert_eq!(menu.destination, Some(Pos::new(2, 1)));
+        assert_eq!(menu.destination, Tile::new(2, 1));
         let preselected = menu.preselected.expect("the orders open on a row");
         assert_eq!(
             menu.options[preselected].action,
             UnitOrder::Move {
-                action: PostMoveAction::Attack { target }
+                action: PostMoveAction::Attack {
+                    target: target.into()
+                }
             },
             "the orders open on Fire at the target that was clicked"
         );
@@ -1107,6 +1096,10 @@ mod tests {
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::DestinationSelected,
             "the orders stay open under the press on their target"
+        );
+        assert!(
+            crate::modes::play::unit_actions_open(app.world()),
+            "and the page is told they are kept"
         );
 
         // A double-click's second press comes too soon to be an answer to
@@ -1136,7 +1129,12 @@ mod tests {
         app.update();
         let commands = commands.lock().unwrap();
         let command = commands.last().expect("the second click fired");
-        assert_eq!(command.action, PostMoveAction::Attack { target });
+        assert_eq!(
+            command.action,
+            PostMoveAction::Attack {
+                target: target.into()
+            }
+        );
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::AwaitingServer
@@ -1194,17 +1192,18 @@ mod tests {
         app.update();
 
         let previews = previews.lock().unwrap();
-        let forecast = previews
+        let aim = previews
             .last()
             .expect("aiming prices the exchange")
-            .forecast
+            .aim
             .as_ref()
             .expect("a tank can answer for what it would do to an infantry");
+        let forecast = &aim.forecast;
         assert!(forecast.damage.low > 0);
         assert!(!forecast.assumes_full_health, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
-        assert_eq!(previews.last().unwrap().target_tile, Some(target));
+        assert_eq!(aim.target, target.into());
     }
 
     /// The forecast names the tile it is aimed at, and moves with the aim
@@ -1257,9 +1256,9 @@ mod tests {
         let [.., first, second] = previews.as_slice() else {
             panic!("each aim is told: {previews:?}");
         };
-        assert!(first.forecast.is_some());
+        let (first, second) = (first.aim.as_ref().unwrap(), second.aim.as_ref().unwrap());
         assert_eq!(first.forecast, second.forecast);
-        assert_eq!([first.target_tile, second.target_tile], targets.map(Some));
+        assert_eq!([first.target, second.target], targets.map(Tile::from));
     }
 
     #[test]
@@ -1421,8 +1420,11 @@ mod tests {
         click_tile(&mut app, Pos::new(0, 0));
 
         let received = received.lock().unwrap();
-        let menu = received.last().expect("unit action menu");
-        assert_eq!(menu.destination, Some(Pos::new(0, 0)));
+        let menu = received
+            .last()
+            .and_then(|event| event.menu.as_ref())
+            .expect("unit action menu");
+        assert_eq!(menu.destination, Tile::new(0, 0));
         assert!(menu.options.iter().any(|option| option.action
             == UnitOrder::Move {
                 action: PostMoveAction::Capture,
@@ -1485,7 +1487,7 @@ mod tests {
             received.lock().unwrap().as_slice(),
             &[MoveCommandRequested {
                 unit_id: 42,
-                path: vec![Pos::new(2, 2), Pos::new(2, 1)],
+                path: vec![Tile::new(2, 2), Tile::new(2, 1)],
                 action: PostMoveAction::Wait,
             }]
         );
@@ -1545,7 +1547,7 @@ mod tests {
                 "Unload #7",
                 UnitOrder::Unload {
                     cargo_id: 7,
-                    tiles: vec![Pos::new(1, 0), Pos::new(0, 1)],
+                    tiles: vec![Tile::new(1, 0), Tile::new(0, 1)],
                 },
             ));
 
@@ -1579,7 +1581,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: 42,
                 cargo_id: 7,
-                position: Pos::new(1, 0),
+                position: Tile::new(1, 0),
             }]
         );
     }
@@ -1627,10 +1629,12 @@ mod tests {
             .iter()
             .position(|option| option.action == UnitOrder::Delete)
             .expect("the current-tile menu must offer deletion");
-        assert!(menus.lock().unwrap().iter().any(|menu| {
-            menu.options
-                .iter()
-                .any(|option| option.action == UnitOrder::Delete)
+        assert!(menus.lock().unwrap().iter().any(|event| {
+            event.menu.as_ref().is_some_and(|menu| {
+                menu.options
+                    .iter()
+                    .any(|option| option.action == UnitOrder::Delete)
+            })
         }));
 
         app.world_mut()
@@ -1726,8 +1730,11 @@ mod tests {
         );
 
         let received = received.lock().unwrap();
-        let menu = received.last().expect("unload menu");
-        assert_eq!(menu.destination, Some(Pos::new(1, 0)));
+        let menu = received
+            .last()
+            .and_then(|event| event.menu.as_ref())
+            .expect("unload menu");
+        assert_eq!(menu.destination, Tile::new(1, 0));
         assert_eq!(
             menu.options,
             vec![UnitActionOption {
@@ -1743,7 +1750,7 @@ mod tests {
                     "Unload Infantry",
                     UnitOrder::Unload {
                         cargo_id: 1,
-                        tiles: vec![Pos::new(0, 0)],
+                        tiles: vec![Tile::new(0, 0)],
                     },
                 )
             }]
@@ -1774,7 +1781,9 @@ mod tests {
                 unloads[0],
                 (unit_id_of(&app, first), neighbors_of(Pos::new(2, 2)))
             );
-            let menu = menus.lock().unwrap().last().cloned().expect("orders");
+            let menu = (menus.lock().unwrap().last())
+                .and_then(|event| event.menu.clone())
+                .expect("orders");
             let badge = menu.options[0]
                 .cargo
                 .clone()
@@ -1837,7 +1846,9 @@ mod tests {
 
         tap_tile(&mut app, Pos::new(2, 1), true);
         assert!(sent.lock().unwrap().is_empty(), "the first tap only aims");
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(menu.armed, Some(unload_row(&app)));
         assert_eq!(menu.aim.map(|aim| (aim.x, aim.y)), Some((2, 1)));
 
@@ -1847,7 +1858,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: unit_id_of(&app, apc),
                 cargo_id: unit_id_of(&app, cargo),
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             }]
         );
         assert_eq!(
@@ -2183,7 +2194,7 @@ mod tests {
         };
         let last_close = |menus: &Mutex<Vec<UnitActionsChanged>>| {
             let menus = menus.lock().unwrap();
-            let close = menus.last().filter(|menu| menu.destination.is_none());
+            let close = menus.last().filter(|event| event.menu.is_none());
             close.expect("the orders closed").stepped_back
         };
         let last_let_go =
@@ -2207,6 +2218,7 @@ mod tests {
             .write(UnitActionDismissed(Dismissal::Back));
         app.update();
         assert!(last_close(&menus), "Back closed the orders");
+        assert!(!crate::modes::play::unit_actions_open(app.world()));
 
         click_tile(&mut app, Pos::new(2, 1));
         let wait = app

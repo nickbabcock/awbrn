@@ -11,5 +11,7 @@ awbrn-map = { path = "../awbrn-map" }
 serde.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+# The wire's `Tile` declares itself to TypeScript.
+awbrn-map = { path = "../awbrn-map", features = ["typescript"] }
 tsify.workspace = true
 wasm-bindgen.workspace = true

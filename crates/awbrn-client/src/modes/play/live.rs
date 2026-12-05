@@ -420,7 +420,7 @@ pub(crate) fn send_chained_unload(
     sink.emit(UnloadCommandRequested {
         transport_id: transport_id.0.get(),
         cargo_id,
-        position,
+        position: position.into(),
     });
     // The move stands whatever the server says about the drop, so a refusal
     // now hands the transport back where it arrived.
@@ -505,6 +505,7 @@ mod tests {
     use awbrn_bevy::GameWorldPlugin;
     use awbrn_bevy::world::CarriedBy;
     use awbrn_map::Pos;
+    use awbrn_map::Tile;
     use awbrn_map::{AwbwMap, AwbwMapData};
     use awbrn_types::PlayerFaction;
     use awbw_replay::ReplayParser;
@@ -1396,7 +1397,9 @@ mod tests {
             !unloads[0].1.contains(&Pos::new(1, 2)),
             "the infantry stands there now"
         );
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert!(matches!(menu.options[0].action, UnitOrder::Unload { .. }));
         assert!(!menu.opens_with_caret);
         let inspected = app
@@ -1443,7 +1446,7 @@ mod tests {
             let sent_moves = moves.lock().unwrap().clone();
             assert_eq!(sent_moves.len(), 1);
             assert_eq!(sent_moves[0].action, PostMoveAction::Wait);
-            assert_eq!(sent_moves[0].path.last(), Some(&Pos::new(3, 1)));
+            assert_eq!(sent_moves[0].path.last(), Some(&Tile::new(3, 1)));
             assert!(
                 unloads.lock().unwrap().is_empty(),
                 "nothing waits on a move unsent"
@@ -1463,7 +1466,7 @@ mod tests {
                     &[UnloadCommandRequested {
                         transport_id: unit_id_of(&app, apc),
                         cargo_id: unit_id_of(&app, cargo),
-                        position: Pos::new(4, 1),
+                        position: Tile::new(4, 1),
                     }]
                 );
                 assert_eq!(

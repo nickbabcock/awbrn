@@ -1,6 +1,11 @@
 import type { CanvasCourierDomSurface } from "./types";
-import { PressOrigin, SharedCanvasEventAction, createSharedCanvasInputQueue } from "./ring_buffer";
-import type { CanvasSize, SharedCanvasInputConfig, SharedCanvasInputQueue } from "./ring_buffer";
+import { SharedCanvasEventAction, createSharedCanvasInputQueue } from "./ring_buffer";
+import type {
+  CanvasSize,
+  ClientPoint,
+  SharedCanvasInputConfig,
+  SharedCanvasInputQueue,
+} from "./ring_buffer";
 
 // Cached feature detection - Safari does not support devicePixelContentBoxSize.
 // See https://bugs.webkit.org/show_bug.cgi?id=219005
@@ -341,13 +346,65 @@ export class CanvasCourierTransport {
 }
 
 /**
+ * Where the canvas's padding box stands in the viewport, read once a press
+ * and kept while one is held, so a drag places each move by its `clientX`
+ * and `clientY` alone.
+ *
+ * A pointer event's `offsetX` and `offsetY` are worked out from layout, and
+ * reading them after the page has changed anything lays the page out again
+ * there and then, on every move of a drag. The canvas does not move under a
+ * held press unless something moves it, and whatever does (a resize, a
+ * scroll, full screen, a new pixel ratio) calls {@link invalidate}: the next
+ * event reads the origin again. With no press held there is no move to save
+ * and no press to read the origin on, so a hovering mouse keeps `offsetX`,
+ * which no layout change can leave stale.
+ */
+export class PressOrigin {
+  private origin: ClientPoint | null = null;
+  private isStale = false;
+  private readonly pressed = new Set<number>();
+
+  constructor(private readonly measure: () => ClientPoint) {}
+
+  /** A pointer went down on the canvas: the origin is read afresh. */
+  press(pointerId: number): void {
+    this.pressed.add(pointerId);
+    this.origin = this.measure();
+    this.isStale = false;
+  }
+
+  /** A pointer let go of the canvas. The origin goes with the last one. */
+  release(pointerId: number): void {
+    this.pressed.delete(pointerId);
+    if (this.pressed.size === 0) {
+      this.origin = null;
+      this.isStale = false;
+    }
+  }
+
+  /** Something may have moved the canvas: read the origin again before using it. */
+  invalidate(): void {
+    if (this.origin !== null) this.isStale = true;
+  }
+
+  /** The origin to place a pointer event by, or null to read its offset instead. */
+  current(): ClientPoint | null {
+    if (this.origin !== null && this.isStale) {
+      this.origin = this.measure();
+      this.isStale = false;
+    }
+    return this.origin;
+  }
+}
+
+/**
  * Keys the board answers, so the page must not answer them first.
  *
  * The arrows scroll a page, Space scrolls it further and Backspace used to
  * leave it. Each of those is a key the board is listening for while it has the
  * focus, so the page default is stopped.
  */
-export function boardOwnsKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
+export function boardOwnsKey(event: Pick<KeyboardEvent, "key">): boolean {
   switch (event.key) {
     case "ArrowUp":
     case "ArrowDown":

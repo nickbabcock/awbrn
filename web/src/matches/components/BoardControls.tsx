@@ -37,7 +37,6 @@ import {
   type TableLayout,
   type TableMeasure,
 } from "#/matches/components/table_layout.ts";
-import { isStillAsking, isWholeMapShowing } from "#/matches/components/whole_map.ts";
 import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
 
@@ -107,45 +106,44 @@ function viewHoldsMap(bv: BoardView): boolean {
 }
 
 /**
- * Whole map, and back. The engine keeps whether the whole map is open, and
- * the view it left, which it outlines on the board and which `restoreView`
- * goes back to; it closes the whole map however the camera leaves it (see
- * `isWholeMapShowing`).
+ * Whole map, and back. The engine keeps whether the whole map is open
+ * (`BoardView.wholeMap`), and the view it left, which it outlines on the
+ * board and which `restoreView` goes back to. It closes the whole map however
+ * the camera leaves it: Back, a zoom key, a wheel, a pinch or a tap that
+ * jumps. The key reads as pressed from the press, until the engine has taken
+ * it and said whether the whole map is open.
  */
 export function useWholeMap(runner: GameRunner) {
-  // A press not yet answered is kept with the board, shared by the desktop
-  // keys and the phone view key, so the two never disagree about which way
-  // the toggle goes; it goes when another match's board is claimed.
+  // A press not yet taken is kept with the board, shared by the desktop keys
+  // and the phone view key, so the two never disagree about which way the
+  // toggle goes; it goes when another match's board is claimed.
   const asked = useGameStore((state) => state.wholeMapAsked);
   const setAsked = useGameStore((state) => state.actions.setWholeMapAsked);
+  const ask = useGameStore((state) => state.actions.askWholeMap);
   // Only what the keys read, each held by value: the page that holds these
   // keys does not draw again on every frame the camera moves.
   const hasView = useGameStore((state) => state.boardView !== null);
   const wholeMap = useGameStore((state) => state.boardView?.wholeMap ?? false);
-  const wholeMapAsks = useGameStore((state) => state.boardView?.wholeMapAsks ?? 0);
   const mapFits = useGameStore((state) =>
     state.boardView === null ? false : viewHoldsMap(state.boardView),
   );
   const canZoomOut = useGameStore((state) => canZoomWay(state.boardView, -1));
-  const bv = hasView ? { wholeMap, wholeMapAsks } : null;
 
-  const isStill = isStillAsking(asked, bv);
-  useEffect(() => {
-    if (asked !== null && !isStill) setAsked(null);
-  }, [asked, isStill, setAsked]);
-
-  const isWhole = isWholeMapShowing(bv, asked);
+  const isWhole = asked || wholeMap;
   const open = useCallback(() => {
-    const view = useGameStore.getState().boardView;
-    if (view === null) return;
-    setAsked(view.wholeMapAsks);
-    void runner.fitBoard().catch((error: unknown) => {
-      console.error("Error showing the whole map:", error);
-      setAsked(null);
-    });
-  }, [runner, setAsked]);
+    if (useGameStore.getState().boardView === null) return;
+    // A press that settles after Back and another press leaves that one
+    // waiting: the key goes on reading as pressed until its own fit is in.
+    const letGo = ask();
+    void runner
+      .fitBoard()
+      .catch((error: unknown) => {
+        console.error("Error showing the whole map:", error);
+      })
+      .finally(letGo);
+  }, [runner, ask]);
   const back = useCallback(() => {
-    setAsked(null);
+    setAsked(false);
     void runner.restoreView().catch((error: unknown) => {
       console.error("Error returning from the whole map:", error);
     });

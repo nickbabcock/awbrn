@@ -118,6 +118,24 @@ describe("pacing a dragged scrubber's seeks", () => {
     expect(sent).toEqual([40, 45, null]);
   });
 
+  it("counts a relative move from where the board is going, not where it is", () => {
+    const seek = new LatestSeek<number>(
+      () => true,
+      () => {},
+      { window: 2, overlaps: () => true },
+    );
+    seek.request(1);
+    seek.request(2);
+    expect([seek.flying, seek.newest]).toEqual([{ target: 1 }, { target: 2 }]);
+    seek.request(3);
+    expect(seek.newest).toEqual({ target: 3 });
+    seek.settle();
+    seek.settle();
+    expect(seek.newest).toEqual({ target: 3 });
+    seek.settle();
+    expect(seek.newest).toBeNull();
+  });
+
   it("is not left waiting on a seek that never got out", () => {
     let isOpen = false;
     const { seek, sent } = host(() => isOpen);

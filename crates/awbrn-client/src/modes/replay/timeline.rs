@@ -316,7 +316,7 @@ pub(crate) fn emit_replay_position(
     let playback = playback.as_deref().copied().unwrap_or_default();
     sink.emit(ReplayPositionChanged {
         playing: playback.playing,
-        speed: playback.speed.multiple(),
+        speed: playback.speed,
         index: index as u32,
         total: total as u32,
         day: outline

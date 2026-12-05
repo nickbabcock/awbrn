@@ -318,7 +318,7 @@ function useCursor(yourSeat: number | null) {
               y: event.clientY,
               orders: state.unitActions,
               build: state.productionOptions,
-              aim: state.attackPreview?.forecast === undefined ? null : state.attackPreview,
+              aim: state.attackPreview,
               held: state.inspectedUnit,
               moments: state.momentCount,
             }
@@ -353,7 +353,7 @@ function useCursor(yourSeat: number | null) {
           (state.unitActions !== null && state.unitActions !== down.orders) ||
           (state.productionOptions !== null && state.productionOptions !== down.build) ||
           document.activeElement?.closest('[role="dialog"]') != null;
-        const aim = state.attackPreview?.forecast === undefined ? null : state.attackPreview;
+        const aim = state.attackPreview;
         const isAiming = aim !== null && aim !== down.aim;
         if (
           (!isAiming && (down.orders !== null || down.aim !== null)) ||

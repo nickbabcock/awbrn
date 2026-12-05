@@ -1,4 +1,5 @@
-import { SCALE_EPSILON } from "#/matches/components/whole_map.ts";
+/** A scale this close to another is the same scale. */
+const SCALE_EPSILON = 0.01;
 
 /**
  * When the viewer last asked the board to zoom: a key, a button, a wheel or

@@ -1143,6 +1143,7 @@ mod tests {
     };
     use awbrn_bevy::world::FriendlyFactions;
     use awbrn_map::Dimensions;
+    use awbrn_map::Tile;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use std::sync::{Arc, Mutex};
 
@@ -2729,14 +2730,16 @@ mod tests {
             "and remembers which enemy, so the menu can open on Fire"
         );
         let initial_menus = menus.lock().unwrap();
-        let menu = initial_menus.last().expect("the attack menu opens");
+        let menu = (initial_menus.last())
+            .and_then(|event| event.menu.as_ref())
+            .expect("the attack menu opens");
         assert_eq!(menu.options.len(), 1);
         assert_eq!(menu.preselected, Some(0));
         assert_eq!(
             menu.options[0].action,
             UnitOrder::Move {
                 action: PostMoveAction::Attack {
-                    target: Pos::new(3, 1),
+                    target: Tile::new(3, 1),
                 },
             }
         );
@@ -2755,7 +2758,9 @@ mod tests {
             PlayUiPhase::DestinationSelected
         );
         let menus = menus.lock().unwrap();
-        let menu = menus.last().expect("the full action menu stays open");
+        let menu = (menus.last())
+            .and_then(|event| event.menu.as_ref())
+            .expect("the full action menu stays open");
         assert_eq!(menu.options.len(), 3);
         assert_eq!(menu.preselected, None);
     }

@@ -29,9 +29,10 @@ describe("tableLayout", () => {
   });
 
   it("puts a gathered column beside a box with room for one", () => {
-    // 300 spare: a column, but not one each side.
-    const layout = tableLayout(at(1100.5, 900, 0.25), map, 32, 2, deviceGrid(1));
-    expect(layout.mode).toBe("gather");
+    // 260.5 spare: a column, but not one each side, 40 narrower than the
+    // spare. It is set a tile below the top of the box, centered in 900.
+    const layout = tableLayout(at(1060.5, 900, 0.25), map, 32, 2, deviceGrid(1));
+    expect(layout).toMatchObject({ mode: "gather", columnWidth: 220.5, columnTop: 66 });
   });
 
   it("never boxes the map a fraction of a pixel short", () => {

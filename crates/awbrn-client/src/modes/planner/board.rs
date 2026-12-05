@@ -287,6 +287,7 @@ mod tests {
     use super::*;
     use crate::modes::planner::fixture::{ADDER, RACHEL, cowboy};
     use awbrn_game::{PostMoveAction, ServerUnitId};
+    use awbrn_map::Tile;
     use awvm::commander::PowerLevel;
     use awvm::semantic::{PlayerId, PowerState, UnitAction};
 
@@ -379,7 +380,7 @@ mod tests {
                 .unwrap();
             GameCommand::MoveUnit {
                 unit_id: ServerUnitId(u64::from(unit.get())),
-                path,
+                path: path.into_iter().map(Tile::from).collect(),
                 action: Some(action),
             }
         }
@@ -443,7 +444,7 @@ mod tests {
         // A unit that waited cannot move again until an undo.
         let order = GameCommand::MoveUnit {
             unit_id: ServerUnitId(u64::from(tank.get())),
-            path: vec![to],
+            path: vec![to.into()],
             action: Some(PostMoveAction::Wait),
         };
         assert!(matches!(fixture.order(order), Err(EditRefused::Refused(_))));
@@ -461,7 +462,7 @@ mod tests {
         let tank = fixture.unit_at(Pos::new(11, 14));
         let order = GameCommand::MoveUnit {
             unit_id: ServerUnitId(u64::from(tank.get())),
-            path: vec![Pos::new(11, 14)],
+            path: vec![Tile::new(11, 14)],
             action: Some(PostMoveAction::Wait),
         };
 
@@ -544,7 +545,7 @@ mod tests {
                 unit,
                 to,
                 PostMoveAction::Attack {
-                    target: target_tile,
+                    target: target_tile.into(),
                 },
             );
             board.apply(&PlannerEdit::Order(order), luck).unwrap();

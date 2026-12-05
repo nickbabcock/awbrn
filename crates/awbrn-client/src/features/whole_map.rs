@@ -43,9 +43,6 @@ use awbrn_map::Pos;
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct WholeMap {
     left: Option<Rect>,
-    /// The asks for the whole map the camera has taken; see
-    /// [`crate::features::event_bus::BoardView::whole_map_asks`].
-    asks: u32,
 }
 
 impl WholeMap {
@@ -64,15 +61,6 @@ impl WholeMap {
     /// The view the player left to open it, while it is open.
     pub(crate) fn left(&self) -> Option<Rect> {
         self.left
-    }
-
-    /// Count an ask for the whole map, which the camera has taken.
-    pub(crate) fn count_ask(&mut self) {
-        self.asks = self.asks.wrapping_add(1);
-    }
-
-    pub(crate) fn asks(&self) -> u32 {
-        self.asks
     }
 
     /// The view `view` shows on `viewport`, as [`Self::open`] takes it.

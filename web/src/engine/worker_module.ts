@@ -9,12 +9,17 @@ import type {
   EditorCommand,
   EditorPalette,
   GameEvent,
+  MatchPlayers,
   MovePlannerSetup,
   MovePlannerSummary,
+  ReplaySpeed,
   TextureKey,
+  Tile,
 } from "#/wasm/awbrn_wasm.js";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
+import { boardCommands } from "./board_commands.ts";
+import { EventPost } from "./event_post.ts";
 import { resolveGameAssets } from "./resolve_game_assets";
 import { proxy, transfer } from "comlink";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
@@ -40,23 +45,23 @@ import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 /** Where each luck roll of a planner attack lands in its range. */
 export type PlannerLuck = "low" | "average" | "high";
 
-export interface LiveMatchPlayer {
-  playerId: number;
-  factionId: number;
-}
-
 /** A point on the board canvas, in CSS pixels from its top-left corner. */
 export interface CanvasPoint {
   x: number;
   y: number;
 }
 
-/** A tile on the map grid, from the top-left tile. */
-export interface BoardTile {
-  x: number;
-  y: number;
-}
-
+/**
+ * The game in the worker. A command settles once the engine has taken it:
+ * after the update that read it, with the page told what that update said.
+ * One that draws at once settles after that frame; a load settles once the
+ * board is handed over; a match's moves and the page's preferences settle as
+ * they are handed over. A paused or hidden board takes no update, so its
+ * commands wait for one, and a board whose canvas is detached holds them
+ * until a canvas is attached again. A command still waiting when its runner
+ * is disposed, as when the viewer goes to a page with no board, never
+ * settles: the worker is ended, and nothing answers the calls it held.
+ */
 export interface GameInstance {
   newReplay: (source: File | FileSystemFileHandle | Uint8Array) => Promise<void>;
   loadMovePlanner: (data: Uint8Array, setup: MovePlannerSetup) => Promise<void>;
@@ -72,14 +77,10 @@ export interface GameInstance {
   setReplayViewpoint: (playerId: number | null, followsActivePlayer: boolean) => Promise<void>;
   loadMapPreview: (mapId: number) => Promise<void>;
   leaveMatchBoard: () => Promise<void>;
-  loadMatchMap: (
-    map: AwbrnMapDocument,
-    players: LiveMatchPlayer[],
-    isUnseen: boolean,
-  ) => Promise<void>;
+  loadMatchMap: (map: AwbrnMapDocument, players: MatchPlayers, isUnseen: boolean) => Promise<void>;
   loadLiveMatch: (
     map: AwbrnMapDocument,
-    players: LiveMatchPlayer[],
+    players: MatchPlayers,
     observation: unknown,
     keepView: boolean,
   ) => Promise<void>;
@@ -87,9 +88,8 @@ export interface GameInstance {
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
   /**
-   * Let go of the orders. Settles true when the engine kept them, having
-   * said nothing of them in the frames that took the dismissal: the page may
-   * show again orders it put away at once.
+   * Let go of the orders. Settles true when the engine kept them open: the
+   * page may show again orders it put away at once.
    */
   dismissUnitAction: (how: Dismissal) => Promise<boolean>;
   highlightUnitAction: (index: number | null) => Promise<void>;
@@ -103,12 +103,12 @@ export interface GameInstance {
   replayJump: (index: number) => Promise<void>;
   replaySeekEnd: () => Promise<void>;
   replaySetPlaying: (playing: boolean) => Promise<void>;
-  replaySetSpeed: (multiple: number) => Promise<void>;
+  replaySetSpeed: (speed: ReplaySpeed) => Promise<void>;
   zoomStep: (steps: number, anchor?: CanvasPoint) => Promise<void>;
   fitBoard: () => Promise<void>;
   restoreView: () => Promise<void>;
   openView: (scale: number) => Promise<void>;
-  centerOn: (tile: BoardTile, ease: boolean) => Promise<void>;
+  centerOn: (tile: Tile, ease: boolean) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;
@@ -323,31 +323,22 @@ export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSumm
 
 /**
  * A match's map as a smallmap, as a PNG, with each seat's holdings in the
- * army it sat in: `armies` gives each seat's army, as an AWBW faction id, in
- * seat order. A top-level export: the picture needs the match, not a board.
+ * army it sat in. A top-level export: the picture needs the match, not a
+ * board.
  *
  * The engine draws the pixels and the browser encodes them, so the engine
  * carries no image encoder.
  */
 export const drawSeatedSmallMap = async (
   map: AwbrnMapDocument,
-  armies: Uint8Array,
+  players: MatchPlayers,
 ): Promise<Blob> => {
-  const pixels = (await engine()).glue.seated_small_map(map, armies);
-  try {
-    const { width, height } = pixels;
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("No 2D canvas to draw the minimap on.");
-    context.putImageData(
-      new ImageData(new Uint8ClampedArray(pixels.takeRgba()), width, height),
-      0,
-      0,
-    );
-    return await canvas.convertToBlob({ type: "image/png" });
-  } finally {
-    pixels.free();
-  }
+  const pixels = (await engine()).glue.seated_small_map(map, players);
+  const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("No 2D canvas to draw the minimap on.");
+  context.putImageData(pixels, 0, 0);
+  return await canvas.convertToBlob({ type: "image/png" });
 };
 
 /**
@@ -443,43 +434,15 @@ export const createGame = async (
    */
   const boardHidden = () => monitor?.hide();
 
-  // One update reports its position, roster and day separately. Sent as one
-  // message, the page redraws once for them rather than once for each, which
-  // is what keeps it free to read a drag while the board follows it.
-  //
-  // The view alone goes at once, as the engine settles it, rather than after
-  // the frame is drawn. The page and the worker still present on frames of
-  // their own, so what the page sets beside the board (a menu on its tile,
-  // the frame round the map) may land a frame after the canvas either way.
-  let pending: GameEvent[] | null = null;
-  // What the engine last said of the orders: how many times it has, and
-  // whether they were open.
-  let ordersSaid = 0;
-  let isOrdersOpen = false;
+  const events = new EventPost(onEvents);
   const app: BevyApp = new glue.BevyApp(
     surfaces.bevy ?? null,
     display,
     assetConfig,
     { drawList },
     (event) => {
-      if (event.type === "UnitActionsChanged") {
-        ordersSaid++;
-        isOrdersOpen = event.destination !== undefined;
-      }
-      if (event.type === "BoardView") {
-        monitor?.show();
-        onEvents([event]);
-        return;
-      }
-      if (pending === null) {
-        pending = [];
-        queueMicrotask(() => {
-          const events = pending!;
-          pending = null;
-          onEvents(events);
-        });
-      }
-      pending.push(event);
+      if (event.type === "BoardView") monitor?.show();
+      events.post(event);
     },
   );
   const inputBridge = new WorkerInputBridge(inputConfig, app, ({ width, height }) =>
@@ -492,10 +455,6 @@ export const createGame = async (
     input: inputBridge,
     presenter: backend && { backend, render: (now) => backend.render(now) },
   });
-  // Calls answered by the next frame the engine draws, once it has shown them.
-  // A jump still waiting for its frame was asked for before the move asked
-  // for now, so it is shown first and the move goes from where it landed.
-  const showWaitingJumps = () => loop.flushAwaiting();
 
   if (monitor) {
     monitor.schedule.interval = PARITY_INTERVAL;
@@ -508,6 +467,7 @@ export const createGame = async (
   loop.start();
 
   return proxy<GameInstance>({
+    ...boardCommands(app, loop, events),
     newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
       const bytes = await replayBytes(source);
       app.new_replay(bytes);
@@ -517,36 +477,6 @@ export const createGame = async (
       app.load_move_planner(data, setup);
       boardHidden();
     },
-    plannerOrder: async (command: PlayerCommand) => {
-      app.planner_order(command);
-    },
-    plannerSetPreviewedPlayer: async (playerId: number | null) => {
-      app.planner_set_previewed_player(playerId ?? undefined);
-    },
-    plannerUndo: async () => {
-      app.planner_undo();
-    },
-    plannerRedo: async () => {
-      app.planner_redo();
-    },
-    plannerReset: async () => {
-      app.planner_reset();
-    },
-    plannerSetHp: async (unitId: number, hp: number) => {
-      app.planner_set_hp(unitId, hp);
-    },
-    plannerDeleteUnit: async (unitId: number) => {
-      app.planner_delete_unit(unitId);
-    },
-    plannerSetAfterStrikes: async (on: boolean) => {
-      app.planner_set_after_strikes(on);
-    },
-    plannerSetLuck: async (luck: PlannerLuck) => {
-      app.planner_set_luck(luck);
-    },
-    setReplayViewpoint: async (playerId: number | null, followsActivePlayer: boolean) => {
-      app.set_replay_viewpoint(playerId ?? undefined, followsActivePlayer);
-    },
     loadMapPreview: async (mapId: number) => {
       app.preview_map(mapId);
       boardHidden();
@@ -555,13 +485,13 @@ export const createGame = async (
       boardHidden();
       app.leave_match_board();
     },
-    loadMatchMap: async (map: AwbrnMapDocument, players: LiveMatchPlayer[], isUnseen: boolean) => {
+    loadMatchMap: async (map: AwbrnMapDocument, players: MatchPlayers, isUnseen: boolean) => {
       app.load_match_map(map, players, isUnseen);
       boardHidden();
     },
     loadLiveMatch: async (
       map: AwbrnMapDocument,
-      players: LiveMatchPlayer[],
+      players: MatchPlayers,
       observation: unknown,
       keepView: boolean,
     ) => {
@@ -573,81 +503,8 @@ export const createGame = async (
     applyLiveTransition: async (transition: ObservedTransition) => {
       app.apply_live_transition(transition);
     },
-    setPlayerDisplayFaction: async (playerId: number, factionId: number | null) => {
-      app.set_player_display_faction(playerId, factionId);
-    },
-    chooseUnitAction: async (index: number) => {
-      app.choose_unit_action(index);
-      loop.drawFrame();
-    },
-    dismissUnitAction: async (how: Dismissal) => {
-      const said = ordersSaid;
-      app.dismiss_unit_action(how);
-      loop.drawFrame();
-      // Orders that close may say so a frame on; open orders the engine says
-      // nothing of over two frames are kept.
-      if (isOrdersOpen && ordersSaid === said) await loop.nextFrame();
-      return isOrdersOpen && ordersSaid === said;
-    },
-    highlightUnitAction: async (index: number | null) => {
-      app.highlight_unit_action(index ?? undefined);
-      loop.drawFrame();
-    },
-    rejectPendingCommand: async () => {
-      app.reject_pending_command();
-      loop.drawFrame();
-    },
-    enterBoardReview: async () => {
-      app.enter_board_review();
-      loop.drawFrame();
-    },
-    exitBoardReview: async () => {
-      app.exit_board_review();
-      loop.drawFrame();
-    },
     applyReviewState: async (transition: unknown) => {
       app.apply_review_state(transition);
-    },
-    replayStep: async (delta: number) => {
-      showWaitingJumps();
-      app.replay_step(delta);
-    },
-    replayStepTurn: async (delta: number) => {
-      showWaitingJumps();
-      app.replay_step_turn(delta);
-    },
-    replaySeek: async (index: number) => {
-      showWaitingJumps();
-      app.replay_seek(index);
-    },
-    replayJump: (index: number) => {
-      app.replay_jump(index);
-      return loop.nextFrame();
-    },
-    replaySeekEnd: async () => {
-      showWaitingJumps();
-      app.replay_seek_end();
-    },
-    replaySetPlaying: async (playing: boolean) => {
-      app.replay_set_playing(playing);
-    },
-    replaySetSpeed: async (multiple: number) => {
-      app.replay_set_speed(multiple);
-    },
-    zoomStep: async (steps: number, anchor?: CanvasPoint) => {
-      app.zoom_step(steps, anchor?.x, anchor?.y);
-    },
-    fitBoard: async () => {
-      app.fit_board();
-    },
-    restoreView: async () => {
-      app.restore_view();
-    },
-    openView: async (scale: number) => {
-      app.open_view(scale);
-    },
-    centerOn: async (tile: BoardTile, ease: boolean) => {
-      app.center_on(tile.x, tile.y, ease);
     },
     setReducedMotion: async (reduced: boolean) => {
       app.set_reduced_motion(reduced);
@@ -665,9 +522,6 @@ export const createGame = async (
     openBlankEditor: async (width: number, height: number) => {
       app.open_blank_editor(width, height);
       boardHidden();
-    },
-    editorCommand: async (command: EditorCommand) => {
-      app.editor_command(command);
     },
     readEditorDocument: async (name: string, author: string) =>
       app.editor_document(name, author) as AwbrnMapDocument,

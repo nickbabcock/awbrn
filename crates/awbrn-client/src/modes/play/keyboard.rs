@@ -436,6 +436,7 @@ mod tests {
     };
     use awbrn_bevy::world::{BoardIndex, FriendlyFactions, UnitActive};
     use awbrn_map::Dimensions;
+    use awbrn_map::Tile;
     use awbrn_types::PlayerFaction;
     use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use bevy::ecs::system::RunSystemOnce;
@@ -747,7 +748,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|menu| menu.destination.is_none()),
+                .all(|event| event.menu.is_none()),
             "no orders yet"
         );
 
@@ -769,8 +770,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .last()
-                .and_then(|menu| menu.destination),
-            Some(Pos::new(2, 2)),
+                .and_then(|event| event.menu.as_ref())
+                .map(|menu| menu.destination),
+            Some(Tile::new(2, 2)),
             "Enter on its own tile opens the orders where it stands"
         );
     }
@@ -1132,7 +1134,9 @@ mod tests {
         press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::Enter);
         let row = unload_row(&app);
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(
             menu.preselected,
             Some(row),
@@ -1150,7 +1154,9 @@ mod tests {
             app.world().resource::<DropTargets>().aim,
             Some(Pos::new(2, 1))
         );
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(menu.aim.map(|aim| aim.row), Some(row));
 
         for (how, armed) in [
@@ -1177,7 +1183,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: unit_id_of(&app, apc),
                 cargo_id: unit_id_of(&app, cargo),
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             }]
         );
     }

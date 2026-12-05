@@ -1,6 +1,6 @@
 use std::num::NonZeroU8;
 
-use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos, Tile};
 use awbrn_types::{
     Faction as TerrainFaction, GraphicalTerrain, MissileSiloStatus, PlayerFaction, Property,
     SeaDirection, ShoalDirection, Unit, UnitExt, VisualHp,
@@ -136,15 +136,17 @@ fn funds_of(observation: &Observation, player: PlayerId) -> Option<u64> {
 fn attack_command(unit_id: ServerUnitId, path: Vec<Pos>, target: Pos) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path,
-        action: Some(PostMoveAction::Attack { target }),
+        path: tiles(path),
+        action: Some(PostMoveAction::Attack {
+            target: target.into(),
+        }),
     }
 }
 
 fn capture_command(unit_id: ServerUnitId, position: Pos) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path: vec![position],
+        path: vec![position.into()],
         action: Some(PostMoveAction::Capture),
     }
 }
@@ -152,9 +154,14 @@ fn capture_command(unit_id: ServerUnitId, position: Pos) -> GameCommand {
 fn action_command(unit_id: ServerUnitId, path: Vec<Pos>, action: PostMoveAction) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path,
+        path: tiles(path),
         action: Some(action),
     }
+}
+
+/// A path as the wire spells it.
+fn tiles(path: Vec<Pos>) -> Vec<Tile> {
+    path.into_iter().map(Tile::from).collect()
 }
 
 fn unload_command(
@@ -165,13 +172,13 @@ fn unload_command(
     GameCommand::Unload {
         transport_id,
         cargo_id,
-        position,
+        position: position.into(),
     }
 }
 
 fn build_command(position: Pos, unit_type: Unit) -> GameCommand {
     GameCommand::Build {
-        position,
+        position: position.into(),
         unit_type,
     }
 }
@@ -617,7 +624,7 @@ fn built_unit_cannot_act_until_next_turn_and_id_is_registered() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: built_id,
-                path: vec![base, Pos::new(1, 0)],
+                path: vec![base.into(), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -632,7 +639,7 @@ fn built_unit_cannot_act_until_next_turn_and_id_is_registered() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: built_id,
-                path: vec![base, Pos::new(1, 0)],
+                path: vec![base.into(), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -864,7 +871,7 @@ fn move_unit_updates_position() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0), Tile::new(2, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -918,7 +925,7 @@ fn move_unit_deactivates_it() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -930,7 +937,7 @@ fn move_unit_deactivates_it() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(1, 0), Pos::new(2, 0)],
+                path: vec![Tile::new(1, 0), Tile::new(2, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -954,7 +961,7 @@ fn not_your_turn_rejected() {
             p2(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -978,7 +985,7 @@ fn cannot_move_enemy_unit() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: enemy_unit,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1044,7 +1051,7 @@ fn end_turn_reactivates_next_player_units() {
             p2(),
             GameCommand::MoveUnit {
                 unit_id: p2_unit,
-                path: vec![Pos::new(3, 3), Pos::new(4, 3)],
+                path: vec![Tile::new(3, 3), Tile::new(4, 3)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1066,7 +1073,7 @@ fn move_with_no_displacement_still_deactivates() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(2, 2)],
+                path: vec![Tile::new(2, 2)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1086,7 +1093,7 @@ fn move_with_no_displacement_still_deactivates() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(2, 2), Pos::new(3, 2)],
+                path: vec![Tile::new(2, 2), Tile::new(3, 2)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1109,7 +1116,7 @@ fn invalid_path_start_rejected() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(1, 1), Pos::new(2, 1)],
+                path: vec![Tile::new(1, 1), Tile::new(2, 1)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1683,7 +1690,7 @@ fn special_post_move_actions_reach_awvm() {
                 infantry,
                 vec![Pos::new(0, 0)],
                 PostMoveAction::Launch {
-                    target: Pos::new(3, 3),
+                    target: Tile::new(3, 3),
                 },
             ),
         )
@@ -1996,7 +2003,7 @@ fn post_move_unit_ids_outside_awvm_domain_are_invalid_actions() {
             GameCommand::Unload {
                 transport_id: ServerUnitId(0),
                 cargo_id: ServerUnitId(u64::from(u32::MAX) + 1),
-                position: Pos::new(1, 0),
+                position: Tile::new(1, 0),
             },
         )
         .unwrap_err();
@@ -2410,7 +2417,7 @@ fn moving_away_loses_capture_progress() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: infantry,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )

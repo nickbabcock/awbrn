@@ -26,7 +26,7 @@ use awbrn_bevy::world::{
 };
 use awbrn_map::editor::{ArmyRoster, BoardChanges, Brush, MapEditor, ResizeAnchor, Symmetry};
 use awbrn_map::rules::{DEFAULT_INCOME_PER_PROPERTY, pays_income};
-use awbrn_map::{AwbrnMapMetadata, AwbwMap, Dimensions, Pos};
+use awbrn_map::{AwbrnMapMetadata, AwbwMap, Dimensions, Pos, Tile};
 use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, Property, VisualHp};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -101,17 +101,13 @@ pub enum EditorCommand {
     // this is the only variant here with a field of two words.
     #[serde(rename_all = "camelCase")]
     PickBrush {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
         #[serde(default)]
         ground_only: bool,
     },
     /// Put the loaded brush on one tile, without the pointer.
     Paint {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
     },
     Undo,
     Redo,
@@ -412,14 +408,14 @@ fn apply_command(world: &mut World, command: EditorCommand) -> BoardChanges {
         } => {
             // A pick off an empty tile is not an error; it is a pointer that
             // ended up past the edge of the board, and the loaded brush stays.
-            if let Some(brush) = session.editor.brush_at(position, ground_only) {
+            if let Some(brush) = session.editor.brush_at(position.into(), ground_only) {
                 session.brush = brush;
             }
             BoardChanges::default()
         }
         EditorCommand::Paint { position } => {
             let brush = session.brush;
-            session.editor.paint(position, brush)
+            session.editor.paint(position.into(), brush)
         }
         EditorCommand::Undo => session.editor.undo(),
         EditorCommand::Redo => session.editor.redo(),
@@ -683,10 +679,12 @@ pub(crate) fn paint_from_pointer(
                 };
                 queue.push(match picking {
                     Some(ground_only) => EditorCommand::PickBrush {
-                        position,
+                        position: position.into(),
                         ground_only,
                     },
-                    None => EditorCommand::Paint { position },
+                    None => EditorCommand::Paint {
+                        position: position.into(),
+                    },
                 });
             }
             PointerGestureKind::DragStart => {
@@ -699,7 +697,7 @@ pub(crate) fn paint_from_pointer(
                 if let Some(ground_only) = picking {
                     if let Some(position) = gesture.tile() {
                         queue.push(EditorCommand::PickBrush {
-                            position,
+                            position: position.into(),
                             ground_only,
                         });
                     }
@@ -707,7 +705,9 @@ pub(crate) fn paint_from_pointer(
                 }
                 queue.push(EditorCommand::BeginStroke);
                 if let Some(position) = gesture.tile() {
-                    queue.push(EditorCommand::Paint { position });
+                    queue.push(EditorCommand::Paint {
+                        position: position.into(),
+                    });
                 }
                 *stroke = StrokeInFlight::Open {
                     last: gesture.tile(),
@@ -725,10 +725,14 @@ pub(crate) fn paint_from_pointer(
                 match *last {
                     Some(from) => {
                         for position in tiles_between(from, position) {
-                            queue.push(EditorCommand::Paint { position });
+                            queue.push(EditorCommand::Paint {
+                                position: position.into(),
+                            });
                         }
                     }
-                    None => queue.push(EditorCommand::Paint { position }),
+                    None => queue.push(EditorCommand::Paint {
+                        position: position.into(),
+                    }),
                 }
                 *last = Some(position);
             }
@@ -982,7 +986,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
         );
 
@@ -1022,7 +1026,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 2),
+                position: Tile::new(1, 2),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1056,7 +1060,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1077,7 +1081,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1120,7 +1124,7 @@ mod tests {
             queue(
                 &mut app,
                 EditorCommand::Paint {
-                    position: Pos::new(x, 3),
+                    position: Tile::new(x, 3),
                 },
             );
         }
@@ -1138,7 +1142,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(3, 3),
+                position: Tile::new(3, 3),
                 ground_only: false,
             },
         );
@@ -1166,7 +1170,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(40, 40),
+                position: Tile::new(40, 40),
                 ground_only: false,
             },
         );
@@ -1271,7 +1275,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
             },
         );
         queue(&mut app, unit(awbrn_types::Unit::Infantry));
@@ -1315,7 +1319,7 @@ mod tests {
             },
         };
         let paint = EditorCommand::Paint {
-            position: Pos::new(2, 2),
+            position: Tile::new(2, 2),
         };
         queue(&mut app, unit(awbrn_types::Unit::Mech));
         queue(&mut app, paint.clone());
@@ -1356,7 +1360,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
             },
         );
         queue(
@@ -1400,7 +1404,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
                 ground_only: false,
             },
         );
@@ -1425,13 +1429,13 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
         );
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         queue(&mut app, EditorCommand::EndStroke);

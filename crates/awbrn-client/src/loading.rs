@@ -13,7 +13,7 @@ use bevy::asset::LoadState;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -107,11 +107,27 @@ pub struct PendingEditorMap(pub awbrn_map::AwbwMap);
 #[derive(Debug, Resource)]
 pub struct LoadedEditorMap(pub awbrn_map::AwbwMap);
 
-#[derive(Debug, Clone, Deserialize)]
+/// One seat of a match: who sits there, and the army they sat in, as an
+/// AWBW faction id.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct LiveMatchPlayer {
     pub player_id: u32,
     pub faction_id: u8,
+}
+
+/// A match's seats, in seat order, as the page sends them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(transparent)]
+pub struct MatchPlayers(pub Vec<LiveMatchPlayer>);
+
+impl MatchPlayers {
+    /// Each seat's army, as an AWBW faction id, in seat order.
+    pub fn armies(&self) -> impl Iterator<Item = u8> + '_ {
+        seat_armies(&self.0)
+    }
 }
 
 /// Complete typed bootstrap payload for an active live match.

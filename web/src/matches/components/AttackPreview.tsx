@@ -13,7 +13,7 @@ import {
 } from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import type { AttackPreviewChanged } from "#/wasm/awbrn_wasm.js";
+import type { AttackAim } from "#/wasm/awbrn_wasm.js";
 
 /**
  * What the shot under the crosshair would cost, while the crosshair is on it.
@@ -37,7 +37,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
   const anchor = useAimAnchor(surfaceRef, preview);
   const target = useTargetTile(surfaceRef, preview);
   const isTouchAim = useIsTouchAim(preview);
-  if (preview === null || preview.forecast === undefined) {
+  if (preview === null) {
     return null;
   }
 
@@ -86,7 +86,7 @@ export function DockedAttackPreview() {
   const preview = useGameStore((state) => state.attackPreview);
   const hasOrders = useGameStore((state) => state.unitActions !== null);
   const isTouchAim = useIsTouchAim(preview);
-  if (preview === null || preview.forecast === undefined || hasOrders) return null;
+  if (preview === null || hasOrders) return null;
 
   return (
     <section aria-label="Forecast" {...stylex.props(styles.docked)}>
@@ -128,7 +128,7 @@ function TapAgain({ isDocked = false }: { isDocked?: boolean }) {
  * it was a touch, and no key has been pressed since. A pen is read by the
  * engine as a mouse is, and its press on a target opens the orders.
  */
-function useIsTouchAim(preview: AttackPreviewChanged | null): boolean {
+function useIsTouchAim(preview: AttackAim | null): boolean {
   const byRef = useRef<"touch" | "other">("other");
   const [isTouch, setIsTouch] = useState(false);
   useEffect(() => {
@@ -145,7 +145,7 @@ function useIsTouchAim(preview: AttackPreviewChanged | null): boolean {
   }, []);
   // Before paint, as the panel's anchor is: the hint lands with the aim.
   useLayoutEffect(() => {
-    setIsTouch(preview?.forecast !== undefined && byRef.current === "touch");
+    setIsTouch(preview !== null && byRef.current === "touch");
   }, [preview]);
   return isTouch;
 }
@@ -159,10 +159,7 @@ function useIsTouchAim(preview: AttackPreviewChanged | null): boolean {
  * is already reporting on would be a moving target for the eye that came to
  * read it, and the aim only changes when the tile under the pointer does.
  */
-function useAimAnchor(
-  surfaceRef: RefObject<HTMLElement | null>,
-  preview: AttackPreviewChanged | null,
-) {
+function useAimAnchor(surfaceRef: RefObject<HTMLElement | null>, preview: AttackAim | null) {
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
 
@@ -213,10 +210,10 @@ function useAimAnchor(
  */
 function useTargetTile(
   surfaceRef: RefObject<HTMLElement | null>,
-  preview: AttackPreviewChanged | null,
+  preview: AttackAim | null,
 ): BoardTileBox | null {
-  const isAiming = preview?.forecast !== undefined;
-  const tile = isAiming ? (preview?.targetTile ?? null) : null;
+  const isAiming = preview !== null;
+  const tile = preview?.target ?? null;
   // Read only while aiming: the view changes on every frame of a drag, and
   // with no aim there is no panel to move.
   const bv = useGameStore((state) => (isAiming ? state.boardView : null));

@@ -17,7 +17,6 @@ import { useAppSession } from "#/auth/useAppSession.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
 import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
-import type { LiveMatchPlayer } from "#/engine/worker_module.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { useMatchWebSocket, type MatchWebSocketStatus } from "#/matches/match_websocket.ts";
@@ -100,7 +99,7 @@ import {
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
-import { seatArmyIds } from "#/matches/seat_armies.ts";
+import { matchPlayers } from "#/matches/seat_armies.ts";
 import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
 import { logLines, MAX_SUMMARY_SPAN, type SeenLine } from "#/matches/seat_summaries.ts";
 import {
@@ -140,7 +139,7 @@ import {
 } from "#/matches/components/MatchFrame.tsx";
 import { describeTurnResidue, isEndTurnAskSettled } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import type { Dismissal, Observation, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { Dismissal, MatchPlayers, Observation, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
@@ -213,14 +212,7 @@ export function MatchActivePage({
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
   const setUnitActions = useGameStore((state) => state.actions.setUnitActions);
-  const livePlayers = useMemo<LiveMatchPlayer[]>(
-    () =>
-      match.participants.map((participant) => ({
-        playerId: participant.slotIndex,
-        factionId: participant.factionId,
-      })),
-    [match.participants],
-  );
+  const livePlayers = useMemo(() => matchPlayers(match.participants), [match.participants]);
   // Reading an earlier moment of the match. The board is the engine's either
   // way; what changes is who says what goes on it. While the viewer is
   // reading, every position comes from the host, because only the host holds
@@ -1584,7 +1576,7 @@ function ActiveMatchScreen({
   onReturnToLive: () => void;
   /** Clear a refused order's notice once the board is back where it was. */
   onDismissMatchError: () => void;
-  players: LiveMatchPlayer[];
+  players: MatchPlayers;
   reconnect: () => void;
   /** The live day a reading went back to, which the board may not show yet. */
   returnDay: number | null;
@@ -1756,7 +1748,7 @@ function ActiveMatchScreen({
     runner,
     `${match.mapId}@${match.mapRevision}`,
     initialBoard?.map ?? null,
-    seatArmyIds(match.participants),
+    players,
   );
   // The viewer's turn ending leaves the view where they had it, its zoom and
   // the whole map included: the engine follows the other side's moves from
@@ -1839,7 +1831,7 @@ function ActiveMatchScreen({
   };
   const viewerPowers = viewerArmy && power.onActivate ? readyPowers(viewerArmy.entry) : [];
   const strongestPower = viewerPowers.at(-1);
-  const hasOrders = unitActions !== null && unitActions.destination !== undefined;
+  const hasOrders = unitActions !== null;
   const hasBuild = productionOptions !== null && productionSite !== undefined;
   const isSelecting = inspectedUnit !== null && isViewerTurn && !isReviewing;
 
