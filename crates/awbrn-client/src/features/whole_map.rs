@@ -176,10 +176,10 @@ impl WholeMapJump<'_> {
 ///
 /// It is taken before any mode acts on it: the tap stays in the frame, as a
 /// tap off the board, so no mode selects or commands anything with it, nor
-/// paints in the editor. The tile cursor and the tile's readout, which
-/// follow the finger before this, still mark the tile jumped to. A mouse's
-/// click acts on its tile as ever, and a finger resting long on a unit does
-/// not pick it up (see `pick_up_on_rest`).
+/// paints in the editor. The tile cursor and the tile's readout follow the
+/// finger after this, so the tile taken is sent to them, and they mark the
+/// tile jumped to. A mouse's click acts on its tile as ever, and a finger
+/// resting long on a unit does not pick it up (see `pick_up_on_rest`).
 ///
 /// A phone's whole map is narrower than its canvas, so a band of the canvas
 /// lies above and below it, and a tap there jumps to the nearest tile of the
@@ -200,6 +200,7 @@ fn jump_from_the_whole_map(
         }
         if let Some(tile) = gesture.board.take().map(|point| point.tile()) {
             floor.write(ReturnToTouchFloor { tile });
+            inspect.write(InspectTile(tile));
         }
     }
     let past = past_map

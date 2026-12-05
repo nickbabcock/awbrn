@@ -7,6 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -44,25 +45,30 @@ export { OPENING_SCALE, TILE_PX };
 /** The furthest a desktop board opens: the engine's own zoom limit. */
 const MAX_OPENING_SCALE = 4;
 
-/** How much of the board the camera shows, read from the engine's `BoardView`. */
-export function useBoardView() {
-  const bv = useGameStore((state) => state.boardView);
-  if (bv === null) {
-    return { bv, canZoomIn: true, canZoomOut: true, mapFits: false };
-  }
-  return {
-    bv,
-    canZoomIn: canZoomWay(bv, 1),
-    canZoomOut: canZoomWay(bv, -1),
-    /** True while every tile of the map is inside the canvas. */
-    mapFits: viewHoldsMap(bv),
-  };
+/**
+ * Call `place` with the engine's view now and each time it changes, without
+ * drawing the page again: the view changes on every frame of a drag or a
+ * zoom, and what follows it (the board's frame, the locator's view) is
+ * written straight onto the page in the frame the view changed in. `place`
+ * runs again whenever it changes, so it may close over props.
+ */
+export function useBoardViewFollower(place: (view: BoardView | null) => void): void {
+  useLayoutEffect(() => {
+    place(useGameStore.getState().boardView);
+    return useGameStore.subscribe((state, previous) => {
+      if (state.boardView !== previous.boardView) place(state.boardView);
+    });
+  }, [place]);
+}
+
+/** The scale the board shows, or null before the engine reports a view. */
+export function useBoardScale(): number | null {
+  return useGameStore((state) => state.boardView?.scale ?? null);
 }
 
 /**
  * The board's map size in tiles, or null before the engine reports a view.
- * Unlike `useBoardView`, a page that reads only this is not drawn again for
- * every camera frame.
+ * A page that reads only this is not drawn again for every camera frame.
  */
 export function useBoardMap(): { width: number; height: number } | null {
   const width = useGameStore((state) => state.boardView?.map.width ?? null);
@@ -167,12 +173,15 @@ export function formatScale(scale: number): string {
 
 /** The board keys: zoom out, the scale, zoom in, then the whole map. */
 export function BoardKeys({ runner }: { runner: GameRunner }) {
-  const view = useBoardView();
+  // Only what the keys show, each held by value: the keys do not draw again
+  // on every frame the camera moves.
+  const scale = useBoardScale() ?? OPENING_SCALE;
+  const canZoomIn = useGameStore((state) => canZoomWay(state.boardView, 1));
+  const canZoomOut = useGameStore((state) => canZoomWay(state.boardView, -1));
   const whole = useWholeMap(runner);
-  const scale = view.bv?.scale ?? OPENING_SCALE;
   // The engine owns the zoom stops and reports where it lands in `scale`.
   const zoom = (steps: number) => {
-    if (canZoomWay(view.bv, steps)) markZoomAsked();
+    if (canZoomWay(useGameStore.getState().boardView, steps)) markZoomAsked();
     void runner.zoomStep(steps).catch((error: unknown) => {
       console.error("Error zooming the board:", error);
     });
@@ -183,7 +192,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
       <HStack as="span" xstyle={[styles.frame, styles.zoomGroup]}>
         <Button
           icon={<Icon icon={IconMinus} />}
-          isDisabled={!view.canZoomOut}
+          isDisabled={!canZoomOut}
           isIconOnly
           label="Zoom out"
           onClick={() => zoom(-1)}
@@ -196,7 +205,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         </HStack>
         <Button
           icon={<Icon icon={IconPlus} />}
-          isDisabled={!view.canZoomIn}
+          isDisabled={!canZoomIn}
           isIconOnly
           label="Zoom in"
           onClick={() => zoom(1)}
@@ -300,14 +309,45 @@ export function Locator({
   runner: GameRunner;
   src: string;
 }) {
-  const view = useBoardView();
+  const map = useBoardMap();
+  const mapFits = useMapFits();
   const pictureRef = useRef<HTMLButtonElement>(null);
+  const viewRef = useRef<HTMLElement>(null);
   const dragRef = useRef(false);
-  const bv = view.bv;
-  if (bv === null || view.mapFits) return null;
+  // The view's box and the columns and rows it shows follow the camera, so
+  // they are written straight onto the picture rather than drawn again.
+  const placeView = useCallback((bv: BoardView | null) => {
+    const picture = pictureRef.current;
+    const box = viewRef.current;
+    if (bv === null || picture === null || box === null) return;
+    const { width, height } = bv.map;
+    const rect = clampRect(bv.view, width, height);
+    box.style.insetInlineStart = `${(rect.x / width) * 100}%`;
+    box.style.insetBlockStart = `${(rect.y / height) * 100}%`;
+    box.style.inlineSize = `${(rect.width / width) * 100}%`;
+    box.style.blockSize = `${(rect.height / height) * 100}%`;
+    const first = { x: Math.floor(rect.x) + 1, y: Math.floor(rect.y) + 1 };
+    const last = {
+      x: Math.min(Math.ceil(rect.x + rect.width), width),
+      y: Math.min(Math.ceil(rect.y + rect.height), height),
+    };
+    const description = `Showing columns ${first.x} to ${last.x}, rows ${first.y} to ${last.y}. Arrow keys move the view.`;
+    if (picture.getAttribute("aria-description") !== description) {
+      picture.setAttribute("aria-description", description);
+    }
+  }, []);
+  // Placed again once the picture is shown, as the map comes to be cropped.
+  const isShown = map !== null && !mapFits;
+  useBoardViewFollower(
+    useCallback(
+      (bv: BoardView | null) => {
+        if (isShown) placeView(bv);
+      },
+      [isShown, placeView],
+    ),
+  );
+  if (map === null || mapFits) return null;
 
-  const { map } = bv;
-  const rect = clampRect(bv.view, map.width, map.height);
   const centerOn = (x: number, y: number, ease: boolean) => {
     const tile = {
       x: Math.min(Math.max(Math.floor(x), 0), map.width - 1),
@@ -328,23 +368,19 @@ export function Locator({
   };
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const step = LOCATOR_KEY_STEPS[event.key];
-    if (step === undefined) return;
+    const bv = useGameStore.getState().boardView;
+    if (step === undefined || bv === null) return;
     event.preventDefault();
+    const rect = clampRect(bv.view, map.width, map.height);
     const share = event.shiftKey ? 1 : 0.25;
     const dx = Math.max(Math.round(bv.view.width * share), 1) * step.x;
     const dy = Math.max(Math.round(bv.view.height * share), 1) * step.y;
     centerOn(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy, true);
   };
-  const first = { x: Math.floor(rect.x) + 1, y: Math.floor(rect.y) + 1 };
-  const last = {
-    x: Math.min(Math.ceil(rect.x + rect.width), map.width),
-    y: Math.min(Math.ceil(rect.y + rect.height), map.height),
-  };
 
   return (
     <figure {...stylex.props(styles.frame, styles.locator)}>
       <button
-        aria-description={`Showing columns ${first.x} to ${last.x}, rows ${first.y} to ${last.y}. Arrow keys move the view.`}
         aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
         aria-label={`${mapName} locator`}
         onKeyDown={onKeyDown}
@@ -368,19 +404,7 @@ export function Locator({
         {...stylex.props(styles.locatorMap, styles.locatorSize(map.width * 4, map.height * 4))}
       >
         <img alt="" draggable={false} src={src} {...stylex.props(styles.locatorImage)} />
-        <Stack
-          as="span"
-          aria-hidden="true"
-          xstyle={[
-            styles.locatorView,
-            styles.locatorRect(
-              (rect.x / map.width) * 100,
-              (rect.y / map.height) * 100,
-              (rect.width / map.width) * 100,
-              (rect.height / map.height) * 100,
-            ),
-          ]}
-        />
+        <Stack as="span" aria-hidden="true" ref={viewRef} xstyle={styles.locatorView} />
       </button>
     </figure>
   );
@@ -790,12 +814,6 @@ const styles = stylex.create({
     boxShadow: `0 0 0 calc(1.5 * ${borderVars["--border-width"]}) ${awbrnVars.textOnInkStrong}, 0 0 0 100vmax ${matchLayout.locatorDim}`,
     pointerEvents: "none",
   },
-  locatorRect: (x: number, y: number, width: number, height: number) => ({
-    insetInlineStart: `${x}%`,
-    insetBlockStart: `${y}%`,
-    inlineSize: `${width}%`,
-    blockSize: `${height}%`,
-  }),
   hint: {
     display: "flex",
     alignItems: "center",

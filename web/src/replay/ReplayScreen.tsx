@@ -17,7 +17,7 @@ import {
 import { useLatestSeek } from "#/components/latest_seek.ts";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
-import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner, ReplaySpeed } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
@@ -63,7 +63,6 @@ import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
-import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
@@ -112,7 +111,6 @@ export function ReplayScreen({
   const nameOf = (playerId: number | null) =>
     views.find((view) => view.army.entry.playerId === playerId)?.army.name ?? null;
   useReplayAnnouncer(outline, nameOf);
-  const hoveredTile = useGameStore((state) => state.hoveredTile);
   const {
     canvasContainerRef,
     enterFullscreen,
@@ -547,13 +545,7 @@ export function ReplayScreen({
           onSeek={seekLine}
         />
       ) : null}
-      <ModalSheet
-        isOpen={isTileSheetOpen}
-        onOpenChange={setIsTileSheetOpen}
-        title={hoveredTile?.unit?.name ?? hoveredTile?.terrainName ?? "Tile"}
-      >
-        <TileDetails />
-      </ModalSheet>
+      <TileSheet isOpen={isTileSheetOpen} onOpenChange={setIsTileSheetOpen} />
       <KeysHelp board="replay" />
     </>
   );
