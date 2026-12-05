@@ -321,7 +321,13 @@ fn sync_weather(world: &mut World, post: &Observation) {
     // Unlike ReplayState, weather is optional: headless fixtures reconcile board
     // and unit facts without installing the presentation resource.
     match world.get_resource_mut::<CurrentWeather>() {
-        Some(mut weather) => weather.set(post.weather.kind),
+        // Only new weather marks the resource changed: that change redraws
+        // every tile and so restarts every building's animation.
+        Some(mut weather) => {
+            if weather.weather() != post.weather.kind {
+                weather.set(post.weather.kind);
+            }
+        }
         None => debug!("Skipping weather sync: CurrentWeather is not installed"),
     }
 }

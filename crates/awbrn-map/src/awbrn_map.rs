@@ -377,6 +377,20 @@ impl AwbrnMap {
         }
     }
 
+    /// How a mountain is drawn below `north`, the terrain of the tile north of
+    /// it, which is `None` on the first row.
+    ///
+    /// A mountain's peak overhangs the tile north of it. It is stubby where
+    /// that peak would cover a building, or where there is no tile to overhang.
+    pub fn mountain_below(north: Option<AwbwTerrain>) -> GraphicalTerrain {
+        match north {
+            None | Some(AwbwTerrain::Property(_) | AwbwTerrain::MissileSilo(_)) => {
+                GraphicalTerrain::StubbyMoutain
+            }
+            Some(_) => GraphicalTerrain::Mountain,
+        }
+    }
+
     /// Converts an [`AwbwMap`] to an `AwbrnMap`, resolving graphical variants.
     ///
     /// The deployments come across with the terrain. They are part of the map,
@@ -385,15 +399,9 @@ impl AwbrnMap {
         let terrain = map
             .iter()
             .map(|(pos, t)| match t {
-                AwbwTerrain::Mountain
-                    if matches!(
-                        pos.offset(0, -1).and_then(|north| map.terrain_at(north)),
-                        Some(AwbwTerrain::Property(_) | AwbwTerrain::MissileSilo(_))
-                    ) =>
-                {
-                    GraphicalTerrain::StubbyMoutain
+                AwbwTerrain::Mountain => {
+                    Self::mountain_below(pos.offset(0, -1).and_then(|north| map.terrain_at(north)))
                 }
-                AwbwTerrain::Mountain => GraphicalTerrain::Mountain,
                 AwbwTerrain::Plain => GraphicalTerrain::Plain,
                 AwbwTerrain::Wood => GraphicalTerrain::Wood,
                 AwbwTerrain::River(river_type) => GraphicalTerrain::River(river_type),
@@ -515,6 +523,8 @@ mod tests {
 
         // Expected stubby mountain coordinates as a set of (x, y) tuples
         let expected_stubby_mountains: HashSet<Pos> = [
+            Pos::new(0, 0),
+            Pos::new(19, 0),
             Pos::new(21, 15),
             Pos::new(16, 13),
             Pos::new(13, 1),
