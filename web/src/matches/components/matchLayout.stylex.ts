@@ -11,6 +11,8 @@ export const matchLayout = stylex.defineConsts({
   screenMinHeightPhone: "480px",
   /** A key or a line a finger can hit: icon keys, board keys, the tile line. */
   target: "44px",
+  /** A step key in the desktop review foot. */
+  stepKey: "36px",
   dockKeyWidth: "64px",
   dockKeyHeight: "52px",
   dockGlyph: "22px",

@@ -87,17 +87,17 @@ function PlayKey({ playback, size }: { playback: PlaybackModel; size: "foot" | "
 }
 
 /** How fast the archive's moves go; each press goes one speed faster, round. */
-function SpeedKey({ playback }: { playback: PlaybackModel }) {
+function SpeedKey({ playback, size }: { playback: PlaybackModel; size: "foot" | "phone" }) {
   const next = nextSpeed(playback.speed);
   return (
     <Button
       aria-label={`Speed ${playback.speed}×, change to ${next}×`}
       label={`${playback.speed}×`}
       onClick={() => playback.onSpeed(next)}
-      size="sm"
       tooltip="Speed"
       variant="on-ink"
-      xstyle={styles.speedKey}
+      // As tall as the step keys beside it; on a phone, as a finger needs.
+      xstyle={[styles.speedKey, size === "foot" ? styles.speedFoot : styles.speedPhone]}
     />
   );
 }
@@ -346,7 +346,7 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
           xstyle={styles.keys}
         >
           <PlayKey playback={review.playback} size="foot" />
-          <SpeedKey playback={review.playback} />
+          <SpeedKey playback={review.playback} size="foot" />
         </HStack>
       ) : null}
       <Scrubber review={review} scrub={scrub} />
@@ -381,7 +381,7 @@ function PhoneBar({
       <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
         {top}
         <HStack as="span" align="center" gap={2} xstyle={styles.keys}>
-          {review.playback ? <SpeedKey playback={review.playback} /> : null}
+          {review.playback ? <SpeedKey playback={review.playback} size="phone" /> : null}
           <Position held={scrub.held} review={review} />
         </HStack>
       </HStack>
@@ -454,15 +454,15 @@ const styles = stylex.create({
     flexShrink: 0,
   },
   footKey: {
-    inlineSize: "36px",
-    minInlineSize: "36px",
-    blockSize: "36px",
+    inlineSize: matchLayout.stepKey,
+    minInlineSize: matchLayout.stepKey,
+    blockSize: matchLayout.stepKey,
     paddingInline: 0,
   },
   dockKey: {
     inlineSize: "100%",
     // A replay's dock holds seven keys on the narrowest phone.
-    minInlineSize: "44px",
+    minInlineSize: matchLayout.target,
     blockSize: "52px",
     paddingInline: 0,
   },
@@ -471,8 +471,15 @@ const styles = stylex.create({
     height: matchLayout.dockGlyph,
   },
   speedKey: {
-    minInlineSize: "44px",
+    minInlineSize: matchLayout.target,
+    paddingInline: spacingVars["--spacing-2"],
     fontVariantNumeric: "tabular-nums",
+  },
+  speedFoot: {
+    blockSize: matchLayout.stepKey,
+  },
+  speedPhone: {
+    blockSize: matchLayout.target,
   },
   litKey: {
     backgroundColor: awbrnVars.ink100,

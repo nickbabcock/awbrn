@@ -91,6 +91,7 @@ pub(crate) fn apply_pending_live_transition(
     else {
         return;
     };
+    turn_view.saw_live_turn(&transition.post.turn.active_player);
     if super::turn_view::begins_viewers_turn(&transition) {
         turn_view.turn_began();
     }

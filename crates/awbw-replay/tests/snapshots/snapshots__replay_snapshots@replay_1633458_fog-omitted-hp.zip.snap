@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1633458_fog-omitted-hp.zip
 ---
 {
-  "checksum": "0x861b84dfb4e3b7eeaa2d0eceb5449de404bab5ed5892302248251366585b877a",
+  "checksum": "0x1f45c44413d7e74af5fc9bc27437f9efdd1a3fd0eb208481f0a13a99c42a7125",
   "file_entries": [
     {
       "data": {

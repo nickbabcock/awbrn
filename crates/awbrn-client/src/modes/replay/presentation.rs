@@ -373,7 +373,12 @@ impl ReplayTurnCommand {
         // The step is watched, so the camera goes to it when it is off
         // screen, before the walk sets out.
         let facts = crate::modes::replay::beats::gather_facts(&observed, hint, world);
-        crate::modes::replay::beats::follow_watched_step(facts.tiles(), world);
+        let watched = facts.tiles();
+        if !watched.is_empty() || crate::modes::replay::beats::touches_seen_tile(&observed, world) {
+            // Something the viewer sees changed, held or not.
+            crate::modes::replay::beats::note_step_shown(world, std::time::Duration::ZERO);
+        }
+        crate::modes::replay::beats::follow_watched_step(watched, world);
 
         if start_typed_movement_animation(
             &observed,
@@ -652,45 +657,68 @@ pub(crate) fn selected_transition<'a>(
     }
 }
 
-fn movement_for_current_view<'a>(
-    transitions: &'a [ObservedTransition],
+fn movement_for_current_view(
+    transitions: &[ObservedTransition],
     world: &World,
 ) -> Option<(ObservedUnitRef, awbrn_map::Pos, Vec<awbrn_map::Pos>)> {
-    let selected = selected_transition(transitions, world);
-    let mut candidates: Box<dyn Iterator<Item = &'a ObservedEvent> + 'a> =
-        if let Some(transition) = selected {
-            Box::new(transition.events.iter())
-        } else {
-            Box::new(
-                transitions
-                    .iter()
-                    .flat_map(|transition| transition.events.iter())
-                    .filter(|event| {
-                        matches!(
-                            event,
-                            ObservedEvent::UnitMoved {
-                                unit: ObservedUnitRef::Friendly { .. },
-                                ..
-                            }
-                        )
-                    }),
-            )
-        };
-    candidates.find_map(|event| match event {
-        ObservedEvent::UnitMoved {
-            unit, from, path, ..
-        } => Some((*unit, *from, path.to_vec())),
-        ObservedEvent::UnitAppeared { .. }
-        | ObservedEvent::UnitDisappeared { .. }
-        | ObservedEvent::MovementStopped { .. }
-        | ObservedEvent::CombatEngaged { .. }
-        | ObservedEvent::UnitChanged { .. }
-        | ObservedEvent::UnitRemoved { .. }
-        | ObservedEvent::TileChanged { .. }
-        | ObservedEvent::PlayerChanged { .. }
-        | ObservedEvent::AreaStrikeResolved { .. }
-        | ObservedEvent::PublicEvent { .. } => None,
-    })
+    // A viewer without a seat watches each army walk from its own seat.
+    let events: Vec<&ObservedEvent> = match selected_transition(transitions, world) {
+        Some(transition) => transition.events.iter().collect(),
+        None => transitions
+            .iter()
+            .flat_map(|transition| transition.events.iter())
+            .filter(|event| {
+                matches!(
+                    event,
+                    ObservedEvent::UnitMoved {
+                        unit: ObservedUnitRef::Friendly { .. },
+                        ..
+                    } | ObservedEvent::UnitChanged {
+                        unit: ObservedUnitRef::Friendly { .. },
+                        ..
+                    }
+                )
+            })
+            .collect(),
+    };
+    events
+        .iter()
+        .find_map(|event| match event {
+            ObservedEvent::UnitMoved {
+                unit, from, path, ..
+            } => Some((*unit, *from, path.to_vec())),
+            _ => None,
+        })
+        .or_else(|| {
+            events
+                .iter()
+                .find_map(|event| unloaded_course(event, world))
+        })
+}
+
+/// The step a unit takes off its transport onto the tile it is unloaded
+/// to, when `event` tells its own seat it was. An unload is no move to the
+/// rules, but on the board the unit steps out of its transport and onto
+/// its tile. Any other seat sees it only appear.
+pub(crate) fn unloaded_course(
+    event: &ObservedEvent,
+    world: &World,
+) -> Option<(ObservedUnitRef, awbrn_map::Pos, Vec<awbrn_map::Pos>)> {
+    let ObservedEvent::UnitChanged {
+        unit: unit @ ObservedUnitRef::Friendly { unit: id },
+        state,
+        reason: awvm::event::ObservedReason::Kind(awvm::event::EventKind::UnitUnloaded),
+    } = event
+    else {
+        return None;
+    };
+    let awvm::semantic::Location::Board { position: to } = state.location else {
+        return None;
+    };
+    let entity = world.resource::<StrongIdMap<UnitId>>().get(&UnitId(*id))?;
+    let transport = world.get::<awbrn_bevy::world::CarriedBy>(entity)?.0;
+    let from = world.get::<awbrn_bevy::MapPosition>(transport)?.0;
+    (from != to).then(|| (*unit, from, vec![from, to]))
 }
 
 fn transition_for_player<'a>(

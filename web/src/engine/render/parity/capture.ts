@@ -57,15 +57,18 @@ export class ParityNotDrawn extends Error {
 }
 
 /**
- * How many frames, and how long, a renderer may take to draw its first,
- * while the calls waiting on a comparison wait for it rather than fail. The
- * time bounds a paused or hand-stepped loop, which draws no frames to count.
+ * How many frames a renderer may take to draw its first, while the calls
+ * waiting on a comparison wait for it rather than fail, and how long after
+ * it was made each call waits. The time bounds a paused or hand-stepped loop,
+ * which draws no frames to count.
  */
 export const NOT_DRAWN_FRAMES = 600;
 export const NOT_DRAWN_MS = 10_000;
 
 interface Waiting {
   options: ParityCaptureOptions;
+  /** When the call is refused if no renderer has drawn by then (`now`'s clock). */
+  deadline: number;
   resolve: (report: ParityReport) => void;
   reject: (error: unknown) => void;
 }
@@ -85,8 +88,13 @@ export class ParityMonitor {
   #hasCompared = false;
   /** The first frame found not yet drawn by a renderer, before any comparison. */
   #notDrawnSince: number | null = null;
-  /** Refuses the calls still waiting once a renderer has taken too long to draw. */
+  /**
+   * Refuses each call still waiting at its deadline, while a renderer has not
+   * drawn; set only while such calls wait.
+   */
   #notDrawnTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Why the calls waiting have waited: the last not-drawn failure. */
+  #notDrawn: ParityNotDrawn | null = null;
 
   constructor(
     private readonly source: ParitySource,
@@ -121,7 +129,9 @@ export class ParityMonitor {
 
   /** Compares the next frame drawn. */
   capture(options: ParityCaptureOptions = {}): Promise<ParityReport> {
-    return new Promise((resolve, reject) => this.#waiting.push({ options, resolve, reject }));
+    return new Promise((resolve, reject) =>
+      this.#waiting.push({ options, resolve, reject, deadline: this.now() + NOT_DRAWN_MS }),
+    );
   }
 
   /** Frame `frame` was just drawn; `changed` says whether its draw list held anything new. */
@@ -174,8 +184,8 @@ export class ParityMonitor {
       for (const report of reports.values()) report.elapsed = elapsed;
       const own = reports.get(tolerance)!;
       this.#hasCompared = true;
-      if (this.#notDrawnTimer !== null) clearTimeout(this.#notDrawnTimer);
-      this.#notDrawnTimer = null;
+      this.#notDrawn = null;
+      this.#armNotDrawn();
       this.#latest = own;
       this.#stats = countReport(this.#stats, own);
 
@@ -218,11 +228,8 @@ export class ParityMonitor {
         this.#notDrawnSince ??= frame;
         if (frame - this.#notDrawnSince < NOT_DRAWN_FRAMES) {
           this.#waiting.unshift(...waiting);
-          this.#notDrawnTimer ??= setTimeout(() => {
-            const late = this.#waiting;
-            this.#waiting = [];
-            for (const { reject } of late) reject(error);
-          }, NOT_DRAWN_MS);
+          this.#notDrawn = error;
+          this.#armNotDrawn();
           return;
         }
       }
@@ -238,6 +245,30 @@ export class ParityMonitor {
       }
       for (const { reject } of waiting) reject(failure);
     }
+  }
+
+  /**
+   * Sets the timer for the first deadline among the calls waiting on a
+   * renderer that has not drawn, or clears it when none are.
+   */
+  #armNotDrawn(): void {
+    if (this.#notDrawnTimer !== null) clearTimeout(this.#notDrawnTimer);
+    this.#notDrawnTimer = null;
+    if (this.#notDrawn === null || this.#waiting.length === 0) return;
+    const first = Math.min(...this.#waiting.map(({ deadline }) => deadline));
+    this.#notDrawnTimer = setTimeout(
+      () => {
+        this.#notDrawnTimer = null;
+        const error = this.#notDrawn;
+        if (error === null) return;
+        const at = this.now();
+        const late = this.#waiting.filter(({ deadline }) => deadline <= at);
+        this.#waiting = this.#waiting.filter(({ deadline }) => deadline > at);
+        for (const { reject } of late) reject(error);
+        this.#armNotDrawn();
+      },
+      Math.max(0, first - this.now()),
+    );
   }
 }
 

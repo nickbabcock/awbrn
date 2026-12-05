@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1598747_null-min-rating.zip
 ---
 {
-  "checksum": "0x3c8ee3432b072924d166e90c7a033a4fb3a972bfe095fdd582b3a5e9c4ce72ff",
+  "checksum": "0x1deba4c8c56bcf9abe385297d724cd730d999057ebd990babca0d4a02fd4a345",
   "file_entries": [
     {
       "data": {

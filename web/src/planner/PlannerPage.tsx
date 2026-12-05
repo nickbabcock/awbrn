@@ -730,7 +730,11 @@ export function PlannerPage() {
         ) : null}
 
         <Grid align="start" gap={4} xstyle={styles.layout}>
-          <Card padding={0} variant="ink" xstyle={styles.boardPanel}>
+          <Card
+            padding={0}
+            variant="ink"
+            xstyle={[styles.boardPanel, isBoardRequested && styles.boardPanelBoard]}
+          >
             <VStack
               gap={0}
               ref={surfaceRef}
@@ -1196,6 +1200,15 @@ const styles = stylex.create({
     inlineSize: "100%",
     maxInlineSize: rosterLayout.boardMaxInlineSize,
   },
+  // The panel's width is kept for a 3:2 board; a phone on its side sets the
+  // board's height itself (`gameSurfaceBoard`), and then has width to spare.
+  boardPanelBoard: {
+    maxInlineSize: {
+      default: rosterLayout.boardMaxInlineSize,
+      [pageLayout.sidewaysPhoneMedia]: "100%",
+      [pageLayout.sidewaysWidePhoneMedia]: "100%",
+    },
+  },
   gameSurface: {
     position: "relative",
     aspectRatio: "3 / 2",
@@ -1203,15 +1216,22 @@ const styles = stylex.create({
   },
   // A phone's board is a strip of a few tiles at 3:2, so once there is a board
   // it takes most of the screen's height, the strip and its keys below it
-  // still in reach; a tall phone stops short of a square-and-a-half.
+  // still in reach; a tall phone stops short of a square-and-a-half. A phone
+  // on its side, as wide as a tablet or not, is too short for that: the board
+  // takes the height between the top bar and any tab bar, and the panel's
+  // whole width, and the strip is a scroll below it.
   gameSurfaceBoard: {
     aspectRatio: {
       default: "3 / 2",
-      [pageLayout.phoneMedia]: "auto",
+      [pageLayout.uprightPhoneMedia]: "auto",
+      [pageLayout.sidewaysPhoneMedia]: "auto",
+      [pageLayout.sidewaysWidePhoneMedia]: "auto",
     },
     blockSize: {
       default: "auto",
-      [pageLayout.phoneMedia]: "min(62svh, 150vw)",
+      [pageLayout.uprightPhoneMedia]: "min(62svh, 150vw)",
+      [pageLayout.sidewaysPhoneMedia]: `calc(100svh - ${pageLayout.topBarHeightPhone} - ${pageLayout.tabBarHeight})`,
+      [pageLayout.sidewaysWidePhoneMedia]: `calc(100svh - ${pageLayout.topBarHeight})`,
     },
   },
   gameSurfaceFullscreen: {

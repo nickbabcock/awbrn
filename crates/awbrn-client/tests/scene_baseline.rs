@@ -1351,6 +1351,7 @@ fn a_fogged_live_board_opens_fogged() {
         map: document,
         players,
         observation,
+        keep_view: false,
     });
     update_until_in_game(&mut app);
 
@@ -1993,6 +1994,90 @@ fn reduced_motion_shows_a_route_then_cuts_the_unit_to_its_end() {
 
 /// Space plays the archive: it steps on by itself, holding between the
 /// actions it shows, and a step the viewer takes stops it where they went.
+/// With less motion nothing plays an action out, so a playing archive holds
+/// each one that showed something for a still mark's time, and a turn
+/// beginning for its pill's, at 2x and at 4x alike.
+#[test]
+fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
+    use awbrn_client::modes::replay::playback::{
+        ReplaySpeed, set_replay_playing, set_replay_speed,
+    };
+
+    let app = replay_app(D_DAY);
+    let turns = &app
+        .world()
+        .resource::<awbrn_client::loading::LoadedReplay>()
+        .0
+        .awbw()
+        .unwrap()
+        .turns;
+    let end = turns
+        .iter()
+        .enumerate()
+        .skip(700)
+        .find(|(_, action)| matches!(action, awbw_replay::turn_models::Action::End { .. }))
+        .map(|(index, _)| u32::try_from(index).unwrap())
+        .unwrap();
+    drop(app);
+
+    for speed in [ReplaySpeed::Two, ReplaySpeed::Four] {
+        let mut app = replay_app(D_DAY);
+        app.insert_resource(ReducedMotion(true));
+        set_replay_viewpoint(app.world_mut(), None, true);
+        navigate(&mut app, ReplayTarget::Jump(end - 8));
+        frames(&mut app, 4);
+        let said = moments(&mut app);
+        set_replay_speed(app.world_mut(), speed);
+        set_replay_playing(app.world_mut(), true);
+
+        // Each step: the frame it was taken on, whether it left marks on
+        // the board, and whether it told of a turn.
+        let mut steps: Vec<(usize, bool, bool)> = Vec::new();
+        let mut at = app.world().resource::<ReplayState>().next_action_index;
+        for frame in 0..900 {
+            app.update();
+            let index = app.world().resource::<ReplayState>().next_action_index;
+            if index != at {
+                at = index;
+                steps.push((frame, false, false));
+            }
+            let marked = app
+                .world_mut()
+                .query::<&BoardEffect>()
+                .iter(app.world())
+                .next()
+                .is_some();
+            let told = !said.lock().unwrap().is_empty();
+            said.lock().unwrap().clear();
+            if let Some(step) = steps.last_mut() {
+                step.1 |= marked;
+                step.2 |= told;
+            }
+            if index > end + 3 {
+                break;
+            }
+        }
+        assert!(at > end + 3, "{speed:?} played on: {steps:?}");
+        assert!(steps.iter().any(|step| step.1), "{speed:?}: {steps:?}");
+        assert!(steps.iter().any(|step| step.2), "{speed:?}: {steps:?}");
+        for pair in steps.windows(2) {
+            let ((taken, marked, told), (next, ..)) = (pair[0], pair[1]);
+            let held = FRAME * u32::try_from(next - taken).unwrap();
+            if told {
+                assert!(
+                    held >= Duration::from_millis(1200),
+                    "{speed:?} turn {held:?}: {steps:?}"
+                );
+            } else if marked {
+                assert!(
+                    held >= Duration::from_millis(400),
+                    "{speed:?} mark {held:?}: {steps:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn space_plays_the_archive_until_the_viewer_steps() {
     use awbrn_client::modes::replay::playback::ReplayPlayback;
@@ -2067,6 +2152,11 @@ fn moments(app: &mut App) -> Arc<std::sync::Mutex<Vec<ev::BoardMoment>>> {
 }
 
 fn power_rings(app: &mut App) -> usize {
+    ring_spots(app).len()
+}
+
+/// Where each power ring on the board is, in whole world units.
+fn ring_spots(app: &mut App) -> Vec<(i32, i32)> {
     use awbrn_content::UiFrame;
     app.world_mut()
         .query::<&BoardEffect>()
@@ -2085,7 +2175,58 @@ fn power_rings(app: &mut App) -> usize {
                     | UiFrame::EffectsPowerSelect7
             )
         })
-        .count()
+        .map(|effect| {
+            let at = effect.position();
+            (at.x.round() as i32, at.y.round() as i32)
+        })
+        .collect()
+}
+
+/// Every unit a power at `power` rings, watched from the seat whose turn it
+/// is when `follows`, else watching every army.
+fn rung(archive: &str, power: u32, follows: bool) -> std::collections::BTreeSet<(i32, i32)> {
+    let mut app = replay_app(archive);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, follows);
+    navigate(&mut app, ReplayTarget::Jump(power));
+    frames(&mut app, 30);
+    navigate(&mut app, ReplayTarget::Action(1));
+    let mut spots = std::collections::BTreeSet::new();
+    for _ in 0..60 {
+        frames(&mut app, 1);
+        spots.extend(ring_spots(&mut app));
+    }
+    spots
+}
+
+/// A viewer watching every army of a fogged archive sees the whole of the
+/// army whose power went up rung, as its own seat does: no more, and none
+/// of its units lost to another seat's fog.
+#[test]
+fn a_power_rings_the_same_army_for_everyone_as_for_its_own_seat() {
+    // Fogged, with powers by both seats: the second seat's army is fogged
+    // from the first's.
+    let archive = "replay_1633458_fog-omitted-hp.zip";
+    let app = replay_app(archive);
+    let powers: Vec<u32> = app
+        .world()
+        .resource::<awbrn_client::loading::LoadedReplay>()
+        .0
+        .awbw()
+        .unwrap()
+        .turns
+        .iter()
+        .enumerate()
+        .filter(|(_, action)| matches!(action, awbw_replay::turn_models::Action::Power(_)))
+        .map(|(index, _)| u32::try_from(index).unwrap())
+        .collect();
+    drop(app);
+    assert!(powers.len() > 1, "{powers:?}");
+    for power in powers {
+        let own = rung(archive, power, true);
+        assert!(own.len() > 1, "{power}: {own:?}");
+        assert_eq!(rung(archive, power, false), own, "the power at {power}");
+    }
 }
 
 #[test]
@@ -2166,5 +2307,187 @@ fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
             day,
             player_id: awbrn_client::features::event_bus::js_player_id(&player),
         }]
+    );
+}
+
+/// What a step on 1403019 at `index` shows from `viewpoint` (`None` for the
+/// seat whose turn it is, when `follows`): where its walker stood, frame by
+/// frame, and how many frames it held the board.
+fn walk_at(index: u32, seat: Option<&str>, follows: bool) -> (Vec<Vec2>, usize, App) {
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(
+        app.world_mut(),
+        seat.map(awvm::semantic::PlayerId::from),
+        follows,
+    );
+    navigate(&mut app, ReplayTarget::Jump(index));
+    frames(&mut app, 30);
+    navigate(&mut app, ReplayTarget::Action(1));
+    let walker = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Transform, With<awbrn_client::visuals::animation::UnitPathAnimation>>()
+            .iter(world)
+            .map(|transform| transform.translation.truncate())
+            .next()
+    };
+    let mut spots = Vec::new();
+    let mut held = 0;
+    while app.world().resource::<ReplayAdvanceLock>().is_active() {
+        if let Some(spot) = walker(&mut app)
+            && spots.last() != Some(&spot)
+        {
+            spots.push(spot);
+        }
+        held += 1;
+        assert!(held < 300, "the step still holds the board");
+        app.update();
+    }
+    (spots, held, app)
+}
+
+/// A unit boarding a transport walks its archived course to the transport's
+/// tile and then goes aboard, for its own seat and for a viewer watching
+/// every army; a seat that cannot see it walk sees no course.
+#[test]
+fn a_unit_walks_aboard_its_transport_and_no_fogged_seat_sees_the_way() {
+    const LOAD: u32 = 730;
+    for follows in [true, false] {
+        let (spots, held, mut app) = walk_at(LOAD, None, follows);
+        assert!(spots.len() >= 3, "follows {follows}: walked {spots:?}");
+        assert!(held >= 10, "follows {follows}: held {held} frames");
+        let aboard = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Unit>, With<CarriedBy>)>()
+            .iter(app.world())
+            .count();
+        assert!(aboard > 0, "it went aboard");
+    }
+    for seat in ["3277011", "3279740", "3277095", "3276843"] {
+        let (spots, ..) = walk_at(LOAD, Some(seat), false);
+        assert!(spots.is_empty(), "{seat} saw {spots:?}");
+    }
+
+    // A playing archive gives the walk aboard its time, and its hold after.
+    use awbrn_client::modes::replay::playback::{
+        ReplaySpeed, set_replay_playing, set_replay_speed,
+    };
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(LOAD));
+    frames(&mut app, 30);
+    set_replay_speed(app.world_mut(), ReplaySpeed::Four);
+    set_replay_playing(app.world_mut(), true);
+    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
+    app.update();
+    assert_eq!(index(&app), LOAD + 1, "the play took the load");
+    let mut stood = 0;
+    while index(&app) == LOAD + 1 {
+        app.update();
+        stood += 1;
+        assert!(stood < 300);
+    }
+    assert!(
+        FRAME * u32::try_from(stood).unwrap() >= ReplaySpeed::Four.hold() + FRAME * 4,
+        "the load stood {stood} frames"
+    );
+}
+
+/// A unit unloaded steps off its transport onto its tile.
+#[test]
+fn a_unit_unloaded_steps_off_its_transport() {
+    let (spots, held, _) = walk_at(796, None, true);
+    assert!(spots.len() >= 2, "walked {spots:?}");
+    assert!(held >= 5, "held {held} frames");
+}
+
+/// A playing archive holds a step that only changes a unit the viewer
+/// sees, though nothing walks or plays: here a repair, which the board
+/// shows only in the unit's HP.
+#[test]
+fn a_repair_holds_a_playing_archive_like_any_step_with_something_to_read() {
+    use awbrn_client::modes::replay::playback::{
+        ReplaySpeed, set_replay_playing, set_replay_speed,
+    };
+    const REPAIR: u32 = 507;
+    let mut app = replay_app("replay_1633458_fog-omitted-hp.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(REPAIR));
+    frames(&mut app, 30);
+    set_replay_speed(app.world_mut(), ReplaySpeed::Four);
+    set_replay_playing(app.world_mut(), true);
+    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
+    app.update();
+    assert_eq!(index(&app), REPAIR + 1, "the play took the repair");
+    let mut stood = 0;
+    while index(&app) == REPAIR + 1 {
+        app.update();
+        stood += 1;
+        assert!(stood < 300);
+    }
+    assert!(
+        FRAME * u32::try_from(stood).unwrap() >= ReplaySpeed::Four.hold(),
+        "the repair stood {stood} frames"
+    );
+}
+
+/// A turn can end without an `End` action, as one a player's clock ran out
+/// on does: on 1403019 the turns that begin at 540 and 559 follow one. The
+/// turn passes as the next army's first action is taken, the page is told
+/// whose turn it is, and a viewer following the turn watches that army.
+#[test]
+fn a_turn_that_ended_on_the_clock_passes_to_the_next_army() {
+    const BEGINS: u32 = 540;
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let active = |app: &App| {
+        app.world()
+            .resource::<ReplayState>()
+            .active_player_id
+            .clone()
+    };
+    navigate(&mut app, ReplayTarget::Jump(BEGINS));
+    frames(&mut app, 30);
+    assert_eq!(
+        active(&app),
+        Some(awvm::semantic::PlayerId::from("3277011"))
+    );
+    let said = moments(&mut app);
+
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 2);
+    assert_eq!(
+        active(&app),
+        Some(awvm::semantic::PlayerId::from("3279740"))
+    );
+    let told = said
+        .lock()
+        .unwrap()
+        .first()
+        .copied()
+        .expect("a turn is told");
+    assert_eq!(told.kind, ev::BoardMomentKind::Turn);
+    assert_eq!(told.day, 8);
+    assert_eq!(told.player_id, 3_279_740);
+
+    // The army's moves are watched from its own seat: 544 walks.
+    navigate(&mut app, ReplayTarget::Jump(544));
+    frames(&mut app, 30);
+    navigate(&mut app, ReplayTarget::Action(1));
+    assert!(
+        app.world().resource::<ReplayAdvanceLock>().is_active(),
+        "the move walks"
+    );
+
+    // A jump past the next such turn lands with its army holding it.
+    navigate(&mut app, ReplayTarget::Jump(561));
+    frames(&mut app, 30);
+    assert_eq!(
+        active(&app),
+        Some(awvm::semantic::PlayerId::from("3277095"))
     );
 }

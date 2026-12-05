@@ -202,6 +202,7 @@ impl MovePlanner {
         AwbwReplay {
             games: vec![self.to_game(setup)],
             turns: Vec::new(),
+            turn_starts: Vec::new(),
         }
     }
 

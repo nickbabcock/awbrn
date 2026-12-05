@@ -1289,8 +1289,14 @@ function ActiveMatchScreen({
     ? { width: initialBoard.map.width, height: initialBoard.map.height }
     : null;
   const layout = useTableLayout(tableRef, mapDims, isPhone);
-  // Keyed on the map, not the message: a reconnect sends the board again.
-  const openView = useOpeningView(runner, layout, `${match.mapId}@${match.mapRevision}`);
+  // A board opens at the table's scale on the player's army the first time
+  // it loads. A reconnect sends the same board again, which keeps the view
+  // the player had, zoom and all. A turn or a return from review loads none.
+  const [openings, setOpenings] = useState(0);
+  const openView = useOpeningView(runner, layout, openings);
+  /** The live board the engine holds, by match and map, until a load fails. */
+  const liveBoardRef = useRef<string | null>(null);
+  const liveBoard = `${match.matchId}:${match.mapId}@${match.mapRevision}`;
   const whole = useWholeMap(runner);
   const boardScale = useBoardScale();
   const fitScale = useBoardFitScale();
@@ -1307,15 +1313,20 @@ function ActiveMatchScreen({
     void Promise.resolve()
       .then(async () => {
         if (canceled) return;
+        const isAgain = Boolean(initialBoard.gameState) && liveBoardRef.current === liveBoard;
         if (initialBoard.gameState) {
           await runner.loadLiveMatch(
             initialBoard.map,
             playersRef.current,
             initialBoard.gameState.observation,
+            isAgain,
           );
+          liveBoardRef.current = liveBoard;
         } else {
           await runner.loadMatchMap(initialBoard.map);
+          liveBoardRef.current = null;
         }
+        if (!canceled && !isAgain) setOpenings((count) => count + 1);
       })
       .catch((error: unknown) => {
         console.error("Error loading match map:", error);
@@ -1328,7 +1339,7 @@ function ActiveMatchScreen({
     return () => {
       canceled = true;
     };
-  }, [initialBoard, loadAttempt, runner]);
+  }, [initialBoard, liveBoard, loadAttempt, runner]);
 
   const dismissBuildMenu = useCallback(() => {
     setProductionOptions(null);
@@ -1460,6 +1471,9 @@ function ActiveMatchScreen({
         <MatchNotice
           action={tryAgainKey(() => {
             onBoardError(null);
+            // A load that failed leaves no board to keep the view of, though
+            // the engine may have taken the match before it failed.
+            liveBoardRef.current = null;
             setLoadAttempt((attempt) => attempt + 1);
           })}
           description={boardError}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlayerRosterSnapshot } from "#/wasm/awbrn_wasm.js";
-import { momentWords } from "./board_moment.ts";
+import { freshMoment, momentWords } from "./board_moment.ts";
 
 const roster = {
   matchId: 1,
@@ -32,5 +32,11 @@ describe("a board moment's words", () => {
     const words = momentWords(power, roster, () => "Ash");
     expect(words.text).toBe("Ash · Victory March");
     expect(words.announcement).toBe("Ash's Super CO Power, Victory March.");
+  });
+
+  it("is news only to a board put up before it was marked", () => {
+    expect(freshMoment({ count: 4 }, 3)).toBe(4);
+    expect(freshMoment({ count: 3 }, 3)).toBeNull();
+    expect(freshMoment(null, 0)).toBeNull();
   });
 });

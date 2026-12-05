@@ -184,6 +184,7 @@ export class GameRunner {
     if (isCurrent && !isCurrent()) return;
     useGameStore.getState().actions.setAreaStrikes(null);
     useGameStore.getState().actions.setPlannerSelection(null);
+    useGameStore.getState().actions.clearMoment();
     await game.newReplay(source);
   }
 
@@ -201,6 +202,7 @@ export class GameRunner {
     const game = await this.requireGame();
     useGameStore.getState().actions.setAreaStrikes(null);
     useGameStore.getState().actions.setPlannerSelection(null);
+    useGameStore.getState().actions.clearMoment();
     await game.loadMovePlanner(data, setup);
   }
 
@@ -276,25 +278,33 @@ export class GameRunner {
 
   async loadMapPreview(mapId: number): Promise<void> {
     const game = await this.requireGame();
+    useGameStore.getState().actions.clearMoment();
     await game.loadMapPreview(mapId);
   }
 
   async loadMatchMap(map: AwbrnMapDocument): Promise<void> {
     this.liveBaselinePending = true;
     const game = await this.requireGame();
+    useGameStore.getState().actions.clearMoment();
     await game.loadMatchMap(map);
     await this.applyPendingLiveTransitions(game);
     this.liveBaselinePending = false;
   }
 
+  /**
+   * Load a live match. `keepView` is for the board already shown, sent again
+   * as after a reconnect: the view stays as the player left it.
+   */
   async loadLiveMatch(
     map: AwbrnMapDocument,
     players: LiveMatchPlayer[],
     observation: unknown,
+    keepView = false,
   ): Promise<void> {
     this.liveBaselinePending = true;
     const game = await this.requireGame();
-    await game.loadLiveMatch(map, players, observation);
+    useGameStore.getState().actions.clearMoment();
+    await game.loadLiveMatch(map, players, observation, keepView);
     await this.applyPendingLiveTransitions(game);
     this.liveBaselinePending = false;
   }
@@ -320,6 +330,7 @@ export class GameRunner {
     // The board that is being replaced has nothing to say about the one
     // arriving, so its last report is dropped rather than replayed.
     this.editorState = undefined;
+    useGameStore.getState().actions.clearMoment();
     await game.openEditor(map);
   }
 
@@ -516,6 +527,8 @@ export class GameRunner {
       }
       case "ReplayLoaded": {
         useGameStore.getState().actions.setReplayPosition(null);
+        // The last archive's turn or power is not this one's.
+        useGameStore.getState().actions.clearMoment();
         // A new archive is watched from outside it until somebody picks a
         // seat, and the seat the last archive was watched from is not one this
         // archive need have.

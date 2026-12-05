@@ -1,6 +1,5 @@
 ---
 source: crates/awbrn-client/tests/replay_semantic_snapshots.rs
-assertion_line: 48
 expression: rows
 ---
 [
@@ -221,28 +220,40 @@ expression: rows
     "checksum": "0xa164d679d93dc597928b6bd6d5350068f6dff85d86e7c0c79099dfca0de074c6"
   },
   {
+    "action_index": 540,
+    "day": 8,
+    "action_kind": "Capt",
+    "checksum": "0xf9cfd46a58d9dd47021e453d55e7ffc679a899a6ddeb74abc06d5daebddf802e"
+  },
+  {
+    "action_index": 559,
+    "day": 8,
+    "action_kind": "Capt",
+    "checksum": "0xdc0ab26f1b8ce2defd9222b41ecab26127e3c0162d45a4d041eb03b3db093cbf"
+  },
+  {
     "action_index": 576,
     "day": 8,
     "action_kind": "End",
-    "checksum": "0x2be62f576a62978e275c8515c18f97043ab4514563302024a80846abe52098c9"
+    "checksum": "0xce049771cf00f6824f465bc62e058cc2ac8ffbc0c8a7bf091d7e6833eb4727a5"
   },
   {
     "action_index": 593,
     "day": 9,
     "action_kind": "End",
-    "checksum": "0x86d56de4667de71bcd2fe1d8ddec029ade2c10190a8f09aa99011c7f0a68c62d"
+    "checksum": "0xd4423e3c74a1fa0014fe9d6599833aa68f06c935cd27bf9102c73330ed41b6c9"
   },
   {
     "action_index": 631,
     "day": 9,
     "action_kind": "End",
-    "checksum": "0x777fd226a80672c634ae1cbe847f9e284c54b9bc1b6b8e869e5d8fcd85dc447f"
+    "checksum": "0x39036f5aebc3cbb1aa81cf6f3985375e9b4702d87241b19b363371d56b3301b0"
   },
   {
     "action_index": 658,
     "day": 9,
     "action_kind": "End",
-    "checksum": "0x115eb304ee0cb0de1ae4ecea8d9108abc198398afc4925977a7dea4cda19001c"
+    "checksum": "0x7fbbe33af76a7246d5901c5efbe0b65a529586161d8e4bd1430afee32a073530"
   },
   {
     "action_index": 679,

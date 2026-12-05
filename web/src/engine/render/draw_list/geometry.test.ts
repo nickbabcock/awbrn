@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { editorFixture, nodeView } from "../../../../test/draw_list_fixture.ts";
-import { nodeMatrix, tiledNode } from "./geometry.ts";
+import { nodeMatrix, prescaledTarget, tiledNode } from "./geometry.ts";
 import type { Affine, TiledPlacement } from "./geometry.ts";
 import { DrawFlags, NODE_STRIDE, NodeWord } from "./protocol.ts";
 import type { NodeView } from "./protocol.ts";
@@ -192,5 +192,37 @@ describe("tiledNode", () => {
     expect(texel(w, 16, 16, 0, 0, 0, 0)).toEqual([40, 0]);
     expect(texel(w, 16, 16, 0, 0, 1, 0)).toEqual([39, 0]);
     expect(texel(w, 16, 16, 1, 0, 0, 0)).toEqual([24, 0]);
+  });
+});
+
+describe("prescaledTarget", () => {
+  it("covers the canvas with world texels on whole target pixels", () => {
+    // 919×600 at 1.53 device pixels per world unit, prescaled at 2.
+    const t = prescaledTarget(919, 600, [455, 297], 1.53, 2);
+    expect(t.ratio).toBeCloseTo(2 / 1.53, 12);
+    expect(t.origin.every(Number.isInteger)).toBe(true);
+    // It starts within a target pixel of the canvas and reaches past it.
+    for (const axis of [0, 1]) {
+      expect(t.offset[axis]).toBeLessThanOrEqual(0);
+      expect(t.offset[axis] * t.ratio).toBeGreaterThan(-1);
+    }
+    expect((919 - t.offset[0]) * t.ratio).toBeLessThanOrEqual(t.width);
+    expect((600 - t.offset[1]) * t.ratio).toBeLessThanOrEqual(t.height);
+    // World (16, 32), 2 device pixels per unit in the target, is where the
+    // view puts it on the canvas.
+    const x = (t.origin[0] + 16 * 2) / t.ratio + t.offset[0];
+    const y = (t.origin[1] + 32 * 2) / t.ratio + t.offset[1];
+    expect(x).toBeCloseTo(455 + 16 * 1.53, 9);
+    expect(y).toBeCloseTo(297 + 32 * 1.53, 9);
+  });
+
+  it("works out what the Rust side does", () => {
+    // `a_prescaled_target_covers_the_canvas_with_texels_on_its_pixels` in
+    // crates/awbrn-client/src/core/view.rs: a canvas origin of (455, 297).
+    expect(prescaledTarget(919, 600, [455, 297], 1.53, 2)).toMatchObject({
+      width: 1202,
+      height: 786,
+      origin: [595, 389],
+    });
   });
 });
