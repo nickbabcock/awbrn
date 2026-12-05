@@ -290,6 +290,29 @@ describe("GameRunner camera", () => {
     runner.dispose();
   });
 
+  it("forgets the last board's moment when another archive opens, and counts on", () => {
+    const { runner, internals } = cameraFixture();
+    useGameStore.getState().actions.reset();
+    const power = { type: "BoardMoment", kind: "power", day: 9, playerId: 3 } as GameEvent;
+
+    internals.handleGameEvent(power);
+    const marked = useGameStore.getState().momentCount;
+    expect(useGameStore.getState().moment).toMatchObject({ kind: "power", count: marked });
+    internals.handleGameEvent({
+      type: "ReplayLoaded",
+      gameId: 1,
+      mapId: 2,
+      day: 1,
+      fog: false,
+      teamGame: false,
+      players: [],
+    } as GameEvent);
+    expect(useGameStore.getState().moment).toBeNull();
+    internals.handleGameEvent(power);
+    expect(useGameStore.getState().moment?.count).toBe(marked + 1);
+    runner.dispose();
+  });
+
   it("does not hand the next editor screen the board the last one left", () => {
     const { runner, internals } = cameraFixture();
     const report = { type: "EditorStateChanged", historyId: 3 } as GameEvent;

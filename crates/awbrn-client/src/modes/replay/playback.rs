@@ -2,16 +2,19 @@
 //!
 //! A playing archive steps on its own once what it shows is over, after a
 //! short hold so one action reads apart from the next. A step the viewer asks
-//! for stops it, as does the end of the archive.
+//! for stops it, as does the end of the archive, or an archive whose moves
+//! can no longer be trusted.
 
 use std::time::Duration;
 
 use awbrn_bevy::replay::ReplayState;
 use bevy::prelude::*;
 
+use crate::features::camera::ReducedMotion;
 use crate::loading::LoadedReplay;
+use crate::modes::replay::beats::MARK_LENGTH;
 use crate::modes::replay::controls::{ReplayAdvanceResult, advance_replay_action};
-use crate::modes::replay::presentation::ReplayAdvanceLock;
+use crate::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
 
 /// How fast an archive's moves go, as a multiple of a unit's own pace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,8 +55,18 @@ impl ReplaySpeed {
         Duration::from_millis(match self {
             Self::One => 400,
             Self::Two => 300,
-            Self::Four => 250,
+            Self::Four => 150,
         })
+    }
+
+    /// How many times as fast as at 2× a beat plays, and the camera follows
+    /// and settles: a beat's flipbooks are authored for 2× and below, so
+    /// only 4× quickens them, by leaving whole frames out.
+    pub fn pace(self) -> u32 {
+        match self {
+            Self::One | Self::Two => 1,
+            Self::Four => 2,
+        }
     }
 }
 
@@ -64,6 +77,16 @@ pub struct ReplayPlayback {
     pub speed: ReplaySpeed,
 }
 
+/// What the step just taken showed the viewer without holding the board,
+/// and for how long it is there to be read: a still mark, a moment, or any
+/// change to a tile they see.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StepShown {
+    /// The board clock when it was shown.
+    pub(crate) at: Option<Duration>,
+    pub(crate) lasts: Duration,
+}
+
 /// Where a playing archive is in its stepping.
 #[derive(Debug, Default)]
 pub(crate) struct AutoplayStep {
@@ -71,29 +94,48 @@ pub(crate) struct AutoplayStep {
     /// from, so a step the viewer took instead is told apart and stops the
     /// play.
     landed_on: Option<u32>,
-    /// Whether the last step showed anything: one that held the board.
-    /// A step that showed nothing is followed at once, as the viewer had
-    /// nothing to read.
+    /// Whether the last step showed anything: it held the board, or
+    /// [`StepShown`] says it showed something without holding it. A step
+    /// that showed nothing is followed at once, as the viewer had nothing to
+    /// read.
     shown: bool,
     /// When the board was last free after a step that showed something.
     free_since: Option<Duration>,
 }
 
 /// Step a playing archive on once the board is free and the hold is over.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn autoplay(
     mut commands: Commands,
     mut playback: ResMut<ReplayPlayback>,
     replay_state: Option<ResMut<ReplayState>>,
     loaded_replay: Option<Res<LoadedReplay>>,
     lock: Res<ReplayAdvanceLock>,
+    failed: Option<Res<ReplayTransitionFailed>>,
+    shown_params: (Option<ResMut<StepShown>>, Option<Res<ReducedMotion>>),
     time: Res<Time>,
     mut step: Local<AutoplayStep>,
 ) {
+    let (mut shown, reduced_motion) = shown_params;
+    if failed.is_some() {
+        // Nothing more advances, so a play would only race to the end
+        // showing nothing on the way.
+        if playback.playing {
+            playback.playing = false;
+        }
+        *step = AutoplayStep::default();
+        return;
+    }
     let (Some(mut replay_state), Some(loaded_replay)) = (replay_state, loaded_replay) else {
         return;
     };
     if !playback.playing {
+        // What the viewer was shown before the play is theirs to have read:
+        // the play starts at once.
         *step = AutoplayStep::default();
+        if let Some(shown) = shown.as_mut() {
+            shown.set_if_neq(StepShown::default());
+        }
         return;
     }
     // A play that has not stepped yet stands where it started, so a step
@@ -112,10 +154,27 @@ pub(crate) fn autoplay(
         return;
     }
     let now = time.elapsed();
+    let still_shown = shown
+        .as_ref()
+        .and_then(|shown| shown.at.map(|at| now.saturating_sub(at) < shown.lasts));
+    if still_shown.is_some() {
+        step.shown = true;
+    }
+    // Without motion nothing plays out an action, so whatever it changed
+    // stands at least as long as a still mark does.
+    let hold = if reduced_motion.is_some_and(|reduced| reduced.0) {
+        playback.speed.hold().max(MARK_LENGTH)
+    } else {
+        playback.speed.hold()
+    };
     let hold_over = !step.shown
-        || now.saturating_sub(*step.free_since.get_or_insert(now)) >= playback.speed.hold();
+        || (now.saturating_sub(*step.free_since.get_or_insert(now)) >= hold
+            && still_shown != Some(true));
     if !hold_over {
         return;
+    }
+    if let Some(shown) = shown.as_mut() {
+        **shown = StepShown::default();
     }
     match advance_replay_action(&mut commands, &mut replay_state, &loaded_replay) {
         ReplayAdvanceResult::Exhausted => {
@@ -133,8 +192,10 @@ pub(crate) fn autoplay(
 }
 
 /// Start or stop the archive playing itself. Starting at the end does
-/// nothing: there is nothing left to play.
+/// nothing: there is nothing left to play. Nor does starting an archive
+/// whose moves can no longer be trusted: nothing more of it advances.
 pub fn set_replay_playing(world: &mut World, playing: bool) {
+    let failed = world.contains_resource::<ReplayTransitionFailed>();
     let at_end = match (
         world.get_resource::<ReplayState>(),
         world.get_resource::<LoadedReplay>(),
@@ -144,7 +205,7 @@ pub fn set_replay_playing(world: &mut World, playing: bool) {
     };
     let mut playback = world.resource_mut::<ReplayPlayback>();
     playback.set_if_neq(ReplayPlayback {
-        playing: playing && !at_end,
+        playing: playing && !at_end && !failed,
         ..*playback
     });
 }
@@ -172,7 +233,26 @@ mod tests {
     fn the_hold_between_actions_shortens_as_the_speed_goes_up() {
         assert!(ReplaySpeed::One.hold() > ReplaySpeed::Two.hold());
         assert!(ReplaySpeed::Two.hold() > ReplaySpeed::Four.hold());
-        assert!(ReplaySpeed::Four.hold() >= Duration::from_millis(250));
+        assert!(ReplaySpeed::Four.hold() >= Duration::from_millis(150));
         assert!(ReplaySpeed::One.hold() <= Duration::from_millis(400));
+    }
+
+    #[test]
+    fn an_archive_that_can_no_longer_be_trusted_stops_playing() {
+        let mut app = App::new();
+        app.insert_resource(ReplayPlayback {
+            playing: true,
+            speed: ReplaySpeed::Four,
+        })
+        .init_resource::<ReplayAdvanceLock>()
+        .init_resource::<Time>()
+        .add_systems(Update, autoplay);
+
+        app.update();
+        assert!(app.world().resource::<ReplayPlayback>().playing);
+
+        app.insert_resource(ReplayTransitionFailed);
+        app.update();
+        assert!(!app.world().resource::<ReplayPlayback>().playing);
     }
 }

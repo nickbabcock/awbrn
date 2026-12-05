@@ -52,6 +52,8 @@ interface GameState {
    * or null. `count` tells two alike apart.
    */
   moment: (BoardMoment & { count: number }) | null;
+  /** How many moments every board so far has marked. */
+  momentCount: number;
 }
 
 /**
@@ -82,6 +84,8 @@ interface GameActions {
   setBoardView: (boardView: BoardView | null) => void;
   refuse: (refusal: Omit<BoardRefusal, "count">) => void;
   markMoment: (moment: BoardMoment) => void;
+  /** Forget the last moment: the board it was marked on is gone. */
+  clearMoment: () => void;
   reset: () => void;
 }
 
@@ -102,6 +106,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
   boardView: null,
   refusal: null,
   moment: null,
+  momentCount: 0,
   actions: {
     setCurrentDay: (day) => set({ currentDay: day }),
     setPlayerRoster: (playerRoster) => set({ playerRoster }),
@@ -120,7 +125,13 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     refuse: (refusal) =>
       set((state) => ({ refusal: { ...refusal, count: (state.refusal?.count ?? 0) + 1 } })),
     markMoment: (moment) =>
-      set((state) => ({ moment: { ...moment, count: (state.moment?.count ?? 0) + 1 } })),
+      set((state) => {
+        const count = state.momentCount + 1;
+        return { moment: { ...moment, count }, momentCount: count };
+      }),
+    // The count goes on, so a moment on the next board is told apart from
+    // one a page saw on the last.
+    clearMoment: () => set((state) => (state.moment === null ? state : { moment: null })),
     reset: () =>
       set({
         currentDay: 1,

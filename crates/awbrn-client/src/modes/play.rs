@@ -1220,6 +1220,10 @@ impl Plugin for PlayPlugin {
                 turn_view::frame_army_on_turn
                     .in_set(PointerSet::Consume)
                     .before(CameraSystems::Input)
+                    // A reload that opens takes its keep-view mark; a board
+                    // sent again in that same frame marks itself afterward,
+                    // so the mark the opening takes is never the new one.
+                    .before(crate::loading::detect_pending_live_match)
                     .run_if(
                         in_state(GameMode::Game)
                             .and_then(in_state(AppState::InGame))
@@ -1228,12 +1232,7 @@ impl Plugin for PlayPlugin {
                             .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
                     ),
             )
-            .add_systems(
-                OnExit(AppState::InGame),
-                |mut turn_view: ResMut<turn_view::TurnView>| {
-                    *turn_view = turn_view::TurnView::default();
-                },
-            );
+            .add_systems(OnExit(AppState::InGame), turn_view::hand_turn_to_reload);
     }
 }
 
@@ -1255,6 +1254,107 @@ mod tests {
     use crate::modes::play::test_support::*;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use awvm::semantic::PlayerId;
+
+    /// A board sent again to keep its view, in the very frame a reload
+    /// opens and takes its own mark, keeps the mark it makes: the board
+    /// after it keeps the player's view too.
+    #[test]
+    fn a_board_sent_again_as_a_reload_opens_keeps_its_view() {
+        use crate::loading::{ReloadedLiveMatch, detect_pending_live_match};
+        use crate::modes::replay::presentation::ReplayAdvanceLock;
+        use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayState, ReplayViewpoint};
+
+        // The loading systems go in first, as the app adds the loading
+        // plugin before the play mode's, so the order is the play mode's
+        // to set.
+        let mut app = play_test_app_after(|app| {
+            app.add_systems(
+                Update,
+                detect_pending_live_match
+                    .run_if(resource_exists::<crate::loading::PendingLiveMatch>),
+            );
+        });
+        app.add_sub_state::<crate::core::LoadingState>();
+        app.add_message::<crate::features::camera::CameraCommand>();
+        app.init_resource::<crate::features::camera::BoardHome>();
+        app.init_resource::<crate::features::camera::CameraDrag>();
+        app.init_resource::<crate::features::camera::ZoomGesture>();
+        app.init_resource::<ReplayAdvanceLock>();
+        set_plain_map(&mut app, 5, 5);
+        let me = PlayerId::from("me");
+        let mut registry = ReplayPlayerRegistry::default();
+        registry.add_player(me.clone(), PlayerFaction::OrangeStar, 0);
+        app.insert_resource(registry)
+            .insert_resource(ReplayViewpoint::Player(me.clone()))
+            .insert_resource(ReplayState {
+                active_player_id: Some(me.clone()),
+                ..ReplayState::default()
+            })
+            .insert_resource(crate::core::view::Viewport::from_physical(320, 240, 1.0));
+        // The reload that opens now, and the board sent again behind it.
+        app.insert_resource(ReloadedLiveMatch {
+            turn_before: Some(me),
+            ..ReloadedLiveMatch::default()
+        });
+        app.insert_resource(crate::loading::tests::live_match(true));
+
+        app.update();
+
+        let reloaded = app.world().get_resource::<ReloadedLiveMatch>();
+        assert!(
+            reloaded.is_some_and(|reloaded| reloaded.turn_before.is_none()),
+            "the board sent again keeps a fresh mark: {reloaded:?}"
+        );
+
+        // Unordered, the schedule may still sort them this way by chance:
+        // the order is asked for, not left to it.
+        assert!(
+            runs_before(
+                &app,
+                turn_view::frame_army_on_turn,
+                detect_pending_live_match
+            ),
+            "the opening takes its mark before a board sent again marks itself"
+        );
+    }
+
+    /// Whether `Update` is told to run `first` before `then`, by a
+    /// `.before(then)` declared on one of `first`'s systems, or on a system
+    /// chained after one, or through a set those systems run before that is
+    /// itself ordered before `then`. An order declared as `then.after(first)`,
+    /// on a set holding `first`, or as `(first, then).chain()` is not
+    /// followed: this answers false for it.
+    fn runs_before<A, B, MA, MB>(app: &App, first: A, then: B) -> bool
+    where
+        A: IntoSystemSet<MA>,
+        B: IntoSystemSet<MB>,
+    {
+        use bevy::ecs::schedule::graph::Direction;
+        use bevy::ecs::schedule::{InternedSystemSet, NodeId};
+
+        let schedules = app.world().resource::<Schedules>();
+        let graph = schedules.get(Update).unwrap().graph();
+        let set = |set: InternedSystemSet| graph.system_sets.get_key(set).unwrap();
+        let first = first.into_system_set().intern();
+        let then = NodeId::Set(set(then.into_system_set().intern()));
+        let dependency = graph.dependency().graph();
+        let mut stack: Vec<NodeId> = graph
+            .systems_in_set(first)
+            .unwrap()
+            .iter()
+            .map(|&system| NodeId::System(system))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(node) = stack.pop() {
+            if node == then {
+                return true;
+            }
+            if seen.insert(node) {
+                stack.extend(dependency.neighbors_directed(node, Direction::Outgoing));
+            }
+        }
+        false
+    }
 
     #[test]
     fn spent_and_enemy_units_are_not_selectable() {

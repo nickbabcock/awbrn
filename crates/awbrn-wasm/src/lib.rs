@@ -272,6 +272,16 @@ pub struct BevyApp {
     real_max_delta: Option<std::time::Duration>,
 }
 
+/// The render settings of the board's cameras, and the sharp whole-map view
+/// that draws the board through a second one.
+#[cfg(feature = "bevy-render")]
+fn add_board_rendering(app: &mut App) {
+    use awbrn_client::sharp_view::{SharpViewCamera, SharpViewPlugin};
+    app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off)
+        .register_required_components_with::<SharpViewCamera, Msaa>(|| Msaa::Off)
+        .add_plugins(SharpViewPlugin);
+}
+
 impl BevyApp {
     /// Hands a board to the editor, and closes the board it had.
     ///
@@ -420,7 +430,7 @@ impl BevyApp {
             app.add_systems(PreStartup, setup_added_window);
         }
         #[cfg(feature = "bevy-render")]
-        app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
+        add_board_rendering(&mut app);
 
         app.add_plugins(awbrn_plugin(asset_config.static_asset_urls));
         #[cfg(feature = "draw-list")]
@@ -956,12 +966,16 @@ impl BevyApp {
             .map_err(|error| JsError::new(&format!("Could not read the map: {error}")))
     }
 
+    /// Load a live match from its map, seats and the viewer's observation.
+    /// `keep_view` is for the board already shown, sent again as after a
+    /// reconnect: the view stays as the player left it.
     #[wasm_bindgen]
     pub fn load_live_match(
         &mut self,
         map_data: JsValue,
         players: JsValue,
         observation: JsValue,
+        keep_view: bool,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn live match map: {error}")))?;
@@ -972,6 +986,12 @@ impl BevyApp {
                 .map_err(|error| JsError::new(&format!("Invalid live observation: {error}")))?;
 
         let world = self.app.world_mut();
+        // The match sent again in place of a fresh board the engine has not
+        // started on is still that fresh board, and opens as one.
+        let keep_view = keep_view
+            && world
+                .get_resource::<PendingLiveMatch>()
+                .is_none_or(|pending| pending.keep_view);
         // A new baseline supersedes anything queued before it: transitions from
         // the previous connection no longer apply to this snapshot.
         world.remove_resource::<PendingLiveTransitions>();
@@ -979,6 +999,7 @@ impl BevyApp {
             map,
             players,
             observation,
+            keep_view,
         });
 
         Ok(())

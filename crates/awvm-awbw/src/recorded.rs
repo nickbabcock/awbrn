@@ -36,6 +36,7 @@ use crate::targeting::{targeted_hidden, targeted_value, visible_targeted_unit, v
 use crate::{
     AdapterError, awbw_power_charge, initial_state, player_id, semantic_terrain, unit_id, unit_kind,
 };
+use awbw_replay::game_models::AwbwGame;
 
 const RECORDED_REASON: &str = "recorded-awbw-outcome";
 
@@ -72,7 +73,13 @@ impl RecordedAdapter {
         let mut next = self.state.clone();
         let cause = apply_recorded(&mut next, action)?;
         next.validate()?;
-        let recorded_events = diff_events(&self.state, &next, action, cause);
+        let recorded_events = diff_events(
+            &self.state,
+            &next,
+            &recorded_paths(action),
+            recorded_join(action),
+            cause,
+        );
         let post = next.clone();
         Ok(RecordedTransition {
             prior: std::mem::replace(&mut self.state, next),
@@ -80,6 +87,95 @@ impl RecordedAdapter {
             recorded_events,
         })
     }
+
+    /// Begin the turn `game` is the archive's record of the start of, when
+    /// the archive moved on to it without an `End` action, as it does when a
+    /// player's clock runs out. `None` when the turn has already begun.
+    ///
+    /// The turn passes as an `End` passes it, and the incoming army's funds
+    /// and units are what the record of its start says they were, so its
+    /// income, repairs, supply and upkeep are in, as an `End` would have
+    /// brought them.
+    pub fn begin_turn(
+        &mut self,
+        game: &AwbwGame,
+    ) -> Result<Option<RecordedTransition>, RecordedAdapterError> {
+        let next_player = player_id(AwbwGamePlayerId::new(game.turn));
+        if self.state.turn.active_player == next_player {
+            return Ok(None);
+        }
+        let mut next = self.state.clone();
+        apply_turn_start(&mut next, game)?;
+        next.validate()?;
+        let recorded_events = diff_events(&self.state, &next, &HashMap::new(), None, None);
+        let post = next.clone();
+        Ok(Some(RecordedTransition {
+            prior: std::mem::replace(&mut self.state, next),
+            post,
+            recorded_events,
+        }))
+    }
+}
+
+/// Pass the turn to the army `game` records the start of, from that record.
+fn apply_turn_start(state: &mut State, game: &AwbwGame) -> Result<(), RecordedAdapterError> {
+    let awbw_next = AwbwGamePlayerId::new(game.turn);
+    let next = player_id(awbw_next);
+    state.turn.day = u64::from(game.day);
+    state.turn.active_player = next.clone();
+    state.turn.position = state
+        .turn
+        .order
+        .iter()
+        .position(|player| *player == next)
+        .ok_or(RecordedAdapterError::UnknownPlayer(awbw_next))?;
+    state.weather.kind = crate::weather_kind(&game.weather_code)?;
+    let recorded = game
+        .players
+        .iter()
+        .find(|player| player.id == awbw_next)
+        .ok_or(RecordedAdapterError::UnknownPlayer(awbw_next))?;
+    let incoming = state
+        .find_player_mut(&next)
+        .ok_or(RecordedAdapterError::UnknownPlayer(awbw_next))?;
+    incoming.power_state = PowerState::None;
+    incoming.funds = u64::from(recorded.funds);
+    let next_seat = state.player_index(&next);
+    let units = game
+        .units
+        .iter()
+        .map(|unit| (unit_id(unit.id), unit))
+        .collect::<HashMap<_, _>>();
+    let mut lost = Vec::new();
+    for unit in &mut state.units {
+        if Some(unit.owner) != next_seat {
+            continue;
+        }
+        unit.action = unit.action.at_owner_turn_start();
+        let Some(recorded) = units.get(&unit.id) else {
+            // Gone at the start of its turn: out of fuel, it went down.
+            lost.push(unit.id);
+            continue;
+        };
+        // The record of a turn's start holds each unit's exact HP. Should it
+        // not, the board keeps the HP an action last showed, unless the
+        // shown HP changed.
+        match crate::exact_hp(recorded) {
+            Ok(hp) => unit.hp = hp,
+            Err(_) => {
+                let shown = (recorded.hit_points.ceil() as u8).clamp(1, 10);
+                if unit.hp.div_ceil(10) != shown {
+                    unit.hp = display_hp(shown);
+                }
+            }
+        }
+        unit.fuel = u64::from(recorded.fuel);
+        unit.ammo = u64::from(recorded.ammo);
+    }
+    for id in lost {
+        remove_unit(state, id)?;
+    }
+    Ok(())
 }
 
 /// A typed transition derived from recorded pre/post facts.
@@ -1327,10 +1423,24 @@ fn apply_area(
     }
 }
 
+/// The unit a join took off the board and the unit it joined.
+fn recorded_join(action: &Action) -> Option<(UnitId, UnitId)> {
+    let Action::Join { join_action, .. } = action else {
+        return None;
+    };
+    targeted_hidden(&join_action.join_id)
+        .map(UnitId::new)
+        .zip(visible_unit(&join_action.unit).map(|survivor| unit_id(survivor.units_id)))
+}
+
+/// The facts between two recorded states. `joined` names the source and the
+/// target of a join: the source leaves the board into the unit it joined,
+/// which is how the engine's own join reports it, and is no loss.
 fn diff_events(
     prior: &State,
     post: &State,
-    action: &Action,
+    paths: &HashMap<UnitId, Vec<Pos>>,
+    joined: Option<(UnitId, UnitId)>,
     cause: Option<VictoryReason>,
 ) -> Vec<Event> {
     let mut events = Vec::new();
@@ -1338,16 +1448,6 @@ fn diff_events(
     // Elimination actions name their cause; other derived facts cite the archive.
     let elimination_reason =
         || cause.map_or_else(reason, |cause| Reason::Known(KnownReason::from(cause)));
-    let paths = recorded_paths(action);
-    // A join's source leaves the board into the unit it joined, which is how
-    // the engine's own join reports it, and is no loss.
-    let joined = match action {
-        Action::Join { join_action, .. } => targeted_hidden(&join_action.join_id)
-            .map(UnitId::new)
-            .zip(visible_unit(&join_action.unit).map(|survivor| unit_id(survivor.units_id))),
-        _ => None,
-    };
-
     for before in &prior.units {
         let Some(after) = post.units.get(before.id) else {
             events.push(match joined {
@@ -1376,7 +1476,26 @@ fn diff_events(
                     fuel_spent: before.fuel.saturating_sub(after.fuel),
                 })
             }
-            (Location::Board { .. }, Location::Cargo { transport, slot }) => {
+            (Location::Board { position: from }, Location::Cargo { transport, slot }) => {
+                // A unit boards where its transport stands, so it moves there
+                // first, as a load the rules run does.
+                if let Some(Location::Board { position: to }) = post
+                    .units
+                    .get(*transport)
+                    .map(|transport| &transport.location)
+                    && from != to
+                {
+                    events.push(Event::UnitMoved {
+                        unit: before.id,
+                        from: *from,
+                        to: *to,
+                        path: paths
+                            .get(&before.id)
+                            .cloned()
+                            .unwrap_or_else(|| vec![*from, *to]),
+                        fuel_spent: before.fuel.saturating_sub(after.fuel),
+                    });
+                }
                 events.push(Event::UnitLoaded {
                     unit: before.id,
                     transport: *transport,

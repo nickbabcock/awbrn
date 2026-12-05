@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1714117_labs_2026-08-21.zip
 ---
 {
-  "checksum": "0xf9f25efa2a36ddf41225c0a9fa8f247a49e906f2b9a67dba8397b723ed4a9572",
+  "checksum": "0xb6980e14beee6354e28e52b8d65fe15e8a9fc818a405a1f72a3f0e5268284f3b",
   "file_entries": [
     {
       "data": {

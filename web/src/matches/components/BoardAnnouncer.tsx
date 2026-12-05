@@ -247,7 +247,7 @@ export function useReplayAnnouncer(
         say(from);
       }, REPLAY_SETTLE_MS),
     };
-  }, [announce, index, say]);
+  }, [announce, index]);
 
   // Playing, pausing and the pace, once the archive is open.
   const playing = position?.playing ?? null;
@@ -260,6 +260,11 @@ export function useReplayAnnouncer(
     }
     const previous = playback.current;
     playback.current = { playing, speed };
+    // A step still settling when play starts is passed: the play is the news.
+    if (playing && pending.current) {
+      window.clearTimeout(pending.current.timer);
+      pending.current = null;
+    }
     if (previous === null) return;
     const words = playbackWords(previous, { playing, speed });
     if (words !== null) announce(words);

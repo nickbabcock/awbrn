@@ -8,13 +8,14 @@
 use crate::core::coords::tile_center_world_position;
 use crate::core::view::{ViewTransform, Viewport};
 use crate::features::camera::{BoardHome, CameraCommand, CameraSteering, frame_places};
+use crate::loading::ReloadedLiveMatch;
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayState, ReplayViewpoint};
 use awbrn_bevy::world::{CarriedBy, Faction, GameMap, Unit, UnitActive};
 use awbrn_types::{GraphicalTerrain, PlayerFaction, Property};
 use awvm::event::PublicEventKind;
-use awvm::semantic::{ObservedEvent, ObservedTransition};
+use awvm::semantic::{ObservedEvent, ObservedTransition, PlayerId};
 use bevy::prelude::*;
 
 /// What the camera has framed of the match so far.
@@ -24,6 +25,9 @@ pub(crate) struct TurnView {
     opened: bool,
     /// The player's turn has begun and waits to be framed.
     pending: Pending,
+    /// Whose turn the live match was last seen on. The board's own position
+    /// may be an earlier one, under review.
+    live_turn: Option<PlayerId>,
 }
 
 /// A turn waiting to be framed.
@@ -53,6 +57,32 @@ impl TurnView {
     pub(crate) fn review_began(&mut self) {
         self.pending = Pending::None;
     }
+
+    /// The player's turn has begun and has not been framed yet.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.pending != Pending::None
+    }
+
+    /// The live match has been seen on `player`'s turn.
+    pub(crate) fn saw_live_turn(&mut self, player: &PlayerId) {
+        self.live_turn = Some(player.clone());
+    }
+}
+
+/// Let go of the board's turn as the board is let go of. When the same
+/// match is loaded again, whose turn the live match was on and a turn not yet
+/// framed go with it, to be framed on the board that comes back.
+pub(crate) fn hand_turn_to_reload(
+    mut turn_view: ResMut<TurnView>,
+    reloaded: Option<ResMut<ReloadedLiveMatch>>,
+) {
+    if let Some(mut reloaded) = reloaded {
+        reloaded.turn_pending |= turn_view.is_pending();
+        if let Some(turn) = turn_view.live_turn.take() {
+            reloaded.turn_before = Some(turn);
+        }
+    }
+    *turn_view = TurnView::default();
 }
 
 /// Whether `transition` is the one that begins its viewer's turn.
@@ -83,10 +113,16 @@ type ArmyQueryItem<'a> = (
 /// Frame the player's army when the board opens, and again when their turn
 /// begins.
 ///
-/// The opening lands at once, and is what the board opens on at the scale
-/// the page opens it at ([`BoardHome`]). A new turn slides there, after the
-/// last of the other side's moves has played, unless the player has hold of
-/// the camera at that moment: then the view is theirs and stays.
+/// A board loaded again, as after a reconnect, is not opened at all: the
+/// view stays exactly where the player had it. A turn of theirs that began
+/// while it was away is framed as it would have been.
+///
+/// The opening is the board's [`BoardHome`], which the camera frames at once
+/// and again at the scale the page opens it at. A new turn slides there,
+/// after the last of the other side's moves has played, unless the player
+/// has hold of the camera at that moment: then the view is theirs and stays.
+/// A turn that is over by then, run out while the moves played, is not
+/// framed at all.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_army_on_turn(
     mut turn_view: ResMut<TurnView>,
@@ -100,6 +136,8 @@ pub(crate) fn frame_army_on_turn(
     steering: CameraSteering,
     units: Query<ArmyQueryItem<'static>, With<Unit>>,
     mut home: ResMut<BoardHome>,
+    reloaded: Option<Res<ReloadedLiveMatch>>,
+    mut world_commands: Commands,
     mut commands: MessageWriter<CameraCommand>,
 ) {
     let (Some(viewpoint), Some(replay_state), Some(registry)) = (viewpoint, replay_state, registry)
@@ -131,7 +169,10 @@ pub(crate) fn frame_army_on_turn(
     }
     turn_view.opened = true;
     turn_view.pending = Pending::None;
-    if !opening && steering.is_steering() {
+    if opening {
+        turn_view.saw_live_turn(turn);
+    }
+    if !opening && (turn != me || steering.is_steering()) {
         return;
     }
 
@@ -143,17 +184,28 @@ pub(crate) fn frame_army_on_turn(
             .map(|(faction, position, active, carried)| (faction.0, position.0, active, carried)),
         &game_map,
     );
-    let view_world = viewport.size / view.scale.max(f32::EPSILON);
-    let Some(world) = frame_places(&places, view_world) else {
-        return;
-    };
     if opening {
-        home.open_on(places);
+        if let Some(reloaded) = reloaded {
+            world_commands.remove_resource::<ReloadedLiveMatch>();
+            home.settle();
+            // The player's turn that began while the board was away, or
+            // before it went and was not framed yet, is framed as any turn
+            // that begins.
+            let changed_hands = (reloaded.turn_before.as_ref()).is_some_and(|before| before != me);
+            if turn == me && (changed_hands || reloaded.turn_pending) {
+                turn_view.pending = Pending::Arrived;
+            }
+            return;
+        }
+        if !places.is_empty() {
+            home.open_on(places);
+        }
+        return;
     }
-    commands.write(CameraCommand::Focus {
-        world,
-        ease: !opening,
-    });
+    let view_world = viewport.size / view.scale.max(f32::EPSILON);
+    if let Some(world) = frame_places(&places, view_world) {
+        commands.write(CameraCommand::Focus { world, ease: true });
+    }
 }
 
 /// Where the army of `army` is, in world units: on its turn, its units that
@@ -190,7 +242,6 @@ mod tests {
     use crate::core::coords::TILE_SIZE;
     use crate::features::camera::CameraDrag;
     use awbrn_map::{AwbrnMap, Pos};
-    use awvm::semantic::PlayerId;
 
     const TILE: f32 = TILE_SIZE;
 
@@ -304,13 +355,11 @@ mod tests {
         spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(4, 3), true);
         spawn(&mut app, PlayerFaction::BlueMoon, Pos::new(12, 10), true);
         app.update();
-        let army = (center(&app, Pos::new(2, 3)) + center(&app, Pos::new(4, 3))) * 0.5;
+        // The opening is the camera's to frame, at whatever scale it opens at.
+        assert_eq!(sent(&mut app), []);
         assert_eq!(
-            sent(&mut app),
-            [CameraCommand::Focus {
-                world: army,
-                ease: false
-            }]
+            app.world().resource::<BoardHome>().places(),
+            Some(&[center(&app, Pos::new(2, 3)), center(&app, Pos::new(4, 3))][..])
         );
         app.update();
         assert_eq!(sent(&mut app), []);
@@ -350,6 +399,159 @@ mod tests {
                 ease: true
             }]
         );
+    }
+
+    #[test]
+    fn a_board_loaded_again_keeps_the_view_the_player_had() {
+        let mut app = turn_app();
+        spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+        app.insert_resource(ReloadedLiveMatch {
+            turn_before: Some(PlayerId::from("rival")),
+            turn_pending: false,
+        });
+        app.update();
+
+        assert_eq!(sent(&mut app), []);
+        assert_eq!(app.world().resource::<BoardHome>().places(), None);
+        assert!(!app.world().contains_resource::<ReloadedLiveMatch>());
+        // Nor does the page's opening move it, should one come.
+        let mut settled = BoardHome::default();
+        settled.settle();
+        assert_eq!(*app.world().resource::<BoardHome>(), settled);
+
+        // The turn that begins next is framed as ever.
+        begin_turn(&mut app);
+        app.update();
+        assert_eq!(
+            sent(&mut app),
+            [CameraCommand::Focus {
+                world: center(&app, Pos::new(2, 3)),
+                ease: true
+            }]
+        );
+    }
+
+    #[test]
+    fn a_turn_that_began_while_the_board_was_away_is_framed_when_it_comes_back() {
+        let reload = |turn_before: &str, turn_pending: bool| {
+            let mut app = turn_app();
+            spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+            app.world_mut()
+                .resource_mut::<ReplayState>()
+                .active_player_id = Some(PlayerId::from("me"));
+            app.insert_resource(ReloadedLiveMatch {
+                turn_before: Some(PlayerId::from(turn_before)),
+                turn_pending,
+            });
+            app.update();
+            assert_eq!(sent(&mut app), []);
+            app.update();
+            sent(&mut app)
+        };
+        let framed = [CameraCommand::Focus {
+            world: tile_center_world_position(Pos::new(2, 3), turn_app().world().resource())
+                .to_vec2(),
+            ease: true,
+        }];
+        // The rival's turn when it went, the player's when it came back.
+        assert_eq!(reload("rival", false), framed);
+        // The player's turn had begun and was waiting to be framed.
+        assert_eq!(reload("me", true), framed);
+        // The player's turn, framed already, before and after.
+        assert_eq!(reload("me", false), []);
+    }
+
+    /// The board let go of and loaded again, as after a reconnect: the
+    /// play mode's own hand-over, then the reloaded board showing `turn`.
+    /// What the camera is asked once the reloaded board settles.
+    fn reload_onto(app: &mut App, turn: &str) -> Vec<CameraCommand> {
+        app.init_resource::<ReloadedLiveMatch>();
+        app.world_mut()
+            .run_system_cached(hand_turn_to_reload)
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from(turn));
+        app.update();
+        assert_eq!(sent(app), []);
+        app.update();
+        sent(app)
+    }
+
+    #[test]
+    fn a_reload_frames_a_turn_by_the_live_match_not_the_reviewed_board() {
+        let army = |app: &App| {
+            [CameraCommand::Focus {
+                world: center(app, Pos::new(2, 3)),
+                ease: true,
+            }]
+        };
+        // The player's turn, framed; they review the rival's turn before it,
+        // and the board drops and comes back on the same turn of theirs.
+        let mut app = turn_app();
+        spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from("me"));
+        app.update();
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from("rival"));
+        assert_eq!(reload_onto(&mut app, "me"), []);
+
+        // The rival's turn, live; the player reviews a turn of their own,
+        // and the turn passes to them while the board is away.
+        let mut app = turn_app();
+        spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from("me"));
+        assert_eq!(reload_onto(&mut app, "me"), army(&app));
+    }
+
+    #[test]
+    fn a_turn_waiting_to_be_framed_survives_two_reloads_in_a_row() {
+        let mut app = turn_app();
+        spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+        app.update();
+        // The player's turn begins, and the board drops before it is framed.
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from("me"));
+        app.world_mut()
+            .resource_mut::<TurnView>()
+            .saw_live_turn(&PlayerId::from("me"));
+        app.world_mut().resource_mut::<TurnView>().turn_began();
+        app.init_resource::<ReloadedLiveMatch>();
+        app.world_mut()
+            .run_system_cached(hand_turn_to_reload)
+            .unwrap();
+        // It drops again before the first reload has opened.
+        assert_eq!(
+            reload_onto(&mut app, "me"),
+            [CameraCommand::Focus {
+                world: center(&app, Pos::new(2, 3)),
+                ease: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_turn_over_before_its_moves_finish_playing_is_not_framed() {
+        let mut app = turn_app();
+        spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
+        app.update();
+
+        // The turn begins, and is over by the time it would be framed.
+        begin_turn(&mut app);
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .active_player_id = Some(PlayerId::from("rival"));
+        app.update();
+        assert_eq!(sent(&mut app), []);
+        app.update();
+        assert_eq!(sent(&mut app), []);
     }
 
     #[test]

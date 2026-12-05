@@ -1,6 +1,9 @@
 //! Bevy's window and camera, kept in step with the client's view state.
 
-use crate::core::view::{PointerInput, ViewInputSystems, ViewTransform, Viewport, track_pointer};
+use crate::core::view::{
+    PointerInput, Prescale, ViewInputSystems, ViewTransform, Viewport, track_pointer,
+};
+use crate::sharp_view::SharpViewCamera;
 use bevy::camera::CameraUpdateSystems;
 use bevy::prelude::*;
 use bevy::window::WindowScaleFactorChanged;
@@ -15,7 +18,8 @@ pub struct BoardCamera;
 
 impl Plugin for BevyAdapterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_camera)
+        app.init_resource::<Prescale>()
+            .add_systems(Startup, spawn_camera)
             .add_systems(
                 PreUpdate,
                 (viewport_from_window, pointer_from_cursor)
@@ -71,11 +75,18 @@ fn pointer_from_cursor(
     }
 }
 
-fn camera_from_view(
+pub(crate) fn camera_from_view(
     view: Res<ViewTransform>,
     viewport: Res<Viewport>,
-    camera: Single<(&mut Transform, &mut Projection), With<Camera>>,
+    prescale: Res<Prescale>,
+    sharp_view: Query<(), With<SharpViewCamera>>,
+    camera: Single<(&mut Transform, &mut Projection), With<BoardCamera>>,
 ) {
+    // A prescaled board is drawn into the sharp view's image, which places
+    // the camera for it.
+    if !sharp_view.is_empty() && prescale.target(&view, &viewport).is_some() {
+        return;
+    }
     let (mut transform, mut projection) = camera.into_inner();
     // The wasm canvas resizes without a WindowResized, and Bevy's camera only
     // refits to its window on that or on a changed projection.
@@ -106,6 +117,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Viewport>()
             .init_resource::<ViewTransform>()
+            .init_resource::<Prescale>()
             .init_resource::<PointerPosition>()
             .add_message::<PointerInput>()
             .add_message::<PointerMoved>()
@@ -286,6 +298,7 @@ mod tests {
         let camera = app
             .world_mut()
             .spawn((
+                BoardCamera,
                 Camera::default(),
                 Projection::Orthographic(OrthographicProjection::default_2d()),
                 Transform::from_xyz(0.0, 0.0, 7.0),

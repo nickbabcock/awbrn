@@ -107,6 +107,99 @@ pub struct PendingLiveMatch {
     pub map: ValidatedMapDocument,
     pub players: Vec<LiveMatchPlayer>,
     pub observation: Observation,
+    /// The board is the one already shown, sent again, as after a reconnect:
+    /// the view stays where the player left it rather than opening afresh.
+    pub keep_view: bool,
+}
+
+/// The live board being loaded is the one the player was already looking
+/// at, so it keeps their view. Taken by the play mode as the board opens.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ReloadedLiveMatch {
+    /// Whose turn the live match was last seen on before the reload.
+    pub(crate) turn_before: Option<PlayerId>,
+    /// The board being replaced had the player's turn begun and not yet
+    /// framed.
+    pub(crate) turn_pending: bool,
+}
+
+/// Which board is the latest, counted as each starts loading, and whether
+/// it is still loading: set as it starts, cleared as the game is entered.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct BoardLoading {
+    loading: bool,
+    board: u32,
+}
+
+impl BoardLoading {
+    pub(crate) fn begin(&mut self) {
+        self.loading = true;
+        self.board = self.board.wrapping_add(1);
+    }
+
+    pub(crate) fn finish(&mut self) {
+        self.loading = false;
+    }
+}
+
+/// Whether a board is on its way: handed over and waiting to be noticed, or
+/// loading.
+#[derive(SystemParam)]
+pub(crate) struct BoardLoad<'w> {
+    loading: Option<Res<'w, BoardLoading>>,
+    replay: Option<Res<'w, ReplayToLoad>>,
+    planner: Option<Res<'w, MovePlannerToLoad>>,
+    game_start: Option<Res<'w, PendingGameStart>>,
+    match_map: Option<Res<'w, PendingMatchMap>>,
+    live: Option<Res<'w, PendingLiveMatch>>,
+    editor: Option<Res<'w, PendingEditorMap>>,
+}
+
+impl BoardLoad<'_> {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.loading.as_ref().is_some_and(|loading| loading.loading) || self.is_handed_over()
+    }
+
+    /// A board has been handed over and not yet noticed.
+    fn is_handed_over(&self) -> bool {
+        self.replay.is_some()
+            || self.planner.is_some()
+            || self.game_start.is_some()
+            || self.match_map.is_some()
+            || self.live.is_some()
+            || self.editor.is_some()
+    }
+
+    /// The board in place, or loading.
+    pub(crate) fn board(&self) -> u32 {
+        self.loading.as_ref().map_or(0, |loading| loading.board)
+    }
+
+    /// The board handed over is the live match still loading, sent again.
+    fn is_load_again(&self) -> bool {
+        (self.live.as_deref()).is_some_and(|live| is_load_again(live, self.loading.as_deref()))
+    }
+
+    /// The board a request made now is for: the one handed over when there
+    /// is one, unless it is the latest loaded again, else the latest.
+    pub(crate) fn board_asked_for(&self) -> u32 {
+        if self.is_handed_over() && !self.is_load_again() {
+            self.board().wrapping_add(1)
+        } else {
+            self.board()
+        }
+    }
+}
+
+/// Whether `live` is the match whose board is still loading, sent again as
+/// after a reconnect: then it is that board, and its load starts over as the
+/// same one rather than a new one.
+fn is_load_again(live: &PendingLiveMatch, loading: Option<&BoardLoading>) -> bool {
+    live.keep_view && loading.is_some_and(|loading| loading.loading)
+}
+
+fn board_in_place(mut loading: ResMut<BoardLoading>) {
+    loading.finish();
 }
 
 #[derive(Resource)]
@@ -156,10 +249,20 @@ pub(crate) struct LoadingTransitions<'w> {
     app_state: ResMut<'w, NextState<AppState>>,
     game_mode_state: ResMut<'w, NextState<GameMode>>,
     loading_state: ResMut<'w, NextState<LoadingState>>,
+    board_loading: Option<ResMut<'w, BoardLoading>>,
 }
 
 impl LoadingTransitions<'_> {
     fn begin_loading(&mut self, game_mode: GameMode) {
+        if let Some(loading) = self.board_loading.as_deref_mut() {
+            loading.begin();
+        }
+        self.load_again(game_mode);
+    }
+
+    /// Start the load over as the same board: what was asked for the board
+    /// still loading, such as its opening, is this one's.
+    fn load_again(&mut self, game_mode: GameMode) {
         self.game_mode_state.set(game_mode);
         self.app_state.set(AppState::Loading);
         self.loading_state.set(LoadingState::LoadingAssets);
@@ -258,6 +361,7 @@ pub(crate) fn detect_move_planner_to_load(
         replay: AwbwReplay {
             games: std::mem::take(&mut planner.replay.games),
             turns: Vec::new(),
+            turn_starts: Vec::new(),
         },
         previewed_player: planner.previewed_player.take(),
         power_uses: std::mem::take(&mut planner.power_uses),
@@ -390,9 +494,26 @@ pub(crate) fn detect_pending_live_match(
         players: pending.players.clone(),
         observation: pending.observation.clone(),
     });
+    // The match sent again before its board is in place is that board, still
+    // to open as it would have: on the army, at the page's opening. A reload
+    // it was itself keeps its view as before.
+    let again = is_load_again(&pending, transitions.board_loading.as_deref());
+    if !again {
+        if pending.keep_view {
+            // What the play mode hands over as it lets go of the board is
+            // added to it; a reload not yet opened keeps what it had.
+            commands.init_resource::<ReloadedLiveMatch>();
+        } else {
+            commands.remove_resource::<ReloadedLiveMatch>();
+        }
+    }
     commands.remove_resource::<PendingLiveMatch>();
     commands.remove_resource::<PlannerToOpen>();
-    transitions.begin_loading(GameMode::Game);
+    if again {
+        transitions.load_again(GameMode::Game);
+    } else {
+        transitions.begin_loading(GameMode::Game);
+    }
     info!("Started loading active match from typed observation");
 }
 
@@ -686,12 +807,14 @@ impl Plugin for LoadingPlugin {
                         .run_if(resource_exists::<PendingReplayLoadedEvent>),
                 ),
             )
-            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game);
+            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game)
+            .init_resource::<BoardLoading>()
+            .add_systems(OnEnter(AppState::InGame), board_in_place);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use awbrn_map::Dimensions;
     use awbrn_types::{
@@ -901,6 +1024,7 @@ mod tests {
                 timers_max_turn: 0,
             }],
             turns: Vec::new(),
+            turn_starts: Vec::new(),
         };
 
         let replay_loaded = replay_loaded_event(&replay).expect("replay should emit roster event");
@@ -969,6 +1093,7 @@ mod tests {
                 timers_max_turn: 0,
             }],
             turns: Vec::new(),
+            turn_starts: Vec::new(),
         };
 
         let replay_loaded = replay_loaded_event(&replay).expect("replay should emit roster event");
@@ -1076,12 +1201,16 @@ mod tests {
         let mut app = loading_app();
         app.insert_resource(PendingMatchMap(two_hq_document()));
 
-        // Detect, load, complete, enter the game.
-        for _ in 0..4 {
+        // Detect: the board is on its way until the game is entered.
+        app.update();
+        assert!(app.world().resource::<BoardLoading>().loading);
+        // Load, complete, enter the game.
+        for _ in 0..3 {
             app.update();
         }
 
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(!app.world().resource::<BoardLoading>().loading);
         assert_eq!(
             hq_owners(&app),
             [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
@@ -1090,8 +1219,9 @@ mod tests {
         assert!(!app.world().contains_resource::<PendingLoadedMatchMap>());
     }
 
-    #[test]
-    fn a_live_match_draws_each_seats_army() {
+    /// A live match on [`two_hq_document`], Orange Star and Yellow Comet,
+    /// seen by the first seat.
+    pub(crate) fn live_match(keep_view: bool) -> PendingLiveMatch {
         let document = two_hq_document();
         let armies = [PlayerFaction::OrangeStar, PlayerFaction::YellowComet];
         let seat = |faction| awbrn_game::PlayerSetup {
@@ -1120,16 +1250,63 @@ mod tests {
                 faction_id: army.id(),
             })
             .collect();
+        PendingLiveMatch {
+            map: document,
+            players,
+            observation,
+            keep_view,
+        }
+    }
+
+    fn live_loading_app() -> App {
         let mut app = loading_app();
         app.add_systems(
             OnEnter(LoadingState::Complete),
             crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
         );
-        app.insert_resource(PendingLiveMatch {
-            map: document,
-            players,
-            observation,
-        });
+        app
+    }
+
+    #[test]
+    fn a_live_board_sent_again_before_it_is_in_place_is_the_same_board() {
+        let board = |app: &App| app.world().resource::<BoardLoading>().board;
+        let board_asked_for = |app: &mut App| {
+            app.world_mut()
+                .run_system_cached(|load: BoardLoad| load.board_asked_for())
+                .unwrap()
+        };
+        let mut app = live_loading_app();
+        app.insert_resource(live_match(false));
+        app.update();
+        assert_eq!(board(&app), 1);
+
+        // The connection drops and the page sends the match again, as the
+        // board it already asked for, before that board is in place. An
+        // opening asked for before the engine notices is that board's.
+        app.insert_resource(live_match(true));
+        assert_eq!(board_asked_for(&mut app), 1);
+        app.update();
+        assert_eq!(board(&app), 1);
+        assert!(!app.world().contains_resource::<ReloadedLiveMatch>());
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(board(&app), 1);
+
+        // Sent again once it is in place, it is a board of its own, which
+        // keeps the view, and an opening asked for now is for it.
+        app.insert_resource(live_match(true));
+        assert_eq!(board_asked_for(&mut app), 2);
+        app.update();
+        assert_eq!(board(&app), 2);
+        assert!(app.world().contains_resource::<ReloadedLiveMatch>());
+    }
+
+    #[test]
+    fn a_live_match_draws_each_seats_army() {
+        let mut app = live_loading_app();
+        app.insert_resource(live_match(false));
 
         // Detect, load, complete, enter the game.
         for _ in 0..4 {
@@ -1149,7 +1326,9 @@ mod tests {
         assert_eq!(
             app.world()
                 .get_resource::<awbrn_bevy::replay::ReplayViewpoint>(),
-            Some(&awbrn_bevy::replay::ReplayViewpoint::Player(viewer))
+            Some(&awbrn_bevy::replay::ReplayViewpoint::Player(
+                awbrn_game::semantic_player_id(0)
+            ))
         );
         assert!(!app.world().contains_resource::<PendingLiveMatch>());
     }

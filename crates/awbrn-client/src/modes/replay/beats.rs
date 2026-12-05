@@ -32,7 +32,7 @@ use awvm::semantic::{
 use bevy::prelude::*;
 
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
-use crate::core::view::{ViewTransform, Viewport};
+use crate::core::view::Viewport;
 use crate::features::CameraCommand;
 use crate::features::ReducedMotion;
 use crate::features::event_bus::{BoardMoment, BoardMomentKind, EventSink, js_player_id};
@@ -545,9 +545,50 @@ pub(crate) struct BeatScript {
     pub(crate) commit_at: Duration,
     /// When the last effect is over and the board is free.
     pub(crate) ends_at: Duration,
+    /// How many times as fast as authored it plays.
+    pub(crate) pace: u32,
 }
 
 impl BeatScript {
+    /// The beat played `pace` times as fast: every cue sooner, every travel
+    /// and count shorter, and its flipbooks leaving frames out. A power's
+    /// rings are the authored moment, and rare, so they play whole.
+    pub(crate) fn quickened(mut self, pace: u32) -> Self {
+        let rings = self
+            .cues
+            .iter()
+            .any(|cue| matches!(cue.cue, Cue::PowerRing { .. }));
+        if pace <= 1 || rings {
+            return self;
+        }
+        // A flipbook keeps each frame it still shows whole, so one with an
+        // odd number of frames ends a little after half its time.
+        let mut ends_at = self.ends_at / pace;
+        for TimedCue { at, cue } in &mut self.cues {
+            *at /= pace;
+            let lasts = match cue {
+                Cue::Reticle { travel, .. } => {
+                    *travel /= pace;
+                    *travel
+                }
+                Cue::Count { lasts, .. } => {
+                    *lasts /= pace;
+                    *lasts
+                }
+                Cue::Spark { .. } => effects::quickened_length(effects::spark_length(), pace),
+                Cue::Explosion { domain, .. } => {
+                    effects::quickened_length(effects::explosion_length(*domain), pace)
+                }
+                Cue::Hold { .. } | Cue::Mark { .. } | Cue::PowerRing { .. } => Duration::ZERO,
+            };
+            ends_at = ends_at.max(*at + lasts);
+        }
+        self.commit_at /= pace;
+        self.ends_at = ends_at;
+        self.pace = pace;
+        self
+    }
+
     /// Whether the beat takes time, holding the board while it plays. A
     /// beat that does not is a set of still marks shown over the outcome.
     pub(crate) fn holds_board(&self) -> bool {
@@ -608,6 +649,7 @@ impl ScriptBuilder {
             cues: self.cues,
             commit_at: self.commit_at,
             ends_at: self.ends_at,
+            pace: 1,
         })
     }
 }
@@ -829,6 +871,7 @@ fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
         cues,
         commit_at: Duration::ZERO,
         ends_at: Duration::ZERO,
+        pace: 1,
     })
 }
 
@@ -924,13 +967,15 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         apply_deferred_transitions(&transitions, world);
         return;
     };
+    let script = script.quickened(beat_pace(world));
 
     let now = board_clock(world);
     if !script.holds_board() {
         apply_deferred_transitions(&transitions, world);
         for TimedCue { cue, .. } in script.cues {
-            spawn_cue(world, None, cue, Duration::ZERO, now);
+            spawn_cue(world, None, cue, Duration::ZERO, now, 1);
         }
+        note_step_shown(world, MARK_LENGTH);
         return;
     }
 
@@ -947,12 +992,57 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
 
 /// Tell the page of a turn beginning or a power going up as the action that
 /// brings it is shown.
-fn announce_moment(transitions: &[ObservedTransition], world: &World) {
-    let Some(sink) = world.get_resource::<EventSink<BoardMoment>>() else {
+fn announce_moment(transitions: &[ObservedTransition], world: &mut World) {
+    let Some(moment) = ActionView::new(transitions, world).moment() else {
         return;
     };
-    if let Some(moment) = ActionView::new(transitions, world).moment() {
+    if let Some(sink) = world.get_resource::<EventSink<BoardMoment>>() {
         sink.emit(moment);
+    }
+    let still = world
+        .get_resource::<ReducedMotion>()
+        .is_some_and(|reduced| reduced.0);
+    note_step_shown(world, if still { MOMENT_STILL } else { MOMENT });
+}
+
+/// Whether any of the action's events lands on a tile the viewer sees: a
+/// unit showing up, going from sight, or changing there, or the tile itself
+/// changing. However the board shows it, there is something there to read.
+pub(crate) fn touches_seen_tile(transitions: &[ObservedTransition], world: &World) -> bool {
+    let view = ActionView::new(transitions, world);
+    view.events.iter().any(|event| {
+        let tile = match event {
+            ObservedEvent::UnitAppeared { position, .. }
+            | ObservedEvent::UnitDisappeared { position, .. }
+            | ObservedEvent::TileChanged { position, .. } => Some(*position),
+            ObservedEvent::UnitChanged { state, .. } => match state.location {
+                Location::Board { position } => Some(position),
+                Location::Cargo { .. } => None,
+            },
+            ObservedEvent::UnitRemoved {
+                unit: ObservedUnitRef::Enemy { position },
+                ..
+            } => Some(*position),
+            _ => None,
+        };
+        tile.is_some_and(|tile| view.seen(tile))
+    })
+}
+
+/// How long the page shows a turn or a power that it is told of, and with
+/// less motion, when the pill alone is the moment (`BoardMoment.tsx`).
+pub const MOMENT: Duration = Duration::from_millis(600);
+pub const MOMENT_STILL: Duration = Duration::from_millis(1200);
+
+/// Say the action just presented showed the viewer something to read for
+/// at least `lasts` from now, without holding the board: a playing archive
+/// gives it that time before it steps on. A moment told once a walk is
+/// over counts from then, not from the step that set the walk out.
+pub(crate) fn note_step_shown(world: &mut World, lasts: Duration) {
+    let now = board_clock(world);
+    if let Some(mut shown) = world.get_resource_mut::<super::playback::StepShown>() {
+        let at = *shown.at.get_or_insert(now);
+        shown.lasts = shown.lasts.max(now.saturating_sub(at) + lasts);
     }
 }
 
@@ -961,12 +1051,23 @@ fn announce_moment(transitions: &[ObservedTransition], world: &World) {
 /// thing to wait for it does not wait again.
 pub(crate) fn camera_arrival(world: &mut World) -> Duration {
     let now = board_clock(world);
+    let settle = CAMERA_SETTLE / beat_pace(world);
     world
         .get_resource_mut::<ReplayFollow>()
         .and_then(|mut follow| follow.slid_at.take())
-        .map_or(Duration::ZERO, |since| {
-            (since + CAMERA_SETTLE).saturating_sub(now)
-        })
+        .map_or(Duration::ZERO, |since| (since + settle).saturating_sub(now))
+}
+
+/// How many times as fast as authored the board's beats play, and its
+/// camera follows: an archive at 4× quickens them, and nothing else does.
+pub(crate) fn beat_pace(world: &World) -> u32 {
+    let replay = world
+        .get_resource::<State<crate::core::GameMode>>()
+        .is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay);
+    world
+        .get_resource::<super::playback::ReplayPlayback>()
+        .filter(|_| replay)
+        .map_or(1, |playback| playback.speed.pace())
 }
 
 /// The board clock, which a beat and the camera's follow are timed by.
@@ -993,16 +1094,29 @@ pub(crate) fn run_action_beats(world: &mut World) {
 }
 
 fn apply_steps(world: &mut World, beat: Entity, steps: Vec<BeatStep>, now: Duration) {
+    let pace = world
+        .get::<ActionBeat>(beat)
+        .map_or(1, |action_beat| action_beat.script.pace);
     for step in steps {
         match step {
-            BeatStep::Cue(cue, late) => spawn_cue(world, Some(beat), cue, late, now),
+            BeatStep::Cue(cue, late) => spawn_cue(world, Some(beat), cue, late, now, pace),
             BeatStep::Commit => commit_beat(world, beat),
             BeatStep::End => end_beat(world, beat),
         }
     }
 }
 
-fn spawn_cue(world: &mut World, beat: Option<Entity>, cue: Cue, late: Duration, now: Duration) {
+fn spawn_cue(
+    world: &mut World,
+    beat: Option<Entity>,
+    cue: Cue,
+    late: Duration,
+    now: Duration,
+    pace: u32,
+) {
+    // A beat's script already carries its quickened travels and counts; its
+    // flipbooks quicken as they spawn.
+    let flipbook = matches!(cue, Cue::Spark { .. } | Cue::Explosion { .. });
     let effects = {
         let game_map = world.resource::<GameMap>();
         match cue {
@@ -1026,6 +1140,11 @@ fn spawn_cue(world: &mut World, beat: Option<Entity>, cue: Cue, late: Duration, 
     let bundles: Vec<_> = effects
         .into_iter()
         .map(|(effect, depth)| {
+            let effect = if flipbook {
+                effect.quickened(pace)
+            } else {
+                effect
+            };
             effects::effect_bundle(effect.started(late).born(now - late), depth, ui_atlas)
         })
         .collect();
@@ -1301,10 +1420,18 @@ impl<'a> ActionView<'a> {
         })
     }
 
-    /// The board after the action, as the viewer has it, or as any
-    /// recipient does when the viewer has none.
+    /// The board after the action, as the viewer has it. A viewer with no
+    /// seat watches every army whole, so they have it as the army whose turn
+    /// it is does: that army knows every one of its own units and its own
+    /// power, and those are all a turn or a power is read from.
     fn post(&self) -> Option<&'a awvm::semantic::Observation> {
         self.selected
+            .or_else(|| {
+                let active = &self.transitions.first()?.post.turn.active_player;
+                self.transitions
+                    .iter()
+                    .find(|transition| transition.post.recipient.as_ref() == Some(active))
+            })
             .or_else(|| self.transitions.first())
             .map(|transition| &transition.post)
     }
@@ -1717,8 +1844,13 @@ impl<'a> ActionView<'a> {
     }
 
     fn watched_path(&self) -> Vec<Pos> {
+        let unloads = self.events.iter().filter_map(|event| {
+            super::presentation::unloaded_course(event, self.world).map(|(_, _, path)| path)
+        });
         self.moves()
-            .flat_map(|(_, _, _, path)| path.iter().copied())
+            .map(|(_, _, _, path)| path.to_vec())
+            .chain(unloads)
+            .flatten()
             .collect()
     }
 }
@@ -1748,20 +1880,25 @@ pub(crate) fn tiles_rect(tiles: &[Pos], game_map: &GameMap) -> Option<Rect> {
 /// Bring `tiles` into view when they are not on screen, sliding there when
 /// `ease` and cutting otherwise.
 pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
-    let (Some(game_map), Some(view), Some(viewport)) = (
+    // A focus is measured from where the camera is heading, so whether the
+    // action is on screen, and whether a follow would move the view, are
+    // too.
+    let Some(heading) = crate::features::camera::camera_destination(world) else {
+        return;
+    };
+    let (Some(game_map), Some(viewport)) = (
         world.get_resource::<GameMap>(),
-        world.get_resource::<ViewTransform>(),
         world.get_resource::<Viewport>(),
     ) else {
         return;
     };
-    if viewport.is_empty() || view.scale <= 0.0 {
+    if viewport.is_empty() || heading.scale <= 0.0 {
         return;
     }
     let Some(action) = tiles_rect(tiles, game_map) else {
         return;
     };
-    let shown = Rect::from_center_size(view.center, viewport.size / view.scale);
+    let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale);
     let Some(world_target) = follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE) else {
         return;
     };
@@ -1769,18 +1906,24 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     // rests at that edge, but the camera stops there: there is no slide for
     // the action to wait for.
     let lands = crate::features::camera::focus_from(
-        view.center,
+        heading.center,
         world_target,
         game_map,
         viewport,
-        view.scale,
+        heading.scale,
     );
-    if lands.distance(view.center) < 0.5 / view.scale {
+    if lands.distance(heading.center) < 0.5 / heading.scale {
         return;
     }
-    world.write_message(CameraCommand::Focus {
+    // A quickened archive follows as much faster as its beats play.
+    let secs = if ease {
+        crate::features::camera::PAN_EASE_SECS / beat_pace(world) as f32
+    } else {
+        0.0
+    };
+    world.write_message(CameraCommand::Follow {
         world: world_target,
-        ease,
+        secs,
     });
     let slides = ease
         && !world
@@ -1797,6 +1940,28 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A moment told once a walk is over is read for its full length from
+    /// then, though the step that set the walk out was noted before it.
+    #[test]
+    fn a_moment_told_after_a_walk_keeps_its_hold() {
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.init_resource::<super::super::playback::StepShown>();
+
+        note_step_shown(&mut world, Duration::ZERO);
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(700));
+        note_step_shown(&mut world, MOMENT_STILL);
+
+        let shown = world.resource::<super::super::playback::StepShown>();
+        assert_eq!(
+            shown.at.unwrap() + shown.lasts,
+            Duration::from_millis(700) + MOMENT_STILL
+        );
+    }
+    use crate::core::view::ViewTransform;
 
     const ATTACKER: Pos = Pos::new(2, 2);
     const DEFENDER: Pos = Pos::new(3, 2);
@@ -2551,6 +2716,33 @@ mod tests {
         let script = plan_beat(&facts, false).unwrap();
         assert_eq!(script.commit_at, Duration::ZERO);
         assert_eq!(script.ends_at, effects::spark_length());
+    }
+
+    #[test]
+    fn at_four_times_a_beat_plays_in_half_the_time_but_a_power_plays_whole() {
+        let facts = strike(Outcome::Damaged(hp(6)), Outcome::Destroyed);
+        let script = plan_beat(&facts, false).unwrap();
+        let quick = script.clone().quickened(2);
+        assert_eq!(quick.commit_at, script.commit_at / 2);
+        // Half, or a half frame more where a spark of three frames ends it.
+        assert!(quick.ends_at >= script.ends_at / 2);
+        assert!(quick.ends_at <= script.ends_at / 2 + EFFECT_FRAME / 2);
+        for (fast, slow) in quick.cues.iter().zip(&script.cues) {
+            assert_eq!(fast.at, slow.at / 2);
+            if let (Cue::Reticle { travel: fast, .. }, Cue::Reticle { travel: slow, .. }) =
+                (&fast.cue, &slow.cue)
+            {
+                assert_eq!(*fast, *slow / 2);
+            }
+        }
+        assert_eq!(script.clone().quickened(1), script);
+
+        let power = BeatFacts {
+            power: vec![Pos::new(1, 1), Pos::new(2, 1)],
+            ..BeatFacts::default()
+        };
+        let rings = plan_beat(&power, false).unwrap();
+        assert_eq!(rings.clone().quickened(2), rings);
     }
 
     #[test]

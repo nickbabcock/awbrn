@@ -80,6 +80,7 @@ pub fn initialize_loaded_replay_world(world: &mut World) {
         let empty = awbw_replay::AwbwReplay {
             games: Vec::new(),
             turns: Vec::new(),
+            turn_starts: Vec::new(),
         };
         let replay = world
             .get_resource::<LoadedReplay>()
