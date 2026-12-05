@@ -1,5 +1,5 @@
 import type { CanvasCourierDomSurface } from "./types";
-import { SharedCanvasEventAction, createSharedCanvasInputQueue } from "./ring_buffer";
+import { PressOrigin, SharedCanvasEventAction, createSharedCanvasInputQueue } from "./ring_buffer";
 import type { CanvasSize, SharedCanvasInputConfig, SharedCanvasInputQueue } from "./ring_buffer";
 
 // Cached feature detection - Safari does not support devicePixelContentBoxSize.
@@ -77,6 +77,27 @@ export class CanvasCourierTransport {
     this.syncSurfaceSize(surface);
     surface.canvas.style.touchAction = "none";
 
+    // Where the canvas stands while a press is held, so a drag's moves are
+    // placed without laying the page out (see `PressOrigin`).
+    const origin = new PressOrigin(() => {
+      const bounds = surface.canvas.getBoundingClientRect();
+      return {
+        x: bounds.left + surface.canvas.clientLeft,
+        y: bounds.top + surface.canvas.clientTop,
+      };
+    });
+    const invalidateOrigin = () => origin.invalidate();
+    // Scrolls of the page and of anything the canvas sits in, which do not
+    // bubble.
+    document.addEventListener("scroll", invalidateOrigin, {
+      capture: true,
+      passive: true,
+      signal: abortController.signal,
+    });
+    window.addEventListener("resize", invalidateOrigin, listenerOptions);
+    document.addEventListener("fullscreenchange", invalidateOrigin, listenerOptions);
+    this.watchDevicePixelRatio(invalidateOrigin, abortController.signal);
+
     surface.canvas.addEventListener(
       "keydown",
       (event) => {
@@ -125,12 +146,13 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointermove",
       (event) => {
+        const at = origin.current();
         const coalesced = event.getCoalescedEvents();
         if (coalesced.length === 0) {
-          this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Move);
+          this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Move, at);
         } else {
           for (const e of coalesced) {
-            this.inputQueue.writer.enqueuePointer(e, SharedCanvasEventAction.Move);
+            this.inputQueue.writer.enqueuePointer(e, SharedCanvasEventAction.Move, at);
           }
         }
       },
@@ -145,7 +167,12 @@ export class CanvasCourierTransport {
         // so a Tab to a page key and then a drag on the board would ring it.
         surface.canvas.focus({ preventScroll: true, focusVisible: false });
         surface.canvas.setPointerCapture(event.pointerId);
-        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Down);
+        origin.press(event.pointerId);
+        this.inputQueue.writer.enqueuePointer(
+          event,
+          SharedCanvasEventAction.Down,
+          origin.current(),
+        );
       },
       listenerOptions,
     );
@@ -153,7 +180,11 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerup",
       (event) => {
-        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Up);
+        // A release commits a tap or a drop, and a canvas moved by this
+        // frame's layout has not told the origin yet: it is read afresh.
+        origin.invalidate();
+        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Up, origin.current());
+        origin.release(event.pointerId);
       },
       listenerOptions,
     );
@@ -161,7 +192,7 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerleave",
       (event) => {
-        this.inputQueue.writer.enqueuePointerLeave(event);
+        this.inputQueue.writer.enqueuePointerLeave(event, origin.current());
       },
       listenerOptions,
     );
@@ -169,7 +200,19 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointercancel",
       (event) => {
-        this.inputQueue.writer.enqueuePointerLeave(event);
+        origin.invalidate();
+        this.inputQueue.writer.enqueuePointerLeave(event, origin.current());
+        origin.release(event.pointerId);
+      },
+      listenerOptions,
+    );
+
+    // A press the canvas lost without a release, which it would otherwise
+    // hold for good.
+    surface.canvas.addEventListener(
+      "lostpointercapture",
+      (event) => {
+        origin.release(event.pointerId);
       },
       listenerOptions,
     );
@@ -201,6 +244,7 @@ export class CanvasCourierTransport {
 
       this.canvasSize = nextSize;
       this.inputQueue.writer.enqueueResize(nextSize);
+      origin.invalidate();
     });
 
     if (SUPPORTS_DEVICE_PIXEL_CONTENT_BOX) {
@@ -246,6 +290,22 @@ export class CanvasCourierTransport {
     this.attachmentAbortController = undefined;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
+  }
+
+  /**
+   * Call `changed` each time the device pixel ratio changes, as a browser zoom
+   * or a move to another screen changes it, until `signal` aborts.
+   */
+  private watchDevicePixelRatio(changed: () => void, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+      "change",
+      () => {
+        changed();
+        this.watchDevicePixelRatio(changed, signal);
+      },
+      { once: true, signal },
+    );
   }
 
   // Safari doesn't support devicePixelContentBoxSize, so DPR changes don't fire

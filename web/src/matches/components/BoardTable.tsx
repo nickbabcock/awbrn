@@ -1,7 +1,9 @@
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
+import { useShallow } from "zustand/react/shallow";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -31,10 +33,13 @@ import {
 } from "#/matches/components/board_fades.ts";
 import {
   TILE_PX,
-  useBoardView,
+  useBoardScale,
+  useBoardViewFollower,
   useHasBoardView,
   type TableLayout,
 } from "#/matches/components/BoardControls.tsx";
+import { useGameStore } from "#/engine/store.ts";
+import type { BoardView } from "#/wasm/awbrn_wasm.js";
 
 /**
  * The ink table the board sits on, and the canvas box on it.
@@ -259,12 +264,12 @@ function Waiting({
  * Until the page has sized the box (`box` is null), its size is read from the
  * engine's report of the view.
  */
-function useMapRect(
+function mapRect(
+  bv: BoardView | null,
   measured: { width: number; height: number } | null,
   map: { width: number; height: number } | null,
   scale: number,
 ) {
-  const { bv } = useBoardView();
   if (bv !== null) {
     const tile = TILE_PX * bv.scale;
     return {
@@ -322,43 +327,84 @@ function BoardRing({
   map: { width: number; height: number } | null;
   scale: number;
 }) {
-  const rect = useMapRect(measured, map, scale);
+  const hasRect = useGameStore(
+    (state) => state.boardView !== null || (measured !== null && map !== null),
+  );
   const isAway = useFrameAway();
-  if (rect === null) return null;
-  // The frame goes round the map's tiles. The overhang row above the first
-  // tile row is the table's own color, so tall terrain in the first row
-  // stands up out of the frame rather than a dark band sitting inside it.
-  const left = rect.left;
-  const top = rect.top;
-  const right = rect.left + rect.width;
-  const bottom = rect.top + rect.height;
+  const ringRef = useRef<HTMLSpanElement>(null);
+  // The ring last placed with every side cut, which shows none of it.
+  const cutRingRef = useRef<HTMLSpanElement | null>(null);
+  const boxWidth = measured?.width;
+  const boxHeight = measured?.height;
+  const mapWidth = map?.width;
+  const mapHeight = map?.height;
+  // The frame follows the camera, so it is placed straight onto the page in
+  // the frame the view changed in, rather than drawn again for each one.
+  const place = useCallback(
+    (bv: BoardView | null) => {
+      const ring = ringRef.current;
+      const rect = mapRect(
+        bv,
+        boxWidth === undefined || boxHeight === undefined
+          ? null
+          : { width: boxWidth, height: boxHeight },
+        mapWidth === undefined || mapHeight === undefined
+          ? null
+          : { width: mapWidth, height: mapHeight },
+        scale,
+      );
+      if (ring === null || rect === null) return;
+      // The frame goes round the map's tiles. The overhang row above the first
+      // tile row is the table's own color, so tall terrain in the first row
+      // stands up out of the frame rather than a dark band sitting inside it.
+      const { left, top } = rect;
+      const right = rect.left + rect.width;
+      const bottom = rect.top + rect.height;
 
-  // The frame is the whole map's, wherever the camera has it, but the box
-  // sits on the table at its opening size, so a zoomed map runs past it. Each
-  // side past the box is cut at the box's edge, where the box fades into the
-  // table; a side in the box keeps its frame.
-  const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
-  // The ring's line is a whole number of device pixels, or its outer edge
-  // falls between two and blurs (2px at 1.25 is 2.5 device pixels). It is
-  // never thinner than a picture of a board draws it.
-  const ratio = window.devicePixelRatio || 1;
-  const line = Math.ceil(BOARD_LINE_PX * ratio) / ratio;
+      // The frame is the whole map's, wherever the camera has it, but the box
+      // sits on the table at its opening size, so a zoomed map runs past it.
+      // Each side past the box is cut at the box's edge, where the box fades
+      // into the table; a side in the box keeps its frame.
+      const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
+      const overruns = [-top, right - rect.box.width, bottom - rect.box.height, -left];
+      // With every side cut, the clip is the box and the ring stands outside
+      // it: none of it shows, wherever it is. A ring placed so already is left
+      // where it is, as a zoomed map is panned in the box.
+      const isAllCut = overruns.every((overrun) => overrun > EDGE_SLACK);
+      if (isAllCut && cutRingRef.current === ring) return;
+      cutRingRef.current = isAllCut ? ring : null;
+      // The ring's line is a whole number of device pixels, or its outer edge
+      // falls between two and blurs (2px at 1.25 is 2.5 device pixels). It is
+      // never thinner than a picture of a board draws it.
+      const ratio = window.devicePixelRatio || 1;
+      const line = Math.ceil(BOARD_LINE_PX * ratio) / ratio;
+      // Placed by its insets, not moved by a transform: layout lands the ring
+      // on the pixels it always has, and a transform would draw it up to two
+      // device pixels off them, against the map's edge.
+      ring.style.insetInlineStart = `${left}px`;
+      ring.style.insetBlockStart = `${top}px`;
+      ring.style.inlineSize = `${rect.width}px`;
+      ring.style.blockSize = `${rect.height}px`;
+      ring.style.outlineWidth = `${line}px`;
+      ring.style.clipPath = `inset(${overruns.map(cut).join(" ")})`;
+    },
+    [boxHeight, boxWidth, mapHeight, mapWidth, scale],
+  );
+  useBoardViewFollower(
+    useCallback(
+      (bv: BoardView | null) => {
+        if (hasRect) place(bv);
+      },
+      [hasRect, place],
+    ),
+  );
+  if (!hasRect) return null;
   return (
     <Stack
       as="span"
       aria-hidden="true"
-      xstyle={[
-        styles.ring,
-        isAway && styles.frameAway,
-        styles.ringLine(line),
-        styles.ringAt(left, top, right - left, bottom - top),
-        styles.ringClip(
-          cut(-top),
-          cut(right - rect.box.width),
-          cut(bottom - rect.box.height),
-          cut(-left),
-        ),
-      ]}
+      ref={ringRef}
+      xstyle={[styles.ring, isAway && styles.frameAway]}
     />
   );
 }
@@ -389,26 +435,37 @@ const ASK_LAND_MS = 600;
  * notches.
  */
 function useFrameAway(): boolean {
-  const { bv } = useBoardView();
-  const place = bv === null ? null : `${bv.scale}/${bv.view.x}/${bv.view.y}`;
-  const isZooming = useIsChanging(bv?.scale ?? null, RING_SETTLE_MS);
-  const placeRef = useRef(place);
-  useEffect(() => {
-    placeRef.current = place;
-  });
-  // The view when the viewer asked, until the view leaves it.
+  const scale = useBoardScale();
+  const isZooming = useIsChanging(scale, RING_SETTLE_MS);
+  // The view when the viewer asked, until the view leaves it. The view is
+  // read when it changes rather than drawn again for each frame it moves.
   const [asked, setAsked] = useState<{ place: string | null } | null>(null);
-  useEffect(() => onZoomAsked(() => setAsked({ place: placeRef.current })), []);
+  useEffect(
+    () => onZoomAsked(() => setAsked({ place: viewPlace(useGameStore.getState().boardView) })),
+    [],
+  );
   useEffect(() => {
     if (asked === null) return;
-    if (place !== asked.place) {
+    const hasMoved = (bv: BoardView | null) => viewPlace(bv) !== asked.place;
+    if (hasMoved(useGameStore.getState().boardView)) {
       setAsked(null);
       return;
     }
+    const unsubscribe = useGameStore.subscribe((state) => {
+      if (hasMoved(state.boardView)) setAsked(null);
+    });
     const timer = window.setTimeout(() => setAsked(null), ASK_LAND_MS);
-    return () => window.clearTimeout(timer);
-  }, [asked, place]);
+    return () => {
+      unsubscribe();
+      window.clearTimeout(timer);
+    };
+  }, [asked]);
   return asked !== null || isZooming;
+}
+
+/** Where the camera stands, as one value: its scale and its corner. */
+function viewPlace(bv: BoardView | null): string | null {
+  return bv === null ? null : `${bv.scale}/${bv.view.x}/${bv.view.y}`;
 }
 
 /**
@@ -456,14 +513,20 @@ function BoardFades({
   map: { width: number; height: number } | null;
   scale: number;
 }) {
-  const rect = useMapRect(box, map, scale);
+  // Which sides fade, held by value: the fades stand at the box's edges, so
+  // only a side that comes to fade or stops draws them again.
+  const more = useGameStore(
+    useShallow((state) => {
+      const rect = mapRect(state.boardView, box, map, scale);
+      return rect === null ? null : fadedSides(rect.view, rect.map);
+    }),
+  );
   const isAway = useFrameAway();
-  const more = rect === null ? null : fadedSides(rect.view, rect.map);
   // The sides as they last faded with the frame in place, held while it is
   // away: those are what a side that has not changed keeps showing.
   const [steady, setSteady] = useState<Record<BoardSide, boolean> | null>(null);
   if (!isAway && more !== null && !sameSides(steady, more)) setSteady(more);
-  if (rect === null || more === null) return null;
+  if (more === null) return null;
   const looks = fadeLooks(more, steady, isAway);
 
   // Each side's fade stays in place, shown or not, so one coming or going
@@ -606,9 +669,6 @@ const styles = stylex.create({
     opacity: 0,
     transitionDuration: "0s",
   },
-  ringLine: (width: number) => ({
-    outlineWidth: `${width}px`,
-  }),
   // The board has the keyboard. The box may fill the table, which clips
   // anything outside it, so the ring is drawn just inside its edge, over the
   // map. It is two lines, light outside and dark in, so one of them stands
@@ -632,15 +692,6 @@ const styles = stylex.create({
     },
     outlineWidth: RING,
   },
-  ringClip: (top: string, right: string, bottom: string, left: string) => ({
-    clipPath: `inset(${top} ${right} ${bottom} ${left})`,
-  }),
-  ringAt: (left: number, top: number, width: number, height: number) => ({
-    insetInlineStart: `${left}px`,
-    insetBlockStart: `${top}px`,
-    inlineSize: `${width}px`,
-    blockSize: `${height}px`,
-  }),
   // A phone says it in the tile row.
   notice: {
     position: "absolute",

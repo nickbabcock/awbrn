@@ -219,12 +219,14 @@ fn reset_pointer_state(
     mut state: ResMut<PointerState>,
     mut owner: ResMut<DragOwner>,
     mut inspected: ResMut<InspectedTile>,
+    mut panning: ResMut<PanningFinger>,
     mut hovered: ResMut<HoveredTileState>,
     mut keyboard_cursor: ResMut<KeyboardCursor>,
 ) {
     state.primary = None;
     *owner = DragOwner::Camera;
     inspected.0 = None;
+    panning.0 = None;
     *hovered = HoveredTileState::default();
     keyboard_cursor.0 = None;
 }
@@ -414,25 +416,62 @@ struct HoverKey {
 #[derive(Resource, Debug, Default)]
 struct InspectedTile(Option<Pos>);
 
+/// Where on the canvas a finger panning the board stands, until the camera has
+/// moved the board for this frame's drag.
+///
+/// A drag is located on the view from before the camera follows it, which is
+/// a frame's travel behind the board: read there, the tile under a finger
+/// that holds the board still under it would flicker across every border the
+/// finger passes. It is read once the camera has moved instead, and stays the
+/// tile the finger grabbed unless the board stops following the finger, as
+/// it does past the map's edge.
+#[derive(Resource, Debug, Default)]
+struct PanningFinger(Option<Vec2>);
+
 /// Point a finger's readout at a tile the board chose, such as a transport
 /// picked up again after a drop, rather than at the tile last tapped.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InspectTile(pub Pos);
 
 /// Follow the finger, for the readout only. This commits nothing.
+///
+/// It runs once the drag has an owner. A drag the camera owns moves the board
+/// under the finger later in the frame, so its tile is left to
+/// [`read_tile_under_panning_finger`]; any other drag, a unit's route among
+/// them, reads the tile it reports. A brush gives its drag back to the camera
+/// as the drag ends, so its last tile is read the camera's way; the camera
+/// has not moved the board under a brush, so the tile comes out the same.
 fn track_inspected_tile(
     mut gestures: MessageReader<PointerGesture>,
     mut chosen: MessageReader<InspectTile>,
+    owner: Res<DragOwner>,
+    projection: BoardProjection<'_>,
     mut inspected: ResMut<InspectedTile>,
+    mut panning: ResMut<PanningFinger>,
 ) {
     if let Some(InspectTile(tile)) = chosen.read().last() {
         inspected.0 = Some(*tile);
+        panning.0 = None;
     }
     for gesture in gestures.read() {
         if !gesture.coarse {
             continue;
         }
         match gesture.kind {
+            PointerGestureKind::DragMove | PointerGestureKind::DragEnd
+                if *owner == DragOwner::Camera =>
+            {
+                // Off the board, the readout holds, as below. The point was
+                // located on the view the camera has not moved yet, so it
+                // goes back onto the canvas through that same view.
+                if let Some(point) = gesture.board {
+                    panning.0 = Some(
+                        projection
+                            .view
+                            .world_to_viewport(&projection.viewport, point.world()),
+                    );
+                }
+            }
             PointerGestureKind::Tap
             | PointerGestureKind::DragStart
             | PointerGestureKind::DragMove
@@ -442,10 +481,26 @@ fn track_inspected_tile(
                 // the readout holds there rather than emptying.
                 if let Some(tile) = gesture.tile() {
                     inspected.0 = Some(tile);
+                    panning.0 = None;
                 }
             }
             PointerGestureKind::DragCancel => {}
         }
+    }
+}
+
+/// Read the tile under a finger panning the board, now the camera has moved
+/// the board for this frame (see [`PanningFinger`]).
+fn read_tile_under_panning_finger(
+    projection: BoardProjection<'_>,
+    mut panning: ResMut<PanningFinger>,
+    mut inspected: ResMut<InspectedTile>,
+) {
+    let Some(viewport) = panning.0.take() else {
+        return;
+    };
+    if let Some(tile) = projection.tile_at(viewport) {
+        inspected.0 = Some(tile);
     }
 }
 
@@ -982,6 +1037,7 @@ impl Plugin for InputPlugin {
         app.init_resource::<DragOwner>();
         app.init_resource::<HoveredTileState>();
         app.init_resource::<InspectedTile>();
+        app.init_resource::<PanningFinger>();
         app.add_message::<TileClicked>();
         app.add_message::<PointerGesture>();
         app.add_message::<TapPastMap>();
@@ -1003,15 +1059,30 @@ impl Plugin for InputPlugin {
             (
                 release_keyboard_cursor_to_pointer,
                 recognize_pointer_gestures,
-                track_inspected_tile,
             )
                 .chain()
                 .in_set(PointerSet::Recognize),
+        );
+        // Once the play machine has claimed the drag or left it to the camera,
+        // and before either acts on it.
+        app.add_systems(
+            Update,
+            track_inspected_tile
+                .after(PointerSet::Claim)
+                .before(PointerSet::Consume)
+                .run_if(in_state(crate::core::AppState::InGame)),
+        );
+        app.add_systems(
+            Update,
+            read_tile_under_panning_finger
+                .after(CameraSystems::Settle)
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
             Update,
             update_tile_cursor
                 .after(CameraSystems::Settle)
+                .after(read_tile_under_panning_finger)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -1020,6 +1091,7 @@ impl Plugin for InputPlugin {
                 .after(ClientProjectionSet::DerivePresentation)
                 .after(PointerSet::Recognize)
                 .after(CameraSystems::Settle)
+                .after(read_tile_under_panning_finger)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -1483,5 +1555,225 @@ mod tests {
         world.insert_resource(Viewport::default());
         let (world_at, _, tile_viewport, pointer_tile) = project(&mut world, Some(Vec2::ZERO));
         assert_eq!((world_at, tile_viewport, pointer_tile), (None, None, None));
+    }
+
+    /// A 40x40 board of plains with the input and camera plugins, at a
+    /// phone's scale with its middle in view, that has seen a finger.
+    fn panning_app() -> (App, std::sync::Arc<std::sync::Mutex<Vec<TileHoverChanged>>>) {
+        let dimensions = Dimensions::new(40, 40);
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            dimensions,
+            GraphicalTerrain::Plain,
+        ));
+        let middle = tile_center_world_position(Pos::new(20, 20), &game_map).to_vec2();
+
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(crate::core::AppState::InGame)
+            .insert_resource(BoardIndex::new(dimensions))
+            .insert_resource(game_map)
+            .init_resource::<CurrentWeather>()
+            .init_resource::<ViewerVisibility>()
+            .init_resource::<FriendlyFactions>()
+            .insert_resource(Viewport::from_physical(400, 300, 1.0))
+            .insert_resource(ViewTransform {
+                center: middle,
+                scale: 3.0,
+            })
+            .init_resource::<PointerPosition>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Time::<()>::default())
+            .add_message::<MouseButtonInput>()
+            .add_message::<PointerMoved>()
+            .add_message::<TouchInput>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_plugins((InputPlugin, crate::features::camera::CameraPlugin))
+            .insert_resource(PointerIsCoarse(true));
+        for x in 0..40 {
+            for y in 0..40 {
+                let terrain = app
+                    .world_mut()
+                    .spawn(ProjectedTerrainRenderState(GraphicalTerrain::Plain))
+                    .id();
+                app.world_mut()
+                    .resource_mut::<BoardIndex>()
+                    .set_terrain(Pos::new(x, y), terrain)
+                    .unwrap();
+            }
+        }
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&events);
+        app.insert_resource(EventSink::<TileHoverChanged>::new(move |event| {
+            recorded.lock().unwrap().push(event);
+        }));
+        app.update();
+        (app, events)
+    }
+
+    fn finger(app: &mut App, phase: TouchPhase, position: Vec2) {
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id: 1,
+        });
+        app.update();
+    }
+
+    /// The tile under a point on the canvas, as the board draws it now.
+    fn tile_under(app: &mut App, position: Vec2) -> Option<Pos> {
+        app.world_mut()
+            .run_system_once_with(
+                |In(position): In<Vec2>, projection: BoardProjection| projection.tile_at(position),
+                position,
+            )
+            .unwrap()
+    }
+
+    fn inspected(app: &App) -> Option<Pos> {
+        app.world().resource::<InspectedTile>().0
+    }
+
+    /// A finger panning the board holds the tile it grabbed under it, so the
+    /// readout stays on that tile, and says it once, however far the finger
+    /// goes. Read from where the finger was before the camera followed it,
+    /// the tile would be the next one along from the moment the finger
+    /// crossed a border it never crossed on the board.
+    #[test]
+    fn a_finger_panning_the_board_reads_the_tile_it_grabbed() {
+        let (mut app, events) = panning_app();
+        // Two pixels short of the next column's border at 48 px a tile.
+        let grabbed_at = Vec2::new(200.0, 150.0);
+        let grabbed = tile_under(&mut app, grabbed_at).unwrap();
+        let mut at = grabbed_at;
+        while tile_under(&mut app, at + Vec2::X * 2.0) == Some(grabbed) {
+            at.x += 1.0;
+        }
+        let grabbed_at = at;
+        let center = app.world().resource::<ViewTransform>().center;
+
+        finger(&mut app, TouchPhase::Started, grabbed_at);
+        // Past the slop a tap may travel, so the drag begins at once.
+        let mut at = grabbed_at + Vec2::new(10.0, 0.0);
+        for step in 0..24 {
+            if step > 0 {
+                at += Vec2::new(6.0, 1.0);
+            }
+            finger(&mut app, TouchPhase::Moved, at);
+            assert_eq!(inspected(&app), Some(grabbed), "finger at {at}");
+            assert_eq!(tile_under(&mut app, at), Some(grabbed), "finger at {at}");
+        }
+        finger(&mut app, TouchPhase::Ended, at);
+        assert_eq!(inspected(&app), Some(grabbed));
+
+        // The board did follow the finger.
+        let moved = app.world().resource::<ViewTransform>().center - center;
+        assert!(moved.x < -40.0, "the view moved by {moved}");
+        let said: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.tile.as_ref().map(|tile| Pos::new(tile.x, tile.y)))
+            .collect();
+        assert_eq!(said, vec![Some(grabbed)]);
+    }
+
+    /// Past the map's edge the board stops following the finger all the way,
+    /// and the readout reads the tile the finger has come to.
+    #[test]
+    fn a_finger_pulling_the_board_past_its_edge_reads_the_tile_under_it() {
+        let (mut app, _) = panning_app();
+        // The map's left edge just out of view.
+        let near_edge = {
+            let game_map = app.world().resource::<GameMap>();
+            tile_center_world_position(Pos::new(5, 20), game_map).to_vec2()
+        };
+        app.world_mut().resource_mut::<ViewTransform>().center = near_edge;
+        app.update();
+        let start = Vec2::new(40.0, 150.0);
+        finger(&mut app, TouchPhase::Started, start);
+        let mut at = start;
+        let mut tiles = std::collections::BTreeSet::new();
+        // Far enough to bring the left edge in and pull it on past.
+        for _ in 0..30 {
+            at.x += 10.0;
+            finger(&mut app, TouchPhase::Moved, at);
+            let under = tile_under(&mut app, at);
+            if under.is_some() {
+                assert_eq!(inspected(&app), under, "finger at {at}");
+            }
+            tiles.extend(inspected(&app));
+        }
+        assert!(tiles.len() > 1, "the finger stayed on {tiles:?}");
+    }
+
+    /// A unit's route follows the finger across the board, and the readout
+    /// reads each tile the finger comes to, as the route does: the tile the
+    /// drag reports, located on the board as it stood when the finger moved.
+    /// The view moves a tile under each move here, as nothing in a unit drag
+    /// does today, so a readout taken from where the finger stands once the
+    /// board has moved would be a tile off.
+    #[test]
+    fn a_unit_drag_reads_the_tile_the_drag_reports() {
+        let (mut app, events) = panning_app();
+        app.add_systems(
+            Update,
+            (|mut gestures: MessageReader<PointerGesture>, mut owner: ResMut<DragOwner>| {
+                if gestures
+                    .read()
+                    .any(|gesture| gesture.kind == PointerGestureKind::DragStart)
+                {
+                    *owner = DragOwner::Unit;
+                }
+            })
+            .in_set(PointerSet::Claim),
+        );
+        app.add_systems(
+            Update,
+            (|mut gestures: MessageReader<PointerGesture>,
+              owner: Res<DragOwner>,
+              mut view: ResMut<ViewTransform>| {
+                let moved = gestures
+                    .read()
+                    .any(|gesture| gesture.kind == PointerGestureKind::DragMove);
+                if moved && *owner == DragOwner::Unit {
+                    view.center.x += crate::core::coords::TILE_SIZE;
+                }
+            })
+            .in_set(PointerSet::Consume)
+            .before(CameraSystems::Input),
+        );
+        let start = Vec2::new(200.0, 150.0);
+        finger(&mut app, TouchPhase::Started, start);
+        let mut at = start;
+        let mut said = Vec::new();
+        for _ in 0..12 {
+            at.x += 12.0;
+            // Where the drag is located: on the board before this frame.
+            let reported = tile_under(&mut app, at);
+            finger(&mut app, TouchPhase::Moved, at);
+            assert_ne!(tile_under(&mut app, at), reported, "the view moved");
+            assert_eq!(inspected(&app), reported, "finger at {at}");
+            if said.last() != Some(&reported) {
+                said.push(reported);
+            }
+        }
+        let reported = tile_under(&mut app, at);
+        finger(&mut app, TouchPhase::Ended, at);
+        assert_eq!(inspected(&app), reported);
+        if said.last() != Some(&reported) {
+            said.push(reported);
+        }
+
+        assert!(said.len() > 2, "the finger crossed {said:?}");
+        let told: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.tile.as_ref().map(|tile| Pos::new(tile.x, tile.y)))
+            .collect();
+        assert_eq!(told, said);
     }
 }
