@@ -92,12 +92,21 @@ fn health_overlay(health: awbrn_bevy::world::GraphicalHp) -> Option<UnitOverlayS
     unit_overlay_spec(UnitOverlay::Health(health))
 }
 
-fn overlay_translation(spec: &UnitOverlaySpec) -> Vec3 {
-    Vec3::new(spec.offset.x, -spec.offset.y, 1.0)
+/// Where a unit's status corner sits over the unit.
+const STATUS_CORNER_Z: f32 = 1.0;
+
+/// The health digit sits over the status corner, which it overlaps by half a
+/// world unit. At one depth the renderer would draw them in no set order, and
+/// the column they share could change color between frames or renderers.
+/// Half a row's depth bias, so it stays apart from every other row's.
+const HEALTH_DIGIT_Z: f32 = STATUS_CORNER_Z + 0.0005;
+
+fn overlay_translation(spec: &UnitOverlaySpec, z: f32) -> Vec3 {
+    Vec3::new(spec.offset.x, -spec.offset.y, z)
 }
 
-fn set_overlay_translation(mut transform: Mut<Transform>, spec: &UnitOverlaySpec) {
-    let translation = overlay_translation(spec);
+fn set_overlay_translation(mut transform: Mut<Transform>, spec: &UnitOverlaySpec, z: f32) {
+    let translation = overlay_translation(spec, z);
     if transform.translation != translation {
         transform.translation = translation;
     }
@@ -107,12 +116,13 @@ fn spawn_overlay_entity(
     commands: &mut Commands,
     unit_entity: Entity,
     spec: &UnitOverlaySpec,
+    z: f32,
     ui_atlas: &UiAtlas,
     marker: impl Bundle,
 ) {
     commands.spawn((
         ui_atlas.sprite(spec.frame),
-        Transform::from_translation(overlay_translation(spec)),
+        Transform::from_translation(overlay_translation(spec, z)),
         ChildOf(unit_entity),
         marker,
     ));
@@ -145,9 +155,16 @@ fn reconcile_health_overlay(
     match existing.and_then(|existing| overlay_query.get_mut(existing).ok()) {
         Some((mut sprite, transform)) => {
             sprite.set_if_neq(ui_atlas.sprite(spec.frame));
-            set_overlay_translation(transform, &spec);
+            set_overlay_translation(transform, &spec, HEALTH_DIGIT_Z);
         }
-        None => spawn_overlay_entity(commands, unit_entity, &spec, ui_atlas, HealthDigit),
+        None => spawn_overlay_entity(
+            commands,
+            unit_entity,
+            &spec,
+            HEALTH_DIGIT_Z,
+            ui_atlas,
+            HealthDigit,
+        ),
     }
 }
 
@@ -173,7 +190,14 @@ fn reconcile_status_corner(
         Some(mut corner) => {
             corner.set_if_neq(desired);
         }
-        None => spawn_overlay_entity(commands, unit_entity, &first, ui_atlas, desired),
+        None => spawn_overlay_entity(
+            commands,
+            unit_entity,
+            &first,
+            STATUS_CORNER_Z,
+            ui_atlas,
+            desired,
+        ),
     }
 }
 
@@ -245,7 +269,7 @@ fn cycle_status_corners(
             continue;
         };
         sprite.set_if_neq(ui_atlas.sprite(spec.frame));
-        set_overlay_translation(transform, &spec);
+        set_overlay_translation(transform, &spec, STATUS_CORNER_Z);
         visibility.set_if_neq(Visibility::Inherited);
     }
 }
@@ -916,6 +940,30 @@ mod tests {
         let health = health_digit(&app, unit).unwrap();
         assert_eq!(overlay_frame(&app, health), "Healthv2/5.png");
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
+    }
+
+    /// The digit and the corner overlap by half a world unit, so they need
+    /// an order of their own: the digit on top, through every mark the corner
+    /// cycles to.
+    #[test]
+    fn the_health_digit_is_drawn_over_the_status_corner() {
+        let mut app = unit_render_test_app();
+        let unit = spawn_marked_unit(
+            &mut app,
+            awbrn_types::Unit::Mech,
+            (
+                GraphicalHp::from(awvm::semantic::ObservedUnitHp::Exact(50)),
+                CaptureProgress::new(10).unwrap(),
+                Fuel(10),
+            ),
+        );
+        for second in 0..3 {
+            update_at_second(&mut app, second);
+            let z = |entity| app.world().get::<Transform>(entity).unwrap().translation.z;
+            let health = health_digit(&app, unit).unwrap();
+            let corner = status_corner(&app, unit).unwrap();
+            assert!(z(health) > z(corner), "second {second}");
+        }
     }
 
     #[test]

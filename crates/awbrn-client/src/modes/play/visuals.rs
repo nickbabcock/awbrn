@@ -23,6 +23,18 @@ pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Color = Color::srgba(0.02, 0.34, 0.
 
 const MOVE_RANGE_EDGE_WIDTH: f32 = 1.0;
 
+/// Where a tile's light edges sit over its glass.
+pub(crate) const LIGHT_EDGE_Z: f32 = 0.01;
+
+/// The dark edges sit over the light ones, so the two corners where a light
+/// edge meets a dark one, top right and bottom left, are dark: the shadow of
+/// a bevel lit from the top left runs the whole length of its side. Equal
+/// depths would leave those corners to the renderer, which draws sprites of
+/// one depth in no set order, and so a corner could change from one frame to
+/// the next, or between renderers. Half a row's depth bias, so the edges stay
+/// apart from every other row's.
+pub(crate) const DARK_EDGE_Z: f32 = LIGHT_EDGE_Z + 0.0005;
+
 /// Drop tiles wear the range's glass, framed at twice its edge: the cyan fill
 /// alone vanishes over sea, shoal and river, where cargo is often put down.
 const DROP_TARGET_EDGE_WIDTH: f32 = MOVE_RANGE_EDGE_WIDTH * 2.0;
@@ -142,10 +154,22 @@ fn spawn_tile_glass(
     let horizontal = Vec2::new(TILE_SIZE, MOVE_RANGE_EDGE_WIDTH);
     let vertical = Vec2::new(MOVE_RANGE_EDGE_WIDTH, TILE_SIZE);
     let edges = [
-        (horizontal, Vec3::new(0.0, half, 0.01), glass.light_edge),
-        (vertical, Vec3::new(-half, 0.0, 0.01), glass.light_edge),
-        (horizontal, Vec3::new(0.0, -half, 0.01), glass.dark_edge),
-        (vertical, Vec3::new(half, 0.0, 0.01), glass.dark_edge),
+        (
+            horizontal,
+            Vec3::new(0.0, half, LIGHT_EDGE_Z),
+            glass.light_edge,
+        ),
+        (
+            vertical,
+            Vec3::new(-half, 0.0, LIGHT_EDGE_Z),
+            glass.light_edge,
+        ),
+        (
+            horizontal,
+            Vec3::new(0.0, -half, DARK_EDGE_Z),
+            glass.dark_edge,
+        ),
+        (vertical, Vec3::new(half, 0.0, DARK_EDGE_Z), glass.dark_edge),
     ];
     for (edge_size, offset, color) in edges {
         commands.spawn((
@@ -186,6 +210,21 @@ const DROP_GHOST_ALPHA: f32 = 0.6;
 /// The layer the ghost draws on: above the range wash and above the units, so
 /// it reads as the unit having already arrived.
 const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
+
+/// That is the course arrow's layer, and the arrow's tip lies on the ghost's
+/// tile, at the same depth: the renderer would draw the two in no set order.
+/// The ghost goes over the tip, by half a row's depth bias so it stays apart
+/// from every other row's.
+const GHOST_OVER_ARROW_Z: f32 = 0.0005;
+
+/// Where a ghost of a `footprint` sprite stands on `position`.
+fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) -> Vec3 {
+    let footprint = VisualFootprint {
+        z_index: DESTINATION_GHOST_Z,
+        ..*footprint
+    };
+    position_to_world_translation(&footprint, position, map) + Vec3::Z * GHOST_OVER_ARROW_Z
+}
 
 pub(crate) fn sync_move_range_highlights(
     mut commands: Commands,
@@ -247,10 +286,10 @@ pub(crate) fn sync_move_range_highlights(
             };
             let half = (TILE_SIZE - MOVE_RANGE_EDGE_WIDTH) * 0.5;
             let offset = match edge_index {
-                0 => Vec3::new(0.0, half, 0.01),
-                1 => Vec3::new(-half, 0.0, 0.01),
-                2 => Vec3::new(0.0, -half, 0.01),
-                _ => Vec3::new(half, 0.0, 0.01),
+                0 => Vec3::new(0.0, half, LIGHT_EDGE_Z),
+                1 => Vec3::new(-half, 0.0, LIGHT_EDGE_Z),
+                2 => Vec3::new(0.0, -half, DARK_EDGE_Z),
+                _ => Vec3::new(half, 0.0, DARK_EDGE_Z),
             };
             commands.spawn((
                 MoveRangeHighlight,
@@ -359,18 +398,23 @@ pub(crate) fn sync_drop_target_highlights(
         let (light, dark) = (MOVE_RANGE_GLASS_LIGHT_EDGE, MOVE_RANGE_GLASS_DARK_EDGE);
         let (across, down) = (Vec2::new(TILE_SIZE, edge), Vec2::new(edge, TILE_SIZE));
         let bars = [
-            (across, Vec2::Y * rim, light),
-            (across, Vec2::NEG_Y * rim, light),
-            (down, Vec2::NEG_X * rim, light),
-            (down, Vec2::X * rim, light),
-            (Vec2::new(inner, 1.0), Vec2::NEG_Y * bevel, dark),
-            (Vec2::new(1.0, inner), Vec2::X * bevel, dark),
+            (across, Vec2::Y * rim, light, LIGHT_EDGE_Z),
+            (across, Vec2::NEG_Y * rim, light, LIGHT_EDGE_Z),
+            (down, Vec2::NEG_X * rim, light, LIGHT_EDGE_Z),
+            (down, Vec2::X * rim, light, LIGHT_EDGE_Z),
+            (
+                Vec2::new(inner, 1.0),
+                Vec2::NEG_Y * bevel,
+                dark,
+                DARK_EDGE_Z,
+            ),
+            (Vec2::new(1.0, inner), Vec2::X * bevel, dark, DARK_EDGE_Z),
         ];
-        for (size, offset, color) in bars {
+        for (size, offset, color, z) in bars {
             commands.spawn((
                 DropTargetHighlight,
                 Sprite::from_color(color, size),
-                Transform::from_translation(center + offset.extend(0.01)),
+                Transform::from_translation(center + offset.extend(z)),
             ));
         }
     }
@@ -499,17 +543,13 @@ pub(crate) fn sync_destination_ghost(
     // sprite's own dimensions, and a unit is 23x24 rather than a 16x16 tile.
     // Taking the size from the unit being depicted is what keeps the ghost on
     // the grid; a constant here drifts the moment any sprite is not tile-sized.
-    let ghost_size = VisualFootprint {
-        z_index: DESTINATION_GHOST_Z,
-        ..*sprite_size
-    };
     let mut ghost = sprite.clone();
     ghost.color = ghost.color.with_alpha(GHOST_ALPHA);
     commands.spawn((
         DestinationGhost,
         ghost,
-        Transform::from_translation(position_to_world_translation(
-            &ghost_size,
+        Transform::from_translation(ghost_translation(
+            sprite_size,
             pending.destination,
             &game_map,
         )),
@@ -553,16 +593,12 @@ pub(crate) fn sync_drop_aim_ghost(
         return;
     };
 
-    let ghost_size = VisualFootprint {
-        z_index: DESTINATION_GHOST_Z,
-        ..*sprite_size
-    };
     let mut ghost = sprite.clone();
     ghost.color = Color::WHITE.with_alpha(DROP_GHOST_ALPHA);
     let mut entity = commands.spawn((
         DropAimGhost,
         ghost,
-        Transform::from_translation(position_to_world_translation(&ghost_size, aim, &game_map)),
+        Transform::from_translation(ghost_translation(sprite_size, aim, &game_map)),
     ));
     if let Some(digit) = hp
         .copied()
@@ -690,6 +726,87 @@ mod tests {
             0,
             "an indirect fires from a standstill, and this one has moved"
         );
+    }
+
+    /// Panics if two sprites marked `M` of different colors overlap at one
+    /// depth. A renderer draws sprites of equal depth in no set order, so
+    /// where they overlap the color is chance's.
+    fn assert_overlaps_ordered<M: Component>(app: &mut App) -> usize {
+        let sprites = app
+            .world_mut()
+            .query_filtered::<(&Sprite, &Transform), With<M>>()
+            .iter(app.world())
+            .map(|(sprite, transform)| {
+                let size = sprite.custom_size.expect("glass is drawn at a size");
+                let min = transform.translation.truncate() - size * 0.5;
+                (
+                    Rect::from_corners(min, min + size),
+                    transform.translation.z,
+                    sprite.color,
+                )
+            })
+            .collect::<Vec<_>>();
+        for (i, (a, az, ac)) in sprites.iter().enumerate() {
+            for (b, bz, bc) in &sprites[i + 1..] {
+                let overlap = a.intersect(*b);
+                if overlap.width() > 0.0 && overlap.height() > 0.0 && az == bz {
+                    assert_eq!(ac, bc, "{a:?} and {b:?} overlap at depth {az}");
+                }
+            }
+        }
+        sprites.len()
+    }
+
+    #[test]
+    fn glass_corners_have_one_order() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(3, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(1, 1));
+
+        assert!(assert_overlaps_ordered::<MoveRangeHighlight>(&mut app) > 0);
+        assert_eq!(
+            assert_overlaps_ordered::<AttackTargetHighlight>(&mut app),
+            5
+        );
+    }
+
+    /// The arrow's tip lies on the ghost's tile, on the ghost's layer: the
+    /// ghost needs a depth of its own to stand over it.
+    #[test]
+    fn the_ghost_stands_over_the_arrow_tip() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        let map = app.world().resource::<GameMap>();
+        let unit = VisualFootprint {
+            width: 23.0,
+            height: 24.0,
+            z_index: DrawLayer::UNIT,
+        };
+        for position in [Pos::new(0, 0), Pos::new(2, 3), Pos::new(4, 4)] {
+            let ghost = ghost_translation(&unit, position, map).z;
+            let tip = position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, position, map).z;
+            assert!(ghost > tip, "{position:?}: ghost at {ghost}, tip at {tip}");
+        }
     }
 
     /// How many enemies the board is marking, counted off the paint itself.

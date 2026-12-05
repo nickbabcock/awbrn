@@ -630,6 +630,13 @@ const BLIND_DOT_PITCH: f32 = 4.0;
 /// a rendering fault rather than as a line style.
 const VISION_DASH: f32 = TILE_SIZE / 5.0;
 
+/// How far over the firing band the sight field sits. Where the two boundaries
+/// run along one edge, the dashes lie on the solid line and the line shows in
+/// their gaps; at one depth the renderer would stack them in no set order.
+/// Under half a row's depth bias, and under the gap between a line and its
+/// casing, so every line still sits over every casing.
+const VISION_OVER_FIRE_Z: f32 = 0.0005;
+
 /// Where the edge at `index` sits, relative to the middle of its tile.
 fn edge_offset(index: usize) -> Vec3 {
     let half = (TILE_SIZE - OUTLINE_WIDTH) * 0.5;
@@ -733,7 +740,7 @@ pub(crate) fn sync_vision_outline(
                     InspectionVisionOutline,
                     VISION_OUTLINE_COLOR,
                     size,
-                    center + offset + slide,
+                    center + offset + slide + Vec3::Z * VISION_OVER_FIRE_Z,
                 );
             }
         }
@@ -752,7 +759,7 @@ pub(crate) fn sync_vision_outline(
                 InspectionVisionOutline,
                 BLIND_STIPPLE_COLOR,
                 Vec2::splat(BLIND_DOT),
-                center + Vec3::new(column, row, OUTLINE_Z),
+                center + Vec3::new(column, row, OUTLINE_Z + VISION_OVER_FIRE_Z),
             );
         }
     }
@@ -821,17 +828,24 @@ pub(crate) fn sync_inspection_move_glass(
             } else {
                 Vec2::new(OUTLINE_WIDTH, TILE_SIZE)
             };
-            // The light edge falls on the sides that face the light, exactly as
-            // the selection's own glass does.
-            let color = if index < 2 {
-                super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE
+            // The light edge falls on the sides that face the light, and the
+            // dark one over it where they cross, exactly as the selection's own
+            // glass does.
+            let (color, z) = if index < 2 {
+                (
+                    super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE,
+                    super::visuals::LIGHT_EDGE_Z,
+                )
             } else {
-                super::visuals::MOVE_RANGE_GLASS_DARK_EDGE
+                (
+                    super::visuals::MOVE_RANGE_GLASS_DARK_EDGE,
+                    super::visuals::DARK_EDGE_Z,
+                )
             };
             commands.spawn((
                 InspectionMoveGlass,
                 Sprite::from_color(color, size),
-                Transform::from_translation(center + edge_offset(index) - Vec3::Z * 0.01),
+                Transform::from_translation(center + edge_offset(index).with_z(z)),
             ));
         }
     }

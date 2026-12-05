@@ -25,5 +25,6 @@ dist-ssr
 *.sw?
 
 src/wasm
+src/wasm_bevy
 public/assets/textures
 public/assets/data

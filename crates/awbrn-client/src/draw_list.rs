@@ -20,9 +20,11 @@
 //! and the backend brings its own pixels; an image made in memory is sent as
 //! pixels; an image loaded by path without a key is hidden.
 //!
+//! The web applier replays frames that `tests/scene_baseline/draw_list.rs`
+//! drains into `web/test/fixtures/draw_list`, and must end on the same model.
+//!
 //! Left for later: as in Bevy, atlas layouts are read when a sprite changes,
-//! not when they do; and the wasm export is tested from Rust only, until a JS
-//! applier has a fixture.
+//! not when they do.
 
 use crate::core::view::{ViewTransform, Viewport};
 use crate::textures::{KeyedTextures, TextureKey};
