@@ -570,6 +570,7 @@ dependencies = [
  "awbw-types",
  "awvm",
  "insta",
+ "js-sys",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

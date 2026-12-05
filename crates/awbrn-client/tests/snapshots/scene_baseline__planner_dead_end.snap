@@ -6,7 +6,7 @@ camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
-drawn=1472
+drawn=1476
 AttackTargetHighlight | blank rgba(1,0.68,0.7,0.95) size=(16,1) shown at=(-16,63.5,5.018)
 AttackTargetHighlight | blank rgba(1,0.68,0.7,0.95) size=(1,16) shown at=(-23.5,56,5.018)
 AttackTargetHighlight | blank rgba(0.95,0.1,0.12,0.55) size=(16,16) shown at=(-16,56,3.008)
@@ -114,7 +114,11 @@ ProposedPathArrow | blank rgba(0.06,0.05,0.08,1) size=(1,1) shown at=(-5.5,11.5,
 ProposedPathArrow | blank rgba(0.06,0.05,0.08,1) size=(1,1) shown at=(-3.5,11.5,6.3)
 ProposedPathArrow | blank rgba(0.06,0.05,0.08,1) size=(1,1) shown at=(-6.5,10.5,6.3)
 ProposedPathArrow | blank rgba(0.06,0.05,0.08,1) size=(1,1) shown at=(-2.5,10.5,6.3)
-ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(1,1,1,0.45) shown at=(0,8,3.75)
+ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(0,9,2.42)
+ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(-1,8,2.41)
+ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] white shown at=(0,8,2.75)
+ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(1,8,2.4)
+ProposedPathArrow | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(0,7,2.43)
 RefusalMark | blank rgba(1,0.22,0.18,1) size=(1,1) shown at=(-6.5,-1.5,6.6)
 RefusalMark | blank rgba(1,0.22,0.18,1) size=(1,1) shown at=(-2.5,-1.5,6.6)
 RefusalMark | blank rgba(1,0.22,0.18,1) size=(1,1) shown at=(-5.5,-2.5,6.6)

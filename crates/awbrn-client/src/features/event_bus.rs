@@ -385,6 +385,8 @@ pub enum RefusalReason {
     /// Nothing the rules offer ends a move there, for any other reason: a
     /// unit that cannot stay on its own tile, or a menu that came back empty.
     NoOrders,
+    /// The tile is past where the unit can go this turn.
+    OutOfRange,
 }
 
 /// The player asked, from the board, to end the turn.
@@ -613,6 +615,7 @@ pub enum UnitOrder {
     Unload {
         cargo_id: u32,
         #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
+        #[serde(with = "awbrn_map::xy::vec")]
         tiles: Vec<Pos>,
     },
     Delete,
@@ -628,6 +631,7 @@ pub struct UnitActionsChanged {
         target_family = "wasm",
         tsify(optional, type = "{ x: number; y: number }")
     )]
+    #[serde(default, with = "awbrn_map::xy::option")]
     pub destination: Option<Pos>,
     pub options: Vec<UnitActionOption>,
     /// Which order to highlight first. A drag released on an enemy is explicit
@@ -676,6 +680,7 @@ pub enum Dismissal {
 pub struct MoveCommandRequested {
     pub unit_id: u32,
     #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
+    #[serde(with = "awbrn_map::xy::vec")]
     pub path: Vec<Pos>,
     pub action: PostMoveAction,
 }
@@ -688,6 +693,7 @@ pub struct UnloadCommandRequested {
     pub transport_id: u32,
     pub cargo_id: u32,
     #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
+    #[serde(with = "awbrn_map::xy")]
     pub position: Pos,
 }
 
@@ -896,6 +902,74 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<AttackPreviewChanged>(unsent).unwrap(),
             cleared
+        );
+    }
+
+    /// A tile goes to the page as the `{x, y}` its declarations promise, as
+    /// every other tile the board sends does, not as the `[x, y]` pair the
+    /// rules' own coordinate is written as.
+    #[test]
+    fn tiles_go_to_the_page_as_points() {
+        let menu = UnitActionsChanged {
+            destination: Some(Pos::new(2, 5)),
+            options: vec![UnitActionOption::plain(
+                "Unload",
+                UnitOrder::Unload {
+                    cargo_id: 7,
+                    tiles: vec![Pos::new(1, 5), Pos::new(2, 6)],
+                },
+            )],
+            preselected: None,
+            attacker: None,
+            anchor: None,
+            opens_with_caret: true,
+            armed: None,
+            aim: None,
+        };
+        let sent = serde_json::to_value(&menu).unwrap();
+        assert_eq!(sent["destination"], json!({ "x": 2, "y": 5 }));
+        assert_eq!(
+            sent["options"][0]["action"]["tiles"],
+            json!([{ "x": 1, "y": 5 }, { "x": 2, "y": 6 }])
+        );
+        let closed = UnitActionsChanged {
+            destination: None,
+            ..menu
+        };
+        assert_eq!(
+            serde_json::to_value(&closed).unwrap()["destination"],
+            json!(null)
+        );
+        assert_eq!(
+            serde_json::from_value::<UnitActionsChanged>(serde_json::to_value(&closed).unwrap())
+                .unwrap(),
+            closed
+        );
+        // The page's type lets the key go unsent, which reads as no menu.
+        let mut unsent = serde_json::to_value(&closed).unwrap();
+        unsent.as_object_mut().unwrap().remove("destination");
+        assert_eq!(
+            serde_json::from_value::<UnitActionsChanged>(unsent).unwrap(),
+            closed
+        );
+
+        let order = MoveCommandRequested {
+            unit_id: 3,
+            path: vec![Pos::new(0, 1), Pos::new(1, 1)],
+            action: PostMoveAction::Capture,
+        };
+        assert_eq!(
+            serde_json::to_value(&order).unwrap()["path"],
+            json!([{ "x": 0, "y": 1 }, { "x": 1, "y": 1 }])
+        );
+        let unload = UnloadCommandRequested {
+            transport_id: 4,
+            cargo_id: 7,
+            position: Pos::new(3, 2),
+        };
+        assert_eq!(
+            serde_json::to_value(&unload).unwrap()["position"],
+            json!({ "x": 3, "y": 2 })
         );
     }
 }

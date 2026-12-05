@@ -22,11 +22,20 @@ export const pageLayout = stylex.defineConsts({
   topBarHeight: "56px",
   topBarHeightPhone: "52px",
   tabBarHeight: "64px",
+  /** The phone's tab bar stands over the page (`TabBar`). */
+  tabBarLayer: 40,
+  /**
+   * What stands over the tab bar while it is up: orders at the foot of a
+   * phone's page, which a sheet would have covered the tab bar for.
+   */
+  overTabBarLayer: 41,
   /** Where a page sets its rail beside its main column. */
   desktopMedia: "@media (min-width: 1181px)",
   belowRailMedia: "@media (max-width: 1180px)",
   tabletMedia: "@media (min-width: 721px) and (max-width: 1180px)",
   phoneMedia: "@media (max-width: 720px)",
+  /** The narrowest phones, about 360px wide, where a row of figures is tight. */
+  narrowestPhoneMedia: "@media (max-width: 379px)",
   /**
    * A phone, split three ways that never overlap and leave no gap, for a
    * style that differs between them (StyleX does not keep overlapping
@@ -42,6 +51,16 @@ export const pageLayout = stylex.defineConsts({
   coarseMedia: "@media (pointer: coarse)",
   /** A laptop's height, where the map editor's rail tightens. */
   shortMedia: "@media (max-height: 820px)",
+  /**
+   * A match rail too short for two army cards, a replay's viewpoint, the view
+   * block and a line of the log as they stand: the cards tighten.
+   */
+  railShortMedia: "@media (max-height: 940px)",
+  /**
+   * Shorter still, a laptop at 125%: the view block folds its minimap away,
+   * and the rail's blocks and the cards' figures tighten.
+   */
+  railShorterMedia: "@media (max-height: 780px)",
   /**
    * Hover tones live only under this, so a tap never leaves one behind; pair
    * each with the same tone on `:active` for touch.

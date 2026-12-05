@@ -27,13 +27,19 @@ export function formatBracket(bracket: DamageBracket): string {
  * given as "back" or "first". A commander who answers first inverts the
  * exchange, and there is no other way to learn that from the row.
  */
-export function engagementLabel(name: string, forecast: AttackForecast): string {
+export function engagementLabel(
+  name: string,
+  forecast: AttackForecast,
+  tile?: { x: number; y: number },
+): string {
   const target = forecast.target;
   const isBound = forecast.assumesFullHealth;
+  // The tile tells two targets of one kind and health apart.
+  const on = tile ? ` on ${tile.x + 1}, ${tile.y + 1}` : "";
   const who =
     target.type === "unit"
-      ? `${getFactionByCode(target.factionCode)?.displayName ?? target.factionCode} ${target.name}${isBound ? ", health hidden" : ` at ${target.health} HP`}`
-      : target.name;
+      ? `${getFactionByCode(target.factionCode)?.displayName ?? target.factionCode} ${target.name}${on}${isBound ? ", health hidden" : ` at ${target.health} HP`}`
+      : `${target.name}${on}`;
   // Against hidden health neither kill can be known, so neither is claimed.
   const destroys = forecast.destroys && !isBound;
   const outcome = destroys

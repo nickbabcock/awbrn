@@ -22,6 +22,7 @@ import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { IconBack, IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { canZoomWay, markZoomAsked } from "#/matches/components/zoom_asks.ts";
@@ -37,10 +38,9 @@ import {
   type TableMeasure,
 } from "#/matches/components/table_layout.ts";
 import { isStillAsking, isWholeMapShowing } from "#/matches/components/whole_map.ts";
+import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 
-/** A tile is 16 map pixels; the camera opens at 2x, so 32 CSS px. */
-export const TILE_PX = 16;
-export const OPENING_SCALE = 2;
+export { OPENING_SCALE, TILE_PX };
 /** The furthest a desktop board opens: the engine's own zoom limit. */
 const MAX_OPENING_SCALE = 4;
 
@@ -127,22 +127,32 @@ const useWholeMapAsk = create<{
 export function useWholeMap(runner: GameRunner) {
   const asked = useWholeMapAsk((state) => state.asked);
   const setAsked = useWholeMapAsk((state) => state.setAsked);
-  const view = useBoardView();
-  const bv = view.bv;
+  // Only what the keys read, each held by value: the page that holds these
+  // keys does not draw again on every frame the camera moves.
+  const hasView = useGameStore((state) => state.boardView !== null);
+  const wholeMap = useGameStore((state) => state.boardView?.wholeMap ?? false);
+  const wholeMapAsks = useGameStore((state) => state.boardView?.wholeMapAsks ?? 0);
+  const mapFits = useGameStore((state) =>
+    state.boardView === null ? false : viewHoldsMap(state.boardView),
+  );
+  const canZoomOut = useGameStore((state) => canZoomWay(state.boardView, -1));
+  const bv = hasView ? { wholeMap, wholeMapAsks } : null;
 
+  const isStill = isStillAsking(asked, bv);
   useEffect(() => {
-    if (asked !== null && !isStillAsking(asked, bv)) setAsked(null);
-  }, [asked, bv, setAsked]);
+    if (asked !== null && !isStill) setAsked(null);
+  }, [asked, isStill, setAsked]);
 
   const isWhole = isWholeMapShowing(bv, asked);
   const open = useCallback(() => {
-    if (bv === null) return;
-    setAsked(bv.wholeMapAsks);
+    const view = useGameStore.getState().boardView;
+    if (view === null) return;
+    setAsked(view.wholeMapAsks);
     void runner.fitBoard().catch((error: unknown) => {
       console.error("Error showing the whole map:", error);
       setAsked(null);
     });
-  }, [bv, runner, setAsked]);
+  }, [runner, setAsked]);
   const back = useCallback(() => {
     setAsked(null);
     void runner.restoreView().catch((error: unknown) => {
@@ -158,7 +168,7 @@ export function useWholeMap(runner: GameRunner) {
      * board is at the whole map's scale, which may leave out a strip at the
      * edges to show the map larger.
      */
-    isAvailable: isWhole || (bv !== null && !view.mapFits && view.canZoomOut),
+    isAvailable: isWhole || (hasView && !mapFits && canZoomOut),
     open,
     toggle: isWhole ? back : open,
   };
@@ -242,6 +252,52 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         xstyle={[styles.key, styles.frame]}
       />
     </HStack>
+  );
+}
+
+/** One of the rail's blocks under the armies, ruled off from the next. */
+export function RailSection({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <section aria-label={label} {...stylex.props(styles.railSection)}>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * The rail's view block, for a board with no side column of its own: the
+ * tile pointed at, the zoom keys and the locator.
+ *
+ * The tile's line keeps its place while no tile is pointed at, so the log
+ * under it holds still as the pointer comes and goes. A short window folds the
+ * locator away before the log is squeezed past a line: the zoom keys and the
+ * whole map key still find the way.
+ */
+export function RailView({
+  children,
+  locator,
+  runner,
+  tile,
+}: {
+  /** Anything the view block carries under its keys. */
+  children?: ReactNode;
+  locator: ReactNode;
+  runner: GameRunner;
+  tile: ReactNode;
+}) {
+  return (
+    <RailSection label="View">
+      <Stack as="span" xstyle={styles.tileSlot}>
+        {tile}
+      </Stack>
+      <BoardKeys runner={runner} />
+      {locator ? (
+        <Stack as="span" xstyle={styles.locatorSlot}>
+          {locator}
+        </Stack>
+      ) : null}
+      {children}
+    </RailSection>
   );
 }
 
@@ -643,8 +699,37 @@ export function useOpeningView(runner: GameRunner, layout: TableLayout, board: u
 }
 
 const styles = stylex.create({
+  // A short window tightens the blocks with the cards above them.
+  railSection: {
+    display: "grid",
+    flexShrink: 0,
+    gap: {
+      default: spacingVars["--spacing-3"],
+      [pageLayout.railShorterMedia]: spacingVars["--spacing-2"],
+    },
+    paddingBlock: {
+      default: awbrnVars.spacing3_5,
+      [pageLayout.railShorterMedia]: spacingVars["--spacing-2"],
+    },
+    paddingInline: spacingVars["--spacing-4"],
+    borderBlockEndColor: awbrnVars.ink800,
+    borderBlockEndStyle: "solid",
+    borderBlockEndWidth: borderVars["--border-width"],
+  },
+  // The tile line's room is kept while it comes and goes, however short the
+  // rail: the keys under it must not move as the pointer crosses the board.
+  tileSlot: {
+    display: "grid",
+    minBlockSize: matchLayout.target,
+  },
+  locatorSlot: {
+    display: { default: "grid", [pageLayout.railShorterMedia]: "none" },
+  },
+  // A column beside the board can be narrower than the keys' one line: they
+  // wrap inside it rather than running under the rail.
   keys: {
     display: "flex",
+    flexWrap: "wrap",
     alignItems: "center",
     flexShrink: 0,
     gap: spacingVars["--spacing-1-5"],

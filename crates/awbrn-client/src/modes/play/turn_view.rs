@@ -7,7 +7,7 @@
 
 use crate::core::coords::tile_center_world_position;
 use crate::core::view::{ViewTransform, Viewport};
-use crate::features::camera::{BoardHome, CameraCommand, CameraSteering, frame_places};
+use crate::features::camera::{BoardHome, CameraCommand, CameraSteering, frame_army};
 use crate::loading::ReloadedLiveMatch;
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
@@ -16,6 +16,7 @@ use awbrn_bevy::world::{CarriedBy, Faction, GameMap, Unit, UnitActive};
 use awbrn_types::{GraphicalTerrain, PlayerFaction, Property};
 use awvm::event::PublicEventKind;
 use awvm::semantic::{ObservedEvent, ObservedTransition, PlayerId};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 /// What the camera has framed of the match so far.
@@ -110,6 +111,22 @@ type ArmyQueryItem<'a> = (
     Has<CarriedBy>,
 );
 
+/// Whose eyes the board is seen through, and whose turn it is.
+#[derive(SystemParam)]
+pub(crate) struct ArmyViewpoint<'w> {
+    viewpoint: Option<Res<'w, ReplayViewpoint>>,
+    replay_state: Option<Res<'w, ReplayState>>,
+    registry: Option<Res<'w, ReplayPlayerRegistry>>,
+}
+
+/// The board and how much of it the view shows.
+#[derive(SystemParam)]
+pub(crate) struct BoardSight<'w> {
+    game_map: Res<'w, GameMap>,
+    viewport: Res<'w, Viewport>,
+    view: Res<'w, ViewTransform>,
+}
+
 /// Frame the player's army when the board opens, and again when their turn
 /// begins.
 ///
@@ -126,12 +143,8 @@ type ArmyQueryItem<'a> = (
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_army_on_turn(
     mut turn_view: ResMut<TurnView>,
-    viewpoint: Option<Res<ReplayViewpoint>>,
-    replay_state: Option<Res<ReplayState>>,
-    registry: Option<Res<ReplayPlayerRegistry>>,
-    game_map: Res<GameMap>,
-    viewport: Res<Viewport>,
-    view: Res<ViewTransform>,
+    seen: ArmyViewpoint,
+    sight: BoardSight,
     lock: Res<ReplayAdvanceLock>,
     steering: CameraSteering,
     units: Query<ArmyQueryItem<'static>, With<Unit>>,
@@ -140,7 +153,13 @@ pub(crate) fn frame_army_on_turn(
     mut world_commands: Commands,
     mut commands: MessageWriter<CameraCommand>,
 ) {
-    let (Some(viewpoint), Some(replay_state), Some(registry)) = (viewpoint, replay_state, registry)
+    let BoardSight {
+        game_map,
+        viewport,
+        view,
+    } = sight;
+    let (Some(viewpoint), Some(replay_state), Some(registry)) =
+        (seen.viewpoint, seen.replay_state, seen.registry)
     else {
         return;
     };
@@ -184,6 +203,7 @@ pub(crate) fn frame_army_on_turn(
             .map(|(faction, position, active, carried)| (faction.0, position.0, active, carried)),
         &game_map,
     );
+    let anchor = army_base(army, &game_map);
     if opening {
         if let Some(reloaded) = reloaded {
             world_commands.remove_resource::<ReloadedLiveMatch>();
@@ -198,13 +218,12 @@ pub(crate) fn frame_army_on_turn(
             return;
         }
         if !places.is_empty() {
-            home.open_on(places);
+            home.open_on(places, anchor);
         }
         return;
     }
-    let view_world = viewport.size / view.scale.max(f32::EPSILON);
-    if let Some(world) = frame_places(&places, view_world) {
-        commands.write(CameraCommand::Focus { world, ease: true });
+    if let Some(center) = frame_army(&places, anchor, &game_map, &viewport, view.scale) {
+        commands.write(CameraCommand::Frame { center, ease: true });
     }
 }
 
@@ -236,11 +255,31 @@ fn army_places(
         .collect()
 }
 
+/// Where the army of `army` is based, in world units: its headquarters, or
+/// without one its first factory.
+fn army_base(army: PlayerFaction, game_map: &GameMap) -> Option<Vec2> {
+    let owned = |wanted: fn(&Property) -> bool| {
+        game_map
+            .iter()
+            .find_map(|(position, terrain)| match terrain {
+                GraphicalTerrain::Property(property)
+                    if wanted(&property)
+                        && property.faction() == awbrn_types::Faction::Player(army) =>
+                {
+                    Some(tile_center_world_position(position, game_map).to_vec2())
+                }
+                _ => None,
+            })
+    };
+    owned(|property| matches!(property, Property::HQ(_)))
+        .or_else(|| owned(|property| matches!(property, Property::Base(_))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::coords::TILE_SIZE;
-    use crate::features::camera::CameraDrag;
+    use crate::features::camera::{CameraDrag, frame_places};
     use awbrn_map::{AwbrnMap, Pos};
 
     const TILE: f32 = TILE_SIZE;
@@ -251,7 +290,7 @@ mod tests {
         let view = Vec2::new(10.0 * TILE, 8.0 * TILE);
 
         assert_eq!(
-            frame_places(&units, view),
+            frame_places(&units, None, view),
             Some(Vec2::new(2.0 * TILE, -TILE))
         );
     }
@@ -267,12 +306,73 @@ mod tests {
         ];
         let view = Vec2::new(10.0 * TILE, 8.0 * TILE);
 
-        assert_eq!(frame_places(&units, view), Some(Vec2::new(TILE, TILE)));
+        assert_eq!(
+            frame_places(&units, None, view),
+            Some(Vec2::new(TILE, TILE))
+        );
+    }
+
+    #[test]
+    fn groups_as_large_are_settled_toward_the_armys_base() {
+        // A lone unit in each corner, none of which a view takes in with
+        // another.
+        let units = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(30.0 * TILE, 0.0),
+            Vec2::new(0.0, -30.0 * TILE),
+            Vec2::new(30.0 * TILE, -30.0 * TILE),
+        ];
+        let view = Vec2::new(10.0 * TILE, 8.0 * TILE);
+        let base = Vec2::new(28.0 * TILE, -27.0 * TILE);
+
+        assert_eq!(frame_places(&units, Some(base), view), Some(units[3]));
+        assert_eq!(frame_places(&units, None, view), Some(units[0]));
+    }
+
+    #[test]
+    fn an_army_is_based_at_its_headquarters_or_else_its_first_factory() {
+        let board = |headquarters: Option<Pos>| {
+            let mut map =
+                AwbrnMap::new(awbrn_map::Dimensions::new(10, 10), GraphicalTerrain::Plain);
+            let base = |faction| GraphicalTerrain::Property(Property::Base(faction));
+            let ours = awbrn_types::Faction::Player(PlayerFaction::OrangeStar);
+            map.set_terrain(Pos::new(1, 1), base(awbrn_types::Faction::Neutral));
+            map.set_terrain(
+                Pos::new(6, 2),
+                base(awbrn_types::Faction::Player(PlayerFaction::BlueMoon)),
+            );
+            map.set_terrain(Pos::new(3, 4), base(ours));
+            map.set_terrain(Pos::new(7, 7), base(ours));
+            if let Some(at) = headquarters {
+                map.set_terrain(
+                    at,
+                    GraphicalTerrain::Property(Property::HQ(PlayerFaction::OrangeStar)),
+                );
+            }
+            let mut game_map = GameMap::default();
+            game_map.set(map);
+            game_map
+        };
+        let at = |x, y, game_map: &GameMap| {
+            Some(tile_center_world_position(Pos::new(x, y), game_map).to_vec2())
+        };
+
+        let factories = board(None);
+        assert_eq!(
+            army_base(PlayerFaction::OrangeStar, &factories),
+            at(3, 4, &factories)
+        );
+        assert_eq!(army_base(PlayerFaction::YellowComet, &factories), None);
+        let headquarters = board(Some(Pos::new(8, 8)));
+        assert_eq!(
+            army_base(PlayerFaction::OrangeStar, &headquarters),
+            at(8, 8, &headquarters)
+        );
     }
 
     #[test]
     fn no_army_is_no_focus() {
-        assert_eq!(frame_places(&[], Vec2::splat(100.0)), None);
+        assert_eq!(frame_places(&[], None, Vec2::splat(100.0)), None);
     }
 
     fn turn_app() -> App {
@@ -336,6 +436,17 @@ mod tests {
         tile_center_world_position(at, app.world().resource::<GameMap>()).to_vec2()
     }
 
+    /// Where the view rests on the unit at `at`: on it, as near as the map's
+    /// edge lets it.
+    fn rest_on(app: &App, at: Pos) -> Vec2 {
+        crate::features::camera::focus_within_map(
+            center(app, at),
+            app.world().resource::<GameMap>(),
+            app.world().resource::<Viewport>(),
+            app.world().resource::<ViewTransform>().scale,
+        )
+    }
+
     fn begin_turn(app: &mut App) {
         app.world_mut()
             .resource_mut::<ReplayState>()
@@ -376,8 +487,8 @@ mod tests {
         app.update();
         assert_eq!(
             sent(&mut app),
-            [CameraCommand::Focus {
-                world: center(&app, Pos::new(4, 3)),
+            [CameraCommand::Frame {
+                center: rest_on(&app, Pos::new(4, 3)),
                 ease: true
             }]
         );
@@ -394,8 +505,8 @@ mod tests {
         app.update();
         assert_eq!(
             sent(&mut app),
-            [CameraCommand::Focus {
-                world: center(&app, Pos::new(25, 25)),
+            [CameraCommand::Frame {
+                center: rest_on(&app, Pos::new(25, 25)),
                 ease: true
             }]
         );
@@ -424,8 +535,8 @@ mod tests {
         app.update();
         assert_eq!(
             sent(&mut app),
-            [CameraCommand::Focus {
-                world: center(&app, Pos::new(2, 3)),
+            [CameraCommand::Frame {
+                center: rest_on(&app, Pos::new(2, 3)),
                 ease: true
             }]
         );
@@ -448,9 +559,8 @@ mod tests {
             app.update();
             sent(&mut app)
         };
-        let framed = [CameraCommand::Focus {
-            world: tile_center_world_position(Pos::new(2, 3), turn_app().world().resource())
-                .to_vec2(),
+        let framed = [CameraCommand::Frame {
+            center: rest_on(&turn_app(), Pos::new(2, 3)),
             ease: true,
         }];
         // The rival's turn when it went, the player's when it came back.
@@ -481,8 +591,8 @@ mod tests {
     #[test]
     fn a_reload_frames_a_turn_by_the_live_match_not_the_reviewed_board() {
         let army = |app: &App| {
-            [CameraCommand::Focus {
-                world: center(app, Pos::new(2, 3)),
+            [CameraCommand::Frame {
+                center: rest_on(app, Pos::new(2, 3)),
                 ease: true,
             }]
         };
@@ -530,8 +640,8 @@ mod tests {
         // It drops again before the first reload has opened.
         assert_eq!(
             reload_onto(&mut app, "me"),
-            [CameraCommand::Focus {
-                world: center(&app, Pos::new(2, 3)),
+            [CameraCommand::Frame {
+                center: rest_on(&app, Pos::new(2, 3)),
                 ease: true,
             }]
         );

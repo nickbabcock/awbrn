@@ -14,7 +14,7 @@ use awbrn_client::{
     core::coords::LogicalPx,
     core::view::PointerInput,
     editor_document, editor_is_open,
-    features::{CameraCommand, ReducedMotion, input::PointerIsCoarse},
+    features::{BoardCover, CameraCommand, ReducedMotion, input::PointerIsCoarse},
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -758,6 +758,24 @@ impl BevyApp {
                 .resource_mut::<PointerIsCoarse>()
                 .set_if_neq(PointerIsCoarse(true));
         }
+    }
+
+    /// Say how much of the canvas's foot the page covers, in logical
+    /// pixels, such as a phone's orders risen over the board. While it is
+    /// more than nothing, the board frames the destination being ordered,
+    /// and what it fires on, in the part left, and may rest that far past
+    /// its bottom edge to do it. Nothing covered (0) lets it back.
+    #[wasm_bindgen]
+    pub fn set_board_cover(&mut self, bottom: f32) {
+        let bottom = if bottom.is_finite() {
+            bottom.max(0.0)
+        } else {
+            0.0
+        };
+        self.app
+            .world_mut()
+            .resource_mut::<BoardCover>()
+            .set_if_neq(BoardCover { bottom });
     }
 
     /// Paint the canvas outside the map in this sRGB color, with `alpha`

@@ -63,8 +63,8 @@ describe("a live match's log", () => {
     expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
       null,
       null,
-      "Ends turn",
-      "Ends turn",
+      "Ended turn",
+      "Ended turn",
       null,
     ]);
     expect(log[2]).toMatchObject({ day: 1, actingSlot: 0 });
@@ -100,8 +100,8 @@ describe("a live match's log with the actions this page saw", () => {
       { day: 1, actingSlot: 0, activeSlot: 0 },
       { day: 1, actingSlot: 0, activeSlot: 1 },
     ]);
-    const moved: ActionSummary = { unit: "infantry", verb: "Moves", tile: { x: 11, y: 3 } };
-    const waited: ActionSummary = { unit: "tank", verb: "Waits", tile: { x: 1, y: 1 } };
+    const moved: ActionSummary = { unit: "infantry", verb: "Moved", tile: { x: 11, y: 3 } };
+    const waited: ActionSummary = { unit: "tank", verb: "Waited", tile: { x: 1, y: 1 } };
     const log = withSeenActions(
       live,
       new Map([
@@ -111,9 +111,9 @@ describe("a live match's log with the actions this page saw", () => {
     );
     expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
       null,
-      "Moves",
+      "Moved",
       null,
-      "Ends turn",
+      "Ended turn",
     ]);
     expect(log[1]?.summary).toEqual(moved);
     expect(withSeenActions(live, new Map())).toEqual(live);

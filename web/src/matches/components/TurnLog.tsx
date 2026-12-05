@@ -19,6 +19,7 @@ import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import { rowWords, summaryWords } from "./board_announcements.ts";
 import { actionDay, dayLines, logDays, type LogBoundary, type LogLine } from "./turn_log.ts";
 
 /**
@@ -185,10 +186,74 @@ function LogList({
 }) {
   const listRef = useRef<HTMLOListElement>(null);
 
-  // The lifted line stays in view as the reading moves through the day.
+  // The lifted line stays in view as the reading moves through the day, and
+  // as the list is given more or less room. The list scrolls, not the column
+  // it stands in: `scrollIntoView` would scroll both, and take the army above
+  // it out of view with each line. What counts as in view is the part of the
+  // list the column shows. The rail is laid out to fit, so the column scrolls
+  // only where it cannot; there, while the column shows less than a line of
+  // the list, it moves just far enough to bring the list's foot into view,
+  // until the player scrolls it themselves.
+  const isColumnHeld = useRef(false);
+  // How many times the log has moved the column itself, so a scroll the
+  // player's key did is told from one the log did meanwhile.
+  const columnMoves = useRef(0);
   useEffect(() => {
-    const row = listRef.current?.querySelector<HTMLElement>('[aria-current="step"]');
-    row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const column = listRef.current ? scrollingAncestor(listRef.current) : null;
+    if (!column) return;
+    const hold = () => (isColumnHeld.current = true);
+    // A press on the column itself is on its scrollbar; one on a line is a seek.
+    const onPress = (event: PointerEvent) => {
+      if (event.target === column) hold();
+    };
+    // Only a key that scrolls the column holds it: Space presses a key, and
+    // the locator takes its arrows. A key's scroll starts on a later frame,
+    // and may ease, so it is looked for two frames on.
+    const onKey = (event: KeyboardEvent) => {
+      if (!SCROLL_KEYS.has(event.key) || event.defaultPrevented) return;
+      if (listRef.current?.contains(event.target as Node)) return;
+      const from = column.scrollTop;
+      const moves = columnMoves.current;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (column.scrollTop !== from && columnMoves.current === moves) hold();
+        }),
+      );
+    };
+    column.addEventListener("wheel", hold, { passive: true });
+    column.addEventListener("touchmove", hold, { passive: true });
+    column.addEventListener("pointerdown", onPress);
+    column.addEventListener("keydown", onKey);
+    return () => {
+      column.removeEventListener("wheel", hold);
+      column.removeEventListener("touchmove", hold);
+      column.removeEventListener("pointerdown", onPress);
+      column.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const keep = () => {
+      if (keepLiftedInView(list, !isColumnHeld.current)) columnMoves.current += 1;
+    };
+    keep();
+    // Once more when the page has drawn round the list and its type has
+    // loaded, which can move the list without resizing it.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(keep);
+    });
+    let isGone = false;
+    void document.fonts.ready.then(() => {
+      if (!isGone) keep();
+    });
+    const observer = new ResizeObserver(keep);
+    observer.observe(list);
+    return () => {
+      isGone = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [currentIndex]);
 
   // Rows are kept from one moment to the next, so a drag redraws only the
@@ -204,6 +269,7 @@ function LogList({
         const army = armyFor(armies, line.actingSlot);
         return (
           <LogRow
+            armyName={army?.name ?? null}
             factionCode={army?.entry.displayFactionCode ?? null}
             index={line.index}
             isDisabled={isDisabled}
@@ -222,7 +288,73 @@ function LogList({
   );
 }
 
+/** Keys that scroll whatever holds the keyboard. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+/**
+ * Scroll the list so its lifted line is in view, and the column, if it must
+ * and may. Says whether it moved the column.
+ */
+function keepLiftedInView(list: HTMLElement, mayMoveColumn: boolean): boolean {
+  const row = list.querySelector<HTMLElement>('[aria-current="step"]');
+  if (!row) return false;
+  let shown = shownPart(list);
+  let hasMovedColumn = false;
+  if (mayMoveColumn && shown.bottom - shown.top < row.offsetHeight) {
+    hasMovedColumn = revealFoot(list);
+    shown = shownPart(list);
+  }
+  const place = row.getBoundingClientRect();
+  const delta =
+    place.top < shown.top
+      ? place.top - shown.top
+      : place.bottom > shown.bottom
+        ? Math.min(place.bottom - shown.bottom, place.top - shown.top)
+        : 0;
+  if (delta !== 0) list.scrollTop += delta;
+  return hasMovedColumn;
+}
+
+/** The part of `element` its scrolling ancestors and the window leave in view. */
+function shownPart(element: HTMLElement): { top: number; bottom: number } {
+  const own = element.getBoundingClientRect();
+  let top = own.top;
+  let bottom = Math.min(own.bottom, window.innerHeight);
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    if (getComputedStyle(at).overflowY === "visible") continue;
+    const clip = at.getBoundingClientRect();
+    top = Math.max(top, clip.top);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  return { top, bottom };
+}
+
+/**
+ * Scroll the nearest scrolling ancestor of `element` just far enough to bring
+ * its foot into view, or as far as it goes. Says whether it scrolled.
+ */
+function revealFoot(element: HTMLElement): boolean {
+  const column = scrollingAncestor(element);
+  if (!column || column.scrollHeight <= column.clientHeight) return false;
+  const fold = Math.min(column.getBoundingClientRect().bottom, window.innerHeight);
+  const below = element.getBoundingClientRect().bottom - fold;
+  if (below <= 0) return false;
+  const from = column.scrollTop;
+  column.scrollTop += Math.ceil(below);
+  return column.scrollTop !== from;
+}
+
+/** The nearest ancestor of `element` that scrolls its content. */
+function scrollingAncestor(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const overflow = getComputedStyle(at).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return at;
+  }
+  return null;
+}
+
 const LogRow = memo(function LogRow({
+  armyName,
   factionCode,
   index,
   isDisabled,
@@ -234,6 +366,8 @@ const LogRow = memo(function LogRow({
   summary,
   verb,
 }: {
+  /** The army that acted, which the row's label names as an announcement would. */
+  armyName: string | null;
   factionCode: string | null;
   index: number;
   isDisabled: boolean;
@@ -251,7 +385,7 @@ const LogRow = memo(function LogRow({
     <li>
       <button
         aria-current={isNow ? "step" : undefined}
-        aria-label={`${number}. ${verb}${tile ? ` at ${tile}` : ""}`}
+        aria-label={`${number}. ${summary ? summaryWords(summary, armyName) : verb}`}
         disabled={isDisabled}
         onClick={() => onSeek(index)}
         type="button"
@@ -310,9 +444,10 @@ function LineArt({ factionCode, unit }: { factionCode: string | null; unit: Unit
   return <FactionCrest factionCode={factionCode} size={16} />;
 }
 
-/** What the line says: the action's verb, or who acted where it is not named. */
+/** What the line says: what the action did, or who acted where it is not named. */
 function lineVerb(line: LogLine, army: MatchArmy | null): string {
-  return line.summary?.verb ?? (army ? `${army.name} acted` : "Action");
+  if (line.summary) return rowWords(line.summary);
+  return army ? `${army.name} acted` : "Action";
 }
 
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {
@@ -322,15 +457,16 @@ function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy |
 
 const styles = stylex.create({
   // The log takes what the rail has left under the armies and scrolls inside
-  // it, so the rail foot stays put. Its 160px floor still leaves a five-army
-  // replay its whole ledger in an 800px window.
+  // it, so the rail foot stays put. Its floor is about a line, so the rail
+  // beside a short laptop's board scrolls as little as it can; where it must
+  // scroll, the list brings its foot into view (`revealFoot`).
   log: {
     display: "flex",
     flexDirection: "column",
     flexBasis: 0,
     flexGrow: 1,
     flexShrink: 0,
-    minBlockSize: "160px",
+    minBlockSize: "56px",
     paddingBlockStart: awbrnVars.spacing2_5,
     borderBlockEndColor: awbrnVars.ink800,
     borderBlockEndStyle: "solid",

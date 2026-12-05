@@ -9,9 +9,11 @@ use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::ReducedMotion;
 use crate::features::event_bus::{DestinationRefused, EventSink, RefusalReason, UnitOrder};
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
+use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece};
 use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::course_arrow::{
-    COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, build_course_arrow_spawns, course_arrow_piece,
+    COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, CourseArrowSpriteKind, build_course_arrow_spawns,
+    course_arrow_piece,
 };
 use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::UnitId;
@@ -19,6 +21,7 @@ use awbrn_bevy::world::{CarriedBy, Faction, GameMap, GraphicalHp, Unit};
 use awbrn_content::{UiFrame, UnitOverlay, get_unit_animation_frames, unit_overlay_spec};
 use awbrn_map::Pos;
 use awbrn_types::GraphicalMovement;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -240,12 +243,35 @@ pub struct ProposedPathArrow;
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct DestinationGhost;
 
-/// How solid the unit looks standing on the tile it has not reached yet.
-const GHOST_ALPHA: f32 = 0.45;
+/// How solid the unit looks standing on the tile it is going to: nearly
+/// solid, so it reads as the unit, moved, as AWBW draws it there with the
+/// orders open. The unit left where it stood is the faint one; see
+/// [`LEFT_BEHIND_ALPHA`].
+///
+/// Both renderers blend in linear light, where the ground under a sprite
+/// counts for far more than its alpha says wherever the sprite is darker
+/// than the ground. A unit's outline is its darkest ink, so at an alpha of
+/// four fifths the outline read barely half solid, a mid-tone that let a
+/// blue unit run into the sea. Blended in linear light, this alpha reads as
+/// four fifths does blended in sRGB at the outline, and the lighter body
+/// reads at least as solid.
+const GHOST_ALPHA: f32 = 0.95;
 
-/// Cargo about to be put down is drawn more solid than a moving unit's ghost,
-/// so it holds over dark water.
-const DROP_GHOST_ALPHA: f32 = 0.6;
+/// How solid the unit looks on the tile it is leaving while it stands at
+/// its destination: faint, so the board shows the one unit, moved, and the
+/// tile it came from. Drawn as solid as its ghost, it read as two units.
+const LEFT_BEHIND_ALPHA: f32 = 0.35;
+
+/// A unit drawn faint on the tile it is leaving, and how it was drawn
+/// before.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LeftBehind {
+    color: Color,
+}
+
+/// Cargo about to be put down is drawn as solid as a moving unit's ghost, so
+/// it holds over dark water.
+const DROP_GHOST_ALPHA: f32 = GHOST_ALPHA;
 
 /// The layer the ghost draws on: above the range wash and above the units, so
 /// it reads as the unit having already arrived.
@@ -501,6 +527,24 @@ fn committed_move<'a>(
     })
 }
 
+/// The unit whose ghost stands where it would end up, and that tile: the one
+/// chosen while its orders are open, else the one of the move it was sent
+/// on. A unit that stays where it is has no ghost.
+fn ghosted_destination(
+    pending: &PendingMoveDestination,
+    committed: Option<&CommittedSnapshot>,
+) -> Option<(Entity, Pos)> {
+    pending
+        .0
+        .as_ref()
+        .map(|pending| (pending.unit, pending.origin, pending.destination))
+        .or_else(|| {
+            committed.map(|snapshot| (snapshot.unit, snapshot.origin, snapshot.destination))
+        })
+        .filter(|(_, origin, destination)| origin != destination)
+        .map(|(unit, _, destination)| (unit, destination))
+}
+
 /// Whether the unit of the order last sent has set out on its walk.
 ///
 /// The route and the ghost an order was given with stay up while it is on its
@@ -526,28 +570,55 @@ pub(crate) fn follow_committed_walk(
     walk.set_if_neq(CommittedWalk { unit, set_out });
 }
 
+/// What decides the route the board shows: the one under the pointer, the
+/// one a sent move is walking, or none while cargo is being put down.
+#[derive(SystemParam)]
+pub(crate) struct ShownRoute<'w> {
+    proposed: Res<'w, ProposedMovePath>,
+    drop: Res<'w, DropTargets>,
+    pending: Res<'w, PendingMoveDestination>,
+    committed: Res<'w, CommittedCommand>,
+    phase: Res<'w, PlayUiPhase>,
+    walk: Res<'w, CommittedWalk>,
+    move_range: Res<'w, MoveRange>,
+}
+
+/// The refusal flashes on the board, and the clock they flash by.
+#[derive(SystemParam)]
+pub(crate) struct RefusalFlashes<'w, 's> {
+    marks: Query<'w, 's, &'static RefusalMark>,
+    time: Option<Res<'w, Time>>,
+}
+
 /// Draw the route the unit in hand would take, and keep it up for an order on
 /// its way until the unit sets out along it.
 ///
 /// The walk lays down its own course in this one's place, piece for piece the
 /// same, so the arrow the player chose is the arrow the unit follows: nothing
 /// goes out between the press and the first step, and nothing new comes in.
-#[allow(clippy::too_many_arguments)]
+///
+/// While the unit's ghost stands on the last tile, the arrow stops at that
+/// tile's edge: the ghost is where the route leads, and the head drawn
+/// through a ghost seen through came out a smear of the two, red on red for
+/// a red army.
 pub(crate) fn sync_proposed_path_arrows(
     mut commands: Commands,
     game_map: Res<GameMap>,
-    proposed: Res<ProposedMovePath>,
-    drop: Res<DropTargets>,
-    committed: Res<CommittedCommand>,
-    phase: Res<PlayUiPhase>,
-    walk: Res<CommittedWalk>,
-    move_range: Res<MoveRange>,
+    route: ShownRoute,
     ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
-    refusals: Query<&RefusalMark>,
-    time: Option<Res<Time>>,
-    mut drawn: Local<(Vec<Pos>, bool, bool)>,
+    flashes: RefusalFlashes,
+    mut drawn: Local<(Vec<Pos>, bool, bool, Option<Pos>)>,
 ) {
+    let ShownRoute {
+        proposed,
+        drop,
+        pending,
+        committed,
+        phase,
+        walk,
+        move_range,
+    } = route;
     // A drop tile can lie on the route, and the ghost already holds the
     // destination.
     let committed = committed_move(&committed, &phase);
@@ -567,18 +638,25 @@ pub(crate) fn sync_proposed_path_arrows(
     // A press on the tip flashes its own badge in the same corner, which
     // blinks only if this one steps aside for it. It comes back in the frame
     // the flash ends, before the flash is taken away later in the frame.
-    let now = time.map(|time| time.elapsed()).unwrap_or_default();
+    let now = (flashes.time.as_ref())
+        .map(|time| time.elapsed())
+        .unwrap_or_default();
     let flashing = refused
         && path.last().is_some_and(|tip| {
-            refusals
-                .iter()
+            (flashes.marks.iter())
                 .any(|mark| mark.tile == *tip && now.saturating_sub(mark.born) < REFUSAL_LENGTH)
         });
+    let ghosted = ghosted_destination(&pending, committed).map(|(_, tile)| tile);
+    let spawns: Vec<_> = build_course_arrow_spawns(path)
+        .into_iter()
+        .filter(|spawn| spawn.kind != CourseArrowSpriteKind::Tip || Some(spawn.position) != ghosted)
+        .collect();
     // The arrows go with the board, so a reloaded board draws them again.
     if drawn.0 == path
         && drawn.1 == refused
         && drawn.2 == flashing
-        && arrows.is_empty() == (path.len() < 2)
+        && drawn.3 == ghosted
+        && arrows.is_empty() == spawns.is_empty()
     {
         return;
     }
@@ -586,22 +664,20 @@ pub(crate) fn sync_proposed_path_arrows(
     drawn.0.extend_from_slice(path);
     drawn.1 = refused;
     drawn.2 = flashing;
+    drawn.3 = ghosted;
     for entity in &arrows {
         commands.entity(entity).try_despawn();
     }
-    for spawn in build_course_arrow_spawns(path) {
+    for spawn in spawns {
         let center =
             position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, spawn.position, &game_map);
-        let piece = course_arrow_piece(&spawn, center, CourseArrowDepth::PROPOSED, &ui_atlas);
-        // A refused route is its fill alone, faded: four casings faded one
-        // over another would come out nearly solid ink.
-        let sprites = if refused { &piece[..1] } else { &piece[..] };
-        for (sprite, transform) in sprites {
-            let mut sprite = sprite.clone();
-            if refused {
-                sprite.color = sprite.color.with_alpha(REFUSED_ROUTE_ALPHA);
-            }
-            commands.spawn((ProposedPathArrow, sprite, *transform));
+        let depth = if refused {
+            CourseArrowDepth::REFUSED
+        } else {
+            CourseArrowDepth::PROPOSED
+        };
+        for (sprite, transform) in course_arrow_piece(&spawn, center, depth, &ui_atlas) {
+            commands.spawn((ProposedPathArrow, sprite, transform));
         }
     }
     if let Some(tip) = path.last().filter(|_| refused && !flashing) {
@@ -611,10 +687,41 @@ pub(crate) fn sync_proposed_path_arrows(
     }
 }
 
-/// A route to a tile the unit can only pass is drawn faded and without its
-/// casing, and its tip wears the refusal badge over the unit standing there:
-/// the route is there to show why the tile cannot be chosen, not to offer it.
-const REFUSED_ROUTE_ALPHA: f32 = 0.45;
+/// Keep the head of the course a sent move walks hidden under its ghost, as
+/// the route it takes over from left it: the walk's course is the same arrow,
+/// and nothing new comes in as the unit sets out. The walker takes the head
+/// up as it reaches the tile, with the ghost.
+pub(crate) fn hide_walked_head_under_ghost(
+    committed: Res<CommittedCommand>,
+    phase: Res<PlayUiPhase>,
+    ghosts: Query<(), With<DestinationGhost>>,
+    walkers: Query<&UnitPathAnimation>,
+    mut pieces: Query<(&CourseArrowPiece, &CourseArrowOf, &mut Visibility)>,
+) {
+    let ghosted = committed_move(&committed, &phase)
+        .filter(|_| !ghosts.is_empty())
+        .map(|snapshot| (snapshot.unit, snapshot.destination));
+    for (piece, owner, mut visibility) in &mut pieces {
+        let under = ghosted.is_some_and(|(unit, destination)| {
+            owner.0 == unit
+                && walkers.get(unit).is_ok_and(|walk| {
+                    walk.path.len() == piece.path_index + 1
+                        && walk.path.last() == Some(&destination)
+                })
+        });
+        visibility.set_if_neq(if under {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
+/// A route to a tile the unit can only pass lies under the range's glass
+/// (see [`CourseArrowDepth::REFUSED`]), and its tip wears the refusal badge
+/// over the unit standing there: the route is there to show why the tile
+/// cannot be chosen, not to offer it.
+///
 /// Over the units, and under a refusal's own badge, which flashes over this
 /// one's place when the tile is pressed anyway.
 const REFUSED_TIP_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.3;
@@ -730,16 +837,8 @@ pub(crate) fn sync_destination_ghost(
     mut ghosts: Query<(Entity, &mut Sprite), With<DestinationGhost>>,
     mut shown: Local<Option<(Entity, Pos)>>,
 ) {
-    let held = pending
-        .0
-        .as_ref()
-        .map(|pending| (pending.unit, pending.origin, pending.destination))
-        .or_else(|| {
-            committed_move(&committed, &phase)
-                .map(|snapshot| (snapshot.unit, snapshot.origin, snapshot.destination))
-        })
-        .filter(|(_, origin, destination)| origin != destination);
-    let ghost = held.and_then(|(unit, _, destination)| {
+    let held = ghosted_destination(&pending, committed_move(&committed, &phase));
+    let ghost = held.and_then(|(unit, destination)| {
         let (sprite, sprite_size, walking) = units.get(unit).ok()?;
         let alpha = match walking {
             Some(walking) if walking.path.len() >= 2 => {
@@ -788,6 +887,56 @@ pub(crate) fn sync_destination_ghost(
         ghost,
         Transform::from_translation(ghost_translation(sprite_size, destination, &game_map)),
     ));
+}
+
+/// A unit as [`fade_the_unit_left_behind`] draws it: its sprite, how it was
+/// drawn before it was faded, and whether it is walking.
+type UnitLeftBehind = (
+    &'static mut Sprite,
+    Option<&'static LeftBehind>,
+    Has<UnitPathAnimation>,
+);
+
+/// Draw the unit faint where it stands while its ghost stands where it is
+/// going: with the orders open, and with the order on its way until the unit
+/// sets out, when it walks solid into its ghost.
+///
+/// It runs after the frame's poses are set, which draw a unit solid.
+pub(crate) fn fade_the_unit_left_behind(
+    mut commands: Commands,
+    pending: Res<PendingMoveDestination>,
+    committed: Res<CommittedCommand>,
+    phase: Res<PlayUiPhase>,
+    walk: Res<CommittedWalk>,
+    mut units: Query<UnitLeftBehind, Without<DestinationGhost>>,
+    faded: Query<Entity, With<LeftBehind>>,
+) {
+    let left = ghosted_destination(&pending, committed_move(&committed, &phase))
+        .map(|(unit, _)| unit)
+        .filter(|unit| !(walk.set_out && walk.unit == Some(*unit)))
+        .filter(|unit| units.get(*unit).is_ok_and(|(_, _, walking)| !walking));
+    for entity in &faded {
+        if Some(entity) == left {
+            continue;
+        }
+        if let Ok((mut sprite, Some(was), _)) = units.get_mut(entity) {
+            sprite.color = was.color;
+        }
+        commands.entity(entity).try_remove::<LeftBehind>();
+    }
+    let Some(unit) = left else {
+        return;
+    };
+    let Ok((mut sprite, was, _)) = units.get_mut(unit) else {
+        return;
+    };
+    if was.is_none() {
+        let color = sprite.color;
+        commands.entity(unit).insert(LeftBehind { color });
+    }
+    if sprite.color.alpha() != LEFT_BEHIND_ALPHA {
+        sprite.color = sprite.color.with_alpha(LEFT_BEHIND_ALPHA);
+    }
 }
 
 /// A destination the board turned down, being shown where it was.
@@ -1495,6 +1644,10 @@ mod tests {
             .count()
     }
 
+    fn unit_alpha(app: &App, unit: Entity) -> f32 {
+        app.world().get::<Sprite>(unit).unwrap().color.alpha()
+    }
+
     fn ghost_alpha(app: &mut App) -> Option<f32> {
         app.world_mut()
             .query_filtered::<&Sprite, With<DestinationGhost>>()
@@ -2029,9 +2182,14 @@ mod tests {
         let (pieces, crossed): (Vec<_>, Vec<_>) = dead_end
             .iter()
             .partition(|(_, z)| *z < f32::from(DrawLayer::UNIT));
-        assert_eq!(pieces.len(), 1, "the tip, its fill alone");
-        for (color, _) in pieces {
-            assert_eq!(color.alpha(), REFUSED_ROUTE_ALPHA);
+        assert_eq!(pieces.len(), 5, "the tip, cased");
+        for (color, z) in pieces {
+            assert_eq!(color.alpha(), 1.0);
+            assert!(
+                z > f32::from(DrawLayer::TERRAIN) + 0.5
+                    && z < f32::from(DrawLayer::MOVE_RANGE_OVERLAY),
+                "over the ground and under the range's glass: {z}"
+            );
         }
         assert_eq!(crossed.len(), BADGE_SQUARES);
         assert!(
@@ -2095,8 +2253,17 @@ mod tests {
             arrows
         };
         let proposed = arrows(&mut app);
-        assert_eq!(proposed.len(), 2 * 5, "two pieces, each cased");
+        assert_eq!(
+            proposed.len(),
+            5,
+            "two pieces, each cased, the head given over to the ghost"
+        );
         assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+        assert_eq!(
+            unit_alpha(&app, unit),
+            LEFT_BEHIND_ALPHA,
+            "faint where it stood"
+        );
 
         let wait = app
             .world()
@@ -2115,6 +2282,11 @@ mod tests {
         );
         assert_eq!(arrows(&mut app), proposed, "the same arrow, untouched");
         assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+        assert_eq!(
+            unit_alpha(&app, unit),
+            LEFT_BEHIND_ALPHA,
+            "faint until it sets out"
+        );
 
         // The order lands and the unit sets out.
         let path = vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)];
@@ -2124,6 +2296,30 @@ mod tests {
         app.update();
         assert!(arrows(&mut app).is_empty(), "the walk draws its own course");
         assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+        assert_eq!(unit_alpha(&app, unit), 1.0, "it walks solid into its ghost");
+
+        // The walk's course leaves its head under the ghost, as the route
+        // did.
+        let course: Vec<Entity> = [1, 2]
+            .map(|path_index| {
+                app.world_mut()
+                    .spawn((
+                        CourseArrowOf(unit),
+                        CourseArrowPiece { path_index },
+                        Visibility::Inherited,
+                    ))
+                    .id()
+            })
+            .into();
+        app.update();
+        let shown = |app: &App, piece: Entity| {
+            *app.world().get::<Visibility>(piece).unwrap() != Visibility::Hidden
+        };
+        assert!(shown(&app, course[0]), "the body shows");
+        assert!(!shown(&app, course[1]), "the head is under the ghost");
+        for piece in course {
+            app.world_mut().entity_mut(piece).despawn();
+        }
 
         // Half a tile out, the ghost is half gone.
         let mut walk = app.world_mut().get_mut::<UnitPathAnimation>(unit).unwrap();

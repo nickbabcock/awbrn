@@ -7,12 +7,17 @@
 //! compare what a recipient is shown.
 
 use awbrn_ai::{HARD_V2, profile};
-use awbrn_map::{AwbrnMap, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, AwbwMapData, Deployment, Dimensions, Pos, ValidatedMapDocument};
 use awbrn_server::{
-    Co, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, StoredActionEvent,
-    reconstruct_from_events,
+    Co, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, PostMoveAction,
+    StoredActionEvent, reconstruct_from_events,
+    review::{BoardlessObservation, SeatStep, changed_tiles},
 };
-use awbrn_types::{Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property};
+use awbrn_types::{
+    Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property, Unit, VisualHp,
+};
+use awvm::semantic::{ObservedBoard, ObservedEvent};
+use std::ops::ControlFlow;
 
 fn p1() -> PlayerId {
     PlayerId(0)
@@ -91,10 +96,14 @@ fn play_ai_turn(
 
 /// A log long enough to cross the checkpoint spacing more than once.
 fn played_match(fog: bool) -> (GameSetup, Vec<StoredActionEvent>) {
+    played_days(fog, 8)
+}
+
+fn played_days(fog: bool, days: u64) -> (GameSetup, Vec<StoredActionEvent>) {
     let setup = contested_setup(fog);
     let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
     let mut events = Vec::new();
-    for day in 0..8 {
+    for day in 0..days {
         for (slot, player) in [(0usize, p1()), (1, p2())] {
             // The fixed v2 profile keeps this log the same when a tier
             // changes.
@@ -242,4 +251,470 @@ fn a_seat_reviewing_a_fogged_match_is_shown_only_its_own_view() {
         seen, truth,
         "a reviewed boundary is the same projection the match would have sent"
     );
+}
+
+/// Every seat's share of every action, stepped from the opening.
+fn shares_from_the_opening(
+    setup: &GameSetup,
+    events: &[StoredActionEvent],
+    player: PlayerId,
+) -> Vec<(
+    awvm::semantic::Observation,
+    Option<awvm::semantic::ObservedTransition>,
+)> {
+    let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
+    events
+        .iter()
+        .map(|event| {
+            let before = server
+                .player_observation(player)
+                .expect("the seat has a view");
+            let observed = server
+                .replay_stored_action_event_observations(event)
+                .expect("the log replays");
+            (before, observed.for_viewer(Some(player)).cloned())
+        })
+        .collect()
+}
+
+/// Amber Valley, the arena's board, which gives the AI room to fight.
+const AMBER_VALLEY: &str = include_str!("../../../assets/maps/61748.json");
+
+/// A fogged match on a real board, both seats played by the AI as a host
+/// plays them, until the log holds `actions` actions.
+fn fogged_battle(actions: usize) -> (GameSetup, Vec<StoredActionEvent>) {
+    let data: AwbwMapData = serde_json::from_str(AMBER_VALLEY).expect("the map parses");
+    let document = ValidatedMapDocument::try_from(&data).expect("the map is valid");
+    let players: Vec<_> = [PlayerFaction::OrangeStar, PlayerFaction::BlueMoon]
+        .into_iter()
+        .map(|faction| PlayerSetup {
+            faction,
+            team: None,
+            starting_funds: 5_000,
+            co: Co::Andy,
+        })
+        .collect();
+    let armies: Vec<_> = players.iter().map(|player| player.faction).collect();
+    let setup = GameSetup {
+        map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
+        players,
+        fog_enabled: true,
+        rng_seed: 11,
+        unit_bans: Vec::new(),
+        lab_units: Vec::new(),
+    };
+    let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
+    let mut events = Vec::new();
+    while events.len() < actions {
+        let Some(player) = server.active_player() else {
+            break;
+        };
+        let seed = HARD_V2.turn_seed(
+            setup.rng_seed,
+            usize::from(player.0),
+            server.state().turn.day,
+        );
+        events.extend(awbrn_server::play_ai_turn(
+            &mut server,
+            player,
+            &HARD_V2,
+            seed,
+        ));
+    }
+    (setup, events)
+}
+
+#[test]
+fn a_seats_steps_are_its_own_share_of_each_action_and_nothing_else() {
+    let (setup, events) = fogged_battle(400);
+    let end = events.len();
+
+    // The log has to hold what fog hides and what it recomputes: an attack, a
+    // load, an enemy move a seat was not shown, and turns that open on a new
+    // field of view. Each is checked against the projections themselves.
+    let attacks = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.command,
+                GameCommand::MoveUnit {
+                    action: Some(PostMoveAction::Attack { .. }),
+                    ..
+                }
+            )
+        })
+        .count();
+    let turns = events
+        .iter()
+        .filter(|event| matches!(event.command, GameCommand::EndTurn))
+        .count();
+    assert!(end > 96, "the log has to cross checkpoints: {end}");
+    assert!(attacks > 0, "the AI has to fight under the fog");
+    assert!(turns > 4, "turns have to open under the fog: {turns}");
+
+    let hidden_moves = assert_steps_are_each_seats_share(&setup, &events);
+    assert!(hidden_moves > 0, "some enemy move has to stay in the fog");
+}
+
+/// Every run of the log, read for each seat, against the seat's share of
+/// each action stepped from the opening. Returns how many enemy moves a seat
+/// was shown nothing moving in.
+fn assert_steps_are_each_seats_share(setup: &GameSetup, events: &[StoredActionEvent]) -> usize {
+    let review = MatchReview::new(setup.clone(), events.to_vec()).expect("the log replays");
+    let end = events.len();
+    let mut hidden_moves = 0;
+    for player in [p1(), p2()] {
+        let truth = shares_from_the_opening(setup, events, player);
+        for (event, (_, share)) in events.iter().zip(&truth) {
+            let shown_a_move = share.as_ref().is_some_and(|transition| {
+                transition
+                    .events
+                    .iter()
+                    .any(|observed| matches!(observed, ObservedEvent::UnitMoved { .. }))
+            });
+            if event.player != player
+                && matches!(event.command, GameCommand::MoveUnit { .. })
+                && !shown_a_move
+            {
+                hidden_moves += 1;
+            }
+        }
+        // Runs that start on, just after, and far from a checkpoint, and ones
+        // that cross one or run to the end, where the log is that long.
+        let runs = [
+            (1, 5),
+            (32, 40),
+            (33, 33),
+            (30, end - 1),
+            (end, end),
+            (1, end),
+        ];
+        for (first, last) in runs
+            .into_iter()
+            .filter(|&(first, last)| last <= end && first <= last)
+        {
+            let run = review
+                .seat_steps(Some(player), first, last)
+                .expect("the run replays")
+                .expect("the seat plays in the match");
+            assert_eq!(run.first, first);
+            assert_eq!(
+                run.before,
+                truth[first - 1].0,
+                "the board before boundary {first} is the seat's own"
+            );
+            assert_eq!(run.steps.len(), last - first + 1);
+            for (offset, step) in run.steps.iter().enumerate() {
+                assert_eq!(
+                    step,
+                    &truth[first - 1 + offset].1,
+                    "boundary {} is the seat's own share of that action",
+                    first + offset
+                );
+            }
+        }
+    }
+    hidden_moves
+}
+
+/// A plain under fog. Orange Star's one Infantry at 3, 2 sees two tiles round
+/// it; Blue Moon stands just outside that, then moves a Tank wholly in the
+/// fog, fires an Artillery from it, and walks an Infantry out of sight into
+/// an APC the other seat never sees.
+fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
+    let mut setup = GameSetup {
+        map: AwbrnMap::new(Dimensions::new(16, 5), GraphicalTerrain::Plain),
+        players: vec![
+            PlayerSetup {
+                faction: PlayerFaction::OrangeStar,
+                team: None,
+                starting_funds: 0,
+                co: Co::Andy,
+            },
+            PlayerSetup {
+                faction: PlayerFaction::BlueMoon,
+                team: None,
+                starting_funds: 0,
+                co: Co::Andy,
+            },
+        ],
+        fog_enabled: true,
+        rng_seed: 7,
+        unit_bans: Vec::new(),
+        lab_units: Vec::new(),
+    };
+    setup.map.set_terrain(
+        Pos::new(0, 2),
+        GraphicalTerrain::Property(Property::HQ(PlayerFaction::OrangeStar)),
+    );
+    setup.map.set_terrain(
+        Pos::new(15, 2),
+        GraphicalTerrain::Property(Property::HQ(PlayerFaction::BlueMoon)),
+    );
+    for (x, y, unit, faction) in [
+        (3, 2, Unit::Infantry, PlayerFaction::OrangeStar),
+        (6, 2, Unit::Artillery, PlayerFaction::BlueMoon),
+        (6, 4, Unit::Apc, PlayerFaction::BlueMoon),
+        (12, 0, Unit::Tank, PlayerFaction::BlueMoon),
+        (5, 2, Unit::Infantry, PlayerFaction::BlueMoon),
+    ] {
+        setup
+            .map
+            .deploy(
+                Pos::new(x, y),
+                Deployment {
+                    unit,
+                    hp: VisualHp::new(10),
+                    faction,
+                },
+            )
+            .expect("the tile is on the board and empty");
+    }
+
+    let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
+    let unit_at = |server: &mut GameServer, x, y| {
+        server
+            .player_view(p2())
+            .expect("the seat plays")
+            .units
+            .iter()
+            .find(|unit| unit.position == Pos::new(x, y))
+            .map(|unit| unit.id)
+            .expect("Blue Moon has a unit there")
+    };
+    let path = |tiles: &[(u8, u8)]| tiles.iter().map(|&(x, y)| Pos::new(x, y)).collect();
+    let mut events = Vec::new();
+    let mut play = |server: &mut GameServer, player, command: GameCommand| {
+        server
+            .submit_command(player, command.clone())
+            .expect("the order is legal");
+        events.push(StoredActionEvent {
+            player,
+            command,
+            random: server.last_random().to_vec(),
+        });
+    };
+    play(&mut server, p1(), GameCommand::EndTurn);
+    let tank = unit_at(&mut server, 12, 0);
+    play(
+        &mut server,
+        p2(),
+        GameCommand::MoveUnit {
+            unit_id: tank,
+            path: path(&[(12, 0), (12, 1), (12, 2), (12, 3), (12, 4)]),
+            action: Some(PostMoveAction::Wait),
+        },
+    );
+    let artillery = unit_at(&mut server, 6, 2);
+    play(
+        &mut server,
+        p2(),
+        GameCommand::MoveUnit {
+            unit_id: artillery,
+            path: path(&[(6, 2)]),
+            action: Some(PostMoveAction::Attack {
+                target: Pos::new(3, 2),
+            }),
+        },
+    );
+    let (infantry, apc) = (unit_at(&mut server, 5, 2), unit_at(&mut server, 6, 4));
+    play(
+        &mut server,
+        p2(),
+        GameCommand::MoveUnit {
+            unit_id: infantry,
+            path: path(&[(5, 2), (5, 3), (6, 3), (6, 4)]),
+            action: Some(PostMoveAction::Load {
+                transport_id: apc.0,
+            }),
+        },
+    );
+    play(&mut server, p2(), GameCommand::EndTurn);
+    (setup, events)
+}
+
+#[test]
+fn a_seats_steps_through_a_fogged_skirmish_are_its_own_share() {
+    let (setup, events) = fogged_skirmish();
+    let hidden_moves = assert_steps_are_each_seats_share(&setup, &events);
+    // Blue Moon gives three orders, and Orange Star is shown none of them
+    // moving: the Tank moves in fog, the Artillery fires where it stands, and
+    // the Infantry loads out of sight.
+    assert_eq!(
+        hidden_moves, 3,
+        "the Tank's move, the Artillery's fire and the Infantry's load show Orange Star nothing moving"
+    );
+}
+
+#[test]
+fn a_board_without_its_tiles_spells_everything_else_as_the_observation_does() {
+    let (setup, events) = fogged_battle(40);
+    let review = MatchReview::new(setup, events).expect("the log replays");
+    let run = review
+        .seat_steps(Some(p1()), 1, 40)
+        .expect("the run replays")
+        .expect("the seat plays in the match");
+    for observation in std::iter::once(&run.before).chain(
+        run.steps
+            .iter()
+            .flatten()
+            .map(|transition| &transition.post),
+    ) {
+        let mut whole = serde_json::to_value(observation).expect("an observation serializes");
+        whole
+            .as_object_mut()
+            .expect("an observation is an object")
+            .remove("board");
+        let boardless = serde_json::to_value(BoardlessObservation(observation))
+            .expect("an observation serializes");
+        assert_eq!(boardless, whole);
+    }
+}
+
+#[test]
+fn the_tiles_an_action_changed_rebuild_the_board_after_it() {
+    let (setup, events) = fogged_battle(60);
+    let review = MatchReview::new(setup, events).expect("the log replays");
+    let run = review
+        .seat_steps(Some(p2()), 1, 60)
+        .expect("the run replays")
+        .expect("the seat plays in the match");
+    let mut board = run.before.board.clone();
+    let mut changes = 0;
+    for transition in run.steps.iter().flatten() {
+        let changed: Vec<_> = changed_tiles(&board, &transition.post.board)
+            .map(|(position, tile)| (position, tile.clone()))
+            .collect();
+        changes += changed.len();
+        let mut rebuilt: Vec<_> = board.tiles().cloned().collect();
+        for (position, tile) in changed {
+            rebuilt
+                [usize::from(position.y) * usize::from(board.width()) + usize::from(position.x)] =
+                tile;
+        }
+        board = ObservedBoard::new(board.width(), board.height(), rebuilt).expect("same shape");
+        assert_eq!(board, transition.post.board);
+    }
+    assert!(changes > 0, "the fog has to move over sixty actions");
+}
+
+#[test]
+fn a_seats_steps_leave_the_cursor_where_the_viewer_left_it() {
+    let (setup, events) = played_match(true);
+    let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
+    review.seek(7).expect("the boundary is reachable");
+    let before = review.observation(Some(p1()));
+
+    review
+        .seat_steps(Some(p2()), 1, events.len())
+        .expect("the run replays");
+    assert_eq!(review.index(), 7);
+    assert_eq!(review.observation(Some(p1())), before);
+}
+
+#[test]
+fn a_visitor_that_stops_ends_the_run_there() {
+    let (setup, events) = fogged_skirmish();
+    let review = MatchReview::new(setup, events).expect("the log replays");
+    let mut visited = Vec::new();
+    let ran = review
+        .visit_seat_steps(Some(p1()), 1, 5, |step| {
+            if let SeatStep::Action { index, .. } = step {
+                visited.push(index);
+                if index == 2 {
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        })
+        .expect("the run replays");
+    assert!(ran);
+    assert_eq!(visited, [1, 2], "no step after the one that stopped it");
+}
+
+#[test]
+fn nobody_outside_the_match_has_steps() {
+    let (setup, events) = played_match(true);
+    let review = MatchReview::new(setup, events.clone()).expect("the log replays");
+    assert!(
+        review
+            .seat_steps(Some(PlayerId(2)), 1, 3)
+            .expect("the run replays")
+            .is_none(),
+        "a seat the match does not have is shown nothing"
+    );
+    assert!(
+        review
+            .seat_steps(Some(p1()), events.len() + 1, events.len() + 4)
+            .expect("an empty run")
+            .is_none(),
+        "a run past the end is empty"
+    );
+}
+
+#[test]
+fn a_watchers_steps_are_the_public_share_of_each_action() {
+    let (setup, events) = played_match(false);
+    let review = MatchReview::new(setup.clone(), events.clone()).expect("the log replays");
+
+    // The public board before each action, and the public share of it, as a
+    // live match sends them to somebody who holds no seat.
+    let mut server = GameServer::new(setup).expect("the setup is valid");
+    let truth: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let before = server
+                .spectator_observation()
+                .expect("an open match has a public board");
+            let share = server
+                .replay_stored_action_event_observations(event)
+                .expect("the log replays")
+                .public
+                .expect("an open match has a public share of every action");
+            (before, share)
+        })
+        .collect();
+
+    let end = events.len();
+    for (first, last) in [(1, 5), (32, 40), (end, end)] {
+        let run = review
+            .seat_steps(None, first, last)
+            .expect("the run replays")
+            .expect("an open match shows a watcher its past");
+        assert_eq!(run.before.recipient, None, "a watcher is no seat");
+        assert_eq!(
+            run.before,
+            truth[first - 1].0,
+            "the board before boundary {first} is the public one"
+        );
+        assert_eq!(run.steps.len(), last - first + 1);
+        for (offset, step) in run.steps.iter().enumerate() {
+            assert_eq!(
+                step.as_ref(),
+                Some(&truth[first - 1 + offset].1),
+                "boundary {} is the public share of that action",
+                first + offset
+            );
+        }
+        let boardless =
+            serde_json::to_value(BoardlessObservation(&run.before)).expect("it serializes");
+        assert!(
+            boardless.get("recipient").is_none(),
+            "the public board leaves its recipient out"
+        );
+    }
+}
+
+#[test]
+fn a_fogged_match_has_no_steps_for_a_watcher() {
+    let (setup, events) = played_match(true);
+    let review = MatchReview::new(setup, events.clone()).expect("the log replays");
+    let mut visited = false;
+    let ran = review
+        .visit_seat_steps(None, 1, events.len(), |_| {
+            visited = true;
+            ControlFlow::Continue(())
+        })
+        .expect("nothing is replayed");
+    assert!(!ran && !visited, "a fogged match shows a watcher nothing");
 }

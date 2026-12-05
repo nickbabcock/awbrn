@@ -850,6 +850,16 @@ pub(crate) fn handle_unit_action_dismissed(
             if cursor
                 .tile()
                 .is_some_and(|tile| selection.drop.tiles.contains(&tile)) => {}
+        // So is a press on the target these orders were opened on: it is the
+        // second press that fires.
+        Dismissal::PressOutside
+            if cursor.tile().is_some_and(|tile| {
+                selection
+                    .pending_destination
+                    .0
+                    .as_ref()
+                    .is_some_and(|pending| pending.attack_intent == Some(tile))
+            }) => {}
         Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
             selection.drop.disarm();
         }
@@ -920,11 +930,15 @@ mod tests {
     use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use std::path::Path;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-    /// A press on a target the pointer is already aimed at fires: the crosshair
-    /// asked the question and the forecast answered it.
+    /// One click on a target never fires. A hover aims by passing, so the
+    /// click opens the orders on Fire at it, the same orders a click on a
+    /// destination opens, and a second click on the target answers them.
+    /// A pipe seam beside a road is a target a player can click meaning to
+    /// walk there; the menu is where they find out it is a shot.
     #[test]
-    fn a_confirmed_target_commits_without_a_menu() {
+    fn a_click_on_a_target_opens_the_orders_and_a_second_click_fires() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 3);
         app.world_mut()
@@ -964,38 +978,80 @@ mod tests {
             Some(99),
         );
 
+        app.insert_resource(Time::<()>::default());
         click_tile(&mut app, origin);
         click_tile(&mut app, target);
+        app.update();
 
         assert!(
-            menus
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|menu| menu.destination.is_none()),
-            "the order goes instead of a menu the player has already answered"
+            commands.lock().unwrap().is_empty(),
+            "one click sends nothing"
         );
-        let offered = app.world().resource::<OfferedActions>().0.clone();
-        assert!(
-            offered.iter().all(|option| matches!(
-                option.action,
-                UnitOrder::Move {
-                    action: PostMoveAction::Attack { .. }
-                }
-            )),
-            "the only order on offer is the attack that was aimed"
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        let menu = menus
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|menu| menu.destination.is_some())
+            .cloned()
+            .expect("the click opened the orders");
+        assert_eq!(menu.destination, Some(Pos::new(2, 1)));
+        let preselected = menu.preselected.expect("the orders open on a row");
+        assert_eq!(
+            menu.options[preselected].action,
+            UnitOrder::Move {
+                action: PostMoveAction::Attack { target }
+            },
+            "the orders open on Fire at the target that was clicked"
         );
 
+        // The page hears the press go down outside the orders and dismisses
+        // them, before the board hears the click. A press on the target the
+        // orders were opened on is the answer arriving, not a change of mind.
+        // The board's cursor stands where the press is: here, the keyboard's
+        // stands in for the pointer's.
+        app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
+        app.world_mut()
+            .write_message(UnitActionDismissed(Dismissal::PressOutside));
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected,
+            "the orders stay open under the press on their target"
+        );
+
+        // A double-click's second press comes too soon to be an answer to
+        // orders the player has not yet seen.
+        let advance = |app: &mut App, millis: u64| {
+            (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
+        };
+        advance(&mut app, 120);
+        click_tile(&mut app, target);
+        app.update();
+        assert!(
+            commands.lock().unwrap().is_empty(),
+            "a double-click is one click"
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+
+        // Frames pass, and a click once the orders have been seen answers
+        // them.
+        advance(&mut app, 300);
+        advance(&mut app, 16);
+        click_tile(&mut app, target);
         // The choice is read on the next frame, which is where the order is
         // sent and the board starts waiting on the server.
         app.update();
         let commands = commands.lock().unwrap();
-        let command = commands.last().expect("the aimed attack was sent");
-        assert_eq!(
-            command.action,
-            PostMoveAction::Attack { target },
-            "the order fires on the target the crosshair was on"
-        );
+        let command = commands.last().expect("the second click fired");
+        assert_eq!(command.action, PostMoveAction::Attack { target });
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::AwaitingServer

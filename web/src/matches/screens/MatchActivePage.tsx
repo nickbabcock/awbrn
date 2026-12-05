@@ -54,6 +54,7 @@ import { plateView as pickPlateView } from "#/matches/components/plate_view.ts";
 import { MatchMenu } from "#/matches/components/MatchMenu.tsx";
 import { AttackPreview, DockedAttackPreview } from "#/matches/components/AttackPreview.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
+import { useBoardCover } from "#/matches/components/useBoardCover.ts";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import {
   ArmedPower,
@@ -71,22 +72,22 @@ import {
 } from "#/matches/components/Armies.tsx";
 import {
   BoardKeys,
+  RailView,
   Locator,
   useTableLayout,
   useWholeMap,
   ViewKey,
   formatScale,
   useBoardFitScale,
-  useBoardScale,
   FirstTouchHint,
-  OPENING_SCALE,
-  TILE_PX,
   useOpeningView,
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
+import { armyNames, logLines, MAX_SUMMARY_SPAN, type SeenLine } from "#/matches/seat_summaries.ts";
 import {
   actionDay,
+  dayLines,
   dayStarts,
   reviewHeading,
   turnLogBoundaries,
@@ -121,7 +122,7 @@ import {
 } from "#/matches/components/MatchFrame.tsx";
 import { describeTurnResidue, isEndTurnAskSettled } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import type { Dismissal, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { Dismissal, Observation, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
@@ -135,7 +136,13 @@ import {
   useSeenActionAnnouncer,
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
-import { seenActionSummary, type SeenAction } from "#/matches/components/transition_summary.ts";
+import {
+  SEAT,
+  seenActionOutcome,
+  seenActionSummary,
+  type SeenAction,
+  type Viewer,
+} from "#/matches/components/transition_summary.ts";
 
 /** Said when a question about the past could not be put to the host at all. */
 const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
@@ -199,9 +206,18 @@ export function MatchActivePage({
    * a step of a reading played it. The outline says only who acted, so the
    * log says what for these and who for the rest.
    */
-  const [seenActions, setSeenActions] = useState<ReadonlyMap<number, ActionSummary>>(
+  const [seenActions, setSeenActions] = useState<ReadonlyMap<number, SeenLine>>(() => new Map());
+  /**
+   * What each action was, as the host says this seat was shown it: the lines
+   * of a day the page was not open for. What the page saw itself comes first.
+   */
+  const [toldActions, setToldActions] = useState<ReadonlyMap<number, ActionSummary>>(
     () => new Map(),
   );
+  /** The actions the host has been asked about on this connection. */
+  const toldAskedRef = useRef(new Set<number>());
+  /** How many of those questions the host has answered, which asks the next. */
+  const [toldAnswers, setToldAnswers] = useState(0);
   /**
    * The boundary the match stands at, counted on from the last outline as
    * each action lands; null until an outline has said. Actions counted this
@@ -213,8 +229,8 @@ export function MatchActivePage({
     () =>
       reviewOutline === null
         ? null
-        : withSeenActions(turnLogBoundaries(reviewOutline), seenActions),
-    [reviewOutline, seenActions],
+        : withSeenActions(turnLogBoundaries(reviewOutline), logLines(seenActions, toldActions)),
+    [reviewOutline, seenActions, toldActions],
   );
   const [reviewPosition, setReviewPosition] = useState<{ index: number; total: number } | null>(
     null,
@@ -285,8 +301,20 @@ export function MatchActivePage({
   const actionContextRef = useRef<{
     viewerSlot: number | null | undefined;
     nameOf: (slot: number) => string | null;
-  }>({ viewerSlot: undefined, nameOf: () => null });
+    /** Who a line is said to: a seat, or somebody watching, told armies. */
+    viewer: Viewer;
+  }>({ viewerSlot: undefined, nameOf: () => null, viewer: SEAT });
   const sayAction = useSeenActionAnnouncer();
+  /**
+   * The live board as this seat was last shown it, which an action landing
+   * on it is measured against: what an attack took off each side.
+   */
+  const livePostRef = useRef<Observation | null>(null);
+  /**
+   * The board a reading last stood on, and where: a step on to the next
+   * moment is measured against it, as a live action is against the live board.
+   */
+  const reviewPostRef = useRef<{ index: number; post: Observation } | null>(null);
   /** Note what an action was, and say it if it just landed. */
   // `actorSlot` is the seat that acted, for an action that just landed: the
   // seat holding the turn once it has, read from the message that brought it.
@@ -299,19 +327,38 @@ export function MatchActivePage({
       isCounted: boolean,
       actorSlot: number | null | undefined,
     ) => {
-      const summary = seenActionSummary(transition);
-      if (actorSlot !== undefined) {
+      // An action is measured against the board just before it, which names
+      // what it took off: live, the live board; read back, the moment before,
+      // where the reading stepped on from it.
+      const isLive = actorSlot !== undefined;
+      const reviewed = reviewPostRef.current;
+      const pre = isLive
+        ? livePostRef.current
+        : index !== null && reviewed?.index === index - 1
+          ? reviewed.post
+          : null;
+      const { viewer } = actionContextRef.current;
+      const summary = seenActionSummary(transition, pre, viewer);
+      if (isLive) {
         const { viewerSlot, nameOf } = actionContextRef.current;
         sayAction(
           summary,
           actorSlot === null || actorSlot === viewerSlot ? null : nameOf(actorSlot),
+          seenActionOutcome(transition, pre, viewer),
         );
+        livePostRef.current = transition.post;
       }
       if (summary === null || index === null) return;
       if (!isCounted) uncountedRef.current.push(index);
+      // A line measured against the board before it can name what the
+      // action took off the board; one read back without that board cannot.
+      const line: SeenLine = { summary, isMeasured: pre !== null };
       setSeenActions((known) => {
+        // The line the page saw land says at least as much as the same
+        // action read back.
+        if (!isLive && known.get(index)?.isMeasured) return known;
         const next = new Map(known);
-        next.set(index, summary);
+        next.set(index, line);
         return next;
       });
     },
@@ -389,6 +436,7 @@ export function MatchActivePage({
           setInitialBoard(message);
           setActivePlayerSlot(message.gameState?.activePlayerSlot ?? null);
           const opening = message.gameState?.observation;
+          livePostRef.current = opening ?? null;
           if (opening) setFalls((known) => recordFalls(known, opening, true));
           return;
         }
@@ -404,6 +452,17 @@ export function MatchActivePage({
           finishResigning();
           finishActivatingPower();
           setViewerSlotIndex(message.slotIndex);
+          // A question out on the last connection is not coming back, and
+          // another seat's log is not this one's: what the last seat saw or
+          // was told says "your" of that seat's army. Nor is the board it last
+          // read back, which a step of this seat's reading is never measured
+          // against.
+          toldAskedRef.current = new Set();
+          if (message.slotIndex !== actionContextRef.current.viewerSlot) {
+            setToldActions(new Map());
+            setSeenActions(new Map());
+            reviewPostRef.current = null;
+          }
           // The notice arrives before this frame and only ever for a spectator,
           // so holding a seat here means an earlier notice has gone stale.
           if (message.slotIndex !== null) {
@@ -472,6 +531,21 @@ export function MatchActivePage({
           setOutlineAnswered(outlineAskedRef.current);
           return;
         }
+        case "reviewSummaries": {
+          // Lines said to another seat, or to a seat when this page watches,
+          // are not this page's.
+          if (message.slotIndex !== actionContextRef.current.viewerSlot) return;
+          // A run the host could not say is answered all the same: its lines
+          // go on saying who acted, and are not asked about again.
+          setToldAnswers((count) => count + 1);
+          if (message.lines.length === 0) return;
+          setToldActions((known) => {
+            const next = new Map(known);
+            for (const line of message.lines) next.set(line.index, line.summary);
+            return next;
+          });
+          return;
+        }
         case "reviewState": {
           setIsReviewBusy(false);
           // A dragged scrubber passes over moments rather than watching them,
@@ -488,6 +562,7 @@ export function MatchActivePage({
 
           if (returningToLiveRef.current) {
             returningToLiveRef.current = false;
+            livePostRef.current = message.observation;
             isReviewingRef.current = false;
             setIsReviewing(false);
             setReviewPosition(null);
@@ -515,6 +590,7 @@ export function MatchActivePage({
           if (!isScrubbed && message.transition) {
             seeAction(message.transition, message.index, true, undefined);
           }
+          reviewPostRef.current = { index: message.index, post: message.observation };
           void runner
             .applyReviewState(
               (isScrubbed ? null : message.transition) ?? {
@@ -926,6 +1002,37 @@ export function MatchActivePage({
     if (sendMessage({ type: "reviewOutline" })) outlineAskedRef.current = outlineRevision;
   }, [outlineRevision, sendMessage, spectatorFogActive, status, viewerSlotIndex]);
 
+  // The day the log shows, said in full: a line the page was not open to see
+  // is asked of the host, which says it as this seat was shown it. A seat
+  // that loads the page after its opponent's turn reads that turn here, and
+  // so does somebody watching an open match; a fogged one tells them nothing.
+  useEffect(() => {
+    if (status !== "connected" || viewerSlotIndex === undefined) return;
+    if (viewerSlotIndex === null && spectatorFogActive === true) return;
+    if (turnLog === null || currentReviewIndex === null) return;
+    const shownDay = actionDay(turnLog, currentReviewIndex);
+    if (shownDay === null) return;
+    const asked = toldAskedRef.current;
+    const unsaid = dayLines(turnLog, shownDay)
+      .filter((line) => line.summary === null && !asked.has(line.index))
+      .map((line) => line.index);
+    if (unsaid.length === 0) return;
+    // A day longer than one question takes is asked in turn, as each answer
+    // comes back.
+    const first = Math.min(...unsaid);
+    const last = Math.min(Math.max(...unsaid), first + MAX_SUMMARY_SPAN - 1);
+    if (!sendMessage({ type: "reviewSummaries", first, last })) return;
+    for (let index = first; index <= last; index += 1) asked.add(index);
+  }, [
+    currentReviewIndex,
+    sendMessage,
+    spectatorFogActive,
+    status,
+    toldAnswers,
+    turnLog,
+    viewerSlotIndex,
+  ]);
+
   // A step that was waiting on the outline, taken now that it has one.
   useEffect(() => {
     const pending = pendingStepRef.current;
@@ -1088,10 +1195,15 @@ export function MatchActivePage({
           hasLastKey: false,
         };
 
+  const watcher = useMemo<Viewer>(
+    () => ({ type: "watcher", armyOf: armyNames(match.participants) }),
+    [match.participants],
+  );
   useEffect(() => {
     actionContextRef.current = {
       viewerSlot: viewerSlotIndex,
       nameOf: (slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null,
+      viewer: viewerSlotIndex === null ? watcher : SEAT,
     };
   });
   // A reading of the past says each step as the replay does. Out of a
@@ -1391,6 +1503,9 @@ function ActiveMatchScreen({
     host: runner.host,
     canvasClassName: stylex.props(styles.gameCanvas).className ?? "",
   });
+  // The phone's orders cover the board's foot while they stand; the engine
+  // keeps the unit's tile above them.
+  const coverBoard = useBoardCover(runner);
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
   const playersRef = useRef(players);
   playersRef.current = players;
@@ -1431,7 +1546,6 @@ function ActiveMatchScreen({
   const liveBoardRef = useRef<string | null>(null);
   const liveBoard = `${match.matchId}:${match.mapId}@${match.mapRevision}`;
   const whole = useWholeMap(runner);
-  const boardScale = useBoardScale();
   const fitScale = useBoardFitScale();
   const { data: catalogEntry } = useQuery(
     mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
@@ -1671,9 +1785,14 @@ function ActiveMatchScreen({
     reviewError !== null;
   const columnNotices = hasNotice ? <VStack xstyle={styles.columnNotice}>{notices}</VStack> : null;
 
-  const tilePx = TILE_PX * (boardScale ?? OPENING_SCALE);
-  const tileClearance = menuClearance(tilePx);
-  const ordersClearance = menuClearance(tilePx, unitActions?.options);
+  // Worked out by the menu from the tile's width as it is drawn, so the page
+  // does not draw again on every frame of a zoom.
+  const tileClearance = menuClearance;
+  const orderOptions = unitActions?.options;
+  const ordersClearance = useCallback(
+    (tilePx: number) => menuClearance(tilePx, orderOptions),
+    [orderOptions],
+  );
   // A new selection is a new menu: it lands (90ms, stepped) and takes the
   // caret afresh.
   const ordersMenu = hasOrders ? (
@@ -1682,6 +1801,7 @@ function ActiveMatchScreen({
       aim={unitActions.aim ?? undefined}
       anchor={unitActions.anchor ?? null}
       anchorClearance={ordersClearance}
+      anchorTile={unitActions.destination}
       armed={unitActions.armed ?? undefined}
       attacker={unitActions.attacker ?? undefined}
       disabledReason={buildBlockedReason}
@@ -1689,6 +1809,7 @@ function ActiveMatchScreen({
       onChoose={chooseUnitAction}
       onDismiss={dismissUnitActions}
       onHighlight={highlightUnitAction}
+      onCover={coverBoard}
       onRestoreFocus={focus}
       opensWithCaret={unitActions.opensWithCaret}
       options={unitActions.options}
@@ -1709,6 +1830,7 @@ function ActiveMatchScreen({
         key={`${site.x},${site.y}`}
         anchor={production.anchor ?? null}
         anchorClearance={tileClearance}
+        anchorTile={site}
         disabledReason={buildBlockedReason}
         factionCode={factionCode}
         funds={viewerArmy?.entry.stats.funds ?? null}
@@ -1801,12 +1923,9 @@ function ActiveMatchScreen({
         />
       )}
       {layout.mode === "none" ? (
-        <section aria-label="View" {...stylex.props(styles.viewBlock)}>
-          {tileMessage ?? <TileLine hasNames />}
-          <BoardKeys runner={runner} />
-          {locator}
+        <RailView locator={locator} runner={runner} tile={tileMessage ?? <TileLine hasNames />}>
           <DockedAttackPreview />
-        </section>
+        </RailView>
       ) : null}
       {log && review?.onSeek ? (
         <TurnLog
@@ -1907,6 +2026,8 @@ function ActiveMatchScreen({
       : boardError === null && connection === "reconnecting"
         ? "Reconnecting to the match"
         : null);
+  // Each branch keys its ViewKey alike, so a press that swaps the branch keeps
+  // the one button, and its focus.
   const tileRow = (
     <HStack align="center" gap={2} xstyle={styles.tileRow}>
       {hasNotice ? (
@@ -1922,7 +2043,7 @@ function ActiveMatchScreen({
           ) : (
             <WaitingLine label={waiting} />
           )}
-          <ViewKey runner={runner} />
+          <ViewKey key="view" runner={runner} />
         </>
       ) : armedPower !== null && viewerEntry ? (
         <ArmedPower
@@ -1940,7 +2061,7 @@ function ActiveMatchScreen({
             <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale ?? 1)}</b>
             Tap to jump, Back to the outline
           </HStack>
-          <ViewKey runner={runner} />
+          <ViewKey key="view" runner={runner} />
         </>
       ) : (
         <>
@@ -1950,7 +2071,7 @@ function ActiveMatchScreen({
           {labReadout && hoveredTile?.terrainName === "Lab" ? (
             <LabKey lab={labReadout} onOpen={() => setIsLabSheetOpen(true)} />
           ) : null}
-          <ViewKey runner={runner} />
+          <ViewKey key="view" runner={runner} />
         </>
       )}
     </HStack>
@@ -2206,16 +2327,6 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
     color: awbrnVars.textOnInk,
     fontWeight: 650,
-  },
-  viewBlock: {
-    display: "grid",
-    flexShrink: 0,
-    gap: spacingVars["--spacing-3"],
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
   },
   plates: {
     display: "grid",

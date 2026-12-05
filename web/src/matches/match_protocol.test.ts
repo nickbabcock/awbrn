@@ -255,6 +255,27 @@ describe("questions about a match's past", () => {
     }
   });
 
+  it("reads a request for a run of the log, and never the seat it names", () => {
+    // The seat is the one the connection signed in as. A seat written into
+    // the message is not carried on to the host at all.
+    expect(
+      asReviewRequest({ type: "reviewSummaries", first: 3, last: 9, slotIndex: 1, slot: 1 }),
+    ).toEqual({ type: "reviewSummaries", first: 3, last: 9 });
+  });
+
+  it("refuses a run that is not two counts of actions in order", () => {
+    for (const [first, last] of [
+      [-1, 3],
+      [4, 3],
+      [1.5, 3],
+      [1, "3"],
+      [Number.NaN, 3],
+      [undefined, 3],
+    ]) {
+      expect(asReviewRequest({ type: "reviewSummaries", first, last })).toBeNull();
+    }
+  });
+
   it("leaves every order alone", () => {
     expect(asReviewRequest({ type: "endTurn" })).toBeNull();
     expect(
