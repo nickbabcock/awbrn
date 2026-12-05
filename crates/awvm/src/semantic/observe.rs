@@ -19,10 +19,10 @@ use crate::commander::AreaStrikePolicy;
 use crate::event::{AttackTarget, Event, ObservedReason, PublicEventKind};
 
 use super::{
-    BoardShapeError, Commander, Concealment, Location, Match, Outcome, PlayerId, PlayerIdx,
-    PlayerStatus, Pos, PowerState, RareTileState, RulesetRef, Settings, Silo, State, Team, TeamId,
-    TeleporterId, TerrainId, TileOwner, TileOwnerOf, TraitId, Turn, Unit, UnitAction, UnitId,
-    Viewpoint, Visibility, Weather,
+    BoardShapeError, Commander, Concealment, KnownReason, Location, Match, Outcome, PlayerId,
+    PlayerIdx, PlayerStatus, Pos, PowerState, RareTileState, Reason, RulesetRef, Settings, Silo,
+    State, Team, TeamId, TeleporterId, TerrainId, TileOwner, TileOwnerOf, TraitId, Turn, Unit,
+    UnitAction, UnitId, Viewpoint, Visibility, Weather,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,9 +571,17 @@ pub enum ObservedEvent {
     MovementStopped { unit: ObservedUnitRef },
     /// Two visible units entered one combat engagement. Damage and all other
     /// state changes remain on their ordinary projected events.
+    ///
+    /// `attacker` is the unit that opened the engagement and `defender` the
+    /// unit it attacked, whichever of them fired first. `counter_first` says
+    /// the defender fired first, as a counter-first commander power makes it.
+    /// It is left out of the wire form when false.
     CombatEngaged {
         attacker: ObservedUnitRef,
         defender: ObservedUnitRef,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "typescript", tsify(optional))]
+        counter_first: bool,
     },
     UnitChanged {
         unit: ObservedUnitRef,
@@ -1264,7 +1272,7 @@ impl<V: Viewpoint> Projection<'_, V> {
                 _ => None,
             })
             .collect::<HashMap<_, _>>();
-        for event in events {
+        for (index, event) in events.iter().enumerate() {
             let reason = event.reason();
             match event {
                 Event::UnitActionChanged { unit, .. }
@@ -1423,10 +1431,13 @@ impl<V: Viewpoint> Projection<'_, V> {
                     damage: *damage,
                 }),
                 Event::AttackResolved {
-                    attacker,
-                    target: AttackTarget::Unit { unit: defender },
+                    attacker: striker,
+                    target: AttackTarget::Unit { unit: target },
                     ..
-                } => self.combat_engaged(*attacker, *defender, &moved_positions)?,
+                } => {
+                    let counter = strike_is_counter(&events[index + 1..], *target);
+                    self.combat_engaged(*striker, *target, counter, &moved_positions)?;
+                }
                 Event::AttackResolved {
                     target: AttackTarget::Tile { .. },
                     ..
@@ -1437,12 +1448,24 @@ impl<V: Viewpoint> Projection<'_, V> {
         Ok(())
     }
 
+    /// Report the engagement a strike opens, once per pair of units.
+    ///
+    /// The first strike between two units is the attacker's, unless it was the
+    /// defender's counter fired first: then the striker is the defender and its
+    /// target the attacker. The engagement names the attacker either way, and
+    /// says which fired first.
     fn combat_engaged(
         &mut self,
-        attacker: UnitId,
-        defender: UnitId,
+        striker: UnitId,
+        target: UnitId,
+        counter: bool,
         moved_positions: &HashMap<UnitId, Pos>,
     ) -> Result<(), ObserveError> {
+        let (attacker, defender) = if counter {
+            (target, striker)
+        } else {
+            (striker, target)
+        };
         let pair = if attacker < defender {
             (attacker, defender)
         } else {
@@ -1457,8 +1480,11 @@ impl<V: Viewpoint> Projection<'_, V> {
         let Some(defender) = self.combat_reference(defender, moved_positions)? else {
             return Ok(());
         };
-        self.output
-            .push(ObservedEvent::CombatEngaged { attacker, defender });
+        self.output.push(ObservedEvent::CombatEngaged {
+            attacker,
+            defender,
+            counter_first: counter,
+        });
         Ok(())
     }
 
@@ -1690,6 +1716,26 @@ fn observed_unit_snapshot_owned(
     }
 }
 
+/// Whether a strike at `target` was a counter, by the cause of the damage it
+/// did: every strike reports the damage it did to its target before the next
+/// strike resolves, and a counter's is caused by `combat-counter`.
+fn strike_is_counter(after: &[Event], target: UnitId) -> bool {
+    after
+        .iter()
+        .take_while(|event| !matches!(event, Event::AttackResolved { .. }))
+        .find_map(|event| match event {
+            Event::UnitDamaged { unit, reason, .. } if *unit == target => {
+                Some(matches!(reason, Reason::Known(KnownReason::CombatCounter)))
+            }
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn enemy_unit_ref(position: Pos) -> ObservedUnitRef {
     ObservedUnitRef::Enemy { position }
 }
@@ -1707,7 +1753,7 @@ fn board_position(unit: &Unit) -> Option<Pos> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic::{KnownReason, UnitKindId};
+    use crate::semantic::UnitKindId;
     use serde_json::json;
 
     /// Every branch of `spec/schema/observed-event.schema.json`, in the shape
@@ -1769,10 +1815,22 @@ mod tests {
                 ObservedEvent::CombatEngaged {
                     attacker: friendly,
                     defender: enemy,
+                    counter_first: false,
                 },
                 json!({"type":"combat-engaged",
                        "attacker":{"type":"friendly","unit":7},
                        "defender":{"type":"enemy","position":[1,2]}}),
+            ),
+            (
+                ObservedEvent::CombatEngaged {
+                    attacker: enemy,
+                    defender: friendly,
+                    counter_first: true,
+                },
+                json!({"type":"combat-engaged",
+                       "attacker":{"type":"enemy","position":[1,2]},
+                       "defender":{"type":"friendly","unit":7},
+                       "counter_first":true}),
             ),
             (
                 ObservedEvent::UnitChanged {
@@ -1811,6 +1869,10 @@ mod tests {
         ];
         for (event, expected) in cases {
             assert_eq!(serde_json::to_value(&event).unwrap(), expected);
+            assert_eq!(
+                serde_json::from_value::<ObservedEvent>(expected).unwrap(),
+                event
+            );
         }
 
         let tile = ObservedTile {

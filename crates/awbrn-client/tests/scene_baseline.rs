@@ -2355,10 +2355,9 @@ fn a_planned_strike_shows_the_counter_it_drew() {
     assert!(counter.lasted < shot.lasted, "{reticles:?}");
 }
 
-/// Under Sonja's Counter Break the Recon fires on the Tank first, and the
-/// engine names it as the attacker. The causes in the transitions say which
-/// shot was the counter: it shows first, at a counter's pace, then the
-/// Tank's shot.
+/// Under Sonja's Counter Break the Recon fires on the Tank first. The
+/// engagement names the Tank as the attacker and says the Recon fired first:
+/// the counter shows first, at a counter's pace, then the Tank's shot.
 #[test]
 fn a_counter_fired_first_shows_first() {
     let (reticles, tank_gone, _) =

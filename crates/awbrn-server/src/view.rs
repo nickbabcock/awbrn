@@ -97,6 +97,7 @@ pub struct TurnChange {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UnitCombatEvent {
+    /// The unit that attacked, even where its defender fired first.
     pub attacker_id: ServerUnitId,
     pub defender_id: ServerUnitId,
     pub attacker_hp_after: awbrn_types::GraphicalHp,
@@ -646,7 +647,9 @@ fn combat_event(
 ) -> Option<UnitCombatEvent> {
     let observed = &projection.observed_transition;
     let (attacker, defender) = observed.events.iter().find_map(|event| match event {
-        ObservedEvent::CombatEngaged { attacker, defender } => Some((*attacker, *defender)),
+        ObservedEvent::CombatEngaged {
+            attacker, defender, ..
+        } => Some((*attacker, *defender)),
         _ => None,
     })?;
     let prior_observation = OnceCell::new();
