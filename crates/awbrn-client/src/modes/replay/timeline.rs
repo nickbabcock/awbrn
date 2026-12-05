@@ -13,12 +13,12 @@ use bevy::prelude::*;
 
 use crate::features::event_bus::{EventSink, ReplayPositionChanged, js_player_id};
 use crate::loading::LoadedReplay;
-use crate::modes::replay::controls::advance_replay_action;
-use crate::modes::replay::presentation::{
-    ReplayAdvanceLock, ReplayFollowupCommand, ReplaySeekCommand,
+use crate::modes::replay::beats::{
+    FinishPresentation, archive_shows_unit, archived_action_tiles, follow_tiles,
 };
+use crate::modes::replay::controls::advance_replay_action;
+use crate::modes::replay::presentation::ReplaySeekCommand;
 use crate::replay_archive::ReplayBoundary;
-use crate::visuals::animation::UnitPathAnimation;
 use awbrn_bevy::replay::ReplayState;
 use awvm::semantic::PlayerId;
 
@@ -97,11 +97,8 @@ pub(crate) fn handle_replay_navigation(
     mut replay_state: ResMut<ReplayState>,
     outline: Res<ReplayOutline>,
     loaded_replay: Res<LoadedReplay>,
-    mut replay_lock: ResMut<ReplayAdvanceLock>,
-    mut paths: Query<&mut UnitPathAnimation>,
 ) {
     let total = loaded_replay.0.len();
-    let mut blocked = replay_lock.is_active();
 
     let requested: Vec<_> = requests.read().map(|request| request.target).collect();
     for (index, &target) in requested.iter().enumerate() {
@@ -110,24 +107,10 @@ pub(crate) fn handle_replay_navigation(
         if matches!(target, ReplayTarget::Jump(_)) && index + 1 < requested.len() {
             continue;
         }
-        // A dragged scrubber does not wait for a step being watched: the step
-        // is finished on the spot, so the jump lands in the update that asked
-        // for it. A walk cut to one tile is over: the step's transitions put
-        // the unit on its tile, and the walk system restores its idle pose.
-        if let (ReplayTarget::Jump(_), Some(entity)) = (target, replay_lock.active_entity()) {
-            if let Ok(mut animation) = paths.get_mut(entity) {
-                animation.path.truncate(1);
-            }
-            if let Some(followup) = replay_lock.release_for(entity) {
-                commands.queue(ReplayFollowupCommand {
-                    transitions: followup.transitions,
-                });
-            }
-            blocked = false;
-        }
-        if blocked {
-            continue;
-        }
+        // Whatever the board is showing is finished on the spot, so a request
+        // that arrives during a walk or a beat lands in the update that asked
+        // for it, from the state the shown action left.
+        commands.queue(FinishPresentation);
         let current = replay_state.next_action_index as usize;
         let Some(resolved) = resolve_target(target, current, total, &outline) else {
             continue;
@@ -140,17 +123,110 @@ pub(crate) fn handle_replay_navigation(
         // is animated and the action is watched. Anything else is a jump, and
         // a jump shows where it arrived rather than how it got there.
         if resolved == current + 1 && !matches!(target, ReplayTarget::Jump(_)) {
-            if advance_replay_action(&mut commands, &mut replay_state, &loaded_replay).is_locked() {
-                blocked = true;
-            }
+            advance_replay_action(&mut commands, &mut replay_state, &loaded_replay);
             continue;
         }
 
         commands.queue(ReplaySeekCommand {
             target_index: resolved as u32,
         });
-        blocked = true;
+        // A line picked in the log is a place to look at: the camera goes to
+        // the action that ends there. A dragged scrubber passes through too
+        // many to chase.
+        if matches!(target, ReplayTarget::Boundary(_)) {
+            commands.queue(ShowArchivedAction { boundary: resolved });
+        }
     }
+}
+
+/// Bring the action that ends at `boundary` into view, once the seek to it
+/// has landed and the viewer's sight is that of the boundary.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ShowArchivedAction {
+    pub(super) boundary: usize,
+}
+
+impl Command for ShowArchivedAction {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(action) = self.boundary.checked_sub(1).and_then(|index| {
+            world
+                .get_resource::<LoadedReplay>()?
+                .0
+                .awbw()?
+                .turns
+                .get(index)
+        }) else {
+            return;
+        };
+        let tiles = viewer_action_tiles(world, action);
+        // A line picked in the log is a jump, so the camera cuts.
+        follow_tiles(&tiles, false, world);
+    }
+}
+
+/// The tiles of `action` the camera may show the viewer: those the archive
+/// showed them, that they see now.
+pub(crate) fn viewer_action_tiles(
+    world: &World,
+    action: &awbw_replay::turn_models::Action,
+) -> Vec<awbrn_map::Pos> {
+    let viewer = world.get_resource::<awbrn_bevy::world::ViewerVisibility>();
+    let board = world.get_resource::<awbrn_bevy::world::StrongIdMap<awbrn_bevy::world::UnitId>>();
+    let rows = viewer_rows(world);
+    // A unit still on the board must be one the viewer sees there: a
+    // submerged Sub or hidden Stealth crosses tiles the viewer sees
+    // without being seen on them. One that has left the board is seen
+    // only if the archive showed it to the viewer as it acted: a Sub
+    // that moved and fired submerged, and went down to the counter, was
+    // never shown.
+    let unit_seen = |awbw_id: awbw_replay::AwbwUnitId| {
+        let id = awvm_awbw::unit_id(awbw_id);
+        let on_board =
+            board.is_some_and(|board| board.get(&awbrn_bevy::world::UnitId(id)).is_some());
+        if on_board {
+            viewer.is_none_or(|viewer| viewer.unit_visible(id))
+        } else {
+            rows.as_deref()
+                .is_none_or(|rows| archive_shows_unit(action, awbw_id, rows))
+        }
+    };
+    archived_action_tiles(action, rows.as_deref(), unit_seen)
+        .into_iter()
+        .filter(|tile| viewer.is_none_or(|viewer| viewer.tile_visible(*tile)))
+        .collect()
+}
+
+/// The rows of an AWBW archive written for the viewer: the one for everyone,
+/// their player's and their team's. `None` for a viewer who sees every army.
+fn viewer_rows(world: &World) -> Option<Vec<awbw_replay::turn_models::TargetedPlayer>> {
+    use awbrn_bevy::replay::{ReplayKnowledgeKey, ReplayPlayerRegistry, ReplayViewpoint};
+    use awbw_replay::turn_models::TargetedPlayer;
+
+    let player = match world.get_resource::<ReplayViewpoint>()? {
+        ReplayViewpoint::Spectator => return None,
+        ReplayViewpoint::ActivePlayer => world
+            .get_resource::<ReplayState>()
+            .and_then(|state| state.active_player_id.clone()),
+        ReplayViewpoint::Player(player) => Some(player.clone()),
+    };
+    let mut rows = vec![TargetedPlayer::Global];
+    let Some(player) = player else {
+        return Some(rows);
+    };
+    if let Ok(id) = player.as_str().parse::<u32>() {
+        rows.push(TargetedPlayer::Player(awbw_replay::AwbwGamePlayerId::new(
+            id,
+        )));
+    }
+    if let Some(ReplayKnowledgeKey::Team(team)) = world
+        .get_resource::<ReplayPlayerRegistry>()
+        .and_then(|registry| registry.knowledge_key_for_player(&player))
+    {
+        rows.push(TargetedPlayer::Team(team));
+    }
+    Some(rows)
 }
 
 fn resolve_target(

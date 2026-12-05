@@ -1,0 +1,2412 @@
+//! The beat an action is shown with once any walk is over: a shot and its
+//! counter, an explosion, a capture count, a new unit's spark.
+//!
+//! A beat is planned from what the board showed before the action and what
+//! the viewer's projection shows after it. Its script is a list of cues at
+//! set times and a moment to commit: until then the board still shows the
+//! state before the action, with the HP a shot lands with held on its target;
+//! at the commit the action's transitions apply, which is when a destroyed
+//! unit leaves, at its explosion's peak. The beat holds the replay's advance
+//! lock until its last effect is over, and a press that arrives first
+//! finishes it on the spot (see [`FinishPresentation`]).
+//!
+//! The timings follow the AWBW Replay Player (`AttackUnitAction.cs`,
+//! `GameMap.cs`): a reticle travels to its target, the counter's is two
+//! thirds as long, and each explosion plays at its own length. Under reduced
+//! motion nothing travels or flashes: the board shows the outcome at once,
+//! with a still mark where it happened.
+
+use std::time::Duration;
+
+use awbrn_bevy::world::{
+    Ammo, BoardIndex, CaptureProgress, GameMap, GraphicalHp, StrongIdMap, Unit,
+};
+use awbrn_bevy::world::{UnitId, ViewerVisibility};
+use awbrn_map::Pos;
+use awbrn_types::{UnitDomain, UnitExt};
+use awvm::event::{EventKind, ObservedReason};
+use awvm::semantic::{
+    KnownReason, Location, ObservedEvent, ObservedTransition, ObservedUnit, ObservedUnitRef,
+    Reason, TileVisibility,
+};
+use bevy::prelude::*;
+
+use crate::core::coords::{TILE_SIZE, tile_center_world_position};
+use crate::core::view::{ViewTransform, Viewport};
+use crate::features::CameraCommand;
+use crate::features::ReducedMotion;
+use crate::modes::replay::presentation::{
+    DeferredTransitions, ReplayAdvanceLock, ReplayTransitionFailed, apply_deferred_transitions,
+    selected_transition,
+};
+use crate::visuals::UiAtlasResource;
+use crate::visuals::animation::UnitPathAnimation;
+use crate::visuals::effects::{
+    self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth,
+};
+
+/// How long the reticle takes to reach the unit it is fired at.
+pub const STRIKE_TRAVEL: Duration = Duration::from_millis(300);
+/// How long the counter's reticle takes. The source tool plays a shot at
+/// 0.9 of its base length and a counter at 0.66, so a counter takes about
+/// 0.73 of the shot's time.
+pub const COUNTER_TRAVEL: Duration = Duration::from_millis(220);
+/// The pause between a shot landing and the counter setting out, while the
+/// shot's spark is at its brightest. The source tool has no such pause;
+/// without it the two reticles read as one movement there and back.
+pub const COUNTER_DELAY: Duration = Duration::from_millis(100);
+/// How long a capture count shows the points left before the capture.
+pub const COUNT_BEFORE: Duration = Duration::from_millis(200);
+/// How long it shows the points left after.
+pub const COUNT_AFTER: Duration = Duration::from_millis(300);
+/// How long a still mark stays when the viewer asked for less motion.
+pub const MARK_LENGTH: Duration = Duration::from_millis(400);
+/// How long the camera is given to slide to an action before its beat
+/// plays, so the beat is not spent off screen. The camera's ease covers
+/// nineteen twentieths of the way in this time.
+pub const CAMERA_SETTLE: Duration = Duration::from_millis(250);
+/// How long the presses must stop before the camera goes to the step they
+/// skimmed to.
+pub const SKIM_SETTLE: Duration = Duration::from_millis(250);
+/// An action this far inside the view's edge is on screen; nearer the edge,
+/// or past it, the camera goes to it.
+pub const FOLLOW_MARGIN_TILES: f32 = 2.0;
+
+/// Where an archived attack's units stood when it was fired.
+///
+/// A recorded archive reports what an attack did to each unit but not which
+/// unit fired, so the step that presents it reads the attack off the archive
+/// and leaves it here for the beat. A live or planned attack names both units
+/// in its own events and leaves this empty.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ArchivedStrike(pub(crate) Option<StrikeHint>);
+
+/// How the camera keeps up with watched steps.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ReplayFollow {
+    /// When the camera last set out to an action it slides to, so the
+    /// action's beat can wait for it to arrive.
+    slid_at: Option<Duration>,
+    /// When the last watched step was taken. A step soon after it is
+    /// skimmed: the camera chasing every one would only swing about.
+    stepped_at: Option<Duration>,
+    /// The newest skimmed step's tiles, and when it was taken, for the
+    /// camera to go to once the presses stop.
+    pending: Option<(Vec<Pos>, Duration)>,
+}
+
+/// Whether the camera goes to a step now, or waits for the skimming to stop:
+/// a step taken soon after the last one is skimmed.
+pub(crate) fn follows_at_once(stepped_at: Option<Duration>, now: Duration) -> bool {
+    stepped_at.is_none_or(|stepped| skimming_stopped(stepped, now))
+}
+
+/// Whether a skimmed step taken at `taken` has stood long enough, with no
+/// press after it, for the camera to go to it.
+pub(crate) fn skimming_stopped(taken: Duration, now: Duration) -> bool {
+    now >= taken + SKIM_SETTLE
+}
+
+/// Bring a watched step into view: at once, or once the viewer stops
+/// skimming through steps.
+pub(crate) fn follow_watched_step(tiles: Vec<Pos>, world: &mut World) {
+    let now = board_clock(world);
+    let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() else {
+        return;
+    };
+    let at_once = follows_at_once(follow.stepped_at, now);
+    follow.stepped_at = Some(now);
+    if at_once {
+        follow.pending = None;
+        follow_tiles(&tiles, true, world);
+    } else if tiles.is_empty() {
+        // A step with nothing on the board to show, such as a turn ending,
+        // leaves the camera to go to the last one that had.
+        if let Some((_, taken)) = &mut follow.pending {
+            *taken = now;
+        }
+    } else {
+        follow.pending = Some((tiles, now));
+    }
+}
+
+/// Forget a skimmed step the camera was still to go to, for a seek that
+/// shows a place of its own.
+pub(crate) fn forget_pending_follow(world: &mut World) {
+    if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
+        follow.pending = None;
+    }
+}
+
+/// Bring the newest skimmed step into view once the presses stop.
+pub(crate) fn follow_after_skimming(world: &mut World) {
+    let now = board_clock(world);
+    let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() else {
+        return;
+    };
+    let Some((tiles, _)) = follow
+        .pending
+        .take_if(|(_, taken)| skimming_stopped(*taken, now))
+    else {
+        return;
+    };
+    follow_tiles(&tiles, true, world);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StrikeHint {
+    /// `None` when the archive hides the attacker from every viewer.
+    pub(crate) attacker: Option<Pos>,
+    pub(crate) defender: Pos,
+}
+
+/// Where an archived attack's units stood when it was fired, read off the
+/// archive. The positions are the same in every viewer's copy that shows
+/// them; one that masks a unit leaves it out.
+pub(crate) fn archived_strike(action: &awbw_replay::turn_models::Action) -> Option<StrikeHint> {
+    let awbw_replay::turn_models::Action::Fire { fire_action, .. } = action else {
+        return None;
+    };
+    let combats = || {
+        fire_action
+            .combat_info_vision
+            .values()
+            .map(|vision| &vision.combat_info)
+    };
+    let tile = |unit: &awbw_replay::turn_models::CombatUnit| {
+        Some(Pos::new(
+            u8::try_from(unit.units_x).ok()?,
+            u8::try_from(unit.units_y).ok()?,
+        ))
+    };
+    let defender = combats().find_map(|combat| tile(combat.defender.get_value()?))?;
+    let attacker = combats().find_map(|combat| tile(combat.attacker.get_value()?));
+    Some(StrikeHint { attacker, defender })
+}
+
+/// The tiles an archived action happened on, for the camera to show when the
+/// viewer lands on it from elsewhere in the archive.
+///
+/// `rows` are the archive rows written for the viewer (see
+/// [`archive_shows_unit`]), `None` for a viewer who sees every army: what
+/// the action showed is read off those rows alone, so a course is the one
+/// the viewer was shown, with the tiles a submerged Sub crossed unseen left
+/// out, and a defender hidden from the viewer is not there to frame.
+///
+/// `unit_seen` says whether the viewer sees a unit, by its archive id, where
+/// the action left it: a mover's course and an attacker's tile are shown only
+/// for a unit the viewer sees.
+pub(crate) fn archived_action_tiles(
+    action: &awbw_replay::turn_models::Action,
+    rows: Option<&[awbw_replay::turn_models::TargetedPlayer]>,
+    unit_seen: impl Fn(awbw_replay::AwbwUnitId) -> bool,
+) -> Vec<Pos> {
+    use awbw_replay::turn_models::Action;
+
+    // The values of a per-row map in the rows the viewer reads.
+    fn read<'a, V>(
+        map: &'a indexmap::IndexMap<awbw_replay::turn_models::TargetedPlayer, V>,
+        rows: Option<&'a [awbw_replay::turn_models::TargetedPlayer]>,
+    ) -> impl Iterator<Item = &'a V> {
+        map.iter()
+            .filter(move |(row, _)| rows.is_none_or(|rows| rows.contains(row)))
+            .map(|(_, value)| value)
+    }
+
+    let unit_tile = |unit: &awbw_replay::turn_models::UnitProperty| {
+        Some(Pos::new(
+            u8::try_from(unit.units_x?).ok()?,
+            u8::try_from(unit.units_y?).ok()?,
+        ))
+    };
+    let mut tiles: Vec<Pos> = action
+        .move_action()
+        .and_then(|move_action| {
+            use crate::modes::replay::navigation::{
+                path_tiles, replay_move_view, replay_path_tiles,
+            };
+            let Some(rows) = rows else {
+                let (targeted, unit) = replay_move_view(move_action)?;
+                if !unit_seen(unit.units_id) {
+                    return None;
+                }
+                return replay_path_tiles(move_action, targeted);
+            };
+            // The mover and its course are read off the same row, the first
+            // of the viewer's to show the mover, or else the course off the
+            // first of the viewer's rows with one.
+            let (row, unit) = rows.iter().find_map(|row| {
+                let unit = move_action.unit.get(row)?;
+                awbw_replay::Hidden::get_value(unit).map(|unit| (row, unit))
+            })?;
+            if !unit_seen(unit.units_id) {
+                return None;
+            }
+            let path = move_action
+                .paths
+                .get(row)
+                .or_else(|| rows.iter().find_map(|row| move_action.paths.get(row)))?;
+            Some(path_tiles(path))
+        })
+        .into_iter()
+        .flatten()
+        .filter(|tile| tile.unit_visible)
+        .map(|tile| tile.position)
+        .collect();
+    if let Action::Fire { fire_action, .. } = action {
+        let combats =
+            || read(&fire_action.combat_info_vision, rows).map(|vision| &vision.combat_info);
+        let tile = |unit: &awbw_replay::turn_models::CombatUnit| {
+            Some(Pos::new(
+                u8::try_from(unit.units_x).ok()?,
+                u8::try_from(unit.units_y).ok()?,
+            ))
+        };
+        // A shot the viewer saw fired into the fog frames the attacker
+        // alone.
+        let attacker = combats()
+            .find_map(|combat| combat.attacker.get_value())
+            .filter(|attacker| unit_seen(attacker.units_id));
+        tiles.extend(attacker.and_then(tile));
+        let defender = combats().find_map(|combat| combat.defender.get_value());
+        tiles.extend(defender.and_then(tile));
+    }
+    match action {
+        Action::Build {
+            new_unit: units, ..
+        }
+        | Action::Unload { unit: units, .. } => {
+            tiles.extend(
+                read(units, rows)
+                    .find_map(awbw_replay::Hidden::get_value)
+                    .and_then(unit_tile),
+            );
+        }
+        Action::Capt { capture_action, .. } => {
+            let building = &capture_action.building_info;
+            tiles.extend(
+                u8::try_from(building.buildings_x)
+                    .ok()
+                    .zip(u8::try_from(building.buildings_y).ok())
+                    .map(|(x, y)| Pos::new(x, y)),
+            );
+        }
+        _ => {}
+    }
+    tiles
+}
+
+/// Whether the archive's rows for a viewer show `unit` in `action`: as the
+/// mover, or as either side of a shot. `rows` are the rows AWBW wrote for
+/// the viewer: the one for everyone, their player's and their team's. A unit
+/// a viewer could not see acting is masked in their rows.
+pub(crate) fn archive_shows_unit(
+    action: &awbw_replay::turn_models::Action,
+    unit: awbw_replay::AwbwUnitId,
+    rows: &[awbw_replay::turn_models::TargetedPlayer],
+) -> bool {
+    use awbw_replay::turn_models::Action;
+
+    let moved = action.move_action().is_some_and(|move_action| {
+        rows.iter().any(|row| {
+            move_action
+                .unit
+                .get(row)
+                .and_then(awbw_replay::Hidden::get_value)
+                .is_some_and(|mover| mover.units_id == unit)
+        })
+    });
+    let fought = match action {
+        Action::Fire { fire_action, .. } => rows.iter().any(|row| {
+            fire_action
+                .combat_info_vision
+                .get(row)
+                .is_some_and(|vision| {
+                    [&vision.combat_info.attacker, &vision.combat_info.defender]
+                        .into_iter()
+                        .filter_map(|side| side.get_value())
+                        .any(|side| side.units_id == unit)
+                })
+        }),
+        Action::AttackSeam {
+            attack_seam_action, ..
+        } => rows.iter().any(|row| {
+            attack_seam_action
+                .unit
+                .get(row)
+                .and_then(|combat| combat.combat_info.get_value())
+                .is_some_and(|attacker| attacker.units_id == unit)
+        }),
+        _ => false,
+    };
+    moved || fought
+}
+
+/// What a shot did to one of the two units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Unharmed,
+    Damaged(GraphicalHp),
+    Destroyed,
+}
+
+/// One unit of an attack, as the viewer sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Combatant {
+    /// Where it stands when the shot is fired, after any walk.
+    pub(crate) tile: Pos,
+    pub(crate) unit: Option<Entity>,
+    /// Whether the viewer can see its tile.
+    pub(crate) seen: bool,
+    pub(crate) outcome: Outcome,
+    pub(crate) domain: UnitDomain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Strike {
+    pub(crate) attacker: Combatant,
+    pub(crate) defender: Combatant,
+    pub(crate) counter: Counter,
+}
+
+/// Whether, and when, the defender shot back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counter {
+    /// The transitions do not say, as a recorded archive's do not. Whether
+    /// the rules let the defender shoot back: next to the attacker, a
+    /// direct-fire unit, with a weapon that can hit it. A counter can do too
+    /// little to change the digit shown, so the outcome cannot tell.
+    Allowed(bool),
+    /// The transitions say the defender did not shoot back.
+    None,
+    /// The defender shot back after the shot.
+    After,
+    /// The defender's commander fired first, and the attacker lived to fire
+    /// back. One that did not plays as the defender's own strike, as the
+    /// engine names the first to fire as the attacker.
+    First,
+}
+
+/// A building's capture points going down, or the building changing hands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CaptureTick {
+    pub(crate) tile: Pos,
+    pub(crate) before: u8,
+    pub(crate) after: u8,
+    pub(crate) flipped: bool,
+}
+
+/// Everything in one action that a beat shows, as the viewer saw it happen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct BeatFacts {
+    pub(crate) strike: Option<Strike>,
+    /// Units destroyed by something other than the strike, such as a
+    /// bomb's own blast.
+    pub(crate) explosions: Vec<(Pos, UnitDomain)>,
+    pub(crate) captures: Vec<CaptureTick>,
+    /// Units that came onto the board, as a factory builds them.
+    pub(crate) arrivals: Vec<Pos>,
+    /// The tiles the viewer watched a unit walk.
+    pub(crate) path: Vec<Pos>,
+}
+
+impl BeatFacts {
+    /// Every tile the action touched that the viewer can see.
+    pub(crate) fn tiles(&self) -> Vec<Pos> {
+        let mut tiles = self.path.clone();
+        if let Some(strike) = &self.strike {
+            for combatant in [strike.attacker, strike.defender] {
+                if combatant.seen {
+                    tiles.push(combatant.tile);
+                }
+            }
+        }
+        tiles.extend(self.explosions.iter().map(|(tile, _)| *tile));
+        tiles.extend(self.captures.iter().map(|capture| capture.tile));
+        tiles.extend(self.arrivals.iter().copied());
+        tiles
+    }
+}
+
+/// One thing a beat does at its time.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Cue {
+    Reticle {
+        from: Pos,
+        to: Pos,
+        travel: Duration,
+    },
+    Spark {
+        at: Pos,
+    },
+    Explosion {
+        at: Pos,
+        domain: UnitDomain,
+    },
+    Count {
+        at: Pos,
+        value: u8,
+        lasts: Duration,
+    },
+    /// Show `hp` on the unit's digit until the commit.
+    Hold {
+        unit: Entity,
+        hp: GraphicalHp,
+    },
+    /// The reticle resting on a tile, for a board without motion.
+    Mark {
+        at: Pos,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TimedCue {
+    pub(crate) at: Duration,
+    pub(crate) cue: Cue,
+}
+
+/// What a beat plays, in order, and when it lets the action's state in.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BeatScript {
+    pub(crate) cues: Vec<TimedCue>,
+    pub(crate) commit_at: Duration,
+    /// When the last effect is over and the board is free.
+    pub(crate) ends_at: Duration,
+}
+
+impl BeatScript {
+    /// Whether the beat takes time, holding the board while it plays. A
+    /// beat that does not is a set of still marks shown over the outcome.
+    pub(crate) fn holds_board(&self) -> bool {
+        !self.ends_at.is_zero()
+    }
+}
+
+#[derive(Default)]
+struct ScriptBuilder {
+    cues: Vec<TimedCue>,
+    commit_at: Duration,
+    ends_at: Duration,
+}
+
+impl ScriptBuilder {
+    fn cue(&mut self, at: Duration, cue: Cue, lasts: Duration) {
+        self.ends_at = self.ends_at.max(at + lasts);
+        self.cues.push(TimedCue { at, cue });
+    }
+
+    fn commit_no_earlier_than(&mut self, at: Duration) {
+        self.commit_at = self.commit_at.max(at);
+    }
+
+    /// A shot landing on `target` at `at`: its spark, its HP, and its
+    /// explosion if it is destroyed.
+    fn land(&mut self, target: Combatant, at: Duration) {
+        self.cue(at, Cue::Spark { at: target.tile }, effects::spark_length());
+        self.commit_no_earlier_than(at);
+        let held = match target.outcome {
+            Outcome::Unharmed => None,
+            Outcome::Damaged(hp) => Some(hp),
+            Outcome::Destroyed => Some(GraphicalHp::from(awbrn_types::ExactHp::new(0))),
+        };
+        if let (Some(unit), Some(hp)) = (target.unit, held) {
+            self.cue(at, Cue::Hold { unit, hp }, Duration::ZERO);
+        }
+        if target.outcome == Outcome::Destroyed {
+            self.explode(target.tile, target.domain, at);
+        }
+    }
+
+    fn explode(&mut self, tile: Pos, domain: UnitDomain, at: Duration) {
+        self.cue(
+            at,
+            Cue::Explosion { at: tile, domain },
+            effects::explosion_length(domain),
+        );
+        self.commit_no_earlier_than(at + EFFECT_FRAME * EXPLOSION_PEAK_FRAME);
+    }
+
+    fn finish(mut self) -> Option<BeatScript> {
+        if self.cues.is_empty() {
+            return None;
+        }
+        self.cues.sort_by_key(|cue| cue.at);
+        Some(BeatScript {
+            cues: self.cues,
+            commit_at: self.commit_at,
+            ends_at: self.ends_at,
+        })
+    }
+}
+
+/// Whether the defender shot back where the viewer could see it: the
+/// transitions say so, or, where they do not, it survived and the rules let
+/// it, or the attacker came away hurt.
+fn countered(strike: Strike) -> bool {
+    let Strike {
+        attacker,
+        defender,
+        counter,
+    } = strike;
+    let shot_back = match counter {
+        Counter::Allowed(armed) => {
+            defender.outcome != Outcome::Destroyed
+                && (armed || attacker.outcome != Outcome::Unharmed)
+        }
+        Counter::None => false,
+        Counter::After | Counter::First => true,
+    };
+    attacker.seen && shot_back
+}
+
+/// The beat for `facts`, or `None` when nothing in them is shown with one.
+pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatScript> {
+    if reduced_motion {
+        return plan_marks(facts);
+    }
+    let mut script = ScriptBuilder::default();
+    if let Some(
+        strike @ Strike {
+            attacker, defender, ..
+        },
+    ) = facts.strike
+        && defender.seen
+    {
+        // A shot from a unit the viewer cannot see lands without coming
+        // from anywhere, as the source tool shows it.
+        let from = if attacker.seen {
+            attacker.tile
+        } else {
+            defender.tile
+        };
+        // One reticle and its landing, and when the next may set out.
+        let fire = |script: &mut ScriptBuilder,
+                    start: Duration,
+                    from: Pos,
+                    target: Combatant,
+                    travel: Duration| {
+            script.cue(
+                start,
+                Cue::Reticle {
+                    from,
+                    to: target.tile,
+                    travel,
+                },
+                travel,
+            );
+            script.land(target, start + travel);
+            start + travel + COUNTER_DELAY
+        };
+        let counter = countered(strike);
+        if counter && strike.counter == Counter::First {
+            let next = fire(
+                &mut script,
+                Duration::ZERO,
+                defender.tile,
+                attacker,
+                COUNTER_TRAVEL,
+            );
+            fire(&mut script, next, from, defender, STRIKE_TRAVEL);
+        } else {
+            let next = fire(&mut script, Duration::ZERO, from, defender, STRIKE_TRAVEL);
+            if counter {
+                fire(&mut script, next, defender.tile, attacker, COUNTER_TRAVEL);
+            }
+        }
+    } else if let Some(Strike { attacker, .. }) = facts.strike
+        && attacker.seen
+        && attacker.outcome != Outcome::Unharmed
+    {
+        // A counter from a unit the viewer cannot see lands on the attacker
+        // without coming from anywhere, as an unseen attacker's shot does.
+        script.cue(
+            Duration::ZERO,
+            Cue::Reticle {
+                from: attacker.tile,
+                to: attacker.tile,
+                travel: COUNTER_TRAVEL,
+            },
+            COUNTER_TRAVEL,
+        );
+        script.land(attacker, COUNTER_TRAVEL);
+    }
+    for &(tile, domain) in &facts.explosions {
+        script.explode(tile, domain, Duration::ZERO);
+    }
+    for capture in &facts.captures {
+        script.cue(
+            Duration::ZERO,
+            Cue::Count {
+                at: capture.tile,
+                value: capture.before,
+                lasts: COUNT_BEFORE,
+            },
+            COUNT_BEFORE,
+        );
+        script.cue(
+            COUNT_BEFORE,
+            Cue::Count {
+                at: capture.tile,
+                value: capture.after,
+                lasts: COUNT_AFTER,
+            },
+            COUNT_AFTER,
+        );
+        if capture.flipped {
+            script.cue(
+                COUNT_BEFORE,
+                Cue::Spark { at: capture.tile },
+                effects::spark_length(),
+            );
+        }
+        script.commit_no_earlier_than(COUNT_BEFORE);
+    }
+    for &tile in &facts.arrivals {
+        script.cue(
+            Duration::ZERO,
+            Cue::Spark { at: tile },
+            effects::spark_length(),
+        );
+    }
+    script.finish()
+}
+
+/// Still marks over the outcome, for a viewer who asked for less motion.
+fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
+    let mut cues = Vec::new();
+    let mut mark = |cue| {
+        cues.push(TimedCue {
+            at: Duration::ZERO,
+            cue,
+        });
+    };
+    if let Some(
+        strike @ Strike {
+            attacker, defender, ..
+        },
+    ) = facts.strike
+    {
+        if defender.seen {
+            mark(Cue::Mark { at: defender.tile });
+        }
+        let hit_back = if defender.seen {
+            countered(strike)
+        } else {
+            attacker.seen && attacker.outcome != Outcome::Unharmed
+        };
+        if hit_back {
+            mark(Cue::Mark { at: attacker.tile });
+        }
+    }
+    for &(tile, _) in &facts.explosions {
+        mark(Cue::Mark { at: tile });
+    }
+    for capture in &facts.captures {
+        mark(Cue::Count {
+            at: capture.tile,
+            value: capture.after,
+            lasts: MARK_LENGTH,
+        });
+    }
+    for &tile in &facts.arrivals {
+        mark(Cue::Mark { at: tile });
+    }
+    (!cues.is_empty()).then_some(BeatScript {
+        cues,
+        commit_at: Duration::ZERO,
+        ends_at: Duration::ZERO,
+    })
+}
+
+/// A beat playing on the board. The advance lock names this entity while it
+/// plays, and holds the action's transitions until the commit.
+#[derive(Component, Debug)]
+pub(crate) struct ActionBeat {
+    script: BeatScript,
+    /// The board clock when the beat began.
+    started: Duration,
+    next: usize,
+    committed: bool,
+    over: bool,
+}
+
+/// What a beat does as its clock reaches `now`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum BeatStep {
+    /// Play `cue`, which was due this long ago.
+    Cue(Cue, Duration),
+    Commit,
+    End,
+}
+
+impl ActionBeat {
+    pub(crate) fn new(script: BeatScript, started: Duration) -> Self {
+        Self {
+            script,
+            started,
+            next: 0,
+            committed: false,
+            over: false,
+        }
+    }
+
+    /// Everything due between the last call and `now`, in order: cues, then
+    /// the commit, then the end. Cues due at the commit play before it, so a
+    /// held digit is in place when the state behind it changes.
+    pub(crate) fn advance_to(&mut self, now: Duration) -> Vec<BeatStep> {
+        // A beat waiting for the camera has nothing due yet.
+        let Some(elapsed) = now.checked_sub(self.started) else {
+            return Vec::new();
+        };
+        let mut steps = Vec::new();
+        while let Some(cue) = self.script.cues.get(self.next)
+            && cue.at <= elapsed
+        {
+            steps.push(BeatStep::Cue(cue.cue.clone(), elapsed - cue.at));
+            self.next += 1;
+        }
+        if !self.committed && elapsed >= self.script.commit_at {
+            self.committed = true;
+            steps.push(BeatStep::Commit);
+        }
+        if self.committed && !self.over && elapsed >= self.script.ends_at {
+            self.over = true;
+            steps.push(BeatStep::End);
+        }
+        steps
+    }
+}
+
+/// An effect a beat spawned, which leaves with it.
+#[derive(Component, Debug)]
+#[relationship(relationship_target = BeatEffects)]
+pub(crate) struct EffectOf(pub(crate) Entity);
+
+#[derive(Component, Debug, Default)]
+#[relationship_target(relationship = EffectOf, linked_spawn)]
+pub(crate) struct BeatEffects(Vec<Entity>);
+
+/// A still mark shown over an outcome without a beat, which the next action
+/// clears.
+#[derive(Component, Debug)]
+pub(crate) struct OutcomeMark;
+
+/// Show an action's transitions with its beat, or apply them now when the
+/// board draws no effects or nothing in them is shown with one.
+pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut World) {
+    let hint = world
+        .get_resource_mut::<ArchivedStrike>()
+        .and_then(|mut hint| hint.0.take());
+    if !world.contains_resource::<EffectsEnabled>() {
+        apply_deferred_transitions(&transitions, world);
+        return;
+    }
+    let facts = gather_facts(transitions.as_slice(), hint, world);
+    let reduced_motion = world
+        .get_resource::<ReducedMotion>()
+        .is_some_and(|reduced| reduced.0);
+    let Some(script) = plan_beat(&facts, reduced_motion) else {
+        apply_deferred_transitions(&transitions, world);
+        return;
+    };
+
+    let now = board_clock(world);
+    if !script.holds_board() {
+        apply_deferred_transitions(&transitions, world);
+        for TimedCue { cue, .. } in script.cues {
+            spawn_cue(world, None, cue, Duration::ZERO, now);
+        }
+        return;
+    }
+
+    // A beat waits for a camera still on its way to it.
+    let started = world
+        .get_resource_mut::<ReplayFollow>()
+        .and_then(|mut follow| follow.slid_at.take())
+        .map_or(now, |since| now.max(since + CAMERA_SETTLE));
+    let mut beat = ActionBeat::new(script, started);
+    let steps = beat.advance_to(now);
+    let beat = world.spawn(beat).id();
+    world
+        .resource_mut::<ReplayAdvanceLock>()
+        .hold(beat, transitions);
+    apply_steps(world, beat, steps, now);
+}
+
+/// The board clock, which a beat and the camera's follow are timed by.
+fn board_clock(world: &World) -> Duration {
+    world
+        .get_resource::<Time>()
+        .map_or(Duration::ZERO, Time::elapsed)
+}
+
+/// Bring every beat's clock up to the board's.
+pub(crate) fn run_action_beats(world: &mut World) {
+    let now = board_clock(world);
+    let beats: Vec<Entity> = world
+        .query_filtered::<Entity, With<ActionBeat>>()
+        .iter(world)
+        .collect();
+    for beat in beats {
+        let Some(mut action_beat) = world.get_mut::<ActionBeat>(beat) else {
+            continue;
+        };
+        let steps = action_beat.advance_to(now);
+        apply_steps(world, beat, steps, now);
+    }
+}
+
+fn apply_steps(world: &mut World, beat: Entity, steps: Vec<BeatStep>, now: Duration) {
+    for step in steps {
+        match step {
+            BeatStep::Cue(cue, late) => spawn_cue(world, Some(beat), cue, late, now),
+            BeatStep::Commit => commit_beat(world, beat),
+            BeatStep::End => end_beat(world, beat),
+        }
+    }
+}
+
+fn spawn_cue(world: &mut World, beat: Option<Entity>, cue: Cue, late: Duration, now: Duration) {
+    let effects = {
+        let game_map = world.resource::<GameMap>();
+        match cue {
+            Cue::Reticle { from, to, travel } => vec![effects::reticle(from, to, travel, game_map)],
+            Cue::Spark { at } => vec![effects::spark(at, game_map)],
+            Cue::Explosion { at, domain } => vec![effects::explosion(at, domain, game_map)],
+            Cue::Count { at, value, lasts } => effects::count(at, value, lasts, game_map),
+            Cue::Mark { at } => vec![effects::reticle_mark(at, MARK_LENGTH, game_map)],
+            Cue::Hold { unit, hp } => {
+                if let Ok(mut unit) = world.get_entity_mut(unit) {
+                    unit.insert(HeldHealth(hp));
+                }
+                return;
+            }
+        }
+    };
+    let Some(ui_atlas) = world.get_resource::<UiAtlasResource>() else {
+        return;
+    };
+    let bundles: Vec<_> = effects
+        .into_iter()
+        .map(|(effect, depth)| {
+            effects::effect_bundle(effect.started(late).born(now - late), depth, ui_atlas)
+        })
+        .collect();
+    for bundle in bundles {
+        let mut effect = world.spawn(bundle);
+        match beat {
+            Some(beat) => effect.insert(EffectOf(beat)),
+            None => effect.insert(OutcomeMark),
+        };
+    }
+}
+
+fn release_held_health(world: &mut World) {
+    let held: Vec<Entity> = world
+        .query_filtered::<Entity, With<HeldHealth>>()
+        .iter(world)
+        .collect();
+    for unit in held {
+        world.entity_mut(unit).remove::<HeldHealth>();
+    }
+}
+
+/// Let the action's state in: the held digits give way to the units' own
+/// HP, and a destroyed unit leaves.
+fn commit_beat(world: &mut World, beat: Entity) {
+    release_held_health(world);
+    let transitions = world
+        .resource_mut::<ReplayAdvanceLock>()
+        .take_deferred(beat);
+    if let Some(transitions) = transitions {
+        apply_deferred_transitions(&transitions, world);
+    }
+}
+
+fn end_beat(world: &mut World, beat: Entity) {
+    world.resource_mut::<ReplayAdvanceLock>().release_for(beat);
+    if let Ok(beat) = world.get_entity_mut(beat) {
+        beat.despawn();
+    }
+}
+
+/// Finish whatever the board is showing, at once: a walk lands on its last
+/// tile, a beat commits and its effects go, and the action's state applies.
+///
+/// A press that arrives while an action is shown sends this ahead of its own
+/// step, so no press is lost and the step it asks for starts from the state
+/// the shown action left.
+#[derive(Debug, Clone, Copy)]
+pub struct FinishPresentation;
+
+impl Command for FinishPresentation {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        clear_outcome_marks(world);
+        if let Some(mut hint) = world.get_resource_mut::<ArchivedStrike>() {
+            hint.0 = None;
+        }
+        if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
+            follow.slid_at = None;
+        }
+        let Some(entity) = world
+            .get_resource::<ReplayAdvanceLock>()
+            .and_then(ReplayAdvanceLock::active_entity)
+        else {
+            return;
+        };
+
+        if world.get::<ActionBeat>(entity).is_some() {
+            commit_beat(world, entity);
+            end_beat(world, entity);
+            return;
+        }
+
+        // A walk cut to one tile is over: the transitions put the unit on its
+        // tile, and the walk system restores its idle pose.
+        if let Some(mut walk) = world.get_mut::<UnitPathAnimation>(entity) {
+            walk.path.truncate(1);
+        }
+        let followup = world
+            .resource_mut::<ReplayAdvanceLock>()
+            .release_for(entity);
+        if let Some(transitions) = followup.and_then(|followup| followup.transitions) {
+            apply_deferred_transitions(&transitions, world);
+        }
+    }
+}
+
+/// Forget what the board was showing, without applying any of it: the board
+/// it was shown on is gone.
+///
+/// Run as the board is left, for whatever replaces it. A beat or a walk that
+/// held the advance lock would otherwise hold it over the next board, and
+/// commit the old board's action into it the moment the next one starts.
+pub(crate) fn drop_presentation(world: &mut World) {
+    let shown: Vec<Entity> = world
+        .query_filtered::<Entity, Or<(With<ActionBeat>, With<BoardEffect>, With<OutcomeMark>)>>()
+        .iter(world)
+        .collect();
+    for entity in shown {
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
+        }
+    }
+    release_held_health(world);
+    world.insert_resource(ReplayAdvanceLock::default());
+    world.insert_resource(ArchivedStrike::default());
+    world.insert_resource(ReplayFollow::default());
+    world.remove_resource::<ReplayTransitionFailed>();
+}
+
+fn clear_outcome_marks(world: &mut World) {
+    let marks: Vec<Entity> = world
+        .query_filtered::<Entity, With<OutcomeMark>>()
+        .iter(world)
+        .collect();
+    for mark in marks {
+        world.entity_mut(mark).despawn();
+    }
+}
+
+/// Whether the defender shot back, read off the causes of what the viewer
+/// saw of an exchange, in order, or `None` when they do not say.
+///
+/// The engine names each fact of an exchange for its part in it: combat for
+/// the shot, combat-counter for the counter, in the order they were fired. A
+/// recorded archive cites only itself, so its exchanges are read off the
+/// rules instead. Fog can hide every fact of the shot, so a counter seen
+/// first means it was fired first only when the shot is seen after it.
+fn counter_from_causes(causes: impl IntoIterator<Item = KnownReason>) -> Option<Counter> {
+    let mut first = None;
+    let mut countered = false;
+    let mut shot_after_counter = false;
+    for cause in causes {
+        match cause {
+            KnownReason::Combat => shot_after_counter |= countered,
+            KnownReason::CombatCounter => countered = true,
+            _ => continue,
+        }
+        first.get_or_insert(cause);
+    }
+    match first? {
+        KnownReason::CombatCounter if shot_after_counter => Some(Counter::First),
+        // A counter with no shot seen after it: either the shot was hidden,
+        // or the attacker never lived to fire, and the engine named the
+        // defender as the attacker. Both play as one strike.
+        KnownReason::CombatCounter => Some(Counter::None),
+        _ if countered => Some(Counter::After),
+        _ => Some(Counter::None),
+    }
+}
+
+/// Read what an action did off its transitions and the board before it.
+///
+/// The board still stands as it was before the action: a walk moves only the
+/// walker's sprite, so a unit is found where its walk began.
+pub(crate) fn gather_facts(
+    transitions: &[ObservedTransition],
+    hint: Option<StrikeHint>,
+    world: &World,
+) -> BeatFacts {
+    let view = ActionView::new(transitions, world);
+    let strike = hint
+        .map(|hint| (hint.attacker, Some(hint.defender)))
+        .or_else(|| view.engagement())
+        .or_else(|| view.unseen_shot())
+        .and_then(|(attacker, defender)| {
+            let defender = view.combatant(defender?)?;
+            let attacker = match attacker {
+                Some(tile) => view.combatant(tile)?,
+                // An attacker the viewer cannot see fires from where it is
+                // hit back, which is nowhere the viewer is shown.
+                None => Combatant {
+                    seen: false,
+                    ..defender
+                },
+            };
+            let counter = view.observed_counter();
+            // The engine names the first to fire as the attacker, which is
+            // the defender when its commander fires first.
+            let (attacker, defender) = match counter {
+                Some(Counter::First) => (defender, attacker),
+                _ => (attacker, defender),
+            };
+            let counter =
+                counter.unwrap_or_else(|| Counter::Allowed(view.counter_armed(attacker, defender)));
+            Some(Strike {
+                attacker,
+                defender,
+                counter,
+            })
+        });
+    let fought: Vec<Pos> = strike
+        .iter()
+        .flat_map(|strike| [strike.attacker.tile, strike.defender.tile])
+        .collect();
+
+    let explosions = view
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            // A unit that joined another leaves the board, but is not lost.
+            ObservedEvent::UnitRemoved { reason, .. }
+                if *reason == ObservedReason::Kind(EventKind::UnitsJoined) =>
+            {
+                None
+            }
+            ObservedEvent::UnitRemoved { unit, .. } => view.tile_of(*unit),
+            _ => None,
+        })
+        .filter(|tile| !fought.contains(tile))
+        .filter(|tile| view.seen(*tile) && view.post_unit_at(*tile).is_none())
+        .filter_map(|tile| Some((tile, view.domain(view.unit_at(tile)?))))
+        .fold(Vec::new(), |mut explosions, explosion| {
+            if !explosions.contains(&explosion) {
+                explosions.push(explosion);
+            }
+            explosions
+        });
+
+    BeatFacts {
+        strike,
+        explosions,
+        captures: view.captures(),
+        arrivals: view.arrivals(),
+        path: view.watched_path(),
+    }
+}
+
+/// One action's transitions read from where the viewer sits.
+struct ActionView<'a> {
+    world: &'a World,
+    transitions: &'a [ObservedTransition],
+    selected: Option<&'a ObservedTransition>,
+    events: Vec<&'a ObservedEvent>,
+}
+
+impl<'a> ActionView<'a> {
+    fn new(transitions: &'a [ObservedTransition], world: &'a World) -> Self {
+        let selected = selected_transition(transitions, world);
+        let events = match selected {
+            Some(transition) => transition.events.iter().collect(),
+            None => transitions
+                .iter()
+                .flat_map(|transition| transition.events.iter())
+                .collect(),
+        };
+        Self {
+            world,
+            transitions,
+            selected,
+            events,
+        }
+    }
+
+    fn seen(&self, tile: Pos) -> bool {
+        match self.selected {
+            Some(transition) => transition
+                .post
+                .board
+                .get(tile)
+                .is_some_and(|tile| tile.visibility == TileVisibility::Visible),
+            None => self
+                .world
+                .get_resource::<ViewerVisibility>()
+                .is_none_or(|viewer| viewer.tile_visible(tile)),
+        }
+    }
+
+    /// The unit standing on `tile` after the action, as the viewer's own
+    /// projection reports it, or any projection when the viewer has none.
+    fn post_unit_at(&self, tile: Pos) -> Option<&'a ObservedUnit> {
+        let on_tile = |unit: &&ObservedUnit| unit.location == Location::Board { position: tile };
+        match self.selected {
+            Some(transition) => transition.post.units.iter().find(on_tile),
+            None => self
+                .transitions
+                .iter()
+                .find_map(|transition| transition.post.units.iter().find(on_tile)),
+        }
+    }
+
+    fn moves(&self) -> impl Iterator<Item = (ObservedUnitRef, Pos, Pos, &'a [Pos])> + '_ {
+        self.events.iter().filter_map(|event| match event {
+            ObservedEvent::UnitMoved {
+                unit,
+                from,
+                to,
+                path,
+            } => Some((*unit, *from, *to, path.as_slice())),
+            _ => None,
+        })
+    }
+
+    /// The unit that stands on `tile` once any walk of this action is over.
+    fn unit_at(&self, tile: Pos) -> Option<Entity> {
+        let start = self
+            .moves()
+            .find_map(|(_, from, to, _)| (to == tile).then_some(from))
+            .unwrap_or(tile);
+        self.world
+            .get_resource::<BoardIndex>()?
+            .unit_entity(start)
+            .ok()
+            .flatten()
+    }
+
+    /// Where a unit an event names stands once any walk is over.
+    fn tile_of(&self, unit: ObservedUnitRef) -> Option<Pos> {
+        let id = match unit {
+            ObservedUnitRef::Enemy { position } => return Some(position),
+            ObservedUnitRef::Friendly { unit } => unit,
+        };
+        if let Some((_, _, to, _)) = self.moves().find(|(mover, ..)| *mover == unit) {
+            return Some(to);
+        }
+        let posted = self
+            .selected
+            .into_iter()
+            .chain(self.transitions)
+            .flat_map(|transition| transition.post.units.iter())
+            .find(|posted| posted.reference == unit)
+            .and_then(|posted| match posted.location {
+                Location::Board { position } => Some(position),
+                Location::Cargo { .. } => None,
+            });
+        posted.or_else(|| {
+            let entity = self
+                .world
+                .get_resource::<StrongIdMap<UnitId>>()?
+                .get(&UnitId(id))?;
+            Some(
+                self.world
+                    .get::<awbrn_bevy::MapPosition>(entity)?
+                    .position(),
+            )
+        })
+    }
+
+    /// The two units of a live or planned attack, by its own event.
+    fn engagement(&self) -> Option<(Option<Pos>, Option<Pos>)> {
+        self.events.iter().find_map(|event| match event {
+            ObservedEvent::CombatEngaged { attacker, defender } => {
+                Some((self.tile_of(*attacker), self.tile_of(*defender)))
+            }
+            _ => None,
+        })
+    }
+
+    /// A shot whose firer the viewer cannot see. The projection names no
+    /// engagement when either unit is out of sight, but still says what the
+    /// shot did to the unit the viewer sees, which is hit in place.
+    ///
+    /// A unit the viewer sees fire is no target: the ammunition its own shot
+    /// spends is a fact of the shot too, as at a pipe seam.
+    fn unseen_shot(&self) -> Option<(Option<Pos>, Option<Pos>)> {
+        let shot = ObservedReason::Declared(Reason::Known(KnownReason::Combat));
+        let fired = ObservedReason::Declared(Reason::Known(KnownReason::Attack));
+        let firers: Vec<ObservedUnitRef> = self
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ObservedEvent::UnitChanged { unit, reason, .. } if *reason == fired => Some(*unit),
+                _ => None,
+            })
+            .collect();
+        self.events.iter().find_map(|event| match event {
+            ObservedEvent::UnitChanged { unit, reason, .. }
+            | ObservedEvent::UnitRemoved { unit, reason }
+                if *reason == shot && !firers.contains(unit) =>
+            {
+                Some((None, Some(self.tile_of(*unit)?)))
+            }
+            _ => None,
+        })
+    }
+
+    fn domain(&self, unit: Entity) -> UnitDomain {
+        self.world
+            .get::<Unit>(unit)
+            .map_or(UnitDomain::Ground, |unit| unit.0.domain())
+    }
+
+    /// What the transitions say of the defender shooting back, or `None`
+    /// when they do not say. See [`counter_from_causes`].
+    fn observed_counter(&self) -> Option<Counter> {
+        counter_from_causes(self.events.iter().filter_map(|event| {
+            let (ObservedEvent::UnitChanged { reason, .. }
+            | ObservedEvent::UnitRemoved { reason, .. }
+            | ObservedEvent::PlayerChanged { reason, .. }) = event
+            else {
+                return None;
+            };
+            match reason {
+                ObservedReason::Declared(Reason::Known(cause)) => Some(*cause),
+                _ => None,
+            }
+        }))
+    }
+
+    /// Whether the rules let the defender shoot back at the attacker, read
+    /// off the two units as they stood before the shot.
+    fn counter_armed(&self, attacker: Combatant, defender: Combatant) -> bool {
+        if !attacker.seen || attacker.tile.distance(defender.tile) != 1 {
+            return false;
+        }
+        let (Some(attacker), Some(defender)) = (attacker.unit, defender.unit) else {
+            return false;
+        };
+        let (Some(Unit(attacker_kind)), Some(Unit(defender_kind))) = (
+            self.world.get::<Unit>(attacker),
+            self.world.get::<Unit>(defender),
+        ) else {
+            return false;
+        };
+        let ammo = self
+            .world
+            .get::<Ammo>(defender)
+            .map_or(u64::from(defender_kind.max_ammo()), |ammo| {
+                u64::from(ammo.0)
+            });
+        awvm::ruleset::profile(*defender_kind).fire_mode == awvm::ruleset::FireMode::Direct
+            && awvm::combat::select_weapon(*defender_kind, *attacker_kind, ammo).is_some()
+    }
+
+    fn combatant(&self, tile: Pos) -> Option<Combatant> {
+        let unit = self.unit_at(tile);
+        // Seen as the shot was fired: shown on the board before the action,
+        // even when the action takes the viewer's sight of its tile with it,
+        // or disclosed on a tile in sight after it, standing there or told
+        // gone from it (a walker the counter destroys). A tile in sight is
+        // not enough: a submerged Sub or hidden Stealth stands unseen on one.
+        let seen = unit.is_some_and(|unit| self.shown_before(tile, unit))
+            || (self.seen(tile)
+                && (self.post_unit_at(tile).is_some() || self.removal_disclosed(tile)));
+        // Gone is destroyed only where the viewer can tell: the tile still in
+        // sight, or the unit's removal disclosed to them.
+        let loss_seen = self.seen(tile) || self.removal_disclosed(tile);
+        let before = unit.and_then(|unit| self.world.get::<GraphicalHp>(unit).copied());
+        let after = self
+            .post_unit_at(tile)
+            .map(|posted| GraphicalHp::from(posted.hp));
+        let outcome = match (before, after) {
+            (_, None) if seen && loss_seen && unit.is_some() => Outcome::Destroyed,
+            (Some(before), Some(after)) if after != before => Outcome::Damaged(after),
+            _ => Outcome::Unharmed,
+        };
+        Some(Combatant {
+            tile,
+            unit,
+            seen,
+            outcome,
+            domain: unit.map_or(UnitDomain::Ground, |unit| self.domain(unit)),
+        })
+    }
+
+    /// Whether the board showed the viewer `unit` on `tile` before the
+    /// action. A unit that walked there was shown somewhere else, so only the
+    /// projection after the action can say whether it is seen on `tile`.
+    fn shown_before(&self, tile: Pos, unit: Entity) -> bool {
+        let walked = self
+            .moves()
+            .any(|(_, from, to, _)| to == tile && from != tile);
+        if walked {
+            return false;
+        }
+        let Some(viewer) = self.world.get_resource::<ViewerVisibility>() else {
+            return true;
+        };
+        viewer.tile_visible(tile)
+            && self
+                .world
+                .get::<UnitId>(unit)
+                .is_some_and(|id| viewer.unit_visible(id.0))
+    }
+
+    /// Whether the viewer is told that the unit on `tile` left the board.
+    fn removal_disclosed(&self, tile: Pos) -> bool {
+        self.events.iter().any(|event| {
+            matches!(event, ObservedEvent::UnitRemoved { unit, .. }
+                if self.tile_of(*unit) == Some(tile))
+        })
+    }
+
+    fn captures(&self) -> Vec<CaptureTick> {
+        let mut captures: Vec<CaptureTick> = Vec::new();
+        for event in &self.events {
+            let ObservedEvent::TileChanged {
+                position,
+                tile,
+                reason,
+            } = event
+            else {
+                continue;
+            };
+            let flipped = *reason == ObservedReason::Kind(EventKind::TileOwnerChanged);
+            let after = tile.capture_points.unwrap_or(CaptureProgress::REQUIRED);
+            if let Some(capture) = captures.iter_mut().find(|c| c.tile == *position) {
+                capture.flipped |= flipped;
+                capture.after = after;
+                continue;
+            }
+            // A capture starts over for a unit that walked onto the
+            // building: what it had taken of another one stays behind.
+            let walked_on = self
+                .moves()
+                .any(|(_, from, to, _)| to == *position && from != *position);
+            let before = self
+                .unit_at(*position)
+                .filter(|_| !walked_on)
+                .and_then(|unit| self.world.get::<CaptureProgress>(unit))
+                .map_or(CaptureProgress::REQUIRED, |progress| {
+                    CaptureProgress::REQUIRED - progress.value()
+                });
+            captures.push(CaptureTick {
+                tile: *position,
+                before,
+                after,
+                flipped,
+            });
+        }
+        captures
+            .into_iter()
+            .filter(|capture| self.seen(capture.tile))
+            .filter(|capture| capture.flipped || capture.after < capture.before)
+            .map(|capture| CaptureTick {
+                after: if capture.flipped { 0 } else { capture.after },
+                ..capture
+            })
+            .collect()
+    }
+
+    /// Units that came onto the board without walking onto it, owned by the
+    /// army whose turn it is: what a factory builds. A unit that only comes
+    /// out of fog does so as something walks, so it is not one.
+    fn arrivals(&self) -> Vec<Pos> {
+        if self.moves().next().is_some() {
+            return Vec::new();
+        }
+        let Some(active) = self
+            .selected
+            .or(self.transitions.first())
+            .map(|transition| &transition.post.turn.active_player)
+        else {
+            return Vec::new();
+        };
+        self.events
+            .iter()
+            .filter_map(|event| match event {
+                ObservedEvent::UnitAppeared { unit, position } if unit.owner == *active => {
+                    Some(*position)
+                }
+                _ => None,
+            })
+            .filter(|tile| self.seen(*tile))
+            .collect()
+    }
+
+    fn watched_path(&self) -> Vec<Pos> {
+        self.moves()
+            .flat_map(|(_, _, _, path)| path.iter().copied())
+            .collect()
+    }
+}
+
+/// Where the camera should go to show `action`, or `None` when it is on
+/// screen already: inside `view` by `margin` on every side.
+///
+/// Both are world rectangles. An action too big to fit the view is centered.
+pub(crate) fn follow_target(action: Rect, view: Rect, margin: f32) -> Option<Vec2> {
+    let inner = view.inflate(-margin);
+    let on_screen = !inner.is_empty() && inner.contains(action.min) && inner.contains(action.max);
+    (!on_screen).then(|| action.center())
+}
+
+/// The world rectangle the tiles cover, or `None` for no tiles.
+pub(crate) fn tiles_rect(tiles: &[Pos], game_map: &GameMap) -> Option<Rect> {
+    let half = Vec2::splat(TILE_SIZE / 2.0);
+    tiles
+        .iter()
+        .map(|tile| {
+            let center = tile_center_world_position(*tile, game_map).to_vec2();
+            Rect::from_corners(center - half, center + half)
+        })
+        .reduce(|a, b| a.union(b))
+}
+
+/// Bring `tiles` into view when they are not on screen, sliding there when
+/// `ease` and cutting otherwise.
+pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
+    let (Some(game_map), Some(view), Some(viewport)) = (
+        world.get_resource::<GameMap>(),
+        world.get_resource::<ViewTransform>(),
+        world.get_resource::<Viewport>(),
+    ) else {
+        return;
+    };
+    if viewport.is_empty() || view.scale <= 0.0 {
+        return;
+    }
+    let Some(action) = tiles_rect(tiles, game_map) else {
+        return;
+    };
+    let shown = Rect::from_center_size(view.center, viewport.size / view.scale);
+    let Some(world_target) = follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE) else {
+        return;
+    };
+    world.write_message(CameraCommand::Focus {
+        world: world_target,
+        ease,
+    });
+    let slides = ease
+        && !world
+            .get_resource::<ReducedMotion>()
+            .is_some_and(|reduced| reduced.0);
+    if slides {
+        let now = board_clock(world);
+        if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
+            follow.slid_at = Some(now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ATTACKER: Pos = Pos::new(2, 2);
+    const DEFENDER: Pos = Pos::new(3, 2);
+
+    fn combatant(tile: Pos, unit: u32, outcome: Outcome) -> Combatant {
+        Combatant {
+            tile,
+            unit: Some(Entity::from_raw_u32(unit).unwrap()),
+            seen: true,
+            outcome,
+            domain: UnitDomain::Ground,
+        }
+    }
+
+    fn hp(value: u8) -> GraphicalHp {
+        GraphicalHp::from(awbrn_types::ExactHp::new(value))
+    }
+
+    fn strike(attacker: Outcome, defender: Outcome) -> BeatFacts {
+        BeatFacts {
+            strike: Some(Strike {
+                attacker: combatant(ATTACKER, 1, attacker),
+                defender: combatant(DEFENDER, 2, defender),
+                counter: Counter::Allowed(false),
+            }),
+            ..BeatFacts::default()
+        }
+    }
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
+
+    /// The cues as (time, cue) pairs, for reading against the timeline.
+    fn timeline(script: &BeatScript) -> Vec<(u64, Cue)> {
+        script
+            .cues
+            .iter()
+            .map(|cue| (cue.at.as_millis() as u64, cue.cue.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_shot_travels_lands_and_commits_as_it_lands() {
+        let script =
+            plan_beat(&strike(Outcome::Unharmed, Outcome::Damaged(hp(60))), false).unwrap();
+        let defender = Entity::from_raw_u32(2).unwrap();
+        assert_eq!(
+            timeline(&script),
+            [
+                (
+                    0,
+                    Cue::Reticle {
+                        from: ATTACKER,
+                        to: DEFENDER,
+                        travel: STRIKE_TRAVEL
+                    }
+                ),
+                (300, Cue::Spark { at: DEFENDER }),
+                (
+                    300,
+                    Cue::Hold {
+                        unit: defender,
+                        hp: hp(60)
+                    }
+                ),
+            ]
+        );
+        assert_eq!(script.commit_at, ms(300));
+        assert_eq!(script.ends_at, ms(450), "the spark plays out");
+    }
+
+    #[test]
+    fn a_counter_sets_out_after_the_shot_and_takes_two_thirds_as_long() {
+        let script = plan_beat(
+            &strike(Outcome::Damaged(hp(80)), Outcome::Damaged(hp(40))),
+            false,
+        )
+        .unwrap();
+        let attacker = Entity::from_raw_u32(1).unwrap();
+        let counter: Vec<_> = timeline(&script)
+            .into_iter()
+            .filter(|(at, _)| *at >= 400)
+            .collect();
+        assert_eq!(
+            counter,
+            [
+                (
+                    400,
+                    Cue::Reticle {
+                        from: DEFENDER,
+                        to: ATTACKER,
+                        travel: COUNTER_TRAVEL
+                    }
+                ),
+                (620, Cue::Spark { at: ATTACKER }),
+                (
+                    620,
+                    Cue::Hold {
+                        unit: attacker,
+                        hp: hp(80)
+                    }
+                ),
+            ]
+        );
+        assert_eq!(
+            script.commit_at,
+            ms(620),
+            "the defender's digit is held from 300 until the counter lands"
+        );
+        assert_eq!(script.ends_at, ms(770));
+    }
+
+    #[test]
+    fn a_destroyed_unit_explodes_where_the_shot_lands_and_leaves_at_the_peak() {
+        let script =
+            plan_beat(&strike(Outcome::Damaged(hp(90)), Outcome::Destroyed), false).unwrap();
+        assert!(
+            timeline(&script).contains(&(
+                300,
+                Cue::Explosion {
+                    at: DEFENDER,
+                    domain: UnitDomain::Ground
+                }
+            )),
+            "{:?}",
+            timeline(&script)
+        );
+        assert!(
+            !timeline(&script)
+                .iter()
+                .any(|(_, cue)| matches!(cue, Cue::Reticle { to, .. } if *to == ATTACKER)),
+            "a destroyed defender does not counter"
+        );
+        assert_eq!(script.commit_at, ms(400));
+        assert_eq!(script.ends_at, ms(800), "the land explosion plays 500 ms");
+    }
+
+    #[test]
+    fn a_counter_that_destroys_the_attacker_commits_at_its_explosions_peak() {
+        let script =
+            plan_beat(&strike(Outcome::Destroyed, Outcome::Damaged(hp(70))), false).unwrap();
+        assert_eq!(script.commit_at, ms(620 + 100));
+        assert_eq!(script.ends_at, ms(620 + 500));
+    }
+
+    #[test]
+    fn a_counter_too_light_to_change_the_digit_is_still_shown() {
+        let mut facts = strike(Outcome::Unharmed, Outcome::Damaged(hp(50)));
+        facts.strike.as_mut().unwrap().counter = Counter::Allowed(true);
+        let script = plan_beat(&facts, false).unwrap();
+        assert!(
+            timeline(&script).contains(&(
+                400,
+                Cue::Reticle {
+                    from: DEFENDER,
+                    to: ATTACKER,
+                    travel: COUNTER_TRAVEL
+                }
+            )),
+            "{:?}",
+            timeline(&script)
+        );
+        let attacker = Entity::from_raw_u32(1).unwrap();
+        assert!(
+            !script
+                .cues
+                .iter()
+                .any(|cue| matches!(cue.cue, Cue::Hold { unit, .. } if unit == attacker)),
+            "the attacker's digit stays as it was"
+        );
+    }
+
+    #[test]
+    fn a_counter_fired_first_shows_before_the_shot() {
+        let mut facts = strike(Outcome::Damaged(hp(40)), Outcome::Damaged(hp(80)));
+        facts.strike.as_mut().unwrap().counter = Counter::First;
+        let script = plan_beat(&facts, false).unwrap();
+        let reticles: Vec<_> = timeline(&script)
+            .into_iter()
+            .filter(|(_, cue)| matches!(cue, Cue::Reticle { .. }))
+            .collect();
+        assert_eq!(
+            reticles,
+            [
+                (
+                    0,
+                    Cue::Reticle {
+                        from: DEFENDER,
+                        to: ATTACKER,
+                        travel: COUNTER_TRAVEL
+                    }
+                ),
+                (
+                    320,
+                    Cue::Reticle {
+                        from: ATTACKER,
+                        to: DEFENDER,
+                        travel: STRIKE_TRAVEL
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_causes_say_whether_and_when_the_defender_shot_back() {
+        use KnownReason::{Attack, Combat, CombatCounter};
+        assert_eq!(counter_from_causes([]), None, "an archive does not say");
+        assert_eq!(counter_from_causes([Attack]), None);
+        assert_eq!(counter_from_causes([Combat, Combat]), Some(Counter::None));
+        assert_eq!(
+            counter_from_causes([Combat, CombatCounter, CombatCounter]),
+            Some(Counter::After)
+        );
+        assert_eq!(
+            counter_from_causes([CombatCounter, CombatCounter, Combat]),
+            Some(Counter::First)
+        );
+        // The shot hidden by fog, or never fired: either way one strike.
+        assert_eq!(
+            counter_from_causes([CombatCounter, CombatCounter]),
+            Some(Counter::None)
+        );
+    }
+
+    #[test]
+    fn an_attacker_destroyed_by_a_counter_fired_first_plays_as_one_strike() {
+        // The engine names the defender, who fired first, as the attacker.
+        let mut facts = strike(Outcome::Unharmed, Outcome::Destroyed);
+        facts.strike.as_mut().unwrap().counter =
+            counter_from_causes([KnownReason::CombatCounter]).unwrap();
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(
+            timeline(&script)
+                .into_iter()
+                .filter(|(_, cue)| matches!(cue, Cue::Reticle { .. } | Cue::Explosion { .. }))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    0,
+                    Cue::Reticle {
+                        from: ATTACKER,
+                        to: DEFENDER,
+                        travel: STRIKE_TRAVEL
+                    }
+                ),
+                (
+                    300,
+                    Cue::Explosion {
+                        at: DEFENDER,
+                        domain: UnitDomain::Ground
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_counter_whose_shot_fog_hid_still_brings_the_attacker_down() {
+        // Only the counter's facts were seen: the shot did no visible
+        // damage, and the defender went out of sight.
+        let mut facts = strike(Outcome::Destroyed, Outcome::Unharmed);
+        let strike = facts.strike.as_mut().unwrap();
+        strike.defender.seen = false;
+        strike.counter =
+            counter_from_causes([KnownReason::CombatCounter, KnownReason::CombatCounter]).unwrap();
+        let script = plan_beat(&facts, false).unwrap();
+        assert!(
+            timeline(&script).contains(&(
+                220,
+                Cue::Explosion {
+                    at: ATTACKER,
+                    domain: UnitDomain::Ground
+                }
+            )),
+            "{:?}",
+            timeline(&script)
+        );
+        let marks = plan_beat(&facts, true).unwrap();
+        assert_eq!(timeline(&marks), [(0, Cue::Mark { at: ATTACKER })]);
+    }
+
+    #[test]
+    fn a_counter_from_an_unseen_defender_still_brings_the_attacker_down() {
+        let mut facts = strike(Outcome::Destroyed, Outcome::Damaged(hp(50)));
+        facts.strike.as_mut().unwrap().defender.seen = false;
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(
+            timeline(&script)[0],
+            (
+                0,
+                Cue::Reticle {
+                    from: ATTACKER,
+                    to: ATTACKER,
+                    travel: COUNTER_TRAVEL
+                }
+            )
+        );
+        assert!(timeline(&script).contains(&(
+            220,
+            Cue::Explosion {
+                at: ATTACKER,
+                domain: UnitDomain::Ground
+            }
+        )));
+        assert_eq!(
+            script.commit_at,
+            ms(320),
+            "it leaves at the explosion's peak"
+        );
+        let marks = plan_beat(&facts, true).unwrap();
+        assert_eq!(timeline(&marks), [(0, Cue::Mark { at: ATTACKER })]);
+    }
+
+    #[test]
+    fn a_shot_from_an_unseen_attacker_lands_without_traveling_or_a_counter() {
+        let mut facts = strike(Outcome::Damaged(hp(50)), Outcome::Damaged(hp(50)));
+        facts.strike.as_mut().unwrap().attacker.seen = false;
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(
+            script.cues[0].cue,
+            Cue::Reticle {
+                from: DEFENDER,
+                to: DEFENDER,
+                travel: STRIKE_TRAVEL
+            }
+        );
+        assert_eq!(script.commit_at, ms(300));
+    }
+
+    #[test]
+    fn a_shot_at_an_unseen_unit_shows_nothing() {
+        let mut facts = strike(Outcome::Unharmed, Outcome::Damaged(hp(50)));
+        facts.strike.as_mut().unwrap().defender.seen = false;
+        assert_eq!(plan_beat(&facts, false), None);
+    }
+
+    /// A unit on the plain 6×1 board the fact tests stand on.
+    #[derive(Clone, Copy)]
+    struct Piece {
+        id: u32,
+        kind: awbrn_types::Unit,
+        seat: &'static str,
+        hp: u8,
+        tile: Pos,
+    }
+
+    const RECORDED: &str = "recorded";
+
+    /// The board before an action, as seat "0" was shown it in fog: the
+    /// pieces stand on it, and only `tiles` and the `units` named were in
+    /// sight.
+    fn board_before(pieces: &[Piece], tiles: &[Pos], units: &[u32]) -> World {
+        let dimensions = awbrn_map::Dimensions::new(6, 1);
+        let mut world = World::new();
+        world.insert_resource(BoardIndex::new(dimensions));
+        world.init_resource::<StrongIdMap<UnitId>>();
+        let mut viewer = ViewerVisibility::default();
+        viewer.reset(true, dimensions);
+        for tile in tiles {
+            viewer.set_tile_visible(*tile);
+        }
+        for unit in units {
+            viewer.set_unit_visible(awvm::semantic::UnitId::new(*unit));
+        }
+        world.insert_resource(viewer);
+        for piece in pieces {
+            world.spawn((
+                awbrn_bevy::MapPosition::from(piece.tile),
+                Unit(piece.kind),
+                UnitId(awvm::semantic::UnitId::new(piece.id)),
+                hp(piece.hp),
+            ));
+        }
+        world
+    }
+
+    /// What seat "0" is shown after the action: the `pieces` disclosed on the
+    /// board, only `tiles` in sight, and `events`.
+    fn shown_after(
+        pieces: &[Piece],
+        tiles: &[Pos],
+        events: Vec<ObservedEvent>,
+    ) -> ObservedTransition {
+        let seat = |id: &str| {
+            serde_json::json!({
+                "id": id, "team": format!("team-{id}"), "funds": 0, "status": "active",
+                "commanders": [{ "id": "nell", "active": true, "power_charge": 0, "power_uses": 0 }],
+                "power_state": { "type": "none" }
+            })
+        };
+        let units: Vec<_> = pieces
+            .iter()
+            .map(|piece| {
+                let profile = awvm::ruleset::profile(piece.kind);
+                serde_json::json!({
+                    "id": piece.id, "kind": piece.kind, "owner": piece.seat, "hp": piece.hp,
+                    "fuel": profile.max_fuel, "ammo": profile.max_ammo, "action": "ready",
+                    "concealment": "exposed",
+                    "location": { "type": "board", "position": [piece.tile.x, piece.tile.y] }
+                })
+            })
+            .collect();
+        let state = serde_json::json!({
+            "ruleset": { "id": "awbw", "revision": "2026-07-10" },
+            "settings": {
+                "fog": false, "income_per_property": 1000, "starting_funds": 0,
+                "powers": "disabled", "tags": false, "weather": "clear",
+                "lab_units": [], "unit_bans": [], "commander_bans": { "lead": [], "backup": [] },
+                "capture_limit": null, "day_limit": null, "unit_limit": null
+            },
+            "board": { "width": 6, "height": 1, "tiles": [vec![serde_json::json!({ "terrain": "plain" }); 6]] },
+            "teams": [
+                { "id": "team-0", "status": "active" },
+                { "id": "team-1", "status": "active" },
+                { "id": "team-2", "status": "active" }
+            ],
+            "players": [seat("0"), seat("1"), seat("2")],
+            "turn": { "day": 1, "active_player": "1", "phase": "unit-action", "order": ["0", "1", "2"], "position": 1 },
+            "weather": { "kind": "clear", "remaining_turns": 0 },
+            "units": units,
+            "next_unit_id": null,
+            "match": { "status": "active", "draw_offers": [] }
+        });
+        let state: awvm::semantic::State = serde_json::from_value(state).unwrap();
+        let mut post = awvm::semantic::observe(
+            &awvm::semantic::AwbwVisibility,
+            &state,
+            &awvm::semantic::PlayerId::from("0"),
+        )
+        .unwrap();
+        let board = post
+            .board
+            .iter()
+            .map(|(position, tile)| {
+                let mut tile = tile.clone();
+                tile.visibility = if tiles.contains(&position) {
+                    TileVisibility::Visible
+                } else {
+                    TileVisibility::Fogged
+                };
+                tile
+            })
+            .collect();
+        post.board = awvm::semantic::ObservedBoard::new(6, 1, board).unwrap();
+        ObservedTransition { post, events }
+    }
+
+    fn friendly(id: u32) -> ObservedUnitRef {
+        ObservedUnitRef::Friendly {
+            unit: awvm::semantic::UnitId::new(id),
+        }
+    }
+
+    fn cues(script: &BeatScript) -> Vec<Cue> {
+        script.cues.iter().map(|cue| cue.cue.clone()).collect()
+    }
+
+    /// A third seat looks on as a Sub it cannot see fires from a tile it
+    /// does: the shot lands in place, with no counter and no false kill on
+    /// the Sub's tile.
+    #[test]
+    fn a_shot_from_a_unit_hidden_on_a_tile_in_sight_does_not_give_it_away() {
+        let sub = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Sub,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(1, 0),
+        };
+        let cruiser = Piece {
+            id: 2,
+            kind: awbrn_types::Unit::Cruiser,
+            seat: "2",
+            hp: 100,
+            tile: Pos::new(2, 0),
+        };
+        let both = [sub.tile, cruiser.tile];
+        let world = board_before(&[sub, cruiser], &both, &[cruiser.id]);
+        let transition = shown_after(&[Piece { hp: 60, ..cruiser }], &both, Vec::new());
+
+        let facts = gather_facts(
+            std::slice::from_ref(&transition),
+            Some(StrikeHint {
+                attacker: Some(sub.tile),
+                defender: cruiser.tile,
+            }),
+            &world,
+        );
+        let strike = facts.strike.unwrap();
+        assert!(!strike.attacker.seen);
+        assert_eq!(strike.attacker.outcome, Outcome::Unharmed);
+        assert_eq!(strike.defender.outcome, Outcome::Damaged(hp(60)));
+
+        let cues = cues(&plan_beat(&facts, false).unwrap());
+        assert_eq!(
+            cues[0],
+            Cue::Reticle {
+                from: cruiser.tile,
+                to: cruiser.tile,
+                travel: STRIKE_TRAVEL
+            }
+        );
+        assert!(
+            cues.iter().all(|cue| !matches!(
+                cue,
+                Cue::Explosion { .. }
+                    | Cue::Reticle {
+                        to: Pos { x: 1, .. },
+                        ..
+                    }
+            )),
+            "{cues:?}"
+        );
+    }
+
+    /// The viewer's lone Recon is destroyed, and its sight goes with it: the
+    /// shot it watched land is still shown, and so is its explosion. The
+    /// Tank that fired is not read as destroyed for going dark.
+    #[test]
+    fn a_kill_that_takes_the_viewers_sight_with_it_is_still_shown() {
+        let recon = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Recon,
+            seat: "0",
+            hp: 20,
+            tile: Pos::new(1, 0),
+        };
+        let tank = Piece {
+            id: 2,
+            kind: awbrn_types::Unit::Tank,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(2, 0),
+        };
+        let both = [recon.tile, tank.tile];
+        let hint = Some(StrikeHint {
+            attacker: Some(tank.tile),
+            defender: recon.tile,
+        });
+        let transition = shown_after(
+            &[],
+            &[],
+            vec![ObservedEvent::UnitRemoved {
+                unit: friendly(recon.id),
+                reason: ObservedReason::Declared(Reason::Other(RECORDED.into())),
+            }],
+        );
+
+        let world = board_before(&[recon, tank], &both, &[recon.id, tank.id]);
+        let facts = gather_facts(std::slice::from_ref(&transition), hint, &world);
+        let strike = facts.strike.unwrap();
+        assert!(strike.attacker.seen);
+        assert_eq!(strike.attacker.outcome, Outcome::Unharmed);
+        assert!(strike.defender.seen);
+        assert_eq!(strike.defender.outcome, Outcome::Destroyed);
+        let cues = cues(&plan_beat(&facts, false).unwrap());
+        assert!(
+            cues.contains(&Cue::Explosion {
+                at: recon.tile,
+                domain: UnitDomain::Ground
+            }),
+            "{cues:?}"
+        );
+
+        // Units the viewer was not shown before stay unshown.
+        let world = board_before(&[recon, tank], &[], &[]);
+        let facts = gather_facts(std::slice::from_ref(&transition), hint, &world);
+        assert_eq!(plan_beat(&facts, false), None);
+    }
+
+    /// The viewer's Tank walks up, fires, and is destroyed by the counter: it
+    /// was seen firing, and is seen go up, though nothing stands on its tile
+    /// after.
+    #[test]
+    fn a_walker_destroyed_by_the_counter_is_shown_going_up() {
+        let tank = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Tank,
+            seat: "0",
+            hp: 10,
+            tile: Pos::new(1, 0),
+        };
+        let infantry = Piece {
+            id: 2,
+            kind: awbrn_types::Unit::Infantry,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(3, 0),
+        };
+        let stop = Pos::new(2, 0);
+        let all: Vec<Pos> = (0..6).map(|x| Pos::new(x, 0)).collect();
+        let world = board_before(&[tank, infantry], &all, &[tank.id, infantry.id]);
+        let mut transition = shown_after(
+            &[Piece { hp: 70, ..infantry }],
+            &all,
+            vec![
+                ObservedEvent::UnitMoved {
+                    unit: friendly(tank.id),
+                    from: tank.tile,
+                    to: stop,
+                    path: vec![tank.tile, stop],
+                },
+                ObservedEvent::CombatEngaged {
+                    attacker: friendly(tank.id),
+                    defender: ObservedUnitRef::Enemy {
+                        position: infantry.tile,
+                    },
+                },
+            ],
+        );
+        transition.events.extend([
+            ObservedEvent::UnitChanged {
+                unit: ObservedUnitRef::Enemy {
+                    position: infantry.tile,
+                },
+                state: transition.post.units[0].clone(),
+                reason: ObservedReason::Declared(Reason::Known(KnownReason::Combat)),
+            },
+            ObservedEvent::UnitRemoved {
+                unit: friendly(tank.id),
+                reason: ObservedReason::Declared(Reason::Known(KnownReason::CombatCounter)),
+            },
+        ]);
+
+        let facts = gather_facts(std::slice::from_ref(&transition), None, &world);
+        let strike = facts.strike.unwrap();
+        assert!(strike.attacker.seen);
+        assert_eq!(strike.attacker.outcome, Outcome::Destroyed);
+        assert_eq!(strike.defender.outcome, Outcome::Damaged(hp(70)));
+        let cues = cues(&plan_beat(&facts, false).unwrap());
+        assert!(
+            cues.contains(&Cue::Explosion {
+                at: stop,
+                domain: UnitDomain::Ground
+            }),
+            "{cues:?}"
+        );
+    }
+
+    /// A live shot from a firer out of sight names no engagement, but says
+    /// what it did to the viewer's unit, which is hit in place.
+    #[test]
+    fn a_hit_from_an_unseen_firer_lands_in_place() {
+        let infantry = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Infantry,
+            seat: "0",
+            hp: 100,
+            tile: Pos::new(1, 0),
+        };
+        let world = board_before(&[infantry], &[infantry.tile], &[infantry.id]);
+        let hit = |reason| {
+            let mut transition = shown_after(
+                &[Piece { hp: 40, ..infantry }],
+                &[infantry.tile],
+                Vec::new(),
+            );
+            transition.events.push(ObservedEvent::UnitChanged {
+                unit: friendly(infantry.id),
+                state: transition.post.units[0].clone(),
+                reason,
+            });
+            transition
+        };
+
+        let transition = hit(ObservedReason::Declared(Reason::Known(KnownReason::Combat)));
+        let facts = gather_facts(std::slice::from_ref(&transition), None, &world);
+        let strike = facts.strike.unwrap();
+        assert!(!strike.attacker.seen);
+        assert_eq!(strike.defender.outcome, Outcome::Damaged(hp(40)));
+        assert_eq!(
+            cues(&plan_beat(&facts, false).unwrap())[..2],
+            [
+                Cue::Reticle {
+                    from: infantry.tile,
+                    to: infantry.tile,
+                    travel: STRIKE_TRAVEL
+                },
+                Cue::Spark { at: infantry.tile },
+            ]
+        );
+
+        // An archive's facts cite the archive, and its shots come with a hint.
+        let transition = hit(ObservedReason::Declared(Reason::Other(RECORDED.into())));
+        let facts = gather_facts(std::slice::from_ref(&transition), None, &world);
+        assert_eq!(facts.strike, None);
+
+        // The viewer's own unit spends ammunition on a shot it fires, at a
+        // pipe seam say, and is no target of it.
+        let mut transition = hit(ObservedReason::Declared(Reason::Known(KnownReason::Combat)));
+        transition.events.push(ObservedEvent::UnitChanged {
+            unit: friendly(infantry.id),
+            state: transition.post.units[0].clone(),
+            reason: ObservedReason::Declared(Reason::Known(KnownReason::Attack)),
+        });
+        let facts = gather_facts(std::slice::from_ref(&transition), None, &world);
+        assert_eq!(facts.strike, None);
+    }
+
+    #[test]
+    fn a_capture_counts_down_and_a_completed_one_flashes_as_it_changes_hands() {
+        let facts = BeatFacts {
+            captures: vec![CaptureTick {
+                tile: DEFENDER,
+                before: 10,
+                after: 0,
+                flipped: true,
+            }],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(
+            timeline(&script),
+            [
+                (
+                    0,
+                    Cue::Count {
+                        at: DEFENDER,
+                        value: 10,
+                        lasts: COUNT_BEFORE
+                    }
+                ),
+                (
+                    200,
+                    Cue::Count {
+                        at: DEFENDER,
+                        value: 0,
+                        lasts: COUNT_AFTER
+                    }
+                ),
+                (200, Cue::Spark { at: DEFENDER }),
+            ]
+        );
+        assert_eq!(
+            script.commit_at,
+            ms(200),
+            "the owner changes with the flash"
+        );
+        assert_eq!(script.ends_at, ms(500));
+    }
+
+    #[test]
+    fn a_built_unit_arrives_with_a_spark_and_is_there_at_once() {
+        let facts = BeatFacts {
+            arrivals: vec![DEFENDER],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(script.commit_at, Duration::ZERO);
+        assert_eq!(script.ends_at, effects::spark_length());
+    }
+
+    #[test]
+    fn an_action_with_nothing_to_show_has_no_beat() {
+        assert_eq!(plan_beat(&BeatFacts::default(), false), None);
+        assert_eq!(plan_beat(&BeatFacts::default(), true), None);
+    }
+
+    #[test]
+    fn reduced_motion_shows_still_marks_over_the_outcome_without_holding_the_board() {
+        let script =
+            plan_beat(&strike(Outcome::Damaged(hp(80)), Outcome::Destroyed), true).unwrap();
+        assert!(!script.holds_board());
+        assert_eq!(script.commit_at, Duration::ZERO);
+        assert_eq!(
+            timeline(&script),
+            [(0, Cue::Mark { at: DEFENDER })],
+            "nothing travels, flashes or explodes, and a destroyed unit does not counter"
+        );
+    }
+
+    #[test]
+    fn a_beat_steps_through_its_cues_then_commits_then_ends() {
+        let script = plan_beat(
+            &strike(Outcome::Damaged(hp(80)), Outcome::Damaged(hp(40))),
+            false,
+        )
+        .unwrap();
+        let start = ms(1000);
+        let mut beat = ActionBeat::new(script, start);
+        let kinds = |steps: Vec<BeatStep>| -> Vec<&'static str> {
+            steps
+                .into_iter()
+                .map(|step| match step {
+                    BeatStep::Cue(Cue::Reticle { .. }, _) => "reticle",
+                    BeatStep::Cue(Cue::Spark { .. }, _) => "spark",
+                    BeatStep::Cue(Cue::Hold { .. }, _) => "hold",
+                    BeatStep::Cue(..) => "other",
+                    BeatStep::Commit => "commit",
+                    BeatStep::End => "end",
+                })
+                .collect()
+        };
+        assert_eq!(kinds(beat.advance_to(start)), ["reticle"]);
+        assert_eq!(kinds(beat.advance_to(start + ms(299))), Vec::<&str>::new());
+        assert_eq!(kinds(beat.advance_to(start + ms(316))), ["spark", "hold"]);
+        assert_eq!(kinds(beat.advance_to(start + ms(400))), ["reticle"]);
+        assert_eq!(
+            kinds(beat.advance_to(start + ms(620))),
+            ["spark", "hold", "commit"]
+        );
+        assert_eq!(kinds(beat.advance_to(start + ms(769))), Vec::<&str>::new());
+        assert_eq!(kinds(beat.advance_to(start + ms(770))), ["end"]);
+        assert_eq!(kinds(beat.advance_to(start + ms(2000))), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_beat_that_starts_later_plays_nothing_until_then() {
+        let script =
+            plan_beat(&strike(Outcome::Unharmed, Outcome::Damaged(hp(60))), false).unwrap();
+        let mut beat = ActionBeat::new(script, ms(250));
+        assert_eq!(beat.advance_to(Duration::ZERO), []);
+        assert_eq!(beat.advance_to(ms(249)), []);
+        assert!(matches!(
+            beat.advance_to(ms(250)).as_slice(),
+            [BeatStep::Cue(Cue::Reticle { .. }, late)] if late.is_zero()
+        ));
+    }
+
+    #[test]
+    fn a_cue_due_before_the_frame_that_plays_it_starts_part_way_in() {
+        let script =
+            plan_beat(&strike(Outcome::Unharmed, Outcome::Damaged(hp(60))), false).unwrap();
+        let mut beat = ActionBeat::new(script, Duration::ZERO);
+        beat.advance_to(Duration::ZERO);
+        let steps = beat.advance_to(ms(316));
+        assert!(matches!(steps[0], BeatStep::Cue(Cue::Spark { .. }, late) if late == ms(16)));
+    }
+
+    #[test]
+    fn a_long_frame_plays_every_step_it_passed_in_order() {
+        let script = plan_beat(&strike(Outcome::Unharmed, Outcome::Destroyed), false).unwrap();
+        let mut beat = ActionBeat::new(script, Duration::ZERO);
+        let steps = beat.advance_to(ms(5000));
+        assert!(matches!(
+            steps.first(),
+            Some(BeatStep::Cue(Cue::Reticle { .. }, _))
+        ));
+        assert_eq!(steps[steps.len() - 2..], [BeatStep::Commit, BeatStep::End]);
+    }
+
+    fn rect(min: (f32, f32), max: (f32, f32)) -> Rect {
+        Rect::new(min.0, min.1, max.0, max.1)
+    }
+
+    #[test]
+    fn a_step_soon_after_the_last_waits_for_the_presses_to_stop() {
+        assert!(follows_at_once(None, ms(1000)), "a first press");
+        assert!(
+            follows_at_once(Some(ms(400)), ms(1000)),
+            "a press well after the last"
+        );
+        assert!(
+            !follows_at_once(Some(ms(967)), ms(1000)),
+            "a held key's repeat"
+        );
+        assert!(!skimming_stopped(ms(1000), ms(1249)));
+        assert!(skimming_stopped(ms(1000), ms(1250)));
+    }
+
+    #[test]
+    fn the_camera_stays_put_for_an_action_inside_the_view() {
+        let view = rect((0.0, 0.0), (320.0, 240.0));
+        assert_eq!(
+            follow_target(rect((64.0, 64.0), (128.0, 96.0)), view, 32.0),
+            None
+        );
+    }
+
+    #[test]
+    fn the_camera_goes_to_an_action_near_the_edge_or_off_screen() {
+        let view = rect((0.0, 0.0), (320.0, 240.0));
+        assert_eq!(
+            follow_target(rect((300.0, 64.0), (316.0, 80.0)), view, 32.0),
+            Some(Vec2::new(308.0, 72.0)),
+            "within two tiles of the edge"
+        );
+        assert_eq!(
+            follow_target(rect((640.0, 640.0), (672.0, 656.0)), view, 32.0),
+            Some(Vec2::new(656.0, 648.0)),
+            "off screen"
+        );
+    }
+
+    #[test]
+    fn an_action_wider_than_the_view_is_centered() {
+        let view = rect((0.0, 0.0), (160.0, 160.0));
+        assert_eq!(
+            follow_target(rect((-200.0, 64.0), (400.0, 80.0)), view, 32.0),
+            Some(Vec2::new(100.0, 72.0))
+        );
+    }
+}

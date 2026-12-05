@@ -12,7 +12,9 @@ import { useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
+import { useBoardMap } from "#/matches/components/BoardControls.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
+import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -49,7 +51,9 @@ async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
 /** The replay viewer for an AWBW .zip or AWBRN .json archive, read on this device. */
 export function ReplayPage() {
   const playerRoster = useGameStore((state) => state.playerRoster);
-  const boardMap = useGameStore((state) => state.boardView?.map ?? null);
+  const boardMap = useBoardMap();
+  const isFogged = useGameStore((state) => state.replayFog);
+  const replayViewpoint = useGameStore((state) => state.replayViewpoint);
   const gameActions = useGameActions();
   const runner = useReplayRunner();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -197,6 +201,31 @@ export function ReplayPage() {
           outline={outline}
           runner={runner}
           title={awbwMap?.name ?? `Game ${playerRoster.matchId}`}
+          // In fog every seat saw a different board; any of them can be
+          // watched now.
+          viewingAs={
+            isFogged
+              ? viewpointLabel(
+                  replayViewpoint,
+                  views.map((view) => view.army),
+                )
+              : undefined
+          }
+          viewpoint={
+            isFogged ? (
+              <ViewpointSelector
+                armies={views.map((view) => view.army)}
+                onChange={(playerId, followsActivePlayer) => {
+                  void runner
+                    .setReplayViewpoint(playerId, followsActivePlayer)
+                    .catch((error: unknown) => {
+                      console.error("Error changing the replay viewpoint:", error);
+                    });
+                }}
+                viewpoint={replayViewpoint}
+              />
+            ) : undefined
+          }
           views={views}
         />
       </>

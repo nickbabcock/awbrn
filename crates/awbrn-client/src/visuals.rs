@@ -1,5 +1,6 @@
 pub mod animation;
 pub(crate) mod course_arrow;
+pub mod effects;
 pub mod fog_overlay;
 pub mod map;
 pub(crate) mod outline;
@@ -75,6 +76,7 @@ impl Plugin for VisualsPlugin {
             map::MapVisualsPlugin,
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,
+            effects::EffectsPlugin,
         ))
         .add_systems(Startup, setup_unit_atlas);
     }

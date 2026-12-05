@@ -809,6 +809,8 @@ fn run_ui() -> Result<()> {
     let mut sprites = collect_ui_sprites(&ui_root)?;
     let effect_sprites = collect_ui_effect_sprites(&effects_root)?;
     sprites.extend(effect_sprites);
+    sprites.extend(collect_explosion_sprites(&effects_root.join("Explosion"))?);
+    sprites.extend(hit_spark_sprites());
     let power_sprites = collect_co_power_sprites(&assets_root.join("Textures/CO"))?;
     sprites.extend(power_sprites);
     sprites.sort_by(|a, b| a.name.cmp(&b.name));
@@ -971,6 +973,114 @@ fn collect_ui_effect_sprites(effects_root: &Path) -> Result<Vec<UiSprite>> {
     }
 
     Ok(sprites)
+}
+
+/// The explosion flipbooks the board plays where a unit is destroyed, one per
+/// movement domain, as the source tool plays them (`GameMap.playExplosion`).
+///
+/// Packed as `Effects/Explosion-<Domain>-<frame>.png`, so a domain's frames
+/// sort together and in order, and their `UiFrame`s are contiguous.
+fn collect_explosion_sprites(explosion_root: &Path) -> Result<Vec<UiSprite>> {
+    const DOMAINS: [(&str, u32); 3] = [("Air", 9), ("Land", 10), ("Sea", 7)];
+    let mut sprites = Vec::new();
+
+    for (domain, frames) in DOMAINS {
+        for frame in 0..frames {
+            let file_name = format!("Explosion-{domain}-{frame}.png");
+            let rgba = load_rgba_image(&explosion_root.join(&file_name))?;
+            let (width, height) = rgba.dimensions();
+            sprites.push(UiSprite {
+                name: format!("Effects/{file_name}"),
+                image: rgba,
+                width,
+                height,
+            });
+        }
+    }
+
+    Ok(sprites)
+}
+
+/// The impact spark: a white burst that cools to yellow sparks, drawn where a
+/// shot lands, a building changes hands or a unit is built.
+///
+/// The source tool has no such mark (it tints the unit, which a sprite atlas
+/// cannot), so it is drawn here, a texel at a time. Each frame is 13 texels
+/// square, padded to 14 so that it centers on a tile without a half texel.
+const HIT_SPARK_FRAMES: [[&str; 13]; 3] = [
+    [
+        "......y......",
+        "......w......",
+        "..y...w...y..",
+        "...w.ywy.w...",
+        "....wwwww....",
+        "...ywwwwwy...",
+        "ywwwwwwwwwwwy",
+        "...ywwwwwy...",
+        "....wwwww....",
+        "...w.ywy.w...",
+        "..y...w...y..",
+        "......w......",
+        "......y......",
+    ],
+    [
+        "......o......",
+        "......y......",
+        ".o.........o.",
+        "..y.......y..",
+        ".....yyy.....",
+        "....y...y....",
+        "oy..y.w.y..yo",
+        "....y...y....",
+        ".....yyy.....",
+        "..y.......y..",
+        ".o.........o.",
+        "......y......",
+        "......o......",
+    ],
+    [
+        ".............",
+        "......o......",
+        ".............",
+        "...o.....o...",
+        ".............",
+        ".............",
+        ".o.........o.",
+        ".............",
+        ".............",
+        "...o.....o...",
+        ".............",
+        "......o......",
+        ".............",
+    ],
+];
+
+fn hit_spark_sprites() -> Vec<UiSprite> {
+    const SIZE: u32 = 14;
+    HIT_SPARK_FRAMES
+        .iter()
+        .enumerate()
+        .map(|(frame, rows)| {
+            let mut image = RgbaImage::new(SIZE, SIZE);
+            for (y, row) in rows.iter().enumerate() {
+                for (x, texel) in row.bytes().enumerate() {
+                    let color = match texel {
+                        b'w' => [255, 255, 255, 255],
+                        b'y' => [255, 236, 112, 255],
+                        b'o' => [248, 160, 48, 255],
+                        _ => continue,
+                    };
+                    image.put_pixel(x as u32, y as u32, image::Rgba(color));
+                }
+            }
+            UiSprite {
+                name: format!("Effects/Hit-{frame}.png"),
+                image,
+                width: SIZE,
+                height: SIZE,
+            }
+        })
+        .collect()
 }
 
 /// The two power stars the CO meter fills with.
@@ -2624,6 +2734,35 @@ mod tests {
     const CLEAR: Rgba<u8> = Rgba([0, 0, 0, 0]);
     const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
     const BODY: Rgba<u8> = Rgba([40, 60, 90, 255]);
+
+    /// Every spark frame is drawn on the full grid, in the three inks the
+    /// palette names, and is symmetric about its middle texel, so it centers
+    /// on the tile it marks.
+    #[test]
+    fn spark_frames_are_square_symmetric_and_in_palette() {
+        for rows in HIT_SPARK_FRAMES {
+            for row in rows {
+                assert_eq!(row.len(), rows.len());
+                assert!(row.bytes().all(|texel| b".wyo".contains(&texel)));
+                assert!(row.bytes().eq(row.bytes().rev()), "{row}");
+            }
+            assert!(rows.iter().eq(rows.iter().rev()));
+        }
+        let sprites = hit_spark_sprites();
+        assert_eq!(
+            sprites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            [
+                "Effects/Hit-0.png",
+                "Effects/Hit-1.png",
+                "Effects/Hit-2.png"
+            ]
+        );
+        assert_eq!(ui_frame_variant(&sprites[0].name), "EffectsHit0");
+        assert_eq!(
+            ui_frame_variant("Effects/Explosion-Land-9.png"),
+            "EffectsExplosionLand9"
+        );
+    }
 
     /// A flattened frame keeps its art and loses only its background.
     #[test]

@@ -520,15 +520,15 @@ mod tests {
     /// Frames as `ui_atlas.json` places them, written out so the atlas lookup
     /// isn't its own oracle.
     const FRAMES: [(&str, URect); 9] = [
-        ("Healthv2/1.png", frame_rect(46, 150, 8, 7)),
-        ("Healthv2/5.png", frame_rect(21, 151, 8, 7)),
-        ("Healthv2/9.png", frame_rect(145, 1, 8, 7)),
-        ("Healthv2/Question.png", frame_rect(145, 10, 8, 7)),
-        ("Capturing.png", frame_rect(151, 20, 8, 8)),
-        ("HasCargo.png", frame_rect(112, 150, 8, 8)),
-        ("Dive.png", frame_rect(102, 150, 8, 8)),
-        ("LowFuel.png", frame_rect(152, 67, 7, 8)),
-        ("LowAmmo.png", frame_rect(93, 150, 7, 8)),
+        ("Healthv2/1.png", frame_rect(132, 232, 8, 7)),
+        ("Healthv2/5.png", frame_rect(223, 54, 8, 7)),
+        ("Healthv2/9.png", frame_rect(135, 54, 8, 7)),
+        ("Healthv2/Question.png", frame_rect(145, 54, 8, 7)),
+        ("Capturing.png", frame_rect(218, 122, 8, 8)),
+        ("HasCargo.png", frame_rect(231, 1, 8, 8)),
+        ("Dive.png", frame_rect(228, 122, 8, 8)),
+        ("LowFuel.png", frame_rect(233, 54, 7, 8)),
+        ("LowAmmo.png", frame_rect(155, 54, 7, 8)),
     ];
 
     /// The frame an overlay draws, found through the atlas layout.

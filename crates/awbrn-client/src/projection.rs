@@ -4,6 +4,7 @@ use crate::features::player_display::{
 };
 use crate::features::player_roster::PlayerRosterConfig;
 use crate::modes::play::CanUnload;
+use crate::visuals::effects::HeldHealth;
 use crate::visuals::units::HealthOverlayOverride;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::{
@@ -79,7 +80,7 @@ type UnitProjectionItem<'a> = (
     Has<HasCargo>,
     Has<Hiding>,
     Option<&'a GraphicalHp>,
-    Option<&'a HealthOverlayOverride>,
+    (Option<&'a HealthOverlayOverride>, Option<&'a HeldHealth>),
     Has<CarriedBy>,
     Option<&'a ProjectedUnitRenderState>,
     Option<&'a Fuel>,
@@ -258,7 +259,7 @@ pub(crate) fn project_unit_render_state(
         has_cargo,
         is_hiding,
         hp,
-        hp_override,
+        (hp_override, held),
         is_carried,
         current,
         fuel,
@@ -282,7 +283,13 @@ pub(crate) fn project_unit_render_state(
             // A spent transport whose cargo can still land has an order left.
             active: unit_is_active(is_active || can_unload, *faction, active_faction),
             overlays: ProjectedUnitOverlayFlags {
-                health: projected_health(hp_override.map(|shown| &shown.0).or(hp)),
+                // A beat showing a strike land holds the HP it lands with
+                // until the board commits it.
+                health: projected_health(
+                    held.map(|held| &held.0)
+                        .or(hp_override.map(|shown| &shown.0))
+                        .or(hp),
+                ),
                 capturing: is_capturing,
                 cargo: has_cargo,
                 dive: is_hiding,

@@ -108,6 +108,22 @@ impl ReplayAdvanceLock {
         self.deferred_transitions = Some(DeferredTransitions::Recipient(Box::new(transition)));
     }
 
+    /// Hold the board for a beat, which applies `transitions` when it
+    /// commits.
+    pub(crate) fn hold(&mut self, entity: Entity, transitions: DeferredTransitions) {
+        self.active_entity = Some(entity);
+        self.deferred_transitions = Some(transitions);
+    }
+
+    /// The transitions `entity` holds the board for, taken without letting
+    /// the board go: a beat commits its action before its last effect ends.
+    pub(crate) fn take_deferred(&mut self, entity: Entity) -> Option<DeferredTransitions> {
+        if self.active_entity != Some(entity) {
+            return None;
+        }
+        self.deferred_transitions.take()
+    }
+
     /// Hold the board for an animation nothing is going to run.
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, entity: Entity) {
@@ -144,9 +160,9 @@ impl Command for ReplayFollowupCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        if let Some(transitions) = &self.transitions {
+        if let Some(transitions) = self.transitions {
             // The apply paths already emit the roster snapshot.
-            apply_deferred_transitions(transitions, world);
+            crate::modes::replay::beats::present_with_beat(transitions, world);
             return;
         }
         emit_player_roster_updated(world);
@@ -157,6 +173,15 @@ impl Command for ReplayFollowupCommand {
 pub enum DeferredTransitions {
     Complete(Vec<ObservedTransition>),
     Recipient(Box<ObservedTransition>),
+}
+
+impl DeferredTransitions {
+    pub fn as_slice(&self) -> &[ObservedTransition] {
+        match self {
+            Self::Complete(transitions) => transitions,
+            Self::Recipient(transition) => std::slice::from_ref(transition),
+        }
+    }
 }
 
 /// Apply one live server transition through the same typed presentation and
@@ -177,7 +202,10 @@ impl Command for LiveTransitionCommand {
         ) {
             return;
         }
-        apply_recipient_transition(&self.transition, world);
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Recipient(Box::new(self.transition)),
+            world,
+        );
     }
 }
 
@@ -202,9 +230,10 @@ impl Command for CompleteTransitionCommand {
         ) {
             return;
         }
-        if let Err(error) = apply_typed_transitions(&self.transitions, world, true) {
-            log::error!("Could not apply a complete presentation transition: {error}");
-        }
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Complete(self.transitions),
+            world,
+        );
     }
 }
 
@@ -242,6 +271,9 @@ impl Command for ReplaySeekCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
+        // A seek lands somewhere of its own; the camera does not go on to a
+        // step skimmed before it.
+        crate::modes::replay::beats::forget_pending_follow(world);
         if world
             .get_resource::<ReplayAdvanceLock>()
             .is_some_and(ReplayAdvanceLock::is_active)
@@ -327,6 +359,22 @@ impl ReplayTurnCommand {
             }
         }
 
+        let hint = world
+            .resource::<crate::loading::LoadedReplay>()
+            .0
+            .awbw()
+            .and_then(|replay| replay.turns.get(self.index))
+            .and_then(crate::modes::replay::beats::archived_strike);
+        if let Some(mut slot) =
+            world.get_resource_mut::<crate::modes::replay::beats::ArchivedStrike>()
+        {
+            slot.0 = hint;
+        }
+        // The step is watched, so the camera goes to it when it is off
+        // screen, before the walk sets out.
+        let facts = crate::modes::replay::beats::gather_facts(&observed, hint, world);
+        crate::modes::replay::beats::follow_watched_step(facts.tiles(), world);
+
         if start_typed_movement_animation(
             &observed,
             DeferredTransitions::Complete(observed.clone()),
@@ -335,14 +383,14 @@ impl ReplayTurnCommand {
             return;
         }
 
-        if let Err(error) = apply_typed_transitions(&observed, world, true) {
-            log::error!("Could not apply typed replay presentation transition: {error}");
-            world.insert_resource(ReplayTransitionFailed);
-        }
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Complete(observed),
+            world,
+        );
     }
 }
 
-fn apply_deferred_transitions(transitions: &DeferredTransitions, world: &mut World) {
+pub(crate) fn apply_deferred_transitions(transitions: &DeferredTransitions, world: &mut World) {
     match transitions {
         DeferredTransitions::Complete(transitions) => {
             if let Err(error) = apply_typed_transitions(transitions, world, true) {
@@ -561,22 +609,30 @@ fn start_typed_movement_animation(
     true
 }
 
+/// The transition the viewer sees the board through: the only one, or the
+/// selected viewpoint's. A spectator has none of their own.
+pub(crate) fn selected_transition<'a>(
+    transitions: &'a [ObservedTransition],
+    world: &World,
+) -> Option<&'a ObservedTransition> {
+    if transitions.len() == 1 {
+        return transitions.first();
+    }
+    match world.get_resource::<ReplayViewpoint>() {
+        Some(ReplayViewpoint::Player(player)) => transition_for_player(transitions, player),
+        Some(ReplayViewpoint::ActivePlayer) => world
+            .get_resource::<ReplayState>()
+            .and_then(|state| state.active_player_id.as_ref())
+            .and_then(|player| transition_for_player(transitions, player)),
+        Some(ReplayViewpoint::Spectator) | None => None,
+    }
+}
+
 fn movement_for_current_view<'a>(
     transitions: &'a [ObservedTransition],
     world: &World,
 ) -> Option<(ObservedUnitRef, awbrn_map::Pos, Vec<awbrn_map::Pos>)> {
-    let selected = if transitions.len() == 1 {
-        transitions.first()
-    } else {
-        match world.get_resource::<ReplayViewpoint>() {
-            Some(ReplayViewpoint::Player(player)) => transition_for_player(transitions, player),
-            Some(ReplayViewpoint::ActivePlayer) => world
-                .get_resource::<ReplayState>()
-                .and_then(|state| state.active_player_id.as_ref())
-                .and_then(|player| transition_for_player(transitions, player)),
-            Some(ReplayViewpoint::Spectator) | None => None,
-        }
-    };
+    let selected = selected_transition(transitions, world);
     let mut candidates: Box<dyn Iterator<Item = &'a ObservedEvent> + 'a> =
         if let Some(transition) = selected {
             Box::new(transition.events.iter())

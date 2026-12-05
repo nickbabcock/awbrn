@@ -35,7 +35,7 @@ import {
   FirstTouchHint,
   formatScale,
   Locator,
-  useBoardView,
+  useBoardFitScale,
   useOpeningView,
   useTableLayout,
   useWholeMap,
@@ -60,8 +60,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-
-const PHONE_MEDIA = "(max-width: 720px)";
+import { PHONE_QUERY } from "#/ui/layout.ts";
 
 /** Where a dragged scrubber's thumb is, or any other move through the archive. */
 type ReplayMove = number | ((runner: GameRunner) => Promise<void>);
@@ -81,6 +80,7 @@ export function ReplayScreen({
   runner,
   title,
   viewpoint,
+  viewingAs,
   views,
 }: {
   /** Download (a finished match) or Load (an archive from a file). */
@@ -96,6 +96,8 @@ export function ReplayScreen({
   runner: GameRunner;
   title: string;
   viewpoint?: ReactNode;
+  /** Whose eyes the board is drawn through, said in the strip, when the archive is fogged. */
+  viewingAs?: string;
   views: ArmyView[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
@@ -120,7 +122,7 @@ export function ReplayScreen({
     if (isOpen) focus();
   }, [focus, isOpen]);
   const tableRef = useRef<HTMLDivElement>(null);
-  const isPhone = useMediaQuery(PHONE_MEDIA);
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
   const isFullscreenEnabled = useFullscreenEnabled();
   const layout = useTableLayout(tableRef, map, isPhone);
@@ -132,7 +134,7 @@ export function ReplayScreen({
   }, [replayPosition]);
   useOpeningView(runner, layout, archiveCount);
   const whole = useWholeMap(runner);
-  const boardView = useBoardView();
+  const fitScale = useBoardFitScale();
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
   const [isLogOpen, setIsLogOpen] = useState(false);
@@ -355,7 +357,7 @@ export function ReplayScreen({
         <VStack xstyle={styles.tileRowNotice}>{notice}</VStack>
       ) : isImmersiveNotice ? (
         <ImmersiveNoticeLine xstyle={styles.wholeLine} />
-      ) : boardView.bv === null ? (
+      ) : fitScale === null ? (
         <>
           <WaitingLine label="Loading the replay" />
           <ViewKey runner={runner} />
@@ -363,7 +365,7 @@ export function ReplayScreen({
       ) : whole.isWhole ? (
         <>
           <HStack as="span" xstyle={styles.wholeLine}>
-            <b {...stylex.props(styles.wholeScale)}>{formatScale(boardView.bv.fitScale)}</b>
+            <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale)}</b>
             Tap to jump
           </HStack>
           <ViewKey runner={runner} />
@@ -464,7 +466,7 @@ export function ReplayScreen({
             day={day}
             isOwed={false}
             keys={fullscreenKey}
-            sub={isImmersiveNotice ? <ImmersiveNoticeLine /> : undefined}
+            sub={isImmersiveNotice ? <ImmersiveNoticeLine /> : viewingAs}
             title={title}
           />
         }
@@ -531,10 +533,15 @@ export function ReplayScreen({
 }
 
 const styles = stylex.create({
+  // While a resize waits for the engine's next frame, the last frame keeps
+  // its shape, cropped about the middle, rather than being squashed to the
+  // new box. (`none` would draw it a device pixel per CSS pixel.)
   gameCanvas: {
     display: "block",
     width: "100%",
     height: "100%",
+    objectFit: "cover",
+    objectPosition: "center",
     imageRendering: "pixelated",
     outline: "none",
     touchAction: "none",

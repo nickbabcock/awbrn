@@ -15,6 +15,7 @@ import {
   BoardMenuShell,
   boardMenuStyles,
   followPointerCursor,
+  ignoreHeldCommit,
   MenuCaret,
   menuRowMarker,
   type BoardMenuPresentation,
@@ -663,6 +664,7 @@ function OrderDock({
           onBack();
         }
       }}
+      onKeyDownCapture={ignoreHeldCommit}
       {...stylex.props(styles.dock, isFloating && styles.dockFloating)}
     >
       {announcement}

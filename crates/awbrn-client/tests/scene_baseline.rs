@@ -16,10 +16,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use awbrn_bevy::MapPosition;
+use awbrn_bevy::replay::ReplayState;
 use awbrn_bevy::world::{CurrentWeather, GameMap, TerrainTile, Unit, UnitId, ViewerVisibility};
-use awbrn_client::core::AppState;
 use awbrn_client::core::coords::tile_center_world_position;
 use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
+use awbrn_client::core::{AppState, GameMode};
 use awbrn_client::features::input::{
     BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
 };
@@ -36,8 +37,10 @@ use awbrn_client::modes::play::{
     DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
+use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
 use awbrn_client::textures::{KeyedTextures, TextureSource};
+use awbrn_client::visuals::effects::{BoardEffect, HeldHealth};
 use awbrn_client::visuals::fog_overlay::FogOverlayTile;
 use awbrn_client::visuals::map::MapBackdrop;
 use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
@@ -116,6 +119,7 @@ fn scene_app() -> App {
         ev::UnloadCommandRequested,
         ev::DeleteUnitCommandRequested,
         ev::UnitActionsChanged,
+        ev::DestinationRefused,
         ev::TurnReadinessChanged,
         ev::EndTurnRequested,
         ev::UnitInspectionChanged,
@@ -358,7 +362,8 @@ fn label(world: &World, entity: Entity) -> String {
     if let Some(badge) = e.get::<AreaStrikeBadge>() {
         return format!("AreaStrikeBadge {}", badge.number);
     }
-    let markers: [(bool, &str); 16] = [
+    let markers: [(bool, &str); 17] = [
+        (e.contains::<BoardEffect>(), "BoardEffect"),
         (e.contains::<FogOverlayTile>(), "Fog"),
         (e.contains::<TileCursor>(), "TileCursor"),
         (e.contains::<MapBackdrop>(), "MapBackdrop"),
@@ -792,6 +797,31 @@ fn navigate(app: &mut App, target: ReplayTarget) {
 const D_DAY: &str = "replay_1578186_d-day_2026-01-14.zip";
 const MISSILE_BOMB: &str = "replay_1699315_missle-bomb_2026-07-28.zip";
 
+/// A native archive tells the page it loaded, and whether it was played in
+/// fog, as an AWBW one does: the page offers the seats only for one in fog.
+#[test]
+fn a_native_archive_says_whether_it_was_fogged() {
+    let file = std::fs::read(
+        assets_root()
+            .join("replays")
+            .join("awbrn-replay-3zceh5a97b31o.json"),
+    )
+    .unwrap();
+    for fog in [true, false] {
+        let mut archive: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        archive["setup"]["fogEnabled"] = serde_json::json!(fog);
+        let mut app = scene_app();
+        let loaded = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&loaded);
+        app.insert_resource(EventSink::<ev::ReplayLoaded>::new(move |event| {
+            sink.lock().unwrap().push(event.fog);
+        }));
+        app.insert_resource(ReplayToLoad(serde_json::to_vec(&archive).unwrap()));
+        load(&mut app);
+        assert_eq!(*loaded.lock().unwrap(), [fog]);
+    }
+}
+
 /// Status corners, HP digits and spent units, and a tapped unit read out.
 /// With full motion, a lone warning is off in odd seconds, as here.
 #[test]
@@ -809,8 +839,9 @@ fn fog_midgame(app: &mut App) {
     tap(app, Pos::new(15, 6));
 }
 
-/// A walk up, left and down: heading up under its curved arrows and tip, then
-/// flipped heading left, then unflipped heading down.
+/// A walk up, left and down, over its course: heading up with the whole course
+/// ahead, then flipped heading left with the pieces it has passed taken up,
+/// then unflipped heading down onto the tip.
 #[test]
 fn replay_walk() {
     let mut app = replay_app(D_DAY);
@@ -823,6 +854,38 @@ fn replay_walk() {
     insta::assert_snapshot!("replay_walk_left", render_scene(&mut app));
     frames(&mut app, 6);
     insta::assert_snapshot!("replay_walk_down", render_scene(&mut app));
+}
+
+/// A shot and its counter: the reticle on its way to the defender, then the
+/// counter's on its way back with the defender's spark fading and its HP
+/// already down to what the shot left.
+#[test]
+fn replay_strike() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(362));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 9);
+    insta::assert_snapshot!("replay_strike_travel", render_scene(&mut app));
+    frames(&mut app, 18);
+    insta::assert_snapshot!("replay_strike_counter", render_scene(&mut app));
+
+    // A press during the beat finishes it and takes its own step.
+    navigate(&mut app, ReplayTarget::Action(1));
+    assert_eq!(app.world().resource::<ReplayState>().next_action_index, 364);
+}
+
+/// A kill: the defender's explosion past its peak, the unit gone under it.
+#[test]
+fn replay_strike_kill() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(405));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 26);
+    insta::assert_snapshot!(render_scene(&mut app));
 }
 
 /// Snow, with the camera zoomed in off the middle of the board.
@@ -1137,7 +1200,7 @@ fn leaving_a_mode_takes_its_marks() {
     hover(&mut lit, Some(Pos::new(2, 11)));
     let mut cases = [
         (lit, [5, 0, 0, 0, 0, 0, 0, 0]),
-        (attack_aim_app(), [0, 115, 35, 1, 2, 0, 0, 0]),
+        (attack_aim_app(), [0, 115, 35, 4, 10, 0, 0, 0]),
         (drop_aim_app(), [0, 0, 0, 0, 0, 1, 28, 2]),
     ];
     for (app, on_screen) in &mut cases {
@@ -1267,4 +1330,417 @@ fn an_editor_after_a_fogged_replay_opens_on_its_own_clear_grid() {
     // The editor's map is 10×10.
     assert_eq!(alphas.len(), 100);
     assert!(alphas.iter().all(|alpha| *alpha == 0.0));
+}
+
+/// On a map bigger than the view, a held key steps through actions far
+/// apart. The camera goes to the first and holds still while the steps come
+/// faster than it could follow, then goes to the one they stopped on.
+#[test]
+fn replay_skimming_holds_the_camera_until_the_presses_stop() {
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    app.insert_resource(Viewport::from_physical(920, 708, 1.0));
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 2.0,
+        tile: None,
+    });
+    frames(&mut app, 30);
+    let center = |app: &App| app.world().resource::<ViewTransform>().center;
+
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 30);
+    let first = center(&app);
+    assert_ne!(first, Vec2::ZERO, "the first step is off screen");
+
+    // A key held at 30 repeats a second, through two days of builds and
+    // captures all over the map.
+    for _ in 0..22 {
+        navigate(&mut app, ReplayTarget::Action(1));
+        app.update();
+        assert_eq!(center(&app), first);
+    }
+    frames(&mut app, 40);
+    assert_ne!(
+        center(&app),
+        first,
+        "the step the presses stopped on is shown"
+    );
+}
+
+/// Open the planner's board on `app` and update until it shows: the last
+/// board is left, and the planner's is the one that comes up.
+fn open_board(app: &mut App, board: impl Resource) {
+    app.insert_resource(board);
+    let mut left = false;
+    for _ in 0..100 {
+        app.update();
+        let in_game = app
+            .world()
+            .get_resource::<State<AppState>>()
+            .is_some_and(|state| *state.get() == AppState::InGame);
+        if !in_game {
+            left = true;
+            break;
+        }
+    }
+    assert!(left, "the last board was never left");
+    update_until_in_game(app);
+    assert_eq!(
+        *app.world().resource::<State<GameMode>>().get(),
+        GameMode::Game,
+        "the planner's board is the one showing"
+    );
+}
+
+fn effects_on_board(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world.query::<&BoardEffect>().iter(world).count()
+}
+
+fn held_digits(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world.query::<&HeldHealth>().iter(world).count()
+}
+
+fn advance_locked(app: &App) -> bool {
+    app.world().resource::<ReplayAdvanceLock>().is_active()
+}
+
+fn units_on_board(app: &mut App) -> Vec<(Pos, String)> {
+    let world = app.world_mut();
+    let mut units: Vec<_> = world
+        .query::<(&MapPosition, &Unit, Option<&awbrn_bevy::world::GraphicalHp>)>()
+        .iter(world)
+        .map(|(tile, unit, hp)| (tile.position(), format!("{:?} {hp:?}", unit.0)))
+        .collect();
+    units.sort_by_key(|(tile, _)| (tile.y, tile.x));
+    units
+}
+
+/// A board opened while the last one was showing an action takes none of it:
+/// no effect, no held digit, no lock, and no commit of the old board's
+/// action into the new one.
+#[test]
+fn a_new_board_drops_the_beat_the_last_one_was_showing() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(405));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 3);
+    assert!(advance_locked(&app), "the kill's beat is playing");
+    assert!(effects_on_board(&mut app) > 0);
+
+    open_board(&mut app, planner(PlayerFaction::OrangeStar, false, |_| {}));
+    assert_eq!(effects_on_board(&mut app), 0);
+    assert_eq!(held_digits(&mut app), 0);
+    assert!(!advance_locked(&app));
+    let opened = units_on_board(&mut app);
+    frames(&mut app, 60);
+    assert_eq!(
+        units_on_board(&mut app),
+        opened,
+        "the planner's board stands"
+    );
+    assert!(!app.world().contains_resource::<ReplayTransitionFailed>());
+}
+
+/// A walk's lock does not outlive its board either, or the next board would
+/// wait on it for good.
+#[test]
+fn a_new_board_drops_the_walk_the_last_one_was_showing() {
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(794));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 2);
+    assert!(advance_locked(&app), "the walk is under way");
+
+    open_board(&mut app, planner(PlayerFaction::OrangeStar, false, |_| {}));
+    frames(&mut app, 30);
+    assert!(!advance_locked(&app), "the planner can present its orders");
+}
+
+/// A jump during a beat finishes it: its effects go, the held digits give
+/// way, and the board is free.
+#[test]
+fn a_jump_during_a_beat_finishes_it() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(362));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 24);
+    assert!(advance_locked(&app));
+    assert!(held_digits(&mut app) > 0, "the shot has landed");
+
+    navigate(&mut app, ReplayTarget::Jump(100));
+    assert_eq!(effects_on_board(&mut app), 0);
+    assert_eq!(held_digits(&mut app), 0);
+    assert!(!advance_locked(&app));
+    assert_eq!(app.world().resource::<ReplayState>().next_action_index, 100);
+}
+
+/// A new seat during a beat finishes it: the beat was planned from the last
+/// seat's sight, and its effects would show the new one what it cannot see.
+#[test]
+fn a_new_viewpoint_during_a_beat_finishes_it() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(362));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 9);
+    assert!(advance_locked(&app));
+    assert!(effects_on_board(&mut app) > 0, "the reticle is on its way");
+
+    let seat = app
+        .world()
+        .resource::<awbrn_bevy::replay::ReplayPlayerRegistry>()
+        .player_id_at_index(1)
+        .cloned();
+    set_replay_viewpoint(app.world_mut(), seat, false);
+    app.update();
+    assert_eq!(effects_on_board(&mut app), 0);
+    assert_eq!(held_digits(&mut app), 0);
+    assert!(!advance_locked(&app));
+    assert_eq!(app.world().resource::<ReplayState>().next_action_index, 363);
+}
+
+/// A join takes its source off the board into the unit it joined, which is
+/// no loss: nothing explodes or is marked where the source stood.
+#[test]
+fn a_join_shows_no_loss() {
+    let archive = awbw_replay::ReplayParser::new()
+        .parse(&replay(D_DAY).0)
+        .unwrap();
+    let join = archive
+        .turns
+        .iter()
+        .position(|action| matches!(action, awbw_replay::turn_models::Action::Join { .. }))
+        .expect("the archive holds a join") as u32;
+    for reduced_motion in [true, false] {
+        let mut app = replay_app(D_DAY);
+        app.insert_resource(ReducedMotion(reduced_motion));
+        set_replay_viewpoint(app.world_mut(), None, true);
+        navigate(&mut app, ReplayTarget::Jump(join));
+        navigate(&mut app, ReplayTarget::Action(1));
+        for _ in 0..60 {
+            assert_eq!(effects_on_board(&mut app), 0, "{reduced_motion}");
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<ReplayState>().next_action_index,
+            join + 1
+        );
+    }
+}
+
+/// With less motion a kill applies at once, under a still mark that leaves
+/// on its own, and the board is never held.
+#[test]
+fn reduced_motion_shows_a_kill_at_once_under_a_still_mark() {
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(405));
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 1);
+    assert!(!advance_locked(&app));
+    assert!(
+        !units_on_board(&mut app)
+            .iter()
+            .any(|(tile, _)| *tile == Pos::new(8, 11)),
+        "the defender is gone"
+    );
+    let marks: Vec<_> = {
+        let world = app.world_mut();
+        world
+            .query::<&BoardEffect>()
+            .iter(world)
+            .map(BoardEffect::frame)
+            .collect()
+    };
+    assert_eq!(marks, [awbrn_content::UiFrame::EffectsTarget]);
+    frames(&mut app, 30);
+    assert_eq!(effects_on_board(&mut app), 0);
+}
+
+/// An infantry's counter at a Recon can leave its digit as it was, and the
+/// counter is shown all the same: two reticles, one each way.
+#[test]
+fn a_light_counter_is_shown() {
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    navigate(&mut app, ReplayTarget::Jump(375));
+    navigate(&mut app, ReplayTarget::Action(1));
+    let mut reticles = Vec::new();
+    for _ in 0..90 {
+        app.update();
+        let world = app.world_mut();
+        for (entity, effect) in world.query::<(Entity, &BoardEffect)>().iter(world) {
+            if effect.frame() == awbrn_content::UiFrame::EffectsTarget
+                && !reticles.contains(&entity)
+            {
+                reticles.push(entity);
+            }
+        }
+    }
+    assert_eq!(reticles.len(), 2);
+}
+
+/// A reticle as it showed: where it set out, left to right as the attacker
+/// is left of its target, and how long it showed for.
+#[derive(Debug)]
+struct ShownReticle {
+    from_x: f32,
+    lasted: Duration,
+}
+
+/// Orange Star's Infantry and Blue Moon's Md.Tank to its right.
+const INFANTRY: Pos = Pos::new(12, 11);
+const MD_TANK: Pos = Pos::new(13, 11);
+/// Orange Star's Tank and Blue Moon's Recon to its right.
+const TANK: Pos = Pos::new(14, 12);
+const RECON: Pos = Pos::new(15, 12);
+
+/// What showed when Orange Star's unit at `attacker` fired on the Blue Moon
+/// unit at `target` to its right, with Blue Moon as `co` under `power`: each
+/// reticle in the order they set out, whether the attacker is gone, and how
+/// many explosions played.
+fn planned_strike(
+    attacker: Pos,
+    target: Pos,
+    co: AwbwCoId,
+    power: CoPower,
+) -> (Vec<ShownReticle>, bool, usize) {
+    let root = assets_root();
+    let planner =
+        MovePlanner::from_slice(&std::fs::read(root.join("move_planners/cowboy.json")).unwrap())
+            .unwrap();
+    let players = planner.players();
+    let id = |faction| {
+        players
+            .iter()
+            .find(|player| player.faction == faction)
+            .unwrap()
+            .id
+    };
+    let replay = planner.to_replay(&PlannerSetup {
+        map_id: AwbwMapId::new(186800),
+        seats: vec![
+            PlannerSeat {
+                co_power_on: power,
+                ..seat(id(PlayerFaction::BlueMoon), co)
+            },
+            seat(id(PlayerFaction::OrangeStar), AwbwCoId::new(1)),
+        ],
+        first_player: Some(id(PlayerFaction::OrangeStar)),
+    });
+    let mut app = scene_app();
+    app.insert_resource(MovePlannerToLoad {
+        replay,
+        previewed_player: None,
+        power_uses: Vec::new(),
+    });
+    load(&mut app);
+    app.insert_resource(ReducedMotion(false));
+    frames(&mut app, 2);
+    let unit = {
+        let world = app.world_mut();
+        world
+            .query::<(&MapPosition, &UnitId)>()
+            .iter(world)
+            .find(|(tile, _)| tile.position() == attacker)
+            .map(|(_, id)| id.0)
+            .unwrap()
+    };
+    app.world_mut()
+        .write_message(awbrn_client::PlannerEdit::Order(
+            awbrn_game::GameCommand::MoveUnit {
+                unit_id: awbrn_game::ServerUnitId(u64::from(unit.get())),
+                path: vec![attacker],
+                action: Some(awbrn_game::PostMoveAction::Attack { target }),
+            },
+        ));
+
+    let mut reticles: Vec<(Entity, ShownReticle)> = Vec::new();
+    let mut explosions = Vec::new();
+    for _ in 0..90 {
+        app.update();
+        let world = app.world_mut();
+        for (entity, effect, transform) in world
+            .query::<(Entity, &BoardEffect, &Transform)>()
+            .iter(world)
+        {
+            let frame = format!("{:?}", effect.frame());
+            if effect.frame() == awbrn_content::UiFrame::EffectsTarget {
+                match reticles.iter_mut().find(|(seen, _)| *seen == entity) {
+                    Some((_, reticle)) => reticle.lasted += FRAME,
+                    None => reticles.push((
+                        entity,
+                        ShownReticle {
+                            from_x: transform.translation.x,
+                            lasted: FRAME,
+                        },
+                    )),
+                }
+            } else if frame.contains("Explosion") && !explosions.contains(&entity) {
+                explosions.push(entity);
+            }
+        }
+    }
+    let attacker_gone = !units_on_board(&mut app)
+        .iter()
+        .any(|(tile, _)| *tile == attacker);
+    (
+        reticles.into_iter().map(|(_, reticle)| reticle).collect(),
+        attacker_gone,
+        explosions.len(),
+    )
+}
+
+/// A planned order's transitions say the Md.Tank shot back after the
+/// Infantry's shot, and the beat shows it in that order: the shot from the
+/// Infantry, then the quicker counter from the tank.
+#[test]
+fn a_planned_strike_shows_the_counter_it_drew() {
+    let (reticles, _, _) = planned_strike(INFANTRY, MD_TANK, AwbwCoId::new(28), CoPower::None);
+    let [shot, counter] = reticles.as_slice() else {
+        panic!("a shot and a counter: {reticles:?}");
+    };
+    assert!(shot.from_x < counter.from_x, "{reticles:?}");
+    assert!(counter.lasted < shot.lasted, "{reticles:?}");
+}
+
+/// Under Sonja's Counter Break the Recon fires on the Tank first, and the
+/// engine names it as the attacker. The causes in the transitions say which
+/// shot was the counter: it shows first, at a counter's pace, then the
+/// Tank's shot.
+#[test]
+fn a_counter_fired_first_shows_first() {
+    let (reticles, tank_gone, _) =
+        planned_strike(TANK, RECON, AwbwCoId::new(18), CoPower::SuperPower);
+    assert!(!tank_gone);
+    let [counter, shot] = reticles.as_slice() else {
+        panic!("a counter and a shot: {reticles:?}");
+    };
+    assert!(
+        counter.from_x > shot.from_x,
+        "the counter sets out from the Recon"
+    );
+    assert!(counter.lasted < shot.lasted, "{reticles:?}");
+}
+
+/// A counter fired first that destroys the attacker leaves it nothing to fire
+/// with: it plays as the tank's one strike on the Infantry.
+#[test]
+fn an_attacker_destroyed_by_a_counter_fired_first_never_fires() {
+    let (reticles, infantry_gone, explosions) =
+        planned_strike(INFANTRY, MD_TANK, AwbwCoId::new(18), CoPower::SuperPower);
+    assert!(infantry_gone, "the Md.Tank's counter destroys the Infantry");
+    let [strike] = reticles.as_slice() else {
+        panic!("only the tank's strike: {reticles:?}");
+    };
+    assert!(strike.from_x > 0.0, "it sets out from the tank");
+    assert_eq!(explosions, 1);
 }

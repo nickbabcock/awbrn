@@ -38,7 +38,18 @@ import {
 import { TileInfoBar } from "#/components/TileInfoBar.tsx";
 import { useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
-import { OPENING_SCALE, TILE_PX } from "#/matches/components/BoardControls.tsx";
+import {
+  BoardKeys,
+  Locator,
+  useBoardMap,
+  useMapFits,
+  OPENING_SCALE,
+  TILE_PX,
+  useOpeningView,
+  useTableLayout,
+  WholeMapOutline,
+} from "#/matches/components/BoardControls.tsx";
+import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { AttackPreview } from "#/matches/components/AttackPreview.tsx";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
@@ -75,6 +86,7 @@ import type {
   StruckUnit,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
+import { PHONE_QUERY } from "#/ui/layout.ts";
 
 /**
  * The name of each Covering Fire missile, by its aim. The swatch copies the
@@ -134,6 +146,7 @@ export function PlannerPage() {
   const plannerSelection = useGameStore((state) => state.plannerSelection);
   const productionOptions = useGameStore((state) => state.productionOptions);
   const boardScale = useGameStore((state) => state.boardView?.scale ?? OPENING_SCALE);
+  const boardMap = useBoardMap();
   const unitActions = useGameStore((state) => state.unitActions);
   const turnReadiness = useGameStore((state) => state.turnReadiness);
   const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
@@ -174,6 +187,17 @@ export function PlannerPage() {
   const [isAfterStrikes, setIsAfterStrikes] = useState(false);
   const [luck, setLuck] = useState<PlannerLuck>("average");
   const isCompactViewport = useMediaQuery(SHEET_MEDIA);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  // The board sits on the same table as a match's: boxed at its opening
+  // scale, framed where it fits and faded where it is cropped.
+  const tableRef = useRef<HTMLDivElement>(null);
+  const layout = useTableLayout(tableRef, isBoardRequested ? boardMap : null, isPhone);
+  // Each board opens afresh, though the next may share the last one's map.
+  const [boardCount, setBoardCount] = useState(0);
+  /** The map the open board was loaded with, which the field may since have left. */
+  const [boardMapId, setBoardMapId] = useState<number | null>(null);
+  const mapFits = useMapFits();
+  useOpeningView(runner, layout, boardCount);
   const {
     canvasContainerRef,
     enterFullscreen,
@@ -386,6 +410,8 @@ export function PlannerPage() {
           seatSetup(player.playerId, seatFor(player.playerId), planner.summary.powerStarCharges),
         ),
       });
+      setBoardCount((count) => count + 1);
+      setBoardMapId(parsedMapId);
       focus();
     } catch (cause) {
       reportError(cause, "The board could not be loaded.");
@@ -452,7 +478,9 @@ export function PlannerPage() {
     const surface = surfaceRef.current;
     if (!surface) return;
     const onPointerDown = (event: PointerEvent) => {
-      const bounds = surface.getBoundingClientRect();
+      // Measured in the canvas box, where a board menu stands and where the
+      // engine measures its anchors.
+      const bounds = (canvasContainerRef.current ?? surface).getBoundingClientRect();
       pressRef.current = {
         at: event.timeStamp,
         isCoarse: event.pointerType !== "mouse",
@@ -462,7 +490,7 @@ export function PlannerPage() {
     };
     surface.addEventListener("pointerdown", onPointerDown, { passive: true });
     return () => surface.removeEventListener("pointerdown", onPointerDown);
-  }, [surfaceRef]);
+  }, [canvasContainerRef, surfaceRef]);
   const openMenu = productionOptions ?? unitActions;
   useEffect(() => {
     if (openMenu === null) {
@@ -516,6 +544,15 @@ export function PlannerPage() {
   // The strip under the board holds the day, the army to move and the
   // planner's keys; with no board it holds nothing, so the frame stays ink.
   const hasBoardHud = isBoardRequested || playerRoster != null || areaStrikes != null;
+  const hasColumns = layout.mode === "dock" || layout.mode === "gather";
+  const locator =
+    isBoardRequested && boardMapId !== null ? (
+      <Locator
+        mapName={planner?.summary.name || `Map ${boardMapId}`}
+        runner={runner}
+        src={`/api/awbw/smallmap/${boardMapId}`}
+      />
+    ) : null;
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
 
   // The strip goes into full screen with the board, so its keys, the way out
@@ -531,7 +568,11 @@ export function PlannerPage() {
       xstyle={styles.boardHud}
     >
       <HStack align="center" gap={2} wrap="wrap">
-        {playerRoster ? <Figure size="md">Day {playerRoster.day}</Figure> : null}
+        {playerRoster ? (
+          <Figure size="md" tone="primary">
+            Day {playerRoster.day}
+          </Figure>
+        ) : null}
         {isImmersiveNotice ? (
           <ImmersiveNoticeLine xstyle={styles.noticeLine} />
         ) : (
@@ -548,6 +589,8 @@ export function PlannerPage() {
         )}
       </HStack>
       <HStack align="center" gap={2} wrap="wrap">
+        {/* A docked column holds the board keys beside the board instead. */}
+        {isBoardRequested && !hasColumns ? <BoardKeys runner={runner} /> : null}
         {areaStrikes ? (
           <>
             {hasStrikes ? (
@@ -615,6 +658,60 @@ export function PlannerPage() {
     </HStack>
   ) : null;
 
+  // A board menu stands in the canvas box, as a match's does: the engine
+  // anchors it in canvas pixels, and the box is centered on the table. A
+  // sheet stands over the page instead.
+  const isBoardMenu = menuPresentation === "board";
+  const boardMenus = (
+    <>
+      {productionOptions === null || productionSite === undefined ? null : (
+        <BuildMenu
+          anchor={productionOptions.anchor ?? press}
+          anchorClearance={menuClearance(TILE_PX * boardScale)}
+          factionCode={activeArmy?.displayFactionCode ?? "os"}
+          funds={activeArmy?.stats.funds ?? null}
+          isEnabled
+          onBuild={(unit) => buildUnit(unit, productionSite.x, productionSite.y)}
+          onDismiss={() => setProductionOptions(null)}
+          onRestoreFocus={focus}
+          options={productionOptions.options}
+          presentation={menuPresentation}
+          site={productionSite}
+        />
+      )}
+      {unitActions === null || unitActions.destination === undefined ? null : (
+        <UnitActionMenu
+          aim={unitActions.aim ?? undefined}
+          anchor={unitActions.anchor ?? press}
+          anchorClearance={menuClearance(TILE_PX * boardScale, unitActions.options)}
+          armed={unitActions.armed ?? undefined}
+          attacker={unitActions.attacker ?? undefined}
+          isEnabled
+          onChoose={(index) => {
+            void runner.chooseUnitAction(index).catch((cause) => {
+              reportError(cause, "The order could not be given.");
+            });
+          }}
+          onDismiss={(how) => {
+            void runner.dismissUnitAction(how).catch((cause) => {
+              reportError(cause, "The menu could not be closed.");
+            });
+          }}
+          onHighlight={(index) => {
+            void runner.highlightUnitAction(index).catch((cause) => {
+              reportError(cause, "The order could not be lit.");
+            });
+          }}
+          onRestoreFocus={focus}
+          opensWithCaret={unitActions.opensWithCaret}
+          options={unitActions.options}
+          preselected={unitActions.preselected ?? undefined}
+          presentation={menuPresentation}
+        />
+      )}
+    </>
+  );
+
   return (
     <Page>
       <VStack gap={6}>
@@ -638,7 +735,21 @@ export function PlannerPage() {
               {/* The board's own box, which its readout sits in; in full screen
                   the strip takes a row below it. */}
               <VStack gap={0} xstyle={styles.boardArea}>
-                <VStack ref={canvasContainerRef} gap={0} width="100%" height="100%" />
+                <BoardTable
+                  canvasContainerRef={canvasContainerRef}
+                  layout={layout}
+                  locator={locator}
+                  map={isBoardRequested ? boardMap : null}
+                  overlay={
+                    <>
+                      <WholeMapOutline runner={runner} />
+                      {isBoardMenu ? boardMenus : null}
+                    </>
+                  }
+                  side={isBoardRequested ? <BoardKeys runner={runner} /> : undefined}
+                  tableRef={tableRef}
+                  xstyle={styles.boardTable}
+                />
                 {playerRoster ? <TileInfoBar /> : null}
               </VStack>
               {!isBoardRequested ? (
@@ -650,51 +761,7 @@ export function PlannerPage() {
                   </Center>
                 </Center>
               ) : null}
-              {productionOptions === null || productionSite === undefined ? null : (
-                <BuildMenu
-                  anchor={productionOptions.anchor ?? press}
-                  anchorClearance={menuClearance(TILE_PX * boardScale)}
-                  factionCode={activeArmy?.displayFactionCode ?? "os"}
-                  funds={activeArmy?.stats.funds ?? null}
-                  isEnabled
-                  onBuild={(unit) => buildUnit(unit, productionSite.x, productionSite.y)}
-                  onDismiss={() => setProductionOptions(null)}
-                  onRestoreFocus={focus}
-                  options={productionOptions.options}
-                  presentation={menuPresentation}
-                  site={productionSite}
-                />
-              )}
-              {unitActions === null || unitActions.destination === undefined ? null : (
-                <UnitActionMenu
-                  aim={unitActions.aim ?? undefined}
-                  anchor={unitActions.anchor ?? press}
-                  anchorClearance={menuClearance(TILE_PX * boardScale, unitActions.options)}
-                  armed={unitActions.armed ?? undefined}
-                  attacker={unitActions.attacker ?? undefined}
-                  isEnabled
-                  onChoose={(index) => {
-                    void runner.chooseUnitAction(index).catch((cause) => {
-                      reportError(cause, "The order could not be given.");
-                    });
-                  }}
-                  onDismiss={(how) => {
-                    void runner.dismissUnitAction(how).catch((cause) => {
-                      reportError(cause, "The menu could not be closed.");
-                    });
-                  }}
-                  onHighlight={(index) => {
-                    void runner.highlightUnitAction(index).catch((cause) => {
-                      reportError(cause, "The order could not be lit.");
-                    });
-                  }}
-                  onRestoreFocus={focus}
-                  opensWithCaret={unitActions.opensWithCaret}
-                  options={unitActions.options}
-                  preselected={unitActions.preselected ?? undefined}
-                  presentation={menuPresentation}
-                />
-              )}
+              {isBoardMenu ? null : boardMenus}
               <AttackPreview surfaceRef={surfaceRef} />
               {isFullscreen ? boardHud : null}
             </VStack>
@@ -702,6 +769,12 @@ export function PlannerPage() {
           </Card>
 
           <VStack as="section" aria-label="Planner setup" gap={4}>
+            {/* Without a docked column, the locator heads the setup. */}
+            {locator && !hasColumns && !mapFits ? (
+              <Card padding={3} variant="ink" xstyle={styles.locatorCard}>
+                {locator}
+              </Card>
+            ) : null}
             {playerRoster && isBoardRequested ? (
               <VStack as="section" aria-label="Armies" gap={0}>
                 <Card padding={0} xstyle={styles.rosterPanel}>
@@ -1133,10 +1206,23 @@ const styles = stylex.create({
     flexGrow: 1,
     minBlockSize: 0,
   },
+  locatorCard: {
+    display: "grid",
+    justifyItems: "center",
+  },
+  boardTable: {
+    position: "absolute",
+    inset: 0,
+  },
+  // While a resize waits for the engine's next frame, the last frame keeps
+  // its shape, cropped about the middle, rather than being squashed to the
+  // new box. (`none` would draw it a device pixel per CSS pixel.)
   gameCanvas: {
     display: "block",
     width: "100%",
     height: "100%",
+    objectFit: "cover",
+    objectPosition: "center",
     outline: "none",
     imageRendering: "pixelated",
   },

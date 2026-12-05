@@ -5,7 +5,12 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { AttackEngagement, Attacker } from "#/matches/components/AttackEngagement.tsx";
-import { BoardAnchoredPanel, boardMenuStyles } from "#/matches/components/BoardMenu.tsx";
+import { TILE_PX } from "#/matches/components/BoardControls.tsx";
+import {
+  BoardAnchoredPanel,
+  boardMenuStyles,
+  type BoardTileBox,
+} from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { AttackPreviewChanged } from "#/wasm/awbrn_wasm.js";
@@ -30,6 +35,7 @@ import type { AttackPreviewChanged } from "#/wasm/awbrn_wasm.js";
 export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElement | null> }) {
   const preview = useGameStore((state) => state.attackPreview);
   const anchor = useAimAnchor(surfaceRef, preview);
+  const target = useTargetTile(surfaceRef, preview);
   if (preview === null || preview.forecast === undefined) {
     return null;
   }
@@ -37,6 +43,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
   return (
     <BoardAnchoredPanel
       anchor={anchor}
+      target={target}
       inlineSize={boardMenuLayout.actionForecastInlineSize}
       xstyle={styles.panel}
     >
@@ -93,7 +100,8 @@ export function DockedAttackPreview() {
 }
 
 /**
- * Where the panel stands: beside the pointer that took the aim.
+ * Where the panel stands without a target tile: beside the pointer that took
+ * the aim.
  *
  * The pointer is remembered without a render, and read only when the engine
  * reports a different exchange. A panel that chased the cursor across a tile it
@@ -134,6 +142,44 @@ function useAimAnchor(
   }, [preview]);
 
   return anchor;
+}
+
+/**
+ * The tile being aimed at, in surface pixels, as the forecast names it. The
+ * panel stands a tile clear of it, so the target and what stands around it
+ * stay in view. It is not the readout's tile: a finger panning the board
+ * moves that, and leaves the aim where it was.
+ */
+function useTargetTile(
+  surfaceRef: RefObject<HTMLElement | null>,
+  preview: AttackPreviewChanged | null,
+): BoardTileBox | null {
+  const tile = preview?.targetTile ?? null;
+  const bv = useGameStore((state) => state.boardView);
+  const [canvasAt, setCanvasAt] = useState<{ x: number; y: number } | null>(null);
+  const isAiming = preview?.forecast !== undefined;
+
+  // Where the canvas starts in the surface: the planner's board is boxed
+  // inside its surface, a phone's fills it.
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const canvas = surface?.querySelector("canvas");
+    if (!isAiming || !surface || !canvas) return;
+    const outer = surface.getBoundingClientRect();
+    const inner = canvas.getBoundingClientRect();
+    const next = { x: inner.left - outer.left, y: inner.top - outer.top };
+    setCanvasAt((previous) =>
+      previous && previous.x === next.x && previous.y === next.y ? previous : next,
+    );
+  }, [bv, isAiming, surfaceRef]);
+
+  if (!isAiming || tile === null || bv === null || canvasAt === null) return null;
+  const size = TILE_PX * bv.scale;
+  return {
+    left: canvasAt.x + (tile.x - bv.view.x) * size,
+    top: canvasAt.y + (tile.y - bv.view.y) * size,
+    size,
+  };
 }
 
 const styles = stylex.create({

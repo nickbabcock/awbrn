@@ -98,6 +98,52 @@ fn packed_turn_history_moves_units_before_reusing_their_tiles() {
     assert!(checked_build);
 }
 
+/// A join reports its source as joined into the target, as the engine's own
+/// join does, rather than as a unit removed from the board.
+#[test]
+fn a_join_is_recorded_as_one() {
+    let replay = ReplayParser::new()
+        .parse(&std::fs::read(replay_path("replay_1578186_d-day_2026-01-14.zip")).unwrap())
+        .unwrap();
+    let map_id = replay.games[0].maps_id.as_u32();
+    let map: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(map_path(&format!("{map_id}.json"))).unwrap())
+            .unwrap();
+    let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
+    let mut joins = 0;
+    for action in &replay.turns {
+        let Action::Join { join_action, .. } = action else {
+            adapter.advance(action).unwrap();
+            continue;
+        };
+        let source = join_action
+            .join_id
+            .values()
+            .find_map(Hidden::get_value)
+            .map(|id| UnitId::new(*id))
+            .unwrap();
+        let target = join_action
+            .unit
+            .values()
+            .find_map(Hidden::get_value)
+            .map(|unit| awvm_awbw::unit_id(unit.units_id))
+            .unwrap();
+        let events = adapter.advance(action).unwrap().recorded_events().to_vec();
+        assert!(
+            events.contains(&Event::UnitsJoined { source, target }),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::UnitRemoved { unit, .. } if *unit == source)),
+            "{events:?}"
+        );
+        joins += 1;
+    }
+    assert!(joins > 0, "the archive holds a join");
+}
+
 #[test]
 fn legacy_game_over_uses_elimination_flags_without_winner_metadata() {
     let replay = ReplayParser::new()

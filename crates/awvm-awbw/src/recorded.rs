@@ -1339,12 +1339,25 @@ fn diff_events(
     let elimination_reason =
         || cause.map_or_else(reason, |cause| Reason::Known(KnownReason::from(cause)));
     let paths = recorded_paths(action);
+    // A join's source leaves the board into the unit it joined, which is how
+    // the engine's own join reports it, and is no loss.
+    let joined = match action {
+        Action::Join { join_action, .. } => targeted_hidden(&join_action.join_id)
+            .map(UnitId::new)
+            .zip(visible_unit(&join_action.unit).map(|survivor| unit_id(survivor.units_id))),
+        _ => None,
+    };
 
     for before in &prior.units {
         let Some(after) = post.units.get(before.id) else {
-            events.push(Event::UnitRemoved {
-                unit: before.id,
-                reason: reason(),
+            events.push(match joined {
+                Some((source, target)) if source == before.id => {
+                    Event::UnitsJoined { source, target }
+                }
+                _ => Event::UnitRemoved {
+                    unit: before.id,
+                    reason: reason(),
+                },
             });
             continue;
         };

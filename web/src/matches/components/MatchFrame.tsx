@@ -19,9 +19,7 @@ import { IconEye, IconFullScreen, IconRefresh } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Postmark } from "#/ui/Postmark.tsx";
 import { ShellMode } from "#/ui/ShellMode.tsx";
-
-/** Where the match is a phone screen; `pageLayout.phoneMedia` without `@media`. */
-const PHONE_QUERY = "(max-width: 720px)";
+import { PHONE_QUERY } from "#/ui/layout.ts";
 
 const INSET_TOP = "env(safe-area-inset-top, 0px)";
 const INSET_BOTTOM = "env(safe-area-inset-bottom, 0px)";
