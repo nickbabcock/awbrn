@@ -100,6 +100,14 @@ lto = "thin"
 # names left in the wasm.
 strip = "debuginfo"
 
+# The Wasm build with Bevy's renderer. Its own profile keeps it apart from
+# the renderless build, so switching features does not rebuild either.
+[profile.release-bevy]
+inherits = "release"
+
+[profile.ci-bevy]
+inherits = "ci"
+
 # Optimize benchmarks for execution speed.
 # Keep function symbols so that Callgrind can find benchmark entry points.
 [profile.bench]

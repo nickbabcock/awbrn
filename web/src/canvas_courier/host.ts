@@ -1,9 +1,21 @@
 import { CanvasCourierTransport } from "./dom_transport";
-import type { CanvasCourierSurface } from "./types";
+import type { CanvasCourierCompanion, CanvasCourierSurface } from "./types";
+
+export interface CanvasCourierHostOptions {
+  /**
+   * Asked each time a canvas is made: a layout for a second canvas beside it,
+   * or nothing for the canvas alone.
+   */
+  companion?: () => CanvasCourierCompanion | undefined;
+}
 
 /** Keep one canvas when its component changes. */
 export class CanvasCourierHost {
   private element: HTMLCanvasElement | null = null;
+  private companionCanvas: HTMLCanvasElement | null = null;
+  private layout: CanvasCourierCompanion | undefined;
+  /** What sits in the container: the canvas, or the frame holding both. */
+  private root: HTMLElement | null = null;
   private container: HTMLElement | null = null;
   private transport = new CanvasCourierTransport();
   private cursor = "";
@@ -14,6 +26,7 @@ export class CanvasCourierHost {
       surface: CanvasCourierSurface,
       transport: CanvasCourierTransport,
     ) => void,
+    private readonly options: CanvasCourierHostOptions = {},
   ) {}
 
   get canvas(): HTMLCanvasElement | null {
@@ -24,6 +37,9 @@ export class CanvasCourierHost {
     this.className = className;
     if (this.element !== null) {
       this.element.className = className;
+    }
+    if (this.companionCanvas !== null) {
+      this.companionCanvas.className = className;
     }
   }
 
@@ -41,7 +57,7 @@ export class CanvasCourierHost {
       return;
     }
 
-    container.appendChild(this.element);
+    container.appendChild(this.root!);
     this.transport.attachSurface({ canvas: this.element });
   }
 
@@ -52,19 +68,22 @@ export class CanvasCourierHost {
 
     this.container = null;
     this.transport.detachSurface();
-    this.element?.remove();
+    this.root?.remove();
   }
 
   /** Replace the canvas and its input queue for a new worker. */
   renew(): void {
-    const previous = this.element;
+    const previous = this.root;
+    const previousCanvas = this.element;
+    this.releaseLayout();
     this.element = null;
+    this.root = null;
     this.transport.dispose();
     this.transport = new CanvasCourierTransport();
 
     const container = this.container;
     if (container !== null) {
-      this.createSurface(container, previous);
+      this.createSurface(container, previous, previousCanvas);
     } else {
       previous?.remove();
     }
@@ -72,31 +91,60 @@ export class CanvasCourierHost {
 
   dispose(): void {
     this.transport.dispose();
-    this.element?.remove();
+    this.root?.remove();
+    this.releaseLayout();
     this.element = null;
+    this.root = null;
     this.container = null;
   }
 
-  private createSurface(container: HTMLElement, replaces: HTMLCanvasElement | null = null): void {
+  private releaseLayout(): void {
+    this.layout?.dispose?.();
+    this.layout = undefined;
+    this.companionCanvas = null;
+  }
+
+  private createSurface(
+    container: HTMLElement,
+    replaces: HTMLElement | null = null,
+    replacedCanvas: HTMLCanvasElement | null = null,
+  ): void {
     const canvas = document.createElement("canvas");
     canvas.className = this.className;
     canvas.tabIndex = 0;
     canvas.style.cursor = this.cursor;
+
+    let root: HTMLElement = canvas;
+    let companion: CanvasCourierSurface["companion"];
+    const layout = this.options.companion?.();
+    if (layout) {
+      const second = document.createElement("canvas");
+      second.className = this.className;
+      root = layout.frame(canvas, second);
+      this.layout = layout;
+      this.companionCanvas = second;
+      companion = { canvas: second, offscreen: second.transferControlToOffscreen() };
+    }
+
     // Keep keyboard focus when the canvas is replaced.
-    const hadFocus = replaces !== null && replaces === document.activeElement;
+    const hadFocus = replacedCanvas !== null && replacedCanvas === document.activeElement;
     if (replaces !== null && replaces.parentElement === container) {
-      replaces.replaceWith(canvas);
+      replaces.replaceWith(root);
     } else {
       replaces?.remove();
-      container.appendChild(canvas);
+      container.appendChild(root);
     }
     if (hadFocus) {
       canvas.focus({ preventScroll: true });
     }
 
     this.element = canvas;
+    this.root = root;
     const offscreen = canvas.transferControlToOffscreen();
     this.transport.attachSurface({ canvas });
-    this.onSurface({ canvas, offscreen }, this.transport);
+    this.onSurface(
+      companion ? { canvas, offscreen, companion } : { canvas, offscreen },
+      this.transport,
+    );
   }
 }

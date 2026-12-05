@@ -126,10 +126,11 @@ jobs:
       uses: actions/checkout@v7
     - name: Install Rust
       run: rustup toolchain install
-    - name: Lint the renderless Wasm builds
+    - name: Lint the Wasm builds
       run: |
         cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --all-targets -- -D warnings
         cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list --all-targets -- -D warnings
+        cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --features draw-list --all-targets -- -D warnings
     - name: Test the draw list export
       run: cargo test --locked -p awbrn-wasm --lib --no-default-features --features draw-list
     - name: Check that nothing depends on Bevy's renderer
@@ -144,6 +145,29 @@ jobs:
         check_tree -p awbrn-client
         check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features
         check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list
+
+  # Cloudflare serves no file over 25 MiB, so both optimized Wasm builds of
+  # the page must fit. The web job's unoptimized builds say nothing of this.
+  wasm-size:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup toolchain install
+    - uses: jdx/mise-action@v4
+    - name: Build Wasm
+      run: mise run build:wasm:engines
+    - name: Check the Wasm sizes
+      run: |
+        for wasm in web/src/wasm/awbrn_wasm_bg.wasm web/src/wasm_bevy/awbrn_wasm_bg.wasm; do
+          size=$(stat -c %s "$wasm")
+          echo "$wasm: $size bytes"
+          if [ "$size" -ge 26214400 ]; then
+            echo "error: $wasm is over Cloudflare's 25 MiB limit" >&2
+            exit 1
+          fi
+        done
 
   # Check that all files are formatted properly.
   format-check:
@@ -183,5 +207,11 @@ jobs:
       run: mise run assets
     - name: Build web
       run: mise run build:web:ci
+    # The page loads either Wasm build through the same bindings. Only the
+    # raw exports after InitInput differ, as Bevy's renderer adds closures.
+    - name: Check that both Wasm builds export the same API
+      run: |
+        api() { sed '/^export type InitInput/,$d' "$1"; }
+        diff -u <(api web/src/wasm/awbrn_wasm.d.ts) <(api web/src/wasm_bevy/awbrn_wasm.d.ts)
     - name: Run web tests
       run: mise run test:web

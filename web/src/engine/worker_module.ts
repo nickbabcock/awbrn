@@ -1,26 +1,22 @@
-import init, {
-  battle_catalog,
-  battle_forecast,
-  move_planner_players,
-  editorPalette,
-  type BattleCatalog,
-  type BattleForecastResponse,
-  type BattleRequestWire,
-  type CanvasDisplay,
-  type Dismissal,
-  type EditorCommand,
-  type EditorPalette,
-  type GameEvent,
-  type MovePlannerSetup,
-  type MovePlannerSummary,
-  type TextureKey,
+import type {
+  BattleCatalog,
+  BattleForecastResponse,
+  BattleRequestWire,
   BevyApp,
+  CanvasDisplay,
+  CanvasSize,
+  Dismissal,
+  EditorCommand,
+  EditorPalette,
+  GameEvent,
+  MovePlannerSetup,
+  MovePlannerSummary,
+  TextureKey,
 } from "#/wasm/awbrn_wasm.js";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import wasmPath from "#/wasm/awbrn_wasm_bg.wasm?url";
 import { resolveGameAssets } from "./resolve_game_assets";
-import { proxy } from "comlink";
+import { proxy, transfer } from "comlink";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import {
   SharedCanvasEventAction,
@@ -30,8 +26,16 @@ import {
   SharedCanvasWheelDeltaMode,
   type SharedCanvasInputConfig,
 } from "#/canvas_courier/index.ts";
-
-const initialized = init({ module_or_path: wasmPath });
+import { assertNodeLayout } from "./render/draw_list/protocol.ts";
+import { engine, selectBuild as selectEngineBuild } from "./render/engine_loader.ts";
+import type { EngineBuild } from "./render/engine_loader.ts";
+import { FrameLoop } from "./render/frame_loop.ts";
+import type { FrameTimingSummary } from "./render/frame_timings.ts";
+import { ParityMonitor, canvasParitySource } from "./render/parity/capture.ts";
+import type { ParityCaptureOptions } from "./render/parity/capture.ts";
+import type { ParityReport, ParityStats } from "./render/parity/schedule.ts";
+import { PixiBackend } from "./render/pixi/backend.ts";
+import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 
 export type GameDisplay = CanvasDisplay;
 
@@ -109,6 +113,66 @@ export interface GameInstance {
   openBlankEditor: (width: number, height: number) => Promise<void>;
   editorCommand: (command: EditorCommand) => Promise<void>;
   readEditorDocument: (name: string, author: string) => Promise<AwbrnMapDocument>;
+  /**
+   * Stops the engine advancing on its own, or lets it again; `stepFrame`
+   * advances it one frame and shows it. For looking at a frame closely.
+   */
+  setFramesPaused: (paused: boolean) => Promise<void>;
+  stepFrame: () => Promise<void>;
+  /** Advances the clock by `seconds` each frame, or by the real clock for null. */
+  setFrameTime: (seconds: number | null) => Promise<void>;
+  /**
+   * Pauses, fixes the frame time (a 60th of a second unless given), and draws
+   * `count` frames, one per animation frame, each moving the clock on by it.
+   * Any other frame drawn while paused, such as a jump's, moves it on by the
+   * same, until `resumeFrames`. With `capture`, and both renderers drawing,
+   * each frame is compared and its report returned.
+   */
+  stepFrames: (count: number, options?: StepFramesOptions) => Promise<ParityReport[]>;
+  /** Runs again, on the real clock, after `stepFrames`. */
+  resumeFrames: () => Promise<void>;
+  /** How long recent frames took to update and to draw. */
+  frameTimings: () => Promise<FrameTimingSummary>;
+  /**
+   * Comparing Bevy's frames with Pixi's, when both draw: the last comparison
+   * and the count so far. Null when only one renderer draws.
+   */
+  parity: () => Promise<ParityStatus | null>;
+  /**
+   * Compares the next frame drawn. A paused game draws one that does not
+   * move the clock, unless `drawWhenPaused` is false: then the comparison
+   * waits for the next frame stepped.
+   */
+  captureParity: (
+    options?: ParityCaptureOptions,
+    drawWhenPaused?: boolean,
+  ) => Promise<ParityReport>;
+  /**
+   * Compares a frame unasked at most every `frames` frames, once the draw
+   * list has changed; 0 stops it. `tolerance` sets the channel difference a
+   * pixel may have and still match.
+   */
+  setParityInterval: (frames: number, tolerance?: number) => Promise<void>;
+  resetParityStats: () => Promise<void>;
+}
+
+export interface StepFramesOptions {
+  /** Seconds each frame advances the clock by; a 60th by default. */
+  frameTime?: number;
+  /** Compares each frame, keeping the images these options ask for. */
+  capture?: ParityCaptureOptions | boolean;
+}
+
+/** The images a report holds, to send rather than copy. */
+function reportImages({ heatmap, bevy, pixi }: ParityReport): ImageBitmap[] {
+  return [heatmap, bevy, pixi].filter((image) => image !== undefined);
+}
+
+export interface ParityStatus {
+  latest: ParityReport | null;
+  stats: ParityStats;
+  interval: number;
+  tolerance: number;
 }
 
 /**
@@ -126,6 +190,16 @@ async function replayBytes(source: File | FileSystemFileHandle | Uint8Array): Pr
   return new Uint8Array(await file.arrayBuffer());
 }
 
+/**
+ * The canvases a game draws to: Bevy's, which needs the build with its
+ * renderer, and Pixi's, which draws the engine's draw list. Each is the same
+ * size in device pixels.
+ */
+export interface GameSurfaces {
+  bevy?: OffscreenCanvas;
+  pixi?: OffscreenCanvas;
+}
+
 class WorkerInputBridge {
   private readonly reader: SharedCanvasInputReader;
   private paused = false;
@@ -133,6 +207,7 @@ class WorkerInputBridge {
   constructor(
     config: SharedCanvasInputConfig,
     private readonly app: BevyApp,
+    private readonly onResize: (size: CanvasSize) => void,
   ) {
     this.reader = new SharedCanvasInputReader(config);
   }
@@ -199,11 +274,15 @@ class WorkerInputBridge {
           }
           return;
         case SharedCanvasEventType.Resize:
-          this.app.resize({
-            width: event.width,
-            height: event.height,
-            scaleFactor: event.scaleFactor,
-          });
+          {
+            const size = {
+              width: event.width,
+              height: event.height,
+              scaleFactor: event.scaleFactor,
+            };
+            this.app.resize(size);
+            this.onResize(size);
+          }
           return;
         case SharedCanvasEventType.Visibility:
           this.paused = event.action === SharedCanvasEventAction.Hidden;
@@ -231,8 +310,7 @@ class WorkerInputBridge {
 export const forecastBattle = async (
   request: BattleRequestWire,
 ): Promise<BattleForecastResponse> => {
-  await initialized;
-  return battle_forecast(request);
+  return (await engine()).glue.battle_forecast(request);
 };
 
 /**
@@ -244,13 +322,11 @@ export const forecastBattle = async (
  */
 /** The name, game and players of a move planner file. */
 export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSummary> => {
-  await initialized;
-  return move_planner_players(data);
+  return (await engine()).glue.move_planner_players(data);
 };
 
 export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
-  await initialized;
-  return battle_catalog();
+  return (await engine()).glue.battle_catalog();
 };
 
 /**
@@ -262,57 +338,116 @@ export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
  * that is named, because that is what the picker has to show.
  */
 export const loadEditorPalette = async (factionCode: string | null): Promise<EditorPalette> => {
-  await initialized;
-  return editorPalette(factionCode);
+  return (await engine()).glue.editorPalette(factionCode);
 };
 
+/**
+ * Loads the engine build that draws with `build`'s renderer. The page asks
+ * before anything else, so the calculator's and the editor's helpers load
+ * the same build as the board.
+ */
+export const selectBuild = async (build: EngineBuild): Promise<void> => {
+  await selectEngineBuild(build);
+};
+
+/**
+ * With both renderers drawing, a comparison at most every this many frames,
+ * and only after the draw list changed.
+ */
+const PARITY_INTERVAL = 30;
+
 export const createGame = async (
-  canvas: OffscreenCanvas,
+  surfaces: GameSurfaces,
   display: CanvasDisplay,
   assetPaths: ReadonlyMap<TextureKey, string>,
   inputConfig: SharedCanvasInputConfig,
   onEvents: (events: GameEvent[]) => void,
 ) => {
-  await initialized;
   // The engine needs absolute URLs. Vite gives the assets root-relative paths,
   // so resolving them against this module uses only its origin.
   const assetConfig = resolveGameAssets(assetPaths, import.meta.url);
+  if (!surfaces.bevy && !surfaces.pixi) {
+    throw new Error("A game needs a canvas to draw to");
+  }
+  // Pixi decodes the sheets and makes its renderer while the engine loads.
+  let sheets: ReturnType<typeof loadSheets> | undefined;
+  // `compared` keeps the drawing buffer, since comparing reads the canvas
+  // after the frame that drew it.
+  const pixiBackend = (canvas: OffscreenCanvas, compared: boolean) =>
+    settleSheets((sheets ??= loadSheets(assetConfig.staticAssetUrls))).then((settled) =>
+      PixiBackend.create({
+        canvas,
+        width: display.width,
+        height: display.height,
+        sheets: settled,
+        preserveDrawingBuffer: compared,
+      }),
+    );
+  const [{ build, glue, memory }, pixi] = await Promise.all([
+    engine(),
+    surfaces.pixi && pixiBackend(surfaces.pixi, surfaces.bevy !== undefined),
+  ]);
+  let backend = pixi;
+  if (surfaces.bevy && build !== "bevy") {
+    // The page asked for Bevy, but this build has no Bevy renderer: Pixi
+    // draws on the canvas it was given, or alone when comparing.
+    console.warn(`Bevy cannot draw with the ${build} build: Pixi draws instead`);
+    backend ??= await pixiBackend(surfaces.bevy, false);
+    surfaces = { pixi: surfaces.pixi ?? surfaces.bevy };
+  }
+  const drawList = backend !== undefined;
+  if (drawList) assertNodeLayout(glue.drawNodeLayout());
+
   // One update reports its position, roster and day separately. Sent as one
   // message, the page redraws once for them rather than once for each, which
   // is what keeps it free to read a drag while the board follows it.
   let pending: GameEvent[] | null = null;
-  const app = new BevyApp(canvas, display, assetConfig, (event) => {
-    if (pending === null) {
-      pending = [];
-      queueMicrotask(() => {
-        const events = pending!;
-        pending = null;
-        onEvents(events);
-      });
-    }
-    pending.push(event);
-  });
-  const inputBridge = new WorkerInputBridge(inputConfig, app);
+  const app: BevyApp = new glue.BevyApp(
+    surfaces.bevy ?? null,
+    display,
+    assetConfig,
+    { drawList },
+    (event) => {
+      if (pending === null) {
+        pending = [];
+        queueMicrotask(() => {
+          const events = pending!;
+          pending = null;
+          onEvents(events);
+        });
+      }
+      pending.push(event);
+    },
+  );
+  const inputBridge = new WorkerInputBridge(inputConfig, app, ({ width, height }) =>
+    backend?.resize(width, height),
+  );
 
+  const loop = new FrameLoop({
+    engine: app,
+    memory,
+    input: inputBridge,
+    presenter: backend && { backend, render: (now) => backend.render(now) },
+  });
   // Calls answered by the next frame the engine draws, once it has shown them.
-  let awaitingFrame: (() => void)[] = [];
-  function drawFrame() {
-    app.update();
-    const shown = awaitingFrame;
-    awaitingFrame = [];
-    for (const resolve of shown) resolve();
-  }
-  function update() {
-    inputBridge.drain();
-    if (inputBridge.shouldUpdate()) drawFrame();
-    requestAnimationFrame(update);
-  }
   // A jump still waiting for its frame was asked for before the move asked
   // for now, so it is shown first and the move goes from where it landed.
-  function showWaitingJumps() {
-    if (awaitingFrame.length > 0) drawFrame();
+  const showWaitingJumps = () => loop.flushAwaiting();
+
+  // With both renderers drawing, their frames can be compared.
+  const monitor =
+    surfaces.bevy && surfaces.pixi
+      ? new ParityMonitor(canvasParitySource(surfaces.bevy, surfaces.pixi))
+      : undefined;
+  if (monitor) {
+    monitor.schedule.interval = PARITY_INTERVAL;
+    loop.onFrame((frame, { changed }) => monitor.onFrame(frame, changed));
   }
-  requestAnimationFrame(update);
+  const requireMonitor = () => {
+    if (!monitor) throw new Error("Comparing frames needs both renderers: ?renderer=compare");
+    return monitor;
+  };
+  loop.start();
 
   return proxy<GameInstance>({
     newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
@@ -372,27 +507,27 @@ export const createGame = async (
     },
     chooseUnitAction: async (index: number) => {
       app.choose_unit_action(index);
-      app.update();
+      loop.drawFrame();
     },
     dismissUnitAction: async (how: Dismissal) => {
       app.dismiss_unit_action(how);
-      app.update();
+      loop.drawFrame();
     },
     highlightUnitAction: async (index: number | null) => {
       app.highlight_unit_action(index ?? undefined);
-      app.update();
+      loop.drawFrame();
     },
     rejectPendingCommand: async () => {
       app.reject_pending_command();
-      app.update();
+      loop.drawFrame();
     },
     enterBoardReview: async () => {
       app.enter_board_review();
-      app.update();
+      loop.drawFrame();
     },
     exitBoardReview: async () => {
       app.exit_board_review();
-      app.update();
+      loop.drawFrame();
     },
     applyReviewState: async (transition: unknown) => {
       app.apply_review_state(transition);
@@ -411,7 +546,7 @@ export const createGame = async (
     },
     replayJump: (index: number) => {
       app.replay_jump(index);
-      return new Promise<void>((resolve) => awaitingFrame.push(resolve));
+      return loop.nextFrame();
     },
     replaySeekEnd: async () => {
       showWaitingJumps();
@@ -455,5 +590,81 @@ export const createGame = async (
     },
     readEditorDocument: async (name: string, author: string) =>
       app.editor_document(name, author) as AwbrnMapDocument,
+    setFramesPaused: async (paused: boolean) => {
+      loop.setPaused(paused);
+    },
+    stepFrame: async () => {
+      loop.step();
+    },
+    setFrameTime: async (seconds: number | null) => {
+      loop.setFrameTime(seconds);
+    },
+    stepFrames: async (count: number, options: StepFramesOptions = {}) => {
+      if (!Number.isInteger(count) || count < 0) {
+        throw new RangeError(`Cannot step ${count} frames`);
+      }
+      const capture = options.capture === true ? {} : options.capture || undefined;
+      if (capture) requireMonitor();
+      const frameTime = options.frameTime ?? 1 / 60;
+      // Each step carries its frame time too, so another call setting the
+      // loop's meanwhile does not change this one's steps.
+      loop.pauseAt(frameTime);
+      const reports: ParityReport[] = [];
+      try {
+        for (let i = 0; i < count; i++) {
+          // Asked for as the step draws, so the report is of this step's frame
+          // whatever else draws one meanwhile.
+          let report: Promise<ParityReport> | undefined;
+          await loop.stepOnNextFrame({
+            frameTime,
+            before: capture && (() => (report = monitor!.capture(capture))),
+          });
+          if (report) reports.push(await report);
+        }
+      } catch (error) {
+        // The images of the steps compared so far go nowhere: closed here.
+        for (const image of reports.flatMap(reportImages)) image.close();
+        throw error;
+      }
+      return transfer(reports, reports.flatMap(reportImages));
+    },
+    resumeFrames: async () => {
+      loop.setFrameTime(null);
+      loop.setPaused(false);
+    },
+    frameTimings: async () => loop.timings.summary(),
+    parity: async () =>
+      monitor
+        ? {
+            latest: monitor.latest,
+            stats: monitor.stats,
+            interval: monitor.schedule.interval,
+            tolerance: monitor.tolerance,
+          }
+        : null,
+    captureParity: async (options: ParityCaptureOptions = {}, drawWhenPaused = true) => {
+      const parity = requireMonitor();
+      let report!: Promise<ParityReport>;
+      if (loop.paused && drawWhenPaused) {
+        // A frame of its own for the comparison, which does not move a
+        // paused game on.
+        await loop.stepOnNextFrame({
+          frameTime: 0,
+          before: () => (report = parity.capture(options)),
+        });
+      } else {
+        report = parity.capture(options);
+      }
+      const done = await report;
+      return transfer(done, reportImages(done));
+    },
+    setParityInterval: async (frames: number, tolerance?: number) => {
+      const parity = requireMonitor();
+      parity.schedule.interval = frames;
+      if (tolerance !== undefined) parity.tolerance = tolerance;
+    },
+    resetParityStats: async () => {
+      requireMonitor().resetStats();
+    },
   });
 };

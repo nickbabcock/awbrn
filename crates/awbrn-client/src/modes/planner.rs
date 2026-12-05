@@ -268,6 +268,13 @@ const STRIKE_SHADE_ALPHA: [f32; 3] = [0.14, 0.27, 0.40];
 /// sprites cover the middle of a tile.
 const STRIKE_OUTLINE_INSET: [f32; 3] = [0.5, 2.0, 3.5];
 
+/// The depth over which the strikes' outlines spread, a later strike's over an
+/// earlier one's: lines of different insets cross at the corners, and strikes
+/// past the third share an inset. At one depth the renderer would stack them
+/// in no set order. Under half a row's depth bias, and under the gap between a
+/// line and its casing, so every line still sits over every casing.
+const STRIKE_OUTLINE_Z_SPAN: f32 = 0.0005;
+
 /// The width and height of the badge ring. The digit fills the inside.
 const STRIKE_BADGE_SIZE: Vec2 = Vec2::new(10.0, 9.0);
 /// The size of a UI atlas digit.
@@ -807,6 +814,7 @@ fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_
     for (order, (strike, area)) in strikes.iter().zip(&areas).enumerate() {
         let color = strike_color(strike.policy);
         let inset = STRIKE_OUTLINE_INSET[order.min(STRIKE_OUTLINE_INSET.len() - 1)];
+        let z = STRIKE_OUTLINE_Z_SPAN * order as f32 / strikes.len() as f32;
         let mut tiles = area.iter().copied().collect::<Vec<_>>();
         tiles.sort();
         for tile in tiles {
@@ -818,7 +826,7 @@ fn spawn_strikes(commands: &mut Commands, strikes: &[PreviewedAreaStrike], game_
                     (AreaStrikeHighlight, AreaStrikeOutline),
                     color,
                     size,
-                    center + offset,
+                    center + offset + Vec3::Z * z,
                 );
             }
         }

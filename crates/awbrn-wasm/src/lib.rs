@@ -194,6 +194,16 @@ pub struct MouseButtonEvent {
     button: i16,
 }
 
+/// What the app does beyond running the game. Every field may be left out.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, tsify::Tsify)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EngineOptions {
+    /// Stream what to draw for a renderer outside Bevy: see
+    /// `drain_draw_list`. Builds without the `draw-list` feature refuse it.
+    #[tsify(optional)]
+    draw_list: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct GameAssetConfig {
@@ -256,6 +266,8 @@ fn register_awbw_asset_source(_app: &mut App) {}
 #[wasm_bindgen]
 pub struct BevyApp {
     app: App,
+    /// The virtual clock's own limit on a step, while frames step by hand.
+    real_max_delta: Option<std::time::Duration>,
 }
 
 impl BevyApp {
@@ -314,7 +326,12 @@ impl BevyApp {
     /// `memory.buffer`, as growth detaches an old one.
     #[wasm_bindgen]
     pub fn drain_draw_list(&mut self) -> Result<Ts<DrawListFrame<'static>>, JsError> {
-        let mut list = (self.app.world_mut()).resource_mut::<awbrn_client::draw_list::DrawList>();
+        let world = self.app.world_mut();
+        let Some(mut list) = world.get_resource_mut::<awbrn_client::draw_list::DrawList>() else {
+            return Err(JsError::new(
+                "No draw list: construct the app with `drawList: true`",
+            ));
+        };
         let frame = list.drain();
         let view = DrawListFrame {
             changes: frame.changes,
@@ -329,22 +346,27 @@ impl BevyApp {
     }
 
     /// Makes the next drain a reset and the whole scene, for a backend that
-    /// lost or never had what came before.
+    /// lost or never had what came before. Does nothing without a draw list.
     #[wasm_bindgen]
     pub fn request_draw_list_snapshot(&mut self) {
-        (self.app.world_mut())
-            .resource_mut::<awbrn_client::draw_list::DrawList>()
-            .request_snapshot();
+        let world = self.app.world_mut();
+        if let Some(mut list) = world.get_resource_mut::<awbrn_client::draw_list::DrawList>() {
+            list.request_snapshot();
+        }
     }
 }
 
 #[wasm_bindgen]
 impl BevyApp {
+    /// Bevy draws to `canvas` when the build has its renderer, which then
+    /// needs one. Without a canvas, a renderer outside Bevy draws the board
+    /// from the draw list that `options` asks for.
     #[wasm_bindgen(constructor)]
     pub fn new(
-        canvas: web_sys::OffscreenCanvas,
+        canvas: Option<web_sys::OffscreenCanvas>,
         display: Ts<CanvasDisplay>,
         asset_config: Ts<GameAssetConfig>,
+        options: Ts<EngineOptions>,
         event_callback: Option<GameEventCallback>,
     ) -> Result<Self, JsError> {
         // JavaScript can hand over anything, so every value it passes is read
@@ -352,6 +374,17 @@ impl BevyApp {
         // being thrown out of the argument list, which leaks what it took.
         let display = display.to_rust()?;
         let asset_config = asset_config.to_rust()?;
+        let options = options.to_rust()?;
+        if cfg!(feature = "bevy-render") && canvas.is_none() {
+            return Err(JsError::new(
+                "This build draws with Bevy's renderer, which needs a canvas",
+            ));
+        }
+        if options.draw_list && !cfg!(feature = "draw-list") {
+            return Err(JsError::new(
+                "This build has no draw list: it lacks the draw-list feature",
+            ));
+        }
         let mut app = App::new();
         register_awbw_asset_source(&mut app);
 
@@ -380,14 +413,18 @@ impl BevyApp {
                 .set(bevy::asset::io::web::WebAssetPlugin {
                     silence_startup_warning: true,
                 }),
-        )
-        .add_systems(PreStartup, setup_added_window);
+        );
+        if canvas.is_some() {
+            app.add_systems(PreStartup, setup_added_window);
+        }
         #[cfg(feature = "bevy-render")]
         app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
 
         app.add_plugins(awbrn_plugin(asset_config.static_asset_urls));
         #[cfg(feature = "draw-list")]
-        app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
+        if options.draw_list {
+            app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
+        }
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
@@ -428,9 +465,27 @@ impl BevyApp {
             wasm_sink!(EditorStateChanged, EditorStateChanged);
         }
 
-        app.insert_non_send(canvas);
+        if let Some(canvas) = canvas {
+            app.insert_non_send(canvas);
+        }
 
-        Ok(BevyApp { app })
+        Ok(BevyApp {
+            app,
+            real_max_delta: None,
+        })
+    }
+
+    /// Advance the game clock by `seconds` each update rather than by the
+    /// time that passed, so frames step the same on every run. A step may be
+    /// longer than the quarter second a frame of the real clock is held to,
+    /// up to one second; longer or negative steps are refused. `None` goes back to the real clock from now.
+    #[wasm_bindgen]
+    pub fn set_frame_time(&mut self, seconds: Option<f64>) -> Result<(), JsError> {
+        let step = seconds
+            .map(|seconds| frame_step(seconds).map_err(|error| JsError::new(&error)))
+            .transpose()?;
+        set_frame_step(self.app.world_mut(), step, &mut self.real_max_delta);
+        Ok(())
     }
 
     #[wasm_bindgen]
@@ -1136,6 +1191,58 @@ extern "C" {
     pub(crate) fn log(s: &str);
 }
 
+/// The longest step [`BevyApp::set_frame_time`] takes. Each update runs the
+/// fixed schedule once per fixed timestep in the step, so a long one would
+/// stall the frame, and a vast one would overflow the clock.
+const MAX_FRAME_STEP: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Reads a frame step in seconds, from zero to [`MAX_FRAME_STEP`].
+fn frame_step(seconds: f64) -> Result<std::time::Duration, String> {
+    let step = std::time::Duration::try_from_secs_f64(seconds)
+        .map_err(|error| format!("Bad frame time {seconds}: {error}"))?;
+    if step > MAX_FRAME_STEP {
+        return Err(format!(
+            "Frame time {seconds} is over the {} second limit",
+            MAX_FRAME_STEP.as_secs_f64()
+        ));
+    }
+    Ok(step)
+}
+
+/// Steps the clock by `step` each update, or by the real clock for `None`.
+/// `real_max_delta` keeps the virtual clock's limit on a step while it is
+/// raised to let a long step through.
+fn set_frame_step(
+    world: &mut World,
+    step: Option<std::time::Duration>,
+    real_max_delta: &mut Option<std::time::Duration>,
+) {
+    let strategy = match step {
+        Some(step) => {
+            if let Some(mut virtual_time) = world.get_resource_mut::<Time<Virtual>>() {
+                let limit = *real_max_delta.get_or_insert(virtual_time.max_delta());
+                virtual_time.set_max_delta(limit.max(step));
+            }
+            bevy::time::TimeUpdateStrategy::ManualDuration(step)
+        }
+        None => {
+            if let Some(limit) = real_max_delta.take()
+                && let Some(mut virtual_time) = world.get_resource_mut::<Time<Virtual>>()
+            {
+                virtual_time.set_max_delta(limit);
+            }
+            // Manual steps move the real clock along their own timeline,
+            // which can run ahead of the wall clock. Restart it from now, or
+            // every frame until the wall clock catches up is zero long.
+            if let Some(mut real_time) = world.get_resource_mut::<Time<Real>>() {
+                real_time.update_with_instant(bevy::platform::time::Instant::now());
+            }
+            bevy::time::TimeUpdateStrategy::Automatic
+        }
+    };
+    world.insert_resource(strategy);
+}
+
 fn setup_added_window(
     mut commands: Commands,
     canvas: NonSendMut<OffscreenCanvas>,
@@ -1235,5 +1342,59 @@ mod renderless_tests {
                 (TextureKey::Ui, TextureFilter::Nearest, true),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_step_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin);
+        app.update();
+        app
+    }
+
+    fn virtual_delta(app: &App) -> Duration {
+        app.world().resource::<Time<Virtual>>().delta()
+    }
+
+    #[test]
+    fn a_long_step_is_not_cut_to_the_real_limit() {
+        let mut app = app();
+        let mut limit = None;
+        set_frame_step(app.world_mut(), Some(Duration::from_secs(1)), &mut limit);
+        app.update();
+        assert_eq!(virtual_delta(&app), Duration::from_secs(1));
+
+        set_frame_step(app.world_mut(), None, &mut limit);
+        let max_delta = app.world().resource::<Time<Virtual>>().max_delta();
+        assert_eq!(max_delta, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_frame_step_is_from_zero_to_a_second() {
+        assert_eq!(frame_step(0.0), Ok(Duration::ZERO));
+        assert_eq!(frame_step(1.0), Ok(MAX_FRAME_STEP));
+        for bad in [1.001, 3600.0, 1e19, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(frame_step(bad).is_err(), "{bad} was taken");
+        }
+    }
+
+    #[test]
+    fn the_real_clock_resumes_from_now() {
+        let mut app = app();
+        let mut limit = None;
+        // A few seconds ahead of the wall clock.
+        set_frame_step(app.world_mut(), Some(MAX_FRAME_STEP), &mut limit);
+        for _ in 0..3 {
+            app.update();
+        }
+        set_frame_step(app.world_mut(), None, &mut limit);
+        std::thread::sleep(Duration::from_millis(5));
+        app.update();
+        assert!(virtual_delta(&app) > Duration::ZERO);
     }
 }

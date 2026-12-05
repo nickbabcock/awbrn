@@ -1,0 +1,222 @@
+import { describe, expect, it, vi } from "vitest";
+import { ParityMonitor, canvasParitySource } from "./capture.ts";
+import type { ParitySource } from "./capture.ts";
+
+/** A 2×1 frame: one pixel the same in both, one apart by `delta` in red. */
+function frames(delta: number) {
+  return {
+    bevy: new Uint8ClampedArray([10, 20, 30, 255, 100, 0, 0, 255]),
+    pixi: new Uint8ClampedArray([10, 20, 30, 255, 100 + delta, 0, 0, 255]),
+  };
+}
+
+function bitmap(pixels: Uint8ClampedArray, width = 2, height = 1) {
+  return { width, height, close: vi.fn(), pixels } as unknown as ImageBitmap & {
+    close: ReturnType<typeof vi.fn>;
+    pixels: Uint8ClampedArray;
+  };
+}
+
+function harness(delta = 0) {
+  const made: ImageBitmap[] = [];
+  let next = frames(delta);
+  const source: ParitySource = {
+    snapshot: vi.fn(async () => ({ bevy: bitmap(next.bevy), pixi: bitmap(next.pixi) })),
+    pixels: (image) => (image as ReturnType<typeof bitmap>).pixels,
+    image: vi.fn(async (rgba: Uint8ClampedArray, width: number, height: number) => {
+      const image = bitmap(rgba, width, height);
+      made.push(image);
+      return image;
+    }),
+  };
+  let clock = 0;
+  const monitor = new ParityMonitor(source, () => (clock += 5));
+  return {
+    monitor,
+    source,
+    made,
+    setDelta: (d: number) => (next = frames(d)),
+  };
+}
+
+/** Lets the comparison started by a frame finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("ParityMonitor", () => {
+  it("compares the next frame drawn for a call, and keeps it as the latest", async () => {
+    const { monitor, source } = harness(9);
+    const report = monitor.capture();
+    expect(source.snapshot).not.toHaveBeenCalled();
+    monitor.onFrame(4, false);
+    expect(source.snapshot).toHaveBeenCalledOnce();
+    await expect(report).resolves.toMatchObject({
+      frame: 4,
+      width: 2,
+      height: 1,
+      tolerance: 2,
+      differing: 1,
+      maxDelta: 9,
+      bounds: { x: 1, y: 0, width: 1, height: 1 },
+      elapsed: 5,
+    });
+    expect(monitor.latest).toMatchObject({ frame: 4, differing: 1 });
+    expect(monitor.stats).toMatchObject({ checked: 1, over: 1, maxDelta: 9 });
+  });
+
+  it("compares unasked on the schedule only", async () => {
+    const { monitor, source } = harness();
+    monitor.onFrame(1, true);
+    expect(source.snapshot).not.toHaveBeenCalled();
+    monitor.schedule.interval = 2;
+    monitor.onFrame(2, true);
+    await settle();
+    monitor.onFrame(3, true);
+    monitor.onFrame(4, false);
+    await settle();
+    expect(source.snapshot).toHaveBeenCalledTimes(2);
+    expect(monitor.latest?.frame).toBe(4);
+    expect(monitor.stats).toMatchObject({ checked: 2, over: 0 });
+  });
+
+  it("answers each call at its own tolerance, counting at the monitor's", async () => {
+    const { monitor } = harness(3);
+    const strict = monitor.capture();
+    const loose = monitor.capture({ tolerance: 4 });
+    monitor.onFrame(1, true);
+    expect((await strict).differing).toBe(1);
+    expect((await loose).differing).toBe(0);
+    expect(monitor.stats.over).toBe(1);
+  });
+
+  it("gives images only when asked, or only over the tolerance, and closes the rest", async () => {
+    const { monitor, source, setDelta } = harness(0);
+    const always = monitor.capture({ heatmap: true, frames: true });
+    const over = monitor.capture({ heatmap: "over", frames: "over" });
+    monitor.onFrame(1, true);
+    const first = await always;
+    expect(first.heatmap).toBeDefined();
+    expect(first.bevy).toBeDefined();
+    expect(first.pixi).toBeDefined();
+    const second = await over;
+    expect(second.heatmap).toBeUndefined();
+    expect(second.bevy).toBeUndefined();
+    expect((first.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+
+    setDelta(50);
+    const overNow = monitor.capture({ heatmap: "over", frames: "over" });
+    monitor.onFrame(2, true);
+    const third = await overNow;
+    expect(third.heatmap).toBeDefined();
+    expect(third.bevy).toBeDefined();
+    // The heatmap marks the differing pixel only.
+    expect(Array.from((third.heatmap as ReturnType<typeof bitmap>).pixels)).toEqual([
+      0, 0, 0, 0, 255, 205, 0, 255,
+    ]);
+
+    const bare = monitor.capture();
+    monitor.onFrame(3, true);
+    await bare;
+    const snapshot = await (source.snapshot as ReturnType<typeof vi.fn>).mock.results[2].value;
+    expect(snapshot.bevy.close).toHaveBeenCalledOnce();
+    expect(snapshot.pixi.close).toHaveBeenCalledOnce();
+  });
+
+  it("gives every call asking for the frames its own", async () => {
+    const { monitor, source, made } = harness(3);
+    const first = monitor.capture({ frames: true });
+    const second = monitor.capture({ frames: true });
+    monitor.onFrame(1, true);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.bevy).toBeDefined();
+    expect(b.bevy).toBeDefined();
+    expect(b.bevy).not.toBe(a.bevy);
+    expect(b.pixi).not.toBe(a.pixi);
+    // The copies are made from the same pixels, and nothing given is closed.
+    expect(made).toEqual([b.bevy, b.pixi]);
+    expect(source.image).toHaveBeenCalledTimes(2);
+    for (const image of [a.bevy, a.pixi, b.bevy, b.pixi]) {
+      expect(
+        (image as unknown as { close: ReturnType<typeof vi.fn> }).close,
+      ).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects the calls waiting on a comparison that failed", async () => {
+    const { monitor, source } = harness();
+    vi.mocked(source.snapshot).mockImplementationOnce(() => {
+      throw new Error("no bitmap");
+    });
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    await expect(report).rejects.toThrow("no bitmap");
+    // The schedule is free again.
+    monitor.schedule.interval = 1;
+    monitor.onFrame(2, true);
+    await settle();
+    expect(monitor.latest?.frame).toBe(2);
+  });
+
+  it("answers at the tolerance set when the frame was drawn, though it changes meanwhile", async () => {
+    const { monitor, source } = harness(3);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const take = vi.mocked(source.snapshot).getMockImplementation()!;
+    vi.mocked(source.snapshot).mockImplementationOnce(async () => {
+      await held;
+      return take();
+    });
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    monitor.tolerance = 5;
+    release();
+    await expect(report).resolves.toMatchObject({ tolerance: 2, differing: 1 });
+    expect(monitor.stats.over).toBe(1);
+  });
+
+  it("leaves the frames to the caller given them when a later answer fails", async () => {
+    const { monitor, source } = harness(9);
+    vi.mocked(source.image).mockRejectedValueOnce(new Error("no bitmap"));
+    const first = monitor.capture({ frames: true });
+    const second = monitor.capture({ heatmap: true });
+    monitor.onFrame(1, true);
+    const given = await first;
+    await expect(second).rejects.toThrow("no bitmap");
+    expect((given.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+    expect((given.pixi as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+  });
+
+  it("refuses canvases of different sizes", async () => {
+    const { monitor, source } = harness();
+    vi.mocked(source.snapshot).mockResolvedValueOnce({
+      bevy: bitmap(new Uint8ClampedArray(8)),
+      pixi: bitmap(new Uint8ClampedArray(4), 1, 1),
+    });
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    await expect(report).rejects.toThrow("Bevy's canvas is 2×1 and Pixi's 1×1");
+  });
+
+  it("refuses a tolerance out of range", () => {
+    const { monitor } = harness();
+    expect(() => (monitor.tolerance = -1)).toThrow(RangeError);
+    monitor.tolerance = 4;
+    expect(monitor.tolerance).toBe(4);
+  });
+});
+
+describe("canvasParitySource", () => {
+  it("closes the one copy made when the other fails", async () => {
+    const made = bitmap(new Uint8ClampedArray(8));
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockResolvedValueOnce(made).mockRejectedValueOnce(new Error("lost")),
+    );
+    try {
+      const source = canvasParitySource({} as OffscreenCanvas, {} as OffscreenCanvas);
+      await expect(source.snapshot()).rejects.toThrow("lost");
+      expect(made.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

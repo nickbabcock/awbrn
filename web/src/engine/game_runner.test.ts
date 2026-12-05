@@ -109,6 +109,35 @@ describe("GameRunner surface lifecycle", () => {
   });
 });
 
+describe("GameRunner comparing renderers", () => {
+  it("gives Pixi the first canvas and Bevy the companion, the same size", async () => {
+    const { runner, internals, createGame, surface, transport } = surfaceFixture();
+    (internals as unknown as { mode: string }).mode = "compare";
+    // The worker sets the comparisons' interval itself: one that has no Bevy
+    // build compares nothing, and asking it would fail the board.
+    const game = {
+      ...bareGame(),
+      setParityInterval: vi.fn().mockRejectedValue(new Error("no monitor")),
+    };
+    createGame.mockResolvedValue(game as unknown as GameInstance);
+    const companion = {
+      canvas: {} as HTMLCanvasElement,
+      offscreen: { width: 300, height: 150 } as OffscreenCanvas,
+    };
+    internals.startSurface({ ...surface, companion }, transport);
+    await internals.createGamePromise;
+
+    expect(createGame.mock.calls[0]![0]).toEqual({
+      pixi: surface.offscreen,
+      bevy: companion.offscreen,
+    });
+    expect(companion.offscreen).toMatchObject({ width: 960, height: 640 });
+    expect(game.setParityInterval).not.toHaveBeenCalled();
+    expect(internals.game).toBe(game);
+    runner.dispose();
+  });
+});
+
 describe("GameRunner live transitions", () => {
   it("applies updates received during the live baseline after the baseline", async () => {
     const game = {

@@ -343,6 +343,19 @@ pub(crate) fn animate_course_arrows(
     }
 }
 
+/// How far a walking unit sits over the units it passes. Units of one row
+/// share a depth, and standing they never overlap: no idle frame reaches past
+/// its tile. A walking frame can, by up to seven columns behind the unit, and
+/// so can a walker between two tiles; at one depth the renderer would draw it
+/// and its neighbor in no set order. Between two rows, the walker takes the
+/// depth of the lower, so it goes over the units of both rows it spans and
+/// stays under those of the rows below, as a standing unit does.
+///
+/// Its overlays go with it. Under the half-row steps that keep a health digit
+/// over its status corner, so the walker's corner stays under a standing
+/// neighbor's digit, and its digit under the corners of the row below.
+pub(crate) const WALKING_UNIT_Z: f32 = 0.0002;
+
 type UnitPathAnimationQuery<'w, 's> = Query<
     'w,
     's,
@@ -459,7 +472,9 @@ pub(crate) fn animate_unit_paths(
             path_animation.path[segment_index + 1],
             game_map.as_ref(),
         );
-        transform.translation = start_world.lerp(end_world, segment_t);
+        let mut translation = start_world.lerp(end_world, segment_t);
+        translation.z = start_world.z.max(end_world.z) + WALKING_UNIT_Z;
+        transform.translation = translation;
 
         if path_animation.elapsed >= path_animation.total_duration {
             transform.translation = position_to_world_translation(
@@ -815,5 +830,78 @@ mod tests {
         let cruise_tile = scaled_animation_duration(UNIT_PATH_CRUISE_TILE_MS).as_secs_f32();
         let extra = durations[9].as_secs_f32() - durations[8].as_secs_f32();
         assert!((extra - cruise_tile).abs() < 1e-3);
+    }
+
+    /// A unit walking past a standing neighbor, any way, draws over it the
+    /// whole way, in its row by less than the half-row steps, and is back at
+    /// its row's depth once it stands.
+    #[test]
+    fn a_walker_passes_over_its_neighbor() {
+        use crate::modes::replay::presentation::ReplayAdvanceLock;
+        use awbrn_bevy::world::{Faction, ViewerVisibility};
+        use awbrn_types::PlayerFaction;
+
+        let footprint = VisualFootprint {
+            width: 23.0,
+            height: 24.0,
+            z_index: crate::core::DrawLayer::UNIT,
+        };
+        for (from, to) in [
+            (Pos::new(0, 1), Pos::new(2, 1)),
+            (Pos::new(2, 1), Pos::new(0, 1)),
+            (Pos::new(1, 0), Pos::new(1, 2)),
+            (Pos::new(1, 2), Pos::new(1, 0)),
+        ] {
+            let across = from.y == to.y;
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(3, 3),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            let neighbor = position_to_world_translation(&footprint, Pos::new(1, 1), &map).z;
+            let stands = position_to_world_translation(&footprint, to, &map).z;
+            let mut app = App::new();
+            app.insert_resource(map)
+                .insert_resource(Time::<()>::default())
+                .init_resource::<ReplayAdvanceLock>()
+                .init_resource::<ViewerVisibility>()
+                .add_systems(Update, animate_unit_paths);
+            let start = position_to_world_translation(&footprint, from, app.world().resource());
+            let walker = app
+                .world_mut()
+                .spawn((
+                    Unit(awbrn_types::Unit::Infantry),
+                    Faction(PlayerFaction::GreenEarth),
+                    Sprite::default(),
+                    footprint,
+                    Transform::from_translation(start),
+                    Visibility::Inherited,
+                    UnitPathAnimation::new(vec![from, Pos::new(1, 1), to]).unwrap(),
+                ))
+                .id();
+
+            let mut walked = 0;
+            while app.world().entity(walker).contains::<UnitPathAnimation>() {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(10));
+                app.update();
+                let z = app.world().get::<Transform>(walker).unwrap().translation.z;
+                if app.world().entity(walker).contains::<UnitPathAnimation>() {
+                    walked += 1;
+                    assert!(
+                        z > neighbor,
+                        "{from:?} to {to:?}, frame {walked}: {z} over {neighbor}"
+                    );
+                    if across {
+                        assert!(z - neighbor < 0.0005, "{from:?} to {to:?}: {z} in its row");
+                    }
+                } else {
+                    assert_eq!(z, stands, "{from:?} to {to:?}: back at its row's depth");
+                }
+                assert!(walked < 200, "the walk never ends");
+            }
+            assert!(walked > 1);
+        }
     }
 }

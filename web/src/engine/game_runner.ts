@@ -30,9 +30,19 @@ import type {
   BoardColor,
   BoardTile,
   CanvasPoint,
+  GameSurfaces,
   LiveMatchPlayer,
+  ParityStatus,
   PlannerLuck,
+  StepFramesOptions,
 } from "./worker_module";
+import { chooseRendererMode, engineBuildFor } from "./render/choose_renderer";
+import { lazyCompanion } from "./render/compare/lazy_companion";
+import type { CompareView } from "./render/compare/lazy_companion";
+import type { FrameTimingSummary } from "./render/frame_timings";
+import type { ParityCaptureOptions } from "./render/parity/capture";
+import type { ParityReport } from "./render/parity/schedule";
+import type { RendererMode } from "./render/renderer_mode";
 import { gameAssetPaths } from "./asset_manifest";
 import { useGameStore } from "./store";
 import type { GameWorker } from "./worker_types";
@@ -49,11 +59,35 @@ function reducedMotionQuery(): MediaQueryList | undefined {
     : undefined;
 }
 
+export interface GameRunnerOptions {
+  /**
+   * Loads the layout of Bevy's canvas beside Pixi's under `?renderer=compare`.
+   * Given by the page, which compiles its styles; without it a comparing
+   * runner draws with Pixi alone.
+   */
+  compareView?: () => Promise<CompareView>;
+}
+
 export class GameRunner {
-  readonly host = new CanvasCourierHost("", (surface, transport) => {
-    this.startSurface(surface, transport);
-  });
+  readonly host = new CanvasCourierHost(
+    "",
+    (surface, transport) => {
+      this.startSurface(surface, transport);
+    },
+    {
+      // Comparing the renderers draws Bevy's frame on a second canvas.
+      companion: () => {
+        const load = this.options.compareView;
+        if (this.rendererMode() !== "compare" || !load) return undefined;
+        return lazyCompanion((this.compareViewLoad ??= load()), () => this.game);
+      },
+    },
+  );
   private battleCatalogPromise: Promise<BattleCatalog> | undefined;
+  private compareViewLoad: Promise<CompareView> | undefined;
+  /** Takes `window.__awbrnParity` away again, once it is installed. */
+  private uninstallParity: (() => void) | undefined;
+  private parityInstalling = false;
   private editorPalettes = new Map<string, Promise<EditorPalette>>();
   private createGamePromise: Promise<GameInstance> | undefined;
   private game: GameInstance | undefined;
@@ -75,13 +109,15 @@ export class GameRunner {
   private endTurnRequestHandler: ((request: EndTurnRequested) => void) | undefined;
   private rawWorker: Worker | undefined;
   private surfaceVersion = 0;
+  private disposed = false;
+  private mode: RendererMode | undefined;
   private worker: GameWorker | undefined;
   private readonly motionQuery = reducedMotionQuery();
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
   };
 
-  constructor() {
+  constructor(private readonly options: GameRunnerOptions = {}) {
     // The engine's remotes are kept out of anything that walks a runner's
     // fields, such as a devtools preview of the `runner` prop. Printing a
     // remote's property (`${game.name}`) sends the read to the worker, which
@@ -104,10 +140,22 @@ export class GameRunner {
     const version = ++this.surfaceVersion;
 
     const size = transport.currentSize();
-    surface.offscreen.width = size.width;
-    surface.offscreen.height = size.height;
+    const { offscreen, companion } = surface;
+    for (const canvas of [offscreen, companion?.offscreen]) {
+      if (!canvas) continue;
+      canvas.width = size.width;
+      canvas.height = size.height;
+    }
+    const mode = this.rendererMode();
+    const surfaces: GameSurfaces =
+      mode === "bevy"
+        ? { bevy: offscreen }
+        : companion
+          ? { pixi: offscreen, bevy: companion.offscreen }
+          : { pixi: offscreen };
+    if (import.meta.env.DEV || mode === "compare") this.installParity();
 
-    void this.ensureGame(surface, size, transport.inputConfig, version).catch((error) => {
+    void this.ensureGame(surfaces, size, transport.inputConfig, version).catch((error) => {
       if (version === this.surfaceVersion) {
         console.error("GameRunner failed to initialize:", error);
       }
@@ -363,7 +411,22 @@ export class GameRunner {
     this.endTurnRequestHandler = handler;
   }
 
+  /** Loads and installs `window.__awbrnParity`, once. */
+  private installParity(): void {
+    if (this.parityInstalling) return;
+    this.parityInstalling = true;
+    void import("./render/parity/parity_global").then(
+      ({ installParityGlobal }) => {
+        if (!this.disposed) this.uninstallParity = installParityGlobal(this);
+      },
+      (error: unknown) => console.error("The parity tools failed to load:", error),
+    );
+  }
+
   dispose(): void {
+    this.disposed = true;
+    this.uninstallParity?.();
+    this.uninstallParity = undefined;
     this.surfaceVersion += 1;
     this.battleCatalogPromise = undefined;
     this.editorPalettes.clear();
@@ -382,7 +445,7 @@ export class GameRunner {
   }
 
   private async ensureGame(
-    surface: GameSurface,
+    surfaces: GameSurfaces,
     size: CanvasSize,
     inputConfig: SharedCanvasInputConfig,
     version: number,
@@ -394,7 +457,10 @@ export class GameRunner {
     if (!this.createGamePromise) {
       this.createGamePromise = this.getWorker()
         .createGame(
-          transfer(surface.offscreen, [surface.offscreen]),
+          transfer(
+            surfaces,
+            [surfaces.bevy, surfaces.pixi].filter((canvas) => canvas !== undefined),
+          ),
           size,
           gameAssetPaths,
           inputConfig,
@@ -715,6 +781,69 @@ export class GameRunner {
     await game.rejectPendingCommand();
   }
 
+  /**
+   * The renderer asked for: Pixi, Bevy, or both to compare. A checkout built
+   * without Bevy's renderer draws with Pixi whatever this says, and the worker
+   * warns as it loads.
+   */
+  get renderer(): RendererMode {
+    return this.rendererMode();
+  }
+
+  /**
+   * Pause, fix the frame time (a 60th of a second unless given) and draw
+   * `count` frames, one per animation frame. With `capture`, each frame of
+   * a comparing game is compared, and the reports come back in order.
+   */
+  async stepFrames(count: number, options?: StepFramesOptions): Promise<ParityReport[]> {
+    const game = await this.requireGame();
+    return game.stepFrames(count, options);
+  }
+
+  /** Run on the real clock again after {@link stepFrames}. */
+  async resumeFrames(): Promise<void> {
+    const game = await this.requireGame();
+    await game.resumeFrames();
+  }
+
+  /** How long recent frames took to update and to draw, in the worker. */
+  async frameTimings(): Promise<FrameTimingSummary> {
+    const game = await this.requireGame();
+    return game.frameTimings();
+  }
+
+  /** The last comparison of Bevy's frame with Pixi's, and the count so far. */
+  async parity(): Promise<ParityStatus | null> {
+    const game = await this.requireGame();
+    return game.parity();
+  }
+
+  /**
+   * Compare the next frame drawn, with the images `options` asks for. A
+   * paused game draws one for it unless `drawWhenPaused` is false.
+   */
+  async captureParity(
+    options?: ParityCaptureOptions,
+    drawWhenPaused?: boolean,
+  ): Promise<ParityReport> {
+    const game = await this.requireGame();
+    return game.captureParity(options, drawWhenPaused);
+  }
+
+  /**
+   * Compare a frame unasked at most every `frames` frames, once the draw list
+   * has changed, or only when asked for 0.
+   */
+  async setParityInterval(frames: number, tolerance?: number): Promise<void> {
+    const game = await this.requireGame();
+    await game.setParityInterval(frames, tolerance);
+  }
+
+  async resetParityStats(): Promise<void> {
+    const game = await this.requireGame();
+    await game.resetParityStats();
+  }
+
   private async requireGame(): Promise<GameInstance> {
     if (this.game) {
       return this.game;
@@ -727,10 +856,28 @@ export class GameRunner {
     throw new Error("GameRunner is not initialized yet.");
   }
 
+  /**
+   * Which renderer draws the board, read once per runner from `?renderer=`,
+   * the stored choice and what the browser can draw.
+   */
+  private rendererMode(): RendererMode {
+    if (!this.mode) {
+      const wanted = chooseRendererMode();
+      // Comparing needs the page's view of the two canvases.
+      this.mode = wanted === "compare" && !this.options.compareView ? "pixi" : wanted;
+    }
+    return this.mode;
+  }
+
   private getWorker(): GameWorker {
     if (!this.worker) {
       this.rawWorker = spawnWorker();
       this.worker = wrap<GameWorker>(this.rawWorker);
+      // First, so the worker loads the build that renderer draws with before
+      // anything asks it for the engine.
+      void this.worker.selectBuild(engineBuildFor(this.rendererMode())).catch((error: unknown) => {
+        console.error("GameRunner failed to load the engine:", error);
+      });
     }
 
     return this.worker;

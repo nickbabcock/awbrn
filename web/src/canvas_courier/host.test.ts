@@ -213,4 +213,57 @@ describe("CanvasCourierHost", () => {
     ]);
     host.dispose();
   });
+
+  it("lays a companion canvas out beside the first, sized and transferred with it", () => {
+    const onSurface = vi.fn();
+    const frames: TestFrame[] = [];
+    const dispose = vi.fn();
+    const host = new CanvasCourierHost("board", onSurface, {
+      companion: () => ({
+        frame(primary, companion) {
+          const frame = new TestFrame(
+            primary as unknown as TestCanvas,
+            companion as unknown as TestCanvas,
+          );
+          frames.push(frame);
+          return frame as unknown as HTMLElement;
+        },
+        dispose,
+      }),
+    });
+    const container = new TestContainer();
+    host.attach(containerElement(container));
+    const [frame] = frames;
+    expect(container.child).toBe(frame);
+    const surface = onSurface.mock.calls[0]![0];
+    expect(surface.canvas).toBe(frame!.primary);
+    expect(host.canvas).toBe(frame!.primary);
+    expect(surface.companion.canvas).toBe(frame!.companion);
+    expect(frame!.companion.transferControlToOffscreen).toHaveBeenCalledOnce();
+    expect(frame!.companion.tabIndex).toBe(-1);
+    host.setClassName("board wide");
+    expect(frame!.companion.className).toBe("board wide");
+
+    host.detach(containerElement(container));
+    expect(container.child).toBeNull();
+    host.attach(containerElement(container));
+    expect(container.child).toBe(frame);
+
+    host.renew();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(container.child).toBe(frames[1]);
+    host.dispose();
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(container.child).toBeNull();
+  });
 });
+
+/** What a companion layout puts in the container: both canvases. */
+class TestFrame extends TestCanvas {
+  constructor(
+    readonly primary: TestCanvas,
+    readonly companion: TestCanvas,
+  ) {
+    super();
+  }
+}

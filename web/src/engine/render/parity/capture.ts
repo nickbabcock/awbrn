@@ -1,0 +1,229 @@
+/**
+ * Compares the frames Bevy and Pixi drew of the same scene, in the worker
+ * that drew them.
+ */
+import { diffFrames } from "./diff.ts";
+import {
+  ParitySchedule,
+  countReport,
+  emptyParityStats,
+  parityReport,
+  withoutImages,
+} from "./schedule.ts";
+import type { ParityReport, ParityStats } from "./schedule.ts";
+
+/** Which images a comparison keeps: always, only for a frame over the tolerance, or none. */
+export type ParityImages = boolean | "over";
+
+export interface ParityCaptureOptions {
+  /** The heatmap of the differing pixels. */
+  heatmap?: ParityImages;
+  /** Each renderer's frame. */
+  frames?: ParityImages;
+  /** The channel difference allowed; the monitor's own by default. */
+  tolerance?: number;
+}
+
+/** Both canvases as they stood at one frame. */
+export interface FrameSnapshot {
+  bevy: ImageBitmap;
+  pixi: ImageBitmap;
+}
+
+/** What the monitor reads the canvases and makes images with. */
+export interface ParitySource {
+  /**
+   * Starts copying both canvases. The copies are of the canvases as they are
+   * when this is called, so it is called in the task that drew them.
+   */
+  snapshot(): Promise<FrameSnapshot>;
+  /** A frame's RGBA8 pixels. */
+  pixels(bitmap: ImageBitmap): Uint8ClampedArray;
+  /** An image of RGBA8 pixels. */
+  image(rgba: Uint8ClampedArray, width: number, height: number): Promise<ImageBitmap>;
+}
+
+interface Waiting {
+  options: ParityCaptureOptions;
+  resolve: (report: ParityReport) => void;
+  reject: (error: unknown) => void;
+}
+
+/**
+ * Compares the frames the schedule picks, and the next frame drawn for each
+ * call to `capture`. Tell it of every frame with `onFrame`.
+ */
+export class ParityMonitor {
+  readonly schedule = new ParitySchedule();
+  #tolerance = 2;
+  #waiting: Waiting[] = [];
+  #latest: ParityReport | null = null;
+  #stats = emptyParityStats();
+  #warned = false;
+
+  constructor(
+    private readonly source: ParitySource,
+    private readonly now: () => number = () => performance.now(),
+  ) {}
+
+  /** The channel difference a pixel may have and still match. */
+  get tolerance(): number {
+    return this.#tolerance;
+  }
+
+  set tolerance(tolerance: number) {
+    if (!(tolerance >= 0 && tolerance <= 255)) {
+      throw new RangeError(`A parity tolerance of ${tolerance}`);
+    }
+    this.#tolerance = tolerance;
+  }
+
+  /** The last comparison, without its images. */
+  get latest(): ParityReport | null {
+    return this.#latest && withoutImages(this.#latest);
+  }
+
+  get stats(): ParityStats {
+    return { ...this.#stats, worst: this.#stats.worst && { ...this.#stats.worst } };
+  }
+
+  /** Forgets the comparisons counted so far. */
+  resetStats(): void {
+    this.#stats = emptyParityStats();
+  }
+
+  /** Compares the next frame drawn. */
+  capture(options: ParityCaptureOptions = {}): Promise<ParityReport> {
+    return new Promise((resolve, reject) => this.#waiting.push({ options, resolve, reject }));
+  }
+
+  /** Frame `frame` was just drawn; `changed` says whether its draw list held anything new. */
+  onFrame(frame: number, changed: boolean): void {
+    const waiting = this.#waiting;
+    if (!this.schedule.due(frame, changed, waiting.length > 0)) return;
+    this.#waiting = [];
+    this.schedule.begin(frame);
+    const started = this.now();
+    let snapshot: Promise<FrameSnapshot>;
+    try {
+      snapshot = this.source.snapshot();
+    } catch (error) {
+      snapshot = Promise.reject(error);
+    }
+    void this.#compare(frame, started, snapshot, waiting).finally(() => this.schedule.end());
+  }
+
+  async #compare(
+    frame: number,
+    started: number,
+    snapshot: Promise<FrameSnapshot>,
+    waiting: Waiting[],
+  ): Promise<void> {
+    // The monitor's tolerance as the frame was drawn, even if it changes
+    // while the frame is read.
+    const tolerance = this.#tolerance;
+    const tolerances = new Set(waiting.map(({ options }) => options.tolerance ?? tolerance));
+    tolerances.add(tolerance);
+    let frames: FrameSnapshot | undefined;
+    // Whether a caller was given the frames, which are then theirs to close.
+    let kept = false;
+    try {
+      frames = await snapshot;
+      const { bevy, pixi } = frames;
+      if (bevy.width !== pixi.width || bevy.height !== pixi.height) {
+        throw new Error(
+          `Bevy's canvas is ${bevy.width}×${bevy.height} and Pixi's ${pixi.width}×${pixi.height}`,
+        );
+      }
+      const { width, height } = bevy;
+      const a = this.source.pixels(bevy);
+      const b = this.source.pixels(pixi);
+      const reports = new Map<number, ParityReport>();
+      for (const each of tolerances) {
+        const diff = diffFrames(a, b, width, height, { tolerance: each });
+        reports.set(each, parityReport(frame, width, height, each, diff, 0));
+      }
+      const elapsed = this.now() - started;
+      for (const report of reports.values()) report.elapsed = elapsed;
+      const own = reports.get(tolerance)!;
+      this.#latest = own;
+      this.#stats = countReport(this.#stats, own);
+
+      for (const { options, resolve } of waiting) {
+        const report = reports.get(options.tolerance ?? tolerance)!;
+        const over = report.differing > 0;
+        const wants = (images: ParityImages | undefined) =>
+          images === true || (images === "over" && over);
+        const result = { ...report, bounds: report.bounds && { ...report.bounds } };
+        if (wants(options.heatmap)) {
+          const heat = new Uint8ClampedArray(width * height * 4);
+          diffFrames(a, b, width, height, { tolerance: report.tolerance, heatmap: heat });
+          result.heatmap = await this.source.image(heat, width, height);
+        }
+        // The first caller asking for the frames is given them, and each
+        // other a copy of its own: whoever has them may close them or send
+        // them on.
+        if (wants(options.frames) && !kept) {
+          result.bevy = bevy;
+          result.pixi = pixi;
+          kept = true;
+        } else if (wants(options.frames)) {
+          result.bevy = await this.source.image(a, width, height);
+          result.pixi = await this.source.image(b, width, height);
+        }
+        resolve(result);
+      }
+      if (!kept) {
+        bevy.close();
+        pixi.close();
+      }
+    } catch (error) {
+      if (!kept) {
+        frames?.bevy.close();
+        frames?.pixi.close();
+      }
+      if (waiting.length === 0 && !this.#warned) {
+        this.#warned = true;
+        console.warn("Comparing Bevy's frame with Pixi's failed:", error);
+      }
+      for (const { reject } of waiting) reject(error);
+    }
+  }
+}
+
+/**
+ * Reads `bevy` and `pixi`, the canvases the two renderers draw to, through
+ * a 2D canvas of the worker's own.
+ */
+export function canvasParitySource(bevy: OffscreenCanvas, pixi: OffscreenCanvas): ParitySource {
+  let scratch: OffscreenCanvasRenderingContext2D | null = null;
+  return {
+    snapshot: () => {
+      // Both copies begin in this task, before the canvases are shown.
+      const a = createImageBitmap(bevy);
+      const b = createImageBitmap(pixi);
+      return Promise.allSettled([a, b]).then(([bevy, pixi]) => {
+        if (bevy.status === "fulfilled" && pixi.status === "fulfilled") {
+          return { bevy: bevy.value, pixi: pixi.value };
+        }
+        // One copy failed: the other is closed rather than left to the collector.
+        for (const copy of [bevy, pixi]) if (copy.status === "fulfilled") copy.value.close();
+        throw bevy.status === "rejected" ? bevy.reason : (pixi as PromiseRejectedResult).reason;
+      });
+    },
+    pixels: (bitmap) => {
+      const { width, height } = bitmap;
+      if (!scratch || scratch.canvas.width !== width || scratch.canvas.height !== height) {
+        scratch = new OffscreenCanvas(width, height).getContext("2d", {
+          willReadFrequently: true,
+        });
+        if (!scratch) throw new Error("The worker has no 2D canvas to read frames with");
+      }
+      scratch.clearRect(0, 0, width, height);
+      scratch.drawImage(bitmap, 0, 0);
+      return scratch.getImageData(0, 0, width, height).data;
+    },
+    image: (rgba, width, height) =>
+      createImageBitmap(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height)),
+  };
+}
