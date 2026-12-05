@@ -25,11 +25,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { inputModality, scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconClose } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { boardMenuLayout, menuRowMarker } from "./boardMenuLayout.stylex.ts";
 import { placeBesideTile, type BoardTileBox } from "./tile_placement.ts";
+import { useGameStore } from "#/engine/store.ts";
+import { OPENING_SCALE, TILE_PX, tileCenterOnCanvas } from "#/matches/components/tile_anchor.ts";
 
 export { menuRowMarker };
 export type { BoardTileBox };
@@ -48,14 +51,24 @@ export type BoardMenuPresentation = "board" | "sheet";
 const BOARD_MENU_INSET = Number.parseFloat(spacingDefaults["--spacing-2"]);
 const BOARD_MENU_CURSOR_OFFSET = Number.parseFloat(spacingDefaults["--spacing-3"]);
 
+/** A distance in surface pixels, or one worked out from a tile's width there. */
+export type AnchorClearance = number | ((tilePx: number) => number);
+
 export interface BoardMenuShellProps {
   /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
   anchor: { x: number; y: number } | null;
   /**
-   * How far the menu stays from the anchor on the side it opens, so a menu
-   * about a tile leaves the whole tile in view. Defaults to a cursor's width.
+   * The tile the menu is about. The menu then stands by the tile's middle as
+   * the board's view has it now, following a drag, a zoom or a pan, and
+   * `anchor` only stands in until the board reports a view.
    */
-  anchorClearance?: number;
+  anchorTile?: { x: number; y: number } | null | undefined;
+  /**
+   * How far the menu stays from the anchor on the side it opens, so a menu
+   * about a tile leaves the whole tile in view: a distance, or one worked out
+   * from a tile's width as the board draws it. Defaults to a cursor's width.
+   */
+  anchorClearance?: AnchorClearance;
   /**
    * The sheet only: false while it leaves, so its exit plays. The parent keeps
    * it mounted that long (`useLeaving`). The other shapes cut and ignore it.
@@ -125,6 +138,7 @@ export function BoardMenuShell(props: BoardMenuShellProps) {
 function BoardAnchoredMenu({
   anchor,
   anchorClearance,
+  anchorTile,
   children,
   inlineSize,
   label,
@@ -152,6 +166,7 @@ function BoardAnchoredMenu({
     <BoardAnchoredPanel
       anchor={anchor}
       anchorClearance={anchorClearance}
+      anchorTile={anchorTile}
       inlineSize={inlineSize}
       label={label}
       ref={menuRef}
@@ -178,8 +193,10 @@ export interface BoardAnchoredPanelProps {
    * of it, on the side with more board, and `anchor` is not used.
    */
   target?: BoardTileBox | null;
+  /** The tile the panel is about, followed through the board's view. */
+  anchorTile?: { x: number; y: number } | null | undefined;
   /** How far the panel stays from the anchor on the side it opens. */
-  anchorClearance?: number;
+  anchorClearance?: AnchorClearance;
   children: ReactNode;
   inlineSize?: string;
   /** Names the panel for assistive technology. */
@@ -206,6 +223,7 @@ export interface BoardAnchoredPanelProps {
 export function BoardAnchoredPanel({
   anchor,
   anchorClearance = BOARD_MENU_CURSOR_OFFSET,
+  anchorTile,
   children,
   inlineSize,
   label,
@@ -216,12 +234,15 @@ export function BoardAnchoredPanel({
 }: BoardAnchoredPanelProps) {
   const fallbackRef = useRef<HTMLElement>(null);
   const panelRef = ref ?? fallbackRef;
-  const [frame, setFrame] = useState<{ left: number; maxHeight: number; top: number } | null>(null);
+  const [isPlaced, setPlaced] = useState(false);
+  const isPlacedRef = useRef(false);
   // While the anchor holds, so does the top edge: rows that change under the
   // pointer (orders to an armed Unload and back) must not move the menu.
   const held = useRef<{ x: number; y: number; top: number } | null>(null);
   // Held by value, so a target that is the same tile does not place again.
   const tile = useStableTile(target ?? null);
+  const tileX = anchorTile?.x;
+  const tileY = anchorTile?.y;
 
   // Placement runs before paint, so the panel is never seen at the raw press
   // point and then moved.
@@ -234,37 +255,63 @@ export function BoardAnchoredPanel({
     const surface = panel?.parentElement;
     if (!panel || !surface) return;
 
+    // A panel about a tile reads the board's view when it places itself, not
+    // from a render: the view changes every frame of a drag or a zoom, and
+    // the page under the panel has no reason to draw again for it.
+    const resolve = () => {
+      const view = tileX === undefined ? null : useGameStore.getState().boardView;
+      const point =
+        view && tileX !== undefined && tileY !== undefined
+          ? tileCenterOnCanvas(view, { x: tileX, y: tileY })
+          : anchor;
+      const clearance =
+        typeof anchorClearance === "number"
+          ? anchorClearance
+          : anchorClearance(TILE_PX * (view?.scale ?? OPENING_SCALE));
+      return { point, clearance };
+    };
+
     const place = () => {
+      const { point, clearance } = resolve();
       const bounds = surface.getBoundingClientRect();
       const panelBounds = panel.getBoundingClientRect();
       const heldTop =
-        anchor && held.current?.x === anchor.x && held.current.y === anchor.y
+        point && held.current?.x === point.x && held.current.y === point.y
           ? held.current.top
           : undefined;
       const next = tile
         ? placeBesideTile(tile, bounds, panelBounds, BOARD_MENU_INSET)
-        : placeOnBoard(anchor, bounds, panelBounds, anchorClearance, heldTop);
-      held.current = anchor && !tile ? { x: anchor.x, y: anchor.y, top: next.top } : null;
-      // The observer watches the panel, and the frame decides the panel's size,
-      // so a placement that lands where the last one did must return the same
-      // object or the two feed each other a re-render per tick.
-      setFrame((previous) =>
-        previous &&
-        previous.left === next.left &&
-        previous.top === next.top &&
-        previous.maxHeight === next.maxHeight
-          ? previous
-          : next,
-      );
+        : placeOnBoard(point, bounds, panelBounds, clearance, heldTop);
+      held.current = point && !tile ? { x: point.x, y: point.y, top: next.top } : null;
+      // Written straight onto the panel, in the frame the view changed in: a
+      // render would land a frame late, and the menu would trail its tile.
+      // Writing the same values again changes nothing the observer sees, so
+      // the two do not feed each other.
+      panel.style.insetBlockStart = `${next.top}px`;
+      panel.style.insetInlineStart = `${next.left}px`;
+      panel.style.maxBlockSize = `${next.maxHeight}px`;
+      if (!isPlacedRef.current) {
+        isPlacedRef.current = true;
+        setPlaced(true);
+      }
     };
 
     place();
     const observer = new ResizeObserver(place);
     observer.observe(surface);
     observer.observe(panel);
+    const unsubscribe =
+      tileX === undefined
+        ? undefined
+        : useGameStore.subscribe((state, previous) => {
+            if (state.boardView !== previous.boardView) place();
+          });
 
-    return () => observer.disconnect();
-  }, [anchor, anchorClearance, panelRef, tile]);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+    };
+  }, [anchor, anchorClearance, panelRef, tile, tileX, tileY]);
 
   return (
     <VStack
@@ -278,7 +325,7 @@ export function BoardAnchoredPanel({
         styles.boardMenu,
         xstyle,
         inlineSize ? styles.panelInlineSize(inlineSize) : null,
-        frame ? styles.panelFrame(frame.top, frame.left, frame.maxHeight) : styles.panelUnplaced,
+        isPlaced ? null : styles.panelUnplaced,
       ]}
     >
       {children}
@@ -318,18 +365,17 @@ function MenuSheet({
       xstyle={[styles.sheet, overlayMotion.sheet, !isOpen && overlayMotion.sheetLeaving]}
       padding={0}
     >
-      {/* The sheet itself takes the focus a modal must place somewhere. Without
-          a target the browser falls to the scrolling list, which then wears a
-          focus ring nobody asked for the moment the sheet opens. */}
-      <Button
-        icon={<Icon icon={IconClose} />}
-        isIconOnly
-        label="Close"
-        onClick={onDismiss}
-        variant="ghost-on-ink"
-        xstyle={styles.sheetClose}
-      />
       <MenuKeyboardScope
+        close={
+          <Button
+            icon={<Icon icon={IconClose} />}
+            isIconOnly
+            label="Close"
+            onClick={onDismiss}
+            variant="ghost-on-ink"
+            xstyle={styles.sheetClose}
+          />
+        }
         footer={footer}
         onDismiss={onDismiss}
         onRestoreFocus={onRestoreFocus}
@@ -352,6 +398,7 @@ function MenuSheet({
  */
 function MenuKeyboardScope({
   children,
+  close,
   footer,
   onDismiss,
   onRestoreFocus,
@@ -359,6 +406,8 @@ function MenuKeyboardScope({
   takesCursor,
 }: {
   children: ReactNode;
+  /** A sheet's way out, on its header's trailing end. */
+  close?: ReactNode;
   footer?: ReactNode;
   onDismiss: () => void;
   onRestoreFocus: () => void;
@@ -366,10 +415,13 @@ function MenuKeyboardScope({
   takesCursor: boolean;
 }) {
   const listRef = useRef<HTMLElement>(null);
+  // A sheet the keyboard opened gives the keyboard its first order, as the
+  // board's menu does; one a finger opened lights none.
+  const [isKeyed] = useState(() => !takesCursor && inputModality() === "keyboard");
 
   const restoreFocus = useEffectEvent(onRestoreFocus);
   useEffect(() => {
-    if (takesCursor && opensWithCaret) {
+    if ((takesCursor && opensWithCaret) || isKeyed) {
       focusPreferredOrder(listRef.current);
     }
 
@@ -388,33 +440,7 @@ function MenuKeyboardScope({
         return;
       }
 
-      // Every arrow walks the orders: right and down onward, left and up back.
-      const step =
-        event.key === "ArrowDown" || event.key === "ArrowRight"
-          ? 1
-          : event.key === "ArrowUp" || event.key === "ArrowLeft"
-            ? -1
-            : 0;
-      if (step === 0 && event.key !== "Home" && event.key !== "End") return;
-
-      const buttons = Array.from(
-        listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [],
-      );
-      if (buttons.length === 0) return;
-
-      event.preventDefault();
-      const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const next =
-        event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? buttons.length - 1
-            : current === -1
-              ? step > 0
-                ? 0
-                : buttons.length - 1
-              : (current + step + buttons.length) % buttons.length;
-      buttons[next]?.focus();
+      walkOrders(event, listRef.current);
     },
     [onDismiss],
   );
@@ -422,13 +448,14 @@ function MenuKeyboardScope({
   if (!takesCursor) {
     return (
       <VStack
-        data-autofocus
+        data-autofocus={isKeyed ? undefined : true}
         gap={0}
         onKeyDown={handleKeyDown}
         onKeyDownCapture={ignoreHeldCommit}
         tabIndex={-1}
         xstyle={styles.sheetBody}
       >
+        {close}
         <VStack gap={0} ref={listRef} xstyle={styles.scope}>
           {children}
         </VStack>
@@ -451,6 +478,42 @@ function MenuKeyboardScope({
 }
 
 /**
+ * Walk the orders under `root` with the arrows, Home and End: right and down
+ * onward, left and up back, round from either end. Every arrow walks, because
+ * a list of keys laid out in a row and a column has no second axis worth
+ * learning. Returns whether the key was one of these.
+ */
+export function walkOrders(event: KeyboardEvent<HTMLElement>, root: HTMLElement | null): boolean {
+  const step =
+    event.key === "ArrowDown" || event.key === "ArrowRight"
+      ? 1
+      : event.key === "ArrowUp" || event.key === "ArrowLeft"
+        ? -1
+        : 0;
+  if (step === 0 && event.key !== "Home" && event.key !== "End") return false;
+
+  const buttons = Array.from(
+    root?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [],
+  );
+  if (buttons.length === 0) return false;
+
+  event.preventDefault();
+  const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? buttons.length - 1
+        : current === -1
+          ? step > 0
+            ? 0
+            : buttons.length - 1
+          : (current + step + buttons.length) % buttons.length;
+  buttons[next]?.focus();
+  return true;
+}
+
+/**
  * Commit only on a fresh press. A key held down on the board repeats into the
  * menu it opened, and Enter held to pick a destination would otherwise go on
  * to give whatever order the menu opened on.
@@ -468,13 +531,15 @@ export function ignoreHeldCommit(event: KeyboardEvent<HTMLElement>) {
  * the player has already said what they meant. Otherwise the first order takes
  * the cursor.
  */
-function focusPreferredOrder(root: HTMLElement | null) {
+export function focusPreferredOrder(root: HTMLElement | null) {
   const preferred = root?.querySelector<HTMLButtonElement>(
     "button[data-preselected]:not(:disabled)",
   );
-  (preferred ?? root?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus({
-    preventScroll: true,
-  });
+  // A menu a click opened lights its order without the keyboard's ring, and
+  // so hands the board back without one.
+  (preferred ?? root?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus(
+    scriptFocusOptions(),
+  );
 }
 
 /** Where the menu sits so that it clears the press and stays inside the board. */
@@ -499,12 +564,15 @@ function placeOnBoard(
   }
 
   // The menu opens away from the press, and folds back across it only when the
-  // board runs out on that side, so the tile stays visible either way.
+  // board runs out on that side, so the tile stays visible either way. A tile
+  // the camera has since moved out of view leaves the menu at the board's edge.
   const preferredLeft = anchor.x + clearance;
-  const left =
+  const left = Math.min(
     preferredLeft > limitLeft
       ? Math.max(anchor.x - clearance - menu.width, BOARD_MENU_INSET)
-      : Math.max(preferredLeft, BOARD_MENU_INSET);
+      : Math.max(preferredLeft, BOARD_MENU_INSET),
+    limitLeft,
+  );
   const preferredTop = heldTop ?? anchor.y - height / 2;
 
   return {
@@ -544,7 +612,7 @@ function useStableTile(tile: BoardTileBox | null): BoardTileBox | null {
  */
 export function followPointerCursor(event: ReactPointerEvent<HTMLButtonElement>) {
   if (document.activeElement === event.currentTarget) return;
-  event.currentTarget.focus({ preventScroll: true });
+  event.currentTarget.focus({ preventScroll: true, focusVisible: false });
 }
 
 export const boardMenuStyles = stylex.create({
@@ -678,11 +746,6 @@ const styles = stylex.create({
     minBlockSize: 0,
   },
   panelInlineSize: (inlineSize: string) => ({ inlineSize }),
-  panelFrame: (top: number, left: number, maxHeight: number) => ({
-    insetBlockStart: `${top}px`,
-    insetInlineStart: `${left}px`,
-    maxBlockSize: `${maxHeight}px`,
-  }),
   panelUnplaced: {
     opacity: 0,
   },
@@ -718,9 +781,11 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.sheet,
     boxShadow: awbrnVars.shadowSheet,
   },
+  // Inside the body, below the handle's reserve, and centered on the sheet
+  // header's 56px row (`BuildMenu`).
   sheetClose: {
     position: "absolute",
-    insetBlockStart: "calc(var(--spacing-6) + 4px)",
+    insetBlockStart: `calc(${spacingVars["--spacing-6"]} + ${spacingVars["--spacing-1-5"]})`,
     insetInlineEnd: "6px",
     zIndex: 2,
     inlineSize: "44px",
@@ -738,6 +803,7 @@ const styles = stylex.create({
     borderBlockEndWidth: 0,
   },
   sheetBody: {
+    position: "relative",
     minBlockSize: 0,
     outline: "none",
     // The BottomSheet handle is out of flow. Reserve its space above the menu.

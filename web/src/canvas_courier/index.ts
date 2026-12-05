@@ -49,3 +49,4 @@ export type { GameFullscreenMode } from "./useGameFullscreen";
 export type { CanvasCourierCompanion, CanvasCourierSurface } from "./types";
 export type { CanvasCourierHostOptions } from "./host";
 export { pressBoardKey } from "./press_key";
+export { inputModality, scriptFocusOptions, type InputModality } from "./input_modality";

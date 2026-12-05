@@ -1,4 +1,4 @@
-import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { Terrain, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 /**
  * Reading a game's outline as a log.
@@ -18,14 +18,38 @@ export interface LogBoundary {
 }
 
 /**
- * One action in a line: the unit, the verb and the tile it happened on. An
- * action that happens nowhere on the board (ending a turn, a power) has no
- * tile.
+ * One action in a line: the unit that took it, what it did, to what, and the
+ * tile it happened on. The verb is in the past tense and reads after the unit
+ * (`Recon` `Attacked` `your Infantry`), or after the army where the army
+ * acted (`Built`, `Ended turn`). An action that happens nowhere on the board
+ * (ending a turn, a power) has no tile.
  */
 export interface ActionSummary {
   unit: UnitKind | null;
   verb: string;
+  /** What the action was done to, as words: `Infantry`, `your Tank`, `City`. */
+  object?: string;
+  /**
+   * What the action befell, as words, where the seat did not see what took
+   * it: `your APC`. The line is then said of it: `Your APC hit`.
+   */
+  subject?: string;
   tile: { x: number; y: number } | null;
+}
+
+/** A property's name as the tile readout says it. */
+const PROPERTY_NAMES: Partial<Record<Terrain, string>> = {
+  airport: "Airport",
+  base: "Base",
+  city: "City",
+  "com-tower": "Com Tower",
+  hq: "HQ",
+  lab: "Lab",
+  port: "Port",
+};
+
+export function propertyName(terrain: Terrain): string {
+  return PROPERTY_NAMES[terrain] ?? "property";
 }
 
 export interface LogLine {
@@ -102,7 +126,7 @@ export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBound
     return {
       day: boundary.day,
       actingSlot: boundary.actingSlot,
-      summary: endsTurn ? { unit: null, verb: "Ends turn", tile: null } : null,
+      summary: endsTurn ? { unit: null, verb: "Ended turn", tile: null } : null,
     };
   });
 }

@@ -54,6 +54,16 @@ pub const POWER_RING_STAGGER: Duration = Duration::from_millis(75);
 /// so the whole moment is over within 600 ms.
 pub const POWER_RING_SPREAD: Duration = Duration::from_millis(300);
 
+/// How long one power ring plays quickened `pace` times: each frame it
+/// still shows, whole, at the ring's own frame time.
+fn quickened_ring_length(pace: u32) -> Duration {
+    let frames = u32::try_from(
+        effects::power_ring_length().as_nanos() / effects::POWER_RING_FRAME.as_nanos(),
+    )
+    .unwrap_or(u32::MAX);
+    effects::POWER_RING_FRAME * frames.div_ceil(pace.max(1))
+}
+
 /// How long the reticle takes to reach the unit it is fired at.
 pub const STRIKE_TRAVEL: Duration = Duration::from_millis(300);
 /// How long the counter's reticle takes. The source tool plays a shot at
@@ -561,15 +571,12 @@ pub(crate) struct BeatScript {
 impl BeatScript {
     /// The beat played `pace` times as fast: every cue sooner, every travel
     /// and count shorter, and its flipbooks leaving frames out. A power's
-    /// rings are the authored moment, and rare, so they play whole. Still
-    /// marks hold nothing, and stand as long as the step does at each
-    /// speed, so they are left as they are.
+    /// rings set out closer together and each leaves frames out as well,
+    /// so the power is over with its pill rather than after it. Still marks
+    /// hold nothing, and stand as long as the step does at each speed, so
+    /// they are left as they are.
     pub(crate) fn quickened(mut self, pace: u32) -> Self {
-        let rings = self
-            .cues
-            .iter()
-            .any(|cue| matches!(cue.cue, Cue::PowerRing { .. }));
-        if pace <= 1 || rings || !self.holds_board() {
+        if pace <= 1 || !self.holds_board() {
             return self;
         }
         // A flipbook keeps each frame it still shows whole, so one with an
@@ -590,7 +597,8 @@ impl BeatScript {
                 Cue::Explosion { domain, .. } => {
                     effects::quickened_length(effects::explosion_length(*domain), pace)
                 }
-                Cue::Hold { .. } | Cue::Mark { .. } | Cue::PowerRing { .. } => Duration::ZERO,
+                Cue::PowerRing { .. } => quickened_ring_length(pace),
+                Cue::Hold { .. } | Cue::Mark { .. } => Duration::ZERO,
             };
             ends_at = ends_at.max(*at + lasts);
         }
@@ -1239,7 +1247,10 @@ fn spawn_cue(
 ) {
     // A beat's script already carries its quickened travels and counts; its
     // flipbooks quicken as they spawn.
-    let flipbook = matches!(cue, Cue::Spark { .. } | Cue::Explosion { .. });
+    let flipbook = matches!(
+        cue,
+        Cue::Spark { .. } | Cue::Explosion { .. } | Cue::PowerRing { .. }
+    );
     let mark = mark_length(world);
     let effects = {
         let game_map = world.resource::<GameMap>();
@@ -2953,7 +2964,7 @@ mod tests {
     }
 
     #[test]
-    fn at_four_times_a_beat_plays_in_half_the_time_but_a_power_plays_whole() {
+    fn at_four_times_a_beat_plays_in_half_the_time() {
         let facts = strike(Outcome::Damaged(hp(6)), Outcome::Destroyed);
         let script = plan_beat(&facts, false).unwrap();
         let quick = script.clone().quickened(2);
@@ -2970,13 +2981,36 @@ mod tests {
             }
         }
         assert_eq!(script.clone().quickened(1), script);
+    }
 
-        let power = BeatFacts {
-            power: vec![Pos::new(1, 1), Pos::new(2, 1)],
-            ..BeatFacts::default()
-        };
-        let rings = plan_beat(&power, false).unwrap();
-        assert_eq!(rings.clone().quickened(2), rings);
+    /// At 4x a power is over within about 300 ms, as its pill is, however
+    /// many units ring: the rings set out twice as close together and each
+    /// plays every other frame of its flipbook.
+    #[test]
+    fn at_four_times_a_power_rings_with_its_pill() {
+        for count in [1, 2, 3, 12, 40] {
+            let power = BeatFacts {
+                power: (0..count).map(|x| Pos::new(x, 0)).collect(),
+                ..BeatFacts::default()
+            };
+            let rings = plan_beat(&power, false).unwrap();
+            let quick = rings.clone().quickened(2);
+            assert_eq!(quick.commit_at, Duration::ZERO, "in force at once");
+            assert!(quick.ends_at <= ms(320), "{count}: {:?}", quick.ends_at);
+            assert!(
+                quick.ends_at * 2 >= rings.ends_at,
+                "{count}: {:?}",
+                quick.ends_at
+            );
+            for (fast, slow) in quick.cues.iter().zip(&rings.cues) {
+                assert_eq!(fast.at, slow.at / 2);
+            }
+            // The last ring has played every frame it shows by the end.
+            let last = quick.cues.last().unwrap().at;
+            assert!(last + quickened_ring_length(2) <= quick.ends_at);
+        }
+        assert_eq!(quickened_ring_length(1), effects::power_ring_length());
+        assert!(quickened_ring_length(2) * 2 >= effects::power_ring_length());
     }
 
     #[test]

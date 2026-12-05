@@ -13,6 +13,8 @@ import {
   turnPassedWords,
   turnWords,
 } from "#/matches/components/board_announcements.ts";
+import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
+import type { HoveredTile } from "#/wasm/awbrn_wasm.js";
 import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
 import { canZoomWay, markZoomAsked, ZoomNews } from "#/matches/components/zoom_asks.ts";
 
@@ -157,32 +159,123 @@ function useRefusals() {
 /** How long the keyboard's cursor rests on a tile before the tile is said. */
 const CURSOR_SETTLE_MS = 200;
 
+/** How far a finger may travel on the board and still have tapped it. */
+const TAP_SLOP_PX = 10;
+
 /**
- * The tile the keyboard's cursor rests on, while the board has the keyboard.
- * A pointer's tile is not said: the hand on the mouse can see it.
+ * The tile the keyboard's cursor rests on, while the board has the keyboard,
+ * and the tile a finger taps, which is the cursor on a phone. A mouse's tile
+ * is not said: the hand on the mouse can see it.
  */
 function useCursor() {
   const tile = useGameStore((state) => state.hoveredTile);
   const announce = useAnnounce({ hasReplace: true });
   const isKeyed = useRef(false);
   useEffect(() => {
+    // The finger down on the board, while it stays one tap, and what the
+    // board had open and had played when it came down.
+    let press: {
+      id: number;
+      x: number;
+      y: number;
+      orders: unknown;
+      build: unknown;
+      moments: number;
+    } | null = null;
+    let timer: number | undefined;
     const onKey = (event: KeyboardEvent) => {
       if (isBoard(event.target)) isKeyed.current = true;
     };
     const onPointer = () => (isKeyed.current = false);
-    window.addEventListener("keydown", onKey, { capture: true });
-    window.addEventListener("pointermove", onPointer, { capture: true });
-    window.addEventListener("pointerdown", onPointer, { capture: true });
-    return () => {
-      window.removeEventListener("keydown", onKey, { capture: true });
-      window.removeEventListener("pointermove", onPointer, { capture: true });
-      window.removeEventListener("pointerdown", onPointer, { capture: true });
+    const onDown = (event: PointerEvent) => {
+      onPointer();
+      window.clearTimeout(timer);
+      // A second finger makes a pinch of it.
+      const state = useGameStore.getState();
+      press =
+        event.pointerType !== "mouse" && press === null && isBoard(event.target)
+          ? {
+              id: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              orders: state.unitActions,
+              build: state.productionOptions,
+              moments: state.momentCount,
+            }
+          : null;
     };
-  }, []);
+    const onMove = (event: PointerEvent) => {
+      onPointer();
+      if (
+        press?.id === event.pointerId &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) > TAP_SLOP_PX
+      ) {
+        press = null;
+      }
+    };
+    // A tap says its tile once the board has taken it, as a key's arrival
+    // does, unless the tap did more than point. A tap the board refused says
+    // why, with the tile. One that opened orders or a factory's list is said
+    // by the window it opened, and one that set an order going by the action.
+    const onUp = (event: PointerEvent) => {
+      if (press?.id !== event.pointerId) return;
+      const down = press;
+      press = null;
+      const refused = useGameStore.getState().refusal?.count ?? 0;
+      timer = window.setTimeout(() => {
+        const state = useGameStore.getState();
+        const opened =
+          (state.unitActions !== null && state.unitActions !== down.orders) ||
+          (state.productionOptions !== null && state.productionOptions !== down.build) ||
+          document.activeElement?.closest('[role="dialog"]') != null;
+        if (
+          state.hoveredTile === null ||
+          (state.refusal?.count ?? 0) !== refused ||
+          opened ||
+          state.momentCount !== down.moments
+        ) {
+          return;
+        }
+        announce(cursorWords(state.hoveredTile));
+      }, CURSOR_SETTLE_MS);
+    };
+    const onCancel = () => (press = null);
+    window.addEventListener("keydown", onKey, { capture: true });
+    window.addEventListener("pointermove", onMove, { capture: true });
+    window.addEventListener("pointerdown", onDown, { capture: true });
+    window.addEventListener("pointerup", onUp, { capture: true });
+    window.addEventListener("pointercancel", onCancel, { capture: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey, { capture: true });
+      window.removeEventListener("pointermove", onMove, { capture: true });
+      window.removeEventListener("pointerdown", onDown, { capture: true });
+      window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("pointercancel", onCancel, { capture: true });
+    };
+  }, [announce]);
+  // The tile the keyboard's cursor came to, kept from the moment it arrives,
+  // so a tile that changes under a resting cursor is not said again: a unit
+  // arriving there says itself as an action, and the cursor would say over
+  // it. A tile that changes before the cursor has settled is left to the
+  // action too.
+  const arrived = useRef<HoveredTile | null>(null);
   useEffect(() => {
-    if (tile === null || !isKeyed.current || !isBoard(document.activeElement)) return;
+    if (tile === null || !isKeyed.current || !isBoard(document.activeElement)) {
+      arrived.current = null;
+      return;
+    }
+    const at = arrived.current;
+    if (at !== null && at.x === tile.x && at.y === tile.y) return;
+    arrived.current = tile;
+  }, [tile]);
+  useEffect(() => {
+    if (tile === null || arrived.current !== tile) return;
     const timer = window.setTimeout(() => {
-      if (isKeyed.current && isBoard(document.activeElement)) announce(cursorWords(tile));
+      const shown = useGameStore.getState().hoveredTile;
+      if (shown === tile && isKeyed.current && isBoard(document.activeElement)) {
+        announce(cursorWords(tile));
+      }
     }, CURSOR_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [announce, tile]);
@@ -244,11 +337,12 @@ export function useTurnAnnouncer(turn: TurnNow | null) {
 export function useSeenActionAnnouncer(): (
   summary: ActionSummary | null,
   actor: string | null,
+  outcome?: SeenOutcome | null,
 ) => void {
   const announce = useAnnounce({ hasReplace: true });
   return useCallback(
-    (summary: ActionSummary | null, actor: string | null) => {
-      if (summary !== null) announce(seenActionWords(summary, actor));
+    (summary: ActionSummary | null, actor: string | null, outcome: SeenOutcome | null = null) => {
+      if (summary !== null) announce(seenActionWords(summary, actor, outcome));
     },
     [announce],
   );

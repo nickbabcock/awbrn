@@ -7,6 +7,7 @@ import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   asReviewRequest,
+  isReviewMessage,
   initialMatchConnectionMessages,
   MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
@@ -18,7 +19,12 @@ import {
 } from "./match_protocol";
 import { matchSetupSchema } from "./schemas";
 import type { MatchCreateResponse, MatchSetup } from "./schemas";
-import type { ReviewRequest } from "./match_protocol";
+import type {
+  ReviewRequest,
+  ReviewSummariesMessage,
+  ReviewSummariesRequest,
+} from "./match_protocol";
+import { armyNames, SeatSummaries } from "./seat_summaries.ts";
 import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { matchResults, matches } from "#/db/global.ts";
@@ -190,6 +196,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * does.
    */
   private review: WasmMatchReview | null = null;
+  /**
+   * Each seat's log lines said so far, for the review they were read from: a
+   * review rebuilt from the log starts them over.
+   */
+  private seatSummaries: SeatSummaries | null = null;
   /** Memo of the derived clock. `undefined` until a turn boundary is read. */
   private clock: MatchClockState | null | undefined = undefined;
   /**
@@ -266,6 +277,20 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // A question about the match's past is not an order, so it is open to
     // somebody watching as well as to somebody playing.
     const reviewRequest = asReviewRequest(command);
+    if (reviewRequest === null && isReviewMessage(command)) {
+      // Refused as a question about the past, not as a failed order: the page
+      // reads an untied error as its own move refused, and undoes it.
+      const refusal: ReviewSummariesMessage = {
+        type: "reviewSummaries",
+        slotIndex,
+        first: 0,
+        last: -1,
+        lines: [],
+        failed: true,
+      };
+      sendJson(ws, refusal);
+      return;
+    }
     if (reviewRequest) {
       const reviewSetup = this.readSetupEvent();
       if (!reviewSetup) {
@@ -527,9 +552,21 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   ): void {
     if (setup.fogEnabled && slotIndex === null) {
       // Somebody holding no seat in a fogged match was shown no board, so
-      // there is no earlier one to show them, and the outline would tell
-      // them who acted when. The match is not rebuilt to say so.
-      sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+      // there is no earlier one to show them, nor anything their log could
+      // say; nor who acted when. The match is not rebuilt to tell them so.
+      if (request.type === "reviewSummaries") {
+        const { first, last } = request;
+        sendJson(ws, {
+          type: "reviewSummaries",
+          slotIndex,
+          first,
+          last,
+          lines: [],
+          failed: false,
+        } satisfies ReviewSummariesMessage);
+      } else {
+        sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+      }
       return;
     }
     const review = this.loadReview(setup);
@@ -541,6 +578,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     try {
       if (request.type === "reviewOutline") {
         sendJson(ws, { type: "reviewOutline", ...review.outline() });
+        return;
+      }
+      if (request.type === "reviewSummaries") {
+        sendJson(ws, this.reviewSummaries(review, setup, request, slotIndex));
         return;
       }
       const latest = review.latestIndex();
@@ -558,6 +599,41 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         error: failure.error,
       });
       sendJson(ws, { type: "error", message: failure.error.message });
+    }
+  }
+
+  /**
+   * What the asking seat's log says of a run of actions, read from that
+   * seat's own projection alone. `slotIndex` is the seat the connection was
+   * given when it signed in; the request names none. Somebody holding no seat
+   * is answered from the board an open match shows everyone, each unit named
+   * by its army; a fogged match shows them none, and they are told nothing.
+   */
+  private reviewSummaries(
+    review: WasmMatchReview,
+    setup: MatchSetup,
+    request: ReviewSummariesRequest,
+    slotIndex: number | null,
+  ): ReviewSummariesMessage {
+    const { first, last } = request;
+    if (this.seatSummaries?.review !== review) {
+      // The roster's place is the seat a unit's owner names.
+      const seats = setup.players.map(({ factionId }, slotIndex) => ({ slotIndex, factionId }));
+      this.seatSummaries = new SeatSummaries(review, armyNames(seats));
+    }
+    try {
+      return {
+        type: "reviewSummaries",
+        slotIndex,
+        ...this.seatSummaries.read(slotIndex, first, last),
+        failed: false,
+      };
+    } catch (error) {
+      // The run is replayed on a copy, so the review a viewer reads from is
+      // untouched and stays. The page is told the run failed, which it does
+      // not ask again, rather than an error it would take for its own move.
+      console.error("Failed to say a seat's log lines:", { slotIndex, first, last, error });
+      return { type: "reviewSummaries", slotIndex, first, last, lines: [], failed: true };
     }
   }
 

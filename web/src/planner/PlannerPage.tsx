@@ -43,8 +43,6 @@ import {
   Locator,
   useBoardMap,
   useMapFits,
-  OPENING_SCALE,
-  TILE_PX,
   useOpeningView,
   useTableLayout,
 } from "#/matches/components/BoardControls.tsx";
@@ -53,6 +51,7 @@ import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { AttackPreview } from "#/matches/components/AttackPreview.tsx";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
+import { useBoardCover } from "#/matches/components/useBoardCover.ts";
 import { describeTurnResidue } from "#/matches/turn_residue.ts";
 import { teamLabel } from "#/matches/teams.ts";
 import { takePlannerFile } from "#/planner/planner_handoff.ts";
@@ -149,9 +148,16 @@ export function PlannerPage() {
   const areaStrikes = useGameStore((state) => state.areaStrikes);
   const plannerSelection = useGameStore((state) => state.plannerSelection);
   const productionOptions = useGameStore((state) => state.productionOptions);
-  const boardScale = useGameStore((state) => state.boardView?.scale ?? OPENING_SCALE);
   const boardMap = useBoardMap();
   const unitActions = useGameStore((state) => state.unitActions);
+  // The menus work their clearance out from the tile's width as it is drawn,
+  // and follow their tile through the view themselves, so the page does not
+  // draw again on every frame of a drag or a zoom.
+  const orderOptions = unitActions?.options;
+  const ordersClearance = useCallback(
+    (tilePx: number) => menuClearance(tilePx, orderOptions),
+    [orderOptions],
+  );
   const turnReadiness = useGameStore((state) => state.turnReadiness);
   const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
   const [plannerFile, setPlannerFile] = useState<File | null>(null);
@@ -533,6 +539,9 @@ export function PlannerPage() {
     setPress(recent && performance.now() - recent.at < BOARD_PRESS_MAX_AGE_MS ? recent : null);
   }, [openMenu]);
   const menuPresentation = press?.isCoarse || isCompactViewport ? "sheet" : "board";
+  // The orders at the foot of a narrow page cover the board's foot; the
+  // engine keeps the unit's tile above them, as in a match.
+  const coverBoard = useBoardCover(runner);
 
   const factionNames = new Map(
     planner?.summary.players.map((player) => [player.playerId, player.factionName]) ?? [],
@@ -699,7 +708,8 @@ export function PlannerPage() {
       {productionOptions === null || productionSite === undefined ? null : (
         <BuildMenu
           anchor={productionOptions.anchor ?? press}
-          anchorClearance={menuClearance(TILE_PX * boardScale)}
+          anchorClearance={menuClearance}
+          anchorTile={productionSite}
           factionCode={activeArmy?.displayFactionCode ?? "os"}
           funds={activeArmy?.stats.funds ?? null}
           isEnabled
@@ -715,7 +725,8 @@ export function PlannerPage() {
         <UnitActionMenu
           aim={unitActions.aim ?? undefined}
           anchor={unitActions.anchor ?? press}
-          anchorClearance={menuClearance(TILE_PX * boardScale, unitActions.options)}
+          anchorClearance={ordersClearance}
+          anchorTile={unitActions.destination}
           armed={unitActions.armed ?? undefined}
           attacker={unitActions.attacker ?? undefined}
           isEnabled
@@ -734,6 +745,7 @@ export function PlannerPage() {
               reportError(cause, "The order could not be lit.");
             });
           }}
+          onCover={coverBoard}
           onRestoreFocus={focus}
           opensWithCaret={unitActions.opensWithCaret}
           options={unitActions.options}
@@ -780,6 +792,9 @@ export function PlannerPage() {
                   overlay={isBoardMenu ? boardMenus : null}
                   side={isBoardRequested ? <BoardKeys runner={runner} /> : undefined}
                   tableRef={tableRef}
+                  // Said over the table until the engine reports its view, as a
+                  // match and a replay say it; an error that kept it away, instead.
+                  waiting={isBoardRequested ? (error ?? "Loading the board") : null}
                   xstyle={styles.boardTable}
                 />
                 {playerRoster ? <TileInfoBar /> : null}
@@ -1221,7 +1236,10 @@ const styles = stylex.create({
   },
   // The panel's width is kept for a 3:2 board; a phone on its side sets the
   // board's height itself (`gameSurfaceBoard`), and then has width to spare.
+  // A phone's board runs to the panel's edges, so its corners are square, as
+  // a match's are, rather than rounded over the corner tiles.
   boardPanelBoard: {
+    borderRadius: { default: null, [pageLayout.phoneMedia]: 0 },
     maxInlineSize: {
       default: rosterLayout.boardMaxInlineSize,
       [pageLayout.sidewaysPhoneMedia]: "100%",

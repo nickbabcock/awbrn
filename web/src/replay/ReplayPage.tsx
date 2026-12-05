@@ -300,6 +300,7 @@ export function ReplayPage() {
           onDismiss={() => setPlannerFile(null)}
           status="info"
           title="This is a move planner file"
+          xstyle={styles.column}
         />
       ) : null}
       {replayError ? (
@@ -307,6 +308,7 @@ export function ReplayPage() {
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
           description={replayError}
           title="The replay could not be read"
+          xstyle={styles.column}
         />
       ) : null}
       <section
@@ -316,7 +318,7 @@ export function ReplayPage() {
           event.preventDefault();
           void loadFile(event.dataTransfer.files[0] ?? null);
         }}
-        {...stylex.props(styles.empty)}
+        {...stylex.props(styles.column, styles.empty)}
       >
         <HStack as="span" aria-hidden="true" xstyle={styles.art}>
           {/* Raw span: the two units are inline atlas crops. */}
@@ -384,6 +386,13 @@ const styles = stylex.create({
     paddingInline: 0,
     color: awbrnVars.textOnInkStrong,
   },
+  // The drop zone and what is said about the file chosen in it share one
+  // column, centered in the page's.
+  column: {
+    inlineSize: "100%",
+    maxInlineSize: "560px",
+    marginInline: "auto",
+  },
   empty: {
     display: "grid",
     justifyItems: "center",
@@ -393,10 +402,6 @@ const styles = stylex.create({
       default: "260px",
       [pageLayout.phoneMedia]: "220px",
     },
-    // Centered in the page column.
-    inlineSize: "100%",
-    maxInlineSize: "560px",
-    marginInline: "auto",
     paddingBlock: "40px",
     paddingInline: spacingVars["--spacing-6"],
     borderColor: awbrnVars.ink600,

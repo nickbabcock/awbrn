@@ -19,6 +19,7 @@ awbrn-protocol = { path = "../awbrn-protocol" }
 awbrn-types = { path = "../awbrn-types" }
 awbw-types = { path = "../awbw-types" }
 awvm = { path = "../awvm", features = ["typescript"] }
+js-sys.workspace = true
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
 serde_json.workspace = true
