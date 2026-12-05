@@ -9,7 +9,7 @@ use crate::visuals::units::UnderLanding;
 use crate::visuals::{TerrainAtlasResource, UnitAtlasResource};
 use awbrn_bevy::world::{BoardIndex, GameMap, TerrainTile};
 use awbrn_map::editor::{Brush, MapEditor, sample_tile};
-use awbrn_map::{Dimensions, Pos};
+use awbrn_map::{AwbrnMap, Dimensions, Pos};
 use awbrn_types::{AwbwTerrain, GraphicalMovement, GraphicalTerrain, PlayerFaction, Unit, Weather};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -223,20 +223,35 @@ pub(crate) struct Landing {
 }
 
 pub(crate) fn landings(editor: &MapEditor, brush: Brush, pointer: Pos) -> Vec<Landing> {
-    editor
-        .reach(pointer)
-        .into_iter()
-        .map(|(tile, step)| Landing {
+    let reach = editor.reach(pointer);
+    // The ground north of a tile once the stroke has landed. Only a mountain
+    // reads it, and a terrain brush paints the same ground on every image.
+    let ground_north = |tile: Pos| {
+        let north = tile.offset(0, -1)?;
+        if reach.iter().any(|&(reached, _)| reached == north) {
+            brush.sample()
+        } else {
+            editor.map().terrain_at(north)
+        }
+    };
+    reach
+        .iter()
+        .map(|&(tile, step)| Landing {
             tile,
             image: tile != pointer,
-            art: landing_art(brush.for_image(editor.roster(), editor.symmetry(), step)),
+            art: landing_art(
+                brush.for_image(editor.roster(), editor.symmetry(), step),
+                ground_north(tile),
+            ),
         })
         // The pointer's own cursor already says where an eraser lands.
         .filter(|landing| landing.image || landing.art != LandingArt::Bare)
         .collect()
 }
 
-fn landing_art(brush: Brush) -> LandingArt {
+/// How `brush` is drawn on its tile, below `north`, the ground north of it
+/// (`None` on the first row).
+fn landing_art(brush: Brush, north: Option<AwbwTerrain>) -> LandingArt {
     match brush {
         Brush::Unit { unit, faction, .. } => LandingArt::Unit(unit, faction.faction()),
         Brush::Connecting { .. }
@@ -245,6 +260,11 @@ fn landing_art(brush: Brush) -> LandingArt {
         } => brush.sample().map_or(LandingArt::Bare, |sample| {
             LandingArt::Swatch(sample_tile(sample))
         }),
+        // A mountain is drawn stubby or tall by the tile north of it, as the
+        // board will draw it once painted.
+        Brush::Terrain {
+            terrain: AwbwTerrain::Mountain,
+        } => LandingArt::Tile(AwbrnMap::mountain_below(north)),
         brush => brush.sample().map_or(LandingArt::Bare, |sample| {
             LandingArt::Tile(sample_tile(sample))
         }),
@@ -548,6 +568,45 @@ mod tests {
         assert_eq!(
             drawn[1].art,
             LandingArt::Unit(Unit::Infantry, PlayerFaction::BlueMoon)
+        );
+    }
+
+    /// A mountain lands as the board draws it once the stroke is painted:
+    /// stubby on the first row and under a building, and tall under a
+    /// building the same stroke covers with a mountain.
+    #[test]
+    fn a_mountain_lands_as_the_board_will_draw_it() {
+        let mut board = editor(4, 4, Symmetry::MirrorTopBottom);
+        let city = Brush::Property {
+            property: PropertyKind::City,
+            faction: None,
+        };
+        // A city at (2, 1) and its image at (2, 2).
+        board.paint(Pos::new(2, 1), city);
+
+        let drawn_as = |pointer: Pos| {
+            let drawn = landings(&board, mountain(), pointer);
+            let mut painted = board.clone();
+            painted.paint(pointer, mountain());
+            for landing in &drawn {
+                let board_draws = painted.drawn().terrain_at(landing.tile).unwrap();
+                assert_eq!(landing.art, LandingArt::Tile(board_draws), "{landing:?}");
+            }
+            drawn
+                .iter()
+                .map(|landing| (landing.tile, landing.art))
+                .collect::<Vec<_>>()
+        };
+        let stubby = LandingArt::Tile(GraphicalTerrain::StubbyMoutain);
+        let tall = LandingArt::Tile(GraphicalTerrain::Mountain);
+
+        assert_eq!(
+            drawn_as(Pos::new(2, 0)),
+            vec![(Pos::new(2, 0), stubby), (Pos::new(2, 3), stubby)]
+        );
+        assert_eq!(
+            drawn_as(Pos::new(2, 1)),
+            vec![(Pos::new(2, 1), tall), (Pos::new(2, 2), tall)]
         );
     }
 
