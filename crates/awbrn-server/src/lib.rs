@@ -25,7 +25,7 @@ pub use player::PlayerRegistry;
 pub use replay::{ReplayError, reconstruct_from_events};
 pub use results::{MatchResults, SeatOutcome, SeatResult, SeatResultReason};
 pub use review::{Boundary, MatchReview};
-pub use server::GameServer;
+pub use server::{GameServer, ObservedStep};
 pub use state::ServerGameState;
 pub use view::{CaptureEvent, CommandResult, PlayerUpdate, PlayerView, SpectatorView};
 #[cfg(target_family = "wasm")]

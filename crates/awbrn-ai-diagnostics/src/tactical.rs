@@ -124,7 +124,7 @@ impl Agent for TacticalAgent {
         let session = Session::from_observation(view).ok()?;
         let baseline = self.greedy.act(view, budget)?;
         let scored = self.greedy.scored_orders(view)?;
-        let seat = session.state().players.seat(&view.recipient)?;
+        let seat = session.state().players.seat(view.recipient.as_ref()?)?;
         let baseline_exposure = exposure(&session, seat);
         let context = ScoreContext {
             session: &session,

@@ -14,7 +14,12 @@ import {
   remainingMs,
   seatRemainingMs,
 } from "./match_clock.ts";
-import { advanceClockProgress, readClockProgress, startClockProgress } from "./match_clock.ts";
+import {
+  advanceClockProgress,
+  readClockProgress,
+  sameClock,
+  startClockProgress,
+} from "./match_clock.ts";
 import type { ClockAction } from "./match_clock.ts";
 import type { MatchClock } from "./schemas.ts";
 
@@ -203,6 +208,25 @@ describe("match clock", () => {
     }
 
     expect(readClockProgress(progress, 0)).toEqual(computeMatchClock(clock, START, actions, 0, 2));
+  });
+
+  it("reads the same clock after an action that does not end the turn", () => {
+    // Only a turn changing hands moves the clock, so an action inside a turn
+    // gives a watcher no clock to be told about.
+    const progress = startClockProgress(clock, START, 2);
+    advanceClockProgress(progress, endTurn(0, START + DAY));
+    const before = readClockProgress(progress, 1);
+
+    advanceClockProgress(progress, {
+      slotIndex: 1,
+      endsTurn: false,
+      leavesMatch: false,
+      at: START + 2 * DAY,
+    });
+    expect(sameClock(before, readClockProgress(progress, 1))).toBe(true);
+
+    advanceClockProgress(progress, endTurn(1, START + 3 * DAY));
+    expect(sameClock(before, readClockProgress(progress, 0))).toBe(false);
   });
 
   it("counts the commands that close a turn", () => {

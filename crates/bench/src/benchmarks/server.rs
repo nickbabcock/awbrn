@@ -309,8 +309,9 @@ pub fn run_player_view(server: &mut GameServer) -> usize {
     server.player_view(PlayerId(0)).unwrap().units.len()
 }
 
+/// A fogged match has no public board, so it shows a watcher no units.
 pub fn run_spectator_view(server: &mut GameServer) -> usize {
-    server.spectator_view().units.len()
+    server.spectator_view().map_or(0, |view| view.units.len())
 }
 
 #[cfg(test)]
@@ -381,9 +382,10 @@ mod tests {
     fn the_views_are_populated() {
         for fog in [false, true] {
             let mut server = server(DUEL, fog);
-            assert!(
+            assert_eq!(
                 run_spectator_view(&mut server) > 0,
-                "spectator sees nothing"
+                !fog,
+                "a spectator sees the public board, which a fogged match does not have"
             );
             assert!(run_player_view(&mut server) > 0, "player sees nothing");
         }

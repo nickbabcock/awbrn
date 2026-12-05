@@ -33,6 +33,9 @@ pub(crate) fn initialize_live_semantic_world(world: &mut World) {
 /// Put the roster, the player registry and the viewpoint of a played board in
 /// `world`, from the players and the viewer's first observation.
 ///
+/// A seat's observation puts the board behind that seat's eyes. The public
+/// observation a watcher is sent names no recipient, and puts it behind none.
+///
 /// The board itself comes from the first transition, which the caller applies.
 pub(crate) fn seed_live_presentation(
     world: &mut World,
@@ -64,9 +67,11 @@ pub(crate) fn seed_live_presentation(
     world.insert_resource(registry);
     world.insert_resource(knowledge);
     world.insert_resource(awbrn_bevy::replay::ReplayState::default());
-    world.insert_resource(awbrn_bevy::replay::ReplayViewpoint::Player(
-        observation.recipient.clone(),
-    ));
+    // The public board is addressed to nobody, and is watched from no seat.
+    world.insert_resource(match &observation.recipient {
+        Some(recipient) => awbrn_bevy::replay::ReplayViewpoint::Player(recipient.clone()),
+        None => awbrn_bevy::replay::ReplayViewpoint::Spectator,
+    });
 }
 
 pub(crate) fn apply_pending_live_transition(

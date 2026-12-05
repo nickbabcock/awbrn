@@ -126,7 +126,7 @@ fn ensure_every_player_is_represented(
         };
         if !transitions
             .iter()
-            .any(|transition| transition.post.recipient == *id)
+            .any(|transition| transition.post.recipient.as_ref() == Some(id))
         {
             return Err(TransitionApplyError::MissingPlayerTransition(
                 id.to_string(),
@@ -189,7 +189,7 @@ fn collect_owned_units(
             let ObservedUnitRef::Friendly { unit: id } = &unit.reference else {
                 continue;
             };
-            if unit.owner != transition.post.recipient {
+            if transition.post.recipient.as_ref() != Some(&unit.owner) {
                 continue;
             }
             let id = *id;

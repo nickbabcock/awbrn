@@ -49,7 +49,7 @@ impl RecipientObservations {
     pub fn for_player(&self, player: &PlayerId) -> Option<&Observation> {
         self.0
             .iter()
-            .find(|observation| observation.recipient == *player)
+            .find(|observation| observation.recipient.as_ref() == Some(player))
     }
 
     /// Every projection held, in the order they were stored.
@@ -307,7 +307,7 @@ fn restore_spectator_hp(world: &mut World) {
                 .iter()
                 .filter_map(|unit| match (unit.reference, unit.hp) {
                     (ObservedUnitRef::Friendly { unit: id }, ObservedUnitHp::Exact(hp))
-                        if unit.owner == observation.recipient =>
+                        if observation.recipient.as_ref() == Some(&unit.owner) =>
                     {
                         Some((id, hp))
                     }

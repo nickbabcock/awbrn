@@ -128,7 +128,13 @@ fn a_viewpoint_sees_what_its_own_projection_listed() {
 
     let owners = projections
         .iter()
-        .map(|projection| projection.post.recipient.clone())
+        .map(|projection| {
+            projection
+                .post
+                .recipient
+                .clone()
+                .expect("a seat's projection names its recipient")
+        })
         .collect::<Vec<_>>();
     let mut seen_by = Vec::new();
     for owner in &owners {
@@ -299,7 +305,11 @@ fn terrain_memory_follows_the_projections_visibility() {
 
     let mut app = presentation_app(&replay, &map_data);
     apply_observed_transitions(app.world_mut(), &projections).unwrap();
-    let viewer = projections[0].post.recipient.clone();
+    let viewer = projections[0]
+        .post
+        .recipient
+        .clone()
+        .expect("a seat's projection names its recipient");
     app.world_mut()
         .insert_resource(ReplayViewpoint::Player(viewer.clone()));
     refresh_viewer_visibility(app.world_mut());

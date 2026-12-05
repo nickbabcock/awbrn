@@ -2069,12 +2069,22 @@ mod tests {
         let first_seat = first_session
             .state()
             .players
-            .seat(&first.recipient)
+            .seat(
+                first
+                    .recipient
+                    .as_ref()
+                    .expect("the first view has a recipient"),
+            )
             .expect("the first recipient has a seat");
         let second_seat = second_session
             .state()
             .players
-            .seat(&second.recipient)
+            .seat(
+                second
+                    .recipient
+                    .as_ref()
+                    .expect("the second view has a recipient"),
+            )
             .expect("the second recipient has a seat");
         let mut evaluator = Evaluator::new(EvalWeights::FOG);
         let first_breakdown = evaluator.breakdown_in(&first_session, first_seat);

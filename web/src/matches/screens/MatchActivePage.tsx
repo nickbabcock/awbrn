@@ -446,10 +446,11 @@ export function MatchActivePage({
   // The server lets only a signed-in viewer onto the match, so a signed-out
   // one is asked to sign in rather than shown a connection that cannot open.
   const isSignedOut = session === null;
-  const { reconnect, sendMessage, status } = useMatchWebSocket(
+  const { isSuperseded, reconnect, sendMessage, status } = useMatchWebSocket(
     matchId,
     handleMatchMessage,
     !isSignedOut,
+    joinSlug,
   );
   // Until a connection has opened, waiting on one is not a problem: the first
   // connection reads in Text on ink 2, and warn means a connection that
@@ -959,6 +960,7 @@ export function MatchActivePage({
         isPlayer={isPlayer}
         isResigning={isResigning}
         isReviewing={isReviewing}
+        isSuperseded={isSuperseded}
         isTurnReadinessKnown={turnReadiness !== undefined}
         isTurnSpent={turnResidue === null}
         isViewerOut={isViewerOut}
@@ -1137,6 +1139,7 @@ function ActiveMatchScreen({
   isPlayer,
   isResigning,
   isReviewing,
+  isSuperseded,
   isTurnReadinessKnown,
   isTurnSpent,
   isViewerOut,
@@ -1175,6 +1178,8 @@ function ActiveMatchScreen({
   isPlayer: boolean;
   isResigning: boolean;
   isReviewing: boolean;
+  /** The server closed this tab's connection because others are open. */
+  isSuperseded: boolean;
   isTurnReadinessKnown: boolean;
   isTurnSpent: boolean;
   isViewerOut: boolean;
@@ -1412,6 +1417,13 @@ function ActiveMatchScreen({
       {connection === "refused" ? (
         <MatchNotice action={tryAgainKey(reconnect)} title="The match could not be reached" />
       ) : null}
+      {isSuperseded ? (
+        <MatchNotice
+          action={tryAgainKey(reconnect)}
+          description="It was closed here because it is open in too many other tabs."
+          title="The match is open elsewhere"
+        />
+      ) : null}
       {matchError ? (
         <MatchNotice
           action={
@@ -1445,6 +1457,7 @@ function ActiveMatchScreen({
   const hasNotice =
     connection === "signedOut" ||
     connection === "refused" ||
+    isSuperseded ||
     boardError !== null ||
     matchError !== null ||
     reviewError !== null;

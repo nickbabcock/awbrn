@@ -548,7 +548,7 @@ impl ProducerUsabilityExtractor {
         let recipient_team = observation
             .players
             .iter()
-            .find(|player| observed_player_id(player) == &observation.recipient)
+            .find(|player| observation.recipient.as_ref() == Some(observed_player_id(player)))
             .map(observed_player_team);
 
         for (index, (position, tile)) in observation.board.iter().enumerate() {

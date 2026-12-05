@@ -6,7 +6,32 @@ use awbrn_game::{
 };
 use awbrn_map::Pos;
 use awbrn_types::{PlayerFaction, Unit};
-use awvm::semantic::{AwbwVisibility, Observation, observe};
+use awvm::semantic::{AwbwVisibility, Observation, ObservedTransition, observe, observe_public};
+
+/// One action as each audience is entitled to see it.
+#[derive(Clone, Debug)]
+pub struct ObservedStep {
+    /// Every seat's own projection, in slot order.
+    pub seats: Vec<(PlayerId, ObservedTransition)>,
+    /// The projection for somebody who holds no seat. A fogged match shows
+    /// them nothing, so it has none.
+    pub public: Option<ObservedTransition>,
+}
+
+impl ObservedStep {
+    /// The projection one viewer is entitled to: their seat's own, or the
+    /// public one when they hold no seat.
+    pub fn for_viewer(&self, viewer: Option<PlayerId>) -> Option<&ObservedTransition> {
+        match viewer {
+            Some(player) => self
+                .seats
+                .iter()
+                .find(|(seat, _)| *seat == player)
+                .map(|(_, transition)| transition),
+            None => self.public.as_ref(),
+        }
+    }
+}
 
 /// Authoritative game server driven by AWVM.
 ///
@@ -57,8 +82,9 @@ impl GameServer {
         self.exits
             .observe(self.authority.state(), &transition.events);
         // Discard the result, but advance recipient ID allocators. This keeps
-        // opaque IDs equal between replay and live servers.
-        view::build_command_result(&self.authority, &transition, &mut self.unit_ids);
+        // opaque IDs equal between replay and live servers. Nobody is answered,
+        // so the public projection, which allocates nothing, is not built.
+        view::build_seat_results(&self.authority, &transition, &mut self.unit_ids);
         Ok(())
     }
 
@@ -67,14 +93,17 @@ impl GameServer {
     pub fn replay_stored_action_event_observations(
         &mut self,
         event: &StoredActionEvent,
-    ) -> Result<Vec<(PlayerId, awvm::semantic::ObservedTransition)>, ReplayEventError> {
+    ) -> Result<ObservedStep, ReplayEventError> {
         let transition =
             self.authority
                 .execute_recorded(event.player, &event.command, &event.random)?;
         self.exits
             .observe(self.authority.state(), &transition.events);
         let result = view::build_command_result(&self.authority, &transition, &mut self.unit_ids);
-        Ok(result.observed_transitions)
+        Ok(ObservedStep {
+            seats: result.observed_transitions,
+            public: result.public_transition,
+        })
     }
 
     /// Return the opening observation for every player in slot order.
@@ -129,27 +158,30 @@ impl GameServer {
         observe(&AwbwVisibility, self.authority.state(), &recipient).ok()
     }
 
-    /// The player slot whose recipient projection stands in for the spectator
-    /// view. Callers that pair an observation with a transition must use this
-    /// slot for both.
-    pub fn spectator_player(&self) -> Option<PlayerId> {
-        if self.authority.state().settings.fog {
+    /// The board as somebody who holds no seat may see it.
+    ///
+    /// That is the public projection, which is the same whichever seat is
+    /// asked about and holds nothing only a team may know: no hidden Sub or
+    /// Stealth, no cargo, and no HP a commander hides. A fogged match has
+    /// none, because it would show a watcher nothing but the map.
+    pub fn spectator_observation(&self) -> Option<Observation> {
+        let state = self.authority.state();
+        if state.settings.fog {
             return None;
         }
-        self.authority.players().next()
+        match observe_public(&AwbwVisibility, state) {
+            Ok(observation) => Some(observation),
+            Err(error) => {
+                tracing::error!(%error, "failed to project the public board");
+                None
+            }
+        }
     }
 
-    /// A non-fog spectator may use any recipient projection: all board and unit
-    /// facts are public when fog is disabled. Fog matches have no spectator
-    /// projection, because every recipient view hides something.
-    pub fn spectator_observation(&self) -> Option<Observation> {
-        self.spectator_player()
-            .and_then(|player| self.player_observation(player))
-    }
-
-    /// Get the full public state for a non-fog spectator.
-    pub fn spectator_view(&self) -> SpectatorView {
-        view::build_spectator_view(&self.authority)
+    /// [`Self::spectator_observation`] in the compatibility vocabulary.
+    pub fn spectator_view(&self) -> Option<SpectatorView> {
+        self.spectator_observation()
+            .map(|observation| view::build_spectator_view(&self.authority, &observation))
     }
 
     pub fn has_player(&self, player: PlayerId) -> bool {

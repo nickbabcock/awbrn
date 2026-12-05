@@ -10,7 +10,7 @@ use awbrn_ai::{HARD_V2, profile};
 use awbrn_map::{AwbrnMap, Dimensions, Pos};
 use awbrn_server::{
     Co, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, StoredActionEvent,
-    reconstruct_from_events, review::transition_for,
+    reconstruct_from_events,
 };
 use awbrn_types::{Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property};
 
@@ -179,7 +179,7 @@ fn a_single_step_forward_reports_the_action_it_took() {
         .expect("the first action is reachable")
         .expect("a single step reports the action it took");
     assert!(
-        transition_for(&observed, p1()).is_some(),
+        observed.for_viewer(Some(p1())).is_some(),
         "the seat that acted has to be shown what it did"
     );
 

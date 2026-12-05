@@ -154,6 +154,18 @@ export function readClockProgress(progress: ClockProgress, activeSlot: number): 
   };
 }
 
+/** Whether two readings of a match's clock say the same thing. */
+export function sameClock(a: MatchClockState, b: MatchClockState): boolean {
+  const slots = Object.keys(a.banksMs);
+  return (
+    a.activeSlot === b.activeSlot &&
+    a.turnStartedAt === b.turnStartedAt &&
+    a.deadlineAt === b.deadlineAt &&
+    slots.length === Object.keys(b.banksMs).length &&
+    slots.every((slot) => a.banksMs[Number(slot)] === b.banksMs[Number(slot)])
+  );
+}
+
 /**
  * Read every seat's clock from the recorded actions.
  *
