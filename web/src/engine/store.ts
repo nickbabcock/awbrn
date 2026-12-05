@@ -2,11 +2,13 @@ import { create } from "zustand";
 import type {
   AreaStrikesPreviewed,
   AttackPreviewChanged,
+  BoardMoment,
   BoardView,
   PlannerSelectedUnit,
   ReplayPositionChanged,
   ReplayViewpointChanged,
   PlayerRosterSnapshot,
+  RefusalReason,
   ProductionOptionsChanged,
   HoveredTile,
   InspectedUnitReadout,
@@ -43,6 +45,24 @@ interface GameState {
   plannerSelection: PlannerSelectedUnit | null;
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
+  /** The last tile the board would not send a unit to, and why, or null. */
+  refusal: BoardRefusal | null;
+  /**
+   * The last turn that began or power that went up as the board showed it,
+   * or null. `count` tells two alike apart.
+   */
+  moment: (BoardMoment & { count: number }) | null;
+}
+
+/**
+ * A tile the board would not send a unit to, and the engine's reason why;
+ * `count` tells two refusals of one tile apart.
+ */
+export interface BoardRefusal {
+  x: number;
+  y: number;
+  reason: RefusalReason;
+  count: number;
 }
 
 interface GameActions {
@@ -60,6 +80,8 @@ interface GameActions {
   setAreaStrikes: (areaStrikes: AreaStrikesPreviewed | null) => void;
   setPlannerSelection: (plannerSelection: PlannerSelectedUnit | null) => void;
   setBoardView: (boardView: BoardView | null) => void;
+  refuse: (refusal: Omit<BoardRefusal, "count">) => void;
+  markMoment: (moment: BoardMoment) => void;
   reset: () => void;
 }
 
@@ -78,6 +100,8 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
+  refusal: null,
+  moment: null,
   actions: {
     setCurrentDay: (day) => set({ currentDay: day }),
     setPlayerRoster: (playerRoster) => set({ playerRoster }),
@@ -93,6 +117,10 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setAreaStrikes: (areaStrikes) => set({ areaStrikes }),
     setPlannerSelection: (plannerSelection) => set({ plannerSelection }),
     setBoardView: (boardView) => set({ boardView }),
+    refuse: (refusal) =>
+      set((state) => ({ refusal: { ...refusal, count: (state.refusal?.count ?? 0) + 1 } })),
+    markMoment: (moment) =>
+      set((state) => ({ moment: { ...moment, count: (state.moment?.count ?? 0) + 1 } })),
     reset: () =>
       set({
         currentDay: 1,
@@ -109,6 +137,8 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
         areaStrikes: null,
         plannerSelection: null,
         boardView: null,
+        refusal: null,
+        moment: null,
       }),
   },
 }));

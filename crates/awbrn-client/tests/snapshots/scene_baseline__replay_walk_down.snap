@@ -4,10 +4,11 @@ expression: render_scene(&mut app)
 ---
 camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
-layout textures/ui.png 241x241 frames=77
+layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
-drawn=800
-fog at=(-144,136,2)
+layout textures/units_spent.png 1598x206 frames=512
+drawn=805
+fog at=(-144,136,0)
 fog ........#.###.#####
 fog .......#...#####.##
 fog .............###### x2
@@ -25,31 +26,36 @@ fog .........#...######
 fog #....#.####.#######
 fog .....##############
 fog ##..###############
-MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(304,304) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(304,304) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,-1)
+Sprite | textures/ui.png#2:Arrow_Curved.png[223,177,16,16] rgba(0.06,0.05,0.08,1) shown at=(32,-39,3.32) rot=(0,0,180)
+Sprite | textures/ui.png#2:Arrow_Curved.png[223,177,16,16] rgba(0.06,0.05,0.08,1) shown at=(31,-40,3.31) rot=(0,0,180)
+Sprite | textures/ui.png#2:Arrow_Curved.png[223,177,16,16] white shown at=(32,-40,3.6) rot=(0,0,180)
+Sprite | textures/ui.png#2:Arrow_Curved.png[223,177,16,16] rgba(0.06,0.05,0.08,1) shown at=(33,-40,3.3) rot=(0,0,180)
+Sprite | textures/ui.png#2:Arrow_Curved.png[223,177,16,16] rgba(0.06,0.05,0.08,1) shown at=(32,-41,3.33) rot=(0,0,180)
 Sprite | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(32,-55,3.32)
 Sprite | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(31,-56,3.31)
 Sprite | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] white shown at=(32,-56,3.6)
 Sprite | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(33,-56,3.3)
 Sprite | textures/ui.png#3:Arrow_Tip.png[216,101,16,16] rgba(0.06,0.05,0.08,1) shown at=(32,-57,3.33)
-terrain y=0 at=(-144,144,1)         98   22   94  583  597  579  579  579   33  579  579  579  669  100  583  597  579   33   28
-terrain y=1 at=(-144,128,1.001)     25   94  664  590  575  100    1    3   18   92   19    2    1    3  640  632   92  583   28
-terrain y=2 at=(-144,112,1.002)     94  662    3  642  632    1    2   18   20    1   16    1   92   22   15   15   23  583   33
-terrain y=3 at=(-144,96,1.003)     571   33  571    8    1    3    1   92    1  194   16    1    1   16    1    3   16  672  598
-terrain y=4 at=(-144,80,1.004)      28   28  597   13   11    4    8   16    1    0   92    1    3   21   92    1   21   92  583
-terrain y=5 at=(-144,64,1.005)     597  579  671  194    5  102    5   16    3   18   20    1    1    1    1    1    1  646   33
-terrain y=6 at=(-144,48,1.006)       5  100    7   27   13   27    9   21   92   20    1    1   92   19    3   18  260  622   28
-terrain y=7 at=(-144,32,1.007)      10   27    9   25   15   23    1    3    1    1    1    3    1   21   15   20    1  656  598
-terrain y=8 at=(-144,16,1.008)      18   15   92   20    1   16    1    1  612  608  604    1    1    1    1    2    1    3  672
+terrain y=0 at=(-144,144,1)         98   22   94  583  597  579  579  579  #33  579 #579 #579 #669  100 #583 #597 #579  #33  #28
+terrain y=1 at=(-144,128,1.001)     25   94  664  590  575  100    1   #3   18   92   19   #2   #1   #3 #640 #632   92 #583  #28
+terrain y=2 at=(-144,112,1.002)     94  662    3  642  632    1    2   18   20    1   16    1   92  #22  #15  #15  #23 #583  #33
+terrain y=3 at=(-144,96,1.003)     571   33  571    8    1    3    1   92    1  194   16    1    1  #16   #1   #3  #16 #672 #598
+terrain y=4 at=(-144,80,1.004)      28   28  597   13   11    4    8   16    1    0   92    1   #3  #21   92    1   21   92 #583
+terrain y=5 at=(-144,64,1.005)     597 #579 #671 #194    5  102    5   16    3   18   20   #1   #1    1    1    1    1  646  #33
+terrain y=6 at=(-144,48,1.006)      #5  100   #7   27  #13   27    9   21   92   20   #1    1   92   19    3   18  260  622   28
+terrain y=7 at=(-144,32,1.007)     #10  #27    9   25   15   23    1   #3    1    1    1   #3    1   21   15   20    1  656  598
+terrain y=8 at=(-144,16,1.008)     #18   15   92   20    1   16    1    1  612  608  604    1    1    1    1    2    1   #3  672
 terrain y=9 at=(-144,0,1.009)       92    1    1    3    1   92    3    1  620  286  620    1    3  167    1    3    1    1  167
 terrain y=10 at=(-144,-16,1.01)    663    3    1    2    1    1    1    1  624  608  616    1    1   16    1   18  167   15   20
-terrain y=11 at=(-144,-32,1.011)   596  645    1   18   15   19    1    3    1    1    1    3    1   25   15   23    7   27    8
-terrain y=12 at=(-144,-48,1.012)    28  621  260   20    3   21   34    1    1   18  167   19    7   27   11   27    9   37    5
-terrain y=13 at=(-144,-64,1.013)    33  653    1    1    1    1    1    1   18   20    3   16    5  180    5  194  674  571  595
-terrain y=14 at=(-144,-80,1.014)   575   92   19    1   34   19    3    1  167    2    1   16   10    4   13   11  595   28   28
-terrain y=15 at=(-144,-96,1.015)   596  663   16    3    1   16    1    1   16  194    1  167    1    3    1   10  579   33  579
-terrain y=16 at=(-144,-112,1.016)   33  575   25   15   15   24  167    1   16    1   18   20    2    1  638  633    3  668  170
-terrain y=17 at=(-144,-128,1.017)   28  575  167  638  629    3    1    2   21   34   20    3    1   37  583  592  661   35   23
-terrain y=18 at=(-144,-144,1.018)   28   33  571  595  575   37  666  571  571  571   33  571  571  571  595  575  170   24   36
+terrain y=11 at=(-144,-32,1.011)   596  645    1   18   15   19    1    3    1    1    1    3    1   25   15   23    7   27   #8
+terrain y=12 at=(-144,-48,1.012)    28  621  260   20    3   21   34    1    1   18  167   19    7   27   11   27    9  #37   #5
+terrain y=13 at=(-144,-64,1.013)   #33  653    1    1    1    1    1    1   18   20   #3   16    5  180    5  194 #674 #571 #595
+terrain y=14 at=(-144,-80,1.014)   575   92   19    1   34   19   #3    1  167    2    1   16   10    4  #13  #11 #595  #28  #28
+terrain y=15 at=(-144,-96,1.015)   596  663   16    3    1   16    1    1   16 #194    1  167    1   #3   #1  #10 #579  #33 #579
+terrain y=16 at=(-144,-112,1.016)  #33  575   25   15   15  #24  167   #1  #16   #1  #18   20   #2   #1 #638 #633   #3 #668 #170
+terrain y=17 at=(-144,-128,1.017)   28  575  167  638  629   #3   #1   #2  #21  #34  #20   #3   #1  #37 #583 #592 #661  #35  #23
+terrain y=18 at=(-144,-144,1.018)  #28  #33  571  595 #575  #37 #666 #571 #571 #571  #33 #571 #571 #571 #595 #575 #170  #24  #36
 TileCursor | textures/ui.png#43:Effects/TileCursor.png[205,214,26,26] white hidden at=(0,0,10)
 Unit u187895860 @1,2 | textures/units.png#5621[1326,2263,23,24] white shown at=(-131.5,108,4.002)
 Unit u187895861 @5,1 | textures/units.png#5603[876,2263,23,24] white shown at=(-67.5,124,4.001)
@@ -59,13 +65,13 @@ Unit u187896180 @12,11 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] 
 Unit u187940865 @15,8 | textures/units.png#5416[1001,2185,23,24] white shown at=(92.5,12,4.008)
 Unit u187940865 @15,8 > Health | textures/ui.png#49:Healthv2/2.png[231,11,8,7] white shown at=(100,3.5,5.0085)
 Unit u187941788 @2,15 | textures/units.png#5459[476,2211,23,24] white shown at=(-115.5,-100,4.015)
-Unit u187943156 @13,12 | textures/units.png#5528[601,2237,23,24] white shown at=(28.5,-43.983,4.0122)
+Unit u187943156 @13,12 | textures/units.png#5532[701,2237,23,24] white flip_x anchor=(-0.3043,0) shown at=(42.443,-36,4.0112)
 Unit u187943158 @5,9 | textures/units.png#5416[1001,2185,23,24] white shown at=(-67.5,-4,4.009)
 Unit u187943158 @5,9 > Health | textures/ui.png#55:Healthv2/8.png[189,54,8,7] white shown at=(-60,-12.5,5.0095)
-Unit u187944240 @16,6 | textures/units.png#5415[976,2185,23,24] rgba(0.67,0.67,0.67,1) shown at=(108.5,44,4.006)
-Unit u187944241 @14,7 | textures/units.png#5415[976,2185,23,24] rgba(0.67,0.67,0.67,1) shown at=(76.5,28,4.007)
+Unit u187944240 @16,6 | textures/units_spent.png#475[676,183,23,24] white shown at=(108.5,44,4.006)
+Unit u187944241 @14,7 | textures/units_spent.png#475[676,183,23,24] white shown at=(76.5,28,4.007)
 Unit u187944243 @12,9 | textures/units.png#5416[1001,2185,23,24] white shown at=(44.5,-4,4.009)
-Unit u187954482 @11,11 | textures/units.png#5471[776,2211,23,24] rgba(0.67,0.67,0.67,1) shown at=(28.5,-36,4.011)
+Unit u187954482 @11,11 | textures/units_spent.png#479[776,183,23,24] white shown at=(28.5,-36,4.011)
 Unit u187954482 @11,11 > Health | textures/ui.png#56:Healthv2/9.png[135,54,8,7] white shown at=(36,-44.5,5.0115)
 Unit u187989579 @5,12 | textures/units.png#1426[451,573,23,24] white shown at=(-67.5,-52,4.012)
 Unit u187990063 @8,12 | textures/units.png#5459[476,2211,23,24] white shown at=(-19.5,-52,4.012)

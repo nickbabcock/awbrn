@@ -587,9 +587,33 @@ fn start_typed_movement_animation(
     let Some(entity) = entity_for_observed_unit(unit, origin, world) else {
         return false;
     };
-    let Some(animation) = UnitPathAnimation::new(path.clone()) else {
+    let Some(mut animation) = UnitPathAnimation::new(path.clone()) else {
         return false;
     };
+    // An archive walks at the speed the viewer chose.
+    if world
+        .get_resource::<State<crate::core::GameMode>>()
+        .is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay)
+        && let Some(playback) =
+            world.get_resource::<crate::modes::replay::playback::ReplayPlayback>()
+        && let Some(motion) = super::navigation::UnitPathMotion::with_speed(
+            path.len() - 1,
+            playback.speed.walk_factor(),
+        )
+    {
+        animation.total_duration = motion.duration();
+        animation.motion = motion;
+    }
+    animation.wait = crate::modes::replay::beats::camera_arrival(world);
+    // With less motion the route shows a moment with the unit at its start,
+    // and the unit then stands at the end of it.
+    if world
+        .get_resource::<crate::features::ReducedMotion>()
+        .is_some_and(|reduced| reduced.0)
+    {
+        animation.wait = animation.wait.max(super::navigation::STILL_ROUTE_SHOWN);
+        animation.cut = true;
+    }
     // A move the viewer could watch nowhere reports an empty path and was
     // already rejected above, so the state change applies without motion.
     let arrow_path = typed_path_for_current_view(&path);

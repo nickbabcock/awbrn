@@ -68,6 +68,23 @@ const SPARK: [UiFrame; 3] = [
     UiFrame::EffectsHit2,
 ];
 const RETICLE: [UiFrame; 1] = [UiFrame::EffectsTarget];
+/// The circle a CO power's ring opens with, then its sparkles.
+const POWER_RING: [UiFrame; 9] = [
+    UiFrame::EffectsPowerSelectCircle,
+    UiFrame::EffectsPowerSelect0,
+    UiFrame::EffectsPowerSelect1,
+    UiFrame::EffectsPowerSelect2,
+    UiFrame::EffectsPowerSelect3,
+    UiFrame::EffectsPowerSelect4,
+    UiFrame::EffectsPowerSelect5,
+    UiFrame::EffectsPowerSelect6,
+    UiFrame::EffectsPowerSelect7,
+];
+
+/// How long each frame of a power's ring shows. The source tool plays its
+/// circle and sparkles over 775 ms; a ring here is the whole of one unit's
+/// part in a moment held to 600 ms, so it plays them at 300 ms.
+pub const POWER_RING_FRAME: Duration = Duration::from_millis(33);
 const DIGITS: [[UiFrame; 1]; 10] = [
     [UiFrame::Health0],
     [UiFrame::Health1],
@@ -97,6 +114,10 @@ pub fn explosion_length(domain: UnitDomain) -> Duration {
 }
 
 /// How long the spark a shot lands with shows.
+pub fn power_ring_length() -> Duration {
+    POWER_RING_FRAME * POWER_RING.len() as u32
+}
+
 pub fn spark_length() -> Duration {
     EFFECT_FRAME * SPARK.len() as u32
 }
@@ -120,6 +141,8 @@ pub struct EffectsEnabled;
 /// two overlapping effects is drawn on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectKind {
+    /// The ring a CO power plays on each of its army's units.
+    PowerRing,
     Explosion,
     Spark,
     Reticle,
@@ -137,6 +160,7 @@ impl EffectKind {
     /// share a depth.
     fn depth(self) -> f32 {
         match self {
+            EffectKind::PowerRing => 0.0,
             EffectKind::Explosion => 0.1,
             EffectKind::Spark => 0.3,
             EffectKind::Reticle => 0.5,
@@ -153,7 +177,7 @@ impl EffectKind {
         match self {
             // 32 texels square, standing on the bottom of the tile.
             EffectKind::Explosion => Vec2::new(0.0, 8.0),
-            EffectKind::Spark | EffectKind::Reticle => Vec2::ZERO,
+            EffectKind::PowerRing | EffectKind::Spark | EffectKind::Reticle => Vec2::ZERO,
             // Eight texels wide, the count across the top of the tile.
             EffectKind::Digit { column, width } => Vec2::new(
                 (f32::from(column) - f32::from(width.saturating_sub(1)) / 2.0) * 8.0,
@@ -167,6 +191,7 @@ impl EffectKind {
     /// Half the sprite's size, in world units.
     fn half_size(self) -> Vec2 {
         match self {
+            EffectKind::PowerRing => Vec2::splat(32.0),
             EffectKind::Explosion => Vec2::splat(16.0),
             EffectKind::Spark => Vec2::splat(7.0),
             EffectKind::Reticle => Vec2::splat(13.0),
@@ -203,6 +228,15 @@ impl BoardEffect {
             travel: Duration::ZERO,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
+        }
+    }
+
+    /// A flipbook played once, at `frame_time` a frame.
+    pub fn flipbook_every(frames: &'static [UiFrame], at: Vec2, frame_time: Duration) -> Self {
+        Self {
+            frame_time,
+            lifetime: frame_time * frames.len() as u32,
+            ..Self::flipbook(frames, at)
         }
     }
 
@@ -290,6 +324,17 @@ pub fn effect_depth(kind: EffectKind, tile: Pos) -> f32 {
         + f32::from(tile.x) * 0.000_01
 }
 
+/// The ring a CO power plays on a unit of its army: centered on the unit's
+/// tile, even where it reaches past the edge of the board, so it rings the
+/// unit and not a tile beside it.
+pub fn power_ring(tile: Pos, game_map: &GameMap) -> (BoardEffect, f32) {
+    let at = tile_center_world_position(tile, game_map).to_vec2();
+    (
+        BoardEffect::flipbook_every(&POWER_RING, at, POWER_RING_FRAME),
+        effect_depth(EffectKind::PowerRing, tile),
+    )
+}
+
 /// The spark a shot lands with, a building changes hands with, or a new unit
 /// arrives with.
 pub fn spark(tile: Pos, game_map: &GameMap) -> (BoardEffect, f32) {
@@ -324,6 +369,10 @@ pub fn reticle(from: Pos, to: Pos, travel: Duration, game_map: &GameMap) -> (Boa
 
 /// The reticle resting on a tile, the mark a reduced-motion board shows a
 /// shot with.
+///
+/// It stays long enough to be read, so it lies under the units rather than
+/// over them: the unit it marks, and the HP digit the shot changed, show
+/// through its middle.
 pub fn reticle_mark(tile: Pos, lifetime: Duration, game_map: &GameMap) -> (BoardEffect, f32) {
     (
         BoardEffect::still(
@@ -331,8 +380,14 @@ pub fn reticle_mark(tile: Pos, lifetime: Duration, game_map: &GameMap) -> (Board
             effect_anchor(EffectKind::Reticle, tile, game_map),
             lifetime,
         ),
-        effect_depth(EffectKind::Reticle, tile),
+        still_mark_depth(tile),
     )
+}
+
+/// The depth a still mark draws at over `tile`: above the terrain, the fog,
+/// the move range and a walked course, below every unit.
+fn still_mark_depth(tile: Pos) -> f32 {
+    f32::from(DrawLayer::UNIT) - 0.2 + f32::from(tile.y) * 0.001 + f32::from(tile.x) * 0.000_01
 }
 
 /// `value` written across the top of `tile` for `lifetime`, a digit an
@@ -428,6 +483,16 @@ impl Plugin for EffectsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_mark_lies_under_the_units_and_their_digits() {
+        // The far corner of a large map, where the row offsets are greatest.
+        let corner = Pos::new(60, 60);
+        let mark = still_mark_depth(corner);
+        assert!(mark < f32::from(DrawLayer::UNIT), "{mark}");
+        // Above a walked course, whose fill lies at one depth on every row.
+        assert!(still_mark_depth(Pos::new(0, 0)) > f32::from(DrawLayer::MOVE_RANGE_OVERLAY) + 0.6);
+    }
 
     #[test]
     fn explosions_play_at_the_source_tools_lengths() {

@@ -764,7 +764,12 @@ pub struct MatchReviewBoundary {
 ///
 /// This is what turn-by-turn navigation is spelled against, so it carries no
 /// board: a whole match's outline stays smaller than one board would be.
+///
+/// An absent seat is sent as `null`, as its boundaries' types say, and not
+/// left out: the outline goes on to the page as JSON, which drops the
+/// `undefined` a missing value would otherwise be.
 #[derive(Debug, Tsify, Serialize)]
+#[tsify(missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewOutline {
     pub boundaries: Vec<MatchReviewBoundary>,

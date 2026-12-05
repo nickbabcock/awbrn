@@ -78,7 +78,7 @@ export function TileInfoBar() {
   const inspected = useReachUnlessAiming();
   const isCoarsePointer = useMediaQuery(COARSE_POINTER_MEDIA);
   const windowRef = useRef<HTMLDivElement>(null);
-  const dock = useReadoutDock(windowRef);
+  const dock = useReadoutDock(windowRef, tile);
 
   // The window stays in the board's markup even with nothing to say, because
   // it is what the docking watch is measured against.
@@ -545,14 +545,31 @@ function Resource({
 /**
  * Which corner the readout stands in.
  *
- * The window keeps the leading corner and gives it up only while the pointer is
- * working in it, which is what the source game does with the same readout. The
- * decision is made from the pointer rather than from the readout's own bounds,
- * because a window that moves out of its own way would move straight back and
- * flicker between the two corners.
+ * The window keeps the leading corner and gives it up only while the pointer,
+ * or the tile being read, is in it, which is what the source game does with
+ * the same readout. A keyboard moves the tile without the pointer, and the
+ * window must not cover the tile it describes. The decision is made from the
+ * pointer and the tile rather than from the readout's own bounds, because a
+ * window that moves out of its own way would move straight back and flicker
+ * between the two corners.
  */
-function useReadoutDock(windowRef: RefObject<HTMLElement | null>): "start" | "end" {
+function useReadoutDock(
+  windowRef: RefObject<HTMLElement | null>,
+  tile: { x: number; y: number } | null,
+): "start" | "end" {
   const [dock, setDock] = useState<"start" | "end">("start");
+  // A boolean, so the readout redraws when the tile crosses into the corner
+  // rather than on every frame the camera moves.
+  const isTileHome = useGameStore((state) => {
+    const view = state.boardView?.view;
+    return (
+      tile !== null &&
+      view !== undefined &&
+      view.width > 0 &&
+      view.height > 0 &&
+      isHomeCorner((tile.x + 0.5 - view.x) / view.width, (tile.y + 0.5 - view.y) / view.height)
+    );
+  });
 
   useEffect(() => {
     // The readout is positioned inside the board frame it was rendered into.
@@ -565,9 +582,10 @@ function useReadoutDock(windowRef: RefObject<HTMLElement | null>): "start" | "en
       const bounds = surface.getBoundingClientRect();
       if (bounds.width === 0 || bounds.height === 0) return;
 
-      const inHomeCorner =
-        (event.clientX - bounds.left) / bounds.width < HOME_CORNER_INLINE &&
-        (event.clientY - bounds.top) / bounds.height > HOME_CORNER_BLOCK;
+      const inHomeCorner = isHomeCorner(
+        (event.clientX - bounds.left) / bounds.width,
+        (event.clientY - bounds.top) / bounds.height,
+      );
       setDock(inHomeCorner ? "end" : "start");
     };
     const goHome = () => setDock("start");
@@ -583,7 +601,12 @@ function useReadoutDock(windowRef: RefObject<HTMLElement | null>): "start" | "en
     };
   }, [windowRef]);
 
-  return dock;
+  return isTileHome ? "end" : dock;
+}
+
+/** Whether a point, as fractions of the board across and down, is in the readout's corner. */
+function isHomeCorner(across: number, down: number): boolean {
+  return across < HOME_CORNER_INLINE && down > HOME_CORNER_BLOCK;
 }
 
 function terrainLabel(tile: HoveredTile): string {

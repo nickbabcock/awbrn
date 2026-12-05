@@ -22,6 +22,7 @@ use awbrn_types::{GraphicalTerrain, UnitExt};
 use bevy::ecs::system::SystemParam;
 use bevy::input::{ButtonState, mouse::MouseButtonInput, touch::TouchPhase};
 use bevy::prelude::*;
+use std::time::Duration;
 
 /// Component to mark the currently selected tile
 #[derive(Component, Debug)]
@@ -145,11 +146,62 @@ struct ActivePointer {
     /// release so the release cannot be read as a tap.
     abandoned: bool,
     coarse: bool,
+    /// How long the press has rested before it began to drag; see
+    /// [`PointerState::rested`].
+    rested: Duration,
+    /// The board clock at the last frame that saw the press.
+    seen_at: Duration,
+}
+
+/// The most of one frame that counts toward a press's rest. A frame that
+/// stalls (a resize, a layout change on the first touch) cannot pass for a
+/// rest the player never made, because the press and the drag after it may
+/// both land on either side of the one long frame.
+const REST_PER_FRAME: Duration = Duration::from_millis(100);
+
+/// A press resting where it came down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RestingPress {
+    /// Where on the board it came down, if on the board.
+    pub(crate) point: Option<BoardPoint>,
+    /// How long it has rested, counted frame by frame, each frame up to
+    /// [`REST_PER_FRAME`], so it is time the board saw the press still.
+    pub(crate) rested: Duration,
+    pub(crate) coarse: bool,
 }
 
 #[derive(Resource, Debug, Default)]
 pub(crate) struct PointerState {
     primary: Option<ActivePointer>,
+    /// How long the press rested before the last drag it began; kept past the
+    /// release, so a drag that starts and ends in one frame is read as well.
+    drag_rest: Duration,
+}
+
+impl PointerState {
+    /// The press under way while it rests: not once it drags or a second
+    /// contact abandons it.
+    pub(crate) fn resting(&self) -> Option<RestingPress> {
+        self.primary
+            .as_ref()
+            .filter(|active| !active.dragging && !active.abandoned)
+            .map(|active| RestingPress {
+                point: active.start,
+                rested: active.rested,
+                coarse: active.coarse,
+            })
+    }
+
+    /// Whether a press is under way at all.
+    pub(crate) fn pressing(&self) -> bool {
+        self.primary.is_some()
+    }
+
+    /// How long the press rested before the last drag began, counted as
+    /// [`PointerState::resting`] counts it.
+    pub(crate) fn drag_rest(&self) -> Duration {
+        self.drag_rest
+    }
 }
 
 fn reset_pointer_state(
@@ -640,6 +692,7 @@ impl BoardCursor<'_> {
 /// Both pointers commit on release and both must travel further than
 /// [`GESTURE_MOVE_THRESHOLD`] before a press becomes a drag, so neither can
 /// commit something the player was only reaching for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn recognize_pointer_gestures(
     projection: BoardProjection<'_>,
     mut button_reader: MessageReader<MouseButtonInput>,
@@ -648,9 +701,17 @@ pub(crate) fn recognize_pointer_gestures(
     mut state: ResMut<PointerState>,
     mut coarse: ResMut<PointerIsCoarse>,
     mut gestures: MessageWriter<PointerGesture>,
+    time: Option<Res<Time>>,
 ) {
     let pointer = projection.pointer.0;
     let locate = |viewport: Vec2| projection.board_at(viewport);
+    let now = time.map(|time| time.elapsed()).unwrap_or_default();
+    // The time since the last frame counts toward a press's rest while it has
+    // not begun to drag, before this frame's movement is read.
+    if let Some(active) = state.primary.as_mut().filter(|active| !active.dragging) {
+        active.rested += now.saturating_sub(active.seen_at).min(REST_PER_FRAME);
+        active.seen_at = now;
+    }
 
     let press = |state: &mut PointerState,
                  gestures: &mut MessageWriter<PointerGesture>,
@@ -683,6 +744,8 @@ pub(crate) fn recognize_pointer_gestures(
             dragging: false,
             abandoned: false,
             coarse,
+            rested: Duration::ZERO,
+            seen_at: now,
         });
     };
 
@@ -704,6 +767,7 @@ pub(crate) fn recognize_pointer_gestures(
                 return;
             }
             active.dragging = true;
+            state.drag_rest = active.rested;
             gestures.write(PointerGesture {
                 kind: PointerGestureKind::DragStart,
                 delta: viewport - active.start_viewport,

@@ -43,6 +43,27 @@ export interface ParitySource {
   image(rgba: Uint8ClampedArray, width: number, height: number): Promise<ImageBitmap>;
 }
 
+/**
+ * A renderer has not drawn its first frame, so its canvas has nothing to
+ * copy. Bevy's renderer starts after the page's first frames: until it has
+ * presented once, its WebGPU canvas cannot be read ("The ImageBitmap could
+ * not be allocated"), though it has its size.
+ */
+export class ParityNotDrawn extends Error {
+  constructor(options?: ErrorOptions) {
+    super("A renderer has not drawn a frame yet", options);
+    this.name = "ParityNotDrawn";
+  }
+}
+
+/**
+ * How many frames, and how long, a renderer may take to draw its first,
+ * while the calls waiting on a comparison wait for it rather than fail. The
+ * time bounds a paused or hand-stepped loop, which draws no frames to count.
+ */
+export const NOT_DRAWN_FRAMES = 600;
+export const NOT_DRAWN_MS = 10_000;
+
 interface Waiting {
   options: ParityCaptureOptions;
   resolve: (report: ParityReport) => void;
@@ -60,6 +81,12 @@ export class ParityMonitor {
   #latest: ParityReport | null = null;
   #stats = emptyParityStats();
   #warned = false;
+  /** Whether a comparison has been made, which both renderers drawing allows. */
+  #hasCompared = false;
+  /** The first frame found not yet drawn by a renderer, before any comparison. */
+  #notDrawnSince: number | null = null;
+  /** Refuses the calls still waiting once a renderer has taken too long to draw. */
+  #notDrawnTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly source: ParitySource,
@@ -146,6 +173,9 @@ export class ParityMonitor {
       const elapsed = this.now() - started;
       for (const report of reports.values()) report.elapsed = elapsed;
       const own = reports.get(tolerance)!;
+      this.#hasCompared = true;
+      if (this.#notDrawnTimer !== null) clearTimeout(this.#notDrawnTimer);
+      this.#notDrawnTimer = null;
       this.#latest = own;
       this.#stats = countReport(this.#stats, own);
 
@@ -182,11 +212,31 @@ export class ParityMonitor {
         frames?.bevy.close();
         frames?.pixi.close();
       }
+      // A renderer still starting is not a failure: the calls waiting go on
+      // to a later frame, and nothing is said, for a while.
+      if (error instanceof ParityNotDrawn && !this.#hasCompared) {
+        this.#notDrawnSince ??= frame;
+        if (frame - this.#notDrawnSince < NOT_DRAWN_FRAMES) {
+          this.#waiting.unshift(...waiting);
+          this.#notDrawnTimer ??= setTimeout(() => {
+            const late = this.#waiting;
+            this.#waiting = [];
+            for (const { reject } of late) reject(error);
+          }, NOT_DRAWN_MS);
+          return;
+        }
+      }
+      // Once both renderers have drawn, a canvas that cannot be copied is
+      // not one still starting.
+      const failure =
+        error instanceof ParityNotDrawn && this.#hasCompared
+          ? new Error("A renderer's frame could not be copied", { cause: error.cause })
+          : error;
       if (waiting.length === 0 && !this.#warned) {
         this.#warned = true;
-        console.warn("Comparing Bevy's frame with Pixi's failed:", error);
+        console.warn("Comparing Bevy's frame with Pixi's failed:", failure);
       }
-      for (const { reject } of waiting) reject(error);
+      for (const { reject } of waiting) reject(failure);
     }
   }
 }
@@ -208,7 +258,12 @@ export function canvasParitySource(bevy: OffscreenCanvas, pixi: OffscreenCanvas)
         }
         // One copy failed: the other is closed rather than left to the collector.
         for (const copy of [bevy, pixi]) if (copy.status === "fulfilled") copy.value.close();
-        throw bevy.status === "rejected" ? bevy.reason : (pixi as PromiseRejectedResult).reason;
+        const reason: unknown =
+          bevy.status === "rejected" ? bevy.reason : (pixi as PromiseRejectedResult).reason;
+        // A canvas with a size that cannot be copied has not been drawn to.
+        throw reason instanceof DOMException && reason.name === "InvalidStateError"
+          ? new ParityNotDrawn({ cause: reason })
+          : reason;
       });
     },
     pixels: (bitmap) => {

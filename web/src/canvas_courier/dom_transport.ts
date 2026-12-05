@@ -80,6 +80,7 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "keydown",
       (event) => {
+        if (isPageKey(event)) return;
         if (boardOwnsKey(event)) {
           event.preventDefault();
         }
@@ -91,6 +92,7 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "keyup",
       (event) => {
+        if (isPageKey(event)) return;
         this.inputQueue.writer.enqueueKeyboard(event);
       },
       listenerOptions,
@@ -265,13 +267,9 @@ export class CanvasCourierTransport {
 /**
  * Keys the board answers, so the page must not answer them first.
  *
- * The arrows scroll a page, Space scrolls it further, Backspace used to leave
- * it, and Tab walks the focus off the board. Each of those is a key the board
- * is listening for while it has the focus, so the page default is stopped.
- *
- * Shift+Tab is the exception, and deliberately so: it stays the way out of the
- * board for a player moving through the page by keyboard. `Q` cycles units
- * backwards for anyone who wanted the other meaning.
+ * The arrows scroll a page, Space scrolls it further and Backspace used to
+ * leave it. Each of those is a key the board is listening for while it has the
+ * focus, so the page default is stopped.
  */
 export function boardOwnsKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
   switch (event.key) {
@@ -282,9 +280,19 @@ export function boardOwnsKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): bo
     case " ":
     case "Backspace":
       return true;
-    case "Tab":
-      return !event.shiftKey;
     default:
       return false;
   }
+}
+
+/**
+ * Keys that are the page's even while the board has the focus, so the board
+ * never hears them.
+ *
+ * Tab and Shift+Tab walk the focus on to the page's next control and back to
+ * its last one, on every board alike. `E` and `Q` cycle the units, and the
+ * replay's viewpoint is picked by number or from its list.
+ */
+export function isPageKey(event: Pick<KeyboardEvent, "key">): boolean {
+  return event.key === "Tab";
 }

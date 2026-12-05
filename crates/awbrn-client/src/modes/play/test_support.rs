@@ -5,7 +5,7 @@ use crate::features::input::{
     BoardPoint, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, ReturnToTouchFloor,
 };
 use crate::modes::play::inspect;
-use crate::modes::play::{OfferedActions, PlayPlugin, orthogonal_neighbors};
+use crate::modes::play::{OfferedActions, PlayPlugin, SelectedUnit, orthogonal_neighbors};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::StrongIdMap;
 use awbrn_bevy::world::UnitId;
@@ -237,8 +237,17 @@ pub(super) fn sync_test_observation(app: &mut App) {
     }
 }
 
-/// Drag a unit from where it stands to a tile, the way a finger would.
+/// Pick up the unit on `from` and drag it, the way a finger would: a drag
+/// carries the unit already in hand, so the unit is selected first.
 pub(super) fn drag_unit(app: &mut App, from: Pos, over: &[Pos], release: Pos) {
+    let in_hand = app
+        .world()
+        .resource::<SelectedUnit>()
+        .0
+        .is_some_and(|selected| selected.origin == from);
+    if !in_hand {
+        click_tile(app, from);
+    }
     send(app, PointerGestureKind::DragStart, Some(from));
     for step in over {
         send(app, PointerGestureKind::DragMove, Some(*step));

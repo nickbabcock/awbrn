@@ -110,6 +110,13 @@ impl UnitAnimationFrames {
 // Build-time generated data
 include!("./generated/unit_animation_data.rs");
 
+/// Where a unit that cannot act is on the spent unit sheet, which holds each
+/// army's units in their first idle frame, in cells laid out as the unit
+/// sheet's.
+pub fn spent_unit_index(unit: Unit, faction: PlayerFaction) -> u16 {
+    faction_index(faction) * UNIT_SLOTS + unit_slot(unit)
+}
+
 /// Calculate sprite index and animation frames for a unit
 pub fn get_unit_animation_frames(
     movement: GraphicalMovement,
@@ -149,5 +156,25 @@ fn calculate_movement_offset(movement: GraphicalMovement, unit: Unit) -> u16 {
         GraphicalMovement::Up => unit_data.idle_end as u16,
         GraphicalMovement::Down => unit_data.move_up_end as u16,
         GraphicalMovement::Lateral => unit_data.move_down_end as u16,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use strum::VariantArray;
+
+    #[test]
+    fn every_spent_unit_has_its_own_cell_on_the_sheet() {
+        let cells = UNIT_SPRITESHEET_COLUMNS * SPENT_UNIT_SPRITESHEET_ROWS;
+        let mut seen = HashSet::new();
+        for &faction in PlayerFaction::VARIANTS {
+            for unit in Unit::ALL {
+                let index = spent_unit_index(unit, faction);
+                assert!(u32::from(index) < cells, "{unit:?} {faction:?} at {index}");
+                assert!(seen.insert(index), "{unit:?} {faction:?} shares {index}");
+            }
+        }
     }
 }

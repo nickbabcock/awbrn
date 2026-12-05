@@ -16,8 +16,9 @@ import {
 } from "#/components/StepControls.tsx";
 import { useLatestSeek } from "#/components/latest_seek.ts";
 import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
-import type { GameRunner } from "#/engine/game_runner.ts";
+import type { GameRunner, ReplaySpeed } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
+import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import {
   ArmyCard,
   ArmyPlate,
@@ -61,6 +62,13 @@ import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
+import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
+
+/** The speed the engine reports, as one a viewer can choose. */
+function replaySpeed(multiple: number | undefined): ReplaySpeed {
+  return multiple === 1 || multiple === 4 ? multiple : 2;
+}
 
 /** Where a dragged scrubber's thumb is, or any other move through the archive. */
 type ReplayMove = number | ((runner: GameRunner) => Promise<void>);
@@ -101,6 +109,9 @@ export function ReplayScreen({
   views: ArmyView[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
+  const nameOf = (playerId: number | null) =>
+    views.find((view) => view.army.entry.playerId === playerId)?.army.name ?? null;
+  useReplayAnnouncer(outline, nameOf);
   const hoveredTile = useGameStore((state) => state.hoveredTile);
   const {
     canvasContainerRef,
@@ -200,7 +211,10 @@ export function ReplayScreen({
       : null;
   // Until the engine reports where the archive opens, the bar stands at the
   // opening with its keys held, so the screen does not reflow when it does.
-  const position =
+  const position: Pick<
+    ReplayPositionChanged,
+    "index" | "total" | "day" | "previousTurnIndex" | "nextTurnIndex"
+  > | null =
     replayPosition ??
     (boundaries === null
       ? null
@@ -208,8 +222,6 @@ export function ReplayScreen({
           index: 0,
           total: boundaries.length - 1,
           day: boundaries[0]?.day ?? 1,
-          previousTurnIndex: null,
-          nextTurnIndex: null,
         });
   const review: ReviewModel | null =
     position === null
@@ -219,8 +231,8 @@ export function ReplayScreen({
           isAtLatest: position.index >= position.total,
           canStepBack: position.index > 0,
           canStepForward: position.index < position.total,
-          canStepTurnBack: position.previousTurnIndex !== null,
-          canStepTurnForward: position.nextTurnIndex !== null,
+          canStepTurnBack: position.previousTurnIndex !== undefined,
+          canStepTurnForward: position.nextTurnIndex !== undefined,
           latestLabel: "End",
           isBusy: replayPosition === null,
           onSeekStart: () => stepReplay((game) => game.replaySeek(0)),
@@ -236,6 +248,13 @@ export function ReplayScreen({
           },
           dayStarts: boundaries === null ? undefined : dayStarts(boundaries),
           hasLastKey: true,
+          playback: {
+            isPlaying: replayPosition?.playing ?? false,
+            speed: replaySpeed(replayPosition?.speed),
+            canPlay: position.index < position.total,
+            onTogglePlay: () => void runner.replaySetPlaying(!(replayPosition?.playing ?? false)),
+            onSpeed: (speed) => void runner.replaySetSpeed(speed),
+          },
         };
   const day = position?.day ?? null;
   const armies = views.map((view) => view.army);
@@ -477,6 +496,7 @@ export function ReplayScreen({
             layout={layout}
             locator={locator}
             map={map}
+            nameOf={nameOf}
             floating={calculator}
             notice={tileNotice}
             overlay={<WholeMapOutline runner={runner} />}
@@ -528,6 +548,7 @@ export function ReplayScreen({
       >
         <TileDetails />
       </ModalSheet>
+      <KeysHelp board="replay" />
     </>
   );
 }
@@ -614,10 +635,14 @@ const styles = stylex.create({
     borderRadius: "50%",
     backgroundColor: awbrnVars.okOnInk,
   },
+  // The dock's own ink, as the rest of the dock is.
   phoneViewpoint: {
     paddingBlock: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: awbrnVars.paper,
+    backgroundColor: awbrnVars.ink900,
+    borderBlockStartColor: awbrnVars.ink800,
+    borderBlockStartStyle: "solid",
+    borderBlockStartWidth: borderVars["--border-width"],
   },
   emptyDock: {
     paddingBlock: awbrnVars.spacing2_5,

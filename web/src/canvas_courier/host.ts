@@ -9,6 +9,12 @@ export interface CanvasCourierHostOptions {
   companion?: () => CanvasCourierCompanion | undefined;
 }
 
+/** What a screen reader calls the board. */
+export const BOARD_LABEL = "Game board";
+
+/** What a screen reader adds after the board's name: where its keys are. */
+export const BOARD_HINT = "Press ? for its keys.";
+
 /** Keep one canvas when its component changes. */
 export class CanvasCourierHost {
   private element: HTMLCanvasElement | null = null;
@@ -112,6 +118,12 @@ export class CanvasCourierHost {
     const canvas = document.createElement("canvas");
     canvas.className = this.className;
     canvas.tabIndex = 0;
+    // The board is played with keys a screen reader would otherwise take for
+    // its own, so it is an application. Its name is short; where its keys are
+    // is said after it, as a description.
+    canvas.setAttribute("role", "application");
+    canvas.setAttribute("aria-label", BOARD_LABEL);
+    canvas.setAttribute("aria-description", BOARD_HINT);
     canvas.style.cursor = this.cursor;
 
     let root: HTMLElement = canvas;
@@ -120,6 +132,8 @@ export class CanvasCourierHost {
     if (layout) {
       const second = document.createElement("canvas");
       second.className = this.className;
+      // The same board drawn again, for comparing renderers.
+      second.setAttribute("aria-hidden", "true");
       root = layout.frame(canvas, second);
       this.layout = layout;
       this.companionCanvas = second;

@@ -1552,9 +1552,9 @@ mod tests {
         for (images, expected) in [
             (
                 ImagePlugin::default_linear(),
-                [Nearest, Nearest, Nearest, Linear],
+                [Nearest, Nearest, Nearest, Nearest, Linear],
             ),
-            (ImagePlugin::default_nearest(), [Nearest; 4]),
+            (ImagePlugin::default_nearest(), [Nearest; 5]),
         ] {
             let mut app = app_with(images);
             reserve_keyed(&mut app);
