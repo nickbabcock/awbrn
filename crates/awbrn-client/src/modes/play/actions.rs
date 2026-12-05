@@ -8,7 +8,7 @@ use super::{
     UnitActionParams, UnitCommandSinks, clear_selection_state, frame_selection, pick_up,
     return_to_unit_selected, screen_anchor, selectable_unit_at, unit_session,
 };
-use crate::features::camera::FocusBoardOn;
+use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
     AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
     Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
@@ -76,7 +76,7 @@ pub(crate) fn frame_drop_targets(
     coarse: Res<PointerIsCoarse>,
     pending: Res<PendingMoveDestination>,
     game_map: Res<GameMap>,
-    mut focus: MessageWriter<FocusBoardOn>,
+    mut focus: MessageWriter<FrameBoardOn>,
     mut framed: Local<Vec<Pos>>,
 ) {
     if !drop.is_changed() || *framed == drop.tiles {

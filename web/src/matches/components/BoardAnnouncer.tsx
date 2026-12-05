@@ -1,5 +1,5 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
 import {
@@ -8,11 +8,13 @@ import {
   replayMomentWords,
   refusalWords,
   scaleWords,
+  seenActionWords,
   turnBegan,
   turnPassedWords,
   turnWords,
 } from "#/matches/components/board_announcements.ts";
-import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
+import { canZoomWay, markZoomAsked, ZoomNews } from "#/matches/components/zoom_asks.ts";
 
 /** How long the scale holds still before it is announced. */
 const SCALE_SETTLE_MS = 500;
@@ -34,29 +36,107 @@ export function BoardAnnouncer() {
 
 /**
  * The scale once a zoom has settled. The readout redraws every frame of a
- * pinch; saying each one would read out every frame.
+ * pinch; saying each one would read out every frame. Only a zoom the viewer
+ * asked for is said: the board also changes scale on its own, to frame its
+ * opening, to fit a screen whose pixel density changed, or to make tiles big
+ * enough for a finger, and none of those is news to the person who did
+ * nothing.
  */
 function useSettledScale() {
   const scale = useGameStore((state) => state.boardView?.scale ?? null);
+  const fitScale = useGameStore((state) => state.boardView?.fitScale ?? null);
+  const maxScale = useGameStore((state) => state.boardView?.maxScale ?? null);
   const announce = useAnnounce({ hasReplace: true });
-  const said = useRef<number | null>(null);
+  const [news] = useState(() => new ZoomNews());
+  useZoomAsks();
   useEffect(() => {
-    if (scale === null) {
-      said.current = null;
+    if (scale === null || fitScale === null || maxScale === null) {
+      news.see(null, window.devicePixelRatio);
       return;
     }
-    // The opening scale is not news.
-    if (said.current === null) {
-      said.current = scale;
-      return;
-    }
+    news.see({ scale, fitScale, maxScale }, window.devicePixelRatio);
     const timer = window.setTimeout(() => {
-      if (said.current === scale) return;
-      said.current = scale;
-      announce(scaleWords(formatScale(scale)));
+      const said = news.settle(scale);
+      if (said !== null) announce(scaleWords(formatScale(said)));
     }, SCALE_SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [announce, scale]);
+  }, [announce, news, scale, fitScale, maxScale]);
+}
+
+/**
+ * The codes of the zoom keys the board answers, and which way each zooms, by
+ * where the key is rather than what it types, as the engine reads them: the
+ * keypad's plus and minus do not zoom it.
+ */
+const ZOOM_CODES = new Map([
+  ["Equal", 1],
+  ["Minus", -1],
+]);
+
+/** Hears the viewer ask the board itself for a zoom: a wheel, a zoom key, or two fingers. */
+function useZoomAsks() {
+  useEffect(() => {
+    // Where each finger on the board is, for which way two of them pinch.
+    const fingers = new Map<number, { x: number; y: number }>();
+    let spread: number | null = null;
+    let pinchWay = 0;
+    // An ask the board cannot answer, a zoom past its limits, is no ask.
+    const ask = (way: number) => {
+      if (canZoomWay(useGameStore.getState().boardView, way)) markZoomAsked();
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (isBoard(event.target)) ask(-Math.sign(event.deltaY));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      // A held key repeats, and the board zooms only on the press.
+      if (event.repeat || !isBoard(event.target)) return;
+      const way = ZOOM_CODES.get(event.code);
+      if (way !== undefined) ask(way);
+    };
+    /** How far apart the first two fingers are, or null with fewer than two. */
+    const spreadOf = () => {
+      const [a, b] = [...fingers.values()];
+      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : null;
+    };
+    const onDown = (event: PointerEvent) => {
+      if (!isBoard(event.target)) return;
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      spread = spreadOf();
+    };
+    // Fingers spreading zoom in and closing zoom out: a pinch the board
+    // cannot follow that way, at its closest or farthest, is no ask.
+    const onMove = (event: PointerEvent) => {
+      if (!fingers.has(event.pointerId)) return;
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const next = spreadOf();
+      if (next === null || spread === null) return;
+      const way = Math.sign(next - spread);
+      spread = next;
+      if (way === 0) return;
+      pinchWay = way;
+      ask(way);
+    };
+    const onUp = (event: PointerEvent) => {
+      if (fingers.size > 1 && pinchWay !== 0) ask(pinchWay);
+      fingers.delete(event.pointerId);
+      spread = spreadOf();
+      if (spread === null) pinchWay = 0;
+    };
+    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    window.addEventListener("keydown", onKey, { capture: true });
+    window.addEventListener("pointerdown", onDown, { capture: true });
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
+    window.addEventListener("pointerup", onUp, { capture: true });
+    window.addEventListener("pointercancel", onUp, { capture: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel, { capture: true });
+      window.removeEventListener("keydown", onKey, { capture: true });
+      window.removeEventListener("pointerdown", onDown, { capture: true });
+      window.removeEventListener("pointermove", onMove, { capture: true });
+      window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("pointercancel", onUp, { capture: true });
+    };
+  }, []);
 }
 
 function useRefusals() {
@@ -157,6 +237,24 @@ export function useTurnAnnouncer(turn: TurnNow | null) {
 }
 
 /**
+ * Says each action of a live match as it lands, the viewer's own included: a
+ * Wait chosen from the menu otherwise ends in silence, as the board only
+ * draws it. Returns the sayer, for the page that hears the match.
+ */
+export function useSeenActionAnnouncer(): (
+  summary: ActionSummary | null,
+  actor: string | null,
+) => void {
+  const announce = useAnnounce({ hasReplace: true });
+  return useCallback(
+    (summary: ActionSummary | null, actor: string | null) => {
+      if (summary !== null) announce(seenActionWords(summary, actor));
+    },
+    [announce],
+  );
+}
+
+/**
  * How long a replay must hold still before a run of moves is said. A held
  * key or a dragged scrubber passes many moments; only where it stops is news.
  */
@@ -166,6 +264,16 @@ interface ReplayAt {
   index: number;
   day: number;
   activePlayerId: number | null;
+}
+
+/** Where a reading of the past stands, as the replay and a match's review report it. */
+export interface MomentPosition {
+  index: number;
+  total: number;
+  day: number;
+  activePlayerId?: number | null;
+  playing?: boolean;
+  speed?: number;
 }
 
 /**
@@ -178,6 +286,21 @@ export function useReplayAnnouncer(
   nameOf: (playerId: number | null) => string | null,
 ) {
   const position = useGameStore((state) => state.replayPosition);
+  useMomentAnnouncer(position, outline, nameOf);
+}
+
+/**
+ * Says where a reading of the past has got to, as {@link useReplayAnnouncer}
+ * does for an archive. `isQuiet` follows the position without saying it, as a
+ * live match does while nobody is reading back: its actions say themselves as
+ * they land, and the way into a reading is a step from where it stood.
+ */
+export function useMomentAnnouncer(
+  position: MomentPosition | null,
+  outline: readonly LogBoundary[] | null,
+  nameOf: (playerId: number | null) => string | null,
+  isQuiet = false,
+) {
   const announce = useAnnounce({ hasReplace: true });
   const last = useRef<ReplayAt | null>(null);
   /** Where the moves being waited out began, and the wait, while one runs. */
@@ -219,6 +342,11 @@ export function useReplayAnnouncer(
     }
     const previous = last.current;
     last.current = { index, day: now.day, activePlayerId: now.activePlayerId ?? null };
+    if (isQuiet) {
+      if (pending.current) window.clearTimeout(pending.current.timer);
+      pending.current = null;
+      return;
+    }
     // The archive opening is the page's own news.
     if (previous === null || previous.index === index) return;
     const at = performance.now();
@@ -247,7 +375,7 @@ export function useReplayAnnouncer(
         say(from);
       }, REPLAY_SETTLE_MS),
     };
-  }, [announce, index]);
+  }, [announce, index, isQuiet]);
 
   // Playing, pausing and the pace, once the archive is open.
   const playing = position?.playing ?? null;

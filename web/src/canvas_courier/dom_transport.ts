@@ -140,7 +140,10 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerdown",
       (event) => {
-        surface.canvas.focus({ preventScroll: true });
+        // A press gives the board the keyboard without the keyboard's ring.
+        // Focus moved by a script inherits the ring from the element it left,
+        // so a Tab to a page key and then a drag on the board would ring it.
+        surface.canvas.focus({ preventScroll: true, focusVisible: false });
         surface.canvas.setPointerCapture(event.pointerId);
         this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Down);
       },

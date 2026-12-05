@@ -15,6 +15,7 @@ import {
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { useLatestSeek } from "#/components/latest_seek.ts";
+import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner, ReplaySpeed } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
@@ -41,7 +42,6 @@ import {
   useTableLayout,
   useWholeMap,
   ViewKey,
-  WholeMapOutline,
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { LogMoment, TurnLog, TurnLogSheet } from "#/matches/components/TurnLog.tsx";
@@ -69,9 +69,6 @@ import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 function replaySpeed(multiple: number | undefined): ReplaySpeed {
   return multiple === 1 || multiple === 4 ? multiple : 2;
 }
-
-/** Where a dragged scrubber's thumb is, or any other move through the archive. */
-type ReplayMove = number | ((runner: GameRunner) => Promise<void>);
 
 /**
  * A replay, read back: a finished match at its own address, or an archive
@@ -173,7 +170,8 @@ export function ReplayScreen({
   const isLandingRef = useRef(false);
   const [isLanding, setIsLanding] = useState(false);
   // Every move through the archive takes its turn in one queue, so a key and
-  // a drag never race: one move is out, and only the newest waits behind it.
+  // a drag never race: one move is out, and only the newest waits behind it,
+  // or, for steps, the sum of the steps pressed while it was out.
   // A dragged moment is not waited on. The engine draws the newest one it has
   // each frame, so the next can go at once. A key that follows waits for that
   // moment to be drawn, so it steps from where the drag landed.
@@ -196,11 +194,18 @@ export function ReplayScreen({
         });
       return false;
     }
-    void step(runner)
-      .catch(failed)
-      .finally(() => moves.settle());
+    void runMove(runner, step, (rest) => {
+      // What is left of the move, for "Try again" to take from where it failed.
+      lastStepRef.current = rest;
+    }).then(
+      () => moves.settle(),
+      (stepFailure: unknown) => {
+        failed(stepFailure);
+        moves.fail();
+      },
+    );
     return true;
-  });
+  }, REPLAY_MOVES);
   const stepReplay = (step: ReplayMove) => moves.request(step);
 
   // The outline is read from the file in the page; one that does not count
@@ -235,10 +240,10 @@ export function ReplayScreen({
           canStepTurnForward: position.nextTurnIndex !== undefined,
           latestLabel: "End",
           isBusy: replayPosition === null,
-          onSeekStart: () => stepReplay((game) => game.replaySeek(0)),
-          onStep: (delta) => stepReplay((game) => game.replayStep(delta)),
-          onTurnStep: (delta) => stepReplay((game) => game.replayStepTurn(delta)),
-          onSeekLatest: () => stepReplay((game) => game.replaySeekEnd()),
+          onSeekStart: () => stepReplay(jumpMove((game) => game.replaySeek(0))),
+          onStep: (delta) => stepReplay(stepMove("action", delta)),
+          onTurnStep: (delta) => stepReplay(stepMove("turn", delta)),
+          onSeekLatest: () => stepReplay(jumpMove((game) => game.replaySeekEnd())),
           onSeek: stepReplay,
           isSeeking: isMoving || isLanding,
           onSeekRelease: () => {
@@ -262,7 +267,7 @@ export function ReplayScreen({
     boundaries !== null && position !== null
       ? { boundaries, currentIndex: position.index, isBusy: replayPosition === null }
       : null;
-  const seekLine = (index: number) => stepReplay((game) => game.replaySeek(index));
+  const seekLine = (index: number) => stepReplay(jumpMove((game) => game.replaySeek(index)));
   const mover = views.find((view) => view.army.isActive) ?? null;
   const locator = locatorSrc ? <Locator mapName={title} runner={runner} src={locatorSrc} /> : null;
   const shownError = error ?? stepError;
@@ -385,7 +390,7 @@ export function ReplayScreen({
         <>
           <HStack as="span" xstyle={styles.wholeLine}>
             <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale)}</b>
-            Tap to jump
+            Tap to jump, Back to the outline
           </HStack>
           <ViewKey runner={runner} />
         </>
@@ -499,7 +504,6 @@ export function ReplayScreen({
             nameOf={nameOf}
             floating={calculator}
             notice={tileNotice}
-            overlay={<WholeMapOutline runner={runner} />}
             side={
               <>
                 <BoardKeys runner={runner} />

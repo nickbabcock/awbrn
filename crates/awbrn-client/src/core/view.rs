@@ -101,6 +101,34 @@ impl ViewTransform {
     }
 }
 
+/// `offset` world units rounded to whole device pixels at the scale `view`
+/// draws `viewport` at, or to whole world units without a view to read.
+/// While the board is prescaled (see [`Prescale`]) it is drawn on the
+/// target's pixels rather than the canvas's, so the offset is rounded to
+/// those: the prescale's many to a world unit.
+///
+/// A sprite on its way somewhere, moved by such an offset from where it
+/// stands at rest, keeps the place on the pixel grid a sprite at rest has, as
+/// the camera puts world (0, 0) on a device pixel and a prescaled target
+/// puts it on one of its own. Left fractional, its edges would fall between
+/// pixels, which each renderer rounds its own way.
+pub fn device_pixel_offset(
+    offset: Vec2,
+    view: Option<&ViewTransform>,
+    viewport: Option<&Viewport>,
+    prescale: Option<&Prescale>,
+) -> Vec2 {
+    let device = match prescale {
+        Some(&Prescale(per_unit)) if per_unit > 0 => per_unit as f32,
+        _ => view
+            .zip(viewport)
+            .map(|(view, viewport)| view.scale * viewport.scale_factor)
+            .filter(|device| device.is_finite() && *device > 0.0)
+            .unwrap_or(1.0),
+    };
+    (offset * device).round() / device
+}
+
 /// How the board is drawn at a scale that puts no whole number of device
 /// pixels under each map pixel, which only the whole-map view rests at.
 ///
@@ -401,6 +429,52 @@ mod tests {
             assert!(at.cmple(target.size.as_vec2()).all(), "{at}");
         }
         assert_eq!(Prescale(0).target(&view, &viewport), None);
+    }
+
+    #[test]
+    fn a_moving_offset_lands_on_whole_device_pixels() {
+        let viewport = Viewport::from_physical(1600, 1000, 1.25);
+        let view = ViewTransform {
+            center: Vec2::ZERO,
+            scale: 2.4,
+        };
+        // Three device pixels per world unit.
+        let offset = device_pixel_offset(
+            Vec2::new(5.55, -0.2),
+            Some(&view),
+            Some(&viewport),
+            Some(&Prescale(0)),
+        );
+        assert!(offset.abs_diff_eq(Vec2::new(17.0, -1.0) / 3.0, 1e-6));
+        // Without a view, whole world units.
+        assert_eq!(
+            device_pixel_offset(Vec2::new(5.55, -0.2), None, None, None),
+            Vec2::new(6.0, 0.0)
+        );
+        // Prescaled, as at the whole map, whole pixels of the target: two to
+        // a world unit here, whatever the canvas's scale.
+        let whole_map = ViewTransform {
+            center: Vec2::ZERO,
+            scale: 1.1276,
+        };
+        assert_eq!(
+            device_pixel_offset(
+                Vec2::new(5.55, -0.2),
+                Some(&whole_map),
+                Some(&viewport),
+                Some(&Prescale(2)),
+            ),
+            Vec2::new(5.5, 0.0)
+        );
+        assert_eq!(
+            device_pixel_offset(
+                Vec2::new(5.55, -0.2),
+                Some(&whole_map),
+                Some(&viewport),
+                Some(&Prescale(1)),
+            ),
+            Vec2::new(6.0, 0.0)
+        );
     }
 
     #[test]

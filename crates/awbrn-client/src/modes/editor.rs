@@ -292,7 +292,7 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
 
     rebuild_board(world);
     report_state(world);
-    world.write_message(CameraCommand::FitBoard);
+    world.write_message(CameraCommand::FitNewBoard);
 }
 
 /// Rebuilds every tile and unit from the open map.
@@ -464,7 +464,7 @@ fn apply_changes(world: &mut World, changes: &BoardChanges) {
         world.resource_mut::<GameMap>().set(drawn);
         rebuild_board(world);
         // A board of a new shape opens fitted, as the first one did.
-        world.write_message(CameraCommand::FitBoard);
+        world.write_message(CameraCommand::FitNewBoard);
         return;
     }
 
@@ -1804,7 +1804,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Messages<CameraCommand>>()
             .drain()
-            .filter(|command| matches!(command, CameraCommand::FitBoard))
+            .filter(|command| matches!(command, CameraCommand::FitNewBoard))
             .count();
         assert_eq!(fits, 2);
     }

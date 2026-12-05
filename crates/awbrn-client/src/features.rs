@@ -5,6 +5,7 @@ pub mod player_display;
 pub mod player_roster;
 pub mod visibility;
 pub mod weather;
+pub mod whole_map;
 
 pub use awbrn_bevy::world::{CurrentWeather, FriendlyFactions, ViewerVisibility};
 pub use camera::{CameraCommand, ReducedMotion};
@@ -31,6 +32,7 @@ impl Plugin for FeaturesPlugin {
             input::InputPlugin,
             visibility::VisibilityPlugin,
             player_display::PlayerDisplayPlugin,
+            whole_map::WholeMapPlugin,
         ));
     }
 }

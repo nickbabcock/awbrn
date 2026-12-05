@@ -1,6 +1,6 @@
 use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode};
-use crate::features::camera::{CameraSystems, FocusBoardOn};
+use crate::features::camera::{CameraSystems, FrameBoardOn};
 use crate::features::event_bus::{
     AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
     ProductionOptionsChanged, RefusalReason, ScreenPoint, TurnReadinessChanged, UnitActionOption,
@@ -301,20 +301,21 @@ pub(crate) struct PointerPolicy<'w> {
     view: Res<'w, crate::core::view::ViewTransform>,
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
-    focus: MessageWriter<'w, FocusBoardOn>,
+    frame: ResMut<'w, pointer::FrameWhenHandFree>,
 }
 
 /// Bring the selected unit and everywhere it can go into view.
 ///
 /// A selection whose consequences are off screen is a selection the player
 /// cannot act on, and on a phone at a workable zoom that is most of them. The
-/// middle of the range, rather than the unit, is what needs to be centered: the
-/// unit is at the edge of its own reach as often as not.
+/// whole range, rather than the unit, is what needs to be in view: the unit is
+/// at the edge of its own reach as often as not. A range already in view
+/// leaves the board where it is, so the unit stays under the finger.
 fn frame_selection(
     origin: Pos,
     range: impl IntoIterator<Item = Pos>,
     game_map: &GameMap,
-    focus: &mut MessageWriter<FocusBoardOn>,
+    focus: &mut MessageWriter<FrameBoardOn>,
 ) {
     let (mut min, mut max) = (origin, origin);
     for tile in range {
@@ -322,10 +323,11 @@ fn frame_selection(
         max = Pos::new(max.x.max(tile.x), max.y.max(tile.y));
     }
 
-    let low = tile_center_world_position(min, game_map).to_vec2();
-    let high = tile_center_world_position(max, game_map).to_vec2();
-    focus.write(FocusBoardOn {
-        world: (low + high) * 0.5,
+    let at = |tile| tile_center_world_position(tile, game_map).to_vec2();
+    focus.write(FrameBoardOn {
+        low: at(min),
+        high: at(max),
+        unit: at(origin),
     });
 }
 
@@ -1075,6 +1077,7 @@ impl Plugin for PlayPlugin {
             .init_resource::<EmittedAttackPreview>()
             .init_resource::<ProposedMovePath>()
             .init_resource::<pointer::PickedUpByRest>()
+            .init_resource::<pointer::FrameWhenHandFree>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
             .init_resource::<EmittedTurnReadiness>()
@@ -1136,6 +1139,20 @@ impl Plugin for PlayPlugin {
                             .and_then(not(review::board_is_under_review)),
                     ),
             )
+            // A press reaching for a unit where the board stood before it
+            // slid is read on that board, from its first gesture on.
+            .add_systems(
+                Update,
+                pointer::recall_the_board_under_a_press
+                    .in_set(PointerSet::Recognize)
+                    .before(crate::features::input::recognize_pointer_gestures)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(not(review::board_is_under_review))
+                            .and_then(pointer::a_slide_is_remembered),
+                    ),
+            )
             .add_systems(
                 Update,
                 (
@@ -1154,7 +1171,8 @@ impl Plugin for PlayPlugin {
                     // After the camera pans with the drag this releases, and
                     // before it takes focus requests, so one lands in the
                     // frame it is made.
-                    handle_play_pointer_gestures
+                    (handle_play_pointer_gestures, pointer::frame_when_hand_free)
+                        .chain()
                         .after(CameraSystems::Input)
                         .before(CameraSystems::Focus),
                     handle_unit_action_chosen,

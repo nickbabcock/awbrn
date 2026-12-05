@@ -26,6 +26,7 @@ use awbrn_client::core::{AppState, GameMode};
 use awbrn_client::features::input::{
     BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
 };
+use awbrn_client::features::whole_map::WholeMapOutline;
 use awbrn_client::features::{CameraCommand, ReducedMotion};
 use awbrn_client::modes::editor::EditorTile;
 use awbrn_client::modes::planner::{
@@ -36,7 +37,7 @@ use awbrn_client::modes::play::inspect::{
 };
 use awbrn_client::modes::play::{
     AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
+    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
@@ -343,6 +344,9 @@ fn label(world: &World, entity: Entity) -> String {
         .get::<MapPosition>()
         .map(|p| format!(" @{},{}", p.position().x, p.position().y))
         .unwrap_or_default();
+    if e.contains::<WholeMapOutline>() {
+        return "WholeMapOutline".to_string();
+    }
     if let Some(id) = e.get::<UnitId>() {
         return format!("Unit u{}{tile}", id.0);
     }
@@ -364,12 +368,13 @@ fn label(world: &World, entity: Entity) -> String {
     if let Some(badge) = e.get::<AreaStrikeBadge>() {
         return format!("AreaStrikeBadge {}", badge.number);
     }
-    let markers: [(bool, &str); 17] = [
+    let markers: [(bool, &str); 18] = [
         (e.contains::<BoardEffect>(), "BoardEffect"),
         (e.contains::<FogOverlayTile>(), "Fog"),
         (e.contains::<TileCursor>(), "TileCursor"),
         (e.contains::<MapBackdrop>(), "MapBackdrop"),
         (e.contains::<MoveRangeHighlight>(), "MoveRangeHighlight"),
+        (e.contains::<RefusalMark>(), "RefusalMark"),
         (
             e.contains::<AttackTargetHighlight>(),
             "AttackTargetHighlight",
@@ -917,6 +922,82 @@ fn replay_snow() {
     insta::assert_snapshot!(render_scene(&mut app));
 }
 
+/// The whole map, opened from a view near the top left corner: the view left
+/// is outlined, cut to the map, on the way out and once there. Zooming away
+/// takes the outline with it, and so does Back.
+///
+/// On the way out each frame of the ease draws all of it, on the map and on
+/// whole device pixels, whatever the curve; the rest is a snapshot.
+#[test]
+fn replay_whole_map_outline() {
+    let mut app = replay_app(MISSILE_BOMB);
+    app.insert_resource(ReducedMotion(false));
+    frames(&mut app, 10);
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 3.0,
+        tile: Some(Pos::new(3, 2)),
+    });
+    frames(&mut app, 1);
+    assert_eq!(count::<WholeMapOutline>(&mut app), 0);
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    for frame in 1..=8 {
+        frames(&mut app, 1);
+        assert_outline_on_the_map_and_the_device_grid(&mut app, frame);
+    }
+    frames(&mut app, 20);
+    insta::assert_snapshot!("replay_whole_map_outline_rest", render_scene(&mut app));
+
+    app.world_mut().write_message(CameraCommand::ZoomStep {
+        steps: 1,
+        anchor: None,
+    });
+    frames(&mut app, 1);
+    assert_eq!(count::<WholeMapOutline>(&mut app), 0, "a zoom leaves it");
+
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 5);
+    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+    app.world_mut().write_message(CameraCommand::RestoreView);
+    frames(&mut app, 1);
+    assert_eq!(count::<WholeMapOutline>(&mut app), 0, "Back leaves it");
+}
+
+/// The outline's eight pieces are all shown, inside the map's tiles, with
+/// every edge on a whole device pixel.
+fn assert_outline_on_the_map_and_the_device_grid(app: &mut App, frame: usize) {
+    let world = app.world_mut();
+    let view = *world.resource::<ViewTransform>();
+    let viewport = *world.resource::<Viewport>();
+    let game_map = world.resource::<GameMap>();
+    let first = tile_center_world_position(Pos::new(0, 0), game_map).to_vec2();
+    let size = Vec2::new(f32::from(game_map.width()), f32::from(game_map.height())) * 16.0;
+    let top_left = first + Vec2::new(-8.0, 8.0);
+    let map = Rect::from_corners(top_left, top_left + Vec2::new(size.x, -size.y));
+    let device = view.scale * viewport.scale_factor;
+    let pieces: Vec<Rect> = world
+        .query::<(&WholeMapOutline, &Sprite, &Transform, &Visibility)>()
+        .iter(world)
+        .filter(|(_, _, _, visibility)| **visibility != Visibility::Hidden)
+        .map(|(_, sprite, transform, _)| {
+            let size = sprite.custom_size.expect("a piece is sized");
+            Rect::from_center_size(transform.translation.truncate(), size)
+        })
+        .collect();
+    assert_eq!(pieces.len(), 8, "frame {frame}: all of it is shown");
+    for rect in pieces {
+        assert!(rect.width() > 0.0 && rect.height() > 0.0, "frame {frame}");
+        let inside = map.intersect(rect);
+        assert_eq!(inside, rect, "frame {frame}: {rect:?} is on {map:?}");
+        for edge in [rect.min.x, rect.min.y, rect.max.x, rect.max.y] {
+            let px = edge * device;
+            assert!(
+                (px - px.round()).abs() < 1e-2,
+                "frame {frame}: {edge} is {px} device px"
+            );
+        }
+    }
+}
+
 fn seat(player: AwbwGamePlayerId, co_id: AwbwCoId) -> PlannerSeat {
     PlannerSeat {
         player,
@@ -1009,9 +1090,9 @@ fn attack_aim_app() -> App {
     app
 }
 
-/// Orange Star's Recon among its own Infantry: a route to a tile it can only
-/// pass, faded and crossed out, the pass-through corners over the Infantry,
-/// and the cross a press on that tile flashes.
+/// Orange Star's Recon among its own Infantry: the badge a press on a tile it
+/// can only pass flashes in that tile's corner, and a route to the next such
+/// tile, faded, with the badge in its tip's corner.
 #[test]
 fn planner_dead_end() {
     let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
@@ -1019,7 +1100,6 @@ fn planner_dead_end() {
     tap(&mut app, Pos::new(12, 10));
     tap(&mut app, Pos::new(12, 12));
     hover(&mut app, Some(Pos::new(12, 11)));
-    hover(&mut app, Some(Pos::new(12, 12)));
     insta::assert_snapshot!(render_scene(&mut app));
 }
 
@@ -1996,7 +2076,8 @@ fn reduced_motion_shows_a_route_then_cuts_the_unit_to_its_end() {
 /// actions it shows, and a step the viewer takes stops it where they went.
 /// With less motion nothing plays an action out, so a playing archive holds
 /// each one that showed something for a still mark's time, and a turn
-/// beginning for its pill's, at 2x and at 4x alike.
+/// beginning for its pill's: 400 and 600 ms at 2x, and half as long at 4x,
+/// so the speed still sets the pace.
 #[test]
 fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
     use awbrn_client::modes::replay::playback::{
@@ -2020,6 +2101,7 @@ fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
         .unwrap();
     drop(app);
 
+    let mut paces = Vec::new();
     for speed in [ReplaySpeed::Two, ReplaySpeed::Four] {
         let mut app = replay_app(D_DAY);
         app.insert_resource(ReducedMotion(true));
@@ -2060,22 +2142,27 @@ fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
         assert!(at > end + 3, "{speed:?} played on: {steps:?}");
         assert!(steps.iter().any(|step| step.1), "{speed:?}: {steps:?}");
         assert!(steps.iter().any(|step| step.2), "{speed:?}: {steps:?}");
+        let mut marks = Vec::new();
         for pair in steps.windows(2) {
             let ((taken, marked, told), (next, ..)) = (pair[0], pair[1]);
             let held = FRAME * u32::try_from(next - taken).unwrap();
             if told {
                 assert!(
-                    held >= Duration::from_millis(1200),
+                    held >= speed.scaled(Duration::from_millis(600)),
                     "{speed:?} turn {held:?}: {steps:?}"
                 );
             } else if marked {
                 assert!(
-                    held >= Duration::from_millis(400),
+                    held >= speed.scaled(Duration::from_millis(400)),
                     "{speed:?} mark {held:?}: {steps:?}"
                 );
+                marks.push(held);
             }
         }
+        paces.push(marks.iter().min().copied().unwrap());
     }
+    // A still mark holds a playing archive about half as long at 4x.
+    assert!(paces[1] * 3 < paces[0] * 2, "{paces:?}");
 }
 
 #[test]
@@ -2180,6 +2267,130 @@ fn ring_spots(app: &mut App) -> Vec<(i32, i32)> {
             (at.x.round() as i32, at.y.round() as i32)
         })
         .collect()
+}
+
+/// A power whose army is all out of view: the camera slides to the army
+/// first, and the page is told of the power in the frame its first ring
+/// shows, which the viewer sees.
+#[test]
+fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    app.insert_resource(Viewport::from_physical(320, 240, 1.0));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let power = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::Power(_))
+    });
+    let (width, height) = {
+        let map = app.world().resource::<GameMap>();
+        (map.width(), map.height())
+    };
+    let in_view = |app: &App, (x, y): (i32, i32)| {
+        let view = app.world().resource::<ViewTransform>();
+        let viewport = app.world().resource::<Viewport>();
+        let at = view.world_to_viewport(viewport, Vec2::new(x as f32, y as f32));
+        at.cmpge(Vec2::ZERO).all() && at.cmple(viewport.size).all()
+    };
+    let mut framed = 0;
+    for corner in [
+        Pos::new(0, 0),
+        Pos::new(width - 1, 0),
+        Pos::new(0, height - 1),
+        Pos::new(width - 1, height - 1),
+    ] {
+        navigate(&mut app, ReplayTarget::Jump(power));
+        frames(&mut app, 30);
+        app.world_mut().write_message(CameraCommand::ZoomTo {
+            scale: 3.0,
+            tile: Some(corner),
+        });
+        frames(&mut app, 30);
+        let said = moments(&mut app);
+        let before = app.world().resource::<ViewTransform>().center;
+        navigate(&mut app, ReplayTarget::Action(1));
+        let mut frame = 0;
+        while power_rings(&mut app) == 0 {
+            assert!(
+                said.lock().unwrap().is_empty(),
+                "{corner:?}: told of the power {frame} frames before its first ring"
+            );
+            frames(&mut app, 1);
+            frame += 1;
+            assert!(frame < 60, "{corner:?}: no ring");
+        }
+        assert_eq!(
+            said.lock().unwrap().len(),
+            1,
+            "{corner:?}: told with the first ring"
+        );
+        let at_rings = app.world().resource::<ViewTransform>().center;
+        let mut seen = 0;
+        while power_rings(&mut app) > 0 {
+            let spots = ring_spots(&mut app);
+            seen += spots.iter().filter(|&&spot| in_view(&app, spot)).count();
+            frames(&mut app, 1);
+        }
+        assert!(seen > 0, "{corner:?}: no ring in view");
+        assert_eq!(
+            app.world().resource::<ViewTransform>().center,
+            at_rings,
+            "{corner:?}: the camera is still once the rings play"
+        );
+        if at_rings != before {
+            framed += 1;
+        }
+    }
+    assert!(framed > 0, "the army was in view from every corner");
+}
+
+/// A power left while the camera slides to its army, by a step back or a
+/// jump on, is not told of: the viewer never saw it.
+#[test]
+fn a_power_left_before_its_rings_is_not_told() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    app.insert_resource(Viewport::from_physical(320, 240, 1.0));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let power = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::Power(_))
+    });
+    let (width, height) = {
+        let map = app.world().resource::<GameMap>();
+        (map.width(), map.height())
+    };
+    let mut left_sliding = 0;
+    for corner in [
+        Pos::new(0, 0),
+        Pos::new(width - 1, 0),
+        Pos::new(0, height - 1),
+        Pos::new(width - 1, height - 1),
+    ] {
+        for away in [ReplayTarget::Action(-1), ReplayTarget::Jump(power + 4)] {
+            navigate(&mut app, ReplayTarget::Jump(power));
+            frames(&mut app, 30);
+            app.world_mut().write_message(CameraCommand::ZoomTo {
+                scale: 3.0,
+                tile: Some(corner),
+            });
+            frames(&mut app, 30);
+            let said = moments(&mut app);
+            navigate(&mut app, ReplayTarget::Action(1));
+            frames(&mut app, 1);
+            if power_rings(&mut app) > 0 {
+                // The army was in view: the rings set out at once, and the
+                // power was told with them.
+                continue;
+            }
+            left_sliding += 1;
+            navigate(&mut app, away);
+            frames(&mut app, 60);
+            assert!(
+                said.lock().unwrap().is_empty(),
+                "{corner:?}, {away:?}: told of a power left before its rings"
+            );
+        }
+    }
+    assert!(left_sliding > 0, "the army was in view from every corner");
 }
 
 /// Every unit a power at `power` rings, watched from the seat whose turn it
@@ -2306,6 +2517,8 @@ fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
             kind: ev::BoardMomentKind::Turn,
             day,
             player_id: awbrn_client::features::event_bus::js_player_id(&player),
+            // An archive opens at 2×, where the pill stands 600 ms.
+            still_ms: 600,
         }]
     );
 }
