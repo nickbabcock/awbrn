@@ -96,8 +96,14 @@ pub(crate) fn handle_replay_navigation(
     mut requests: MessageReader<ReplayNavigate>,
     mut replay_state: ResMut<ReplayState>,
     outline: Res<ReplayOutline>,
-    loaded_replay: Res<LoadedReplay>,
+    loaded_replay: Option<Res<LoadedReplay>>,
 ) {
+    // Opening another board drops the archive before the mode leaves the
+    // replay, within the frame.
+    let Some(loaded_replay) = loaded_replay else {
+        requests.clear();
+        return;
+    };
     let total = loaded_replay.0.len();
 
     let requested: Vec<_> = requests.read().map(|request| request.target).collect();
@@ -269,6 +275,7 @@ pub(crate) fn emit_replay_position(
     replay_state: Option<Res<ReplayState>>,
     outline: Option<Res<ReplayOutline>>,
     loaded_replay: Option<Res<LoadedReplay>>,
+    playback: Option<Res<crate::modes::replay::playback::ReplayPlayback>>,
 ) {
     let (Some(sink), Some(replay_state), Some(outline), Some(loaded_replay)) =
         (sink, replay_state, outline, loaded_replay)
@@ -278,7 +285,10 @@ pub(crate) fn emit_replay_position(
 
     let index = replay_state.next_action_index as usize;
     let total = loaded_replay.0.len();
+    let playback = playback.as_deref().copied().unwrap_or_default();
     sink.emit(ReplayPositionChanged {
+        playing: playback.playing,
+        speed: playback.speed.multiple(),
         index: index as u32,
         total: total as u32,
         day: outline

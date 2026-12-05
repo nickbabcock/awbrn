@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeTurnResidue } from "./turn_residue";
+import { describeTurnResidue, isEndTurnAskSettled } from "./turn_residue";
 
 describe("describeTurnResidue", () => {
   it("keeps unknown readiness separate from an empty turn", () => {
@@ -27,5 +27,32 @@ describe("describeTurnResidue", () => {
     expect(describeTurnResidue({ idleUnits: 0, freeSites: 0 }, true)).toBe(
       "Your CO power is ready. Ending the turn cannot be undone.",
     );
+  });
+});
+
+describe("isEndTurnAskSettled", () => {
+  const readiness = { idleUnits: 1, freeSites: 0 };
+  const open = {
+    readiness,
+    residue: "1 unit has not moved. Ending the turn cannot be undone.",
+    ask: "residue" as const,
+    viewerSlot: 0,
+    activeSlot: 0,
+  };
+
+  it("keeps a question open on the viewer's own turn with something left", () => {
+    expect(isEndTurnAskSettled(open)).toBe(false);
+    expect(isEndTurnAskSettled({ ...open, residue: null, ask: "chord" })).toBe(false);
+  });
+
+  it("puts a question away once its turn has passed", () => {
+    expect(isEndTurnAskSettled({ ...open, activeSlot: 1 })).toBe(true);
+    expect(isEndTurnAskSettled({ ...open, residue: null, ask: "chord", activeSlot: 1 })).toBe(true);
+    expect(isEndTurnAskSettled({ ...open, viewerSlot: null })).toBe(true);
+  });
+
+  it("puts a question about what was left away once nothing is", () => {
+    expect(isEndTurnAskSettled({ ...open, residue: null })).toBe(true);
+    expect(isEndTurnAskSettled({ ...open, readiness: undefined })).toBe(true);
   });
 });

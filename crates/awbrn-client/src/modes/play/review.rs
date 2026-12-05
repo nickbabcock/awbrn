@@ -63,6 +63,7 @@ pub(crate) fn board_review_started(review: Res<BoardReview>) -> bool {
 pub(crate) fn handle_board_review_entered(
     mut entered: MessageReader<BoardReviewEntered>,
     mut review: ResMut<BoardReview>,
+    turn_view: Option<ResMut<super::turn_view::TurnView>>,
 ) {
     if entered.read().last().is_none() {
         return;
@@ -71,6 +72,10 @@ pub(crate) fn handle_board_review_entered(
         return;
     }
     review.active = true;
+    // The viewer has taken the view: a turn waiting to be framed is not.
+    if let Some(mut turn_view) = turn_view {
+        turn_view.review_began();
+    }
 }
 
 /// Give the board back.

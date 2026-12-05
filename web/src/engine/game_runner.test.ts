@@ -270,6 +270,26 @@ describe("GameRunner camera", () => {
     runner.dispose();
   });
 
+  it("keeps each refused tile and why, for the page to say", () => {
+    const { runner, internals } = cameraFixture();
+    useGameStore.getState().actions.reset();
+    const refused = { type: "DestinationRefused", x: 3, y: 4, reason: "cannotJoin" } as GameEvent;
+
+    internals.handleGameEvent(refused);
+    internals.handleGameEvent(refused);
+    expect(useGameStore.getState().refusal).toEqual({ x: 3, y: 4, reason: "cannotJoin", count: 2 });
+    internals.handleGameEvent({
+      type: "DestinationRefused",
+      x: 1,
+      y: 1,
+      reason: "noOrders",
+    } as GameEvent);
+    expect(useGameStore.getState().refusal).toMatchObject({ x: 1, reason: "noOrders", count: 3 });
+    useGameStore.getState().actions.reset();
+    expect(useGameStore.getState().refusal).toBeNull();
+    runner.dispose();
+  });
+
   it("does not hand the next editor screen the board the last one left", () => {
     const { runner, internals } = cameraFixture();
     const report = { type: "EditorStateChanged", historyId: 3 } as GameEvent;

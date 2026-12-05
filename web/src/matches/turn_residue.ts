@@ -41,3 +41,23 @@ export function describeTurnResidue(
       : `${left.slice(0, -1).join(", ")} and ${left[left.length - 1] ?? ""}`;
   return `${listed[0]?.toUpperCase() ?? ""}${listed.slice(1)}. Ending the turn cannot be undone.`;
 }
+
+/**
+ * Whether an open end-turn question has been answered by the board: the
+ * readiness is gone, the turn it was put in has passed (by the clock, or from
+ * another tab), or it asked about what was left and nothing is. A question
+ * kept open past its turn would end the next one.
+ */
+export function isEndTurnAskSettled(question: {
+  readiness: TurnReadinessChanged | undefined;
+  residue: string | null | undefined;
+  ask: "residue" | "chord" | null;
+  viewerSlot: number | null | undefined;
+  activeSlot: number | null;
+}): boolean {
+  return (
+    question.readiness === undefined ||
+    question.viewerSlot !== question.activeSlot ||
+    (question.residue === null && question.ask === "residue")
+  );
+}

@@ -86,7 +86,13 @@ import {
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
-import { dayStarts, type LogBoundary } from "#/matches/components/turn_log.ts";
+import {
+  actionDay,
+  dayStarts,
+  reviewHeading,
+  turnLogBoundaries,
+  type LogBoundary,
+} from "#/matches/components/turn_log.ts";
 import { fallDayFromOutline, recordFalls, type ArmyFall } from "#/matches/components/army_falls.ts";
 import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
 import {
@@ -112,7 +118,7 @@ import {
   WatchingTag,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
-import { describeTurnResidue } from "#/matches/turn_residue.ts";
+import { describeTurnResidue, isEndTurnAskSettled } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { Dismissal, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
@@ -122,6 +128,8 @@ import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconClose, IconMore, IconRefresh, IconReplay } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
+import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { useTurnAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 
 /** Said when a question about the past could not be put to the host at all. */
 const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
@@ -180,6 +188,10 @@ export function MatchActivePage({
   // the log an earlier board is rebuilt from — and only the host can rebuild
   // it without showing the viewer more than the fog allows.
   const [reviewOutline, setReviewOutline] = useState<ReviewBoundary[] | null>(null);
+  const turnLog = useMemo(
+    () => (reviewOutline === null ? null : turnLogBoundaries(reviewOutline)),
+    [reviewOutline],
+  );
   const [reviewPosition, setReviewPosition] = useState<{ index: number; total: number } | null>(
     null,
   );
@@ -583,7 +595,15 @@ export function MatchActivePage({
   const turnReadiness = useGameStore((state) => state.turnReadiness);
   const isPowerReady = viewerArmy !== undefined && readyPowers(viewerArmy.entry).length > 0;
   const turnResidue = describeTurnResidue(turnReadiness, isPowerReady);
-  const [isConfirmingEndTurn, setIsConfirmingEndTurn] = useState(false);
+  /**
+   * Why the end-turn question is open: something is left to do, or the board's
+   * chord asked, which is always put as a question. Null while it is closed.
+   */
+  const [endTurnAsk, setEndTurnAsk] = useState<"residue" | "chord" | null>(null);
+  const isConfirmingEndTurn = endTurnAsk !== null;
+  const setIsConfirmingEndTurn = useCallback((isOpen: boolean) => {
+    if (!isOpen) setEndTurnAsk(null);
+  }, []);
   const alertsOffer = useTurnAlertsOffer(isAsyncClock(match.settings.clock));
   const offerAlerts = alertsOffer.offer;
 
@@ -621,35 +641,49 @@ export function MatchActivePage({
   ]);
 
   /**
-   * Put the question, unless there is nothing to ask about.
+   * Put the question, unless the button was pressed with nothing to ask about.
    *
    * Both the button and the board's chord come through here, so the board never
-   * ends a turn the button would have asked about first.
+   * ends a turn the button would have asked about first. The chord always
+   * asks: it is two keys beside the ones that play, and easily pressed by a
+   * hand that meant Enter.
    */
-  const requestEndTurn = useCallback(() => {
-    if (turnReadiness === undefined) {
-      return;
-    }
-    if (turnResidue === null) {
-      handleEndTurn();
-      return;
-    }
-    setIsConfirmingEndTurn(true);
-  }, [handleEndTurn, turnReadiness, turnResidue]);
+  const requestEndTurn = useCallback(
+    (from: "button" | "chord" = "button") => {
+      if (turnReadiness === undefined) {
+        return;
+      }
+      if (turnResidue === null && from === "button") {
+        handleEndTurn();
+        return;
+      }
+      setEndTurnAsk(turnResidue === null ? "chord" : "residue");
+    },
+    [handleEndTurn, turnReadiness, turnResidue],
+  );
 
   // The board keeps moving under an open question — a power activated from the
-  // meter, a unit spent from the board. A question with nothing left to ask
-  // about is one the player has already answered.
+  // meter, a unit spent from the board. A question about what was left, with
+  // nothing left, is one the player has already answered. A question is about
+  // the turn it was put in: once that turn has passed it is put away.
   useEffect(() => {
-    if (turnReadiness === undefined || turnResidue === null) {
-      setIsConfirmingEndTurn(false);
+    if (
+      isEndTurnAskSettled({
+        readiness: turnReadiness,
+        residue: turnResidue,
+        ask: endTurnAsk,
+        viewerSlot: viewerSlotIndex,
+        activeSlot: activePlayerSlot,
+      })
+    ) {
+      setEndTurnAsk(null);
     }
-  }, [turnReadiness, turnResidue]);
+  }, [activePlayerSlot, endTurnAsk, turnReadiness, turnResidue, viewerSlotIndex]);
 
   const requestEndTurnRef = useRef(requestEndTurn);
   requestEndTurnRef.current = requestEndTurn;
   useEffect(() => {
-    runner.setEndTurnRequestHandler(() => requestEndTurnRef.current());
+    runner.setEndTurnRequestHandler(() => requestEndTurnRef.current("chord"));
     return () => runner.setEndTurnRequestHandler(undefined);
   }, [runner]);
 
@@ -967,7 +1001,7 @@ export function MatchActivePage({
           review === null || reviewOutline === null || currentReviewIndex === null
             ? null
             : {
-                boundaries: reviewOutline,
+                boundaries: turnLog ?? [],
                 currentIndex: currentReviewIndex,
                 // A row is read the way a step is, so the next action plays
                 // out rather than being jumped to as the scrubber does.
@@ -982,7 +1016,7 @@ export function MatchActivePage({
         onActivatePower={handleActivatePower}
         onBoardError={setBoardError}
         onBuildUnit={handleBuildUnit}
-        onEndTurn={requestEndTurn}
+        onEndTurn={() => requestEndTurn("button")}
         onResign={handleResign}
         onDismissMatchError={() => setMatchError(null)}
         onReturnToLive={() => {
@@ -1016,6 +1050,7 @@ export function MatchActivePage({
         }}
         onOpenChange={setIsConfirmingEndTurn}
         readiness={turnReadiness}
+        residue={turnResidue ?? null}
       />
 
       {/* How the match ended, over the board it ended on. Watching the replay
@@ -1339,6 +1374,32 @@ function ActiveMatchScreen({
   const mover = armies.find((army) => army.entry.playerId === activePlayerSlot) ?? null;
   const moverView = views.find((view) => view.army.entry.playerId === activePlayerSlot) ?? null;
   const title = isOwed ? "Your turn" : mover ? `${mover.name}'s turn` : (mapName ?? match.name);
+  // A review heads the page with the moment being read, not the turn the
+  // match is on: whose turn it is now is not what the board shows.
+  const reviewed = isReviewing && log !== null ? log : null;
+  const heading = reviewed
+    ? reviewHeading(
+        reviewed.boundaries,
+        reviewed.currentIndex,
+        (slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null,
+        // The phone's review bar says how far in, under a heading with no room.
+        !isPhone,
+      )
+    : title;
+  const headingDay = reviewed
+    ? (actionDay(reviewed.boundaries, reviewed.currentIndex) ?? day)
+    : day;
+  useTurnAnnouncer(
+    !isReviewing && day !== null && mover !== null
+      ? {
+          key: String(mover.entry.playerId),
+          scope: match.matchId,
+          day,
+          name: mover.name,
+          isViewer: isPlayer && viewerSlotIndex === mover.entry.playerId,
+        }
+      : null,
+  );
   const factionCode = viewerArmy?.entry.displayFactionCode ?? "os";
   const labUnits = match.settings.labUnits ?? [];
   const labReadout =
@@ -1348,10 +1409,10 @@ function ActiveMatchScreen({
   const [isLabSheetOpen, setIsLabSheetOpen] = useState(false);
   const endTurnTooltip = !isConnected
     ? "Reconnect to the match before ending your turn."
-    : isReviewing
-      ? "Return to live to play on"
-      : !isViewerTurn
-        ? "You can end the turn when your army is active."
+    : !isViewerTurn
+      ? "You can end the turn when your army is active."
+      : isReviewing
+        ? "Reviewing the past: back to live to end your turn."
         : !isTurnReadinessKnown
           ? "Waiting for the board to report turn readiness."
           : "End turn (Ctrl+Enter)";
@@ -1555,7 +1616,11 @@ function ActiveMatchScreen({
   // on a phone the dock says the word, so the turn line keeps only the dot.
   const subLine = (
     <>
-      {title === match.name ? null : <b {...stylex.props(styles.matchName)}>{match.name}</b>}
+      {isReviewing && isPlayer && isViewerTurn && !isViewerOut ? (
+        <b {...stylex.props(styles.matchName)}>Your turn waits: back to live to act</b>
+      ) : title === match.name ? null : (
+        <b {...stylex.props(styles.matchName)}>{match.name}</b>
+      )}
       {spectatorFogActive === null ? (
         <ConnectionState status={connection} />
       ) : (
@@ -1679,13 +1744,22 @@ function ActiveMatchScreen({
     );
 
   const viewerEntry = viewerArmy?.entry ?? null;
-  // The board is waited on only once the match has a connection to send it;
-  // until then the connection itself is what is waited on, and the strip (or
-  // the phone dock) already says so.
+  // The board is waited on once the match has a connection to send it.
   const waiting =
     boardError === null && (initialBoard !== null || connection === "connected")
       ? "Loading the board"
       : null;
+  // Before then the connection is what is waited on. The table is the page's
+  // largest space, and blank it reads as broken, so it shows that wait too;
+  // the strip's connection state (or the phone dock) is what announces it.
+  const isWaitingOnConnection = waiting === null;
+  const tableWaiting =
+    waiting ??
+    (boardError === null && connection === "connecting"
+      ? "Connecting to the match"
+      : boardError === null && connection === "reconnecting"
+        ? "Reconnecting to the match"
+        : null);
   const tileRow = (
     <HStack align="center" gap={2} xstyle={styles.tileRow}>
       {hasNotice ? (
@@ -1831,7 +1905,7 @@ function ActiveMatchScreen({
         strip={
           <TurnStrip
             clock={stripClock}
-            day={day}
+            day={headingDay}
             isDayNew={isDayNew}
             isLive={!isReviewing}
             isOwed={isOwed}
@@ -1847,7 +1921,7 @@ function ActiveMatchScreen({
                 {isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
               </>
             }
-            title={title}
+            title={heading}
           />
         }
         surfaceRef={surfaceRef}
@@ -1857,6 +1931,7 @@ function ActiveMatchScreen({
             layout={layout}
             locator={locator}
             map={mapDims}
+            nameOf={(slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null}
             floating={calculator}
             notice={columnNotices}
             overlay={
@@ -1871,14 +1946,15 @@ function ActiveMatchScreen({
             }
             side={side}
             tableRef={tableRef}
-            waiting={waiting}
+            isWaitingSaid={!isWaitingOnConnection}
+            waiting={tableWaiting}
           />
         }
         tileRow={tileRow}
         turnLine={
           <TurnLine
             back={<BackKey label="Back to Play" to="/matches" />}
-            day={day}
+            day={headingDay}
             isDayNew={isDayNew}
             isTitleDim={!isOwed && isPlayer}
             keys={
@@ -1895,7 +1971,7 @@ function ActiveMatchScreen({
               </>
             }
             sub={subLine}
-            title={title}
+            title={heading}
           />
         }
       />
@@ -1941,6 +2017,7 @@ function ActiveMatchScreen({
           <LabUnitsList lab={labReadout} />
         </ModalSheet>
       ) : null}
+      <KeysHelp board="play" />
     </>
   );
 }

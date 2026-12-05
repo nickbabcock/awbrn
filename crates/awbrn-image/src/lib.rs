@@ -9,9 +9,9 @@ use std::path::Path;
 
 use anyhow::Context;
 use awbrn_content::{
-    INACTIVE_UNIT_TINT_SRGB, PixelSize, TILE_SIZE, UNIT_SPRITE_HEIGHT, UNIT_SPRITE_WIDTH,
-    UiAtlasManifest, UnitOverlay, plain_backdrop_rect, sprite_top_left, spritesheet_index,
-    terrain_sprite_rect, unit_overlay_spec, unit_sprite_rect, unit_spritesheet_index,
+    PixelSize, TILE_SIZE, UNIT_SPRITE_HEIGHT, UNIT_SPRITE_WIDTH, UiAtlasManifest, UnitOverlay,
+    plain_backdrop_rect, spent_unit_texel, sprite_top_left, spritesheet_index, terrain_sprite_rect,
+    unit_overlay_spec, unit_sprite_rect, unit_spritesheet_index,
 };
 use awbrn_map::{AwbrnMap, AwbwMap};
 use awbrn_types::{
@@ -331,7 +331,7 @@ fn draw_unit(
         .view(rect.x, rect.y, rect.width, rect.height)
         .to_image();
     if !active {
-        tint_inactive(&mut sprite);
+        shade_spent(&mut sprite);
     }
 
     let (dx, dy) = unit_draw_origin(x, y);
@@ -532,36 +532,11 @@ pub fn render_state(
     Ok(canvas)
 }
 
-/// Grey out a unit that cannot act.
-///
-/// The client tints on the GPU, which decodes the texel to linear light,
-/// multiplies, and re-encodes. Scaling the encoded sRGB bytes instead is a
-/// different curve, so the conversion happens here too.
-fn tint_inactive(sprite: &mut RgbaImage) {
-    let factor = srgb_to_linear(INACTIVE_UNIT_TINT_SRGB);
+/// Shade a unit that cannot act as the client's spent unit sheet does, which
+/// is baked from the unit sheet with the same function.
+fn shade_spent(sprite: &mut RgbaImage) {
     for pixel in sprite.pixels_mut() {
-        for channel in &mut pixel.0[..3] {
-            let linear = srgb_to_linear(f32::from(*channel) / 255.0) * factor;
-            *channel = (linear_to_srgb(linear).clamp(0.0, 1.0) * 255.0).round() as u8;
-        }
-    }
-}
-
-/// Decode one sRGB-encoded component (0..=1) to linear light.
-fn srgb_to_linear(value: f32) -> f32 {
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// Encode one linear-light component (0..=1) back to sRGB.
-fn linear_to_srgb(value: f32) -> f32 {
-    if value <= 0.0031308 {
-        value * 12.92
-    } else {
-        1.055 * value.powf(1.0 / 2.4) - 0.055
+        pixel.0 = spent_unit_texel(pixel.0);
     }
 }
 
@@ -749,13 +724,15 @@ mod tests {
     }
 
     #[test]
-    fn an_inactive_unit_tints_in_linear_light() {
-        let mut sprite = RgbaImage::from_pixel(1, 1, image::Rgba([128, 128, 128, 255]));
-        tint_inactive(&mut sprite);
+    fn shade_spent_matches_the_spent_sheet() {
+        let mut sprite = RgbaImage::from_pixel(1, 1, image::Rgba([248, 56, 0, 255]));
+        shade_spent(&mut sprite);
 
-        // Scaling the encoded bytes would give 86; the GPU's linear multiply
-        // lands on 84 once re-encoded.
-        assert_eq!(sprite.get_pixel(0, 0), &image::Rgba([84, 84, 84, 255]));
+        assert_eq!(
+            sprite.get_pixel(0, 0).0,
+            spent_unit_texel([248, 56, 0, 255])
+        );
+        assert_ne!(sprite.get_pixel(0, 0).0, [248, 56, 0, 255]);
     }
 
     #[test]
@@ -771,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn a_spent_unit_of_the_active_player_renders_tinted() {
+    fn a_spent_unit_of_the_active_player_renders_shaded_spent() {
         let (mut state, map, factions) = fixture();
         let tilesets = fixtures::tilesets();
         let ready = render_state(&map, &state, &factions, &tilesets).unwrap();

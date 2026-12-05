@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+awbrn-content = { path = "../awbrn-content" }
 awbrn-types = { path = "../awbrn-types" }
 awbw-types = { path = "../awbw-types" }
 awvm-awbw = { path = "../awvm-awbw" }

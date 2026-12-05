@@ -91,6 +91,25 @@ const WHEEL_IDLE_SECS: f32 = 0.12;
 const GESTURE_COMMIT_LN: f32 = 0.06;
 /// How close to a whole device pixel per map pixel a scale must be to rest.
 const REST_TOLERANCE: f32 = 1e-3;
+/// How far past the view's edge the map's edge may rest, in world units: a
+/// tile, so the last row and column read as the edge without leaving the
+/// view empty.
+const EDGE_SLACK: f32 = TILE_SIZE;
+/// How much further a drag may pull the map past [`EDGE_SLACK`] before it
+/// holds, in world units. It springs back when the drag ends.
+const EDGE_STRETCH: f32 = TILE_SIZE;
+/// How much of a drag past the slack moves the board: the pull feels the
+/// edge before it reaches the end of the stretch.
+const EDGE_STRETCH_GIVE: f32 = 0.35;
+/// How long a board pulled past its edge takes to spring back.
+const EDGE_SPRING_SECS: f32 = 0.15;
+/// How much of each edge the whole-map view may leave out, in world units,
+/// to show the map at the next whole device pixel per map pixel: a tile,
+/// as much as the view may pan past an edge.
+const OVERVIEW_CROP: f32 = TILE_SIZE;
+/// The most of a map's width or height the whole-map view may leave out at
+/// each edge, so a small map is not cropped by a tile.
+const OVERVIEW_CROP_SHARE: f32 = 0.05;
 
 #[derive(Debug, Clone, Copy)]
 struct TouchCameraContact {
@@ -184,16 +203,30 @@ impl ZoomLimits {
         .min(max_device);
 
         let map_size = map_visual_world_size(game_map);
-        let raw = if map_size.x <= 0.0 || map_size.y <= 0.0 {
-            DEFAULT_CAMERA_SCALE
-        } else {
-            (viewport.width() / map_size.x).min(viewport.height() / map_size.y)
+        let fits_at = |size: Vec2| {
+            if size.x <= 0.0 || size.y <= 0.0 {
+                DEFAULT_CAMERA_SCALE
+            } else {
+                (viewport.width() / size.x).min(viewport.height() / size.y)
+            }
         };
-        let raw_device = raw.max(MIN_CAMERA_SCALE) * ratio;
+        let raw_device = fits_at(map_size).max(MIN_CAMERA_SCALE) * ratio;
         let fit_device = if raw_device >= 1.0 - REST_TOLERANCE {
             (raw_device + REST_TOLERANCE).floor()
         } else {
             raw_device
+        };
+        // In a match, the next whole step may show all but a strip of up
+        // to a tile at each edge, which the view may pan to: a larger, sharp
+        // overview is worth that strip, where a smaller or a resampled one
+        // is not. A map being drawn is shown whole.
+        let crop = (map_size * OVERVIEW_CROP_SHARE).min(Vec2::splat(OVERVIEW_CROP));
+        let cropped_device =
+            (fits_at(map_size - 2.0 * crop).max(MIN_CAMERA_SCALE) * ratio + REST_TOLERANCE).floor();
+        let fit_device = if ceiling == FitCeiling::Opening && cropped_device >= 1.0 {
+            fit_device.max(cropped_device)
+        } else {
+            fit_device
         };
 
         Self {
@@ -422,7 +455,7 @@ impl CameraHeading<'_> {
 
 /// A wheel or pinch in progress, which settles on a resting scale when it ends.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-struct ZoomGesture {
+pub(crate) struct ZoomGesture {
     /// The scale the gesture started from, while one is in progress.
     start: Option<f32>,
     /// The canvas point the gesture zooms about, in logical pixels.
@@ -496,6 +529,8 @@ pub enum CameraCommand {
     /// on the nearest resting scale.
     ZoomTo { scale: f32, tile: Option<Pos> },
     /// Move the view to `tile` at the same scale, sliding there when `ease`.
+    /// Near the map's edge the view stops at the edge, as [`Self::Focus`]
+    /// does, rather than centering the tile.
     CenterOn { tile: Pos, ease: bool },
     /// Bring `world` into view as [`FocusBoardOn`] does, kept from looking
     /// past the map the same way, landing this frame unless `ease`. Reduced
@@ -504,6 +539,78 @@ pub enum CameraCommand {
     /// Go back to the view the last [`Self::FitBoard`] or [`Self::ZoomTo`]
     /// left. Nothing happens when there is none.
     RestoreView,
+    /// Show the board at `scale`, landed on the nearest resting scale and
+    /// this frame. The first time, the view frames [`BoardHome`] when the
+    /// mode named one, else the middle of the map; after that it keeps its
+    /// center.
+    OpenView { scale: f32 },
+}
+
+/// What a board opens on, when the mode has something better than where the
+/// camera stands, such as the player's own army: the places to frame, which
+/// the first [`CameraCommand::OpenView`] frames at the scale it opens at.
+/// Dropped with the board.
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub(crate) struct BoardHome {
+    places: Option<Vec<Vec2>>,
+    /// The board has opened, so a home named now is too late to open on.
+    opened: bool,
+}
+
+impl BoardHome {
+    /// Open on `places`, unless the board has already opened.
+    pub(crate) fn open_on(&mut self, places: Vec<Vec2>) {
+        if !self.opened {
+            self.places = Some(places);
+        }
+    }
+}
+
+/// The middle of as many of `places` as a view `view` world units across
+/// shows, a tile in from its edges: all of them when they fit, else the
+/// largest group a view centered on one of them takes in.
+pub(crate) fn frame_places(places: &[Vec2], view: Vec2) -> Option<Vec2> {
+    let reach = ((view - TILE_SIZE * 2.0) * 0.5).max(Vec2::splat(TILE_SIZE * 0.5));
+    let middle = |group: &mut dyn Iterator<Item = Vec2>| {
+        let (low, high) = group.fold(
+            (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+            |(low, high), place| (low.min(place), high.max(place)),
+        );
+        low.is_finite().then(|| (low + high) * 0.5)
+    };
+    let center = middle(&mut places.iter().copied())?;
+    if places
+        .iter()
+        .all(|place| (*place - center).abs().cmple(reach).all())
+    {
+        return Some(center);
+    }
+    let around = |at: Vec2| {
+        places
+            .iter()
+            .copied()
+            .filter(move |place| (*place - at).abs().cmple(reach).all())
+    };
+    let busiest = places
+        .iter()
+        .copied()
+        .max_by_key(|at| around(*at).count())?;
+    middle(&mut around(busiest))
+}
+
+/// Whether the player has hold of the camera: a drag panning it, or a wheel
+/// or pinch that has not settled. A move the board makes on its own, such as
+/// framing a new turn, waits for neither and is dropped instead.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct CameraSteering<'w> {
+    drag: Res<'w, CameraDrag>,
+    gesture: Res<'w, ZoomGesture>,
+}
+
+impl CameraSteering<'_> {
+    pub(crate) fn is_steering(&self) -> bool {
+        self.drag.active || self.gesture.start.is_some()
+    }
 }
 
 /// The view the last jump left, so Back can return to it.
@@ -529,6 +636,27 @@ struct HeldCameraRequests {
 /// next board is always sent even when it happens to match the last one.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 struct SentBoardView(Option<BoardView>);
+
+/// A drag panning the board, and whether it has pulled the map past its edge.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct CameraDrag {
+    /// A drag owned by the camera is under way.
+    active: bool,
+    /// The drag has pulled past the edge's slack, and the board springs
+    /// back when it ends.
+    stretched: bool,
+}
+
+#[cfg(test)]
+impl CameraDrag {
+    /// A drag under way that has not pulled past the edge.
+    pub(crate) fn held() -> Self {
+        Self {
+            active: true,
+            stretched: false,
+        }
+    }
+}
 
 /// The center before the last device-pixel snap, and the snapped center.
 ///
@@ -871,23 +999,47 @@ fn handle_touch_camera(
 /// nothing, and a tap is the only thing that does.
 fn pan_camera_on_unclaimed_drag(
     owner: Res<DragOwner>,
+    viewport: Option<Res<Viewport>>,
     board: Option<(Res<GameMap>, Res<Viewport>)>,
     mut flight: ResMut<CameraFlight>,
+    mut drag: ResMut<CameraDrag>,
     mut gestures: MessageReader<PointerGesture>,
     mut view: ResMut<ViewTransform>,
 ) {
     if *owner != DragOwner::Camera {
         gestures.clear();
+        drag.active = false;
         return;
     }
 
+    // A drag starts and ends with no view to pan, so a release while the
+    // canvas is empty still lets go; only the moves wait for a view.
+    let no_area = viewport.is_some_and(|viewport| viewport.is_empty());
     for gesture in gestures.read() {
-        if gesture.kind != PointerGestureKind::DragMove {
+        match gesture.kind {
+            PointerGestureKind::DragStart => drag.active = true,
+            PointerGestureKind::DragEnd | PointerGestureKind::DragCancel => drag.active = false,
+            PointerGestureKind::Tap => {}
+            PointerGestureKind::DragMove => {}
+        }
+        if gesture.kind != PointerGestureKind::DragMove || no_area {
             continue;
         }
+        drag.active = true;
         let world_delta =
             viewport_delta_to_world_delta(gesture.delta, view.world_units_per_pixel());
-        view.center -= world_delta;
+        let pulled = view.center - world_delta;
+        view.center = match &board {
+            Some((game_map, viewport)) => {
+                let reach = edge_reach(game_map, viewport, view.scale);
+                let center = stretch_past_edge(view.center, pulled, reach);
+                if (center - MAP_CENTER_WORLD).abs().cmpgt(reach).any() {
+                    drag.stretched = true;
+                }
+                center
+            }
+            None => pulled,
+        };
         match &mut flight.0 {
             // A zoom settling under the drag carries on, carried by it.
             Some(zoom) if zoom.changes_scale() => {
@@ -969,6 +1121,7 @@ fn apply_camera_commands(
     mut flight: ResMut<CameraFlight>,
     mut gesture: ResMut<ZoomGesture>,
     mut view_to_restore: ResMut<ViewToRestore>,
+    mut home: ResMut<BoardHome>,
     mut view: ResMut<ViewTransform>,
 ) {
     held.commands.extend(requests.read().copied());
@@ -1029,10 +1182,11 @@ fn apply_camera_commands(
                 let Some(center) = tile_center_on_map(tile, game_map) else {
                     continue;
                 };
-                head_for(center, ease && !reduced_motion.0, &mut flight, &mut view);
+                let target = focus_from(current.center, center, game_map, viewport, current.scale);
+                head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
             }
             CameraCommand::Focus { world, ease } => {
-                let target = focus_within_map(world, game_map, viewport, current.scale);
+                let target = focus_from(current.center, world, game_map, viewport, current.scale);
                 head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
             }
             CameraCommand::RestoreView => {
@@ -1045,6 +1199,27 @@ fn apply_camera_commands(
                     center: pose.center,
                 };
                 fly_to(to, ease, &mut flight, &mut view);
+            }
+            CameraCommand::OpenView { scale } => {
+                if !scale.is_finite() || scale <= 0.0 {
+                    continue;
+                }
+                flight.0 = None;
+                *gesture = ZoomGesture::default();
+                let scale = limits.nearest_rest(scale);
+                let opening = !std::mem::replace(&mut home.opened, true);
+                let framed = home
+                    .places
+                    .take()
+                    .and_then(|places| frame_places(&places, viewport.size / scale));
+                // Once the board has opened only the scale changes: a turn
+                // that ends leaves the view where the player was looking.
+                let center = match framed {
+                    Some(framed) => focus_within_map(framed, game_map, viewport, scale),
+                    None if opening => MAP_CENTER_WORLD,
+                    None => keep_center_on_map(current.center, game_map, viewport, scale),
+                };
+                *view = ViewTransform { scale, center };
             }
         }
     }
@@ -1087,9 +1262,15 @@ fn accept_focus_requests(
     let Some(request) = held.focus.take() else {
         return;
     };
-    let scale = flight.destination(&view).scale;
+    let heading = flight.destination(&view);
     let target = match game_map {
-        Some(game_map) => focus_within_map(request.world, &game_map, &viewport, scale),
+        Some(game_map) => focus_from(
+            heading.center,
+            request.world,
+            &game_map,
+            &viewport,
+            heading.scale,
+        ),
         None => request.world,
     };
     head_for(target, !reduced_motion.0, &mut flight, &mut view);
@@ -1100,21 +1281,91 @@ fn accept_focus_requests(
 /// On an axis the whole map fits, the map stays in the middle: framing a
 /// selection there would only slide the board off its own frame. On a cropped
 /// axis the view stops at the map's edge.
-fn focus_within_map(world: Vec2, game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
+pub(crate) fn focus_within_map(
+    world: Vec2,
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Vec2 {
     let map_half = map_world_size(game_map) * 0.5;
     let view_half = viewport.size * 0.5 / scale.max(f32::EPSILON);
     let reach = (map_half - view_half).max(Vec2::ZERO);
     MAP_CENTER_WORLD + (world - MAP_CENTER_WORLD).clamp(-reach, reach)
 }
 
-/// Where the camera may center at `scale` and keep at least half the view on
-/// the map, or, on an axis where the map is under half the view, all of the
-/// map in view.
-fn keep_center_on_map(center: Vec2, game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
+/// Where the camera goes to show `world` from `current`: as
+/// [`focus_within_map`], except that a view resting in the slack past an
+/// edge already shows that edge, and stays rather than stepping in to it.
+pub(crate) fn focus_from(
+    current: Vec2,
+    world: Vec2,
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Vec2 {
+    let target = focus_within_map(world, game_map, viewport, scale) - MAP_CENTER_WORLD;
+    let flush =
+        focus_within_map(Vec2::splat(f32::MAX), game_map, viewport, scale) - MAP_CENTER_WORLD;
+    let slack = edge_reach(game_map, viewport, scale);
+    let current = current - MAP_CENTER_WORLD;
+    let axis = |current: f32, target: f32, flush: f32, slack: f32| {
+        let at_edge = flush > 0.0 && target.abs() >= flush && target * current > 0.0;
+        if at_edge && current.abs() > flush && current.abs() <= slack {
+            current
+        } else {
+            target
+        }
+    };
+    MAP_CENTER_WORLD
+        + Vec2::new(
+            axis(current.x, target.x, flush.x, slack.x),
+            axis(current.y, target.y, flush.y, slack.y),
+        )
+}
+
+/// How far from the map's middle the camera may rest at `scale`, per axis.
+///
+/// On an axis where the map is larger than the view, the map's edge may pass
+/// the view's by [`EDGE_SLACK`], or by as much as the map overflows when that
+/// is less, so the slack grows from nothing as the map outgrows the view. On
+/// an axis where the map fits, it stays in the middle.
+fn edge_reach(game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
     let map_half = map_world_size(game_map) * 0.5;
     let view_half = viewport.size * 0.5 / scale.max(f32::EPSILON);
-    let reach = map_half.max(view_half - map_half);
+    let spare = (map_half - view_half).max(Vec2::ZERO);
+    spare + spare.min(Vec2::splat(EDGE_SLACK))
+}
+
+/// Where the camera may rest at `scale`: within [`edge_reach`] of the map's
+/// middle.
+fn keep_center_on_map(center: Vec2, game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
+    let reach = edge_reach(game_map, viewport, scale);
     MAP_CENTER_WORLD + (center - MAP_CENTER_WORLD).clamp(-reach, reach)
+}
+
+/// Where a drag from `from` toward `to` takes the center, with the edge at
+/// `reach`: freely inside it, and past it at [`EDGE_STRETCH_GIVE`] of the
+/// drag, up to [`EDGE_STRETCH`] more, where it holds.
+fn stretch_past_edge(from: Vec2, to: Vec2, reach: Vec2) -> Vec2 {
+    let axis = |from: f32, to: f32, reach: f32| {
+        let limit = reach + EDGE_STRETCH;
+        if to.abs() <= reach || (to.abs() <= from.abs() && to * from >= 0.0) {
+            // Inside the edge, or back toward it: as dragged, but never
+            // further out than the stretch.
+            return to.clamp(-limit, limit);
+        }
+        // Past the edge, the drag moves the board by only part of itself.
+        let edge = if to * from > 0.0 {
+            from.abs().max(reach)
+        } else {
+            reach
+        };
+        (edge + (to.abs() - edge) * EDGE_STRETCH_GIVE)
+            .min(limit)
+            .copysign(to)
+    };
+    let (from, to) = (from - MAP_CENTER_WORLD, to - MAP_CENTER_WORLD);
+    MAP_CENTER_WORLD + Vec2::new(axis(from.x, to.x, reach.x), axis(from.y, to.y, reach.y))
 }
 
 /// Settle a wheel or pinch on a resting scale once it has stopped.
@@ -1192,21 +1443,50 @@ fn keep_scale_at_rest(
     zoom_camera_at_viewport_position(&mut view, viewport, &limits, viewport.center(), scale);
 }
 
-/// Keep at least half the view on the map, unless the camera is on its way
-/// somewhere that is.
+/// Keep the map's edges within a tile of the view's, unless the camera is on
+/// its way somewhere that is. A drag may pull the board further, and it
+/// springs back when the drag lets go; anything else past the edge is put
+/// back at once.
 fn keep_view_on_map(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
-    flight: Res<CameraFlight>,
+    reduced_motion: Res<ReducedMotion>,
+    mut drag: ResMut<CameraDrag>,
+    mut flight: ResMut<CameraFlight>,
     mut view: ResMut<ViewTransform>,
 ) {
     if flight.0.is_some() || game_map.width() == 0 || game_map.height() == 0 {
         return;
     }
-    let center = keep_center_on_map(view.center, &game_map, &viewport, view.scale);
-    if center != view.center {
-        view.center = center;
+    if drag.active {
+        let reach = edge_reach(&game_map, &viewport, view.scale);
+        let stretch = reach + EDGE_STRETCH;
+        let center = MAP_CENTER_WORLD + (view.center - MAP_CENTER_WORLD).clamp(-stretch, stretch);
+        if center != view.center {
+            view.center = center;
+        }
+        // However it got past the edge, a zoom under the drag included, it
+        // springs back when the drag lets go.
+        if (center - MAP_CENTER_WORLD).abs().cmpgt(reach).any() {
+            drag.stretched = true;
+        }
+        return;
     }
+    let stretched = std::mem::take(&mut drag.stretched);
+    let center = keep_center_on_map(view.center, &game_map, &viewport, view.scale);
+    if center == view.center {
+        return;
+    }
+    let to = ViewTransform {
+        center,
+        scale: view.scale,
+    };
+    let spring = if stretched && !reduced_motion.0 {
+        EDGE_SPRING_SECS
+    } else {
+        0.0
+    };
+    fly_to(to, spring, &mut flight, &mut view);
 }
 
 fn snap_camera_to_device_pixels(
@@ -1264,8 +1544,12 @@ fn forget_board_views(
     mut gesture: ResMut<ZoomGesture>,
     mut snapped: ResMut<SnappedCenter>,
     mut touches: ResMut<TouchCameraState>,
+    mut drag: ResMut<CameraDrag>,
+    mut home: ResMut<BoardHome>,
 ) {
     view_to_restore.0 = None;
+    *home = BoardHome::default();
+    *drag = CameraDrag::default();
     sent.0 = None;
     *held = HeldCameraRequests::default();
     // A move or a gesture on the board being left would carry on, or settle,
@@ -1283,11 +1567,14 @@ fn end_gestures_on_blur(
     mut blurred: MessageReader<KeyboardFocusLost>,
     mut gesture: ResMut<ZoomGesture>,
     mut touches: ResMut<TouchCameraState>,
+    mut drag: ResMut<CameraDrag>,
 ) {
     if blurred.read().count() == 0 {
         return;
     }
     touches.contacts.clear();
+    // A drag the blur cut off lets go, and springs back if it pulled.
+    drag.active = false;
     if gesture.start.is_some() {
         gesture.pinching = false;
         gesture.zoomed_now = false;
@@ -1332,6 +1619,8 @@ impl Plugin for CameraPlugin {
             .init_resource::<CameraFlight>()
             .init_resource::<ZoomGesture>()
             .init_resource::<SnappedCenter>()
+            .init_resource::<CameraDrag>()
+            .init_resource::<BoardHome>()
             .init_resource::<ReducedMotion>()
             .init_resource::<ViewToRestore>()
             .init_resource::<SentBoardView>()
@@ -1364,7 +1653,7 @@ impl Plugin for CameraPlugin {
                         handle_touch_camera,
                         // Before the zoom, so the board grabbed stays under
                         // the pointer the zoom is anchored on.
-                        pan_camera_on_unclaimed_drag.run_if(viewport_has_area),
+                        pan_camera_on_unclaimed_drag,
                         handle_camera_scaling.run_if(viewport_has_area),
                         apply_camera_commands,
                     )
@@ -1593,6 +1882,7 @@ mod tests {
             .init_resource::<ReducedMotion>()
             .init_resource::<ViewToRestore>()
             .init_resource::<HeldCameraRequests>()
+            .init_resource::<BoardHome>()
             .insert_resource(viewport)
             .insert_resource(test_view(DEFAULT_CAMERA_SCALE))
             .add_message::<CameraCommand>()
@@ -1652,8 +1942,10 @@ mod tests {
         assert_eq!(view.scale, 2.0);
         assert_eq!(view.max_scale, MAX_CAMERA_SCALE);
         assert_eq!(view.touch_floor_scale, touch_floor_scale());
-        // 320 / 160 and 160 / 176 map pixels: the height binds.
-        assert!((view.fit_scale - 160.0 / 176.0).abs() < 0.001);
+        // 320 / 160 and 160 / 176 map pixels: the height binds, at 0.91x;
+        // 1x leaves out 8 map pixels at the top and the bottom, a twentieth
+        // of the map, so the whole map is shown at 1x.
+        assert_eq!(view.fit_scale, 1.0);
     }
 
     #[test]
@@ -1787,13 +2079,13 @@ mod tests {
     #[test]
     fn center_on_moves_at_the_same_scale_eased_or_not() {
         let game_map = test_map(40, 40);
-        let tile_center = tile_center_on_map(Pos::new(3, 4), &game_map).unwrap();
+        let tile_center = tile_center_on_map(Pos::new(15, 16), &game_map).unwrap();
         let mut app = camera_command_app(test_viewport(400, 300), game_map);
 
         send(
             &mut app,
             CameraCommand::CenterOn {
-                tile: Pos::new(3, 4),
+                tile: Pos::new(15, 16),
                 ease: true,
             },
         );
@@ -1803,7 +2095,7 @@ mod tests {
         send(
             &mut app,
             CameraCommand::CenterOn {
-                tile: Pos::new(3, 4),
+                tile: Pos::new(15, 16),
                 ease: false,
             },
         );
@@ -1811,6 +2103,24 @@ mod tests {
         let pose = camera_pose(&mut app);
         assert_eq!(pose.center, tile_center);
         assert_eq!(pose.scale, DEFAULT_CAMERA_SCALE);
+
+        // A corner tile brings the view to the corner, not past it: the map
+        // is 640×656 units against 200×150 shown at 2x.
+        send(
+            &mut app,
+            CameraCommand::CenterOn {
+                tile: Pos::new(0, 0),
+                ease: false,
+            },
+        );
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(-220.0, 253.0));
+        send(
+            &mut app,
+            CameraCommand::CenterOn {
+                tile: Pos::new(15, 16),
+                ease: false,
+            },
+        );
 
         // A tile off the map is not a place to go.
         send(
@@ -1824,9 +2134,78 @@ mod tests {
     }
 
     #[test]
+    fn the_board_opens_on_its_home_once_and_then_keeps_its_center() {
+        // Without a home the board opens on the middle of the map, wherever
+        // the last board left the camera.
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(100.0, 100.0),
+            scale: 1.0,
+        });
+        send(&mut app, CameraCommand::OpenView { scale: 3.0 });
+        assert_eq!(camera_pose(&mut app), test_view(3.0));
+
+        // A home near the corner is framed at the scale the board opens at,
+        // and the view stops at the corner.
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        app.world_mut()
+            .resource_mut::<BoardHome>()
+            .open_on(vec![Vec2::new(-300.0, 300.0), Vec2::new(-200.0, 200.0)]);
+        app.insert_resource(test_view(1.0));
+        send(&mut app, CameraCommand::OpenView { scale: 2.0 });
+        assert_eq!(goal(&app), None);
+        assert_eq!(
+            camera_pose(&mut app),
+            ViewTransform {
+                center: Vec2::new(-220.0, 250.0),
+                scale: 2.0,
+            }
+        );
+
+        // Opening again, as a turn ends, changes only the scale; a home named
+        // once the board has opened is too late.
+        let looking = Vec2::new(100.0, -50.0);
+        app.insert_resource(ViewTransform {
+            center: looking,
+            scale: 2.0,
+        });
+        app.world_mut()
+            .resource_mut::<BoardHome>()
+            .open_on(vec![Vec2::new(-300.0, 300.0)]);
+        send(&mut app, CameraCommand::OpenView { scale: 3.0 });
+        assert_eq!(
+            camera_pose(&mut app),
+            ViewTransform {
+                center: looking,
+                scale: 3.0,
+            }
+        );
+    }
+
+    #[test]
+    fn a_view_resting_past_an_edge_stays_for_a_focus_on_that_edge() {
+        // At 2x the 40×40 map's edge rests flush at 220 across, and a tile
+        // further at 236.
+        let (game_map, viewport) = (test_map(40, 40), test_viewport(400, 300));
+        let from =
+            |current: Vec2, world: Vec2| focus_from(current, world, &game_map, &viewport, 2.0);
+        let past = Vec2::new(-236.0, 0.0);
+        assert_eq!(from(past, Vec2::new(-300.0, 0.0)), past);
+        assert_eq!(from(past, Vec2::new(-228.0, 0.0)), past);
+        // Inside the edge, or toward the other one, it goes as before.
+        assert_eq!(from(past, Vec2::new(-210.0, 0.0)), Vec2::new(-210.0, 0.0));
+        assert_eq!(from(past, Vec2::new(300.0, 0.0)), Vec2::new(220.0, 0.0));
+        // From inside, a focus on the edge stops flush with it.
+        assert_eq!(
+            from(Vec2::ZERO, Vec2::new(-300.0, 0.0)),
+            Vec2::new(-220.0, 0.0)
+        );
+    }
+
+    #[test]
     fn reduced_motion_lands_every_move_at_once() {
         let game_map = test_map(40, 40);
-        let tile_center = tile_center_on_map(Pos::new(3, 4), &game_map).unwrap();
+        let tile_center = tile_center_on_map(Pos::new(15, 16), &game_map).unwrap();
         let mut app = camera_command_app(test_viewport(400, 300), game_map);
         app.add_message::<FocusBoardOn>()
             .add_systems(Update, accept_focus_requests.before(apply_camera_commands))
@@ -1835,7 +2214,7 @@ mod tests {
         send(
             &mut app,
             CameraCommand::CenterOn {
-                tile: Pos::new(3, 4),
+                tile: Pos::new(15, 16),
                 ease: true,
             },
         );
@@ -2305,6 +2684,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<DragOwner>()
             .init_resource::<Recognized>()
+            .init_resource::<CameraDrag>()
             .insert_resource(CameraFlight(Some(far_flight())))
             .insert_resource(ViewTransform {
                 center: Vec2::new(10.0, 10.0),
@@ -2357,6 +2737,39 @@ mod tests {
         app.insert_resource(DragOwner::Camera);
         recognize(&mut app, Vec::new());
         assert_eq!(camera_pose(&mut app).center, Vec2::new(6.0, 8.0));
+    }
+
+    /// A drag let go of while the canvas has no area is let go of: the board
+    /// is not left thinking the player still holds it once the canvas is back.
+    #[test]
+    fn a_drag_released_while_the_canvas_is_empty_ends() {
+        let mut app = camera_plugin_app(test_viewport(400, 300));
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse: false,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        app.update();
+        assert!(app.world().resource::<CameraDrag>().active);
+
+        app.insert_resource(Viewport::default());
+        let center = app.world().resource::<ViewTransform>().center;
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragMove, Vec2::new(20.0, 0.0)));
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+        for _ in 0..3 {
+            app.update();
+        }
+        // A move with no view to pan pans nothing.
+        assert_eq!(app.world().resource::<ViewTransform>().center, center);
+
+        app.insert_resource(test_viewport(400, 300));
+        app.update();
+        assert!(!app.world().resource::<CameraDrag>().active);
     }
 
     /// A page command and a focus request in one frame: the focus moves from
@@ -2554,7 +2967,7 @@ mod tests {
         assert_eq!(limits.step(3.5, -1), 3.0);
         // A fit below one device pixel keeps one, however close.
         let limits = limits_at(
-            Vec2::new(160.0, 176.0) * 0.9,
+            Vec2::new(160.0, 176.0) * 0.75,
             1.0,
             (10, 10),
             FitCeiling::Opening,
@@ -2597,7 +3010,9 @@ mod tests {
         let canvas = Vec2::new(663.0, 600.0);
         let fit = |ratio, ceiling| limits_at(canvas, ratio, (27, 21), ceiling).fit;
         assert_eq!(fit(1.0, FitCeiling::Opening), 1.0);
-        assert_eq!(fit(1.25, FitCeiling::Opening), 0.8);
+        // At 1.25 it fits at one device pixel, 0.8x, and two, 1.6x, leave
+        // out 14 logical pixels at each side, under a tile: 1.6x it is.
+        assert_eq!(fit(1.25, FitCeiling::Opening), 1.6);
         assert_eq!(fit(1.5, FitCeiling::Opening), 2.0 / 1.5);
         assert_eq!(fit(2.0, FitCeiling::Opening), 1.5);
         assert_eq!(fit(3.0, FitCeiling::Opening), 4.0 / 3.0);
@@ -2607,6 +3022,10 @@ mod tests {
         let small = limits_at(Vec2::new(300.0, 300.0), 1.0, (27, 21), FitCeiling::Opening);
         assert!((small.fit - 300.0 / 432.0).abs() < 1e-6);
         assert!(small.is_at_rest(small.fit));
+        // Unless one device pixel leaves out no more than a tile at a side:
+        // 432×352 at 1x in 410×340 leaves out 11 and 6.
+        let near = limits_at(Vec2::new(410.0, 340.0), 1.0, (27, 21), FitCeiling::Opening);
+        assert_eq!(near.fit, 1.0);
 
         // A small map is held at the opening scale, at the nearest whole
         // device pixel, unless the ceiling is raised.
@@ -2890,11 +3309,33 @@ mod tests {
             advance(&mut app, 1.0 / 60.0);
             centers.push(camera_pose(&mut app).center.x);
         }
-        // Toward the left edge and never past it, but for the device-pixel
-        // snap, then held there.
-        assert!(centers.iter().all(|x| *x >= -320.25), "{centers:?}");
-        assert_eq!(camera_pose(&mut app).center.x, -320.0);
+        // At 3x the 400-wide canvas shows 133⅓ of the map's 640 units, so
+        // the map's edge rests a tile past the view's at 269⅓ and a drag may
+        // stretch it a tile more. The zoom's own ends stop at the edge; once
+        // it lands the drag stretches, and is held at the end of the stretch.
+        let (edge, stretched) = (320.0 - 200.0 / 3.0 + 16.0, 320.0 - 200.0 / 3.0 + 32.0);
+        assert!(
+            centers.iter().all(|x| *x >= -stretched - 0.34),
+            "{centers:?}"
+        );
+        assert!(
+            centers[..6].iter().all(|x| *x >= -edge - 0.34),
+            "{centers:?}"
+        );
+        assert!((camera_pose(&mut app).center.x + stretched).abs() < 0.34);
         assert_eq!(camera_pose(&mut app).scale, 3.0);
+
+        // Let go, and it springs back to the edge.
+        app.world_mut().write_message(PointerGesture {
+            kind: PointerGestureKind::DragEnd,
+            delta: Vec2::ZERO,
+            board: None,
+            coarse: false,
+        });
+        for _ in 0..12 {
+            advance(&mut app, 1.0 / 60.0);
+        }
+        assert!((camera_pose(&mut app).center.x + edge).abs() < 0.34);
     }
 
     #[test]
@@ -2928,40 +3369,119 @@ mod tests {
     }
 
     #[test]
-    fn the_center_keeps_half_the_view_on_the_map() {
+    fn the_map_edge_rests_a_tile_inside_the_view() {
         let viewport = test_viewport(400, 300);
-        // 40×40 tiles are 640×656 units, against 200×150 shown at 2x: the
-        // middle of the view may go to the map's edge and no further.
         let far = Vec2::new(1000.0, -1000.0);
+        // 40×40 tiles are 640×656 units, against 200×150 shown at 2x: the
+        // map's edge may rest a tile past the view's and no further.
         assert_eq!(
             keep_center_on_map(far, &test_map(40, 40), &viewport, 2.0),
-            Vec2::new(320.0, -328.0)
+            Vec2::new(320.0 - 100.0 + 16.0, -(328.0 - 75.0 + 16.0))
         );
-        // 10×10 tiles are 160×176: down it is cropped, as above; across it
-        // fits, and may slide until the middle of the view meets its edge.
+        // 10×10 tiles are 160×176: across it fits, and stays in the middle;
+        // down it is 13 units over each side, and may pass by as much.
         assert_eq!(
             keep_center_on_map(far, &test_map(10, 10), &viewport, 2.0),
-            Vec2::new(80.0, -88.0)
+            Vec2::new(0.0, -26.0)
         );
-        // 4×4 tiles are 64×80: across, under half the view, they stay wholly
-        // in it.
+        // 4×4 tiles fit both ways.
         assert_eq!(
             keep_center_on_map(far, &test_map(4, 4), &viewport, 2.0),
-            Vec2::new(68.0, -40.0)
+            Vec2::ZERO
         );
 
-        // A drag past the edge stops there.
-        let mut app = in_game_camera_app(viewport);
-        for _ in 0..20 {
+        // A drag past the edge stretches a tile further and holds; let go,
+        // it springs back to the edge, or lands there at once under reduced
+        // motion.
+        for reduced in [false, true] {
+            let mut app = in_game_camera_app(viewport);
+            app.insert_resource(ReducedMotion(reduced));
+            for _ in 0..20 {
+                app.world_mut().write_message(PointerGesture {
+                    kind: PointerGestureKind::DragMove,
+                    delta: Vec2::new(200.0, 200.0),
+                    board: None,
+                    coarse: false,
+                });
+                advance(&mut app, 1.0 / 60.0);
+            }
+            assert_eq!(camera_pose(&mut app).center, Vec2::new(-252.0, 285.0));
             app.world_mut().write_message(PointerGesture {
-                kind: PointerGestureKind::DragMove,
-                delta: Vec2::new(200.0, 200.0),
+                kind: PointerGestureKind::DragEnd,
+                delta: Vec2::ZERO,
                 board: None,
                 coarse: false,
             });
             advance(&mut app, 1.0 / 60.0);
+            let mid = camera_pose(&mut app).center;
+            if reduced {
+                assert_eq!(mid, Vec2::new(-236.0, 269.0));
+            } else {
+                assert_eq!(mid, Vec2::new(-252.0, 285.0));
+                advance(&mut app, EDGE_SPRING_SECS * 0.5);
+                let half = camera_pose(&mut app).center;
+                assert!(half.x > -252.0 && half.x < -236.0, "{half}");
+                advance(&mut app, EDGE_SPRING_SECS);
+                assert_eq!(camera_pose(&mut app).center, Vec2::new(-236.0, 269.0));
+            }
         }
-        assert_eq!(camera_pose(&mut app).center, Vec2::new(-320.0, 328.0));
+    }
+
+    #[test]
+    fn a_zoom_under_a_drag_that_leaves_the_view_past_the_edge_springs_back() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        let gesture = |kind| PointerGesture {
+            kind,
+            delta: Vec2::ZERO,
+            board: None,
+            coarse: false,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart));
+        advance(&mut app, 1.0 / 60.0);
+        // As a zoom out under the drag would leave it: past the edge's 236
+        // and within the stretch's 252.
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(-245.0, 0.0),
+            scale: 2.0,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(camera_pose(&mut app).center.x, -245.0);
+
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd));
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(camera_pose(&mut app).center.x, -245.0);
+        advance(&mut app, EDGE_SPRING_SECS * 0.5);
+        let half = camera_pose(&mut app).center.x;
+        assert!(half > -245.0 && half < -236.0, "{half}");
+        advance(&mut app, EDGE_SPRING_SECS);
+        assert_eq!(camera_pose(&mut app).center.x, -236.0);
+    }
+
+    #[test]
+    fn a_drag_past_the_edge_gives_less_than_it_is_dragged() {
+        let reach = Vec2::new(100.0, 50.0);
+        // Inside the edge, as dragged.
+        assert_eq!(
+            stretch_past_edge(Vec2::ZERO, Vec2::new(90.0, -40.0), reach),
+            Vec2::new(90.0, -40.0)
+        );
+        // Ten units past it give three and a half.
+        assert_eq!(
+            stretch_past_edge(Vec2::new(90.0, 0.0), Vec2::new(110.0, 0.0), reach),
+            Vec2::new(103.5, 0.0)
+        );
+        // Back toward the edge, as dragged.
+        assert_eq!(
+            stretch_past_edge(Vec2::new(110.0, 0.0), Vec2::new(105.0, 0.0), reach),
+            Vec2::new(105.0, 0.0)
+        );
+        // Never past the end of the stretch.
+        assert_eq!(
+            stretch_past_edge(Vec2::new(110.0, 0.0), Vec2::new(500.0, -500.0), reach),
+            Vec2::new(100.0 + EDGE_STRETCH, -50.0 - EDGE_STRETCH)
+        );
     }
 
     #[test]

@@ -7,17 +7,18 @@ use super::{
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::ReducedMotion;
-use crate::features::event_bus::{DestinationRefused, EventSink, UnitOrder};
+use crate::features::event_bus::{DestinationRefused, EventSink, RefusalReason, UnitOrder};
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
-use crate::visuals::UiAtlas;
 use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, build_course_arrow_spawns, course_arrow_piece,
 };
+use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::UnitId;
-use awbrn_bevy::world::{CarriedBy, GameMap, GraphicalHp};
-use awbrn_content::{UiFrame, UnitOverlay, unit_overlay_spec};
+use awbrn_bevy::world::{CarriedBy, Faction, GameMap, GraphicalHp, Unit};
+use awbrn_content::{UiFrame, UnitOverlay, get_unit_animation_frames, unit_overlay_spec};
 use awbrn_map::Pos;
+use awbrn_types::GraphicalMovement;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -250,10 +251,9 @@ const DROP_GHOST_ALPHA: f32 = 0.6;
 /// it reads as the unit having already arrived.
 const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
 
-/// That is the course arrow's layer, and the arrow's tip lies on the ghost's
-/// tile. The ghost stands over the proposed arrow and its casing, and under
-/// the reticle a layer up, row bias and all.
-const GHOST_OVER_ARROW_Z: f32 = 0.6;
+/// The ghost shares the layer of a target's edges and stands a little over
+/// them, and under the reticle a layer up, row bias and all.
+const GHOST_OVER_TARGET_EDGES_Z: f32 = 0.6;
 
 /// Where a ghost of a `footprint` sprite stands on `position`.
 fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) -> Vec3 {
@@ -261,7 +261,7 @@ fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) 
         z_index: DESTINATION_GHOST_Z,
         ..*footprint
     };
-    position_to_world_translation(&footprint, position, map) + Vec3::Z * GHOST_OVER_ARROW_Z
+    position_to_world_translation(&footprint, position, map) + Vec3::Z * GHOST_OVER_TARGET_EDGES_Z
 }
 
 pub(crate) fn sync_move_range_highlights(
@@ -292,7 +292,7 @@ pub(crate) fn sync_move_range_highlights(
 
     for position in positions {
         let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, position, &game_map);
-        let pass_through = move_range.pass_through.contains(&position);
+        let pass_through = move_range.pass_through.contains_key(&position);
         commands.spawn((
             MoveRangeHighlight,
             Sprite::from_color(
@@ -307,6 +307,7 @@ pub(crate) fn sync_move_range_highlights(
         ));
         if pass_through {
             spawn_hatching(&mut commands, center);
+            spawn_pass_through_corner(&mut commands, position, &game_map);
         }
 
         let neighbors = [
@@ -370,6 +371,58 @@ fn spawn_hatching(commands: &mut Commands, center: Vec3) {
             Sprite::from_color(PASS_THROUGH_HATCH_COLOR, Vec2::new(TILE_SIZE, 1.0)),
             Transform::from_translation(center + Vec3::new(0.0, y, HATCH_Z)),
         ));
+    }
+}
+
+/// The corner a pass-through tile shows over its unit: two strokes cut across
+/// its top right, light on dark ink.
+///
+/// The tile's own hatching lies on the ground, and a unit stands on nearly
+/// every tile the mover can only pass, so the hatching hid under it. The
+/// corner is drawn over the unit, clear of its health and status marks, which
+/// keep to the bottom corners.
+const PASS_THROUGH_CORNER_LIGHT: Color = Color::srgb(0.88, 1.0, 1.0);
+const PASS_THROUGH_CORNER_INK: Color = Color::srgb(0.06, 0.05, 0.08);
+/// Over the unit, and under the overlays a unit wears a whole depth above it.
+const PASS_THROUGH_CORNER_Z: f32 = 0.9;
+/// The strokes, by how far they stand in from the corner, in texels.
+const PASS_THROUGH_STROKES: [u8; 2] = [3, 5];
+/// How far in from the right edge a stroke may run: it stops short of the
+/// tile's middle, where the cross on a route to this tile stands. Both light
+/// strokes still meet the top edge; only the outer shadow stops a texel short.
+const PASS_THROUGH_STROKE_REACH_IN: u8 = 5;
+
+fn spawn_pass_through_corner(commands: &mut Commands, position: Pos, game_map: &GameMap) {
+    let footprint = VisualFootprint {
+        width: TILE_SIZE,
+        height: TILE_SIZE,
+        z_index: DrawLayer::UNIT,
+    };
+    let center = position_to_world_translation(&footprint, position, game_map);
+    // The texel `in_x` left of the right edge and `down` below the top.
+    let texel = |in_x: u8, down: u8| {
+        center
+            + Vec3::new(
+                TILE_SIZE * 0.5 - f32::from(in_x) - 0.5,
+                TILE_SIZE * 0.5 - f32::from(down) - 0.5,
+                PASS_THROUGH_CORNER_Z,
+            )
+    };
+    for reach in PASS_THROUGH_STROKES {
+        // A stroke and its shadow: the texels `reach` from the corner, and
+        // the ones a step further in.
+        for (sum, color) in [
+            (reach, PASS_THROUGH_CORNER_LIGHT),
+            (reach + 1, PASS_THROUGH_CORNER_INK),
+        ] {
+            for in_x in 0..=sum.min(PASS_THROUGH_STROKE_REACH_IN) {
+                commands.spawn((
+                    MoveRangeHighlight,
+                    Sprite::from_color(color, Vec2::ONE),
+                    Transform::from_translation(texel(in_x, sum - in_x)),
+                ));
+            }
+        }
     }
 }
 
@@ -541,38 +594,71 @@ pub(crate) fn sync_proposed_path_arrows(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     walk: Res<CommittedWalk>,
+    move_range: Res<MoveRange>,
     ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
-    mut drawn: Local<Vec<Pos>>,
+    mut drawn: Local<(Vec<Pos>, bool)>,
 ) {
     // A drop tile can lie on the route, and the ghost already holds the
     // destination.
+    let committed = committed_move(&committed, &phase);
     let path: &[Pos] = if !drop.tiles.is_empty() {
         &[]
-    } else if let Some(snapshot) = committed_move(&committed, &phase) {
+    } else if let Some(snapshot) = committed {
         if walk.set_out { &[] } else { &snapshot.path }
     } else {
         &proposed.path
     };
+    // A route to a tile the unit can only pass is not one it can take.
+    let refused = committed.is_none()
+        && path.len() >= 2
+        && path
+            .last()
+            .is_some_and(|tip| move_range.pass_through.contains_key(tip));
     // The arrows go with the board, so a reloaded board draws them again.
-    if *drawn == path && arrows.is_empty() == (path.len() < 2) {
+    if drawn.0 == path && drawn.1 == refused && arrows.is_empty() == (path.len() < 2) {
         return;
     }
-    drawn.clear();
-    drawn.extend_from_slice(path);
+    drawn.0.clear();
+    drawn.0.extend_from_slice(path);
+    drawn.1 = refused;
     for entity in &arrows {
         commands.entity(entity).try_despawn();
     }
     for spawn in build_course_arrow_spawns(path) {
         let center =
             position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, spawn.position, &game_map);
-        for (sprite, transform) in
-            course_arrow_piece(&spawn, center, CourseArrowDepth::PROPOSED, &ui_atlas)
-        {
+        let piece = course_arrow_piece(&spawn, center, CourseArrowDepth::PROPOSED, &ui_atlas);
+        // A refused route is its fill alone, faded: four casings faded one
+        // over another would come out nearly solid ink.
+        let sprites = if refused { &piece[..1] } else { &piece[..] };
+        for (sprite, transform) in sprites {
+            let mut sprite = sprite.clone();
+            if refused {
+                sprite.color = sprite.color.with_alpha(REFUSED_ROUTE_ALPHA);
+            }
+            commands.spawn((ProposedPathArrow, sprite, *transform));
+        }
+    }
+    if let Some(tip) = path.last().filter(|_| refused) {
+        let center = tile_center_world_position(*tip, &game_map).to_vec2() + REFUSED_TIP_OFFSET;
+        for (sprite, transform) in cross(center, REFUSED_TIP_REACH, REFUSAL_COLOR, REFUSED_TIP_Z) {
             commands.spawn((ProposedPathArrow, sprite, transform));
         }
     }
 }
+
+/// A route to a tile the unit can only pass is drawn faded and without its
+/// casing, and its tip is crossed out over the unit standing there: the route
+/// is there to show why the tile cannot be chosen, not to offer it. The cross
+/// is small and keeps to the tile's top left, clear of the pass-through
+/// strokes in the top right, so the unit in the way still shows.
+const REFUSED_ROUTE_ALPHA: f32 = 0.45;
+const REFUSED_TIP_REACH: i32 = 2;
+const REFUSED_TIP_OFFSET: Vec2 = Vec2::new(-3.0, 3.0);
+/// Over the units, and under a refusal's own cross, which flashes over this
+/// one when the tile is pressed anyway.
+const REFUSED_TIP_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.3;
 
 /// One quarter of the reticle, and the way it steps out on the out-breath.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
@@ -756,22 +842,52 @@ pub struct RefusalMark {
 /// Destinations turned down this frame, to be marked on the board and told to
 /// the page.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct DestinationRefusals(pub(crate) Vec<Pos>);
+pub(crate) struct DestinationRefusals(pub(crate) Vec<(Pos, RefusalReason)>);
 
-/// How long a refusal shows, and the stretch in the middle of that it is off:
-/// two flashes, a short one and a long one. Reduced motion shows it the whole
-/// time.
-const REFUSAL_LENGTH: Duration = Duration::from_millis(450);
-const REFUSAL_GAP: (Duration, Duration) = (Duration::from_millis(140), Duration::from_millis(220));
+/// How long a refusal shows, and the blink near its start: lit, off for a
+/// moment, then held, so the eye is drawn to it and it stays long enough to
+/// be read. Reduced motion shows it the whole time, still.
+const REFUSAL_LENGTH: Duration = Duration::from_millis(820);
+const REFUSAL_GAP: (Duration, Duration) = (Duration::from_millis(110), Duration::from_millis(190));
 
 /// The cross, drawn in steps of a texel from one corner to the other.
 const REFUSAL_REACH: i32 = 4;
 const REFUSAL_COLOR: Color = Color::srgb(1.0, 0.22, 0.18);
 const REFUSAL_INK: Color = Color::srgb(0.06, 0.05, 0.08);
+/// A light casing round the ink, so the cross reads on a red army and on dark
+/// ground alike.
+const REFUSAL_CASING: Color = Color::srgb(0.97, 0.95, 0.9);
 
 /// Over the units and their marks, where a strike's aim is drawn.
 const REFUSAL_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.6;
-const REFUSAL_INK_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.5;
+
+/// One cross: a light casing, dark ink, and the color, each a square stepped
+/// along both diagonals, at `z` and the two depths under it.
+fn cross(center: Vec2, reach: i32, color: Color, z: f32) -> Vec<(Sprite, Transform)> {
+    let layers = [
+        (REFUSAL_CASING, 6.0, z - 0.2),
+        (REFUSAL_INK, 4.0, z - 0.1),
+        (color, 2.0, z),
+    ];
+    let mut squares = Vec::new();
+    for (color, size, z) in layers {
+        for step in -reach..=reach {
+            // The diagonals cross at the middle: one square there, not two.
+            let diagonals = if step == 0 { 1 } else { 2 };
+            let step = step as f32;
+            for at in [Vec2::new(step, step), Vec2::new(step, -step)]
+                .into_iter()
+                .take(diagonals)
+            {
+                squares.push((
+                    Sprite::from_color(color, Vec2::splat(size)),
+                    Transform::from_translation((center + at).extend(z)),
+                ));
+            }
+        }
+    }
+    squares
+}
 
 /// Whether a refusal `age` old is lit.
 fn refusal_lit(age: Duration, reduced_motion: bool) -> bool {
@@ -798,7 +914,7 @@ pub(crate) fn show_refused_destinations(
     marks: Query<Entity, With<RefusalMark>>,
 ) {
     // One press a frame: the last refusal is the one to show.
-    let Some(tile) = selection.refusals.0.pop() else {
+    let Some((tile, reason)) = selection.refusals.0.pop() else {
         return;
     };
     selection.refusals.0.clear();
@@ -817,30 +933,14 @@ pub(crate) fn show_refused_destinations(
         sink.emit(DestinationRefused {
             x: tile.x,
             y: tile.y,
+            reason,
         });
     }
 
     let born = time.map(|time| time.elapsed()).unwrap_or_default();
     let center = tile_center_world_position(tile, &game_map).to_vec2();
-    for step in -REFUSAL_REACH..=REFUSAL_REACH {
-        // The diagonals cross at the middle: one square there, not two.
-        let diagonals = if step == 0 { 1 } else { 2 };
-        let step = step as f32;
-        for at in [Vec2::new(step, step), Vec2::new(step, -step)]
-            .into_iter()
-            .take(diagonals)
-        {
-            commands.spawn((
-                RefusalMark { born },
-                Sprite::from_color(REFUSAL_INK, Vec2::splat(4.0)),
-                Transform::from_translation((center + at).extend(REFUSAL_INK_Z)),
-            ));
-            commands.spawn((
-                RefusalMark { born },
-                Sprite::from_color(REFUSAL_COLOR, Vec2::splat(2.0)),
-                Transform::from_translation((center + at).extend(REFUSAL_Z)),
-            ));
-        }
+    for (sprite, transform) in cross(center, REFUSAL_REACH, REFUSAL_COLOR, REFUSAL_Z) {
+        commands.spawn((RefusalMark { born }, sprite, transform));
     }
 }
 
@@ -869,17 +969,29 @@ pub(crate) fn animate_refusal_marks(
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct DropAimGhost;
 
+/// What a carried unit's drop ghost is drawn from.
+type CargoLook = (
+    &'static UnitId,
+    &'static Unit,
+    &'static Faction,
+    &'static Sprite,
+    &'static VisualFootprint,
+    Option<&'static GraphicalHp>,
+);
+
 /// Draw the cargo where it would land, with its health and the tile cursor.
 ///
 /// The move preview's ghost, drawn more solid and wearing its digit at full
 /// strength, so the aim reads over water.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_drop_aim_ghost(
     mut commands: Commands,
     game_map: Res<GameMap>,
     drop: Res<DropTargets>,
     offered: Res<OfferedActions>,
     ui_atlas: UiAtlas,
-    cargo: Query<(&UnitId, &Sprite, &VisualFootprint, Option<&GraphicalHp>), With<CarriedBy>>,
+    unit_atlas: Option<Res<UnitAtlasResource>>,
+    cargo: Query<CargoLook, With<CarriedBy>>,
     ghosts: Query<Entity, With<DropAimGhost>>,
 ) {
     if !drop.is_changed() && !offered.is_changed() {
@@ -897,12 +1009,24 @@ pub(crate) fn sync_drop_aim_ghost(
     let Some((aim, cargo_id)) = aimed else {
         return;
     };
-    let Some((_, sprite, sprite_size, hp)) = cargo.iter().find(|(id, ..)| id.0.get() == cargo_id)
+    let Some((_, unit, faction, sprite, sprite_size, hp)) =
+        cargo.iter().find(|(id, ..)| id.0.get() == cargo_id)
     else {
         return;
     };
 
+    // Cargo that boarded this turn is drawn from the spent sheet; the unit
+    // it lands as is drawn in its colors, standing.
     let mut ghost = sprite.clone();
+    if let Some(unit_atlas) = &unit_atlas {
+        let idle = get_unit_animation_frames(GraphicalMovement::Idle, unit.0, faction.0);
+        ghost.image = unit_atlas.texture.clone();
+        ghost.texture_atlas = Some(TextureAtlas {
+            layout: unit_atlas.layout.clone(),
+            index: usize::from(idle.start_index()),
+        });
+        ghost.flip_x = false;
+    }
     ghost.color = Color::WHITE.with_alpha(DROP_GHOST_ALPHA);
     let mut entity = commands.spawn((
         DropAimGhost,
@@ -1099,8 +1223,8 @@ mod tests {
         );
     }
 
-    /// The arrow's tip lies on the ghost's tile, on the ghost's layer: the
-    /// ghost needs a depth of its own to stand over it.
+    /// The arrow's tip lies on the ghost's tile, under the units; the ghost
+    /// stands over it.
     #[test]
     fn the_ghost_stands_over_the_arrow_tip() {
         let mut app = play_test_app();
@@ -1114,6 +1238,10 @@ mod tests {
         for position in [Pos::new(0, 0), Pos::new(2, 3), Pos::new(4, 4)] {
             let ghost = ghost_translation(&unit, position, map).z;
             let tip = CourseArrowDepth::PROPOSED.fill();
+            assert!(
+                tip < f32::from(DrawLayer::UNIT),
+                "the proposed route lies under the units"
+            );
             assert!(ghost > tip, "{position:?}: ghost at {ghost}, tip at {tip}");
             assert!(
                 ghost < f32::from(DrawLayer::STRIKE_MARK),
@@ -1420,8 +1548,9 @@ mod tests {
         );
         assert!(range.tiles.contains_key(&Pos::new(2, 0)));
         assert_eq!(
-            range.pass_through.iter().copied().collect::<Vec<_>>(),
-            [Pos::new(1, 0)]
+            range.pass_through.into_iter().collect::<Vec<_>>(),
+            [(Pos::new(1, 0), RefusalReason::CannotJoin)],
+            "a full-health unit of its own kind cannot be joined"
         );
         // The pass-through tile is drawn as its own kind of glass.
         let pass_through_glass = app
@@ -1431,6 +1560,24 @@ mod tests {
             .filter(|sprite| sprite.color == PASS_THROUGH_GLASS_COLOR)
             .count();
         assert_eq!(pass_through_glass, 1);
+        // And its corner is cut over the unit standing there.
+        let unit_depth = position_to_world_translation(
+            &VisualFootprint {
+                width: TILE_SIZE,
+                height: TILE_SIZE,
+                z_index: DrawLayer::UNIT,
+            },
+            Pos::new(1, 0),
+            app.world().resource::<GameMap>(),
+        )
+        .z;
+        let corner = app
+            .world_mut()
+            .query_filtered::<&Transform, With<MoveRangeHighlight>>()
+            .iter(app.world())
+            .filter(|transform| transform.translation.z > unit_depth)
+            .count();
+        assert_eq!(corner, 4 + 5 + 6 + 6, "two strokes and their shadows");
 
         click_tile(&mut app, Pos::new(1, 0));
         assert_eq!(
@@ -1443,8 +1590,9 @@ mod tests {
             recon
         );
         assert!(app.world().resource::<PendingMoveDestination>().0.is_none());
-        // Two diagonals of nine squares crossing on one, in ink and in red.
-        assert_eq!(count::<RefusalMark>(&mut app), 2 * 17, "the tile is marked");
+        // Two diagonals of nine squares crossing on one, in a light casing,
+        // ink and red.
+        assert_eq!(count::<RefusalMark>(&mut app), 3 * 17, "the tile is marked");
         let mut squares: Vec<_> = app
             .world_mut()
             .query_filtered::<&Transform, With<RefusalMark>>()
@@ -1453,10 +1601,14 @@ mod tests {
             .collect();
         squares.sort();
         squares.dedup();
-        assert_eq!(squares.len(), 2 * 17, "no square drawn twice");
+        assert_eq!(squares.len(), 3 * 17, "no square drawn twice");
         assert_eq!(
             *refused.lock().unwrap(),
-            [DestinationRefused { x: 1, y: 0 }],
+            [DestinationRefused {
+                x: 1,
+                y: 0,
+                reason: RefusalReason::CannotJoin
+            }],
             "and the page is told"
         );
 
@@ -1465,6 +1617,71 @@ mod tests {
             .advance_by(REFUSAL_LENGTH);
         app.update();
         assert_eq!(count::<RefusalMark>(&mut app), 0, "the mark is brief");
+    }
+
+    /// Why a tile the unit can only pass is refused, by what stands there: a
+    /// full unit of its kind cannot be joined; only the player's own transport
+    /// can be boarded, so only that one is full; a teammate's transport, or a
+    /// unit of another kind, is in the way.
+    #[test]
+    fn a_refusal_says_what_stands_in_the_way() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let reason = |occupant: Option<(awbrn_types::Unit, PlayerFaction, bool)>| {
+            let mut app = friendly_board(4, 1);
+            app.world_mut()
+                .resource_mut::<FriendlyFactions>()
+                .0
+                .insert(PlayerFaction::BlueMoon);
+            let mover = spawn_unit(
+                &mut app,
+                Pos::new(2, 0),
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::OrangeStar,
+                true,
+                Some(99),
+            );
+            if let Some((unit, faction, full)) = occupant {
+                let occupant = spawn_unit(&mut app, Pos::new(1, 0), unit, faction, true, Some(99));
+                if full {
+                    load(&mut app, occupant, awbrn_types::Unit::Mech, 99);
+                }
+            }
+            app.update();
+            app.world_mut()
+                .run_system_once(
+                    move |units: crate::modes::play::PlayUnitSelectionParams<'_, '_>| {
+                        super::super::refusal_reason(mover, Pos::new(1, 0), &units)
+                    },
+                )
+                .unwrap()
+        };
+
+        use awbrn_types::Unit::{Apc, Infantry, Tank};
+        assert_eq!(
+            reason(Some((Infantry, PlayerFaction::OrangeStar, false))),
+            RefusalReason::CannotJoin
+        );
+        assert_eq!(
+            reason(Some((Infantry, PlayerFaction::BlueMoon, false))),
+            RefusalReason::CannotJoin,
+            "the rules join across a team"
+        );
+        assert_eq!(
+            reason(Some((Apc, PlayerFaction::OrangeStar, true))),
+            RefusalReason::CannotLoad,
+            "the player's own full transport"
+        );
+        assert_eq!(
+            reason(Some((Apc, PlayerFaction::BlueMoon, false))),
+            RefusalReason::OccupiedByAlly,
+            "a teammate's transport cannot be boarded at all"
+        );
+        assert_eq!(
+            reason(Some((Tank, PlayerFaction::OrangeStar, false))),
+            RefusalReason::OccupiedByAlly
+        );
+        assert_eq!(reason(None), RefusalReason::NoOrders);
     }
 
     /// A damaged unit of the same kind can be joined, so its tile is a
@@ -1527,7 +1744,7 @@ mod tests {
             app.world()
                 .resource::<MoveRange>()
                 .pass_through
-                .contains(&Pos::new(1, 0))
+                .contains_key(&Pos::new(1, 0))
         );
 
         // Moved by the same player in another session.
@@ -1587,7 +1804,7 @@ mod tests {
             app.world()
                 .resource::<MoveRange>()
                 .pass_through
-                .contains(&Pos::new(1, 0)),
+                .contains_key(&Pos::new(1, 0)),
             "the infantry can only pass the tank"
         );
 
@@ -1665,7 +1882,11 @@ mod tests {
         assert!(count::<RefusalMark>(&mut app) > 0);
         assert_eq!(
             *refused.lock().unwrap(),
-            [DestinationRefused { x: 1, y: 0 }]
+            [DestinationRefused {
+                x: 1,
+                y: 0,
+                reason: RefusalReason::CannotJoin
+            }]
         );
     }
 
@@ -1699,7 +1920,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<DestinationRefusals>()
             .0
-            .push(Pos::new(1, 0));
+            .push((Pos::new(1, 0), RefusalReason::NoOrders));
 
         app.world_mut()
             .write_message(crate::modes::play::review::BoardReviewEntered);
@@ -1708,6 +1929,76 @@ mod tests {
 
         assert_eq!(count::<RefusalMark>(&mut app), 0);
         assert!(app.world().resource::<DestinationRefusals>().0.is_empty());
+    }
+
+    /// The route to a tile the unit can only pass lies under the unit there,
+    /// faded, with its tip crossed out over that unit; a route to a tile it
+    /// can stop on is drawn whole, and has no cross.
+    #[test]
+    fn a_route_to_a_dead_end_is_faded_and_crossed_out() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        });
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(0, 0));
+        let route = |app: &mut App, path: Vec<Pos>| {
+            app.world_mut().resource_mut::<ProposedMovePath>().path = path;
+            app.update();
+            let mut arrow = app
+                .world_mut()
+                .query_filtered::<(&Sprite, &Transform), With<ProposedPathArrow>>();
+            arrow
+                .iter(app.world())
+                .map(|(sprite, transform)| (sprite.color, transform.translation.z))
+                .collect::<Vec<_>>()
+        };
+
+        let open = route(
+            &mut app,
+            vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)],
+        );
+        assert!(!open.is_empty());
+        for (color, z) in &open {
+            assert_eq!(color.alpha(), 1.0);
+            assert!(*z < f32::from(DrawLayer::UNIT), "under the units: {z}");
+        }
+
+        let dead_end = route(&mut app, vec![Pos::new(0, 0), Pos::new(1, 0)]);
+        let (pieces, crossed): (Vec<_>, Vec<_>) = dead_end
+            .iter()
+            .partition(|(_, z)| *z < f32::from(DrawLayer::UNIT));
+        assert_eq!(pieces.len(), 1, "the tip, its fill alone");
+        for (color, _) in pieces {
+            assert_eq!(color.alpha(), REFUSED_ROUTE_ALPHA);
+        }
+        assert_eq!(
+            crossed.len(),
+            3 * 9,
+            "a cross of reach two, in three layers"
+        );
+        assert!(
+            crossed
+                .iter()
+                .all(|(_, z)| *z > f32::from(DrawLayer::UNIT) + 1.0 && *z < REFUSAL_Z - 0.2),
+            "over the unit and its marks, under a refusal's cross"
+        );
     }
 
     #[test]

@@ -181,6 +181,7 @@ export function EndTurnDialog({
   onConfirm,
   onOpenChange,
   readiness,
+  residue,
 }: {
   factionCode: string;
   isEnding: boolean;
@@ -189,6 +190,8 @@ export function EndTurnDialog({
   onConfirm: () => void;
   onOpenChange: (isOpen: boolean) => void;
   readiness: TurnReadinessChanged | undefined;
+  /** What ending the turn leaves, said in words (`describeTurnResidue`), or null for nothing. */
+  residue: string | null;
 }) {
   return (
     <PaperDialog
@@ -215,7 +218,9 @@ export function EndTurnDialog({
           size="lg"
         />
       ) : null}
-      <p {...stylex.props(styles.undone)}>This cannot be undone.</p>
+      <p {...stylex.props(styles.undone)}>
+        {residue ?? "Nothing is left to do this turn. Ending the turn cannot be undone."}
+      </p>
     </PaperDialog>
   );
 }

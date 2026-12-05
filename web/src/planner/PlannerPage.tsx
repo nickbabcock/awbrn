@@ -87,6 +87,8 @@ import type {
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
 import { PHONE_QUERY } from "#/ui/layout.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 
 /**
  * The name of each Covering Fire missile, by its aim. The swatch copies the
@@ -326,6 +328,9 @@ export function PlannerPage() {
     ) : null;
 
   const gameId = parseAwbwGameId(gameLink);
+  // Whether the link has been sent to be read since it last changed, which is
+  // when a link that names no game is worth saying so.
+  const [isGameLinkSent, setIsGameLinkSent] = useState(false);
 
   /** Fill the setup of the planner file `summary` from `game`. */
   function applyGame(
@@ -357,6 +362,9 @@ export function PlannerPage() {
   }
 
   async function fillFromAwbwGame() {
+    // A link that names no game is said once, when it is sent, rather than
+    // after every key typed into it.
+    setIsGameLinkSent(true);
     if (gameId === null) return;
     // A changed game link makes this read stale. A changed planner file does
     // too, when the game was to fill the file that was open. With no file
@@ -728,6 +736,7 @@ export function PlannerPage() {
               ref={surfaceRef}
               xstyle={[
                 styles.gameSurface,
+                isBoardRequested && styles.gameSurfaceBoard,
                 isFullscreen && styles.gameSurfaceFullscreen,
                 fullscreenMode === "immersive" && styles.gameSurfaceImmersive,
               ]}
@@ -755,9 +764,17 @@ export function PlannerPage() {
               {!isBoardRequested ? (
                 <Center height="100%" width="100%" xstyle={styles.placeholder}>
                   <Center height="100%" width="100%" xstyle={styles.emptyWell}>
-                    <Heading level={2} xstyle={styles.emptyTitle}>
-                      No board yet
-                    </Heading>
+                    <VStack align="center" gap={2} xstyle={styles.emptyBody}>
+                      <Heading level={2} xstyle={styles.emptyTitle}>
+                        No board yet
+                      </Heading>
+                      {/* What sets one up, in the order the panel asks for it. */}
+                      <Text type="supporting" xstyle={styles.emptyHint}>
+                        {planner === null
+                          ? "Choose an AWBW move planner file, then open the board."
+                          : "Name the map and its armies, then open the board."}
+                      </Text>
+                    </VStack>
                   </Center>
                 </Center>
               ) : null}
@@ -879,6 +896,7 @@ export function PlannerPage() {
                     label="AWBW game"
                     onChange={(link) => {
                       gameLinkChanges.current += 1;
+                      setIsGameLinkSent(false);
                       setGameLink(link);
                       setFilledFrom(null);
                       pendingGame.current = null;
@@ -886,7 +904,7 @@ export function PlannerPage() {
                     onEnter={() => void fillFromAwbwGame()}
                     placeholder="Game link or ID"
                     status={
-                      gameLink.trim() !== "" && gameId === null
+                      isGameLinkSent && gameLink.trim() !== "" && gameId === null
                         ? { type: "error", message: "Enter an AWBW game link or game ID." }
                         : undefined
                     }
@@ -894,7 +912,7 @@ export function PlannerPage() {
                   />
                   <Button
                     clickAction={fillFromAwbwGame}
-                    isDisabled={gameId === null}
+                    isDisabled={gameLink.trim() === ""}
                     isLoading={isFillingFromGame}
                     label="Fill from AWBW game"
                     variant="secondary"
@@ -1015,6 +1033,7 @@ export function PlannerPage() {
           </VStack>
         </Grid>
       </VStack>
+      {isBoardRequested ? <KeysHelp board="play" /> : null}
     </Page>
   );
 }
@@ -1182,6 +1201,19 @@ const styles = stylex.create({
     aspectRatio: "3 / 2",
     backgroundColor: awbrnVars.ink950,
   },
+  // A phone's board is a strip of a few tiles at 3:2, so once there is a board
+  // it takes most of the screen's height, the strip and its keys below it
+  // still in reach; a tall phone stops short of a square-and-a-half.
+  gameSurfaceBoard: {
+    aspectRatio: {
+      default: "3 / 2",
+      [pageLayout.phoneMedia]: "auto",
+    },
+    blockSize: {
+      default: "auto",
+      [pageLayout.phoneMedia]: "min(62svh, 150vw)",
+    },
+  },
   gameSurfaceFullscreen: {
     alignItems: "center",
     aspectRatio: "auto",
@@ -1240,6 +1272,13 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-container"],
     borderStyle: "dashed",
     borderWidth: "1.5px",
+  },
+  emptyBody: {
+    paddingInline: spacingVars["--spacing-4"],
+    textAlign: "center",
+  },
+  emptyHint: {
+    color: awbrnVars.textOnInkSecondary,
   },
   emptyTitle: {
     color: awbrnVars.textOnInkStrong,

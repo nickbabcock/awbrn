@@ -2,18 +2,20 @@ use super::production::{close_production_options, emit_production_options};
 use super::{
     AttackTargets, BoardAnswers, DropTargets, HoverState, MoveRange, PlaySelectionState,
     PlayUiPhase, PlayUnitSelectionParams, PointerPolicy, ProductionOptionsParams, ProposedMovePath,
-    UnitActionChosen, can_act_in_place, clear_selection_state, confirm_selected_destination,
-    field_path, field_route_cost, frame_selection, orthogonal_neighbors, pick_up,
-    return_to_unit_selected, select_unit, selectable_unit_at,
+    SelectableUnit, UnitActionChosen, can_act_in_place, clear_selection_state,
+    confirm_selected_destination, field_path, field_route_cost, frame_selection,
+    orthogonal_neighbors, pick_up, return_to_unit_selected, select_unit, selectable_unit_at,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
+use crate::features::camera::FocusBoardOn;
 use crate::features::input::{
-    BoardCursor, BoardProjection, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse,
-    ReturnToTouchFloor,
+    BoardCursor, BoardPoint, BoardProjection, DragOwner, PointerGesture, PointerGestureKind,
+    PointerIsCoarse, PointerState, ReturnToTouchFloor,
 };
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 use bevy::prelude::*;
+use std::time::Duration;
 
 /// How far from a reachable tile a tap may land and still be pulled onto it.
 ///
@@ -58,25 +60,123 @@ fn resolve_tap_target(
         .map_or(tapped, |(candidate, _)| candidate)
 }
 
+/// How long a press must rest on a unit before a drag from it carries the
+/// unit rather than the board.
+pub(crate) const LONG_PRESS_TO_GRAB: Duration = Duration::from_millis(250);
+
+/// Whether a drag carries a unit rather than panning the board.
+///
+/// A drag pans, because a board is dragged far more often than a unit is, and
+/// on a phone nearly every press lands on some unit. It carries the unit only
+/// when it starts on the unit already in hand, or when the press rested on a
+/// unit for [`LONG_PRESS_TO_GRAB`] before it moved. Mouse and finger share the
+/// rule. This is the one place the rule is made.
+fn drag_grabs_unit(starts_on_selected: bool, held: Duration) -> bool {
+    starts_on_selected || held >= LONG_PRESS_TO_GRAB
+}
+
+/// A press resting on a unit, and what came of it.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct PickedUpByRest {
+    /// The press has rested long enough, and been answered; it is not asked
+    /// again while it lasts.
+    answered: bool,
+    /// It picked a unit up, so its release is not a second tap on the unit
+    /// in hand.
+    swallow_release: bool,
+}
+
+/// Pick up the unit a press rests on, where a tap would pick it up.
+///
+/// A press that rests for [`LONG_PRESS_TO_GRAB`] where a tap would pick a unit
+/// up picks it up there and then, so the range lights up at the moment a drag
+/// from it stops panning and starts carrying: the board answers before the
+/// finger moves. It does so only where the tap would, so a slow tap and a
+/// quick one never differ; see [`tap_would_pick_up`]. It runs before
+/// [`claim_unit_drag`], so a drag that starts from the unit just picked up
+/// carries it.
+pub(crate) fn pick_up_on_rest(
+    mut gestures: MessageReader<PointerGesture>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    mut policy: PointerPolicy<'_>,
+    mut selection: PlaySelectionState<'_>,
+    production_options: ProductionOptionsParams<'_>,
+    pointer: Option<Res<PointerState>>,
+    mut rest: ResMut<PickedUpByRest>,
+) {
+    let pointer = pointer.as_deref();
+    match pointer.and_then(PointerState::resting) {
+        Some(press) if press.rested >= LONG_PRESS_TO_GRAB => {
+            if !std::mem::replace(&mut rest.answered, true)
+                && let Some(point) = press.point
+                && selection
+                    .selected
+                    .0
+                    .is_none_or(|selected| selected.origin != point.tile())
+                && let Some(selectable) = tap_would_pick_up(point, &unit_selection, &selection)
+                && selectable.field.is_some()
+            {
+                close_production_options(production_options.sink.as_deref());
+                pick_up_and_frame(
+                    selectable,
+                    press.coarse,
+                    &unit_selection,
+                    &mut selection,
+                    &mut policy.focus,
+                );
+                rest.swallow_release = true;
+            }
+        }
+        // A press that has not rested long yet is a new one.
+        Some(_) => *rest = PickedUpByRest::default(),
+        None => rest.answered = false,
+    }
+
+    let mut tapped = false;
+    for gesture in gestures.read() {
+        match gesture.kind {
+            PointerGestureKind::Tap => tapped = true,
+            // A drag from the unit picked up carries it; its release is a drop.
+            PointerGestureKind::DragStart => rest.swallow_release = false,
+            _ => {}
+        }
+    }
+    // The press that picked a unit up ended without a tap for its release to
+    // be read as: it dragged, or a second finger or a cancel took it away.
+    if !tapped && !pointer.is_some_and(PointerState::pressing) {
+        rest.swallow_release = false;
+    }
+}
+
 /// Decide what the drag beginning under this pointer is for.
 ///
-/// A press on a friendly active unit moves that unit; a press anywhere else
-/// moves the camera. The question is settled at press time from the tile the
-/// press landed on, so there is no timer and no ambiguity to resolve later.
+/// The question is settled when the drag starts, from the tile the press
+/// landed on and how long it rested there; see [`drag_grabs_unit`].
 pub(crate) fn claim_unit_drag(
     mut gestures: MessageReader<PointerGesture>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     mut owner: ResMut<DragOwner>,
     mut selection: PlaySelectionState<'_>,
+    pointer: Option<Res<PointerState>>,
 ) {
     for gesture in gestures.read() {
         // Only the beginning of a drag decides anything. Releasing the claim
         // belongs to the system that handles the release, or the route would be
         // handed back to the hover preview before the drag had been read.
         if gesture.kind == PointerGestureKind::DragStart {
+            let tile = gesture.tile();
+            let starts_on_selected = tile.is_some()
+                && selection
+                    .selected
+                    .0
+                    .is_some_and(|selected| Some(selected.origin) == tile);
+            let rested = pointer
+                .as_deref()
+                .map(PointerState::drag_rest)
+                .unwrap_or_default();
             let claimed = *selection.phase != PlayUiPhase::AwaitingServer
-                && gesture
-                    .tile()
+                && drag_grabs_unit(starts_on_selected, rested)
+                && tile
                     .and_then(|tile| selectable_unit_at(tile, &unit_selection))
                     .is_some_and(|selectable| {
                         if selectable.field.is_none() {
@@ -98,6 +198,98 @@ pub(crate) fn claim_unit_drag(
     }
 }
 
+/// The unit a tap at `point` would pick up, when picking one up is what a tap
+/// there would do. It asks the questions [`handle_tap`] asks first: a tile
+/// that answers the unit in hand (a destination, a load, a join, a tile it
+/// can only pass, a target, a drop) is that answer, not a unit to pick up.
+fn tap_would_pick_up(
+    point: BoardPoint,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &PlaySelectionState<'_>,
+) -> Option<SelectableUnit> {
+    let tapped = point.tile();
+    if *selection.phase == PlayUiPhase::AwaitingServer {
+        return None;
+    }
+    if *selection.phase == PlayUiPhase::DestinationSelected
+        && selection.drop.row.is_some()
+        && (selection.drop.tiles.contains(&tapped) || selection.drop.armed.is_some())
+    {
+        return None;
+    }
+    if let Some(selected) = selection.selected.0 {
+        if attack_approach(
+            tapped,
+            &selection.proposed_path.path,
+            &selection.attack_targets,
+            selection.move_field.0.as_ref(),
+        )
+        .is_some()
+        {
+            return None;
+        }
+        let destination = resolve_tap_target(
+            tapped,
+            Some(point.world()),
+            &selection.move_range,
+            &unit_selection.game_map,
+            Some(selected.origin),
+        );
+        if tap_reaches(destination, selected, unit_selection, selection) {
+            return None;
+        }
+    }
+    selectable_unit_at(tapped, unit_selection)
+}
+
+/// Whether a tap on `destination` answers the unit in hand with it.
+fn tap_reaches(
+    destination: Pos,
+    selected: super::SelectedUnitSelection,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &PlaySelectionState<'_>,
+) -> bool {
+    if destination == selected.origin {
+        can_act_in_place(
+            selected.entity,
+            selected.origin,
+            selection.move_field.0.as_ref(),
+            unit_selection,
+        )
+    } else {
+        selection
+            .move_field
+            .0
+            .as_ref()
+            .and_then(|field| field.step(destination))
+            .is_some()
+    }
+}
+
+/// Pick a unit up from a press on it, and on a coarse pointer bring its range
+/// into view.
+fn pick_up_and_frame(
+    selectable: SelectableUnit,
+    coarse: bool,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &mut PlaySelectionState<'_>,
+    focus: &mut MessageWriter<FocusBoardOn>,
+) {
+    let origin = selectable.origin;
+    pick_up(selectable, unit_selection, selection);
+    if coarse {
+        // The selection already holds the range it just walked, so the frame
+        // reads it rather than walking the field a second time.
+        frame_selection(
+            origin,
+            selection.move_range.tiles.keys().copied(),
+            &unit_selection.game_map,
+            focus,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_play_pointer_gestures(
     mut gestures: MessageReader<PointerGesture>,
     projection: BoardProjection<'_>,
@@ -106,10 +298,16 @@ pub(crate) fn handle_play_pointer_gestures(
     production_options: ProductionOptionsParams<'_>,
     mut answers: BoardAnswers<'_>,
     mut selection: PlaySelectionState<'_>,
+    mut picked: ResMut<PickedUpByRest>,
 ) {
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::Tap => {
+                // The press that picked a unit up by resting on it has done
+                // what it came to do.
+                if std::mem::take(&mut picked.swallow_release) {
+                    continue;
+                }
                 let Some(point) = gesture.board else {
                     continue;
                 };
@@ -257,22 +455,7 @@ pub(super) fn handle_tap(
             Some(selected.origin),
         );
 
-        let destination_is_reachable = if destination == selected.origin {
-            can_act_in_place(
-                selected.entity,
-                selected.origin,
-                selection.move_field.0.as_ref(),
-                unit_selection,
-            )
-        } else {
-            selection
-                .move_field
-                .0
-                .as_ref()
-                .and_then(|field| field.step(destination))
-                .is_some()
-        };
-        if destination_is_reachable {
+        if tap_reaches(destination, selected, unit_selection, selection) {
             // A tile too small to hit is a tile too small to commit to. The
             // selection survives and the board comes back up to a size the
             // finger can work at.
@@ -288,18 +471,13 @@ pub(super) fn handle_tap(
 
         // Picking up a different unit is a change of subject, not a mistake.
         if let Some(selectable) = selectable_unit_at(tapped, unit_selection) {
-            let origin = selectable.origin;
-            pick_up(selectable, unit_selection, selection);
-            if coarse {
-                // The selection already holds the range it just walked, so the
-                // frame reads it rather than walking the field a second time.
-                frame_selection(
-                    origin,
-                    selection.move_range.tiles.keys().copied(),
-                    &unit_selection.game_map,
-                    &mut policy.focus,
-                );
-            }
+            pick_up_and_frame(
+                selectable,
+                coarse,
+                unit_selection,
+                selection,
+                &mut policy.focus,
+            );
             return;
         }
 
@@ -316,16 +494,13 @@ pub(super) fn handle_tap(
 
     if let Some(selectable) = selectable_unit_at(tapped, unit_selection) {
         close_production_options(production_options.sink.as_deref());
-        let origin = selectable.origin;
-        pick_up(selectable, unit_selection, selection);
-        if coarse {
-            frame_selection(
-                origin,
-                selection.move_range.tiles.keys().copied(),
-                &unit_selection.game_map,
-                &mut policy.focus,
-            );
-        }
+        pick_up_and_frame(
+            selectable,
+            coarse,
+            unit_selection,
+            selection,
+            &mut policy.focus,
+        );
         return;
     }
 
@@ -733,7 +908,7 @@ mod tests {
             true,
             Some(99),
         );
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ShiftLeft);
@@ -778,7 +953,7 @@ mod tests {
             true,
             Some(99),
         );
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ShiftLeft);
@@ -999,6 +1174,429 @@ mod tests {
             vec![Pos::new(0, 0), Pos::new(1, 0)],
             "the arrow must follow the route to an occupied friendly tile"
         );
+    }
+
+    /// Press on the middle of tile (10, 10) of a camera board, rest there for
+    /// `rest` in 50 ms frames, then drag a tile and a half down.
+    fn press_and_drag(app: &mut App, rest: Duration) {
+        press_and_drag_in(app, rest, Duration::from_millis(50));
+    }
+
+    /// [`press_and_drag`], resting in frames of `frame`.
+    fn press_and_drag_in(app: &mut App, rest: Duration, frame: Duration) {
+        use bevy::input::ButtonState;
+        use bevy::input::mouse::MouseButtonInput;
+
+        sync_test_observation(app);
+        let at = Vec2::new(200.0, 150.0);
+        app.insert_resource(crate::core::view::PointerPosition(Some(at)));
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        for _ in 0..rest.as_millis() / frame.as_millis() {
+            app.world_mut().resource_mut::<Time>().advance_by(frame);
+            app.update();
+        }
+        app.world_mut()
+            .write_message(crate::core::view::PointerMoved {
+                position: at + Vec2::new(0.0, 48.0),
+            });
+        app.update();
+    }
+
+    /// A drag from a unit not in hand pans the board: on a phone nearly every
+    /// press lands on a unit, and the board is dragged far more than one is.
+    #[test]
+    fn a_quick_drag_from_a_unit_not_in_hand_pans() {
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_and_drag(&mut app, Duration::from_millis(100));
+
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+    }
+
+    /// Resting on a unit first picks it up, so it can be dragged without a tap.
+    #[test]
+    fn a_press_that_rests_on_a_unit_drags_it() {
+        let mut app = camera_board();
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_and_drag(&mut app, LONG_PRESS_TO_GRAB);
+
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Unit);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+    }
+
+    /// The unit in hand is dragged at once.
+    #[test]
+    fn a_drag_from_the_unit_in_hand_carries_it() {
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(10, 10));
+
+        press_and_drag(&mut app, Duration::ZERO);
+
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Unit);
+    }
+
+    /// One long frame between the press and the drag is not a rest: the
+    /// first touch on a phone can stall a frame while the page lays out.
+    #[test]
+    fn a_stalled_frame_is_not_a_rest() {
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_and_drag_in(
+            &mut app,
+            Duration::from_millis(400),
+            Duration::from_millis(400),
+        );
+
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+    }
+
+    fn mouse(app: &mut App, state: bevy::input::ButtonState) {
+        app.world_mut()
+            .write_message(bevy::input::mouse::MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window: Entity::PLACEHOLDER,
+            });
+    }
+
+    /// The press that rests long enough to carry the unit picks it up there
+    /// and then, so the board answers before the finger moves; lifting it is
+    /// not a second tap on the unit in hand.
+    #[test]
+    fn a_resting_press_picks_the_unit_up_before_it_moves() {
+        use bevy::input::ButtonState;
+
+        let mut app = camera_board();
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
+            200.0, 150.0,
+        ))));
+        mouse(&mut app, ButtonState::Pressed);
+        app.update();
+        for _ in 0..4 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None, "not yet");
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit),
+            "picked up at {LONG_PRESS_TO_GRAB:?}, still"
+        );
+
+        mouse(&mut app, ButtonState::Released);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "the release opens no orders"
+        );
+    }
+
+    /// Rest a mouse press on the middle of `tile` (on a camera board, where
+    /// tile (10, 10) is at (200, 150) and a tile is 32 pixels) for `rest` in
+    /// 50 ms frames, then lift it.
+    fn slow_click(app: &mut App, tile: Pos, rest: Duration) {
+        use bevy::input::ButtonState;
+
+        let at = Vec2::new(
+            200.0 + (f32::from(tile.x) - 10.0) * 32.0,
+            150.0 + (f32::from(tile.y) - 10.0) * 32.0,
+        );
+        app.insert_resource(crate::core::view::PointerPosition(Some(at)));
+        mouse(app, ButtonState::Pressed);
+        app.update();
+        for _ in 0..rest.as_millis() / 50 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        mouse(app, ButtonState::Released);
+        app.update();
+    }
+
+    /// With a unit in hand, a slow press on a tile that answers it is the
+    /// same answer a quick one gives: a transport it boards, a unit it joins,
+    /// a unit it can only pass. Resting there picks nothing up.
+    #[test]
+    fn a_slow_tap_answers_the_unit_in_hand_as_a_quick_one_does() {
+        for (occupant, hp, answer) in [
+            (awbrn_types::Unit::Apc, 100, "load"),
+            (awbrn_types::Unit::Infantry, 40, "join"),
+            (awbrn_types::Unit::Infantry, 100, "refusal"),
+        ] {
+            for rest in [Duration::ZERO, Duration::from_millis(400)] {
+                let mut app = camera_board();
+                let mover = spawn_unit(
+                    &mut app,
+                    Pos::new(10, 10),
+                    awbrn_types::Unit::Infantry,
+                    PlayerFaction::OrangeStar,
+                    true,
+                    Some(99),
+                );
+                let other = spawn_unit(
+                    &mut app,
+                    Pos::new(11, 10),
+                    occupant,
+                    PlayerFaction::OrangeStar,
+                    true,
+                    Some(70),
+                );
+                app.world_mut()
+                    .entity_mut(other)
+                    .insert(super::super::test_support::TestHp(hp));
+                click_tile(&mut app, Pos::new(10, 10));
+
+                slow_click(&mut app, Pos::new(11, 10), rest);
+
+                let case = format!("{answer} after {rest:?}");
+                assert_eq!(
+                    app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+                    Some(mover),
+                    "{case}: the unit in hand stays in hand"
+                );
+                let pending = app
+                    .world()
+                    .resource::<PendingMoveDestination>()
+                    .0
+                    .as_ref()
+                    .map(|pending| pending.destination);
+                if answer == "refusal" {
+                    assert_eq!(pending, None, "{case}");
+                } else {
+                    assert_eq!(pending, Some(Pos::new(11, 10)), "{case}");
+                }
+            }
+        }
+    }
+
+    /// With a unit in hand, resting on one of the player's units it cannot
+    /// reach picks that one up, as a tap there would.
+    #[test]
+    fn a_slow_press_out_of_reach_picks_up_another_unit() {
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let far = spawn_unit(
+            &mut app,
+            Pos::new(15, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(10, 10));
+
+        slow_click(&mut app, Pos::new(15, 10), Duration::from_millis(300));
+
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(far)
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+    }
+
+    /// A press that picked a unit up and was then taken away by a second
+    /// finger leaves nothing behind: the next tap is read.
+    #[test]
+    fn a_pick_up_taken_away_does_not_swallow_the_next_tap() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let mut app = camera_board();
+        let first = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let second = spawn_unit(
+            &mut app,
+            Pos::new(14, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        let touch = |app: &mut App, phase, id, position| {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id,
+            });
+        };
+        let at = Vec2::new(200.0, 150.0);
+        touch(&mut app, TouchPhase::Started, 1, at);
+        app.update();
+        for _ in 0..6 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(first)
+        );
+        // A second finger, then both lift.
+        touch(&mut app, TouchPhase::Started, 2, at + Vec2::new(64.0, 0.0));
+        app.update();
+        touch(&mut app, TouchPhase::Ended, 1, at);
+        touch(&mut app, TouchPhase::Ended, 2, at + Vec2::new(64.0, 0.0));
+        app.update();
+        app.update();
+
+        // A tap that comes down and lifts within one frame, where the board
+        // now shows the second unit: picking the first up framed it.
+        let there = {
+            use bevy::ecs::system::RunSystemOnce;
+            app.world_mut()
+                .run_system_once(|projection: BoardProjection<'_>| {
+                    projection.tile_viewport(Pos::new(14, 10))
+                })
+                .unwrap()
+                .expect("the second unit is on screen")
+        };
+        touch(&mut app, TouchPhase::Started, 3, there);
+        touch(&mut app, TouchPhase::Ended, 3, there);
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(second),
+            "the tap was read"
+        );
+    }
+
+    /// A press that rests, then moves and lifts within one frame, still
+    /// carries the unit: the rest is read from the drag, not from a press the
+    /// release has already cleared.
+    #[test]
+    fn a_rest_then_a_drag_within_one_frame_carries_the_unit() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let mut app = camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        let touch = |app: &mut App, phase, position| {
+            app.world_mut().write_message(TouchInput {
+                phase,
+                position,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id: 1,
+            });
+        };
+        let at = Vec2::new(200.0, 150.0);
+        touch(&mut app, TouchPhase::Started, at);
+        app.update();
+        // Four frames of rest, short of the hold, and the fifth reaches it in
+        // the frame the finger moves and lifts.
+        for _ in 0..4 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        let to = at + Vec2::new(0.0, 48.0);
+        touch(&mut app, TouchPhase::Moved, to);
+        touch(&mut app, TouchPhase::Ended, to);
+        app.update();
+
+        let pending = app.world().resource::<PendingMoveDestination>().0.clone();
+        assert!(
+            pending.is_some_and(|pending| pending.origin == Pos::new(10, 10)
+                && pending.destination != Pos::new(10, 10)),
+            "the unit was carried"
+        );
+    }
+
+    #[test]
+    fn only_the_unit_in_hand_or_a_resting_press_grabs() {
+        assert!(drag_grabs_unit(true, Duration::ZERO));
+        assert!(!drag_grabs_unit(false, LONG_PRESS_TO_GRAB / 2));
+        assert!(drag_grabs_unit(false, LONG_PRESS_TO_GRAB));
     }
 
     /// A near miss is judged where the press landed on the board the player
