@@ -7,7 +7,7 @@ import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/to
 import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
-import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
 import { ReviewFoot, PhoneReviewBar, type ReviewModel } from "#/components/StepControls.tsx";
@@ -1635,7 +1635,9 @@ function ActiveMatchScreen({
     setIsArmySheetOpen(true);
   };
   const [armedPower, setArmedPower] = useState<ActivatablePowerLevel | null>(null);
-  const hoveredTile = useGameStore((state) => state.hoveredTile);
+  // Only whether the tile is a Lab: the tile changes on every step of a
+  // drag, and this page has no reason to draw again for each one.
+  const isLabHovered = useGameStore((state) => state.hoveredTile?.terrainName === "Lab");
   const productionSite = productionOptions?.site;
   const mapDims = initialBoard
     ? { width: initialBoard.map.width, height: initialBoard.map.height }
@@ -2237,7 +2239,7 @@ function ActiveMatchScreen({
           <FirstTouchHint>
             <TileLine onOpen={() => setIsTileSheetOpen(true)} />
           </FirstTouchHint>
-          {labReadout && hoveredTile?.terrainName === "Lab" ? (
+          {labReadout && isLabHovered ? (
             <LabKey lab={labReadout} onOpen={() => setIsLabSheetOpen(true)} />
           ) : null}
           <ViewKey key="view" runner={runner} />
@@ -2443,13 +2445,7 @@ function ActiveMatchScreen({
         view={sheetView}
       />
 
-      <ModalSheet
-        isOpen={isTileSheetOpen}
-        onOpenChange={setIsTileSheetOpen}
-        title={hoveredTile?.unit?.name ?? hoveredTile?.terrainName ?? "Tile"}
-      >
-        <TileDetails />
-      </ModalSheet>
+      <TileSheet isOpen={isTileSheetOpen} onOpenChange={setIsTileSheetOpen} />
 
       {labReadout ? (
         <ModalSheet

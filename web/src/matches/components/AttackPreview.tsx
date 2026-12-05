@@ -170,9 +170,10 @@ function useAimAnchor(
     const surface = surfaceRef.current;
     if (!surface) return;
 
+    // Where on the screen, not yet where on the surface: measuring the surface
+    // here would lay the page out on every move of a drag.
     const remember = (event: PointerEvent) => {
-      const bounds = surface.getBoundingClientRect();
-      pointerRef.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      pointerRef.current = { x: event.clientX, y: event.clientY };
     };
 
     // A finger has no hover: the tap that takes the aim is the only thing that
@@ -189,8 +190,17 @@ function useAimAnchor(
   // and a frame spent at the old anchor is a frame of the panel in the wrong
   // place.
   useLayoutEffect(() => {
-    setAnchor(pointerRef.current);
-  }, [preview]);
+    const pointer = pointerRef.current;
+    const surface = surfaceRef.current;
+    if (pointer === null || surface === null) {
+      setAnchor(null);
+      return;
+    }
+    const bounds = surface.getBoundingClientRect();
+    const x = pointer.x - bounds.left;
+    const y = pointer.y - bounds.top;
+    setAnchor((last) => (last !== null && last.x === x && last.y === y ? last : { x, y }));
+  }, [preview, surfaceRef]);
 
   return anchor;
 }
@@ -205,10 +215,12 @@ function useTargetTile(
   surfaceRef: RefObject<HTMLElement | null>,
   preview: AttackPreviewChanged | null,
 ): BoardTileBox | null {
-  const tile = preview?.targetTile ?? null;
-  const bv = useGameStore((state) => state.boardView);
-  const [canvasAt, setCanvasAt] = useState<{ x: number; y: number } | null>(null);
   const isAiming = preview?.forecast !== undefined;
+  const tile = isAiming ? (preview?.targetTile ?? null) : null;
+  // Read only while aiming: the view changes on every frame of a drag, and
+  // with no aim there is no panel to move.
+  const bv = useGameStore((state) => (isAiming ? state.boardView : null));
+  const [canvasAt, setCanvasAt] = useState<{ x: number; y: number } | null>(null);
 
   // Where the canvas starts in the surface: the planner's board is boxed
   // inside its surface, a phone's fills it.

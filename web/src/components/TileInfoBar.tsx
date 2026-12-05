@@ -27,6 +27,7 @@ import {
 } from "#/components/game_sprites.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 const TERRAIN_STAR = uiAtlasSpriteStyle("TerrainStar.png");
@@ -1146,6 +1147,28 @@ function tileLineLabel(tile: HoveredTile | null, reach: InspectedUnitReadout | n
   return tile.unit === undefined
     ? `${tile.terrainName}: tile details`
     : `${tile.unit.name} on ${tile.terrainName}: tile details`;
+}
+
+/**
+ * The tile sheet, named for what stands on the tile: the unit, or else the
+ * terrain. It reads the name itself, so the page that holds it is not drawn
+ * again each time the tile under a finger or the mouse changes.
+ */
+export function TileSheet({
+  isOpen,
+  onOpenChange,
+}: {
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+}) {
+  const title = useGameStore(
+    (state) => state.hoveredTile?.unit?.name ?? state.hoveredTile?.terrainName ?? "Tile",
+  );
+  return (
+    <ModalSheet isOpen={isOpen} onOpenChange={onOpenChange} title={title}>
+      <TileDetails />
+    </ModalSheet>
+  );
 }
 
 /** The tile sheet's body: names, every stat, and the reach. */
