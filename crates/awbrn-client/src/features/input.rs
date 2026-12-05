@@ -82,6 +82,17 @@ impl PointerGesture {
     }
 }
 
+/// A tap on the canvas past the map's edge, where the board has no tile: the
+/// slack round a map, or the band either side of a whole map narrower than
+/// the canvas. Its [`PointerGesture`] carries no tile, as for any press off
+/// the board; this says where in the world it landed.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TapPastMap {
+    pub(crate) world: Vec2,
+    /// Whether the pointer is a finger rather than a mouse.
+    pub(crate) coarse: bool,
+}
+
 /// A point on the board and the tile it is in, measured together on the view
 /// the pointer saw, so a camera move later in the frame cannot split them.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -701,6 +712,7 @@ pub(crate) fn recognize_pointer_gestures(
     mut state: ResMut<PointerState>,
     mut coarse: ResMut<PointerIsCoarse>,
     mut gestures: MessageWriter<PointerGesture>,
+    mut past_map: MessageWriter<TapPastMap>,
     time: Option<Res<Time>>,
 ) {
     let pointer = projection.pointer.0;
@@ -786,6 +798,7 @@ pub(crate) fn recognize_pointer_gestures(
 
     let release = |state: &mut PointerState,
                    gestures: &mut MessageWriter<PointerGesture>,
+                   past_map: &mut MessageWriter<TapPastMap>,
                    id: PointerId,
                    viewport: Option<Vec2>,
                    cancelled: bool| {
@@ -813,6 +826,7 @@ pub(crate) fn recognize_pointer_gestures(
             return;
         }
 
+        let board = locate(viewport);
         gestures.write(PointerGesture {
             kind: if travelled {
                 PointerGestureKind::DragEnd
@@ -820,9 +834,18 @@ pub(crate) fn recognize_pointer_gestures(
                 PointerGestureKind::Tap
             },
             delta: Vec2::ZERO,
-            board: locate(viewport),
+            board,
             coarse: active.coarse,
         });
+        if !travelled
+            && board.is_none()
+            && let Some(world) = projection.world_at(viewport)
+        {
+            past_map.write(TapPastMap {
+                world,
+                coarse: active.coarse,
+            });
+        }
     };
 
     for event in button_reader.read() {
@@ -836,9 +859,14 @@ pub(crate) fn recognize_pointer_gestures(
                 };
                 press(&mut state, &mut gestures, PointerId::Mouse, viewport, false);
             }
-            ButtonState::Released => {
-                release(&mut state, &mut gestures, PointerId::Mouse, pointer, false)
-            }
+            ButtonState::Released => release(
+                &mut state,
+                &mut gestures,
+                &mut past_map,
+                PointerId::Mouse,
+                pointer,
+                false,
+            ),
         }
     }
 
@@ -869,6 +897,7 @@ pub(crate) fn recognize_pointer_gestures(
             TouchPhase::Ended => release(
                 &mut state,
                 &mut gestures,
+                &mut past_map,
                 PointerId::Touch(touch.id),
                 Some(touch.position),
                 false,
@@ -876,6 +905,7 @@ pub(crate) fn recognize_pointer_gestures(
             TouchPhase::Canceled => release(
                 &mut state,
                 &mut gestures,
+                &mut past_map,
                 PointerId::Touch(touch.id),
                 None,
                 true,
@@ -954,6 +984,7 @@ impl Plugin for InputPlugin {
         app.init_resource::<InspectedTile>();
         app.add_message::<TileClicked>();
         app.add_message::<PointerGesture>();
+        app.add_message::<TapPastMap>();
         app.add_message::<InspectTile>();
         app.add_message::<ReturnToTouchFloor>();
         app.add_observer(on_tile_selected);
@@ -1382,6 +1413,7 @@ mod tests {
             .add_message::<PointerMoved>()
             .add_message::<TouchInput>()
             .add_message::<PointerGesture>()
+            .add_message::<TapPastMap>()
             .insert_resource(Viewport::from_physical(400, 300, 1.0))
             .init_resource::<ViewTransform>()
             .insert_resource(PointerPosition(Some(Vec2::new(100.0, 100.0))))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Observation, ObservedEvent, ObservedUnit } from "#/wasm/awbrn_wasm.js";
-import { seenActionSummary } from "./transition_summary.ts";
+import { seenActionOutcome, seenActionSummary } from "./transition_summary.ts";
 
 function unit(id: number, kind: ObservedUnit["kind"], position: [number, number]): ObservedUnit {
   return {
@@ -33,27 +33,32 @@ describe("an action as a seat was shown it", () => {
     const infantry = unit(4, "infantry", [11, 3]);
     expect(seenActionSummary(seen([moved(4, [9, 3], [11, 3])], [infantry]))).toEqual({
       unit: "infantry",
-      verb: "Moves",
+      verb: "Moved",
       tile: { x: 11, y: 3 },
     });
-    expect(seenActionSummary(seen([moved(4, [11, 3], [11, 3])], [infantry]))?.verb).toBe("Waits");
+    expect(seenActionSummary(seen([moved(4, [11, 3], [11, 3])], [infantry]))?.verb).toBe("Waited");
   });
 
-  it("says an attack, and a shot from where the unit stands", () => {
+  it("says an attack on what it hit, moved or not, placed on the target", () => {
     const tank = unit(7, "tank", [5, 5]);
     const combat: ObservedEvent = {
       type: "combat-engaged",
       attacker: { type: "friendly", unit: 7 },
       defender: { type: "enemy", position: [6, 5] },
     };
-    expect(seenActionSummary(seen([moved(7, [4, 5], [5, 5]), combat], [tank]))?.verb).toBe(
-      "Attacks",
-    );
-    expect(seenActionSummary(seen([combat], [tank]))).toEqual({
+    const target = enemy("infantry", [6, 5], 40);
+    const attacked = {
       unit: "tank",
-      verb: "Fires",
-      tile: { x: 5, y: 5 },
-    });
+      verb: "Attacked",
+      object: "Infantry",
+      tile: { x: 6, y: 5 },
+    };
+    expect(seenActionSummary(seen([moved(7, [4, 5], [5, 5]), combat], [tank, target]))).toEqual(
+      attacked,
+    );
+    expect(seenActionSummary(seen([combat], [tank, target]))).toEqual(attacked);
+    // A target the seat cannot name is still placed.
+    expect(seenActionSummary(seen([combat], [tank]))).toEqual({ ...attacked, object: "a unit" });
   });
 
   it("says a capture of the tile the unit stands on", () => {
@@ -65,31 +70,37 @@ describe("an action as a seat was shown it", () => {
     } as unknown as ObservedEvent;
     expect(
       seenActionSummary(seen([moved(1, [2, 7], [2, 8]), capture], [unit(1, "mech", [2, 8])])),
-    ).toEqual({ unit: "mech", verb: "Captures", tile: { x: 2, y: 8 } });
+    ).toEqual({ unit: "mech", verb: "Began capturing", object: "property", tile: { x: 2, y: 8 } });
     const taken = {
       type: "tile-changed",
       position: [2, 8],
-      tile: { owner: "p1" },
+      tile: { terrain: "city", owner: "p1" },
       reason: "tile-owner-changed",
     } as unknown as ObservedEvent;
     expect(
-      seenActionSummary(seen([moved(1, [2, 8], [2, 8]), taken], [unit(1, "mech", [2, 8])]))?.verb,
-    ).toBe("Captures");
+      seenActionSummary(seen([moved(1, [2, 8], [2, 8]), taken], [unit(1, "mech", [2, 8])])),
+    ).toEqual({ unit: "mech", verb: "Captured", object: "City", tile: { x: 2, y: 8 } });
+    // An HQ taken is named for what it was, from the board before.
+    const pre = board([], [[], [], [], [], [], [], [], [], ["plain", "plain", "hq"]]);
+    expect(
+      seenActionSummary(seen([moved(1, [2, 8], [2, 8]), taken], [unit(1, "mech", [2, 8])]), pre)
+        ?.object,
+    ).toBe("HQ");
   });
 
   it("says no capture of a property let go by an army leaving the match", () => {
-    // Another army resigns off its turn: its property under this seat's
-    // mech goes to nobody, and no unit moved.
+    // Another army resigns off its turn: its city under this seat's mech goes
+    // to nobody, and no unit moved.
     const letGo = {
       type: "tile-changed",
       position: [2, 8],
-      tile: { owner: null },
+      tile: { terrain: "city", owner: null },
       reason: "tile-owner-changed",
     } as unknown as ObservedEvent;
     expect(seenActionSummary(seen([letGo], [unit(1, "mech", [2, 8])]))).toBeNull();
     // Taken by the unit standing there, unseen moving, it is a capture.
-    const taken = { ...letGo, tile: { owner: "p1" } } as unknown as ObservedEvent;
-    expect(seenActionSummary(seen([taken], [unit(1, "mech", [2, 8])]))?.verb).toBe("Captures");
+    const taken = { ...letGo, tile: { terrain: "city", owner: "p1" } } as unknown as ObservedEvent;
+    expect(seenActionSummary(seen([taken], [unit(1, "mech", [2, 8])]))?.verb).toBe("Captured");
   });
 
   it("says a move off a property half taken, not a capture of it", () => {
@@ -102,7 +113,7 @@ describe("an action as a seat was shown it", () => {
     } as unknown as ObservedEvent;
     expect(
       seenActionSummary(seen([moved(1, [2, 2], [4, 2]), reset], [unit(1, "infantry", [4, 2])])),
-    ).toEqual({ unit: "infantry", verb: "Moves", tile: { x: 4, y: 2 } });
+    ).toEqual({ unit: "infantry", verb: "Moved", tile: { x: 4, y: 2 } });
   });
 
   it("names the unit that boards a transport, not the transport", () => {
@@ -118,7 +129,7 @@ describe("an action as a seat was shown it", () => {
     } as unknown as ObservedUnit;
     expect(
       seenActionSummary(seen([moved(1, [2, 2], [3, 2]), loaded], [cargo, unit(2, "apc", [3, 2])])),
-    ).toEqual({ unit: "infantry", verb: "Loads", tile: { x: 3, y: 2 } });
+    ).toEqual({ unit: "infantry", verb: "Loaded into", object: "APC", tile: { x: 3, y: 2 } });
   });
 
   it("does not name an enemy that left sight for what stands where it stopped", () => {
@@ -139,7 +150,7 @@ describe("an action as a seat was shown it", () => {
     };
     expect(seenActionSummary(seen([enemyMoved, gone], [unit(2, "apc", [3, 2])]))).toEqual({
       unit: null,
-      verb: "Moves",
+      verb: "Moved",
       tile: { x: 3, y: 2 },
     });
     // A unit leaving sight elsewhere says nothing of the one that moved.
@@ -181,7 +192,763 @@ describe("an action as a seat was shown it", () => {
     expect(seenActionSummary(seen([turn, repaired]))).toBeNull();
   });
 
+  describe("a kill, as the seat that lost the unit saw it", () => {
+    // Misty's recon moved to (7, 6) and destroyed Ash's infantry at (7, 7).
+    const enemyMoved: ObservedEvent = {
+      type: "unit-moved",
+      unit: { type: "enemy", position: [7, 6] },
+      from: [7, 2],
+      to: [7, 6],
+      path: [],
+    };
+    const fire: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [7, 6] },
+      defender: { type: "friendly", unit: 3 },
+    };
+    const fell: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 3 },
+      reason: "combat",
+    };
+    const pre = board([enemy("recon", [7, 2], 100), { ...unit(3, "infantry", [7, 7]), hp: 40 }]);
+    const post = board([enemy("recon", [7, 6], 100)]);
+
+    it("names the attacker, the unit lost and where it stood", () => {
+      expect(seenActionSummary({ post, events: [enemyMoved, fire, fell] }, pre)).toEqual({
+        unit: "recon",
+        verb: "Destroyed",
+        object: "your Infantry",
+        tile: { x: 7, y: 7 },
+      });
+      const outcome = seenActionOutcome({ post, events: [enemyMoved, fire, fell] }, pre);
+      expect(outcome).toEqual({
+        type: "attack",
+        tile: { x: 7, y: 7 },
+        attacker: { kind: "recon", isOwn: false, before: 10, after: 10, isDestroyed: false },
+        defender: { kind: "infantry", isOwn: true, before: 4, after: 0, isDestroyed: true },
+      });
+    });
+
+    it("names each side by its army to somebody watching, and neither as theirs", () => {
+      const armyOf = (owner: string) => ({ p1: "Orange Star", p2: "Blue Moon" })[owner] ?? null;
+      const watcher = { type: "watcher" as const, armyOf };
+      const action = { post, events: [enemyMoved, fire, fell] };
+      expect(seenActionSummary(action, pre, watcher)).toEqual({
+        unit: "recon",
+        verb: "Destroyed",
+        object: "Orange Star Infantry",
+        tile: { x: 7, y: 7 },
+      });
+      expect(seenActionOutcome(action, pre, watcher)).toEqual({
+        type: "attack",
+        tile: { x: 7, y: 7 },
+        attacker: {
+          kind: "recon",
+          isOwn: false,
+          army: "Blue Moon",
+          before: 10,
+          after: 10,
+          isDestroyed: false,
+        },
+        defender: {
+          kind: "infantry",
+          isOwn: false,
+          army: "Orange Star",
+          before: 4,
+          after: 0,
+          isDestroyed: true,
+        },
+      });
+      // A unit whose army is not known is named by its kind alone.
+      expect(seenActionSummary(action, pre, { type: "watcher", armyOf: () => null })).toEqual({
+        unit: "recon",
+        verb: "Destroyed",
+        object: "Infantry",
+        tile: { x: 7, y: 7 },
+      });
+    });
+
+    it("names a shot from where the shooter stands, an indirect one too", () => {
+      const artilleryFire: ObservedEvent = {
+        type: "combat-engaged",
+        attacker: { type: "enemy", position: [7, 4] },
+        defender: { type: "friendly", unit: 3 },
+      };
+      const shooter = enemy("artillery", [7, 4], 100);
+      expect(
+        seenActionSummary(
+          { post: board([shooter]), events: [artilleryFire, fell] },
+          board([shooter, { ...unit(3, "infantry", [7, 7]), hp: 40 }]),
+        ),
+      ).toEqual({
+        unit: "artillery",
+        verb: "Destroyed",
+        object: "your Infantry",
+        tile: { x: 7, y: 7 },
+      });
+    });
+  });
+
+  it("says an attacker the reply destroyed lost to its target", () => {
+    const combat: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "friendly", unit: 7 },
+      defender: { type: "enemy", position: [6, 5] },
+    };
+    const fell: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 7 },
+      reason: "combat-counter",
+    };
+    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 10 }, enemy("tank", [6, 5], 100)]);
+    expect(
+      seenActionSummary({ post: board([enemy("tank", [6, 5], 100)]), events: [combat, fell] }, pre),
+    ).toEqual({ unit: "infantry", verb: "Lost to", object: "Tank", tile: { x: 6, y: 5 } });
+  });
+
+  it("says a shot at a pipe seam, and the seam broken", () => {
+    const hit = (hp: number, terrain = "pipe-seam") =>
+      ({
+        type: "tile-changed",
+        position: [10, 0],
+        tile: { terrain, destructible_hp: hp },
+        reason: "destructible-damaged",
+      }) as unknown as ObservedEvent;
+    const infantry = unit(2, "infantry", [9, 0]);
+    expect(seenActionSummary(seen([moved(2, [7, 0], [9, 0]), hit(55)], [infantry]))).toEqual({
+      unit: "infantry",
+      verb: "Attacked",
+      object: "Pipe Seam",
+      tile: { x: 10, y: 0 },
+    });
+    expect(
+      seenActionSummary(seen([moved(2, [9, 0], [9, 0]), hit(0, "plain")], [infantry]))?.verb,
+    ).toBe("Destroyed");
+  });
+
+  it("says the seat's own shot at a pipe seam as a shot, not as its shooter hit", () => {
+    const seam = {
+      type: "tile-changed",
+      position: [8, 0],
+      tile: { terrain: "pipe-seam", destructible_hp: 80 },
+      reason: "destructible-damaged",
+    } as unknown as ObservedEvent;
+    // Firing spends ammo, which comes as a change by combat to the shooter.
+    const fired = (shooter: ObservedUnit, reason: string): ObservedEvent =>
+      ({
+        type: "unit-changed",
+        unit: shooter.ref,
+        state: { ...shooter, ammo: shooter.ammo - 1 },
+        reason,
+      }) as unknown as ObservedEvent;
+    const artillery = { ...unit(4, "artillery", [8, 2]), ammo: 9 } as ObservedUnit;
+    // An artillery fires where it stands, so nothing moved.
+    const shot = seen(
+      [fired(artillery, "combat"), seam, fired(artillery, "attack")],
+      [{ ...artillery, ammo: 8 } as ObservedUnit],
+    );
+    const said = { unit: "artillery", verb: "Attacked", object: "Pipe Seam", tile: { x: 8, y: 0 } };
+    expect(seenActionSummary(shot, board([artillery]))).toEqual(said);
+    expect(seenActionOutcome(shot, board([artillery]))).toBeNull();
+    expect(seenActionSummary(shot)).toEqual(said);
+    expect(seenActionOutcome(shot, null)).toBeNull();
+
+    // A tank already hurt moves up and fires: on readback its health is no
+    // sign it was hit.
+    const tank = { ...unit(5, "tank", [7, 2]), hp: 70, ammo: 9 } as ObservedUnit;
+    const there = { ...tank, location: { type: "board", position: [8, 1] } } as ObservedUnit;
+    const tankShot = seen(
+      [moved(5, [7, 2], [8, 1]), fired(there, "combat"), seam, fired(there, "attack")],
+      [{ ...there, ammo: 8 } as ObservedUnit],
+    );
+    const tankSaid = { unit: "tank", verb: "Attacked", object: "Pipe Seam", tile: { x: 8, y: 0 } };
+    expect(seenActionSummary(tankShot, board([tank]))).toEqual(tankSaid);
+    expect(seenActionSummary(tankShot)).toEqual(tankSaid);
+    expect(seenActionOutcome(tankShot, null)).toBeNull();
+  });
+
+  it("does not take a change by combat that cost no health for a hit", () => {
+    // The seat's tank answered fire it could not see, spending ammo and
+    // losing nothing.
+    const tank = { ...unit(6, "tank", [4, 4]), ammo: 9 } as ObservedUnit;
+    const replied = {
+      type: "unit-changed",
+      unit: tank.ref,
+      state: { ...tank, ammo: 8 },
+      reason: "combat",
+    } as unknown as ObservedEvent;
+    const after = [{ ...tank, ammo: 8 } as ObservedUnit];
+    expect(seenActionOutcome(seen([replied], after), board([tank]))).toBeNull();
+    expect(seenActionOutcome(seen([replied], after), null)).toBeNull();
+    // A hurt unit, read back, is taken as hit unless it was the shooter.
+    const hurt = { ...tank, hp: 60 } as ObservedUnit;
+    const struck = { ...(replied as object), state: hurt } as unknown as ObservedEvent;
+    expect(seenActionOutcome(seen([struck], [hurt]), board([tank]))?.type).toBe("hit");
+    expect(seenActionOutcome(seen([struck], [hurt]), null)?.type).toBe("hit");
+  });
+
+  it("says cargo put down, the seat's own and an enemy's", () => {
+    const apc = unit(10, "apc", [6, 3]);
+    const unloaded = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 9 },
+      state: unit(9, "mech", [7, 3]),
+      reason: "unit-unloaded",
+    } as unknown as ObservedEvent;
+    const landed = {
+      summary: { unit: "apc", verb: "Unloaded", object: "Mech", tile: { x: 7, y: 3 } },
+    };
+    expect(
+      seenActionSummary(
+        seen([moved(10, [6, 3], [6, 3]), unloaded], [apc, unit(9, "mech", [7, 3])]),
+      ),
+    ).toEqual(landed.summary);
+    // An enemy's cargo comes into sight beside its transport.
+    const enemyMoved: ObservedEvent = {
+      type: "unit-moved",
+      unit: { type: "enemy", position: [6, 3] },
+      from: [6, 3],
+      to: [6, 3],
+      path: [],
+    };
+    const appeared = {
+      type: "unit-appeared",
+      unit: enemy("mech", [7, 3], 100),
+      position: [7, 3],
+    } as unknown as ObservedEvent;
+    expect(
+      seenActionSummary(
+        seen([enemyMoved, appeared], [enemy("apc", [6, 3], 100), enemy("mech", [7, 3], 100)]),
+      ),
+    ).toEqual(landed.summary);
+  });
+
+  it("says a standalone unload of the transport, or of no one when it cannot say which", () => {
+    const apc = unit(10, "apc", [6, 3]);
+    const aboard = {
+      ...unit(9, "infantry", [6, 3]),
+      location: { type: "cargo", transport: 10, slot: 0 },
+    } as unknown as ObservedUnit;
+    const landed = unit(9, "infantry", [6, 4]);
+    const unloaded = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 9 },
+      state: landed,
+      reason: "unit-unloaded",
+    } as unknown as ObservedEvent;
+    // The move came as its own order; this one only puts the cargo down.
+    expect(seenActionSummary(seen([unloaded], [apc, landed]), board([apc, aboard]))).toEqual({
+      unit: "apc",
+      verb: "Unloaded",
+      object: "Infantry",
+      tile: { x: 6, y: 4 },
+    });
+    // Read back with no board before, the cargo is not taken for its carrier.
+    expect(seenActionSummary(seen([unloaded], [apc, landed]))).toEqual({
+      unit: null,
+      verb: "Unloaded",
+      object: "Infantry",
+      tile: { x: 6, y: 4 },
+    });
+  });
+
+  it("says an enemy transport that came into sight and unloaded, and only the cargo of one unseen", () => {
+    const apcCame = {
+      type: "unit-appeared",
+      unit: enemy("apc", [11, 3], 100),
+      position: [11, 3],
+    } as unknown as ObservedEvent;
+    const infantryCame = {
+      type: "unit-appeared",
+      unit: enemy("infantry", [11, 4], 100),
+      position: [11, 4],
+    } as unknown as ObservedEvent;
+    const both = [enemy("apc", [11, 3], 100), enemy("infantry", [11, 4], 100)];
+    expect(seenActionSummary(seen([apcCame, infantryCame], both))).toEqual({
+      unit: "apc",
+      verb: "Unloaded",
+      object: "Infantry",
+      tile: { x: 11, y: 4 },
+    });
+    // The transport stayed in the fog: the seat sees only its cargo arrive.
+    expect(seenActionSummary(seen([infantryCame], [enemy("infantry", [11, 4], 100)]))).toEqual({
+      unit: "infantry",
+      verb: "Came into sight",
+      tile: { x: 11, y: 4 },
+    });
+    // A unit that cannot carry what came beside it unloaded nothing.
+    const tankCame = {
+      type: "unit-appeared",
+      unit: enemy("tank", [11, 3], 100),
+      position: [11, 3],
+    } as unknown as ObservedEvent;
+    expect(seenActionSummary(seen([tankCame, infantryCame], both))?.verb).toBe("Came into sight");
+  });
+
+  it("says an enemy coming into sight, and going out of it, under fog", () => {
+    const appeared = {
+      type: "unit-appeared",
+      unit: enemy("recon", [6, 14], 100),
+      position: [6, 14],
+    } as unknown as ObservedEvent;
+    expect(seenActionSummary(seen([appeared], [enemy("recon", [6, 14], 100)]))).toEqual({
+      unit: "recon",
+      verb: "Came into sight",
+      tile: { x: 6, y: 14 },
+    });
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [6, 14] },
+      position: [6, 14],
+    };
+    const fogged = board([], [["plain"]]);
+    expect(
+      seenActionSummary({ post: fogged, events: [left] }, board([enemy("recon", [6, 14], 100)])),
+    ).toEqual({
+      unit: "recon",
+      verb: "Went out of sight",
+      tile: { x: 6, y: 14 },
+    });
+    // Without fog, a unit leaving the board alive has boarded a transport.
+    const clear = {
+      post: { units: [], board: { tiles: [] }, settings: { fog: false } } as unknown as Observation,
+    };
+    expect(
+      seenActionSummary({ ...clear, events: [left] }, board([enemy("infantry", [6, 14], 100)])),
+    ).toEqual({ unit: "infantry", verb: "Loaded into", object: "a transport", tile: null });
+    // Unless it may have hidden, as a Sub that dives does.
+    expect(
+      seenActionSummary({ ...clear, events: [left] }, board([enemy("sub", [6, 14], 100)])),
+    ).toEqual({ unit: "sub", verb: "Went out of sight", tile: { x: 6, y: 14 } });
+    // Or one the board before does not show, which may be such a Sub.
+    expect(seenActionSummary({ ...clear, events: [left] })).toEqual({
+      unit: null,
+      verb: "Went out of sight",
+      tile: { x: 6, y: 14 },
+    });
+  });
+
+  it("says fire from out of sight on the seat's unit, and not what fired", () => {
+    const apc = unit(3, "apc", [13, 10]);
+    const hit = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 3 },
+      state: { ...apc, hp: 30 },
+      reason: "combat",
+    } as unknown as ObservedEvent;
+    const hurt = { ...apc, hp: 30 } as ObservedUnit;
+    expect(seenActionSummary(seen([hit], [hurt]), board([apc]))).toEqual({
+      unit: null,
+      verb: "Hit",
+      subject: "your APC",
+      tile: { x: 13, y: 10 },
+    });
+    expect(seenActionOutcome(seen([hit], [hurt]), board([apc]))).toEqual({
+      type: "hit",
+      tile: { x: 13, y: 10 },
+      unit: { kind: "apc", isOwn: true, before: 10, after: 3, isDestroyed: false },
+    });
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 3 },
+      reason: "combat",
+    };
+    expect(seenActionSummary(seen([removed]), board([apc]))).toEqual({
+      unit: null,
+      verb: "Destroyed",
+      subject: "your APC",
+      tile: { x: 13, y: 10 },
+    });
+    // Read back from a moment with no board before it, the unit is still the seat's.
+    expect(seenActionSummary(seen([removed]))).toEqual({
+      unit: null,
+      verb: "Destroyed",
+      subject: "your unit",
+      tile: null,
+    });
+  });
+
+  it("says a kill read back without the board before it, by what the events say", () => {
+    const tank = enemy("tank", [16, 9], 90);
+    const fire: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [16, 9] },
+      defender: { type: "friendly", unit: 8 },
+    };
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 8 },
+      reason: "combat",
+    };
+    // Not placed on the attacker's tile, and not taken for a plain attack.
+    expect(seenActionSummary(seen([fire, removed], [tank]))).toEqual({
+      unit: "tank",
+      verb: "Destroyed",
+      object: "your unit",
+      tile: null,
+    });
+    // An enemy target is placed by where it stood.
+    const mine = unit(2, "tank", [16, 8]);
+    const shot: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "friendly", unit: 2 },
+      defender: { type: "enemy", position: [16, 9] },
+    };
+    const gone: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "enemy", position: [16, 9] },
+      reason: "combat",
+    };
+    expect(seenActionSummary(seen([shot, gone], [mine]))).toEqual({
+      unit: "tank",
+      verb: "Destroyed",
+      object: "a unit",
+      tile: { x: 16, y: 9 },
+    });
+  });
+
+  it("says a load under fog where the unit had nowhere out of sight to go", () => {
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [2, 1] },
+      position: [2, 1],
+    };
+    const apc = enemy("apc", [3, 1], 100);
+    const sight = (visibility: string) =>
+      Array.from({ length: 12 }, () =>
+        Array.from({ length: 12 }, () => ({ terrain: "plain", visibility })),
+      );
+    const post = (visibility: string) =>
+      ({ units: [apc], board: { tiles: sight(visibility) } }) as unknown as Observation;
+    const pre = board([enemy("infantry", [2, 1], 100), apc]);
+    expect(seenActionSummary({ post: post("visible"), events: [left] }, pre)).toEqual({
+      unit: "infantry",
+      verb: "Loaded into",
+      object: "APC",
+      tile: { x: 3, y: 1 },
+    });
+    expect(seenActionSummary({ post: post("fogged"), events: [left] }, pre)).toEqual({
+      unit: "infantry",
+      verb: "Went out of sight",
+      tile: { x: 2, y: 1 },
+    });
+  });
+
+  it("says no load where a teleporter in a vehicle's reach could have taken it away", () => {
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [2, 1] },
+      position: [2, 1],
+    };
+    const lander = enemy("lander", [3, 1], 100);
+    const post = (teleporter: boolean) =>
+      ({
+        units: [lander],
+        board: {
+          tiles: Array.from({ length: 12 }, (_, y) =>
+            Array.from({ length: 12 }, (_, x) => ({
+              terrain: teleporter && x === 5 && y === 1 ? "teleporter" : "plain",
+              visibility: "visible",
+            })),
+          ),
+        },
+      }) as unknown as Observation;
+    const pre = board([enemy("tank", [2, 1], 100), lander]);
+    expect(seenActionSummary({ post: post(false), events: [left] }, pre)).toEqual({
+      unit: "tank",
+      verb: "Loaded into",
+      object: "Lander",
+      tile: { x: 3, y: 1 },
+    });
+    expect(seenActionSummary({ post: post(true), events: [left] }, pre)?.verb).toBe(
+      "Went out of sight",
+    );
+  });
+
+  it("says a load in sight where fog lies only beyond the soldier's walk", () => {
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [5, 5] },
+      position: [5, 5],
+    };
+    const apc = enemy("apc", [4, 5], 100);
+    // In sight within three steps of where the infantry stood; fogged beyond.
+    const tiles = (terrainAt: (x: number, y: number) => string = () => "plain") =>
+      Array.from({ length: 12 }, (_, y) =>
+        Array.from({ length: 12 }, (_, x) => ({
+          terrain: terrainAt(x, y),
+          visibility: Math.abs(x - 5) + Math.abs(y - 5) <= 3 ? "visible" : "fogged",
+        })),
+      );
+    const post = (powered: boolean, terrainAt?: (x: number, y: number) => string) =>
+      ({
+        units: [apc],
+        board: { tiles: tiles(terrainAt) },
+        players: [
+          { id: "p2", commanders: [], power_state: powered ? { type: "cop" } : { type: "none" } },
+        ],
+      }) as unknown as Observation;
+    const pre = board([enemy("infantry", [5, 5], 100), apc]);
+    const loaded = { unit: "infantry", verb: "Loaded into", object: "APC", tile: { x: 4, y: 5 } };
+    expect(seenActionSummary({ post: post(false), events: [left] }, pre)).toEqual(loaded);
+    // A power could carry it two tiles further, into the fog.
+    expect(seenActionSummary({ post: post(true), events: [left] }, pre)?.verb).toBe(
+      "Went out of sight",
+    );
+    // Fog one step nearer is in its walk...
+    const closer = post(false);
+    closer.board.tiles[5]![8]!.visibility = "fogged";
+    expect(seenActionSummary({ post: closer, events: [left] }, pre)?.verb).toBe(
+      "Went out of sight",
+    );
+    // ...unless the way there is sea, which no soldier walks.
+    const walled = post(false, (x) => (x >= 7 ? "sea" : "plain"));
+    walled.board.tiles[5]![8]!.visibility = "fogged";
+    expect(seenActionSummary({ post: walled, events: [left] }, pre)).toEqual(loaded);
+  });
+
+  it("says an enemy transport in sight that unloads where it stands", () => {
+    const apc = enemy("apc", [8, 10], 100);
+    const infantry = enemy("infantry", [8, 11], 100);
+    const appeared = {
+      type: "unit-appeared",
+      unit: infantry,
+      position: [8, 11],
+    } as unknown as ObservedEvent;
+    const post = (reach: number) =>
+      ({
+        units: [apc, infantry],
+        board: {
+          tiles: Array.from({ length: 16 }, (_, y) =>
+            Array.from({ length: 16 }, (_, x) => ({
+              terrain: "plain",
+              visibility: Math.abs(x - 8) + Math.abs(y - 11) <= reach ? "visible" : "fogged",
+            })),
+          ),
+        },
+        players: [],
+      }) as unknown as Observation;
+    expect(seenActionSummary({ post: post(4), events: [appeared] }, board([apc]))).toEqual({
+      unit: "apc",
+      verb: "Unloaded",
+      object: "Infantry",
+      tile: { x: 8, y: 11 },
+    });
+    // Or been built on its army's base.
+    const built = post(4);
+    Object.assign(built.board.tiles[11]![8]!, { terrain: "base", owner: "p2" });
+    expect(seenActionSummary({ post: built, events: [appeared] }, board([apc]))?.verb).toBe(
+      "Came into sight",
+    );
+    // It might as well have walked out of the fog beside the transport.
+    expect(seenActionSummary({ post: post(3), events: [appeared] }, board([apc]))).toEqual({
+      unit: "infantry",
+      verb: "Came into sight",
+      tile: { x: 8, y: 11 },
+    });
+  });
+
   it("says nothing of an action it was not shown", () => {
     expect(seenActionSummary(seen([]))).toBeNull();
+  });
+});
+
+function enemy(kind: ObservedUnit["kind"], position: [number, number], hp: number | "hidden") {
+  return {
+    ...unit(0, kind, position),
+    ref: { type: "enemy", position },
+    owner: "p2",
+    hp,
+  } as unknown as ObservedUnit;
+}
+
+function board(units: ObservedUnit[], tiles: string[][] = []): Observation {
+  return {
+    units,
+    board: { tiles: tiles.map((row) => row.map((terrain) => ({ terrain }))) },
+  } as unknown as Observation;
+}
+
+describe("what an action came to, as a seat was shown it", () => {
+  const combat: ObservedEvent = {
+    type: "combat-engaged",
+    attacker: { type: "friendly", unit: 7 },
+    defender: { type: "enemy", position: [6, 5] },
+  };
+
+  it("counts what an attack took off each side from the board before it", () => {
+    const pre = board([{ ...unit(7, "tank", [4, 5]), hp: 100 }, enemy("infantry", [6, 5], 100)]);
+    const post = board([{ ...unit(7, "tank", [5, 5]), hp: 81 }, enemy("infantry", [6, 5], 31)]);
+    expect(seenActionOutcome({ post, events: [moved(7, [4, 5], [5, 5]), combat] }, pre)).toEqual({
+      type: "attack",
+      tile: { x: 6, y: 5 },
+      attacker: { kind: "tank", isOwn: true, before: 10, after: 9, isDestroyed: false },
+      defender: { kind: "infantry", isOwn: false, before: 10, after: 4, isDestroyed: false },
+    });
+  });
+
+  it("says a target destroyed, named from the board before it", () => {
+    const pre = board([unit(7, "tank", [5, 5]), enemy("infantry", [6, 5], 30)]);
+    const post = board([unit(7, "tank", [5, 5])]);
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "enemy", position: [6, 5] },
+      reason: "combat",
+    };
+    const outcome = seenActionOutcome({ post, events: [combat, removed] }, pre);
+    expect(outcome?.type === "attack" && outcome.defender).toEqual({
+      kind: "infantry",
+      isOwn: false,
+      before: 3,
+      after: 0,
+      isDestroyed: true,
+    });
+  });
+
+  it("finds an enemy attacker where its move began, and keeps hidden health unknown", () => {
+    const enemyMoved: ObservedEvent = {
+      type: "unit-moved",
+      unit: { type: "enemy", position: [3, 3] },
+      from: [1, 3],
+      to: [3, 3],
+      path: [],
+    };
+    const fire: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [3, 3] },
+      defender: { type: "friendly", unit: 2 },
+    };
+    const pre = board([enemy("tank", [1, 3], "hidden"), unit(2, "infantry", [4, 3])]);
+    const post = board([
+      enemy("tank", [3, 3], "hidden"),
+      { ...unit(2, "infantry", [4, 3]), hp: 45 },
+    ]);
+    const outcome = seenActionOutcome({ post, events: [enemyMoved, fire] }, pre);
+    expect(outcome?.type === "attack" && outcome.attacker).toEqual({
+      kind: "tank",
+      isOwn: false,
+      before: null,
+      after: null,
+      isDestroyed: false,
+    });
+    expect(outcome?.type === "attack" && outcome.defender.after).toBe(5);
+  });
+
+  it("says an attacker the reply destroyed", () => {
+    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 20 }, enemy("tank", [6, 5], 100)]);
+    const post = board([enemy("tank", [6, 5], 100)]);
+    const fell: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 7 },
+      reason: "combat-counter",
+    };
+    const outcome = seenActionOutcome({ post, events: [combat, fell] }, pre);
+    expect(outcome?.type === "attack" && outcome.attacker).toEqual({
+      kind: "infantry",
+      isOwn: true,
+      before: 2,
+      after: 0,
+      isDestroyed: true,
+    });
+  });
+
+  describe("an enemy that moves to fire and falls to the reply", () => {
+    // The enemy left (1, 3) for (3, 3) and fired on the seat's infantry. It
+    // never stood at (3, 3) after the action, so the seat was told only that
+    // it left its first tile, and, where that tile is in sight, that it was
+    // removed there.
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [1, 3] },
+      position: [1, 3],
+    };
+    const fire: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [3, 3] },
+      defender: { type: "friendly", unit: 2 },
+    };
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "enemy", position: [1, 3] },
+      reason: "combat-counter",
+    };
+    const pre = board([enemy("recon", [1, 3], 10), unit(2, "infantry", [4, 3])]);
+    const post = {
+      ...board([{ ...unit(2, "infantry", [4, 3]), hp: 85 }]),
+      board: {
+        tiles: [0, 1, 2, 3].map(() =>
+          [0, 1, 2, 3, 4].map(() => ({ terrain: "plain", visibility: "visible" })),
+        ),
+      },
+    } as unknown as Observation;
+    const fallen = { kind: "recon", isOwn: false, before: 1, after: 0, isDestroyed: true };
+
+    it("names it from where it began and says it destroyed", () => {
+      const outcome = seenActionOutcome({ post, events: [left, fire, removed] }, pre);
+      expect(outcome?.type === "attack" && outcome.attacker).toEqual(fallen);
+      expect(outcome?.type === "attack" && outcome.defender.after).toBe(9);
+    });
+
+    it("says it destroyed when only its leaving was seen", () => {
+      const outcome = seenActionOutcome({ post, events: [left, fire] }, pre);
+      expect(outcome?.type === "attack" && outcome.attacker).toEqual(fallen);
+    });
+
+    it("finds where it began from its removal alone", () => {
+      const outcome = seenActionOutcome({ post, events: [fire, removed] }, pre);
+      expect(outcome?.type === "attack" && outcome.attacker).toEqual(fallen);
+    });
+
+    it("does not take a hidden attacker that left sight for destroyed", () => {
+      const hidden = { ...enemy("stealth", [1, 3], 100), concealment: "hidden" } as ObservedUnit;
+      const outcome = seenActionOutcome(
+        { post, events: [left, fire] },
+        board([hidden, unit(2, "infantry", [4, 3])]),
+      );
+      expect(outcome?.type === "attack" && outcome.attacker).toMatchObject({
+        kind: "stealth",
+        after: null,
+        isDestroyed: false,
+      });
+    });
+
+    it("does not take an attacker that left sight for destroyed with no board from before", () => {
+      const outcome = seenActionOutcome({ post, events: [left, fire] }, null);
+      expect(outcome?.type === "attack" && outcome.attacker).toMatchObject({
+        isDestroyed: false,
+      });
+    });
+  });
+
+  it("says how far a capture has got, and the property it took", () => {
+    const capture = {
+      type: "tile-changed",
+      position: [1, 0],
+      tile: { terrain: "city", capture_points: 10 },
+      reason: "capture-changed",
+    } as unknown as ObservedEvent;
+    const post = board([unit(1, "infantry", [1, 0])]);
+    expect(seenActionOutcome({ post, events: [moved(1, [0, 0], [1, 0]), capture] }, null)).toEqual({
+      type: "capture",
+      tile: { x: 1, y: 0 },
+      terrain: "city",
+      left: 10,
+      isFirst: true,
+    });
+    const taken = {
+      type: "tile-changed",
+      position: [1, 0],
+      tile: { terrain: "city" },
+      reason: "tile-owner-changed",
+    } as unknown as ObservedEvent;
+    const pre = board([], [["plain", "hq"]]);
+    expect(seenActionOutcome({ post, events: [moved(1, [1, 0], [1, 0]), taken] }, pre)).toEqual({
+      type: "capture",
+      tile: { x: 1, y: 0 },
+      terrain: "hq",
+      left: null,
+      isFirst: true,
+    });
   });
 });

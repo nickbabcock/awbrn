@@ -10,6 +10,7 @@ import {
   BoardMenuShell,
   boardMenuStyles,
   followPointerCursor,
+  type AnchorClearance,
   type BoardMenuPresentation,
 } from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
@@ -21,7 +22,9 @@ interface BuildMenuProps {
   /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
   anchor: { x: number; y: number } | null;
   /** How far the menu stays from the anchor, to leave its tile in view. */
-  anchorClearance?: number;
+  anchorClearance?: AnchorClearance;
+  /** The tile the menu is about: the menu follows it as the camera moves. */
+  anchorTile?: { x: number; y: number } | null;
   /** Why the commands are inert, when they are. */
   disabledReason?: string;
   factionCode: string;
@@ -41,6 +44,7 @@ interface BuildMenuProps {
 export function BuildMenu({
   anchor,
   anchorClearance,
+  anchorTile,
   disabledReason,
   factionCode,
   funds,
@@ -57,6 +61,7 @@ export function BuildMenu({
     <BoardMenuShell
       anchor={anchor}
       anchorClearance={anchorClearance}
+      anchorTile={anchorTile}
       isOpen={isOpen}
       label={`Build at ${facilityLabel(site)}`}
       onDismiss={onDismiss}

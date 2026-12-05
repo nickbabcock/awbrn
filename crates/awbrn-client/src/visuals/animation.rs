@@ -223,11 +223,34 @@ pub(crate) fn animate_units(
     }
 }
 
+/// Step every animated tile: a factory's smoke, a silo's glint. With less
+/// motion a tile holds its first frame, as a unit does: the board is still
+/// unless something on it happens.
 pub(crate) fn animate_terrain(
     time: Res<Time>,
+    reduced_motion: Option<Res<ReducedMotion>>,
     mut query: Query<(&mut TerrainAnimation, &mut Sprite)>,
 ) {
+    let still = reduced_motion.is_some_and(|reduced| reduced.0);
     for (mut animation, mut sprite) in query.iter_mut() {
+        if still {
+            let first = animation.start_index as usize;
+            if animation.current_frame != 0 {
+                animation.current_frame = 0;
+                let lasts = animation
+                    .frame_durations
+                    .as_ref()
+                    .map_or(300, |frames| frames.get_duration(0));
+                animation.frame_timer =
+                    Timer::new(Duration::from_millis(u64::from(lasts)), TimerMode::Once);
+            }
+            if let Some(atlas) = &mut sprite.texture_atlas
+                && atlas.index != first
+            {
+                atlas.index = first;
+            }
+            continue;
+        }
         animation.frame_timer.tick(time.delta());
 
         if animation.frame_timer.just_finished() {
@@ -310,5 +333,44 @@ mod tests {
         advance(&mut app, 16);
         advance(&mut app, 100);
         assert_eq!(shown_frame(&app, unit), 11, "the loop plays again");
+    }
+
+    #[test]
+    fn with_less_motion_a_tile_holds_its_first_frame() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(ReducedMotion(false))
+            .add_systems(Update, animate_terrain);
+        let animation = TerrainAnimation {
+            start_index: 20,
+            frame_count: 3,
+            current_frame: 0,
+            frame_timer: Timer::new(Duration::from_millis(300), TimerMode::Once),
+            frame_durations: None,
+        };
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: 20,
+            }),
+            ..default()
+        };
+        let tile = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, 350);
+        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays");
+
+        app.insert_resource(ReducedMotion(true));
+        advance(&mut app, 16);
+        assert_eq!(shown_frame(&app, tile), 20, "back to the first frame");
+        for _ in 0..5 {
+            advance(&mut app, 350);
+            assert_eq!(shown_frame(&app, tile), 20, "and held there");
+        }
+
+        app.insert_resource(ReducedMotion(false));
+        advance(&mut app, 16);
+        advance(&mut app, 300);
+        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays again");
     }
 }

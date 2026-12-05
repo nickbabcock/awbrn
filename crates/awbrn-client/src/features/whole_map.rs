@@ -17,16 +17,21 @@
 //!
 //! A finger's tap on the whole map, drawn too small to commit to, jumps: the
 //! board comes up to the touch floor about the tile tapped, and the tap does
-//! nothing else.
+//! nothing else. A tap on the canvas past the map's edge jumps to the map's
+//! nearest tile.
 
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::core::coords::{TILE_SIZE, map_tile_world_size, tile_center_world_position};
+use crate::core::coords::{
+    TILE_SIZE, WorldPos, map_tile_world_size, tile_center_world_position, world_to_tile_grid,
+};
 use crate::core::view::{Prescale, ViewTransform, Viewport};
 use crate::core::{AppState, DrawLayer};
-use crate::features::input::{PointerGesture, PointerGestureKind, PointerSet, ReturnToTouchFloor};
+use crate::features::input::{
+    InspectTile, PointerGesture, PointerGestureKind, PointerSet, ReturnToTouchFloor, TapPastMap,
+};
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 
@@ -124,6 +129,7 @@ pub(crate) struct WholeMapPlugin;
 impl Plugin for WholeMapPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WholeMap>()
+            .add_message::<TapPastMap>()
             .add_systems(OnExit(AppState::InGame), close_whole_map)
             .add_systems(Update, jump_from_the_whole_map.in_set(PointerSet::Claim))
             .add_systems(
@@ -172,10 +178,19 @@ impl WholeMapJump<'_> {
 /// follow the finger before this, still mark the tile jumped to. A mouse's
 /// click acts on its tile as ever, and a finger resting long on a unit does
 /// not pick it up (see `pick_up_on_rest`).
+///
+/// A phone's whole map is narrower than its canvas, so a band of the canvas
+/// lies above and below it, and a tap there jumps to the nearest tile of the
+/// map, as the nearest place on it the finger could have meant. The band has
+/// no tile for the cursor to follow the finger to, so the cursor is sent to
+/// the tile jumped to: it is what the board then reads out, and says.
 fn jump_from_the_whole_map(
     jump: WholeMapJump,
+    game_map: Option<Res<GameMap>>,
     mut gestures: MessageMutator<PointerGesture>,
+    mut past_map: MessageReader<TapPastMap>,
     mut floor: MessageWriter<ReturnToTouchFloor>,
+    mut inspect: MessageWriter<InspectTile>,
 ) {
     for gesture in gestures.read() {
         if gesture.kind != PointerGestureKind::Tap || !jump.takes(gesture.coarse) {
@@ -185,6 +200,29 @@ fn jump_from_the_whole_map(
             floor.write(ReturnToTouchFloor { tile });
         }
     }
+    let past = past_map
+        .read()
+        .filter(|tap| jump.takes(tap.coarse))
+        .last()
+        .copied();
+    if let (Some(tap), Some(game_map)) = (past, game_map)
+        && let Some(tile) = nearest_tile(tap.world, &game_map)
+    {
+        floor.write(ReturnToTouchFloor { tile });
+        inspect.write(InspectTile(tile));
+    }
+}
+
+/// The tile of the map nearest `world`, which may lie past its edge.
+fn nearest_tile(world: Vec2, game_map: &GameMap) -> Option<Pos> {
+    let (width, height) = (game_map.width(), game_map.height());
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let grid = world_to_tile_grid(WorldPos::from_bevy(world), game_map).floor();
+    let x = grid.x.clamp(0.0, f32::from(width - 1));
+    let y = grid.y.clamp(0.0, f32::from(height - 1));
+    Some(Pos::new(x as u8, y as u8))
 }
 
 /// The pieces of the outline, as world rectangles y up with their depth, or

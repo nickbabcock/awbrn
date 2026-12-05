@@ -408,7 +408,34 @@ function MovingDot() {
   return <Stack as="span" aria-label="On the move" role="img" xstyle={chipStyles.dot} />;
 }
 
-function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: "sm" | "md" }) {
+/** A stamp's size: small, medium, or, in the rail, medium until the window is short. */
+type StampSize = "sm" | "md" | "rail";
+
+function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: StampSize }) {
+  // The stamp draws at a whole scale of its portrait, which CSS cannot set, so
+  // the rail draws both sizes and CSS shows the one the window's height calls
+  // for: a page drawn before it is shown keeps the size it painted. The other
+  // leaves the layout and what a screen reader reads.
+  if (size === "rail") {
+    return (
+      <>
+        <ArmyStampAt entry={entry} size="md" xstyle={stampStyles.tall} />
+        <ArmyStampAt entry={entry} size="sm" xstyle={stampStyles.short} />
+      </>
+    );
+  }
+  return <ArmyStampAt entry={entry} size={size} />;
+}
+
+function ArmyStampAt({
+  entry,
+  size,
+  xstyle,
+}: {
+  entry: PlayerRosterEntry;
+  size: "sm" | "md";
+  xstyle?: stylex.StyleXStyles;
+}) {
   return (
     <CoStamp
       coKey={entry.coKey}
@@ -416,6 +443,7 @@ function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: "sm" | "md
       label={coName(entry)}
       size={size}
       state={entry.eliminated ? "canceled" : "default"}
+      xstyle={xstyle}
     />
   );
 }
@@ -430,7 +458,7 @@ function StampKey({
   entry: PlayerRosterEntry;
   name: string;
   onOpen?: () => void;
-  size: "sm" | "md";
+  size: StampSize;
 }) {
   if (!onOpen) return <ArmyStamp entry={entry} size={size} />;
   return (
@@ -568,7 +596,7 @@ export function ArmyCard({
     >
       {isOwed ? <AirmailBand isOverlay thickness={4} /> : null}
       <Stack as="span" xstyle={cardStyles.top}>
-        <StampKey entry={entry} name={army.name} onOpen={onOpen} size="md" />
+        <StampKey entry={entry} name={army.name} onOpen={onOpen} size="rail" />
         <Stack as="span" xstyle={cardStyles.identity}>
           <HStack as="span" xstyle={cardStyles.name}>
             {army.isActive ? <MovingDot /> : null}
@@ -1484,12 +1512,27 @@ const chipStyles = stylex.create({
   },
 });
 
+// The rail's two stamp sizes: a short window takes the stamp down a size, with
+// the card's spacing, so two cards, the view block and a line of the log fit
+// the rail unscrolled.
+const stampStyles = stylex.create({
+  tall: {
+    display: { default: "inline-grid", [pageLayout.railShortMedia]: "none" },
+  },
+  short: {
+    display: { default: "none", [pageLayout.railShortMedia]: "inline-grid" },
+  },
+});
+
 const cardStyles = stylex.create({
   card: {
     position: "relative",
     display: "grid",
-    gap: awbrnVars.spacing2_5,
-    paddingBlock: awbrnVars.spacing3_5,
+    gap: { default: awbrnVars.spacing2_5, [pageLayout.railShortMedia]: spacingVars["--spacing-2"] },
+    paddingBlock: {
+      default: awbrnVars.spacing3_5,
+      [pageLayout.railShortMedia]: awbrnVars.spacing2_5,
+    },
     paddingInline: spacingVars["--spacing-4"],
     borderBlockEndColor: awbrnVars.ink800,
     borderBlockEndStyle: "solid",
@@ -1555,7 +1598,10 @@ const cardStyles = stylex.create({
     alignItems: "center",
     gap: spacingVars["--spacing-2"],
     minInlineSize: 0,
-    paddingBlock: spacingVars["--spacing-2"],
+    paddingBlock: {
+      default: spacingVars["--spacing-2"],
+      [pageLayout.railShorterMedia]: spacingVars["--spacing-1-5"],
+    },
     paddingInline: spacingVars["--spacing-2"],
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: `color-mix(in srgb, ${awbrnVars.ink950} 45%, transparent)`,

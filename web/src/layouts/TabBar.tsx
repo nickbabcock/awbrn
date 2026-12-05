@@ -57,7 +57,7 @@ const styles = stylex.create({
     position: "fixed",
     insetInline: 0,
     insetBlockEnd: 0,
-    zIndex: 40,
+    zIndex: pageLayout.tabBarLayer,
     blockSize: `calc(${pageLayout.tabBarHeight} + env(safe-area-inset-bottom, 0px))`,
     paddingBlockEnd: "env(safe-area-inset-bottom, 0px)",
     paddingInline: "env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px)",

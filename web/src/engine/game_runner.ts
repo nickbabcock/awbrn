@@ -801,6 +801,17 @@ export class GameRunner {
     await game.openView(scale);
   }
 
+  /**
+   * Say how many CSS pixels of the canvas's foot the page covers, such as a
+   * phone's orders risen over the board, and 0 once nothing does. While
+   * covered, the board keeps the destination being ordered, and what it
+   * fires on, in view above the cover.
+   */
+  async setBoardCover(bottom: number): Promise<void> {
+    const game = await this.requireGame();
+    await game.setBoardCover(bottom);
+  }
+
   /** Go back to the view the last {@link fitBoard} or {@link zoomTo} left. */
   async restoreView(): Promise<void> {
     const game = await this.requireGame();

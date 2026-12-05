@@ -19,6 +19,7 @@ import type {
 } from "#/wasm/awbrn_server.js";
 import type { MatchClockState } from "./match_clock.ts";
 import type { MatchSetup } from "./schemas.ts";
+import type { SeatSummaryAnswer } from "./seat_summaries.ts";
 
 export interface MatchError {
   code: string;
@@ -91,15 +92,29 @@ export interface ReviewSeekRequest {
 }
 
 /**
+ * A seat asking what the actions reaching boundaries `first` to `last` were,
+ * as its log says them: the lines a page that was open would have said.
+ *
+ * It names no seat. The host answers for the seat the connection was given
+ * when it signed in, and answers somebody holding no seat with nothing.
+ */
+export interface ReviewSummariesRequest {
+  type: "reviewSummaries";
+  first: number;
+  last: number;
+}
+
+/**
  * What a viewer may ask about a match's past.
  *
- * Neither of these is an order, so both are open to somebody watching as well
- * as to somebody playing. Neither names an action either: a viewer asks for a
- * moment and is answered with the board they are entitled to see at it, which
- * is what keeps a fogged match's history hidden while it is still being
- * played.
+ * None of these is an order, so all are open to somebody watching as well
+ * as to somebody playing. None names an action either: a viewer asks for a
+ * moment and is answered with the board they are entitled to see at it, or
+ * for a run of its log and is answered with what its own seat was shown,
+ * which is what keeps a fogged match's history hidden while it is still
+ * being played.
  */
-export type ReviewRequest = ReviewOutlineRequest | ReviewSeekRequest;
+export type ReviewRequest = ReviewOutlineRequest | ReviewSeekRequest | ReviewSummariesRequest;
 
 export type ReviewBoundary = MatchReviewBoundary;
 
@@ -111,6 +126,38 @@ export interface ReviewStateMessage extends MatchReviewState {
   type: "reviewState";
 }
 
+/**
+ * What a seat's log says of a run of actions. `slotIndex` is the seat the
+ * host answered for, so a page that has since been handed another seat drops
+ * it; null, with no lines, for somebody holding no seat.
+ */
+export interface ReviewSummariesMessage extends SeatSummaryAnswer {
+  type: "reviewSummaries";
+  slotIndex: number | null;
+  /**
+   * The host could not say the run. Its lines go on saying who acted, and
+   * the page does not ask about them again.
+   */
+  failed: boolean;
+}
+
+const REVIEW_TYPES = new Set(["reviewOutline", "reviewSeek", "reviewSummaries"]);
+
+/**
+ * Whether a websocket message from a viewer is meant as a question about the
+ * past, well formed or not: one that is not is refused as such, and never read
+ * as an order.
+ */
+export function isReviewMessage(message: unknown): boolean {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    "type" in message &&
+    typeof message.type === "string" &&
+    REVIEW_TYPES.has(message.type)
+  );
+}
+
 /** Whether a websocket message from a viewer is a question about the past. */
 export function asReviewRequest(message: unknown): ReviewRequest | null {
   if (typeof message !== "object" || message === null || !("type" in message)) {
@@ -118,6 +165,20 @@ export function asReviewRequest(message: unknown): ReviewRequest | null {
   }
   if (message.type === "reviewOutline") {
     return { type: "reviewOutline" };
+  }
+  if (message.type === "reviewSummaries" && "first" in message && "last" in message) {
+    const { first, last } = message;
+    if (
+      typeof first === "number" &&
+      typeof last === "number" &&
+      Number.isInteger(first) &&
+      Number.isInteger(last) &&
+      first >= 0 &&
+      last >= first
+    ) {
+      return { type: "reviewSummaries", first, last };
+    }
+    return null;
   }
   if (message.type === "reviewSeek" && "index" in message) {
     if (message.index === null) {
@@ -207,6 +268,7 @@ export type MatchWebSocketMessage =
   | SpectatorStateMessage
   | ReviewOutlineMessage
   | ReviewStateMessage
+  | ReviewSummariesMessage
   | MatchOverMessage
   | MatchClockMessage;
 

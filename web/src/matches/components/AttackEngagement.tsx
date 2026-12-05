@@ -47,9 +47,15 @@ import type { AttackForecast, UnitBadge } from "#/wasm/awbrn_wasm.js";
  */
 export function AttackEngagement({
   forecast,
+  isProminent = false,
+  isTargetShown = true,
   spriteScale,
 }: {
   forecast: AttackForecast;
+  /** The phone dock: the figures at the size of the order they belong to. */
+  isProminent?: boolean;
+  /** False where the row names the target itself, beside the order. */
+  isTargetShown?: boolean;
   spriteScale: 1 | 2;
 }) {
   const target = forecast.target;
@@ -60,7 +66,7 @@ export function AttackEngagement({
   return (
     <HStack as="span" xstyle={styles.engagement}>
       <HStack as="span" xstyle={styles.exchangeLine}>
-        {target.type === "unit" ? (
+        {!isTargetShown ? null : target.type === "unit" ? (
           <UnitSprite
             badge={isBound ? { ...target, health: undefined } : target}
             scale={spriteScale}
@@ -78,7 +84,12 @@ export function AttackEngagement({
         <Text
           color="inherit"
           type="inherit"
-          xstyle={[styles.exchangeValue, styles.dealValue, isBound && styles.boundValue]}
+          xstyle={[
+            styles.exchangeValue,
+            isProminent && styles.exchangeValueProminent,
+            styles.dealValue,
+            isBound && styles.boundValue,
+          ]}
         >
           {isBound ? (
             <>
@@ -93,11 +104,13 @@ export function AttackEngagement({
 
       {forecast.counter ? (
         <HStack as="span" xstyle={styles.exchangeLine}>
-          <Stack
-            as="span"
-            width={unitSpriteSize(spriteScale).width}
-            xstyle={styles.exchangeIndent}
-          />
+          {isTargetShown ? (
+            <Stack
+              as="span"
+              width={unitSpriteSize(spriteScale).width}
+              xstyle={styles.exchangeIndent}
+            />
+          ) : null}
           {/* A commander who answers first inverts the exchange: this unit
               takes the hit before it fires, and what it deals then depends on
               surviving. The label is the only place that can be said, because
@@ -108,7 +121,11 @@ export function AttackEngagement({
           <Text
             color="inherit"
             type="inherit"
-            xstyle={[styles.exchangeValue, isBound && styles.boundValue]}
+            xstyle={[
+              styles.exchangeValue,
+              isProminent && styles.exchangeValueProminent,
+              isBound && styles.boundValue,
+            ]}
           >
             {isBound ? (
               <>
@@ -250,6 +267,9 @@ const styles = stylex.create({
     fontWeight: 600,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
+  },
+  exchangeValueProminent: {
+    fontSize: awbrnVars.text16,
   },
   boundValue: {
     display: "inline-flex",
