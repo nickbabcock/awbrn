@@ -133,7 +133,14 @@ export function BoardTable({
         ]}
       >
         <Stack xstyle={[boardCanvasMarker, styles.box]}>
-          <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
+          {/* Until the engine reports its view, the canvas may show a frame
+              drawn before the board is (black); the table's ink shows
+              instead. Transparent rather than hidden, so it keeps the keys. */}
+          <Stack
+            aria-busy={hasBoardView ? undefined : true}
+            ref={canvasContainerRef}
+            xstyle={[styles.canvasHost, !hasBoardView && styles.canvasHostWaiting]}
+          />
           <BoardFades box={box} map={framedMap} scale={layout.scale} />
           <BoardMoment nameOf={nameOf} />
           {overlay}
@@ -295,7 +302,7 @@ function BoardRing({
   // The frame is the whole map's, wherever the camera has it, but the box
   // sits on the table at its opening size, so a zoomed map runs past it. Each
   // side past the box is cut at the box's edge, where the box fades into the
-  // table; a side in the box keeps its frame and the shadow outside it.
+  // table; a side in the box keeps its frame.
   const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
   // The ring's line is a whole number of device pixels, or its outer edge
   // falls between two and blurs (2px at 1.25 is 2.5 device pixels). It is
@@ -386,7 +393,7 @@ function useIsChanging(value: number | null, ms: number): boolean {
 
 /** How far a map edge may stray past the box and still be in it. */
 const EDGE_SLACK = 0.5;
-/** A side of the frame in the box: nothing of it or its shadow is cut. */
+/** A side of the frame in the box: nothing of it is cut. */
 const OPEN_SIDE = "-100vmax";
 
 /** The width of the focus ring. */
@@ -518,11 +525,15 @@ const styles = stylex.create({
     position: "absolute",
     inset: 0,
   },
+  canvasHostWaiting: {
+    opacity: 0,
+  },
   nudge: (x: number, y: number) => ({
     transform: `translate(${x}px, ${y}px)`,
   }),
-  // The ring stands on the map's edge and its shadow is drawn outside it, so
-  // the frame never covers a tile.
+  // The ring stands on the map's edge, so the frame never covers a tile. It
+  // casts no shadow: the tile cursor's corners reach past a last row's tiles,
+  // and a shadow under the map's edge would gray them there.
   ring: {
     position: "absolute",
     pointerEvents: "none",
@@ -532,7 +543,6 @@ const styles = stylex.create({
       default: "160ms",
       [pageLayout.reducedMotionMedia]: "0s",
     },
-    boxShadow: awbrnVars.shadowBoardDrop,
     outlineColor: awbrnVars.ink700,
     outlineOffset: 0,
     outlineStyle: "solid",

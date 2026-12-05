@@ -10,16 +10,28 @@ import {
   typographyVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   BoardMenuShell,
   boardMenuStyles,
+  focusPreferredOrder,
   followPointerCursor,
   ignoreHeldCommit,
   MenuCaret,
   menuRowMarker,
+  walkOrders,
+  type AnchorClearance,
   type BoardMenuPresentation,
 } from "#/matches/components/BoardMenu.tsx";
+import { inputModality, scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconClose } from "#/ui/icons.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -30,6 +42,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { AttackEngagement, Attacker, UnitSprite } from "#/matches/components/AttackEngagement.tsx";
 import { engagementLabel } from "#/matches/components/attack_forecast.ts";
+import { tileWords } from "#/matches/components/board_announcements.ts";
 import {
   aimAnnouncement,
   dockRows,
@@ -38,6 +51,7 @@ import {
   type UnloadOption,
 } from "#/matches/components/unload_orders.ts";
 import type {
+  AttackForecast,
   CargoBadge,
   Dismissal,
   DropAim,
@@ -51,7 +65,9 @@ interface UnitActionMenuProps {
   /** Where the board was pressed, in surface pixels. Null when no pointer opened it. */
   anchor: { x: number; y: number } | null;
   /** How far the menu stays from the anchor, to leave its tile in view. */
-  anchorClearance?: number;
+  anchorClearance?: AnchorClearance;
+  /** The tile the menu is about: the menu follows it as the camera moves. */
+  anchorTile?: { x: number; y: number } | null;
   /**
    * The Unload row whose cargo is being put down. The board picks the tile, so
    * the menu asks only for the commit or the way back.
@@ -67,6 +83,12 @@ interface UnitActionMenuProps {
   /** The board menu's caret moved onto this order, or off every order. */
   onHighlight?: (index: number | null) => void;
   onRestoreFocus: () => void;
+  /**
+   * Where the phone's orders begin down the page while they stand at its foot,
+   * in CSS pixels, and null once they go, so the board can keep the unit's
+   * tile clear of them.
+   */
+  onCover?: (ordersTop: number | null) => void;
   /** False when the board menu opens without lighting an order. */
   opensWithCaret?: boolean;
   options: UnitActionOption[];
@@ -75,7 +97,11 @@ interface UnitActionMenuProps {
    * what the player meant, so the menu says it back.
    */
   preselected?: number;
-  /** `dock`: the phone order dock, in place of the tile row and the dock. */
+  /**
+   * `board`: a menu beside the tile. `dock`: the phone's order dock, in place
+   * of the tile row and the dock. `sheet`: the same dock, standing on its own
+   * at the foot of the page, for a finger or a narrow page.
+   */
   presentation: BoardMenuPresentation | "dock";
 }
 
@@ -92,6 +118,7 @@ export function UnitActionMenu({
   aim,
   anchor,
   anchorClearance,
+  anchorTile,
   armed,
   attacker,
   disabledReason,
@@ -100,6 +127,7 @@ export function UnitActionMenu({
   onDismiss,
   onHighlight,
   onRestoreFocus,
+  onCover,
   opensWithCaret,
   options,
   preselected,
@@ -173,7 +201,7 @@ export function UnitActionMenu({
     } else if (!unloading && previous !== undefined) {
       bodyRef.current
         ?.querySelector<HTMLButtonElement>(`[data-order-index="${previous}"]`)
-        ?.focus({ preventScroll: true });
+        ?.focus(scriptFocusOptions());
     }
   }, [onRestoreFocus, unloading]);
 
@@ -183,9 +211,11 @@ export function UnitActionMenu({
     </VisuallyHidden>
   );
 
-  // Drop tiles are picked on the board, which a modal sheet would cover, so a
-  // finger's orders with cargo aboard stand at the foot of the screen.
-  if (presentation === "dock" || (presentation === "sheet" && options.some(isUnload))) {
+  // A finger's orders stand at the foot of the screen, as the phone's dock
+  // does, rather than in a modal sheet over the board: drop tiles are picked
+  // on the board, a Fire key is told apart by its target, and the board
+  // keeps the unit's tile above them.
+  if (presentation === "dock" || presentation === "sheet") {
     return (
       <OrderDock
         aimedRow={aimedRow}
@@ -200,8 +230,12 @@ export function UnitActionMenu({
         onClose={close}
         onCommitUnload={commitUnload}
         onConfirmPending={confirmPending}
+        onCover={onCover}
+        onRestoreFocus={onRestoreFocus}
         options={options}
         pending={pending}
+        preselected={preselected}
+        ref={bodyRef}
         unloading={unloading}
       />
     );
@@ -211,34 +245,7 @@ export function UnitActionMenu({
     <BoardMenuShell
       anchor={anchor}
       anchorClearance={anchorClearance}
-      // The sheet answers its own question at the bottom edge: the commit, then
-      // the way back to the orders. The stock Cancel would dismiss the whole
-      // menu and lose the move the player already planned. The header rule
-      // already divides these from what is above them, so the footer carries no
-      // rule of its own here.
-      footer={
-        pending ? (
-          <VStack gap={2} paddingBlock={3} paddingInline={3}>
-            <Button
-              clickAction={confirmPending}
-              isDisabled={!isEnabled}
-              label={pending.name}
-              size="lg"
-              variant="destructive"
-              width="100%"
-              xstyle={styles.key}
-            />
-            <Button
-              clickAction={cancelConfirmation}
-              label="Cancel"
-              size="lg"
-              variant="secondary"
-              width="100%"
-              xstyle={styles.key}
-            />
-          </VStack>
-        ) : undefined
-      }
+      anchorTile={anchorTile}
       label={ordersLabel(attacker)}
       onDismiss={stepBack}
       onPressOutside={pressOutside}
@@ -251,9 +258,9 @@ export function UnitActionMenu({
       }
       onRestoreFocus={onRestoreFocus}
       opensWithCaret={opensWithCaret}
-      presentation={presentation}
+      presentation="board"
     >
-      {({ isSheet, spriteScale }) => (
+      {() => (
         <VStack
           gap={0}
           onBlur={(event) => {
@@ -308,23 +315,20 @@ export function UnitActionMenu({
               onCancel={cancelConfirmation}
               onConfirm={confirmPending}
               option={pending}
-              presentation={presentation}
             />
           ) : (
-            <VStack gap={0} xstyle={isSheet ? undefined : boardMenuStyles.list}>
+            <VStack gap={0} xstyle={boardMenuStyles.list}>
               {options.map((option, index) => (
                 <OrderRow
                   index={index}
                   isChosen={index === aimedRow}
                   isEnabled={isEnabled}
-                  // A sheet opens with nothing chosen: a finger did not ask for
-                  // a cursor, and the chosen row is the cursor.
-                  isPreselected={!isSheet && index === preselected}
+                  isPreselected={index === preselected}
                   key={rowKey(option)}
                   onChoose={handleChoose}
-                  onHighlight={isSheet ? undefined : highlight}
+                  onHighlight={highlight}
                   option={option}
-                  spriteScale={spriteScale}
+                  spriteScale={1}
                   title={disabledReason}
                 />
               ))}
@@ -368,27 +372,20 @@ function needsConfirmation(option: UnitActionOption): boolean {
  * on every delete until it stops being read.
  *
  * It replaces the list inside the same menu rather than opening a window over
- * it, so the board menu stays one object under the cursor and the sheet stays
- * one sheet under the thumb. The two presentations part company on where the
- * answers go: the board keeps them as menu keys under the cursor, and the sheet
- * hands them to its own footer, where a thumb already expects the commands and
- * where the sheet would otherwise offer a second Cancel of its own.
+ * it, so the board menu stays one object under the cursor. (A finger's orders
+ * are the dock's, which asks the same in its own keys.)
  */
 function ConfirmOrder({
   isEnabled,
   onCancel,
   onConfirm,
   option,
-  presentation,
 }: {
   isEnabled: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   option: UnitActionOption;
-  presentation: BoardMenuPresentation;
 }) {
-  if (presentation === "sheet") return null;
-
   return (
     <VStack gap={0} xstyle={boardMenuStyles.list}>
       <button
@@ -470,7 +467,11 @@ function OrderRow({
   return (
     <button
       aria-label={
-        forecast ? engagementLabel(option.name, forecast) : unload ? unloadLabel(unload) : undefined
+        forecast
+          ? engagementLabel(option.name, forecast, target ?? undefined)
+          : unload
+            ? unloadLabel(unload)
+            : undefined
       }
       data-order-index={index}
       // The shell moves the cursor here when the menu opens, so the order the
@@ -503,25 +504,88 @@ function OrderRow({
         !isEnabled && boardMenuStyles.rowInert,
       )}
     >
-      {isCompact ? null : <MenuCaret isShown={isChosen} />}
+      {/* A Fire key is led by its target, and the board never aims one, so
+          its caret's slot goes to the target's name and tile. */}
+      {isCompact || (isWide && forecast) ? null : <MenuCaret isShown={isChosen} />}
       <HStack as="span" xstyle={[styles.orderBody, isWide && styles.orderBodyWide]}>
-        <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-          {/* The sprite names the cargo, as Fire's names its target. */}
-          {unload ? "Unload" : option.name}
-        </Text>
+        {isWide && forecast ? (
+          <DockTarget forecast={forecast} order={option.name} tile={target} />
+        ) : (
+          <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+            {/* The sprite names the cargo, as Fire's names its target. */}
+            {unload ? "Unload" : option.name}
+          </Text>
+        )}
         {forecast ? (
           <HStack as="span" xstyle={[styles.forecast, isWide && styles.forecastWide]}>
-            <AttackEngagement forecast={forecast} spriteScale={2} />
+            <AttackEngagement
+              forecast={forecast}
+              isProminent={isWide}
+              isTargetShown={!isWide}
+              spriteScale={2}
+            />
           </HStack>
         ) : null}
       </HStack>
       {unload ? <CargoSprite cargo={unload.cargo} /> : null}
       {target && !forecast ? (
         <Text color="inherit" type="inherit" xstyle={styles.target}>
-          {target.x}, {target.y}
+          {tileWords(target)}
         </Text>
       ) : null}
     </button>
+  );
+}
+
+/**
+ * What a Fire key on the phone dock is aimed at, said first and largest.
+ *
+ * Every key in the dock says Fire, so the order's name tells two of them
+ * apart no better than a thumbnail did. The target does: its art and its
+ * name, with the order, the health it stands at and its tile beneath them,
+ * the tile telling two of one kind and health apart.
+ */
+function DockTarget({
+  forecast,
+  order,
+  tile,
+}: {
+  forecast: AttackForecast;
+  order: string;
+  tile: { x: number; y: number } | null;
+}) {
+  const target = forecast.target;
+  const isBound = forecast.assumesFullHealth;
+  const health =
+    target.type !== "unit"
+      ? null
+      : isBound || target.health === undefined
+        ? "HP hidden"
+        : `${target.health} HP`;
+  return (
+    <HStack as="span" align="center" xstyle={styles.dockTarget}>
+      {target.type === "unit" ? (
+        <UnitSprite badge={isBound ? { ...target, health: undefined } : target} scale={2} />
+      ) : null}
+      <VStack as="span" gap={0} xstyle={styles.dockTargetText}>
+        <Text color="inherit" type="inherit" xstyle={styles.dockTargetName}>
+          {target.name}
+        </Text>
+        {/* The forecast beside it already says this is a shot, so Fire is not
+            said again; the tile, which tells two alike apart, is. The parts
+            stand apart by a gap, not a glyph, so a narrow card that breaks
+            the line between them leaves nothing at either edge. */}
+        <HStack as="span" wrap="wrap" xstyle={styles.dockTargetOrder}>
+          {[order === "Fire" ? null : order, health, tile ? tileWords(tile) : null]
+            .filter((part) => part !== null)
+            .map((part) => (
+              <Text color="inherit" key={part} type="inherit" xstyle={styles.dockTargetPart}>
+                {part}
+              </Text>
+            ))}
+        </HStack>
+      </VStack>
+    </HStack>
   );
 }
 
@@ -634,8 +698,12 @@ function OrderDock({
   onClose,
   onCommitUnload,
   onConfirmPending,
+  onCover,
+  onRestoreFocus,
   options,
   pending,
+  preselected,
+  ref,
   unloading,
 }: {
   aimedRow: number | undefined;
@@ -651,20 +719,85 @@ function OrderDock({
   onClose: () => void;
   onCommitUnload: () => void;
   onConfirmPending: () => void;
+  onCover?: (ordersTop: number | null) => void;
+  onRestoreFocus: () => void;
   options: UnitActionOption[];
   pending: UnitActionOption | undefined;
+  /** The order the board chose for the dock to open on, if any. */
+  preselected?: number;
+  ref: RefObject<HTMLElement | null>;
   unloading: Unloading | undefined;
 }) {
+  // The dock takes the keyboard when it opens, as the board's menu does: a
+  // key lights the order the board chose for it, or the first, and a mouse
+  // lights it without the ring. A finger that tapped did not ask for a
+  // cursor, so the dock itself takes the keyboard without lighting a row,
+  // and an arrow lights one; one that dragged onto a target chose it, and
+  // that order is lit. Leaving, the board gets the keyboard back rather
+  // than the page. The arrows walk the orders alone: Close is a Tab away,
+  // and Escape does what it does.
+  const rowsRef = useRef<HTMLElement>(null);
+  const restoreFocus = useEffectEvent(onRestoreFocus);
+  useEffect(() => {
+    if (inputModality() === "touch" && preselected === undefined) {
+      ref.current?.focus(scriptFocusOptions());
+    } else {
+      focusPreferredOrder(rowsRef.current);
+    }
+    return () => {
+      if (document.activeElement === null || document.activeElement === document.body) {
+        restoreFocus();
+      }
+    };
+    // Only the dock's opening places the keyboard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ref]);
+  // A question asked or answered in place takes the key that had the
+  // keyboard away with it; the keyboard stays in the dock.
+  const isArmed = unloading !== undefined;
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      focusPreferredOrder(rowsRef.current);
+    }
+  }, [isArmed, pending]);
+  // Where the dock begins, told while it stands and again whenever it or the
+  // window changes size, so the board keeps the unit's tile above it. It is
+  // read once more as it lands, its rise being a transform.
+  const cover = useEffectEvent((top: number | null) => onCover?.(top));
+  useEffect(() => {
+    const dock = ref.current;
+    if (!dock) return;
+    const measure = () => cover(dock.getBoundingClientRect().top);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    window.addEventListener("resize", measure);
+    dock.addEventListener("animationend", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      dock.removeEventListener("animationend", measure);
+      cover(null);
+    };
+  }, [ref]);
+
   return (
+    // The same window the board opens beside the tile, docked at the foot:
+    // the same role and name, and the same keys.
     <section
       aria-label={ordersLabel(attacker)}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
           onBack();
+          return;
         }
+        walkOrders(event, rowsRef.current);
       }}
       onKeyDownCapture={ignoreHeldCommit}
+      ref={ref}
+      role="dialog"
+      tabIndex={-1}
       {...stylex.props(styles.dock, isFloating && styles.dockFloating)}
     >
       {announcement}
@@ -681,7 +814,7 @@ function OrderDock({
       {!isEnabled && disabledReason ? (
         <p {...stylex.props(styles.dockNotice)}>{disabledReason}</p>
       ) : null}
-      <Stack as="span" xstyle={styles.dockRows}>
+      <Stack as="span" ref={rowsRef} xstyle={styles.dockRows}>
         {unloading ? (
           <>
             <UnloadCommit
@@ -733,8 +866,9 @@ function OrderDock({
                 isChosen={index === aimedRow}
                 isCompact={row.length > 1}
                 isEnabled={isEnabled}
-                // The dock opens with nothing chosen, as a sheet does.
-                isPreselected={false}
+                // The order a drag released on a target chose, as the
+                // board's menu lights it.
+                isPreselected={index === preselected}
                 isWide
                 key={rowKey(options[index]!)}
                 onChoose={onChoose}
@@ -798,8 +932,11 @@ const styles = stylex.create({
     flexGrow: 1,
     minInlineSize: 0,
   },
+  // A Fire card's figures stand beside its target while the target's longest
+  // word still fits there, and under it once it would not.
   orderBodyWide: {
     display: "flex",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: spacingVars["--spacing-3"],
   },
@@ -807,7 +944,46 @@ const styles = stylex.create({
     display: "flex",
     minInlineSize: 0,
   },
+  // Asks of its line no more than its longest word, so the figures wrap
+  // under it only when that cannot fit beside them, and never break into it.
+  dockTarget: {
+    flex: "1 1 0",
+    minInlineSize: "min-content",
+    gap: {
+      default: spacingVars["--spacing-3"],
+      [pageLayout.narrowestPhoneMedia]: spacingVars["--spacing-2"],
+    },
+  },
+  dockTargetText: {
+    minInlineSize: 0,
+  },
+  // The target's name is never cut, and breaks only between its words. The
+  // narrowest card sets it a step smaller, to keep it beside the figures more
+  // often.
+  dockTargetName: {
+    fontSize: {
+      default: awbrnVars.text17,
+      [pageLayout.narrowestPhoneMedia]: awbrnVars.text15,
+    },
+    fontWeight: 750,
+    lineHeight: 1.15,
+  },
+  // The order, under the target it is aimed at. It recedes by opacity, as the
+  // forecast's labels do, so it stays legible under the cursor's wash.
+  dockTargetOrder: {
+    columnGap: spacingVars["--spacing-2"],
+    lineHeight: 1.15,
+    fontSize: awbrnVars.text13,
+    fontWeight: 650,
+    opacity: 0.8,
+  },
+  dockTargetPart: {
+    whiteSpace: "nowrap",
+  },
+  // The figures keep their width; the target beside them gives way, its tile
+  // breaking onto a line of its own, until it would have to break a word.
   forecastWide: {
+    flexShrink: 0,
     marginInlineStart: "auto",
     inlineSize: "auto",
   },
@@ -815,12 +991,13 @@ const styles = stylex.create({
     minBlockSize: "56px",
   },
   // The height of the tile row and dock it stands in for elsewhere, so arming
-  // and aiming never move the command under the thumb.
+  // and aiming never move the command under the thumb. It stands over a
+  // phone's tab bar (`TabBar`), as the sheet it replaces did.
   dockFloating: {
     position: "fixed",
     insetInline: 0,
     insetBlockEnd: 0,
-    zIndex: 3,
+    zIndex: pageLayout.overTabBarLayer,
     minBlockSize: "calc(136px + env(safe-area-inset-bottom, 0px))",
   },
   dock: {
@@ -845,9 +1022,14 @@ const styles = stylex.create({
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: borderVars["--border-width"],
     color: colorVars["--color-text-primary"],
+    // The dock takes the keyboard without a ring when a finger opened it.
+    outline: "none",
   },
+  // One track no wider than the space beside the close key: a Fire card's
+  // target line gives way (`dockTargetOrder`) rather than run under it.
   dockRows: {
     display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
     gap: spacingVars["--spacing-2"],
     flexGrow: 1,
     flexBasis: 0,
@@ -903,11 +1085,6 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkStrong,
     fontSize: awbrnVars.text15,
     fontWeight: 750,
-  },
-  // The stock large button is shorter than a thumb needs, and these two are the
-  // only commands on the sheet.
-  key: {
-    minBlockSize: boardMenuLayout.actionRowSpaciousMinBlockSize,
   },
   // The rule the list draws between rows is soft enough to walk past. This one
   // is the frame's own rule, so the last order is visibly apart from Wait

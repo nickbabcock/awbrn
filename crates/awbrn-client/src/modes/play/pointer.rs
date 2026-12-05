@@ -9,6 +9,7 @@ use super::{
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::ViewTransform;
 use crate::features::camera::{CameraCut, FrameBoardOn};
+use crate::features::event_bus::RefusalReason;
 use crate::features::input::{
     BoardCursor, BoardPoint, BoardProjection, DragOwner, PointerGesture, PointerGestureKind,
     PointerIsCoarse, PointerState, ReturnToTouchFloor,
@@ -105,6 +106,17 @@ pub(crate) const FRAME_WHEN_HAND_FREE: Duration = Duration::from_millis(450);
 /// How long after the board has slid to frame a range a press may still
 /// reach for the unit where it stood before.
 pub(crate) const RECALL_AFTER_SLIDE: Duration = Duration::from_millis(250);
+
+/// How soon after a click opens the orders on a target a second click on it
+/// is the same click bounced, as a double-click is: the second click that
+/// fires is a second answer, after the orders have been seen.
+pub(crate) const BOUNCED_CLICK: Duration = Duration::from_millis(300);
+
+/// The target a mouse's click last opened the orders on, and the board clock
+/// when it did; see [`BOUNCED_CLICK`]. Without a clock there is nothing to
+/// time, and nothing is held.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ClickOpenedOrders(Option<(Pos, Duration)>);
 
 /// The unit a finger picked up, whose range is framed once the hand is free:
 /// [`FRAME_WHEN_HAND_FREE`] with no press on the board.
@@ -535,6 +547,7 @@ pub(crate) fn handle_play_pointer_gestures(
                         tile: point.tile(),
                         world: Some(point.world()),
                         coarse: gesture.coarse,
+                        lets_go: true,
                     },
                     &projection,
                     &mut answers,
@@ -581,6 +594,12 @@ pub(crate) struct TileAnswer {
     pub(crate) tile: Pos,
     pub(crate) world: Option<Vec2>,
     pub(crate) coarse: bool,
+    /// Whether an answer on open ground past the unit's reach lets go of it.
+    /// A press does, as clicking off a unit's range does on AWBW: a mouse has
+    /// no other way to. The keyboard has Escape for that, so its confirm on
+    /// a tile out of reach is a cursor that went a step too far, and the
+    /// unit stays in hand while the board says why it will not go there.
+    pub(crate) lets_go: bool,
 }
 
 /// Answer a tile the player named, however they named it.
@@ -602,6 +621,7 @@ pub(super) fn handle_tap(
         tile: tapped,
         world,
         coarse,
+        lets_go,
     } = answer;
 
     if *selection.phase == PlayUiPhase::AwaitingServer {
@@ -647,12 +667,40 @@ pub(super) fn handle_tap(
                 policy.floor.write(ReturnToTouchFloor { tile: tapped });
                 return;
             }
-            // A pointer that is already aimed at this target has asked the
-            // question and shown what the exchange costs. The press answers it.
-            // A finger has no hover to ask with, so its first tap aims and the
-            // second one fires: the crosshair and the forecast come up in
-            // between, which is the same conversation a mouse has by moving.
+            // No single press fires. A hover aims by passing, not by choosing,
+            // so a mouse's press on a target opens the orders on Fire at it,
+            // as a press on a destination opens the orders there, and a second
+            // press on the same target answers them. A finger has no hover to
+            // ask with, so its first tap aims, raising the crosshair and the
+            // forecast, and the second fires. Either way the player has seen
+            // the exchange and chosen it twice.
             let was_aimed = selection.proposed_path.attack_intent == Some(tapped);
+            let orders_open_on_it = *selection.phase == PlayUiPhase::DestinationSelected
+                && selection
+                    .pending_destination
+                    .0
+                    .as_ref()
+                    .is_some_and(|pending| pending.attack_intent == Some(tapped));
+            // A mouse's double-click on a target is one click to the eye: the
+            // second press lands before the orders are seen.
+            // The board reads a press a frame after it comes, so the press
+            // may have come as early as the last frame began.
+            let clicked = !coarse && world.is_some();
+            let now = policy.time.as_ref().map(|time| time.elapsed());
+            let earliest =
+                (policy.time.as_ref()).map(|time| time.elapsed().saturating_sub(time.delta()));
+            if clicked
+                && orders_open_on_it
+                && let (Some(earliest), Some((at, opened))) = (earliest, policy.opened.0)
+                && at == tapped
+                && earliest.saturating_sub(opened) < BOUNCED_CLICK
+            {
+                return;
+            }
+            policy.opened.0 = now
+                .filter(|_| clicked && !orders_open_on_it)
+                .map(|now| (tapped, now));
+            let fires = if coarse { was_aimed } else { orders_open_on_it };
             selection.proposed_path.attack_intent = Some(tapped);
             if selection.proposed_path.path.last() != Some(&approach) {
                 selection.proposed_path.path = selection
@@ -665,7 +713,9 @@ pub(super) fn handle_tap(
             if coarse && !was_aimed {
                 return;
             }
-            answers.confirmation.0 = Some(tapped);
+            if fires {
+                answers.confirmation.0 = Some(tapped);
+            }
             let proposed_path = selection.proposed_path.path.clone();
             confirm_selected_destination(approach, &proposed_path, unit_selection, selection);
             return;
@@ -710,8 +760,13 @@ pub(super) fn handle_tap(
         // nothing proposed lets go.
         if *selection.phase == PlayUiPhase::DestinationSelected {
             return_to_unit_selected(selection);
-        } else {
+        } else if lets_go {
             clear_selection_state(selection);
+        } else {
+            selection
+                .refusals
+                .0
+                .push((tapped, RefusalReason::OutOfRange));
         }
         return;
     }
@@ -1133,6 +1188,7 @@ mod tests {
             Some(99),
         );
         press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ShiftLeft);
@@ -1178,6 +1234,7 @@ mod tests {
             Some(99),
         );
         press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ShiftLeft);
@@ -2820,6 +2877,72 @@ mod tests {
             app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
             Some(unit)
         );
+    }
+
+    /// A finger's tap on the band beside the whole map, where there is no
+    /// tile, jumps to the nearest tile of the map, as a tap on that tile
+    /// would.
+    #[test]
+    fn a_finger_beside_the_whole_map_jumps_to_its_nearest_tile() {
+        use crate::core::coords::tile_center_world_position;
+        use crate::core::view::{ViewTransform, Viewport};
+        use crate::features::CameraCommand;
+        use crate::features::camera::touch_floor_scale;
+        use crate::features::whole_map::WholeMap;
+        use bevy::input::touch::TouchPhase;
+        let mut app = camera_board();
+        // A phone, known for one before the tap: the jump is the band's, not
+        // the first touch's growing the board to the floor about the finger.
+        app.world_mut().resource_mut::<PointerIsCoarse>().0 = true;
+        app.update();
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        app.update();
+        app.update();
+        assert!(app.world().resource::<WholeMap>().is_open());
+        let on_screen = |app: &App, tile: Pos| {
+            let world = app.world();
+            let center = tile_center_world_position(tile, world.resource::<GameMap>());
+            world
+                .resource::<ViewTransform>()
+                .world_to_viewport(world.resource::<Viewport>(), center.to_vec2())
+        };
+        let edge_tile = Pos::new(0, 15);
+        let before = on_screen(&app, edge_tile);
+        assert!(before.x > 20.0, "the map is narrower than the canvas");
+
+        let band = Vec2::new(4.0, before.y);
+        finger(&mut app, TouchPhase::Started, band);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, band);
+        app.update();
+        app.update();
+        assert!(
+            view_scale(&app) >= touch_floor_scale(),
+            "up to the floor: {}",
+            view_scale(&app)
+        );
+        assert!(!app.world().resource::<WholeMap>().is_open());
+        // About that tile, though the view stops at the map's edge rather
+        // than holding the tile out over the band.
+        let after = on_screen(&app, edge_tile);
+        assert!(
+            after.x > 0.0 && after.x < 100.0 && (after.y - before.y).abs() < 1.0,
+            "the edge column by the canvas's edge, the row held: {after}"
+        );
+        // The band has no tile for the cursor to follow the finger to, so it
+        // is sent to the tile jumped to, which is the one then read out.
+        let named: Vec<Pos> = {
+            let messages = app
+                .world()
+                .resource::<Messages<crate::features::input::InspectTile>>();
+            messages
+                .get_cursor()
+                .read(messages)
+                .map(|inspect| inspect.0)
+                .collect()
+        };
+        assert_eq!(named, [edge_tile]);
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
     }
 
     fn view_scale(app: &App) -> f32 {

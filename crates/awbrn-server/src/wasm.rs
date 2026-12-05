@@ -794,6 +794,52 @@ pub struct MatchReviewState {
     pub transition: Option<ObservedTransition>,
 }
 
+/// One step of a seat's run, as the host is handed it to say what each action
+/// was in that seat's log.
+///
+/// The run opens on the seat's whole board. After that a step carries the
+/// board only as the tiles its action changed, by column and row: the board
+/// is nearly all of an observation, and an action changes little of it.
+#[derive(Debug, Tsify, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum MatchReviewSeatStep {
+    /// The seat's board just before the run.
+    Before {
+        observation: Box<awvm::semantic::Observation>,
+    },
+    /// The action reaching boundary `index`, as the seat was shown it.
+    #[serde(rename_all = "camelCase")]
+    Action {
+        index: usize,
+        #[tsify(type = "ObservedEvent[]")]
+        events: Vec<awvm::semantic::ObservedEvent>,
+        /// The seat's board after it, all but its tiles.
+        #[serde(serialize_with = "serialize_boardless")]
+        #[tsify(type = "Omit<Observation, \"board\">")]
+        post: Box<awvm::semantic::Observation>,
+        /// The tiles that differ from the board the seat was last shown.
+        changed_tiles: Vec<MatchReviewTileChange>,
+    },
+    /// The action reaching boundary `index`, which the seat was shown nothing of.
+    Unseen { index: usize },
+}
+
+/// One tile an action changed, as the seat now sees it.
+#[derive(Debug, Tsify, Serialize)]
+pub struct MatchReviewTileChange {
+    pub x: u8,
+    pub y: u8,
+    #[tsify(type = "ObservedTileWire")]
+    pub tile: awvm::semantic::ObservedTile,
+}
+
+fn serialize_boardless<S: serde::Serializer>(
+    observation: &awvm::semantic::Observation,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::review::BoardlessObservation(observation).serialize(serializer)
+}
+
 /// A match a viewer may move around inside.
 ///
 /// Held apart from the match being played. The board a viewer reads at an
@@ -889,6 +935,94 @@ impl WasmMatchReview {
         }
         .into_ts()
         .map_err(write_error)
+    }
+
+    /// What one seat was shown of the actions reaching boundaries `first` to
+    /// `last`, from its own projection alone, handed to `visit` one step at a
+    /// time: the board before the run, then each action. Somebody holding no
+    /// seat (`viewer_slot` absent) is answered from the public projection,
+    /// which a fogged match does not have. Returns
+    /// `false`, having visited nothing, when the run is empty, the seat does
+    /// not play in the match, or the match shows a watcher nothing. The cursor
+    /// does not move.
+    ///
+    /// `visit` runs while the review is borrowed for the run, so calling back
+    /// into this review from inside it throws. If `visit` throws, the replay
+    /// stops at that step and the error is thrown from here.
+    #[wasm_bindgen(js_name = seatSteps)]
+    pub fn seat_steps(
+        &self,
+        viewer_slot: Option<u8>,
+        first: usize,
+        last: usize,
+        #[wasm_bindgen(unchecked_param_type = "(step: MatchReviewSeatStep) => void")]
+        visit: js_sys::Function,
+    ) -> Result<bool, JsError> {
+        let viewer = viewer_slot.map(crate::PlayerId);
+        let mut board: Option<awvm::semantic::ObservedBoard> = None;
+        let mut failure: Option<JsError> = None;
+        let mut send = |step: MatchReviewSeatStep| {
+            let sent = step.into_ts().map_err(write_error).and_then(|value| {
+                visit
+                    .call1(&JsValue::NULL, &value.into())
+                    .map(|_| ())
+                    .map_err(|error| JsError::new(&format!("{error:?}")))
+            });
+            match sent {
+                Ok(()) => std::ops::ControlFlow::Continue(()),
+                Err(error) => {
+                    failure = Some(error);
+                    std::ops::ControlFlow::Break(())
+                }
+            }
+        };
+        let visited = self
+            .review
+            .visit_seat_steps(viewer, first, last, |step| {
+                match step {
+                    crate::review::SeatStep::Before(observation) => {
+                        board = Some(observation.board.clone());
+                        send(MatchReviewSeatStep::Before {
+                            observation: Box::new(observation),
+                        })
+                    }
+                    crate::review::SeatStep::Action {
+                        index,
+                        transition: None,
+                    } => send(MatchReviewSeatStep::Unseen { index }),
+                    crate::review::SeatStep::Action {
+                        index,
+                        transition: Some(transition),
+                    } => {
+                        let mut post = transition.post;
+                        let last_shown = board.as_ref().expect("a run opens on its board");
+                        let changed_tiles = crate::review::changed_tiles(last_shown, &post.board)
+                            .map(|(position, tile)| MatchReviewTileChange {
+                                x: position.x,
+                                y: position.y,
+                                tile: tile.clone(),
+                            })
+                            .collect();
+                        // The board shown now is the one the next step is
+                        // measured against; the one it replaces goes out
+                        // with the step, which does not send it.
+                        if let Some(shown) = board.as_mut() {
+                            std::mem::swap(shown, &mut post.board);
+                        }
+                        send(MatchReviewSeatStep::Action {
+                            index,
+                            events: transition.events,
+                            post: Box::new(post),
+                            changed_tiles,
+                        })
+                    }
+                }
+            })
+            .map_err(replay_error)?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(visited),
+        }
     }
 }
 

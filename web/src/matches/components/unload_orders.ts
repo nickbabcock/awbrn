@@ -1,4 +1,5 @@
 import type { CargoBadge, DropAim, UnitActionOption } from "#/wasm/awbrn_wasm.js";
+import { tileWords } from "#/matches/components/board_announcements.ts";
 
 /** An order that puts cargo down, with the cargo it names. */
 export type UnloadOption = UnitActionOption & {
@@ -35,10 +36,14 @@ export function unloadLabel(option: UnloadOption): string {
   return `Unload ${cargo.name}${health}${marks}, ${count} ${count === 1 ? "tile" : "tiles"}`;
 }
 
-/** What the live region says once a tile is aimed: "Infantry to 12, 9, Plain, 1 star". */
+/**
+ * What the live region says once a tile is aimed: "Infantry to 13, 10, Plain,
+ * 1 star". The aim is the board's own tile, counted from 0; it is said as the
+ * cursor and the log say a tile, counted from 1.
+ */
 export function aimAnnouncement(cargo: CargoBadge, aim: DropAim): string {
   const stars = `${aim.defenseStars} ${aim.defenseStars === 1 ? "star" : "stars"}`;
-  return `${cargo.name} to ${aim.x}, ${aim.y}, ${aim.terrainName}, ${stars}`;
+  return `${cargo.name} to ${tileWords(aim)}, ${aim.terrainName}, ${stars}`;
 }
 
 /**

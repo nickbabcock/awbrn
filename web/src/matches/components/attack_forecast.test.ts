@@ -34,6 +34,12 @@ describe("engagementLabel", () => {
     );
   });
 
+  it("says the target's tile, when it is given", () => {
+    expect(engagementLabel("Fire", forecast(), { x: 10, y: 11 })).toBe(
+      "Fire Blue Moon Tank on 11, 12 at 7 HP, dealing 65 – 75%, taking 18 – 22% back",
+    );
+  });
+
   // No reply and a reply that happens to do nothing are different facts.
   it("says no reply rather than a counter of zero", () => {
     expect(engagementLabel("Fire", forecast({ counter: undefined }))).toBe(

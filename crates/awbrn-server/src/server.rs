@@ -106,6 +106,70 @@ impl GameServer {
         })
     }
 
+    /// Replay one stored action and return one seat's projection of it, the
+    /// same one [`Self::replay_stored_action_event_observations`] returns for
+    /// that seat, without projecting it for anybody else.
+    ///
+    /// The recipient ID allocators are not advanced, so a server replayed this
+    /// way answers only for observations from here on: it is for a copy that
+    /// is thrown away afterwards, never one a match goes on from.
+    pub(crate) fn replay_stored_action_event_observation(
+        &mut self,
+        event: &StoredActionEvent,
+        player: PlayerId,
+    ) -> Result<Option<awvm::semantic::ObservedTransition>, ReplayEventError> {
+        let transition =
+            self.authority
+                .execute_recorded(event.player, &event.command, &event.random)?;
+        self.exits
+            .observe(self.authority.state(), &transition.events);
+        if !self
+            .authority
+            .players()
+            .any(|candidate| candidate == player)
+        {
+            return Ok(None);
+        }
+        let recipient = self.authority.player(player);
+        Ok(Some(
+            awvm::semantic::observe_transition(
+                &AwbwVisibility,
+                &transition.prior,
+                self.authority.state(),
+                &transition.events,
+                &recipient,
+            )
+            .expect("an authoritative transition projects for every server player"),
+        ))
+    }
+
+    /// Replay one stored action and return its public projection, the one
+    /// [`Self::replay_stored_action_event_observations`] returns for somebody
+    /// who holds no seat, without projecting it for any seat. The caller
+    /// decides whether the match shows a watcher anything: a fogged match
+    /// shows them nothing.
+    ///
+    /// Like [`Self::replay_stored_action_event_observation`], the recipient ID
+    /// allocators are not advanced, so it is only for a copy that is thrown
+    /// away afterwards.
+    pub(crate) fn replay_stored_action_event_public_observation(
+        &mut self,
+        event: &StoredActionEvent,
+    ) -> Result<ObservedTransition, ReplayEventError> {
+        let transition =
+            self.authority
+                .execute_recorded(event.player, &event.command, &event.random)?;
+        self.exits
+            .observe(self.authority.state(), &transition.events);
+        Ok(awvm::semantic::observe_transition_public(
+            &AwbwVisibility,
+            &transition.prior,
+            self.authority.state(),
+            &transition.events,
+        )
+        .expect("an authoritative transition projects for the public"))
+    }
+
     /// Return the opening observation for every player in slot order.
     pub fn player_observations(&self) -> Vec<(PlayerId, Observation)> {
         self.authority

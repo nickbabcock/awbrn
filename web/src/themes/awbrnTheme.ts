@@ -363,7 +363,6 @@ const airmailTokens: Record<string, string> = {
   "--airmail-band": AIRMAIL_BAND,
   "--shadow-sheet": SHADOW_SHEET,
   "--shadow-board": SHADOW_BOARD,
-  "--shadow-board-drop": SHADOW_BOARD_DROP,
   "--shadow-board-picture": SHADOW_BOARD_PICTURE,
   "--hatch-well": HATCH_WELL,
   "--color-stamp-white": STAMP_WHITE,

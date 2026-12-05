@@ -1,6 +1,6 @@
 use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode};
-use crate::features::camera::{CameraSystems, FrameBoardOn};
+use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
     AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
     ProductionOptionsChanged, RefusalReason, ScreenPoint, TurnReadinessChanged, UnitActionOption,
@@ -41,10 +41,11 @@ use pointer::{aim_drop_at_cursor, claim_unit_drag, pick_up_on_rest, update_propo
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
     CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
-    animate_refusal_marks, follow_committed_walk, show_refused_destinations,
-    sync_attack_target_highlights, sync_attack_target_reticle, sync_buildable_site_highlight,
-    sync_destination_ghost, sync_drop_aim_ghost, sync_drop_target_highlights,
-    sync_move_range_highlights, sync_proposed_path_arrows,
+    animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk,
+    hide_walked_head_under_ghost, show_refused_destinations, sync_attack_target_highlights,
+    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
+    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
+    sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -123,10 +124,11 @@ pub enum PlayUiPhase {
 
 /// A target the player has already answered for, waiting to be fired on.
 ///
-/// Aiming and firing are two separate answers on a touch screen and one answer
-/// with a mouse, but both end here: the destination is proposed the ordinary
-/// way, and the menu that would ask which order to give commits the attack
-/// instead of drawing itself.
+/// Aiming and firing are two separate answers with any pointer: a finger's
+/// second tap on the target it aimed at, or a mouse's second click on the
+/// target whose orders its first click opened. Both end here: the destination
+/// is proposed the ordinary way, and the menu that would ask which order to
+/// give commits the attack instead of drawing itself.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PendingAttackConfirmation(pub Option<Pos>);
 
@@ -302,6 +304,8 @@ pub(crate) struct PointerPolicy<'w> {
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
     frame: ResMut<'w, pointer::FrameWhenHandFree>,
+    time: Option<Res<'w, Time>>,
+    opened: ResMut<'w, pointer::ClickOpenedOrders>,
 }
 
 /// Bring the selected unit and everywhere it can go into view.
@@ -329,6 +333,41 @@ fn frame_selection(
         high: at(max),
         unit: at(origin),
     });
+}
+
+/// Name the tiles a phone's orders are about, which the camera keeps clear
+/// of the orders while they cover the board's foot: the destination they are
+/// for, with the enemy aimed at from it, or, while a finger has only aimed,
+/// the target and the tile the unit would fire from.
+fn name_tiles_kept_clear_of_orders(
+    pending: Res<PendingMoveDestination>,
+    proposed: Res<ProposedMovePath>,
+    game_map: Res<GameMap>,
+    mut clear: ResMut<KeepClearOfCover>,
+) {
+    let tiles = match pending.0.as_ref() {
+        Some(pending) => Some((
+            pending.destination,
+            proposed.attack_intent.or(pending.attack_intent),
+        )),
+        None => proposed
+            .attack_intent
+            .and_then(|target| Some((*proposed.path.last()?, Some(target)))),
+    };
+    let frame = tiles.map(|(unit, target)| {
+        let target = target.unwrap_or(unit);
+        let at = |tile| tile_center_world_position(tile, &game_map).to_vec2();
+        let (min, max) = (
+            Pos::new(unit.x.min(target.x), unit.y.min(target.y)),
+            Pos::new(unit.x.max(target.x), unit.y.max(target.y)),
+        );
+        FrameBoardOn {
+            low: at(min),
+            high: at(max),
+            unit: at(unit),
+        }
+    });
+    clear.set_if_neq(KeepClearOfCover(frame));
 }
 
 /// The read-only view of a selection that the hover preview needs.
@@ -1078,11 +1117,13 @@ impl Plugin for PlayPlugin {
             .init_resource::<ProposedMovePath>()
             .init_resource::<pointer::PickedUpByRest>()
             .init_resource::<pointer::FrameWhenHandFree>()
+            .init_resource::<pointer::ClickOpenedOrders>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
             .init_resource::<EmittedTurnReadiness>()
             .init_resource::<OfferedActions>()
             .init_resource::<DropTargets>()
+            .init_resource::<KeepClearOfCover>()
             .init_resource::<EmittedUnitActions>()
             .init_resource::<ReturningTransport>()
             .init_resource::<CommittedCommand>()
@@ -1190,7 +1231,7 @@ impl Plugin for PlayPlugin {
                     )
                         .chain(),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
-                    emit_attack_preview,
+                    (emit_attack_preview, name_tiles_kept_clear_of_orders),
                     (
                         sync_move_range_highlights,
                         sync_buildable_site_highlight,
@@ -1227,6 +1268,14 @@ impl Plugin for PlayPlugin {
                             .and_then(in_state(AppState::InGame))
                             .and_then(not(review::board_is_under_review)),
                     ),
+            )
+            // After the frame's walks have laid their courses down, and
+            // before what is drawn is worked out.
+            .add_systems(
+                PostUpdate,
+                (hide_walked_head_under_ghost, fade_the_unit_left_behind)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .run_if(in_state(GameMode::Game)),
             )
             .add_systems(OnExit(GameMode::Game), cleanup_play_selection)
             // The player's army is framed as the board opens and as their
@@ -1454,11 +1503,12 @@ mod tests {
 
         press_key(&mut app, KeyCode::KeyE);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(apc),
+            app.world()
+                .resource::<crate::features::input::KeyboardCursor>()
+                .0,
+            Some(Pos::new(1, 1)),
             "the walk stops on a transport that can still drop"
         );
-        press_key(&mut app, KeyCode::Escape);
         click_tile(&mut app, Pos::new(1, 1));
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),

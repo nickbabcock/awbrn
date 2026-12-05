@@ -54,6 +54,16 @@ impl CourseArrowDepth {
         casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.4,
     };
 
+    /// A route the unit cannot take lies under the range's glass, whole and
+    /// cased, so the glass fades it as one layer over it: the arrow keeps its
+    /// shape, and reads as a way the range does not offer. Faded sprite by
+    /// sprite instead, the casing's copies stacked to near solid ink where
+    /// they overlap, and the fill alone had no edge to read.
+    pub(crate) const REFUSED: Self = Self {
+        fill: DrawLayer::MOVE_RANGE_OVERLAY as f32 - 0.25,
+        casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 - 0.6,
+    };
+
     /// A route being walked lies on the ground, over the range glass and
     /// under every unit, so the walker is never under its own arrow: it
     /// covers the arrow as it goes, and the pieces it has passed are gone.

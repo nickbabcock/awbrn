@@ -162,6 +162,34 @@ pub struct FrameBoardOn {
     pub unit: Vec2,
 }
 
+/// How much of the canvas's foot the page covers, in logical pixels.
+///
+/// A phone's orders stand over the foot of the board when they need the
+/// room, rather than resizing it under the unit being ordered. While they
+/// do, the board may rest that much further past its bottom edge, so the
+/// last row can stand above them, and [`KeepClearOfCover`] is framed in the
+/// part of the canvas they leave.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct BoardCover {
+    pub bottom: f32,
+}
+
+impl BoardCover {
+    /// The covered height in world units at `scale`, leaving at least a
+    /// tile of the view uncovered.
+    fn world(self, viewport: &Viewport, scale: f32) -> f32 {
+        let scale = scale.max(f32::EPSILON);
+        let most = (viewport.size.y / scale - TILE_SIZE).max(0.0);
+        (self.bottom / scale).clamp(0.0, most)
+    }
+}
+
+/// What a [`BoardCover`] must not hide: the tiles the orders are about, the
+/// unit's destination and what it fires on, framed as [`FrameBoardOn`]
+/// frames them, with the destination as its unit.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct KeepClearOfCover(pub Option<FrameBoardOn>);
+
 /// How far inside the view's edge [`FrameBoardOn`] keeps its tiles.
 const FRAME_MARGIN: f32 = TILE_SIZE;
 
@@ -627,6 +655,10 @@ pub enum CameraCommand {
     /// past the map the same way, landing this frame unless `ease`. Reduced
     /// motion lands it either way.
     Focus { world: Vec2, ease: bool },
+    /// Rest the view at `center`, as [`frame_army`] chose it, kept within the
+    /// slack a drag may rest in, landing this frame unless `ease`. Reduced
+    /// motion lands it either way.
+    Frame { center: Vec2, ease: bool },
     /// Bring `world` into view as [`Self::Focus`] does, sliding there over
     /// `secs`, as a replay played faster follows its actions faster. Zero
     /// lands it this frame, and so does reduced motion.
@@ -644,24 +676,34 @@ pub enum CameraCommand {
 /// What a board opens on, when the mode has something better than where the
 /// camera stands, such as the player's own army.
 ///
-/// The places are framed at once at the scale the camera has, and again by
-/// a [`CameraCommand::OpenView`] at the scale it opens at, unless anything
+/// The places are framed at once at the scale the camera has, again each
+/// time the view changes size before the board opens, as the canvas takes
+/// its place on the page and the scale comes to rest, and again by a
+/// [`CameraCommand::OpenView`] at the scale it opens at, unless anything
 /// else has moved the camera first: once the player has looked somewhere,
 /// that is where an opening leaves the view. Dropped with the board.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub(crate) struct BoardHome {
     places: Option<Vec<Vec2>>,
+    /// Where the army is based, which settles a tie between groups of it.
+    anchor: Option<Vec2>,
     /// The places are named and not yet framed.
     fresh: bool,
     /// The board has been opened or moved, so an opening keeps its center.
     opened: bool,
+    /// How much of the world the view showed when the places were last
+    /// framed, in world units across.
+    framed_in: Option<Vec2>,
 }
 
 impl BoardHome {
-    /// Frame `places` now, and as the board opens.
-    pub(crate) fn open_on(&mut self, places: Vec<Vec2>) {
+    /// Frame `places` now, and as the board opens, settling a tie between
+    /// groups of them toward `anchor` as [`frame_places`] does.
+    pub(crate) fn open_on(&mut self, places: Vec<Vec2>, anchor: Option<Vec2>) {
         self.places = Some(places);
+        self.anchor = anchor;
         self.fresh = true;
+        self.framed_in = None;
     }
 
     #[cfg(test)]
@@ -679,11 +721,25 @@ impl BoardHome {
     }
 }
 
+/// How far from the middle of a view `view` world units across a place may
+/// stand and be shown whole, the unit on it included, with
+/// [`OPENING_MARGIN`] of ground between it and the edge.
+///
+/// A group no wider than this leaves the view room to be moved by more than
+/// a unit's height and keep the group whole, so a unit beyond the group can
+/// always be shown whole or left out whole rather than cut.
+fn frame_reach(view: Vec2) -> Vec2 {
+    let unit = place_extent(Vec2::ZERO).size();
+    ((view - unit - Vec2::splat(OPENING_MARGIN * 2.0)) * 0.5).max(Vec2::splat(TILE_SIZE * 0.5))
+}
+
 /// The middle of as many of `places` as a view `view` world units across
-/// shows, a tile in from its edges: all of them when they fit, else the
-/// largest group a view centered on one of them takes in.
-pub(crate) fn frame_places(places: &[Vec2], view: Vec2) -> Option<Vec2> {
-    let reach = ((view - TILE_SIZE * 2.0) * 0.5).max(Vec2::splat(TILE_SIZE * 0.5));
+/// shows whole, a tile in from its edges (see [`frame_reach`]): all of them
+/// when they fit, else the largest group a view centered on one of them takes
+/// in. Of groups as large, the one whose middle is nearest `anchor`, where
+/// the army is based, else the first.
+pub(crate) fn frame_places(places: &[Vec2], anchor: Option<Vec2>, view: Vec2) -> Option<Vec2> {
+    let reach = frame_reach(view);
     let middle = |group: &mut dyn Iterator<Item = Vec2>| {
         let (low, high) = group.fold(
             (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
@@ -704,11 +760,163 @@ pub(crate) fn frame_places(places: &[Vec2], view: Vec2) -> Option<Vec2> {
             .copied()
             .filter(move |place| (*place - at).abs().cmple(reach).all())
     };
-    let busiest = places
+    let most = places.iter().map(|at| around(*at).count()).max()?;
+    let groups = places
         .iter()
-        .copied()
-        .max_by_key(|at| around(*at).count())?;
-    middle(&mut around(busiest))
+        .filter(|at| around(**at).count() == most)
+        .filter_map(|at| middle(&mut around(*at)));
+    match anchor {
+        Some(anchor) => groups.min_by(|a, b| {
+            a.distance_squared(anchor)
+                .total_cmp(&b.distance_squared(anchor))
+        }),
+        None => groups.into_iter().next(),
+    }
+}
+
+/// How much ground an opening keeps between a unit it frames and the view's
+/// edge, where the view is large enough: a tile.
+const OPENING_MARGIN: f32 = TILE_SIZE;
+
+/// How far a unit stands above the top of its tile: it is drawn 24 texels
+/// tall on a 16-texel tile, standing on the tile's bottom edge.
+const UNIT_OVERHANG: f32 = 8.0;
+
+/// What of a place must be seen to see it whole, as its lowest and highest
+/// world corners, y up: its tile, and the top of the unit standing on it.
+fn place_extent(place: Vec2) -> Rect {
+    Rect {
+        min: place - Vec2::splat(TILE_SIZE * 0.5),
+        max: place + Vec2::new(TILE_SIZE * 0.5, TILE_SIZE * 0.5 + UNIT_OVERHANG),
+    }
+}
+
+/// Where the view rests to show the army at `places` at `scale`: about the
+/// group of them [`frame_places`] takes, cutting none of them at the view's
+/// edge, as [`open_on_places`] rests. `None` when there are no places.
+pub(crate) fn frame_army(
+    places: &[Vec2],
+    anchor: Option<Vec2>,
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Option<Vec2> {
+    let framed = frame_places(places, anchor, viewport.size / scale.max(f32::EPSILON))?;
+    Some(open_on_places(framed, places, game_map, viewport, scale))
+}
+
+/// Where the view rests to open on `places`, framed about `framed` (see
+/// [`frame_places`]).
+///
+/// No unit is cut by the view's edge: each place the view reaches is shown
+/// whole, or left out whole. A unit half off the top read as a unit the board
+/// had lost, and a front line is where one stands. The places the frame took
+/// in are shown whole and, where the view is large enough, [`OPENING_MARGIN`]
+/// in from its edge. Within that the view rests as near `framed` as the map's
+/// edge lets it, and goes past the edge into the slack a drag may rest in
+/// only as far as it must.
+fn open_on_places(
+    framed: Vec2,
+    places: &[Vec2],
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Vec2 {
+    // A view edge on a place's edge is not a cut of it.
+    const SLOP: f32 = 0.01;
+    let half = viewport.size * 0.5 / scale.max(f32::EPSILON);
+    let flush = focus_within_map(framed, game_map, viewport, scale);
+    let reach = edge_reach(game_map, viewport, scale);
+    let (least, most) = (
+        MAP_CENTER_WORLD + reach.min.min(reach.max),
+        MAP_CENTER_WORLD + reach.min.max(reach.max),
+    );
+    // The places the frame took in, as [`frame_places`] takes them.
+    let took = frame_reach(half * 2.0);
+    let extents: Vec<(Rect, bool)> = places
+        .iter()
+        .map(|place| {
+            let taken = (*place - framed).abs().cmple(took).all();
+            (place_extent(*place), taken)
+        })
+        .collect();
+    // Where a view showing the places taken whole may rest, so the only
+    // places that count are those such a view could reach.
+    let (low, high) = (extents.iter().filter(|(_, taken)| *taken)).fold(
+        (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+        |(low, high), (extent, _)| (low.min(extent.min), high.max(extent.max)),
+    );
+    let window = (least.max(high - half), most.min(low + half));
+    let (least, most) = if low.is_finite() && window.0.cmple(window.1).all() {
+        window
+    } else {
+        (least, most)
+    };
+    let extents: Vec<(Rect, bool)> = extents
+        .into_iter()
+        .filter(|(extent, _)| {
+            extent.min.cmplt(most + half).all() && extent.max.cmpgt(least - half).all()
+        })
+        .collect();
+
+    // Along each axis, the view rests as wanted, or with the edge of a place
+    // on its edge: inside, with the margin or without it, or outside. Of
+    // every pair of those, the nearest that does best is where it rests.
+    let stops = |axis: usize| -> Vec<f32> {
+        let half = half[axis];
+        let mut stops = vec![flush[axis]];
+        for (extent, _) in &extents {
+            let (low, high) = (extent.min[axis], extent.max[axis]);
+            stops.extend([
+                low - OPENING_MARGIN + half,
+                high + OPENING_MARGIN - half,
+                low + half,
+                high - half,
+                low - half,
+                high + half,
+            ]);
+        }
+        for stop in &mut stops {
+            *stop = stop.clamp(least[axis], most[axis]);
+        }
+        stops.sort_by(f32::total_cmp);
+        stops.dedup();
+        stops
+    };
+    // How a view resting at `center` fails: places taken left out or cut,
+    // places cut, and the axes along which places taken stand nearer the
+    // edge than the margin.
+    let score = |center: Vec2| {
+        let (from, to) = (center - half, center + half);
+        let (mut taken_out, mut cut, mut taken_close) = (0, 0, 0);
+        for (extent, taken) in &extents {
+            let reached = extent.min.cmplt(to - SLOP).all() && extent.max.cmpgt(from + SLOP).all();
+            let inside = extent.min.cmpge(from - SLOP).all() && extent.max.cmple(to + SLOP).all();
+            cut += usize::from(reached && !inside);
+            if *taken {
+                taken_out += usize::from(!inside);
+                // Each edge a place is too near counts, so a margin kept
+                // across counts where one down cannot be.
+                let close = extent.min.cmplt(from + OPENING_MARGIN - SLOP)
+                    | extent.max.cmpgt(to - OPENING_MARGIN + SLOP);
+                taken_close += close.bitmask().count_ones();
+            }
+        }
+        (taken_out, cut, taken_close)
+    };
+    let (xs, ys) = (stops(0), stops(1));
+    let mut best = (score(flush.clamp(least, most)), flush.clamp(least, most));
+    for &x in &xs {
+        for &y in &ys {
+            let center = Vec2::new(x, y);
+            let rank = score(center);
+            let nearer = || center.distance_squared(flush) < best.1.distance_squared(flush);
+            if rank < best.0 || (rank == best.0 && nearer()) {
+                best = (rank, center);
+            }
+        }
+    }
+    best.1
 }
 
 /// Whether the player has hold of the camera: a drag panning it, or a wheel
@@ -1184,10 +1392,12 @@ fn handle_touch_camera(
 /// button used to pan and commit a tile at the same time, because the click
 /// fired on press while the pan ran on the same button; a drag now commits
 /// nothing, and a tap is the only thing that does.
+#[allow(clippy::too_many_arguments)]
 fn pan_camera_on_unclaimed_drag(
     owner: Res<DragOwner>,
     viewport: Option<Res<Viewport>>,
     board: Option<(Res<GameMap>, Res<Viewport>)>,
+    cover: Res<BoardCover>,
     mut flight: ResMut<CameraFlight>,
     mut drag: ResMut<CameraDrag>,
     mut gestures: MessageReader<PointerGesture>,
@@ -1218,7 +1428,10 @@ fn pan_camera_on_unclaimed_drag(
         let pulled = view.center - world_delta;
         view.center = match &board {
             Some((game_map, viewport)) => {
-                let reach = edge_reach(game_map, viewport, view.scale);
+                let reach = below_cover(
+                    edge_reach(game_map, viewport, view.scale),
+                    cover.world(viewport, view.scale),
+                );
                 let center = stretch_past_edge(view.center, pulled, reach);
                 if is_past(center - MAP_CENTER_WORLD, reach) {
                     drag.stretched = true;
@@ -1353,7 +1566,10 @@ fn apply_camera_commands(
     {
         held.commands.insert(0, CameraCommand::OpenView { scale });
     }
-    if drag.is_some_and(|drag| drag.active) || gesture.start.is_some() {
+    // Whether the player has hold of the camera, a drag or pinch read this
+    // frame included: a turn is framed before the camera reads them.
+    let steering = drag.is_some_and(|drag| drag.active) || gesture.start.is_some();
+    if steering {
         home.settle();
     }
     let viewport = board.viewport.as_ref();
@@ -1434,6 +1650,15 @@ fn apply_camera_commands(
                 let target = focus_from(current.center, world, game_map, viewport, current.scale);
                 head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
             }
+            CameraCommand::Frame { center, ease } => {
+                // A turn framed as the player takes hold of the board is
+                // dropped, as it is when they had hold of it a frame earlier.
+                if steering {
+                    continue;
+                }
+                let target = keep_center_on_map(center, game_map, viewport, current.scale);
+                head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
+            }
             CameraCommand::Follow { world, secs } => {
                 let center = focus_from(current.center, world, game_map, viewport, current.scale);
                 let secs = if reduced_motion.0 || !secs.is_finite() {
@@ -1471,13 +1696,16 @@ fn apply_camera_commands(
                     scale = limits.rest_at_or_above(touch_floor_scale());
                 }
                 let opening = !home.opened;
-                let framed = std::mem::take(&mut home.places)
-                    .and_then(|places| frame_places(&places, viewport.size / scale));
+                let anchor = home.anchor;
+                let framed = std::mem::take(&mut home.places).and_then(|places| {
+                    let framed = frame_places(&places, anchor, viewport.size / scale)?;
+                    Some(open_on_places(framed, &places, game_map, viewport, scale))
+                });
                 home.settle();
                 // Once the board has opened only the scale changes: a turn
                 // that ends leaves the view where the player was looking.
                 let center = match framed {
-                    Some(framed) => focus_within_map(framed, game_map, viewport, scale),
+                    Some(framed) => framed,
                     None if opening => MAP_CENTER_WORLD,
                     None => keep_center_on_map(current.center, game_map, viewport, scale),
                 };
@@ -1487,16 +1715,25 @@ fn apply_camera_commands(
     }
 
     // A home named since is framed now at the scale the camera has, cut
-    // rather than flown: the board is only now in place to look at.
-    if std::mem::take(&mut home.fresh) {
+    // rather than flown: the board is only now in place to look at. Until
+    // the board opens, a view that changes size frames it again: the canvas
+    // a board loads into can still be taking its place on the page, and a
+    // board the page does not open, as on a narrow one, opens on what the
+    // view shows once it has.
+    let shows = viewport.size / view.scale.max(f32::EPSILON);
+    let reframe = !home.opened && home.places.is_some() && home.framed_in != Some(shows);
+    if std::mem::take(&mut home.fresh) || reframe {
         flight.0 = None;
-        let framed = home
-            .places
-            .as_deref()
-            .and_then(|places| frame_places(places, viewport.size / view.scale));
+        let framed = home.places.as_deref().and_then(|places| {
+            let framed = frame_places(places, home.anchor, shows)?;
+            Some(open_on_places(
+                framed, places, game_map, viewport, view.scale,
+            ))
+        });
         if let Some(framed) = framed {
-            view.center = focus_within_map(framed, game_map, viewport, view.scale);
+            view.center = framed;
         }
+        home.framed_in = Some(shows);
         // A board that has already opened has no opening left to frame it.
         if home.opened {
             home.places = None;
@@ -1729,6 +1966,84 @@ fn keep_center_on_map(center: Vec2, game_map: &GameMap, viewport: &Viewport, sca
     MAP_CENTER_WORLD + (center - MAP_CENTER_WORLD).clamp(reach.min, reach.max)
 }
 
+/// `reach` let past the bottom edge by `covered` world units, so the last
+/// row can stand above a [`BoardCover`].
+fn below_cover(reach: Rect, covered: f32) -> Rect {
+    Rect {
+        min: reach.min - Vec2::new(0.0, covered),
+        max: reach.max,
+    }
+}
+
+/// What [`keep_clear_of_cover`] remembers between frames.
+#[derive(Debug, Default)]
+struct CoverWatch {
+    /// The cover or its tiles changed and have not been framed yet, as
+    /// while a drag, or a wheel or pinch zoom that has not settled, holds
+    /// the board.
+    pending: bool,
+    /// Where the board was before the cover moved it, and where the cover
+    /// put it.
+    moved: Option<(Vec2, Vec2)>,
+}
+
+/// Frame [`KeepClearOfCover`] in what [`BoardCover`] leaves of the canvas
+/// whenever either changes, moving the board as little as that takes, once
+/// the player lets go of the camera: a drag, or a wheel or pinch that has not
+/// settled, holds it until then. With the cover gone, the board goes
+/// back to where it was before the cover moved it, unless anything else has
+/// moved it since: then it stays, kept from resting past its edge.
+#[allow(clippy::too_many_arguments)]
+fn keep_clear_of_cover(
+    cover: Res<BoardCover>,
+    clear: Res<KeepClearOfCover>,
+    game_map: Res<GameMap>,
+    viewport: Res<Viewport>,
+    reduced_motion: Res<ReducedMotion>,
+    steering: CameraSteering,
+    mut flight: ResMut<CameraFlight>,
+    mut view: ResMut<ViewTransform>,
+    mut watch: Local<CoverWatch>,
+) {
+    watch.pending |= cover.is_changed() || clear.is_changed();
+    if !watch.pending || steering.is_steering() || game_map.width() == 0 || game_map.height() == 0 {
+        return;
+    }
+    watch.pending = false;
+    let heading = flight.destination(&view);
+    if watch
+        .moved
+        .is_some_and(|(_, placed)| !placed.abs_diff_eq(heading.center, 0.01))
+    {
+        watch.moved = None;
+    }
+    let covered = cover.world(&viewport, heading.scale);
+    let target = match clear.0 {
+        Some(frame) if covered > 0.0 => {
+            // Framed in the uncovered part: a view as wide, whose foot is
+            // the cover's top.
+            let half = viewport.size * 0.5 / heading.scale.max(f32::EPSILON);
+            let lift = Vec2::new(0.0, covered * 0.5);
+            frame_from(heading.center + lift, frame, half - lift) - lift
+        }
+        _ if covered > 0.0 => heading.center,
+        _ => watch
+            .moved
+            .take()
+            .map_or(heading.center, |(before, _)| before),
+    };
+    let reach = below_cover(edge_reach(&game_map, &viewport, heading.scale), covered);
+    let target = MAP_CENTER_WORLD + (target - MAP_CENTER_WORLD).clamp(reach.min, reach.max);
+    if target == heading.center {
+        return;
+    }
+    if covered > 0.0 {
+        let before = watch.moved.map_or(heading.center, |(before, _)| before);
+        watch.moved = Some((before, target));
+    }
+    head_for(target, !reduced_motion.0, &mut flight, &mut view);
+}
+
 /// Where a drag from `from` toward `to` takes the center, with the edge at
 /// `reach`: freely inside it, and past it at [`EDGE_STRETCH_GIVE`] of the
 /// drag, up to [`EDGE_STRETCH`] more, where it holds.
@@ -1838,6 +2153,7 @@ fn keep_scale_at_rest(
 fn keep_view_on_map(
     viewport: Res<Viewport>,
     game_map: Res<GameMap>,
+    cover: Res<BoardCover>,
     reduced_motion: Res<ReducedMotion>,
     mut drag: ResMut<CameraDrag>,
     mut flight: ResMut<CameraFlight>,
@@ -1846,8 +2162,11 @@ fn keep_view_on_map(
     if flight.0.is_some() || game_map.width() == 0 || game_map.height() == 0 {
         return;
     }
+    let reach = below_cover(
+        edge_reach(&game_map, &viewport, view.scale),
+        cover.world(&viewport, view.scale),
+    );
     if drag.active {
-        let reach = edge_reach(&game_map, &viewport, view.scale);
         let stretch = widen(reach, EDGE_STRETCH);
         let center =
             MAP_CENTER_WORLD + (view.center - MAP_CENTER_WORLD).clamp(stretch.min, stretch.max);
@@ -1862,7 +2181,7 @@ fn keep_view_on_map(
         return;
     }
     let stretched = std::mem::take(&mut drag.stretched);
-    let center = keep_center_on_map(view.center, &game_map, &viewport, view.scale);
+    let center = MAP_CENTER_WORLD + (view.center - MAP_CENTER_WORLD).clamp(reach.min, reach.max);
     if center == view.center {
         return;
     }
@@ -2069,6 +2388,8 @@ impl Plugin for CameraPlugin {
             .init_resource::<TouchFloorChecked>()
             .init_resource::<SentBoardView>()
             .init_resource::<HeldCameraRequests>()
+            .init_resource::<BoardCover>()
+            .init_resource::<KeepClearOfCover>()
             .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
             .add_message::<FocusBoardOn>()
             .add_message::<FrameBoardOn>()
@@ -2104,7 +2425,14 @@ impl Plugin for CameraPlugin {
                     )
                         .chain()
                         .in_set(CameraSystems::Input),
-                    accept_focus_requests.in_set(CameraSystems::Focus),
+                    (
+                        accept_focus_requests,
+                        keep_clear_of_cover.run_if(
+                            in_state(crate::core::AppState::InGame).and_then(viewport_has_area),
+                        ),
+                    )
+                        .chain()
+                        .in_set(CameraSystems::Focus),
                     (
                         (
                             keep_whole_map_on_new_limits,
@@ -2356,6 +2684,64 @@ mod tests {
     fn send(app: &mut App, command: CameraCommand) {
         app.world_mut().write_message(command);
         app.update();
+    }
+
+    /// A turn framed in the frame the player takes hold of the board is
+    /// dropped, as one framed while they already held it is: the turn is
+    /// framed before the camera reads this frame's drag.
+    #[test]
+    fn a_turn_framed_as_the_player_takes_hold_is_dropped() {
+        let far = Vec2::new(400.0, -300.0);
+        for held in [false, true] {
+            let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+            if held {
+                app.insert_resource(CameraDrag::held());
+            }
+            let before = camera_pose(&mut app).center;
+            send(
+                &mut app,
+                CameraCommand::Frame {
+                    center: far,
+                    ease: true,
+                },
+            );
+            if held {
+                assert_eq!(goal(&app), None);
+                assert_eq!(camera_pose(&mut app).center, before);
+            } else {
+                assert!(
+                    goal(&app).is_some(),
+                    "a turn is framed when nothing holds the board"
+                );
+            }
+        }
+
+        // The drag that takes hold of the board is read in the same frame
+        // the turn is framed in, after the turn asked.
+        for drag in [false, true] {
+            let mut app = camera_plugin_app(test_viewport(400, 300));
+            app.update();
+            let before = camera_pose(&mut app).center;
+            if drag {
+                app.world_mut().write_message(PointerGesture {
+                    kind: PointerGestureKind::DragStart,
+                    delta: Vec2::ZERO,
+                    board: None,
+                    coarse: false,
+                });
+            }
+            app.world_mut().write_message(CameraCommand::Frame {
+                center: far,
+                ease: true,
+            });
+            app.update();
+            if drag {
+                assert_eq!(goal(&app), None);
+                assert_eq!(camera_pose(&mut app).center, before);
+            } else {
+                assert!(goal(&app).is_some(), "a turn is framed with no drag");
+            }
+        }
     }
 
     fn camera_pose(app: &mut App) -> ViewTransform {
@@ -2646,6 +3032,164 @@ mod tests {
         assert_eq!(camera_pose(&mut app).center, tile_center);
     }
 
+    /// The view an army is framed in, on a phone held upright, with each of
+    /// its places and whether the view shows it whole, leaves it out whole,
+    /// or cuts it.
+    fn phone_frame(places: &[Vec2]) -> (Rect, Vec<(Vec2, &'static str)>) {
+        let game_map = test_map(21, 19);
+        let viewport = test_viewport(390, 502);
+        let scale = 8.0 / 3.0;
+        let half = viewport.size * 0.5 / scale;
+        let center = frame_army(places, None, &game_map, &viewport, scale).unwrap();
+        let view = Rect {
+            min: center - half,
+            max: center + half,
+        };
+        const SLOP: f32 = 0.01;
+        let seen = places
+            .iter()
+            .map(|place| {
+                let extent = place_extent(*place);
+                let whole = extent.min.cmpge(view.min - SLOP).all()
+                    && extent.max.cmple(view.max + SLOP).all();
+                let apart = extent.max.cmple(view.min + SLOP).any()
+                    || extent.min.cmpge(view.max - SLOP).any();
+                let seen = match (whole, apart) {
+                    (true, _) => "whole",
+                    (false, true) => "apart",
+                    (false, false) => "cut",
+                };
+                (*place, seen)
+            })
+            .collect();
+        (view, seen)
+    }
+
+    /// A front-line unit stood half off the top of a phone as the turn
+    /// began. Wherever a unit stands beyond the group the view frames, it is
+    /// shown whole or left out whole, and the group is shown whole.
+    #[test]
+    fn an_army_is_framed_cutting_none_of_its_units() {
+        let game_map = test_map(21, 19);
+        let at = |x: u8, y: u8| tile_center_world_position(Pos::new(x, y), &game_map).to_vec2();
+        // A group against the top of the map leaves the view nowhere to go
+        // to step round a unit beyond it, so the group stands off the top.
+        for (group, row, column) in (3..16).flat_map(|first| {
+            (0..19).flat_map(move |row| {
+                [0, 3, 6, 9, 14, 20].map(move |column| {
+                    (
+                        [at(5, first), at(6, first + 2), at(4, first + 3)],
+                        row,
+                        column,
+                    )
+                })
+            })
+        }) {
+            let outlier = at(column, row);
+            let (view, seen) = phone_frame(&[group[0], group[1], group[2], outlier]);
+            for (place, seen) in seen {
+                assert_ne!(seen, "cut", "{place} in {view:?}, outlier {column}, {row}");
+                if group.contains(&place) {
+                    assert_eq!(seen, "whole", "{place} in {view:?}");
+                }
+            }
+        }
+    }
+
+    /// Armies of a few units each, strewn at random from a fixed seed: the
+    /// view frames each without cutting a unit wherever any resting place
+    /// within the slack would, the group it takes in shown whole.
+    #[test]
+    fn a_strewn_army_is_framed_cutting_none_of_its_units_where_any_view_could() {
+        let game_map = test_map(21, 19);
+        let viewport = test_viewport(390, 502);
+        let scale = 8.0 / 3.0;
+        let half = viewport.size * 0.5 / scale;
+        let at = |x: u8, y: u8| tile_center_world_position(Pos::new(x, y), &game_map).to_vec2();
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % n) as u8
+        };
+        let reach = edge_reach(&game_map, &viewport, scale);
+        let (least, most) = (MAP_CENTER_WORLD + reach.min, MAP_CENTER_WORLD + reach.max);
+        let mut unavoidable = 0;
+        for _ in 0..3000 {
+            let count = 2 + usize::from(next(7));
+            let mut places: Vec<Vec2> = Vec::new();
+            while places.len() < count {
+                let place = at(next(21), next(19));
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            }
+            let (view, seen) = phone_frame(&places);
+            let framed = frame_places(&places, None, half * 2.0).unwrap();
+            let took = frame_reach(half * 2.0);
+            let taken = |place: Vec2| (place - framed).abs().cmple(took).all();
+            for (place, seen) in &seen {
+                if taken(*place) {
+                    assert_eq!(*seen, "whole", "{place} in {view:?} of {places:?}");
+                }
+            }
+            if seen.iter().all(|(_, seen)| *seen != "cut") {
+                continue;
+            }
+            // Every resting place a half unit apart within the slack.
+            let steps = ((most - least) * 2.0).ceil().as_uvec2();
+            let clear = (0..=steps.x).any(|x| {
+                (0..=steps.y).any(|y| {
+                    let center = (least + Vec2::new(x as f32, y as f32) * 0.5).min(most);
+                    let (from, to) = (center - half, center + half);
+                    places.iter().all(|place| {
+                        let extent = place_extent(*place);
+                        let whole = extent.min.cmpge(from - 0.01).all()
+                            && extent.max.cmple(to + 0.01).all();
+                        let apart = extent.max.cmple(from + 0.01).any()
+                            || extent.min.cmpge(to - 0.01).any();
+                        whole || (!taken(*place) && apart)
+                    })
+                })
+            });
+            assert!(
+                !clear,
+                "{places:?} cut in {view:?}, where a view could cut none"
+            );
+            unavoidable += 1;
+        }
+        // Most armies leave the view a resting place that cuts none.
+        assert!(unavoidable < 60, "{unavoidable}");
+    }
+
+    /// Where the view has room, a framed unit has a tile of ground between it
+    /// and the view's edge, the top of the unit included.
+    #[test]
+    fn an_army_is_framed_a_tile_in_from_the_edge_where_it_fits() {
+        let game_map = test_map(21, 19);
+        let at = |x: u8, y: u8| tile_center_world_position(Pos::new(x, y), &game_map).to_vec2();
+        for places in [
+            vec![at(10, 9)],
+            vec![at(5, 6), at(7, 12)],
+            vec![at(10, 12), at(12, 8)],
+        ] {
+            let (view, _) = phone_frame(&places);
+            for place in places {
+                let extent = place_extent(place);
+                assert!(
+                    (extent.min - view.min)
+                        .cmpge(Vec2::splat(TILE_SIZE - 0.01))
+                        .all()
+                        && (view.max - extent.max)
+                            .cmpge(Vec2::splat(TILE_SIZE - 0.01))
+                            .all(),
+                    "{place} in {view:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_board_opens_on_its_home_once_and_then_keeps_its_center() {
         // Without a home the board opens on the middle of the map, wherever
@@ -2659,18 +3203,21 @@ mod tests {
         assert_eq!(camera_pose(&mut app), test_view(3.0));
 
         // A home near the corner is framed at the scale the board opens at,
-        // and the view stops at the corner.
+        // and the view stops a little into the slack past the corner's edge:
+        // a tile of ground beside the corner's unit, and above it as much of
+        // a tile as the slack past the top allows.
         let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
-        app.world_mut()
-            .resource_mut::<BoardHome>()
-            .open_on(vec![Vec2::new(-300.0, 300.0), Vec2::new(-200.0, 200.0)]);
+        app.world_mut().resource_mut::<BoardHome>().open_on(
+            vec![Vec2::new(-300.0, 300.0), Vec2::new(-200.0, 200.0)],
+            None,
+        );
         app.insert_resource(test_view(1.0));
         send(&mut app, CameraCommand::OpenView { scale: 2.0 });
         assert_eq!(goal(&app), None);
         assert_eq!(
             camera_pose(&mut app),
             ViewTransform {
-                center: Vec2::new(-220.0, 250.0),
+                center: Vec2::new(-224.0, 253.0),
                 scale: 2.0,
             }
         );
@@ -2745,19 +3292,19 @@ mod tests {
             let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
             app.world_mut()
                 .resource_mut::<BoardHome>()
-                .open_on(corner.clone());
+                .open_on(corner.clone(), None);
             app.update();
             app
         };
         // Named before the page opens the board, the home is framed at the
         // scale the camera has, and again at the opening's.
         let mut app = new_board();
-        assert_eq!(camera_pose(&mut app).center, Vec2::new(-220.0, 250.0));
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(-224.0, 253.0));
         send(&mut app, CameraCommand::OpenView { scale: 1.0 });
         assert_eq!(
             camera_pose(&mut app),
             ViewTransform {
-                center: Vec2::new(-120.0, 178.0),
+                center: Vec2::new(-124.0, 178.0),
                 scale: 1.0,
             }
         );
@@ -2774,7 +3321,7 @@ mod tests {
             },
         );
         let looking = camera_pose(&mut app).center;
-        assert_ne!(looking, Vec2::new(-220.0, 250.0));
+        assert_ne!(looking, Vec2::new(-224.0, 253.0));
         send(&mut app, CameraCommand::OpenView { scale: 3.0 });
         assert_eq!(
             camera_pose(&mut app),
@@ -2798,12 +3345,213 @@ mod tests {
         assert_eq!(
             camera_pose(&mut app).center,
             keep_center_on_map(
-                Vec2::new(-220.0, 250.0),
+                Vec2::new(-224.0, 253.0),
                 &test_map(40, 40),
                 &test_viewport(400, 300),
                 3.0
             )
         );
+    }
+
+    #[test]
+    fn a_cover_over_the_foot_frames_the_orders_tiles_above_it_and_lets_go() {
+        let game_map = test_map(20, 20);
+        let viewport = test_viewport(400, 300);
+        let mut app = App::new();
+        app.insert_resource(test_map(20, 20))
+            .insert_resource(viewport)
+            .insert_resource(test_view(2.0))
+            .insert_resource(ReducedMotion(true))
+            .init_resource::<CameraFlight>()
+            .init_resource::<CameraDrag>()
+            .init_resource::<ZoomGesture>()
+            .init_resource::<BoardCover>()
+            .init_resource::<KeepClearOfCover>()
+            .add_systems(Update, (keep_clear_of_cover, keep_view_on_map).chain());
+
+        let tile = |x, y| tile_center_world_position(Pos::new(x, y), &game_map).to_vec2();
+        let rest = keep_center_on_map(tile(10, 19), &game_map, &viewport, 2.0);
+        app.world_mut().resource_mut::<ViewTransform>().center = rest;
+        let order = |unit: Vec2| FrameBoardOn {
+            low: unit,
+            high: unit,
+            unit,
+        };
+        app.insert_resource(KeepClearOfCover(Some(order(tile(10, 19)))));
+        app.update();
+        let center = app.world().resource::<ViewTransform>().center;
+        assert_eq!(center, rest, "nothing covers the board yet");
+
+        // Half the canvas covered: the last row stands a tile above the
+        // cover, the board resting past its bottom edge to put it there.
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        let center = app.world().resource::<ViewTransform>().center;
+        let cover_top = center.y - 75.0 + 75.0;
+        let tile_foot = tile(10, 19).y - TILE_SIZE * 0.5;
+        assert!((tile_foot - TILE_SIZE - cover_top).abs() < 0.001);
+        assert_eq!(center.x, rest.x);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ViewTransform>().center,
+            center,
+            "and stays"
+        );
+
+        // A tile already clear of the cover leaves the board still.
+        app.insert_resource(KeepClearOfCover(Some(order(tile(10, 18)))));
+        app.update();
+        assert_eq!(app.world().resource::<ViewTransform>().center, center);
+
+        // The cover gone, the board comes back to its edge.
+        app.insert_resource(BoardCover::default());
+        app.update();
+        assert_eq!(app.world().resource::<ViewTransform>().center, rest);
+    }
+
+    fn cover_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(test_map(20, 20))
+            .insert_resource(test_viewport(400, 300))
+            .insert_resource(test_view(2.0))
+            .insert_resource(ReducedMotion(true))
+            .init_resource::<CameraFlight>()
+            .init_resource::<CameraDrag>()
+            .init_resource::<ZoomGesture>()
+            .init_resource::<BoardCover>()
+            .init_resource::<KeepClearOfCover>()
+            .add_systems(Update, (keep_clear_of_cover, keep_view_on_map).chain());
+        app
+    }
+
+    fn cover_tile(x: u8, y: u8) -> Vec2 {
+        tile_center_world_position(Pos::new(x, y), &test_map(20, 20)).to_vec2()
+    }
+
+    fn cover_order(unit: Vec2) -> KeepClearOfCover {
+        KeepClearOfCover(Some(FrameBoardOn {
+            low: unit,
+            high: unit,
+            unit,
+        }))
+    }
+
+    #[test]
+    fn the_board_goes_back_once_the_orders_close_unless_moved_since() {
+        let mut app = cover_app();
+        let center = |app: &App| app.world().resource::<ViewTransform>().center;
+        let start = cover_tile(10, 13);
+        app.world_mut().resource_mut::<ViewTransform>().center = start;
+        app.insert_resource(cover_order(cover_tile(10, 15)));
+        app.update();
+        assert_eq!(center(&app), start);
+
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        let lifted = center(&app);
+        assert!(lifted.y < start.y, "the board rises clear of the orders");
+
+        // Closed, the orders leave the board where they found it.
+        app.insert_resource(BoardCover::default());
+        app.update();
+        assert_eq!(center(&app), start);
+
+        // Moved since by anything else, it stays where that left it, kept
+        // from resting past its edge.
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        let panned = center(&app) + Vec2::new(0.0, TILE_SIZE);
+        app.world_mut().resource_mut::<ViewTransform>().center = panned;
+        app.update();
+        app.insert_resource(BoardCover::default());
+        app.update();
+        assert_ne!(panned, start);
+        assert_eq!(center(&app), panned);
+        let past_edge = center(&app) - Vec2::new(0.0, 4.0 * TILE_SIZE);
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        app.world_mut().resource_mut::<ViewTransform>().center = past_edge;
+        app.update();
+        app.insert_resource(BoardCover::default());
+        app.update();
+        let flush = keep_center_on_map(past_edge, &test_map(20, 20), &test_viewport(400, 300), 2.0);
+        assert_ne!(flush, past_edge);
+        assert_eq!(center(&app), flush);
+    }
+
+    #[test]
+    fn a_cover_that_changes_under_a_drag_is_framed_once_the_drag_lets_go() {
+        let mut app = cover_app();
+        let center = |app: &App| app.world().resource::<ViewTransform>().center;
+        let start = cover_tile(10, 13);
+        app.world_mut().resource_mut::<ViewTransform>().center = start;
+        app.insert_resource(CameraDrag {
+            active: true,
+            stretched: false,
+        });
+        app.insert_resource(cover_order(cover_tile(10, 15)));
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        assert_eq!(center(&app), start, "the drag has the board");
+
+        app.insert_resource(CameraDrag::default());
+        app.update();
+        assert!(center(&app).y < start.y, "framed as the drag lets go");
+    }
+
+    #[test]
+    fn a_cover_that_changes_under_a_pinch_is_framed_once_the_pinch_settles() {
+        let mut app = cover_app();
+        let center = |app: &App| app.world().resource::<ViewTransform>().center;
+        let start = cover_tile(10, 13);
+        app.world_mut().resource_mut::<ViewTransform>().center = start;
+        // Two fingers on the board cancel the drag, so only the pinch holds it.
+        app.world_mut().resource_mut::<ZoomGesture>().start = Some(2.0);
+        app.insert_resource(cover_order(cover_tile(10, 15)));
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        assert_eq!(center(&app), start, "the pinch has the board");
+
+        app.insert_resource(ZoomGesture::default());
+        app.update();
+        assert!(center(&app).y < start.y, "framed once the pinch settles");
+    }
+
+    #[test]
+    fn a_home_is_framed_again_as_the_view_changes_size_until_the_board_opens() {
+        let corner = vec![Vec2::new(-300.0, 300.0), Vec2::new(-200.0, 200.0)];
+        // Named while the canvas is still wider than the map, the home is
+        // framed in the middle across, the only place the view can be.
+        let mut app = camera_command_app(test_viewport(1600, 300), test_map(40, 40));
+        app.world_mut()
+            .resource_mut::<BoardHome>()
+            .open_on(corner.clone(), None);
+        app.update();
+        assert_eq!(camera_pose(&mut app).center.x, 0.0);
+
+        // The canvas takes its place on the page, and the home is framed
+        // in it, as it would have been had the board loaded into it.
+        app.insert_resource(test_viewport(400, 300));
+        app.update();
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(-224.0, 253.0));
+
+        // So is a scale that comes to rest elsewhere.
+        app.insert_resource(test_view(1.0));
+        app.update();
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(-124.0, 178.0));
+
+        // Once the player has moved the view, a new size leaves it be.
+        app.insert_resource(CameraDrag::held());
+        app.update();
+        app.insert_resource(CameraDrag::default());
+        let looking = Vec2::new(40.0, -60.0);
+        app.insert_resource(ViewTransform {
+            center: looking,
+            scale: 1.0,
+        });
+        app.insert_resource(test_viewport(500, 300));
+        app.update();
+        assert_eq!(camera_pose(&mut app).center, looking);
     }
 
     #[test]
@@ -3418,6 +4166,7 @@ mod tests {
         app.init_resource::<DragOwner>()
             .init_resource::<Recognized>()
             .init_resource::<CameraDrag>()
+            .init_resource::<BoardCover>()
             .insert_resource(CameraFlight(Some(far_flight())))
             .insert_resource(ViewTransform {
                 center: Vec2::new(10.0, 10.0),

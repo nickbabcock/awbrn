@@ -179,6 +179,16 @@ fn assert_fresh(world: &mut World, model: &Model) {
     assert_eq!(model.globals, fresh.globals);
 }
 
+/// The node the model was told `entity` draws as.
+pub fn node(app: &App, entity: Entity) -> DrawNode {
+    let world = app.world();
+    let id = world
+        .resource::<DrawList>()
+        .id(entity)
+        .expect("a drawn entity");
+    world.resource::<Model>().nodes[&id]
+}
+
 /// The model's nodes, against what each drawn entity shows, in the
 /// snapshot's terms where the two carry the same thing; and the model
 /// against a fresh draw list.

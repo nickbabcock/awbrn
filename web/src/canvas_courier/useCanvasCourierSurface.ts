@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { scriptFocusOptions } from "./input_modality";
 import type { CanvasCourierHost } from "./host";
 import { useGameFullscreen } from "./useGameFullscreen";
 
@@ -24,8 +25,11 @@ export function useCanvasCourierSurface({
     return () => host.detach(container);
   }, [host]);
 
+  // The board takes the keyboard back without the keyboard's ring when a
+  // pointer was what the player last used: a menu a click opened, then a
+  // click on its order, leaves the board ringed otherwise.
   const focus = useCallback(() => {
-    host.canvas?.focus({ preventScroll: true });
+    host.canvas?.focus(scriptFocusOptions());
   }, [host]);
 
   const blur = useCallback(() => {

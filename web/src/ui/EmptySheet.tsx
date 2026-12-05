@@ -2,6 +2,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
 import * as stylex from "@stylexjs/stylex";
+import type { StyleXStyles } from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { IconRefresh } from "#/ui/icons.tsx";
 
@@ -33,12 +34,14 @@ export function ProblemBanner({
   icon,
   status = "error",
   title,
+  xstyle,
 }: {
   action?: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
   status?: "error" | "warning" | "success" | "info";
   title: ReactNode;
+  xstyle?: StyleXStyles;
 }) {
   return (
     <Banner
@@ -48,6 +51,7 @@ export function ProblemBanner({
       role={status === "error" ? "alert" : undefined}
       status={status}
       title={title}
+      xstyle={xstyle}
     />
   );
 }

@@ -36,8 +36,8 @@ use super::pointer::{TileAnswer, handle_tap};
 use super::production::{BuildableSites, close_production_options};
 use super::{
     BoardAnswers, PlaySelectionState, PlayUnitSelectionParams, PointerPolicy,
-    ProductionOptionsParams, clear_selection_state, select_unit, selectable_unit_at,
-    turn_readiness, unit_is_selectable,
+    ProductionOptionsParams, clear_selection_state, selectable_unit_at, turn_readiness,
+    unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::Viewport;
@@ -167,8 +167,8 @@ fn actionable_positions(
     (positions, unit_count)
 }
 
-/// Walk the units from where the cursor stands, and pick up the first one that
-/// has an order to give.
+/// Walk the units from where the cursor stands, and bring the cursor to the
+/// first one that has an order to give.
 ///
 /// A unit that can neither move, unload, nor be deleted is one the cycle would
 /// stop on and answer nothing for, which is why the walk asks the rules rather
@@ -208,10 +208,14 @@ fn cycle_units(
         let position = positions[index];
         if index < unit_count {
             if let Some(selectable) = selectable_unit_at(position, unit_selection) {
-                let origin = selectable.origin;
+                // The walk brings the cursor to the unit and no further, as
+                // the next-unit button does in AW: Enter picks it up, as a
+                // click does, and Enter on it again opens its orders. A walk
+                // that picked units up would leave Enter on the unit nothing
+                // to do but open the orders, a stage past what was asked.
                 close_production_options(production_options.sink.as_deref());
-                select_unit(selectable, unit_selection, selection);
-                cursor.0 = Some(origin);
+                clear_selection_state(selection);
+                cursor.0 = Some(selectable.origin);
                 return;
             }
             continue;
@@ -373,6 +377,7 @@ pub(crate) fn handle_play_keyboard(
                         tile: standing_on,
                         world: None,
                         coarse: false,
+                        lets_go: false,
                     },
                     projection,
                     &mut answers,
@@ -421,7 +426,8 @@ mod tests {
     use super::*;
     use crate::core::view::ViewTransform;
     use crate::features::event_bus::{
-        Dismissal, ProductionOptionsChanged, UnitActionsChanged, UnloadCommandRequested,
+        DestinationRefused, Dismissal, ProductionOptionsChanged, RefusalReason, UnitActionsChanged,
+        UnloadCommandRequested,
     };
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
@@ -641,11 +647,11 @@ mod tests {
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 0)));
     }
 
-    /// `E` picks up the next unit that can still act, and wraps.
+    /// `E` brings the cursor to the next unit that can still act, and wraps.
     #[test]
     fn e_cycles_the_units_that_can_still_act() {
         let mut app = keyboard_board(6, 6);
-        let first = spawn_unit(
+        spawn_unit(
             &mut app,
             Pos::new(1, 1),
             awbrn_types::Unit::Infantry,
@@ -653,7 +659,7 @@ mod tests {
             true,
             Some(99),
         );
-        let second = spawn_unit(
+        spawn_unit(
             &mut app,
             Pos::new(4, 3),
             awbrn_types::Unit::Infantry,
@@ -680,35 +686,125 @@ mod tests {
         );
 
         press_key(&mut app, KeyCode::KeyE);
-        assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(first)
-        );
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(1, 1)));
-        assert_eq!(
-            *app.world().resource::<PlayUiPhase>(),
-            PlayUiPhase::UnitSelected
-        );
+
+        press_key(&mut app, KeyCode::KeyE);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 3)));
 
         press_key(&mut app, KeyCode::KeyE);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(second)
-        );
-
-        press_key(&mut app, KeyCode::KeyE);
-        assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(first),
+            keyboard_cursor(&app),
+            Some(Pos::new(1, 1)),
             "the cycle wraps"
         );
 
         press_key(&mut app, KeyCode::KeyQ);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(second),
+            keyboard_cursor(&app),
+            Some(Pos::new(4, 3)),
             "and walks backwards"
         );
+    }
+
+    /// The keyboard answers a unit as a click does: `E` brings the cursor to
+    /// it, Enter picks it up with its range and a route to steer, and Enter
+    /// again on its own tile opens its orders. No pointer is needed at any
+    /// stage, and none of them is skipped.
+    #[test]
+    fn enter_picks_a_unit_up_and_enter_on_it_again_opens_its_orders() {
+        let mut app = keyboard_board(6, 6);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let menus = capture::<UnitActionsChanged>(&mut app);
+
+        press_key(&mut app, KeyCode::KeyE);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(2, 2)));
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0,
+            None,
+            "the walk names the unit and picks nothing up"
+        );
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
+
+        press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "Enter picks the unit up, as a click does, and opens nothing"
+        );
+        assert!(
+            menus
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|menu| menu.destination.is_none()),
+            "no orders yet"
+        );
+
+        // In hand, the arrows steer its route straight away.
+        press_key(&mut app, KeyCode::ArrowRight);
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            vec![Pos::new(2, 2), Pos::new(3, 2)]
+        );
+        press_key(&mut app, KeyCode::ArrowLeft);
+
+        press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert_eq!(
+            menus
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|menu| menu.destination),
+            Some(Pos::new(2, 2)),
+            "Enter on its own tile opens the orders where it stands"
+        );
+    }
+
+    /// The walk is a change of subject: the unit in hand is put down and the
+    /// cursor goes on to the next.
+    #[test]
+    fn e_with_a_unit_in_hand_puts_it_down_and_walks_on() {
+        let mut app = keyboard_board(6, 6);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
+        press_key(&mut app, KeyCode::ArrowDown);
+        press_key(&mut app, KeyCode::KeyE);
+
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 3)));
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
     }
 
     /// The walk stops on a base that can still build, and Enter opens it.
@@ -932,6 +1028,7 @@ mod tests {
         );
 
         press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::ArrowRight);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 2)));
         assert_eq!(
@@ -964,6 +1061,55 @@ mod tests {
         );
     }
 
+    /// Enter past the unit's reach keeps it in hand and says why it will not
+    /// go there: the keyboard lets go with Escape, and a cursor a step too
+    /// far is no reason to drop the unit and walk back to it.
+    #[test]
+    fn enter_out_of_reach_keeps_the_unit_and_refuses_the_tile() {
+        let mut app = keyboard_board(7, 7);
+        let refused = capture::<DestinationRefused>(&mut app);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
+        for key in [KeyCode::ArrowRight; 4]
+            .into_iter()
+            .chain([KeyCode::ArrowDown; 4])
+        {
+            press_key(&mut app, key);
+        }
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(5, 5)));
+        press_key(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.world()
+                .resource::<SelectedUnit>()
+                .0
+                .map(|selected| selected.entity),
+            Some(unit),
+            "still in hand"
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+        assert_eq!(
+            *refused.lock().unwrap(),
+            [DestinationRefused {
+                x: 5,
+                y: 5,
+                reason: RefusalReason::OutOfRange,
+            }]
+        );
+    }
+
     /// Armed, the arrows aim the cargo and send nothing; Enter drops it.
     /// Back and Escape still step back with the cursor on a drop tile, where
     /// only a press outside the menu is read as the aim arriving.
@@ -983,6 +1129,7 @@ mod tests {
         let menus = capture::<UnitActionsChanged>(&mut app);
 
         press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::Enter);
         let row = unload_row(&app);
         let menu = menus.lock().unwrap().last().cloned().unwrap();
@@ -1049,6 +1196,7 @@ mod tests {
         );
 
         press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::ArrowRight);
         press_key_repeat(&mut app, KeyCode::ArrowRight, true);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 2)));

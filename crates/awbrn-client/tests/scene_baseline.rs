@@ -23,6 +23,7 @@ use awbrn_bevy::world::{
 use awbrn_client::core::coords::tile_center_world_position;
 use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
 use awbrn_client::core::{AppState, GameMode};
+use awbrn_client::features::event_bus::Dismissal;
 use awbrn_client::features::input::{
     BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
 };
@@ -38,6 +39,7 @@ use awbrn_client::modes::play::inspect::{
 use awbrn_client::modes::play::{
     AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
     DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
+    UnitActionDismissed,
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
@@ -1134,6 +1136,53 @@ fn a_spent_cargos_drop_ghost_is_drawn_ready() {
     assert_eq!(ghost(&mut app), Some(ready));
 }
 
+/// With its orders open, a moved unit is drawn where it is going, nearly
+/// solid and over the units, and faint where it stood: one unit, moved, in
+/// the list both renderers draw. Put back, it is drawn solid where it stands.
+#[test]
+fn a_unit_with_its_orders_open_is_drawn_moved() {
+    let mut app = drop_aim_app();
+    let ghost = (app.world_mut())
+        .query_filtered::<Entity, With<DestinationGhost>>()
+        .single(app.world())
+        .expect("a ghost of the T-Copter");
+    let copter = (app.world_mut())
+        .query_filtered::<(Entity, &MapPosition), With<Unit>>()
+        .iter(app.world())
+        .find(|(_, at)| at.position() == Pos::new(13, 21))
+        .map(|(entity, _)| entity)
+        .expect("the T-Copter where it stood");
+    let (moved, left) = (draw_list::node(&app, ghost), draw_list::node(&app, copter));
+    assert_eq!(
+        moved.source, left.source,
+        "the same unit, in the same frame"
+    );
+    assert!(
+        moved.tint[3] > 0.9,
+        "solid where it is going: {:?}",
+        moved.tint
+    );
+    assert!(left.tint[3] < 0.5, "faint where it stood: {:?}", left.tint);
+    let units = (app.world_mut())
+        .query_filtered::<Entity, (With<Unit>, Without<ChildOf>)>()
+        .iter(app.world())
+        .collect::<Vec<_>>();
+    for unit in units {
+        assert!(moved.z > draw_list::node(&app, unit).z, "over every unit");
+    }
+
+    (app.world_mut()).write_message(UnitActionDismissed(Dismissal::Close));
+    frames(&mut app, 2);
+    let ghosts = (app.world_mut())
+        .query_filtered::<(), With<DestinationGhost>>()
+        .iter(app.world())
+        .count();
+    assert_eq!(ghosts, 0, "the orders are put away");
+    let back = draw_list::node(&app, copter).tint;
+    assert_eq!(back[..3], left.tint[..3], "its own colours");
+    assert_eq!(back[3], 1.0, "solid where it stands");
+}
+
 fn drop_aim_app() -> App {
     drop_aim_app_with(|_| {})
 }
@@ -2210,6 +2259,50 @@ fn space_plays_the_archive_until_the_viewer_steps() {
         stopped,
         "the play stopped where the viewer went"
     );
+}
+
+/// The page's play key asks for the opposite of what it shows. A step
+/// stops a playing archive before the page hears, so the key still shows
+/// Pause: a press then leaves the archive paused, rather than starting the
+/// play the step stopped. A press of Play plays.
+#[test]
+fn the_play_key_pauses_from_pause_even_after_a_step_stopped_the_play() {
+    use awbrn_client::modes::replay::playback::{ReplayPlayback, set_replay_playing};
+
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(780));
+    let shown = Arc::new(std::sync::Mutex::new(false));
+    let sink = Arc::clone(&shown);
+    app.insert_resource(EventSink::<ev::ReplayPositionChanged>::new(move |at| {
+        *sink.lock().unwrap() = at.playing;
+    }));
+    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
+    let playing = |app: &App| app.world().resource::<ReplayPlayback>().playing;
+    // The page's press, from what its key shows.
+    let press =
+        |app: &mut App, shows_pause: bool| set_replay_playing(app.world_mut(), !shows_pause);
+
+    press(&mut app, false);
+    frames(&mut app, 120);
+    assert!(playing(&app) && *shown.lock().unwrap(), "Play plays");
+
+    // The step stops the board in the update that takes it; the key the
+    // viewer sees still shows Pause.
+    navigate(&mut app, ReplayTarget::Action(1));
+    assert!(!playing(&app));
+    press(&mut app, true);
+    let stopped = index(&app);
+    frames(&mut app, 120);
+    assert!(!playing(&app), "the press of Pause leaves it paused");
+    assert_eq!(index(&app), stopped);
+    assert!(!*shown.lock().unwrap(), "and the key shows Play");
+
+    press(&mut app, false);
+    frames(&mut app, 240);
+    assert!(playing(&app), "Play plays again");
+    assert!(index(&app) > stopped, "{stopped} -> {}", index(&app));
 }
 
 /// The first action of `file` that `pick` says is one, by index.

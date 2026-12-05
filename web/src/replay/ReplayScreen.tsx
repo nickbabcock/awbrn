@@ -16,6 +16,7 @@ import {
 } from "#/components/StepControls.tsx";
 import { useLatestSeek } from "#/components/latest_seek.ts";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
+import { pressPlayKey } from "./play_key.ts";
 import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner, ReplaySpeed } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
@@ -37,6 +38,8 @@ import {
   FirstTouchHint,
   formatScale,
   Locator,
+  RailSection,
+  RailView,
   useBoardFitScale,
   useOpeningView,
   useTableLayout,
@@ -257,7 +260,7 @@ export function ReplayScreen({
             isPlaying: replayPosition?.playing ?? false,
             speed: replaySpeed(replayPosition?.speed),
             canPlay: position.index < position.total,
-            onTogglePlay: () => void runner.replaySetPlaying(!(replayPosition?.playing ?? false)),
+            onTogglePlay: () => void pressPlayKey(runner, replayPosition?.playing ?? false),
             onSpeed: (speed) => void runner.replaySetSpeed(speed),
           },
         };
@@ -320,17 +323,9 @@ export function ReplayScreen({
       ) : (
         <Ledger isOwed={false} onOpen={openArmySheet} showUnits views={views} />
       )}
-      {viewpoint ? (
-        <section aria-label="Viewpoint" {...stylex.props(styles.viewBlock)}>
-          {viewpoint}
-        </section>
-      ) : null}
+      {viewpoint ? <RailSection label="Viewpoint">{viewpoint}</RailSection> : null}
       {layout.mode === "none" ? (
-        <section aria-label="View" {...stylex.props(styles.viewBlock)}>
-          {tileNotice ?? <TileLine hasNames />}
-          <BoardKeys runner={runner} />
-          {locator}
-        </section>
+        <RailView locator={locator} runner={runner} tile={tileNotice ?? <TileLine hasNames />} />
       ) : null}
       {log ? (
         <TurnLog
@@ -570,16 +565,6 @@ const styles = stylex.create({
     imageRendering: "pixelated",
     outline: "none",
     touchAction: "none",
-  },
-  viewBlock: {
-    display: "grid",
-    flexShrink: 0,
-    gap: spacingVars["--spacing-3"],
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
   },
   plates: {
     display: "grid",
