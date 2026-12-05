@@ -102,3 +102,54 @@ function placeQuad(
   out.ty = b * ox + d * oy + ty;
   return out;
 }
+
+/**
+ * Where a prescaled board is drawn (the view's `prescale`): a target of its
+ * own, drawn at the prescale with world (0, 0) at `origin`, a whole target
+ * pixel, then filtered onto the canvas, its top left at `offset` device
+ * pixels from the canvas's, at `ratio` target pixels per device pixel.
+ * `prescaled_target` in `crates/awbrn-client/src/core/view.rs` works it out
+ * the same way for Bevy.
+ */
+export interface PrescaledTarget {
+  width: number;
+  height: number;
+  origin: [number, number];
+  ratio: number;
+  offset: [number, number];
+}
+
+/**
+ * The prescaled target for a canvas `width` by `height` device pixels, with
+ * world (0, 0) at `canvasOrigin` device pixels from its top left (whole, as
+ * the draw list promises), drawn at `scale` device pixels per world unit
+ * and prescaled at `prescale`.
+ */
+export function prescaledTarget(
+  width: number,
+  height: number,
+  canvasOrigin: readonly [number, number],
+  scale: number,
+  prescale: number,
+): PrescaledTarget {
+  const ratio = prescale / scale;
+  const axis = (canvas: number, at: number) => {
+    const origin = Math.ceil(at * ratio);
+    // The canvas's top left, in target pixels: in [0, 1).
+    const start = origin - at * ratio;
+    return {
+      origin,
+      size: Math.max(1, Math.ceil(start + canvas * ratio)),
+      offset: at - origin / ratio,
+    };
+  };
+  const x = axis(width, Math.round(canvasOrigin[0]));
+  const y = axis(height, Math.round(canvasOrigin[1]));
+  return {
+    width: x.size,
+    height: y.size,
+    origin: [x.origin, y.origin],
+    ratio,
+    offset: [x.offset, y.offset],
+  };
+}

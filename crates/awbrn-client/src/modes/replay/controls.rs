@@ -2,7 +2,9 @@ use crate::features::event_bus::{EventSink, ReplayViewpointChanged, js_player_id
 use crate::loading::LoadedReplay;
 use crate::modes::replay::beats::FinishPresentation;
 use crate::modes::replay::navigation::action_requires_path_animation;
-use crate::modes::replay::presentation::{ReplaySeekCommand, ReplayTurnCommand};
+use crate::modes::replay::presentation::{
+    ReplaySeekCommand, ReplayTransitionFailed, ReplayTurnCommand,
+};
 use crate::modes::replay::state::ReplayControlState;
 use awbrn_bevy::replay::{ReplayState, ReplayViewpoint};
 use awvm::semantic::PlayerId;
@@ -51,9 +53,13 @@ pub(crate) fn handle_replay_controls(
         ResMut<awbrn_bevy::replay::ReplayViewpoint>,
         Res<awbrn_bevy::replay::ReplayPlayerRegistry>,
     ),
-    mut playback: Option<ResMut<crate::modes::replay::playback::ReplayPlayback>>,
+    playback_params: (
+        Option<ResMut<crate::modes::replay::playback::ReplayPlayback>>,
+        Option<Res<ReplayTransitionFailed>>,
+    ),
 ) {
     let (mut viewpoint, registry) = viewpoint_params;
+    let (mut playback, failed) = playback_params;
 
     for event in keyboard_input.read() {
         if event.state != ButtonState::Pressed {
@@ -103,11 +109,12 @@ pub(crate) fn handle_replay_controls(
                 viewpoint.set_if_neq(awbrn_bevy::replay::ReplayViewpoint::ActivePlayer);
             }
             // Space plays the archive from here, or stops it. There is
-            // nothing to play at the end.
+            // nothing to play at the end, nor in an archive whose moves can
+            // no longer be trusted.
             KeyCode::Space if !event.repeat => {
                 let at_end = replay_state.next_action_index as usize >= loaded_replay.0.len();
                 if let Some(playback) = playback.as_mut() {
-                    let playing = !playback.playing && !at_end;
+                    let playing = !playback.playing && !at_end && failed.is_none();
                     if playback.playing != playing {
                         playback.playing = playing;
                     }
@@ -297,6 +304,28 @@ mod tests {
         app.update();
 
         assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
+    }
+
+    #[test]
+    fn space_plays_from_here_but_not_an_archive_that_can_no_longer_be_trusted() {
+        use crate::modes::replay::playback::{ReplayPlayback, set_replay_playing};
+        let mut app = replay_controls_test_app(3);
+        app.init_resource::<ReplayPlayback>();
+        let playing = |app: &App| app.world().resource::<ReplayPlayback>().playing;
+
+        send_key_event(&mut app, KeyCode::Space, ButtonState::Pressed, false);
+        app.update();
+        assert!(playing(&app));
+        send_key_event(&mut app, KeyCode::Space, ButtonState::Pressed, false);
+        app.update();
+        assert!(!playing(&app));
+
+        app.insert_resource(ReplayTransitionFailed);
+        send_key_event(&mut app, KeyCode::Space, ButtonState::Pressed, false);
+        app.update();
+        assert!(!playing(&app), "Space refuses");
+        set_replay_playing(app.world_mut(), true);
+        assert!(!playing(&app), "the page's Play refuses");
     }
 
     #[test]
@@ -602,6 +631,7 @@ mod tests {
                 AwbwReplay {
                     games: Vec::new(),
                     turns: vec![test_move_action()],
+                    turn_starts: Vec::new(),
                 },
             )));
             world.init_resource::<StrongIdMap<UnitId>>();
@@ -670,6 +700,7 @@ mod tests {
                 AwbwReplay {
                     games: Vec::new(),
                     turns: vec![Action::Move(move_action)],
+                    turn_starts: Vec::new(),
                 },
             )));
             // The mover is no longer on the board.
@@ -985,6 +1016,7 @@ mod tests {
             AwbwReplay {
                 games: Vec::new(),
                 turns: actions,
+                turn_starts: Vec::new(),
             },
         )));
         app.init_resource::<crate::features::visibility::ViewerVisibility>();

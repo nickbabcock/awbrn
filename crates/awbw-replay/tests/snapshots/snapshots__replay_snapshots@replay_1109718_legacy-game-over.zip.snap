@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1109718_legacy-game-over.zip
 ---
 {
-  "checksum": "0x368260264d0205ba5ce6422e2d4d7a89f54eb6b5818bece8f80f1312c7bfe647",
+  "checksum": "0x25edebb6da31960677cd744406e1e8e90660ef9aa0f19d170d0ddc70bb6f7f34",
   "file_entries": [
     {
       "data": {

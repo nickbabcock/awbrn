@@ -161,8 +161,8 @@ export class ModelBackend implements DrawBackend {
     this.nodes.set(id, node.words());
   }
 
-  setView({ origin, scale, scaleFactor }: DrawView): void {
-    this.view = { origin: [origin[0], origin[1]], scale, scaleFactor };
+  setView({ origin, scale, scaleFactor, prescale }: DrawView): void {
+    this.view = { origin: [origin[0], origin[1]], scale, scaleFactor, prescale };
   }
 
   setGlobals({ clearColor }: DrawGlobals): void {

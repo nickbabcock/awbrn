@@ -22,6 +22,7 @@ impl Plugin for ReplayPlugin {
             .init_resource::<beats::ArchivedStrike>()
             .init_resource::<beats::ReplayFollow>()
             .init_resource::<playback::ReplayPlayback>()
+            .init_resource::<playback::StepShown>()
             .init_resource::<timeline::ReplayOutline>()
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)

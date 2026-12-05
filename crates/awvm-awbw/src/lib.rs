@@ -467,7 +467,7 @@ fn lower_unit(
     })
 }
 
-fn exact_hp(unit: &AwbwUnit) -> Result<u8, AdapterError> {
+pub(crate) fn exact_hp(unit: &AwbwUnit) -> Result<u8, AdapterError> {
     let scaled = unit.hit_points * 10.0;
     let rounded = scaled.round();
     if !scaled.is_finite() || !(1.0..=100.0).contains(&rounded) || (scaled - rounded).abs() > 1e-6 {
@@ -507,7 +507,7 @@ fn weather_setting(value: &str) -> Result<WeatherSetting, AdapterError> {
     }
 }
 
-fn weather_kind(value: &str) -> Result<WeatherKind, AdapterError> {
+pub(crate) fn weather_kind(value: &str) -> Result<WeatherKind, AdapterError> {
     match value.to_ascii_lowercase().as_str() {
         "c" | "clear" => Ok(WeatherKind::Clear),
         "r" | "rain" => Ok(WeatherKind::Rain),

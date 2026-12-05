@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1714169_cap-limit_2026-08-21.zip
 ---
 {
-  "checksum": "0x0a629e03d8bbc69ea2419327e5bfa6a5ba6b9369d52d8e4b2921765421b54ef5",
+  "checksum": "0x66a775ed73175a2660835df0741e37b184b0e6aea66aecf4a2bc466f169bae0a",
   "file_entries": [
     {
       "data": {

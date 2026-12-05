@@ -37,3 +37,12 @@ export function momentWords(
     announcement: power ? `${name}'s ${level}, ${power}.` : `${name}'s ${level}.`,
   };
 }
+
+/**
+ * The count of `moment` when it is news to a board put up after
+ * `seenBefore` moments were marked, or null: one marked before belongs to
+ * the board that was there, or was seen already.
+ */
+export function freshMoment(moment: { count: number } | null, seenBefore: number): number | null {
+  return moment !== null && moment.count > seenBefore ? moment.count : null;
+}

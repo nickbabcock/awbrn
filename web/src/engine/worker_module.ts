@@ -86,6 +86,7 @@ export interface GameInstance {
     map: AwbrnMapDocument,
     players: LiveMatchPlayer[],
     observation: unknown,
+    keepView: boolean,
   ) => Promise<void>;
   applyLiveTransition: (transition: ObservedTransition) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
@@ -498,8 +499,9 @@ export const createGame = async (
       map: AwbrnMapDocument,
       players: LiveMatchPlayer[],
       observation: unknown,
+      keepView: boolean,
     ) => {
-      app.load_live_match(map, players, observation);
+      app.load_live_match(map, players, observation, keepView);
     },
     applyLiveTransition: async (transition: ObservedTransition) => {
       app.apply_live_transition(transition);

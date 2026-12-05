@@ -16,7 +16,7 @@ import {
 import type { Renderer } from "pixi.js";
 import type { DrawBackend } from "../draw_list/applier.ts";
 import { linearTint } from "../draw_list/color.ts";
-import { nodeMatrix, tiledNode } from "../draw_list/geometry.ts";
+import { nodeMatrix, prescaledTarget, tiledNode } from "../draw_list/geometry.ts";
 import type { TiledPlacement } from "../draw_list/geometry.ts";
 import { DrawFlags, WHITE_TEXTURE } from "../draw_list/protocol.ts";
 import type {
@@ -52,6 +52,12 @@ const TILES = DrawFlags.TILE_X | DrawFlags.TILE_Y;
  * either way.
  */
 const SHOW_AFTER_CHANGE = 1000;
+
+/** The widest texture `renderer` takes, or no limit for a stand-in without WebGL. */
+function maxTextureSize(renderer: Renderer): number {
+  const { gl } = renderer as Partial<WebGLRenderer>;
+  return gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : Infinity;
+}
 
 /** A node as Pixi draws it. */
 interface NodeEntry {
@@ -180,6 +186,7 @@ export class PixiBackend implements DrawBackend {
     tileScaleX: 1,
     tileScaleY: 1,
   };
+  #view: DrawView | undefined;
   /** Whether anything changed since the last frame was shown. */
   #dirty = true;
   /** When the scene was last drawn, on the clock `render` is given. */
@@ -187,6 +194,8 @@ export class PixiBackend implements DrawBackend {
   #textureRevision = 0;
   #warnedOcclusion = false;
   readonly #canvas: OffscreenCanvas;
+  /** The widest texture the renderer's WebGL2 takes, which bounds a prescaled target. */
+  readonly #maxTextureSize: number;
 
   /**
    * A backend drawing with `renderer` to `options.canvas`, the renderer's
@@ -198,6 +207,7 @@ export class PixiBackend implements DrawBackend {
   ) {
     this.#textures = new TextureRegistry(options.sheets);
     this.#presenter = new LinearPresenter(renderer, options.width, options.height);
+    this.#maxTextureSize = maxTextureSize(renderer);
     this.#world.addChild(this.#opaque.container, this.#transparent.container);
     this.#root.addChild(this.#world);
     // Pixi restores its own context and uploads its textures again; the
@@ -370,12 +380,36 @@ export class PixiBackend implements DrawBackend {
     view.alpha = layer === this.#opaque ? 1 : node.tintA;
   }
 
-  setView({ origin, scale, scaleFactor }: DrawView): void {
+  setView(view: DrawView): void {
+    this.#view = view;
+    this.#placeWorld();
+    this.#dirty = true;
+  }
+
+  /** Places the board on the canvas, or in its prescaled target. */
+  #placeWorld(): void {
+    const view = this.#view;
+    if (!view) return;
+    const { origin, scale, scaleFactor, prescale } = view;
     // Whole device pixels from the canvas's corner, as the draw list
     // promises, so texels land on pixels as they do in Bevy.
-    this.#world.position.set(origin[0] * scaleFactor, origin[1] * scaleFactor);
-    this.#world.scale.set(scale * scaleFactor);
-    this.#dirty = true;
+    const canvasOrigin: [number, number] = [origin[0] * scaleFactor, origin[1] * scaleFactor];
+    const { width, height } = this.renderer;
+    const target =
+      prescale > 0
+        ? prescaledTarget(width, height, canvasOrigin, scale * scaleFactor, prescale)
+        : undefined;
+    // WebGL2 promises only 2048 pixels a side, where Bevy's WebGPU promises
+    // 8192: a target past this renderer's own limit is drawn straight.
+    if (target && Math.max(target.width, target.height) <= this.#maxTextureSize) {
+      this.#world.position.set(target.origin[0], target.origin[1]);
+      this.#world.scale.set(prescale);
+      this.#presenter.setSharp(target);
+    } else {
+      this.#world.position.set(canvasOrigin[0], canvasOrigin[1]);
+      this.#world.scale.set(scale * scaleFactor);
+      this.#presenter.setSharp(null);
+    }
   }
 
   setGlobals({ clearColor }: DrawGlobals): void {
@@ -403,6 +437,7 @@ export class PixiBackend implements DrawBackend {
     if (width === this.renderer.width && height === this.renderer.height) return;
     this.renderer.resize(width, height, 1);
     this.#presenter.resize(width, height);
+    this.#placeWorld();
     this.#dirty = true;
   }
 

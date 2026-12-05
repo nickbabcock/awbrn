@@ -26,7 +26,7 @@
 //! Left for later: as in Bevy, atlas layouts are read when a sprite changes,
 //! not when they do.
 
-use crate::core::view::{ViewTransform, Viewport};
+use crate::core::view::{Prescale, ViewTransform, Viewport};
 use crate::textures::{KeyedTextures, TextureKey};
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
@@ -56,6 +56,7 @@ impl Plugin for DrawListPlugin {
         app.init_resource::<DrawList>()
             .init_resource::<ViewTransform>()
             .init_resource::<Viewport>()
+            .init_resource::<Prescale>()
             .init_resource::<ClearColor>()
             .add_observer(remove_node)
             .configure_sets(
@@ -296,6 +297,10 @@ pub struct DrawView {
     pub scale: f32,
     /// Device pixels per logical pixel.
     pub scale_factor: f32,
+    /// Target pixels per world unit to draw the board at before filtering
+    /// it onto the canvas at `scale` in linear light, or 0 to draw it at
+    /// `scale`; see [`Prescale`].
+    pub prescale: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -750,6 +755,7 @@ struct TextureSources<'w> {
 struct Board<'w> {
     view: Res<'w, ViewTransform>,
     viewport: Res<'w, Viewport>,
+    prescale: Res<'w, Prescale>,
     clear_color: Res<'w, ClearColor>,
 }
 
@@ -794,6 +800,7 @@ fn update_draw_list(
             .to_array(),
         scale: board.view.scale,
         scale_factor: board.viewport.scale_factor,
+        prescale: board.prescale.0,
     };
     if list.view != Some(current) {
         list.view = Some(current);
@@ -1525,6 +1532,7 @@ mod tests {
             origin: [50.0, 25.0],
             scale: crate::core::view::DEFAULT_CAMERA_SCALE,
             scale_factor: 2.0,
+            prescale: 0,
         };
         assert!(first.changes.contains(&DrawChange::View(view)));
         assert!(matches!(first.changes[..], [_, DrawChange::Globals(_)]));
@@ -1544,6 +1552,14 @@ mod tests {
             clear_color: [0.0, 0.0, 0.0, 1.0],
         };
         assert_eq!(cleared.changes, [DrawChange::Globals(globals)]);
+
+        app.insert_resource(Prescale(1));
+        let prescaled = drain(&mut app);
+        let view = DrawView {
+            prescale: 1,
+            ..view
+        };
+        assert_eq!(prescaled.changes, [DrawChange::View(view)]);
     }
 
     #[test]

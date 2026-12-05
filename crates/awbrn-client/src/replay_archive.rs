@@ -310,6 +310,18 @@ impl ReplayTimeline {
                     .turns
                     .get(index)
                     .ok_or_else(|| format!("Missing AWBW action {index}"))?;
+                // A turn that ended without an `End`, as one a clock ran out
+                // on, passes as this one's first action is taken, and is
+                // shown with it. A turn whose clock ran out before its army
+                // acted starts at the same action as the next, so each turn
+                // that starts here passes, in order.
+                let first = replay.turn_starts.partition_point(|start| *start < index);
+                let begun = (first.max(1)..replay.turn_starts.len())
+                    .take_while(|turn| replay.turn_starts[*turn] == index)
+                    .filter_map(|turn| replay.games.get(turn))
+                    .map(|game| current.begin_turn(game).map_err(|error| error.to_string()))
+                    .filter_map(Result::transpose)
+                    .collect::<Result<Vec<_>, String>>()?;
                 let transition = current.advance(action).map_err(|error| error.to_string())?;
                 let observations = if observe {
                     transition
@@ -317,11 +329,23 @@ impl ReplayTimeline {
                         .players
                         .iter()
                         .map(|player| {
-                            transition
+                            let mut observed = transition
                                 .observe(player.id())
-                                .map_err(|error| error.to_string())
+                                .map_err(|error| error.to_string())?;
+                            let mut events = Vec::new();
+                            for begun in &begun {
+                                events.extend(
+                                    begun
+                                        .observe(player.id())
+                                        .map_err(|error| error.to_string())?
+                                        .events,
+                                );
+                            }
+                            events.append(&mut observed.events);
+                            observed.events = events;
+                            Ok(observed)
                         })
-                        .collect::<Result<_, _>>()?
+                        .collect::<Result<_, String>>()?
                 } else {
                     Vec::new()
                 };
@@ -606,6 +630,66 @@ mod tests {
             ReplayTimeline::from(adapter.clone()),
             ReplayTimeline::from(adapter),
         );
+    }
+
+    #[test]
+    fn each_turn_a_clock_ran_out_on_before_its_army_acted_passes() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let ReplayArchive::Awbw(mut replay) =
+            ReplayArchive::parse(&std::fs::read(assets.join("replays/1403019.zip")).unwrap())
+                .unwrap()
+        else {
+            panic!("a zip should use the AWBW adapter");
+        };
+        let map_id = replay.games[0].maps_id.as_u32();
+        let map: AwbwMapData = serde_json::from_slice(
+            &std::fs::read(assets.join(format!("maps/{map_id}.json"))).unwrap(),
+        )
+        .unwrap();
+        // The turns that start at 540 and 559 both ended on the clock. Drop
+        // the first one's actions, so its army never acts and both turns
+        // start at 540.
+        let empty = replay.turn_starts.binary_search(&540).unwrap();
+        assert_eq!(replay.turn_starts[empty + 1], 559);
+        replay.turns.drain(540..559);
+        for start in &mut replay.turn_starts[empty + 1..] {
+            *start -= 559 - 540;
+        }
+        let incoming = awvm_awbw::player_id(awbw_replay::AwbwGamePlayerId::new(
+            replay.games[empty + 1].turn,
+        ));
+        let day = u64::from(replay.games[empty + 1].day);
+        let archive = ReplayArchive::Awbw(replay);
+        let mut timeline = ReplayTimeline::from(
+            awvm_awbw::RecordedAdapter::new(archive.awbw().unwrap(), &map).unwrap(),
+        );
+
+        for index in 0..540 {
+            timeline.apply(&archive, index, false).unwrap();
+        }
+        let shown = timeline.advance(&archive, 540).unwrap();
+
+        for transition in &shown {
+            assert_eq!(transition.post.turn.active_player, incoming);
+            assert_eq!(transition.post.turn.day, day);
+            let passes = transition
+                .events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        awvm::semantic::ObservedEvent::PublicEvent {
+                            kind: awvm::event::PublicEventKind::TurnSelected
+                        }
+                    )
+                })
+                .count();
+            assert_eq!(
+                passes, 2,
+                "both turns pass for {:?}",
+                transition.post.recipient
+            );
+        }
     }
 
     #[test]
