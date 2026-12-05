@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import map178597 from "../../../assets/maps/178597.json";
+import sahara from "../../../assets/maps/30765.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
@@ -34,11 +35,62 @@ describe("what somebody watching is sent of an action", () => {
     const message = response.spectatorMessage;
     expect(message?.type).toBe("spectatorState");
     if (message?.type !== "spectatorState") return;
-    expect(message.gameState.observation.recipient).toBeUndefined();
-    // The legacy arrays are a seat's alone.
-    expect(message.gameState).not.toHaveProperty("units");
-    expect(message.gameState).not.toHaveProperty("terrain");
-    expect(message.transition?.post.recipient).toBeUndefined();
+    // The board goes once, as the action's post-state, with no seat's view.
+    expect(message).not.toHaveProperty("gameState");
+    expect(message.transition.post.recipient).toBeUndefined();
+    expect(message.activePlayerSlot).toBe(1);
+  });
+});
+
+describe("what a seat is sent of an action", () => {
+  it("names the funds its own board shows it, its own always and another's only without fog", () => {
+    for (const fogEnabled of [true, false]) {
+      const { playerMessagesBySlot } = newMatch(fogEnabled).process_action(0, { type: "endTurn" });
+      expect(Object.keys(playerMessagesBySlot).sort()).toEqual(["0", "1"]);
+      for (const [slot, message] of Object.entries(playerMessagesBySlot)) {
+        const own = Number(slot);
+        expect(message.players.map((player) => player.slotIndex).sort()).toEqual([0, 1]);
+        for (const player of message.players) {
+          if (player.slotIndex === own || !fogEnabled) {
+            expect(player.funds).toEqual(expect.any(Number));
+          } else {
+            expect(player.funds).toBeNull();
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("a board as the page is handed it", () => {
+  it("names a neutral property's owner as null, and a tile nobody can own with no owner", () => {
+    // Sahara opens with neutral cities between the two armies.
+    const { document } = importAwbwMapDocument(awbwMapDataSchema.parse(sahara));
+    const match = new WasmMatch({
+      map: document,
+      players: [
+        { factionId: 1, team: null, startingFunds: 0, coId: 1 },
+        { factionId: 2, team: null, startingFunds: 0, coId: 2 },
+      ],
+      fogEnabled: false,
+      startingFunds: 0,
+      rngSeed: 1,
+    });
+    const { observation } = match.playerGameState(0);
+    match.free();
+    const tiles = observation.board.tiles.flat() as unknown as Record<string, unknown>[];
+    const neutral = tiles.filter((tile) => tile.terrain === "city" && tile.owner === null);
+    expect(neutral.length).toBeGreaterThan(0);
+    for (const tile of neutral) expect(tile).toHaveProperty("capture_points");
+    const plains = tiles.filter((tile) => tile.terrain === "plain");
+    expect(plains.length).toBeGreaterThan(0);
+    for (const tile of plains) expect(tile).not.toHaveProperty("owner");
+    // No limit is null too, as the schema has it.
+    expect(observation.settings).toMatchObject({
+      capture_limit: null,
+      day_limit: null,
+      unit_limit: null,
+    });
   });
 });
 

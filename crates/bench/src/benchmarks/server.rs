@@ -293,25 +293,29 @@ pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
     }
 }
 
-/// Submit the command, returning how many per-player updates came back so the
-/// result cannot be optimized away.
+/// Submit the command, returning how many seats were shown it so the result
+/// cannot be optimized away.
 pub fn run_submit(submission: &mut Submission) -> usize {
     let command = submission.command.clone();
     submission
         .server
         .submit_command(submission.player, command)
         .expect("benchmark command is accepted")
-        .updates
+        .seats
         .len()
 }
 
+/// The board a seat opens on.
 pub fn run_player_view(server: &mut GameServer) -> usize {
-    server.player_view(PlayerId(0)).unwrap().units.len()
+    server.player_observation(PlayerId(0)).unwrap().units.len()
 }
 
-/// A fogged match has no public board, so it shows a watcher no units.
+/// The public board a watcher opens on. A fogged match has none, so it shows
+/// a watcher no units.
 pub fn run_spectator_view(server: &mut GameServer) -> usize {
-    server.spectator_view().map_or(0, |view| view.units.len())
+    server
+        .spectator_observation()
+        .map_or(0, |observation| observation.units.len())
 }
 
 #[cfg(test)]
@@ -368,10 +372,11 @@ mod tests {
             .submit_command(submission.player, command)
             .expect("attack is accepted");
         assert!(
-            result
-                .updates
-                .iter()
-                .any(|(_, update)| update.combat_event.is_some()),
+            result.seats.iter().any(|(_, transition)| {
+                transition.events.iter().any(|event| {
+                    matches!(event, awvm::semantic::ObservedEvent::CombatEngaged { .. })
+                })
+            }),
             "the attack case did not resolve combat"
         );
     }

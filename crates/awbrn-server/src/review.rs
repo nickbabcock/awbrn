@@ -14,13 +14,14 @@
 //! reading the moment beside it.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::ops::ControlFlow;
 
 use awbrn_game::{GameSetup, PlayerId, StoredActionEvent};
 use awvm::semantic::{Observation, ObservedBoard, ObservedTile, ObservedTransition, Pos};
 
 use crate::replay::ReplayError;
-use crate::server::{GameServer, ObservedStep};
+use crate::server::{GameServer, Viewer};
 
 /// How many actions separate the positions a seek may start from.
 ///
@@ -44,6 +45,34 @@ pub struct Boundary {
     pub active_slot: Option<u8>,
 }
 
+/// Why a viewer's question about the match's past went unanswered.
+#[derive(Debug)]
+pub enum ReviewError {
+    /// The viewer may not read this match's past: a seat the match does not
+    /// have, or somebody watching a match that does not
+    /// [show watchers](MatchReview::shows_watchers) its board. Nothing moved.
+    Refused,
+    /// The log could not be replayed to answer.
+    Replay(ReplayError),
+}
+
+impl From<ReplayError> for ReviewError {
+    fn from(error: ReplayError) -> Self {
+        Self::Replay(error)
+    }
+}
+
+impl fmt::Display for ReviewError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused => f.write_str("the viewer may not read this match's past"),
+            Self::Replay(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReviewError {}
+
 /// A match the caller may move around inside.
 #[derive(Debug)]
 pub struct MatchReview {
@@ -57,13 +86,11 @@ pub struct MatchReview {
     tip: GameServer,
     cursor: GameServer,
     cursor_index: usize,
-    fog_enabled: bool,
 }
 
 impl MatchReview {
     /// Replay a whole log once, keeping the positions a later seek starts from.
     pub fn new(setup: GameSetup, events: Vec<StoredActionEvent>) -> Result<Self, ReplayError> {
-        let fog_enabled = setup.fog_enabled;
         let mut tip = GameServer::new(setup).map_err(ReplayError::Setup)?;
         let mut outline = vec![boundary(&tip, None)];
         let mut checkpoints = BTreeMap::new();
@@ -86,7 +113,6 @@ impl MatchReview {
             outline,
             checkpoints,
             tip,
-            fog_enabled,
         })
     }
 
@@ -119,18 +145,43 @@ impl MatchReview {
         self.cursor_index
     }
 
-    /// Every boundary, opening included.
-    pub fn outline(&self) -> &[Boundary] {
-        &self.outline
+    /// Every boundary, opening included, for a viewer who may
+    /// [read](Self::may_read) the match's past; `None` for anybody else. The
+    /// outline says which seat acted when, which is part of what a match that
+    /// shows watchers nothing keeps from them.
+    pub fn outline(&self, viewer: Viewer) -> Option<&[Boundary]> {
+        self.may_read(viewer).then_some(self.outline.as_slice())
+    }
+
+    /// Whether `viewer` may read this match's past at all: a seat the match
+    /// has, or somebody watching a match that
+    /// [shows watchers](Self::shows_watchers) its board.
+    pub fn may_read(&self, viewer: Viewer) -> bool {
+        match viewer {
+            Viewer::Seat(player) => self.has_player(player),
+            Viewer::Watcher => self.shows_watchers(),
+        }
     }
 
     /// Move to a boundary.
     ///
-    /// Returns the projections of the action just taken when the move was a
-    /// single step forward, so the caller can present that action as it
-    /// happened. Every other move is a jump, and a jump reports only the
-    /// position it arrived at.
-    pub fn seek(&mut self, index: usize) -> Result<Option<ObservedStep>, ReplayError> {
+    /// Returns the action just taken, as `viewer` is entitled to see it, when
+    /// the move was a single step forward, so the caller can present that
+    /// action as it happened. Every other move is a jump, and a jump reports
+    /// only the position it arrived at. So does a step for a watcher of a
+    /// match that shows them nothing. The step is projected for `viewer`
+    /// alone.
+    ///
+    /// A viewer who may not [read](Self::may_read) the match's past is
+    /// refused before the cursor moves.
+    pub fn seek(
+        &mut self,
+        index: usize,
+        viewer: Viewer,
+    ) -> Result<Option<ObservedTransition>, ReviewError> {
+        if !self.may_read(viewer) {
+            return Err(ReviewError::Refused);
+        }
         let index = index.min(self.events.len());
         if index == self.cursor_index {
             return Ok(None);
@@ -140,13 +191,13 @@ impl MatchReview {
             let event = &self.events[self.cursor_index];
             let observed = self
                 .cursor
-                .replay_stored_action_event_observations(event)
+                .replay_stored_action_event_for(event, viewer)
                 .map_err(|source| ReplayError::Event {
                     index: self.cursor_index,
                     source,
                 })?;
             self.cursor_index = index;
-            return Ok(Some(observed));
+            return Ok(observed);
         }
 
         let (start, checkpoint) = self
@@ -172,13 +223,11 @@ impl MatchReview {
     /// The board at the cursor, as one viewer is entitled to see it.
     ///
     /// A seat reads its own projection. Somebody watching reads the public
-    /// board, which a fogged match does not have, so a fogged match answers
-    /// them with nothing rather than with somebody else's view of it.
-    pub fn observation(&self, viewer: Option<PlayerId>) -> Option<Observation> {
-        match viewer {
-            Some(player) => self.cursor.player_observation(player),
-            None => self.cursor.spectator_observation(),
-        }
+    /// board, which a match that does not [show watchers](Self::shows_watchers)
+    /// its board does not have, so it answers them with nothing rather than
+    /// with somebody else's view of it.
+    pub fn observation(&self, viewer: Viewer) -> Option<Observation> {
+        self.cursor.observation_for(viewer)
     }
 
     /// Whether `player` holds a seat in this match.
@@ -186,20 +235,23 @@ impl MatchReview {
         self.cursor.has_player(player)
     }
 
-    pub fn fog_enabled(&self) -> bool {
-        self.fog_enabled
+    /// Whether somebody who holds no seat sees this match's board, now or at
+    /// any moment of it: [`GameServer::shows_watchers`].
+    pub fn shows_watchers(&self) -> bool {
+        self.tip.shows_watchers()
     }
 
     /// What one viewer was shown of a run of actions, as it was shown them
-    /// live: a seat (`Some`), or somebody who holds no seat (`None`).
+    /// live.
     ///
     /// `first..=last` count boundaries, so they are the actions reaching those
     /// boundaries; `first` is at least 1 and `last` is cut to the log. Nothing
     /// in the answer is read from anywhere but that viewer's own projection:
     /// the board it was shown before the run, and its share of each action. A
     /// seat's is its recipient's; a watcher's is the public projection, which
-    /// a fogged match does not have. Another seat's view, and the true board,
-    /// never leave here.
+    /// a match that does not [show watchers](Self::shows_watchers) its board
+    /// does not have. Another seat's view, and the true board, never leave
+    /// here.
     ///
     /// Each step is handed to `visit` as it is replayed, so a caller that
     /// passes it on holds one board at a time rather than the whole run.
@@ -207,11 +259,11 @@ impl MatchReview {
     /// no further step replayed. The run is replayed on a copy of the nearest
     /// checkpoint, so the cursor a viewer is reading at stays where it is.
     /// Returns `false`, having visited nothing, when the run is empty, the
-    /// seat does not play in the match, or the match is fogged and the viewer
-    /// holds no seat.
+    /// seat does not play in the match, or the match shows the watcher
+    /// nothing.
     pub fn visit_seat_steps(
         &self,
-        viewer: Option<PlayerId>,
+        viewer: Viewer,
         first: usize,
         last: usize,
         mut visit: impl FnMut(SeatStep) -> ControlFlow<()>,
@@ -221,11 +273,7 @@ impl MatchReview {
         if first > last {
             return Ok(false);
         }
-        let entitled = match viewer {
-            Some(player) => self.has_player(player),
-            None => !self.fog_enabled,
-        };
-        if !entitled {
+        if !self.may_read(viewer) {
             return Ok(false);
         }
 
@@ -246,14 +294,10 @@ impl MatchReview {
             .skip(*start)
         {
             server
-                .replay_stored_action_event_unprojected(event)
+                .replay_stored_action_event(event)
                 .map_err(|source| ReplayError::Event { index, source })?;
         }
-        let before = match viewer {
-            Some(player) => server.player_observation(player),
-            None => server.spectator_observation(),
-        };
-        let Some(before) = before else {
+        let Some(before) = server.observation_for(viewer) else {
             return Ok(false);
         };
         if visit(SeatStep::Before(before)).is_break() {
@@ -261,11 +305,12 @@ impl MatchReview {
         }
 
         for (index, event) in self.events.iter().enumerate().take(last).skip(before_index) {
-            let transition = match viewer {
-                Some(player) => server.replay_stored_action_event_observation(event, player),
-                None => server.replay_stored_action_event_public_observation(event),
-            }
-            .map_err(|source| ReplayError::Event { index, source })?;
+            let Some(transition) = server
+                .replay_stored_action_event_for(event, viewer)
+                .map_err(|source| ReplayError::Event { index, source })?
+            else {
+                unreachable!("a viewer shown the board before a run is shown each step of it");
+            };
             let step = SeatStep::Action {
                 index: index + 1,
                 transition,
@@ -278,11 +323,11 @@ impl MatchReview {
     }
 
     /// [`Self::visit_seat_steps`], gathered. `None` when the run is empty, the
-    /// seat does not play in the match, or the match is fogged and the viewer
-    /// holds no seat.
+    /// seat does not play in the match, or the match shows the watcher
+    /// nothing.
     pub fn seat_steps(
         &self,
-        viewer: Option<PlayerId>,
+        viewer: Viewer,
         first: usize,
         last: usize,
     ) -> Result<Option<SeatSteps>, ReplayError> {

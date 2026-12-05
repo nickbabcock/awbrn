@@ -1,156 +1,30 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { blueUnitAt, fogSetup, playFogTurn, socket, unit } from "../../test/match_host_fixture.ts";
 import type { ActionSummary } from "#/matches/components/turn_log.ts";
-import { awbrnMapDocumentSchema, type AwbrnMapDocument } from "#/maps/map_document.ts";
 import {
-  initSync,
   WasmMatch,
   WasmMatchReview,
   type GameCommand,
   type Observation,
   type StoredActionEvent,
 } from "#/wasm/awbrn_server.js";
-import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import {
   nameSummaryOwner,
   seenActionSummary,
   type Viewer,
 } from "./components/transition_summary.ts";
-import type { MatchDurableObject } from "./match_durable_object.ts";
-import { REVIEW_REFUSED, type ReviewSummariesMessage } from "./match_protocol.ts";
-import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
+import type { ReviewSummariesMessage } from "./match_protocol.ts";
+import type { MatchSetup } from "./schemas.ts";
 import {
   logLines,
   MAX_SUMMARY_SPAN,
   SeatSummaries,
+  type SeatStepsSource,
   summarizeSteps,
   walkSeatSteps,
 } from "./seat_summaries.ts";
-
-initSync({ module: serverWasmModule });
-
-const WIDTH = 16;
-const HEIGHT = 5;
-const PLAIN = 1;
-const OS_HQ = 42;
-const BM_HQ = 47;
-
-const unit = (x: number, y: number, kind: string, faction: string) => ({
-  position: [x, y] as [number, number],
-  unit: kind,
-  faction,
-  hp: 10,
-});
-
-const FOG_STRIP_UNITS = [
-  unit(3, 2, "infantry", "os"),
-  unit(6, 2, "artillery", "bm"),
-  unit(6, 4, "apc", "bm"),
-  unit(12, 0, "tank", "bm"),
-  unit(5, 2, "infantry", "bm"),
-];
-
-/**
- * A plain under fog. Orange Star holds one Infantry at 3, 2, which sees two
- * tiles round it. Blue Moon stands just outside that: an Artillery three tiles
- * off, an APC in the fog behind it, a Tank far away, and one Infantry in sight.
- */
-function fogSetup(fogEnabled = true, units = FOG_STRIP_UNITS): MatchSetup {
-  const terrain = Array.from({ length: WIDTH * HEIGHT }, () => PLAIN);
-  terrain[2 * WIDTH + 0] = OS_HQ;
-  terrain[2 * WIDTH + 15] = BM_HQ;
-  const map: AwbrnMapDocument = awbrnMapDocumentSchema.parse({
-    map_format: 1,
-    width: WIDTH,
-    height: HEIGHT,
-    terrain,
-    units,
-    metadata: { name: "Fog strip", author: "test", player_count: 2 },
-  });
-  return {
-    matchId: "seatsummary01",
-    mapId: "000000000001",
-    revision: 1,
-    map,
-    players: [
-      { userId: "user_os", factionId: 1, team: null, startingFunds: 0, coId: 1 },
-      { userId: "user_bm", factionId: 2, team: null, startingFunds: 0, coId: 1 },
-    ],
-    fogEnabled,
-    startingFunds: 0,
-    clock: defaultMatchClock,
-    creatorUserId: "user_os",
-  };
-}
-
-/** Blue Moon's unit on a tile, as Blue Moon sees it. */
-function blueUnitAt(game: WasmMatch, x: number, y: number): number {
-  const unit = (game.playerGameState(1).units ?? []).find(
-    (each) => each.position.x === x && each.position.y === y,
-  );
-  if (!unit) throw new Error(`no Blue Moon unit at ${x}, ${y}`);
-  return unit.id;
-}
-
-/**
- * Orange Star ends its turn. Blue Moon then moves its Tank inside the fog,
- * fires the Artillery from the fog at the Infantry, walks its Infantry out of
- * sight into the APC, and ends its turn.
- */
-function playFogTurn(fogEnabled = true): {
-  setup: MatchSetup;
-  events: StoredActionEvent[];
-  /** What the host sends somebody watching, after each action. */
-  watched: unknown[];
-  /** What the host sends a watcher who opens the match after the turn. */
-  opening: unknown;
-} {
-  const setup = fogSetup(fogEnabled);
-  const game = new WasmMatch(setup);
-  const events: StoredActionEvent[] = [];
-  const watched: unknown[] = [];
-  const play = (slot: number, command: GameCommand) => {
-    const response = game.process_action(slot, command);
-    events.push(response.storedActionEvent);
-    watched.push(response.spectatorMessage);
-  };
-
-  play(0, { type: "endTurn" });
-  play(1, {
-    type: "moveUnit",
-    unit_id: blueUnitAt(game, 12, 0),
-    path: [
-      { x: 12, y: 0 },
-      { x: 12, y: 1 },
-      { x: 12, y: 2 },
-      { x: 12, y: 3 },
-      { x: 12, y: 4 },
-    ],
-    action: { type: "wait" },
-  });
-  play(1, {
-    type: "moveUnit",
-    unit_id: blueUnitAt(game, 6, 2),
-    path: [{ x: 6, y: 2 }],
-    action: { type: "attack", target: { x: 3, y: 2 } },
-  });
-  play(1, {
-    type: "moveUnit",
-    unit_id: blueUnitAt(game, 5, 2),
-    path: [
-      { x: 5, y: 2 },
-      { x: 5, y: 3 },
-      { x: 6, y: 3 },
-      { x: 6, y: 4 },
-    ],
-    action: { type: "load", transport_id: blueUnitAt(game, 6, 4) },
-  });
-  play(1, { type: "endTurn" });
-  const opening = game.spectatorGameState();
-  game.free();
-  return { setup, events, watched, opening };
-}
 
 /**
  * Two Infantry a tile apart in an open match: Orange Star ends its turn, and
@@ -288,8 +162,8 @@ describe("a seat's log, said by the host", () => {
           Array.from({ length: events.length - 1 }, (_, offset) => offset + 2),
         );
         for (const { index, pre, post } of walked) {
-          expect(pre).toEqual(review.seek(index - 1, slot).observation);
-          expect(post).toEqual(review.seek(index, slot).observation);
+          expect(pre).toEqual(review.seek(index - 1, slot)?.observation);
+          expect(post).toEqual(review.seek(index, slot)?.observation);
         }
       }
     } finally {
@@ -310,7 +184,7 @@ describe("a seat's log, said by the host", () => {
       ).toThrow(/the reader gave up/);
       expect(seen).toEqual(["before", "1", "2"]);
       // The review is free to read again.
-      expect(review.seek(2, 0).index).toBe(2);
+      expect(review.seek(2, 0)?.index).toBe(2);
     } finally {
       review.free();
     }
@@ -321,6 +195,7 @@ describe("a seat's log, said by the host", () => {
     const review = new WasmMatchReview(setup, events);
     let replayed = 0;
     const counting = {
+      mayRead: (slot?: number | null) => review.mayRead(slot),
       latestIndex: () => review.latestIndex(),
       seatSteps: (...args: Parameters<WasmMatchReview["seatSteps"]>) => {
         replayed += args[2] - args[1] + 1;
@@ -329,7 +204,7 @@ describe("a seat's log, said by the host", () => {
     };
     try {
       const summaries = new SeatSummaries(counting);
-      const answer = summaries.read(1, 0, MAX_SUMMARY_SPAN * 4);
+      const answer = summaries.read(1, 0, MAX_SUMMARY_SPAN * 4)!;
       expect(answer.first).toBe(1);
       expect(answer.last).toBe(events.length);
       expect(replayed).toBe(events.length);
@@ -353,45 +228,54 @@ describe("a seat's log, said by the host", () => {
   });
 });
 
-/**
- * What the host sends the connections it accepted, from now on or from the
- * last `clear`. Only its own sockets are read, and every socket still sends:
- * one that swallowed what it was given would swallow the test runner's own
- * report of a failure, and the run would never end.
- */
-function readHostSends(instance: MatchDurableObject) {
-  const send = vi.spyOn(WebSocket.prototype, "send");
-  let from = send.mock.calls.length;
-  return {
-    sent(): { type: string; activeSlot?: number }[] {
-      const host = new Set(instance["ctx"].getWebSockets());
-      return send.mock.calls.flatMap(([text], index) =>
-        index >= from && host.has(send.mock.contexts[index] as WebSocket)
-          ? [JSON.parse(String(text))]
-          : [],
-      );
-    },
-    clear() {
-      from = send.mock.calls.length;
-    },
-  };
-}
+describe("a run of the log too long to say at once", () => {
+  it("is cut to the span one question may ask about, and only that is replayed", () => {
+    const asked: [number | null | undefined, number, number][] = [];
+    const longLog: SeatStepsSource = {
+      mayRead: () => true,
+      latestIndex: () => 10_000,
+      seatSteps: (slot, first, last) => {
+        asked.push([slot, first, last]);
+        return true;
+      },
+    };
+    const summaries = new SeatSummaries(longLog);
+    expect(summaries.read(0, 1, 10_000)).toEqual({ first: 1, last: MAX_SUMMARY_SPAN, lines: [] });
+    expect(summaries.read(null, 300, 9_000)).toEqual({
+      first: 300,
+      last: 300 + MAX_SUMMARY_SPAN - 1,
+      lines: [],
+    });
+    expect(asked).toEqual([
+      [0, 1, MAX_SUMMARY_SPAN],
+      [null, 300, 300 + MAX_SUMMARY_SPAN - 1],
+    ]);
+  });
+});
 
-/** Close the host's connections and clear its alarm, however the test ended. */
-async function closeHost(instance: MatchDurableObject): Promise<void> {
-  for (const ws of instance["ctx"].getWebSockets()) ws.close(1000, "the test is over");
-  await instance["ctx"].storage.deleteAlarm();
-}
-
-/** A socket the host answers on, signed in as one seat or as nobody. */
-function socket(slotIndex: number | null, userId: string) {
-  const sent: unknown[] = [];
-  const ws = {
-    deserializeAttachment: () => ({ userId, slotIndex }),
-    send: (text: string) => sent.push(JSON.parse(text)),
-  } as unknown as WebSocket;
-  return { ws, sent };
-}
+describe("one review's lines, said to each seat in turn", () => {
+  it("never answers a seat from what another seat was told", () => {
+    const { setup, events } = playFogTurn();
+    const review = new WasmMatchReview(setup, events);
+    const alone = new WasmMatchReview(setup, events);
+    try {
+      const shared = new SeatSummaries(review);
+      // Blue Moon asks first, and is told of its own Tank and Artillery.
+      const blue = shared.read(1, 1, events.length);
+      expect(JSON.stringify(blue)).toMatch(/tank/i);
+      // Orange Star then asks the same review about the same run, and is
+      // told only what it was shown: as much as a review of its own says.
+      const orange = shared.read(0, 1, events.length);
+      expect(orange).toEqual(new SeatSummaries(alone).read(0, 1, events.length));
+      expect(JSON.stringify(orange)).not.toMatch(/tank|artillery|apc/i);
+      // And somebody watching a fogged match is told nothing of either.
+      expect(shared.read(null, 1, events.length)).toBeNull();
+    } finally {
+      review.free();
+      alone.free();
+    }
+  });
+});
 
 describe("asking the match host for a seat's log", () => {
   afterEach(() => {
@@ -435,14 +319,7 @@ describe("asking the match host for a seat's log", () => {
         ws,
         JSON.stringify({ type: "reviewSummaries", first: 1, last: 5 }),
       );
-      expect(sent.at(-1)).toEqual({
-        type: "reviewSummaries",
-        slotIndex: 0,
-        first: 0,
-        last: -1,
-        lines: [],
-        failed: true,
-      });
+      expect(sent.at(-1)).toEqual({ type: "reviewSummaries", slotIndex: 0, outcome: "failed" });
       expect(sent.some((message) => (message as { type: string }).type === "error")).toBe(false);
       expect(instance["review"]).toBe(review);
       expect(errors).toHaveBeenCalled();
@@ -473,8 +350,13 @@ describe("asking the match host for a seat's log", () => {
       // Each is refused as the question it was, so a page waiting on a seek
       // hears its answer.
       expect(sent).toEqual([
-        { type: "reviewSummaries", slotIndex: 0, first: 0, last: -1, lines: [], failed: true },
-        { type: "reviewFailed", request: "reviewSeek", message: "invalid review request" },
+        { type: "reviewSummaries", slotIndex: 0, outcome: "failed" },
+        {
+          type: "reviewFailed",
+          request: "reviewSeek",
+          reason: "failed",
+          detail: "invalid review request",
+        },
       ]);
     });
   });
@@ -498,7 +380,8 @@ describe("asking the match host for a seat's log", () => {
       expect(sent.at(-1)).toEqual({
         type: "reviewFailed",
         request: "reviewSeek",
-        message: expect.any(String),
+        reason: "failed",
+        detail: expect.any(String),
       });
       expect(sent.some((message) => (message as { type: string }).type === "error")).toBe(false);
       expect(instance["review"]).toBeNull();
@@ -510,6 +393,7 @@ describe("asking the match host for a seat's log", () => {
     const answer = await ask(0, { type: "reviewSummaries", first: 1, last: 5, slotIndex: 1 });
     expect(answer.type).toBe("reviewSummaries");
     expect(answer.slotIndex).toBe(0);
+    if (answer.outcome !== "said") throw new Error(`the run was ${answer.outcome}`);
     const tankMove = answer.lines.find((line) => line.index === TANK_MOVE);
     expect(tankMove).toBeUndefined();
     expect(JSON.stringify(answer)).not.toMatch(/tank|artillery|apc/i);
@@ -520,7 +404,8 @@ describe("asking the match host for a seat's log", () => {
 
   it("tells somebody watching an open match whose each unit was, and never says your", async () => {
     const answer = await ask(null, { type: "reviewSummaries", first: 1, last: 5 }, false);
-    expect(answer).toMatchObject({ type: "reviewSummaries", slotIndex: null, failed: false });
+    expect(answer).toMatchObject({ type: "reviewSummaries", slotIndex: null, outcome: "said" });
+    if (answer.outcome !== "said") throw new Error(`the run was ${answer.outcome}`);
     expect(answer.lines.find((line) => line.index === ARTILLERY_FIRE)?.summary).toEqual({
       unit: "artillery",
       verb: "Attacked",
@@ -537,14 +422,7 @@ describe("asking the match host for a seat's log", () => {
 
   it("tells somebody watching a fogged match nothing", async () => {
     const answer = await ask(null, { type: "reviewSummaries", first: 1, last: 5, slotIndex: 1 });
-    expect(answer).toEqual({
-      type: "reviewSummaries",
-      slotIndex: null,
-      first: 0,
-      last: -1,
-      lines: [],
-      failed: false,
-    });
+    expect(answer).toEqual({ type: "reviewSummaries", slotIndex: null, outcome: "withheld" });
   });
 });
 
@@ -576,7 +454,7 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     const { setup, events } = playFogTurn(false);
     const review = new WasmMatchReview(setup, events);
     try {
-      return new SeatSummaries(review).read(slot, 1, events.length).lines;
+      return new SeatSummaries(review).read(slot, 1, events.length)!.lines;
     } finally {
       review.free();
     }
@@ -599,7 +477,7 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
         // does with the lines it is told.
         const readBack = new Map(
           summaries
-            .read(slot, 1, events.length)
+            .read(slot, 1, events.length)!
             .lines.map((line) => [
               line.index,
               line.summary && nameSummaryOwner(line.summary, playerNames, "seat"),
@@ -610,7 +488,7 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
       }
       // Misty's Infantry fired on one of the same kind, named by its player.
       expect(live[1]!.get(2)).toMatchObject({ unit: "infantry", object: "Ash's Infantry" });
-      expect(summaries.read(1, 2, 2).lines[0]?.summary).toMatchObject({
+      expect(summaries.read(1, 2, 2)!.lines[0]?.summary).toMatchObject({
         object: "Infantry",
         objectOwner: "0",
       });
@@ -623,154 +501,5 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     expect(fire(null)).toMatchObject({ unit: "artillery", object: "Infantry", objectOwner: "0" });
     expect(nameSummaryOwner(fire(null)!, playerNames, "watcher").object).toBe("Ash's Infantry");
     expect(JSON.stringify(lines(null))).not.toMatch(/your/i);
-  });
-});
-
-/**
- * Every unit a message names, at any depth, but the map's: the units a map
- * opens with are the map's own, published with it.
- */
-function unitsIn(message: unknown): unknown[] {
-  if (Array.isArray(message)) return message.flatMap(unitsIn);
-  if (typeof message !== "object" || message === null) return [];
-  return Object.entries(message).flatMap(([key, value]) =>
-    key === "map"
-      ? []
-      : key === "units" && Array.isArray(value)
-        ? [...value, ...unitsIn(value)]
-        : unitsIn(value),
-  );
-}
-
-describe("somebody watching a fogged match", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("is sent nothing as the seats act, and no board or unit on opening the match", () => {
-    const { watched, opening } = playFogTurn();
-    // Nothing at all, so neither how many actions a seat takes nor when.
-    expect(watched.length).toBeGreaterThan(0);
-    for (const message of watched) {
-      expect(message).toBeUndefined();
-    }
-    expect(opening).not.toHaveProperty("gameState.observation");
-    expect(unitsIn([watched, opening])).toEqual([]);
-  });
-
-  it("opens on the map alone, told the match is fogged, with null for the board", async () => {
-    const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        const host = readHostSends(instance);
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-        // The match lets this watcher in; who may watch is tested apart.
-        instance["mayWatch"] = async () => true;
-        await instance["handleWebSocketUpgrade"](
-          new Request("https://awbrn.test/ws"),
-          "watcher",
-          setup,
-        );
-        const sent = host.sent();
-        const opening = sent.find((message) => message.type === "initialBoard");
-        expect(opening).toMatchObject({ type: "initialBoard", gameState: null });
-        expect(sent).toContainEqual({ type: "spectatorNotice", fogActive: true });
-        expect(sent).toContainEqual(
-          expect.objectContaining({ type: "connected", slotIndex: null }),
-        );
-        expect(unitsIn(sent)).toEqual([]);
-      } finally {
-        await closeHost(instance);
-      }
-    });
-  });
-
-  it("is sent the clock as a turn ends, and not as a seat acts within it", async () => {
-    const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        const host = readHostSends(instance);
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        // Orange Star has ended its turn: Blue Moon is on the move.
-        instance["appendEvent"]({ kind: "action", payload: events[0]! });
-        // The match lets this watcher in; who may watch is tested apart.
-        instance["mayWatch"] = async () => true;
-        await instance["handleWebSocketUpgrade"](
-          new Request("https://awbrn.test/ws"),
-          "watcher",
-          setup,
-        );
-        expect(host.sent()).toContainEqual(
-          expect.objectContaining({ type: "clock", activeSlot: 1 }),
-        );
-        host.clear();
-
-        const seat = socket(1, "user_bm");
-        const [, ...blueTurn] = events;
-        for (const event of blueTurn) {
-          await instance.webSocketMessage(seat.ws, JSON.stringify(event.command));
-        }
-        expect(seat.sent).toEqual([]);
-        // Nothing for the moves, which would say when Blue Moon acted; the
-        // turn's end hands the turn on, and every connection is told.
-        expect(host.sent()).toEqual([expect.objectContaining({ type: "clock", activeSlot: 0 })]);
-      } finally {
-        await closeHost(instance);
-      }
-    });
-  });
-
-  it("is refused every reading of the past, and the match is not rebuilt to say so", async () => {
-    const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      instance["appendEvent"]({ kind: "setup", payload: setup });
-      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-      const rebuild = vi.spyOn(instance as unknown as { loadReview(): unknown }, "loadReview");
-      const { ws, sent } = socket(null, "watcher");
-      for (const question of [
-        { type: "reviewOutline" },
-        { type: "reviewSeek", index: 2 },
-        { type: "reviewSeek", index: null },
-        { type: "reviewSummaries", first: 1, last: 5 },
-      ]) {
-        await instance.webSocketMessage(ws, JSON.stringify(question));
-      }
-      const refused = (request: string) => ({
-        type: "reviewFailed",
-        request,
-        message: REVIEW_REFUSED,
-      });
-      expect(sent).toEqual([
-        refused("reviewOutline"),
-        refused("reviewSeek"),
-        refused("reviewSeek"),
-        { type: "reviewSummaries", slotIndex: null, first: 0, last: -1, lines: [], failed: false },
-      ]);
-      expect(rebuild).not.toHaveBeenCalled();
-
-      // A seat of the same match is answered as before.
-      const seat = socket(0, "user_os");
-      await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
-      expect(seat.sent[0]).toMatchObject({ type: "reviewState", index: 2 });
-      expect((seat.sent[0] as { observation: unknown }).observation).not.toBeNull();
-    });
-  });
-
-  it("is still shown an open match's board on reading it back", async () => {
-    const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      instance["appendEvent"]({ kind: "setup", payload: setup });
-      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-      const { ws, sent } = socket(null, "watcher");
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
-      const [state] = sent as { observation: { units: unknown[] } | null }[];
-      expect(state?.observation?.units.length).toBeGreaterThan(0);
-    });
   });
 });

@@ -1,12 +1,48 @@
 use crate::results::{MatchResults, SeatExits, match_results};
-use crate::view::{self, CommandResult, PlayerView, SpectatorView};
 use awbrn_game::{
-    Authority, CommandError, GameCommand, GameSetup, PlayerId, ReplayEventError, ServerUnitId,
-    SetupError, StoredActionEvent,
+    AcceptedTransition, Authority, CommandError, GameCommand, GameSetup, PlayerId,
+    ReplayEventError, ServerUnitId, SetupError, StoredActionEvent,
 };
 use awbrn_map::Pos;
 use awbrn_types::{PlayerFaction, Unit};
-use awvm::semantic::{AwbwVisibility, Observation, ObservedTransition, observe, observe_public};
+use awvm::semantic::{
+    Audience, AwbwVisibility, Observation, ObservedTransition, Settings, observe,
+    observe_transition,
+};
+
+/// Whether somebody who holds no seat in a match sees its board.
+///
+/// The one rule every path a watcher reads through consults: the opening
+/// board, each action, a moment read back and a run of the log. A fogged
+/// match shows a watcher nothing but the map, because the public projection
+/// of a fogged board would still say where every army's units stand.
+pub(crate) fn watchers_see_board(settings: &Settings) -> bool {
+    !settings.fog
+}
+
+/// Who is asking to see a match: a seat, or somebody holding none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    /// The player in this seat, who sees what their team sees.
+    Seat(PlayerId),
+    /// Somebody who holds no seat, who sees the public board when the match
+    /// shows watchers one, and nothing when it does not.
+    Watcher,
+}
+
+impl From<PlayerId> for Viewer {
+    fn from(player: PlayerId) -> Self {
+        Self::Seat(player)
+    }
+}
+
+/// A seat's slot, or none for somebody who holds no seat, as a host names a
+/// viewer.
+impl From<Option<u8>> for Viewer {
+    fn from(slot: Option<u8>) -> Self {
+        slot.map_or(Self::Watcher, |slot| Self::Seat(PlayerId(slot)))
+    }
+}
 
 /// One action as each audience is entitled to see it.
 #[derive(Clone, Debug)]
@@ -21,27 +57,24 @@ pub struct ObservedStep {
 impl ObservedStep {
     /// The projection one viewer is entitled to: their seat's own, or the
     /// public one when they hold no seat.
-    pub fn for_viewer(&self, viewer: Option<PlayerId>) -> Option<&ObservedTransition> {
+    pub fn for_viewer(&self, viewer: Viewer) -> Option<&ObservedTransition> {
         match viewer {
-            Some(player) => self
+            Viewer::Seat(player) => self
                 .seats
                 .iter()
                 .find(|(seat, _)| *seat == player)
                 .map(|(_, transition)| transition),
-            None => self.public.as_ref(),
+            Viewer::Watcher => self.public.as_ref(),
         }
     }
 }
 
 /// Authoritative game server driven by AWVM.
 ///
-/// A clone is a position a caller can return to. It copies the recipient ID
-/// allocators as well as the board, so a unit an opponent was shown keeps the
-/// opaque ID it was shown under.
+/// A clone is a position a caller can return to.
 #[derive(Clone, Debug)]
 pub struct GameServer {
     authority: Authority,
-    unit_ids: view::RecipientUnitIds,
     exits: SeatExits,
 }
 
@@ -51,41 +84,43 @@ impl GameServer {
         let authority = Authority::new(&setup)?;
         Ok(Self {
             authority,
-            unit_ids: view::RecipientUnitIds::default(),
             exits: SeatExits::default(),
         })
     }
 
-    /// Submit a command from a player. Returns per-player updates on success.
+    /// Submit a command from a player. Returns what each audience is shown
+    /// of it on success.
     pub fn submit_command(
         &mut self,
         player: PlayerId,
         command: GameCommand,
-    ) -> Result<CommandResult, CommandError> {
+    ) -> Result<ObservedStep, CommandError> {
         let transition = self.authority.execute(player, &command)?;
         self.exits
             .observe(self.authority.state(), &transition.events);
-        Ok(view::build_command_result(
-            &self.authority,
-            &transition,
-            &mut self.unit_ids,
-        ))
+        Ok(self.observe_step(&transition))
     }
 
-    pub(crate) fn replay_stored_action_event(
+    /// Take one stored action: what every replay does before it projects
+    /// the action for anybody, or for nobody.
+    fn advance(
         &mut self,
         event: &StoredActionEvent,
-    ) -> Result<(), ReplayEventError> {
+    ) -> Result<AcceptedTransition, ReplayEventError> {
         let transition =
             self.authority
                 .execute_recorded(event.player, &event.command, &event.random)?;
         self.exits
             .observe(self.authority.state(), &transition.events);
-        // Discard the result, but advance recipient ID allocators. This keeps
-        // opaque IDs equal between replay and live servers. Nobody is answered,
-        // so the public projection, which allocates nothing, is not built.
-        view::build_seat_results(&self.authority, &transition, &mut self.unit_ids);
-        Ok(())
+        Ok(transition)
+    }
+
+    /// Replay one stored action and project it for nobody.
+    pub(crate) fn replay_stored_action_event(
+        &mut self,
+        event: &StoredActionEvent,
+    ) -> Result<(), ReplayEventError> {
+        self.advance(event).map(drop)
     }
 
     /// Replay one stored action and return the same typed projections that a
@@ -94,90 +129,69 @@ impl GameServer {
         &mut self,
         event: &StoredActionEvent,
     ) -> Result<ObservedStep, ReplayEventError> {
-        let transition =
-            self.authority
-                .execute_recorded(event.player, &event.command, &event.random)?;
-        self.exits
-            .observe(self.authority.state(), &transition.events);
-        let result = view::build_command_result(&self.authority, &transition, &mut self.unit_ids);
-        Ok(ObservedStep {
-            seats: result.observed_transitions,
-            public: result.public_transition,
-        })
+        let transition = self.advance(event)?;
+        Ok(self.observe_step(&transition))
     }
 
-    /// Replay one stored action and return one seat's projection of it, the
+    /// Replay one stored action and return one viewer's projection of it, the
     /// same one [`Self::replay_stored_action_event_observations`] returns for
-    /// that seat, without projecting it for anybody else. `player` must play
-    /// in the match.
-    ///
-    /// The recipient ID allocators are not advanced, so a server replayed this
-    /// way answers only for observations from here on: it is for a copy that
-    /// is thrown away afterwards, never one a match goes on from.
-    pub(crate) fn replay_stored_action_event_observation(
+    /// them, without projecting it for anybody else: a seat's own, or the
+    /// public one, which a match that does not
+    /// [show watchers](Self::shows_watchers) its board does not have. A seat
+    /// must play in the match.
+    pub(crate) fn replay_stored_action_event_for(
         &mut self,
         event: &StoredActionEvent,
-        player: PlayerId,
-    ) -> Result<awvm::semantic::ObservedTransition, ReplayEventError> {
-        let transition =
-            self.authority
-                .execute_recorded(event.player, &event.command, &event.random)?;
-        self.exits
-            .observe(self.authority.state(), &transition.events);
-        let recipient = self.authority.player(player);
-        Ok(awvm::semantic::observe_transition(
-            &AwbwVisibility,
-            &transition.prior,
-            self.authority.state(),
-            &transition.events,
-            &recipient,
-        )
-        .expect("an authoritative transition projects for every server player"))
+        viewer: Viewer,
+    ) -> Result<Option<ObservedTransition>, ReplayEventError> {
+        let transition = self.advance(event)?;
+        Ok(self.observe_transition_for(&transition, viewer))
     }
 
-    /// Replay one stored action and return its public projection, the one
-    /// [`Self::replay_stored_action_event_observations`] returns for somebody
-    /// who holds no seat, without projecting it for any seat. The caller
-    /// decides whether the match shows a watcher anything: a fogged match
-    /// shows them nothing.
-    ///
-    /// Like [`Self::replay_stored_action_event_observation`], the recipient ID
-    /// allocators are not advanced, so it is only for a copy that is thrown
-    /// away afterwards.
-    pub(crate) fn replay_stored_action_event_public_observation(
-        &mut self,
-        event: &StoredActionEvent,
-    ) -> Result<ObservedTransition, ReplayEventError> {
-        let transition =
-            self.authority
-                .execute_recorded(event.player, &event.command, &event.random)?;
-        self.exits
-            .observe(self.authority.state(), &transition.events);
-        Ok(awvm::semantic::observe_transition_public(
-            &AwbwVisibility,
-            &transition.prior,
-            self.authority.state(),
-            &transition.events,
-        )
-        .expect("an authoritative transition projects for the public"))
+    /// The action just taken as every audience is entitled to see it: each
+    /// seat in slot order, and the public.
+    fn observe_step(&self, transition: &AcceptedTransition) -> ObservedStep {
+        let seats = self
+            .authority
+            .players()
+            .filter_map(|player| {
+                let seen = self.observe_transition_for(transition, Viewer::Seat(player))?;
+                Some((player, seen))
+            })
+            .collect();
+        ObservedStep {
+            seats,
+            public: self.observe_transition_for(transition, Viewer::Watcher),
+        }
     }
 
-    /// Replay one stored action and project it for nobody.
-    ///
-    /// Like [`Self::replay_stored_action_event_observation`], the recipient ID
-    /// allocators are not advanced: it is for a copy brought up to the start
-    /// of a run and thrown away afterwards, which reads nothing of the actions
-    /// before the run.
-    pub(crate) fn replay_stored_action_event_unprojected(
-        &mut self,
-        event: &StoredActionEvent,
-    ) -> Result<(), ReplayEventError> {
-        let transition =
-            self.authority
-                .execute_recorded(event.player, &event.command, &event.random)?;
-        self.exits
-            .observe(self.authority.state(), &transition.events);
-        Ok(())
+    /// The action just taken as one viewer is entitled to see it.
+    fn observe_transition_for(
+        &self,
+        transition: &AcceptedTransition,
+        viewer: Viewer,
+    ) -> Option<ObservedTransition> {
+        let recipient;
+        let audience = match viewer {
+            // Somebody the match does not seat is shown nothing as a seat.
+            Viewer::Seat(player) if !self.has_player(player) => return None,
+            Viewer::Seat(player) => {
+                recipient = self.authority.player(player);
+                Audience::Seat(&recipient)
+            }
+            Viewer::Watcher if self.shows_watchers() => Audience::Public,
+            Viewer::Watcher => return None,
+        };
+        Some(
+            observe_transition(
+                &AwbwVisibility,
+                &transition.prior,
+                self.authority.state(),
+                &transition.events,
+                audience,
+            )
+            .expect("an authoritative transition projects for every server player and the public"),
+        )
     }
 
     /// Return the opening observation for every player in slot order.
@@ -191,11 +205,6 @@ impl GameServer {
     /// Return results for a finished non-cancelled match.
     pub fn results(&self) -> Option<MatchResults> {
         match_results(self.authority.state(), &self.exits)
-    }
-
-    /// Get the full visible state for a player (for initial load or reconnection).
-    pub fn player_view(&mut self, player: PlayerId) -> Option<PlayerView> {
-        view::build_player_view(&self.authority, &mut self.unit_ids, player)
     }
 
     /// The seat whose turn is open, or `None` once the match is over.
@@ -232,18 +241,23 @@ impl GameServer {
         observe(&AwbwVisibility, self.authority.state(), &recipient).ok()
     }
 
+    /// Whether somebody who holds no seat sees this match's board: the rule
+    /// every one of [`Viewer::Watcher`]'s answers is read under.
+    pub fn shows_watchers(&self) -> bool {
+        watchers_see_board(&self.authority.state().settings)
+    }
+
     /// The board as somebody who holds no seat may see it.
     ///
     /// That is the public projection, which is the same whichever seat is
     /// asked about and holds nothing only a team may know: no hidden Sub or
-    /// Stealth, no cargo, and no HP a commander hides. A fogged match has
-    /// none, because it would show a watcher nothing but the map.
+    /// Stealth, no cargo, and no HP a commander hides. A match that does not
+    /// [show watchers](Self::shows_watchers) its board has none.
     pub fn spectator_observation(&self) -> Option<Observation> {
-        let state = self.authority.state();
-        if state.settings.fog {
+        if !self.shows_watchers() {
             return None;
         }
-        match observe_public(&AwbwVisibility, state) {
+        match observe(&AwbwVisibility, self.authority.state(), Audience::Public) {
             Ok(observation) => Some(observation),
             Err(error) => {
                 tracing::error!(%error, "failed to project the public board");
@@ -252,10 +266,15 @@ impl GameServer {
         }
     }
 
-    /// [`Self::spectator_observation`] in the compatibility vocabulary.
-    pub fn spectator_view(&self) -> Option<SpectatorView> {
-        self.spectator_observation()
-            .map(|observation| view::build_spectator_view(&self.authority, &observation))
+    /// The board one viewer is entitled to see: a seat's own projection, or
+    /// [`Self::spectator_observation`] for a watcher. `None` for a seat that
+    /// does not play in the match, and for a watcher of a match that shows
+    /// watchers nothing.
+    pub fn observation_for(&self, viewer: Viewer) -> Option<Observation> {
+        match viewer {
+            Viewer::Seat(player) => self.player_observation(player),
+            Viewer::Watcher => self.spectator_observation(),
+        }
     }
 
     pub fn has_player(&self, player: PlayerId) -> bool {

@@ -10,13 +10,13 @@ use awbrn_ai::{HARD_V2, profile};
 use awbrn_map::{AwbrnMap, AwbwMapData, Deployment, Dimensions, Pos, ValidatedMapDocument};
 use awbrn_server::{
     Co, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, PostMoveAction,
-    StoredActionEvent, reconstruct_from_events,
+    ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
     review::{BoardlessObservation, SeatStep, changed_tiles},
 };
 use awbrn_types::{
     Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property, Unit, VisualHp,
 };
-use awvm::semantic::{ObservedBoard, ObservedEvent};
+use awvm::semantic::{Location, ObservedBoard, ObservedEvent, ObservedUnitRef};
 use std::ops::ControlFlow;
 
 fn p1() -> PlayerId {
@@ -138,13 +138,15 @@ fn every_boundary_shows_the_board_the_match_stood_at() {
         .chain(0..=events.len())
         .collect::<Vec<_>>();
     for index in boundaries {
-        review.seek(index).expect("the boundary is reachable");
+        review
+            .seek(index, Viewer::Seat(p1()))
+            .expect("the boundary is reachable");
         assert_eq!(review.index(), index);
         let expected = reconstruct_from_events(setup.clone(), &events[..index])
             .expect("the log replays")
             .player_observation(p1());
         assert_eq!(
-            review.observation(Some(p1())),
+            review.observation(Viewer::Seat(p1())),
             expected,
             "boundary {index} disagrees with a replay of the same actions"
         );
@@ -156,7 +158,9 @@ fn the_outline_names_a_day_and_a_seat_for_every_boundary() {
     let (setup, events) = played_match(false);
     let review = MatchReview::new(setup, events.clone()).expect("the log replays");
 
-    let outline = review.outline();
+    let outline = review
+        .outline(Viewer::Watcher)
+        .expect("an open match's past is public");
     assert_eq!(outline.len(), events.len() + 1);
     assert_eq!(outline[0].day, 1);
     assert_eq!(
@@ -180,20 +184,30 @@ fn the_outline_names_a_day_and_a_seat_for_every_boundary() {
 #[test]
 fn a_single_step_forward_reports_the_action_it_took() {
     let (setup, events) = played_match(false);
-    let mut review = MatchReview::new(setup, events).expect("the log replays");
+    let mut review = MatchReview::new(setup.clone(), events.clone()).expect("the log replays");
+    let mut oracle = GameServer::new(setup).expect("the setup is valid");
+    let step = oracle
+        .replay_stored_action_event_observations(&events[0])
+        .expect("the first action replays");
 
-    review.seek(0).expect("the opening is reachable");
-    let observed = review
-        .seek(1)
-        .expect("the first action is reachable")
-        .expect("a single step reports the action it took");
-    assert!(
-        observed.for_viewer(Some(p1())).is_some(),
-        "the seat that acted has to be shown what it did"
-    );
+    for viewer in [Viewer::Seat(p1()), Viewer::Seat(p2()), Viewer::Watcher] {
+        review.seek(0, viewer).expect("the opening is reachable");
+        let observed = review
+            .seek(1, viewer)
+            .expect("the first action is reachable")
+            .expect("a single step reports the action it took");
+        assert_eq!(
+            Some(&observed),
+            step.for_viewer(viewer),
+            "{viewer:?} is shown their own share of the action, and nobody else's"
+        );
+    }
 
     assert!(
-        review.seek(3).expect("the boundary is reachable").is_none(),
+        review
+            .seek(3, Viewer::Seat(p1()))
+            .expect("the boundary is reachable")
+            .is_none(),
         "a jump reports the position it arrived at and no action"
     );
 }
@@ -204,7 +218,9 @@ fn a_recorded_action_extends_the_log_without_moving_the_cursor() {
     let tail = events.pop().expect("the log has an action");
     let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
 
-    review.seek(2).expect("the boundary is reachable");
+    review
+        .seek(2, Viewer::Seat(p1()))
+        .expect("the boundary is reachable");
     review.append(tail).expect("the action replays");
 
     assert_eq!(
@@ -213,24 +229,91 @@ fn a_recorded_action_extends_the_log_without_moving_the_cursor() {
         "the viewer stays where they were reading"
     );
     assert_eq!(review.latest_index(), events.len() + 1);
-    assert_eq!(review.outline().len(), events.len() + 2);
+    assert_eq!(
+        review.outline(Viewer::Seat(p1())).map(<[_]>::len),
+        Some(events.len() + 2)
+    );
 }
 
 #[test]
 fn a_fogged_match_shows_a_watcher_nothing() {
     let (setup, events) = played_match(true);
-    let mut review = MatchReview::new(setup, events).expect("the log replays");
-    review.seek(1).expect("the boundary is reachable");
+    let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
+    review
+        .seek(3, Viewer::Seat(p1()))
+        .expect("the boundary is reachable");
 
-    assert!(review.fog_enabled());
+    // The outline says who acted when, and a seek the length of the log:
+    // both are refused, and the cursor a seat left stays where it was.
+    assert!(!review.shows_watchers());
+    assert!(!review.may_read(Viewer::Watcher));
+    assert_eq!(review.outline(Viewer::Watcher), None);
+    for index in [0, 3, 4, events.len()] {
+        assert!(
+            matches!(
+                review.seek(index, Viewer::Watcher),
+                Err(ReviewError::Refused)
+            ),
+            "a seek to {index} is refused to somebody watching a fogged match"
+        );
+        assert_eq!(review.index(), 3, "a refused seek leaves the cursor alone");
+    }
     assert_eq!(
-        review.observation(None),
+        review.observation(Viewer::Watcher),
         None,
         "a fogged match has no public board to show somebody watching"
     );
     assert!(
-        review.observation(Some(p2())).is_some(),
+        review
+            .seat_steps(Viewer::Watcher, 1, events.len())
+            .expect("no replay fails")
+            .is_none()
+    );
+
+    // A seat still reads its own past.
+    assert_eq!(
+        review.outline(Viewer::Seat(p2())).map(<[_]>::len),
+        Some(events.len() + 1)
+    );
+    assert!(
+        review
+            .seek(4, Viewer::Seat(p2()))
+            .expect("the boundary is reachable")
+            .is_some(),
+        "a seat's step shows its own share of the action"
+    );
+    assert!(
+        review.observation(Viewer::Seat(p2())).is_some(),
         "a seat still reads its own view of a fogged match"
+    );
+}
+
+#[test]
+fn a_seat_the_match_does_not_have_is_refused_without_moving() {
+    let (setup, events) = played_match(false);
+    let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
+    review
+        .seek(2, Viewer::Watcher)
+        .expect("the boundary is reachable");
+    let stranger = Viewer::Seat(PlayerId(7));
+    assert!(!review.may_read(stranger));
+    assert_eq!(review.outline(stranger), None);
+    // A single step, which would project the action for the viewer, and a
+    // jump: neither moves the cursor, nor panics.
+    for index in [3, 0, events.len()] {
+        assert!(matches!(
+            review.seek(index, stranger),
+            Err(ReviewError::Refused)
+        ));
+        assert_eq!(review.index(), 2);
+    }
+    assert_eq!(
+        review
+            .seek(3, Viewer::Watcher)
+            .expect("the step is reachable")
+            .map(|step| step.post),
+        review.observation(Viewer::Watcher),
+        "the cursor goes on from where it was"
     );
 }
 
@@ -239,10 +322,12 @@ fn a_seat_reviewing_a_fogged_match_is_shown_only_its_own_view() {
     let (setup, events) = played_match(true);
     let mut review = MatchReview::new(setup.clone(), events.clone()).expect("the log replays");
     review
-        .seek(events.len() / 2)
+        .seek(events.len() / 2, Viewer::Seat(p1()))
         .expect("the boundary is reachable");
 
-    let seen = review.observation(Some(p1())).expect("a seat has a view");
+    let seen = review
+        .observation(Viewer::Seat(p1()))
+        .expect("a seat has a view");
     let truth = reconstruct_from_events(setup, &events[..events.len() / 2])
         .expect("the log replays")
         .player_observation(p1())
@@ -274,7 +359,7 @@ fn shares_from_the_opening(
                 .replay_stored_action_event_observations(event)
                 .expect("the log replays");
             let share = observed
-                .for_viewer(Some(player))
+                .for_viewer(Viewer::Seat(player))
                 .cloned()
                 .expect("every seat is shown a share of every action");
             (before, share)
@@ -397,7 +482,7 @@ fn assert_steps_are_each_seats_share(setup: &GameSetup, events: &[StoredActionEv
             .filter(|&(first, last)| last <= end && first <= last)
         {
             let run = review
-                .seat_steps(Some(player), first, last)
+                .seat_steps(Viewer::Seat(player), first, last)
                 .expect("the run replays")
                 .expect("the seat plays in the match");
             assert_eq!(run.first, first);
@@ -476,13 +561,20 @@ fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
 
     let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
     let unit_at = |server: &mut GameServer, x, y| {
+        let position = Pos::new(x, y);
         server
-            .player_view(p2())
+            .player_observation(p2())
             .expect("the seat plays")
             .units
             .iter()
-            .find(|unit| unit.position == Pos::new(x, y))
-            .map(|unit| unit.id)
+            .find_map(|unit| match (&unit.reference, &unit.location) {
+                (ObservedUnitRef::Friendly { unit }, Location::Board { position: at })
+                    if *at == position =>
+                {
+                    Some(ServerUnitId(u64::from(unit.get())))
+                }
+                _ => None,
+            })
             .expect("Blue Moon has a unit there")
     };
     let path = |tiles: &[(u8, u8)]| tiles.iter().map(|&(x, y)| Pos::new(x, y)).collect();
@@ -554,7 +646,7 @@ fn a_board_without_its_tiles_spells_everything_else_as_the_observation_does() {
     let (setup, events) = fogged_battle(40);
     let review = MatchReview::new(setup, events).expect("the log replays");
     let run = review
-        .seat_steps(Some(p1()), 1, 40)
+        .seat_steps(Viewer::Seat(p1()), 1, 40)
         .expect("the run replays")
         .expect("the seat plays in the match");
     for observation in
@@ -576,7 +668,7 @@ fn the_tiles_an_action_changed_rebuild_the_board_after_it() {
     let (setup, events) = fogged_battle(60);
     let review = MatchReview::new(setup, events).expect("the log replays");
     let run = review
-        .seat_steps(Some(p2()), 1, 60)
+        .seat_steps(Viewer::Seat(p2()), 1, 60)
         .expect("the run replays")
         .expect("the seat plays in the match");
     let mut board = run.before.board.clone();
@@ -599,26 +691,12 @@ fn the_tiles_an_action_changed_rebuild_the_board_after_it() {
 }
 
 #[test]
-fn a_seats_steps_leave_the_cursor_where_the_viewer_left_it() {
-    let (setup, events) = played_match(true);
-    let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
-    review.seek(7).expect("the boundary is reachable");
-    let before = review.observation(Some(p1()));
-
-    review
-        .seat_steps(Some(p2()), 1, events.len())
-        .expect("the run replays");
-    assert_eq!(review.index(), 7);
-    assert_eq!(review.observation(Some(p1())), before);
-}
-
-#[test]
 fn a_visitor_that_stops_ends_the_run_there() {
     let (setup, events) = fogged_skirmish();
     let review = MatchReview::new(setup, events).expect("the log replays");
     let mut visited = Vec::new();
     let ran = review
-        .visit_seat_steps(Some(p1()), 1, 5, |step| {
+        .visit_seat_steps(Viewer::Seat(p1()), 1, 5, |step| {
             if let SeatStep::Action { index, .. } = step {
                 visited.push(index);
                 if index == 2 {
@@ -638,14 +716,14 @@ fn nobody_outside_the_match_has_steps() {
     let review = MatchReview::new(setup, events.clone()).expect("the log replays");
     assert!(
         review
-            .seat_steps(Some(PlayerId(2)), 1, 3)
+            .seat_steps(Viewer::Seat(PlayerId(2)), 1, 3)
             .expect("the run replays")
             .is_none(),
         "a seat the match does not have is shown nothing"
     );
     assert!(
         review
-            .seat_steps(Some(p1()), events.len() + 1, events.len() + 4)
+            .seat_steps(Viewer::Seat(p1()), events.len() + 1, events.len() + 4)
             .expect("an empty run")
             .is_none(),
         "a run past the end is empty"
@@ -678,7 +756,7 @@ fn a_watchers_steps_are_the_public_share_of_each_action() {
     let end = events.len();
     for (first, last) in [(1, 5), (32, 40), (end, end)] {
         let run = review
-            .seat_steps(None, first, last)
+            .seat_steps(Viewer::Watcher, first, last)
             .expect("the run replays")
             .expect("an open match shows a watcher its past");
         assert_eq!(run.before.recipient, None, "a watcher is no seat");
@@ -711,7 +789,7 @@ fn a_fogged_match_has_no_steps_for_a_watcher() {
     let review = MatchReview::new(setup, events.clone()).expect("the log replays");
     let mut visited = false;
     let ran = review
-        .visit_seat_steps(None, 1, events.len(), |_| {
+        .visit_seat_steps(Viewer::Watcher, 1, events.len(), |_| {
             visited = true;
             ControlFlow::Continue(())
         })

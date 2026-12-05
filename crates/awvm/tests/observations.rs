@@ -491,3 +491,63 @@ fn a_refused_projection_empties_the_buffer_it_was_given() {
     assert!(buffer.units.is_empty());
     assert!(buffer.players.is_empty());
 }
+
+/// The public audience is asked for the same way a seat is, through the same
+/// entry points, and a buffer that held one answers for the other.
+///
+/// The recipient is what tells the two apart on the wire, so a public
+/// projection written over a seat's must drop it, and a seat's written over a
+/// public one must name it again.
+#[test]
+fn a_public_projection_is_asked_for_as_a_seat_is() {
+    let mut compared = 0;
+    for (name, state) in corpus_states() {
+        let Some(seat) = state
+            .players
+            .iter()
+            .next()
+            .map(|player| player.id().clone())
+        else {
+            continue;
+        };
+        let public = observe(&AwbwVisibility, &state, Audience::Public).expect("a public board");
+        assert_eq!(
+            public.recipient, None,
+            "{name}: the public board names nobody"
+        );
+        let own = observe(&AwbwVisibility, &state, &seat).expect("a seated recipient");
+        assert_eq!(
+            observe(&AwbwVisibility, &state, Audience::Seat(&seat)).as_ref(),
+            Ok(&own),
+            "{name}: a seat asked for by name answers as one asked for by reference",
+        );
+
+        let mut buffer = own.clone();
+        observe_into(&AwbwVisibility, &state, Audience::Public, &mut buffer)
+            .expect("a public board");
+        assert_eq!(
+            buffer, public,
+            "{name}: a seat's buffer kept something of the seat"
+        );
+        observe_into(&AwbwVisibility, &state, &seat, &mut buffer).expect("a seated recipient");
+        assert_eq!(
+            buffer, own,
+            "{name}: the public buffer kept something of the public"
+        );
+
+        let events = observe_events(&AwbwVisibility, &state, &state, &[], Audience::Public)
+            .expect("no events project for the public");
+        assert!(events.is_empty(), "{name}: nothing happened");
+        let transition = observe_transition(&AwbwVisibility, &state, &state, &[], Audience::Public)
+            .expect("a public transition");
+        assert_eq!(
+            transition.post, public,
+            "{name}: the public post-state differs"
+        );
+        compared += 1;
+    }
+    assert!(
+        compared > 100,
+        "compared only {compared} public projections"
+    );
+}

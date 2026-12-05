@@ -39,7 +39,7 @@ export interface SeatSummaryAnswer {
 }
 
 /** The part of a match review the summaries are read from. */
-export type SeatStepsSource = Pick<WasmMatchReview, "latestIndex" | "seatSteps">;
+export type SeatStepsSource = Pick<WasmMatchReview, "mayRead" | "latestIndex" | "seatSteps">;
 
 /**
  * Each seat's lines, and a watcher's, kept once said: the log only grows, so
@@ -57,9 +57,11 @@ export class SeatSummaries {
    * The lines from `first` to `last` as `slot` was shown them, or as an open
    * match shows somebody holding no seat (`null`). The run is cut to the log
    * and to {@link MAX_SUMMARY_SPAN}; only the lines not already known are
-   * replayed.
+   * replayed. `null` where the review refuses `slot` its past, asked before
+   * the run is cut, so the answer does not say how long the log is either.
    */
-  read(slot: number | null, first: number, last: number): SeatSummaryAnswer {
+  read(slot: number | null, first: number, last: number): SeatSummaryAnswer | null {
+    if (!this.review.mayRead(slot)) return null;
     const latest = this.review.latestIndex();
     // A run past the end of the log is answered as the empty run just after
     // it, so the echo never names boundaries the log is nowhere near.

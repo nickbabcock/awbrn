@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use awvm::conformance::collect_json;
 use awvm::prelude::*;
-use awvm::semantic::{Location, Roster, StateInvariant, UnitAction};
+use awvm::semantic::{KnownReason, Location, Reason, Roster, StateInvariant, UnitAction};
 use serde_json::Value;
 
 fn corpus() -> Vec<(String, Value)> {
@@ -231,4 +231,76 @@ fn a_second_moved_unit_is_caught() {
         state.validate(),
         Err(StateInvariant::SeveralMovedUnits { .. })
     ));
+}
+
+/// Each strike on a unit is told as the strike and then, at once, the damage
+/// it did, caused by `combat` or, for the strike that answers it,
+/// `combat-counter`. A seat's projection reads which strike of a fight was
+/// the counter from that cause alone, so this order is what keeps a
+/// counter-first exchange from being told the wrong way round.
+#[test]
+fn every_strike_on_a_unit_is_followed_by_the_damage_it_did() {
+    let mut strikes = 0;
+    let mut counters = 0;
+    for (relative, case) in corpus() {
+        let roots: Vec<&Value> = ["initial_state", "left", "right"]
+            .iter()
+            .filter_map(|key| case.get(key))
+            .map(|value| value.get("initial_state").unwrap_or(value))
+            .collect();
+        for root in roots {
+            let Ok(mut state) = serde_json::from_value::<State>(root.clone()) else {
+                continue;
+            };
+            for step in case["steps"].as_array().into_iter().flatten() {
+                let Ok(command) = serde_json::from_value::<Command>(step["command"].clone()) else {
+                    continue;
+                };
+                let random: Vec<RandomToken> =
+                    serde_json::from_value(step["random"].clone()).unwrap_or_default();
+                let Ok(ExecuteOutcome::Accepted(execution)) = execute(&state, command, &random)
+                else {
+                    continue;
+                };
+                let id = step["id"].as_str().unwrap_or("?");
+                let mut counters_here = 0;
+                for (index, event) in execution.events.iter().enumerate() {
+                    let Event::AttackResolved {
+                        target: AttackTarget::Unit { unit: target },
+                        ..
+                    } = event
+                    else {
+                        continue;
+                    };
+                    let Some(Event::UnitDamaged { unit, reason, .. }) =
+                        execution.events.get(index + 1)
+                    else {
+                        panic!(
+                            "{relative}: {id}: a strike on a unit is not followed by its damage"
+                        );
+                    };
+                    assert_eq!(
+                        unit, target,
+                        "{relative}: {id}: the damage is not the target's"
+                    );
+                    match reason {
+                        Reason::Known(KnownReason::Combat) => {}
+                        Reason::Known(KnownReason::CombatCounter) => counters_here += 1,
+                        other => panic!("{relative}: {id}: a strike's damage caused by {other:?}"),
+                    }
+                    strikes += 1;
+                }
+                assert!(
+                    counters_here <= 1,
+                    "{relative}: {id}: two counters in one fight"
+                );
+                counters += counters_here;
+                state = execution.state;
+            }
+        }
+    }
+    assert!(
+        strikes > 50 && counters > 10,
+        "{strikes} strikes, {counters} counters"
+    );
 }

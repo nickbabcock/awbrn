@@ -1,8 +1,17 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  closeHost,
+  fogSetup,
+  playFogTurn,
+  readHostSends,
+  socket,
+  unitsIn,
+} from "../../test/match_host_fixture.ts";
 import { getAuth } from "#/auth/auth.server.ts";
-import { MATCH_SOCKET_SUPERSEDED, REVIEW_REFUSED, emptySummaries } from "./match_protocol.ts";
+import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
+import { MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import type { MatchSetup } from "./schemas.ts";
 
@@ -126,22 +135,39 @@ describe("a match socket upgrade in the worker", () => {
     // A limit reached only on a match that exists would tell somebody who may
     // not watch it that it does.
     const viewer = await signedIn();
-    const statuses = new Set<number>();
-    // The limiter counts 10 upgrades in a fixed 10 s window. Twelve could
-    // straddle two windows and never be refused; 21 sent within one period
-    // span at most two windows, so one of them sees at least 11.
-    for (let attempt = 0; attempt < 21; attempt += 1) {
-      const id = matchId();
-      statuses.add((await forwardMatchSocket(upgrade(id, viewer.cookie), id)).status);
+    const lobby = matchId();
+    await insertMatch({
+      id: lobby,
+      creatorUserId: viewer.userId,
+      phase: "lobby",
+      isPrivate: false,
+      joinSlug: null,
+    });
+    const limit = vi
+      .spyOn(env.WS_UPGRADE_RATE_LIMITER, "limit")
+      .mockResolvedValue({ success: false });
+    try {
+      for (const id of [matchId(), lobby]) {
+        expect((await forwardMatchSocket(upgrade(id, viewer.cookie), id)).status).toBe(429);
+      }
+      expect(limit).toHaveBeenCalledWith({ key: `user:${viewer.userId}` });
+    } finally {
+      limit.mockRestore();
     }
-    expect([...statuses].sort()).toEqual([404, 429]);
   });
 });
 
 describe("who the match lets watch", () => {
-  /** A private match between two players, read by somebody else. */
-  async function privateMatch() {
-    const [creator, opponent, stranger] = await Promise.all([signedIn(), signedIn(), signedIn()]);
+  it("opens a socket for a seat or a watcher it lets in, and is a missing match to anybody else", async () => {
+    const [creator, opponent, stranger, moderator] = await Promise.all([
+      signedIn(),
+      signedIn(),
+      signedIn(),
+      signedIn(),
+    ]);
+    await env.DB.prepare("UPDATE user SET role = 'moderator' WHERE id = ?")
+      .bind(moderator.userId)
+      .run();
     const id = matchId();
     const joinSlug = `slug-${crypto.randomUUID()}`;
     await insertMatch({
@@ -151,32 +177,47 @@ describe("who the match lets watch", () => {
       isPrivate: true,
       joinSlug,
     });
-    const setup = {
+    const board = fogSetup(false);
+    const seats = [creator.userId, opponent.userId];
+    const setup: MatchSetup = {
+      ...board,
       matchId: id,
-      players: [{ userId: creator.userId }, { userId: opponent.userId }],
-    } as unknown as MatchSetup;
-    return { id, joinSlug, setup, creator, stranger };
-  }
-
-  it("keeps a private match from somebody without its join slug", async () => {
-    const { id, joinSlug, setup, creator, stranger } = await privateMatch();
+      creatorUserId: creator.userId,
+      players: board.players.map((player, slot) => ({ ...player, userId: seats[slot]! })),
+    };
+    const absent = matchId();
+    const missing = await forwardMatchSocket(upgrade(absent, stranger.cookie), absent);
+    // The same answer the worker gives for a match that does not exist.
+    const refused = [missing.status, await missing.text()];
+    expect(refused[0]).toBe(404);
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
 
     await runInDurableObject(stub, async (instance) => {
-      const mayWatch = (request: Request, userId: string) =>
-        instance["mayWatch"](request, userId, setup);
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      const mayWatch = vi.spyOn(instance as unknown as { mayWatch(): unknown }, "mayWatch");
+      const open = async (user: { userId: string; cookie: string }, query = "") => {
+        const response: Response = await instance["handleWebSocketUpgrade"](
+          upgrade(id, user.cookie, query),
+          user.userId,
+          setup,
+        );
+        return [response.status, response.status === 101 ? "" : await response.text()];
+      };
+      try {
+        expect(await open(stranger)).toEqual(refused);
+        expect(await open(stranger, "?join=wrong")).toEqual(refused);
+        expect(instance["ctx"].getWebSockets()).toHaveLength(0);
+        expect(await open(stranger, `?join=${encodeURIComponent(joinSlug)}`)).toEqual([101, ""]);
+        expect(await open(moderator)).toEqual([101, ""]);
 
-      expect(await mayWatch(upgrade(id, stranger.cookie), stranger.userId)).toBe(false);
-      expect(await mayWatch(upgrade(id, stranger.cookie, "?join=wrong"), stranger.userId)).toBe(
-        false,
-      );
-      expect(
-        await mayWatch(
-          upgrade(id, stranger.cookie, `?join=${encodeURIComponent(joinSlug)}`),
-          stranger.userId,
-        ),
-      ).toBe(true);
-      expect(await mayWatch(upgrade(id, creator.cookie), creator.userId)).toBe(true);
+        // A seat is let in without being asked whether it may watch.
+        mayWatch.mockClear();
+        expect(await open(opponent)).toEqual([101, ""]);
+        expect(mayWatch).not.toHaveBeenCalled();
+        expect(instance["ctx"].getWebSockets()).toHaveLength(3);
+      } finally {
+        await closeHost(instance);
+      }
     });
   });
 
@@ -233,38 +274,319 @@ describe("how many sockets one person keeps on a match", () => {
   });
 });
 
-describe("a fogged match's past", () => {
-  it("is not read to somebody holding no seat", async () => {
-    // The outline alone would say which seat acted when, which is all a
-    // fogged match keeps from a watcher.
-    const setup = { matchId: matchId(), fogEnabled: true } as unknown as MatchSetup;
+describe("somebody watching a fogged match", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is sent nothing as the seats act, and no board or unit on opening the match", () => {
+    const { watched, opening } = playFogTurn();
+    // Nothing at all, so neither how many actions a seat takes nor when.
+    expect(watched.length).toBeGreaterThan(0);
+    for (const message of watched) {
+      expect(message).toBeUndefined();
+    }
+    // The board is null, as its type says, not left out.
+    expect(opening).toEqual({ gameState: null });
+    expect(unitsIn([watched, opening])).toEqual([]);
+  });
+
+  it("opens on the map alone, told the match is fogged, with null for the board", async () => {
+    const { setup, events } = playFogTurn();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-
     await runInDurableObject(stub, async (instance) => {
-      const loadReview = vi.fn(() => null);
-      instance["loadReview"] = loadReview;
-      const sent: unknown[] = [];
-      const ws = { send: (text: string) => sent.push(JSON.parse(text)) } as unknown as WebSocket;
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        // The match lets this watcher in; who may watch is tested apart.
+        instance["mayWatch"] = async () => true;
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "watcher",
+          setup,
+        );
+        const sent = host.sent();
+        const opening = sent.find((message) => message.type === "initialBoard");
+        expect(opening).toMatchObject({ type: "initialBoard", gameState: null });
+        expect(sent).toContainEqual({ type: "spectatorNotice", fogActive: true });
+        expect(sent).toContainEqual(
+          expect.objectContaining({ type: "connected", slotIndex: null }),
+        );
+        expect(unitsIn(sent)).toEqual([]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
 
-      instance["handleReviewRequest"](ws, { type: "reviewOutline" }, setup, null);
-      instance["handleReviewRequest"](ws, { type: "reviewSeek", index: 0 }, setup, null);
-      instance["handleReviewRequest"](
-        ws,
-        { type: "reviewSummaries", first: 1, last: 3 },
-        setup,
-        null,
-      );
+  it("is sent the clock as a turn ends, and not as a seat acts within it", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        // Orange Star has ended its turn: Blue Moon is on the move.
+        instance["appendEvent"]({ kind: "action", payload: events[0]! });
+        // The match lets this watcher in; who may watch is tested apart.
+        instance["mayWatch"] = async () => true;
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "watcher",
+          setup,
+        );
+        expect(host.sent()).toContainEqual(
+          expect.objectContaining({ type: "clock", activeSlot: 1 }),
+        );
+        host.clear();
+
+        const seat = socket(1, "user_bm");
+        const [, ...blueTurn] = events;
+        for (const event of blueTurn) {
+          await instance.webSocketMessage(seat.ws, JSON.stringify(event.command));
+        }
+        expect(seat.sent).toEqual([]);
+        // Nothing for the moves, which would say when Blue Moon acted; the
+        // turn's end hands the turn on, and every connection is told.
+        expect(host.sent()).toEqual([expect.objectContaining({ type: "clock", activeSlot: 0 })]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is refused every reading of the past, and the match is not rebuilt to say so", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const rebuild = vi.spyOn(instance as unknown as { loadReview(): unknown }, "loadReview");
+      const { ws, sent } = socket(null, "watcher");
+      for (const question of [
+        { type: "reviewOutline" },
+        { type: "reviewSeek", index: 2 },
+        { type: "reviewSeek", index: null },
+        { type: "reviewSummaries", first: 1, last: 5 },
+      ]) {
+        await instance.webSocketMessage(ws, JSON.stringify(question));
+      }
+      const refused = (request: string) => ({ type: "reviewFailed", request, reason: "refused" });
       expect(sent).toEqual([
-        { type: "reviewFailed", request: "reviewOutline", message: REVIEW_REFUSED },
-        { type: "reviewFailed", request: "reviewSeek", message: REVIEW_REFUSED },
+        refused("reviewOutline"),
+        refused("reviewSeek"),
+        refused("reviewSeek"),
         // Its log has nothing to say either, and saying so is not a failure.
-        emptySummaries(null, false),
+        { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
       ]);
-      expect(loadReview).not.toHaveBeenCalled();
+      expect(rebuild).not.toHaveBeenCalled();
 
-      // A seat reads its own past as before.
-      instance["handleReviewRequest"](ws, { type: "reviewOutline" }, setup, 0);
-      expect(loadReview).toHaveBeenCalledOnce();
+      // A seat of the same match is answered as before.
+      const seat = socket(0, "user_os");
+      await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      expect(seat.sent[0]).toMatchObject({ type: "reviewState", index: 2 });
+      expect((seat.sent[0] as { observation: unknown }).observation).not.toBeNull();
+    });
+  });
+
+  it("is still shown an open match's board on reading it back", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const { ws, sent } = socket(null, "watcher");
+      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      const [state] = sent as { observation: { units: unknown[] } | null }[];
+      expect(state?.observation?.units.length).toBeGreaterThan(0);
+      // A jump carries no action, and says so with null rather than leaving
+      // the field out.
+      expect(state).toHaveProperty("transition", null);
+    });
+  });
+
+  it("is refused the outline and every moment by the review itself", () => {
+    // Who acted when, and how long the log is, are what a fogged match keeps
+    // from somebody watching: the engine refuses them, not only the host.
+    const { setup, events } = playFogTurn();
+    const review = new WasmMatchReview(setup, events);
+    try {
+      expect(review.mayRead(null)).toBe(false);
+      expect(review.outline(null)).toBeUndefined();
+      for (const index of [0, 2, events.length]) {
+        expect(review.seek(index, null)).toBeUndefined();
+      }
+      // A seat the match does not have is refused alike, not an error.
+      expect(review.mayRead(7)).toBe(false);
+      expect(review.outline(7)).toBeUndefined();
+      expect(review.seek(2, 7)).toBeUndefined();
+      expect(review.mayRead(0)).toBe(true);
+      expect(review.outline(0)?.boundaries).toHaveLength(events.length + 1);
+      expect(review.seek(2, 1)).toMatchObject({ index: 2, latestIndex: events.length });
+    } finally {
+      review.free();
+    }
+  });
+
+  it("is refused by the review when the host's own check lets the question through", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    // The host's early answer, which would spare the rebuild, says yes.
+    vi.spyOn(WasmMatch.prototype, "showsWatchers").mockReturnValue(true);
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const { ws, sent } = socket(null, "watcher");
+      for (const question of [
+        { type: "reviewOutline" },
+        { type: "reviewSeek", index: 2 },
+        { type: "reviewSeek", index: null },
+        { type: "reviewSummaries", first: 1, last: 5 },
+      ]) {
+        await instance.webSocketMessage(ws, JSON.stringify(question));
+      }
+      const refused = (request: string) => ({ type: "reviewFailed", request, reason: "refused" });
+      expect(sent).toEqual([
+        refused("reviewOutline"),
+        refused("reviewSeek"),
+        refused("reviewSeek"),
+        { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
+      ]);
+    });
+  });
+
+  it("is answered by the engine's rule on every path, not by the match's settings", async () => {
+    // An open match whose engine says it shows watchers nothing: the host
+    // has to ask the engine on connecting and on every question of the past,
+    // and never decide from the setup's fog flag.
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const rule = vi.spyOn(WasmMatch.prototype, "showsWatchers").mockReturnValue(false);
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        instance["mayWatch"] = async () => true;
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "watcher",
+          setup,
+        );
+        const sent = host.sent();
+        expect(sent.find((message) => message.type === "initialBoard")).toMatchObject({
+          gameState: null,
+        });
+        expect(sent).toContainEqual({ type: "spectatorNotice", fogActive: true });
+
+        const rebuild = vi.spyOn(instance as unknown as { loadReview(): unknown }, "loadReview");
+        const { ws, sent: answers } = socket(null, "watcher");
+        for (const question of [
+          { type: "reviewOutline" },
+          { type: "reviewSeek", index: 2 },
+          { type: "reviewSummaries", first: 1, last: 5 },
+        ]) {
+          await instance.webSocketMessage(ws, JSON.stringify(question));
+        }
+        expect(answers).toEqual([
+          { type: "reviewFailed", request: "reviewOutline", reason: "refused" },
+          { type: "reviewFailed", request: "reviewSeek", reason: "refused" },
+          { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
+        ]);
+        expect(rebuild).not.toHaveBeenCalled();
+        expect(rule).toHaveBeenCalled();
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("a match that is not set up yet", () => {
+  it("refuses a question about its past as that question, and an order as an error", async () => {
+    // The page reads an untied error as its own move refused, and undoes it.
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      const { ws, sent } = socket(0, "someone");
+      for (const message of [
+        { type: "reviewSeek", index: 1 },
+        { type: "reviewOutline" },
+        { type: "reviewSummaries", first: 1, last: 2 },
+        { type: "endTurn" },
+      ]) {
+        await instance.webSocketMessage(ws, JSON.stringify(message));
+      }
+      expect(sent).toEqual([
+        { type: "reviewFailed", request: "reviewSeek", reason: "refused" },
+        { type: "reviewFailed", request: "reviewOutline", reason: "refused" },
+        // A match with no log will not say a run of it, which is no failure.
+        { type: "reviewSummaries", slotIndex: 0, outcome: "withheld" },
+        { type: "error", message: "match not initialized" },
+      ]);
+    });
+  });
+});
+
+describe("what everyone connected is sent of one action", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is each message written once, and the board sent a watcher once", async () => {
+    const setup = fogSetup(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        instance["mayWatch"] = async () => true;
+        for (const watcher of ["watcher-1", "watcher-2", "watcher-3"]) {
+          await instance["handleWebSocketUpgrade"](
+            new Request("https://awbrn.test/ws"),
+            watcher,
+            setup,
+          );
+        }
+        // Two tabs of the seat on the move.
+        for (let tab = 0; tab < 2; tab += 1) {
+          await instance["handleWebSocketUpgrade"](
+            new Request("https://awbrn.test/ws"),
+            "user_os",
+            setup,
+          );
+        }
+        host.clear();
+
+        const stringify = vi.spyOn(JSON, "stringify");
+        const seat = socket(0, "user_os");
+        await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "endTurn" }));
+        const written = (type: string) =>
+          stringify.mock.calls.filter(
+            ([value]) => (value as { type?: unknown } | null)?.type === type,
+          ).length;
+        expect(written("spectatorState")).toBe(1);
+        expect(written("playerUpdate")).toBe(1);
+
+        const sent = host.sent();
+        const watched = sent.filter((message) => message.type === "spectatorState");
+        expect(watched).toHaveLength(3);
+        expect(sent.filter((message) => message.type === "playerUpdate")).toHaveLength(2);
+        // The public board goes once, as the action's post-state, beside
+        // whose turn it is.
+        expect(Object.keys(watched[0]!).sort()).toEqual([
+          "activePlayerSlot",
+          "day",
+          "phase",
+          "players",
+          "transition",
+          "type",
+        ]);
+        expect(watched[0]).toMatchObject({ activePlayerSlot: 1 });
+      } finally {
+        await closeHost(instance);
+      }
     });
   });
 });

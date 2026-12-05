@@ -749,22 +749,22 @@ pub enum CameraCommand {
     FitNewBoard,
     /// Zoom to `scale`, centered on `tile` when one is given. The scale lands
     /// on the nearest resting scale.
+    ///
+    /// The page does not send it; tests and the scene baselines set a view
+    /// with it.
     ZoomTo { scale: f32, tile: Option<Pos> },
     /// Move the view to `tile` at the same scale, sliding there when `ease`.
-    /// Near the map's edge the view stops at the edge, as [`Self::Focus`]
+    /// Near the map's edge the view stops at the edge, as [`FocusBoardOn`]
     /// does, rather than centering the tile.
     CenterOn { tile: Pos, ease: bool },
-    /// Bring `world` into view as [`FocusBoardOn`] does, kept from looking
-    /// past the map the same way, landing this frame unless `ease`. Reduced
-    /// motion lands it either way.
-    Focus { world: Vec2, ease: bool },
     /// Rest the view at `center`, as [`frame_army`] chose it, kept within the
     /// slack a drag may rest in, landing this frame unless `ease`. Reduced
     /// motion lands it either way.
     Frame { center: Vec2, ease: bool },
-    /// Bring `world` into view as [`Self::Focus`] does, sliding there over
-    /// `secs`, as a replay played faster follows its actions faster. Zero
-    /// lands it this frame, and so does reduced motion.
+    /// Bring `world` into view as [`FocusBoardOn`] does, kept from looking
+    /// past the map the same way, sliding there over `secs`, as a replay
+    /// played faster follows its actions faster. Zero lands it this frame,
+    /// and so does reduced motion.
     Follow { world: Vec2, secs: f32 },
     /// Go back to the view the last [`Self::FitBoard`] or [`Self::ZoomTo`]
     /// left. Nothing happens when there is none.
@@ -1912,10 +1912,6 @@ fn apply_camera_commands(
                     continue;
                 };
                 let target = focus_from(current.center, center, game_map, viewport, current.scale);
-                head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
-            }
-            CameraCommand::Focus { world, ease } => {
-                let target = focus_from(current.center, world, game_map, viewport, current.scale);
                 head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
             }
             CameraCommand::Frame { center, ease } => {
@@ -4266,33 +4262,6 @@ mod tests {
             camera_destination(app.world()).map(|pose| pose.center),
             Some(to)
         );
-    }
-
-    #[test]
-    fn a_focus_command_cuts_or_slides_and_stays_on_the_map() {
-        // As in the test below: the 10x10 map fits across at 2x and is
-        // cropped down.
-        let mut app = camera_command_app(test_viewport(400, 300), test_map(10, 10));
-
-        send(
-            &mut app,
-            CameraCommand::Focus {
-                world: Vec2::new(-64.0, 80.0),
-                ease: false,
-            },
-        );
-        assert_eq!(goal(&app), None);
-        assert_eq!(camera_pose(&mut app).center, Vec2::new(0.0, 13.0));
-
-        send(
-            &mut app,
-            CameraCommand::Focus {
-                world: Vec2::new(30.0, -80.0),
-                ease: true,
-            },
-        );
-        assert_eq!(goal(&app), Some(Vec2::new(0.0, -13.0)));
-        assert_eq!(camera_pose(&mut app).center, Vec2::new(0.0, 13.0));
     }
 
     #[test]
