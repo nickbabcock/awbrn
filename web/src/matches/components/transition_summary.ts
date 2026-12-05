@@ -13,15 +13,17 @@ import { unitName } from "#/matches/unit_rules.ts";
 /**
  * Who a line is said to. A seat calls its own units "your". Somebody watching
  * holds none, though the board they are shown is addressed to a seat, so they
- * are told whose each unit in a fight is by its army's name instead.
+ * are told whose each unit in a fight is by its player's name instead: a
+ * seat, too, of another's unit beside one of its own of the same kind.
+ *
+ * `nameOf` names the player who owns a unit. Without it, as on the host, which
+ * knows no player's name, a line that names an owner carries the owner for
+ * the page to name (`ActionSummary.objectOwner`).
  */
-export type Viewer =
-  | { type: "seat" }
-  | {
-      type: "watcher";
-      /** The name of the army that owns a unit, such as "Orange Star". */
-      armyOf: (owner: PlayerId) => string | null;
-    };
+export type Viewer = {
+  type: "seat" | "watcher";
+  nameOf?: (owner: PlayerId) => string | null;
+};
 
 /** A line said to the seat the board was addressed to. */
 export const SEAT: Viewer = { type: "seat" };
@@ -74,12 +76,26 @@ export function seenActionSummary(
     tile: position === null ? null : { x: position[0], y: position[1] },
   });
 
+  // A unit hidden on its path stopped it short: whatever it was sent to do,
+  // it stood where it was stopped, and did nothing else.
+  if (mover !== null && events.some((event) => event.type === "movement-stopped")) {
+    return at(mover.kind, "Stopped", mover.to);
+  }
+
   const outcome = seenActionOutcome(action, pre, viewer);
   if (outcome?.type === "attack") {
     const { attacker, defender } = outcome;
     const verb = defender.isDestroyed ? "Destroyed" : attacker.isDestroyed ? "Lost to" : "Attacked";
     const tile = outcome.tile && ([outcome.tile.x, outcome.tile.y] as const);
-    return at(attacker.kind ?? mover?.kind ?? null, verb, tile, sideName(defender));
+    const shooter = attacker.kind ?? mover?.kind ?? null;
+    // A seat names whose another's unit is only beside one of its own of the
+    // same kind; somebody watching, always.
+    const isOwnerNamed = viewer.type === "watcher" || defender.kind === shooter;
+    const target = sideName(defender, viewer, isOwnerNamed);
+    return {
+      ...at(shooter, verb, tile, target.words),
+      ...(target.owner === undefined ? {} : { objectOwner: target.owner }),
+    };
   }
   // Fire from a unit the seat cannot see lands on one of its own, which is
   // all it is shown: what was hit, and what is left of it.
@@ -87,7 +103,7 @@ export function seenActionSummary(
     const tile = outcome.tile && ([outcome.tile.x, outcome.tile.y] as const);
     return {
       ...at(null, outcome.unit.isDestroyed ? "Destroyed" : "Hit", tile),
-      subject: sideName(outcome.unit),
+      subject: sideName(outcome.unit, viewer, false).words,
     };
   }
 
@@ -267,13 +283,56 @@ export function seenActionSummary(
 /**
  * How a viewer names a unit on one side of a fight: its kind, and whose it
  * is. A seat always names one of its own; another it did not see is "a unit".
- * Somebody watching is told its army.
+ * Where `isOwnerNamed`, another's is named by its player, or left for the
+ * page to name where the viewer has no names (`owner`).
  */
-function sideName(side: CombatSide): string {
+function sideName(
+  side: CombatSide,
+  viewer: Viewer,
+  isOwnerNamed: boolean,
+): { words: string; owner?: PlayerId } {
   const kind = side.kind === null ? "unit" : unitName(side.kind);
-  if (side.isOwn) return `your ${kind}`;
-  if (side.kind === null) return "a unit";
-  return side.army === undefined ? kind : `${side.army} ${kind}`;
+  if (side.isOwn) return { words: `your ${kind}` };
+  if (side.kind === null) return { words: "a unit" };
+  if (!isOwnerNamed) return { words: kind };
+  if (side.ownerName === undefined && viewer.nameOf === undefined && side.owner !== undefined) {
+    return { words: kind, owner: side.owner };
+  }
+  return { words: othersUnitName(kind, side.ownerName, viewer.type) };
+}
+
+/**
+ * A unit not the viewer's own, named by whose it is: `Misty's Tank`. One whose
+ * player is not known is the enemy's to a seat, and bare to somebody watching.
+ *
+ * The naming rule, for every line the board says or shows: a line that
+ * describes the board, as a tile, a unit read or picked up, names a unit by
+ * its army (`Blue Moon Tank`), as the board's colors show it. A line that
+ * tells an action names another's unit by its player (`Misty's Tank`), as the
+ * line's own prefix names whoever acted (`Misty: …`), and the viewer's own as
+ * `your`. The two are never mixed in one line.
+ */
+export function othersUnitName(
+  kind: string,
+  ownerName: string | null | undefined,
+  viewer: Viewer["type"],
+): string {
+  if (ownerName) return `${ownerName}'s ${kind}`;
+  return viewer === "seat" ? `enemy ${kind}` : kind;
+}
+
+/**
+ * A line from the host, which names no player, with the owner it left for
+ * the page named: `Recon` of player 1 becomes `Misty's Recon`.
+ */
+export function nameSummaryOwner(
+  summary: ActionSummary,
+  nameOf: (owner: PlayerId) => string | null,
+  viewer: Viewer["type"],
+): ActionSummary {
+  const { objectOwner, ...rest } = summary;
+  if (objectOwner === undefined || rest.object === undefined) return rest;
+  return { ...rest, object: othersUnitName(rest.object, nameOf(objectOwner), viewer) };
 }
 
 /**
@@ -548,8 +607,10 @@ export interface CombatSide {
   kind: UnitKind | null;
   /** Whether the unit is the seat's own; never, to somebody watching. */
   isOwn: boolean;
-  /** The army the unit belongs to, named to somebody watching where known. */
-  army?: string;
+  /** The player the unit belongs to, where known and not the seat. */
+  owner?: PlayerId;
+  /** That player's name, where the viewer knows names. */
+  ownerName?: string;
   /** Health before and after, 1 to 10, where the seat was shown it. */
   before: number | null;
   after: number | null;
@@ -758,11 +819,14 @@ function combatSide(
       leftAndGone(events, post, preFrom, ref.position));
   const after = isDestroyed ? undefined : unitOf(post, ref, null);
   const owner = (after ?? before)?.owner;
-  const army = viewer.type === "watcher" && owner !== undefined ? viewer.armyOf(owner) : null;
+  const isOwn = viewer.type === "seat" && ref.type === "friendly";
+  const other = isOwn ? undefined : owner;
+  const ownerName = other === undefined ? null : (viewer.nameOf?.(other) ?? null);
   return {
     kind: after?.kind ?? before?.kind ?? null,
-    isOwn: viewer.type === "seat" && ref.type === "friendly",
-    ...(army === null ? {} : { army }),
+    isOwn,
+    ...(other === undefined ? {} : { owner: other }),
+    ...(ownerName === null ? {} : { ownerName }),
     before: before ? shownHealth(before) : null,
     after: isDestroyed ? 0 : after ? shownHealth(after) : null,
     isDestroyed,

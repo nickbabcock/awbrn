@@ -27,6 +27,12 @@ impl BoardReview {
     pub fn is_active(&self) -> bool {
         self.active
     }
+
+    /// A board being read, as a test finds one.
+    #[cfg(test)]
+    pub(crate) fn reading() -> Self {
+        Self { active: true }
+    }
 }
 
 /// The viewer asked to read an earlier moment.

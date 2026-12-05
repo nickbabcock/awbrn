@@ -104,6 +104,10 @@ export interface BoardMenuShellProps {
    * rather than sharing one.
    */
   inlineSize?: string;
+  /** The least it is drawn at, where `inlineSize` lets its content decide. */
+  minInlineSize?: string;
+  /** The most it is drawn at, where `inlineSize` lets its content decide. */
+  maxInlineSize?: string;
   /**
    * The menu's contents. `spriteScale` is the only thing that differs between a
    * menu read at arm's length with a mouse and one pressed with a thumb.
@@ -142,6 +146,8 @@ function BoardAnchoredMenu({
   children,
   inlineSize,
   label,
+  maxInlineSize,
+  minInlineSize,
   onDismiss,
   onPressOutside = onDismiss,
   onRestoreFocus,
@@ -169,6 +175,8 @@ function BoardAnchoredMenu({
       anchorTile={anchorTile}
       inlineSize={inlineSize}
       label={label}
+      maxInlineSize={maxInlineSize}
+      minInlineSize={minInlineSize}
       ref={menuRef}
       role="dialog"
       xstyle={styles.anchoredMenu}
@@ -199,6 +207,10 @@ export interface BoardAnchoredPanelProps {
   anchorClearance?: AnchorClearance;
   children: ReactNode;
   inlineSize?: string;
+  /** The least it is drawn at, where `inlineSize` lets its content decide. */
+  minInlineSize?: string;
+  /** The most it is drawn at, where `inlineSize` lets its content decide. */
+  maxInlineSize?: string;
   /** Names the panel for assistive technology. */
   label?: string;
   ref?: RefObject<HTMLElement | null>;
@@ -227,6 +239,8 @@ export function BoardAnchoredPanel({
   children,
   inlineSize,
   label,
+  maxInlineSize,
+  minInlineSize,
   ref,
   role,
   target,
@@ -325,6 +339,8 @@ export function BoardAnchoredPanel({
         styles.boardMenu,
         xstyle,
         inlineSize ? styles.panelInlineSize(inlineSize) : null,
+        minInlineSize ? styles.panelMinInlineSize(minInlineSize) : null,
+        maxInlineSize ? styles.panelMaxInlineSize(maxInlineSize) : null,
         isPlaced ? null : styles.panelUnplaced,
       ]}
     >
@@ -746,6 +762,8 @@ const styles = stylex.create({
     minBlockSize: 0,
   },
   panelInlineSize: (inlineSize: string) => ({ inlineSize }),
+  panelMinInlineSize: (minInlineSize: string) => ({ minInlineSize }),
+  panelMaxInlineSize: (maxInlineSize: string) => ({ maxInlineSize }),
   panelUnplaced: {
     opacity: 0,
   },

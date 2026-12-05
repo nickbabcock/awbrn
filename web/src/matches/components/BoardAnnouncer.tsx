@@ -1,20 +1,25 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
+import { getFactionByCode } from "#/factions.ts";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
 import {
   cursorWords,
+  letGoWords,
   playbackWords,
+  passesTurn,
   replayMomentWords,
   refusalWords,
   scaleWords,
   seenActionWords,
+  selectionWords,
+  touchAimWords,
   turnBegan,
   turnPassedWords,
   turnWords,
 } from "#/matches/components/board_announcements.ts";
 import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
-import type { HoveredTile } from "#/wasm/awbrn_wasm.js";
+import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
 import { canZoomWay, markZoomAsked, ZoomNews } from "#/matches/components/zoom_asks.ts";
 
@@ -33,7 +38,91 @@ export function BoardAnnouncer() {
   useSettledScale();
   useRefusals();
   useCursor();
+  useKeyedSelection();
+  useSteppingBack();
   return null;
+}
+
+/**
+ * How long after a key the board answers with a unit picked up for that key
+ * to have picked it up.
+ */
+const PICK_UP_MS = 600;
+
+/**
+ * A unit the keyboard picks up, said with the reach the board draws for it.
+ * A press on the board lights the same reach and the pointer is on the unit;
+ * a key's pick-up is otherwise silent, the cursor having said the tile when
+ * it got there. Reading a unit that is not the seat's to command shows the
+ * same reach, and is said the same way.
+ */
+function useKeyedSelection() {
+  const inspected = useGameStore((state) => state.inspectedUnit);
+  const announce = useAnnounce({ hasReplace: true });
+  const askedAt = useRef(-Infinity);
+  const previous = useRef(inspected);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isBoard(event.target) && (event.key === "Enter" || event.key === " ")) {
+        askedAt.current = performance.now();
+      }
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = inspected;
+    if (inspected === null || performance.now() - askedAt.current > PICK_UP_MS) return;
+    // The same unit read again, its reach redrawn, was not picked up.
+    if (
+      before !== null &&
+      before.unit === inspected.unit &&
+      before.factionCode === inspected.factionCode
+    ) {
+      return;
+    }
+    askedAt.current = -Infinity;
+    announce(selectionWords(inspected, readArmy(inspected)));
+  }, [announce, inspected]);
+}
+
+/**
+ * The army a unit picked up is named by: none for the army whose turn it is,
+ * whose unit is commanded, and its own for any other, whose unit is read, as
+ * the cursor names it.
+ */
+function readArmy(inspected: InspectedUnitReadout): string | null {
+  const roster = useGameStore.getState().playerRoster;
+  const mover = roster?.players.find((player) => player.playerId === roster.activePlayerId);
+  const isMovers =
+    mover !== undefined &&
+    [mover.factionCode, mover.displayFactionCode, mover.actualFactionCode].includes(
+      inspected.factionCode,
+    );
+  return isMovers ? null : (getFactionByCode(inspected.factionCode)?.displayName ?? null);
+}
+
+/**
+ * A step back, said: Escape, Back or the close key putting the orders away,
+ * and Escape letting the unit go. Both are otherwise silent, and the orders
+ * closing takes the keyboard back to the board without a word. The engine
+ * says which were a step back: an order chosen closes the orders and lets
+ * its unit go once it has acted, and says itself.
+ */
+function useSteppingBack() {
+  const stepBacks = useGameStore((state) => state.stepBacks);
+  const announce = useAnnounce({ hasReplace: true });
+  const said = useRef(stepBacks);
+  useEffect(() => {
+    const before = said.current;
+    said.current = stepBacks;
+    // Both are said when one report brings both.
+    const ordersClosed = stepBacks.orders !== before.orders;
+    const letGo = stepBacks.units === before.units ? null : stepBacks.letGo;
+    if (!ordersClosed && letGo === null) return;
+    announce(letGoWords(ordersClosed, letGo && { unit: letGo.unit, army: readArmy(letGo) }));
+  }, [announce, stepBacks]);
 }
 
 /**
@@ -171,6 +260,10 @@ function useCursor() {
   const tile = useGameStore((state) => state.hoveredTile);
   const announce = useAnnounce({ hasReplace: true });
   const isKeyed = useRef(false);
+  /** When Enter or Space was last pressed on the board. */
+  const pressedAt = useRef(-Infinity);
+  /** What the board had open, held, refused and played as that key came down. */
+  const pressedOn = useRef<readonly unknown[]>([]);
   useEffect(() => {
     // The finger down on the board, while it stays one tap, and what the
     // board had open and had played when it came down.
@@ -180,11 +273,18 @@ function useCursor() {
       y: number;
       orders: unknown;
       build: unknown;
+      aim: unknown;
+      held: unknown;
       moments: number;
     } | null = null;
     let timer: number | undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (isBoard(event.target)) isKeyed.current = true;
+      if (!isBoard(event.target)) return;
+      isKeyed.current = true;
+      if (event.key === "Enter" || event.key === " ") {
+        pressedAt.current = performance.now();
+        pressedOn.current = boardAnswers();
+      }
     };
     const onPointer = () => (isKeyed.current = false);
     const onDown = (event: PointerEvent) => {
@@ -200,6 +300,8 @@ function useCursor() {
               y: event.clientY,
               orders: state.unitActions,
               build: state.productionOptions,
+              aim: state.attackPreview?.forecast === undefined ? null : state.attackPreview,
+              held: state.inspectedUnit,
               moments: state.momentCount,
             }
           : null;
@@ -216,7 +318,12 @@ function useCursor() {
     // A tap says its tile once the board has taken it, as a key's arrival
     // does, unless the tap did more than point. A tap the board refused says
     // why, with the tile. One that opened orders or a factory's list is said
-    // by the window it opened, and one that set an order going by the action.
+    // by the window it opened. One made with orders open, or with an aim
+    // taken, answered them: it fired, aimed a drop or put them away, and is
+    // said by the action, or by the orders. Its tile, read before the action
+    // landed, would be said after it, out of date. A tap that takes an aim
+    // says the tile and that a second tap there fires; one that picks a unit
+    // up says the unit and its reach.
     const onUp = (event: PointerEvent) => {
       if (press?.id !== event.pointerId) return;
       const down = press;
@@ -228,7 +335,10 @@ function useCursor() {
           (state.unitActions !== null && state.unitActions !== down.orders) ||
           (state.productionOptions !== null && state.productionOptions !== down.build) ||
           document.activeElement?.closest('[role="dialog"]') != null;
+        const aim = state.attackPreview?.forecast === undefined ? null : state.attackPreview;
+        const isAiming = aim !== null && aim !== down.aim;
         if (
+          (!isAiming && (down.orders !== null || down.aim !== null)) ||
           state.hoveredTile === null ||
           (state.refusal?.count ?? 0) !== refused ||
           opened ||
@@ -236,7 +346,14 @@ function useCursor() {
         ) {
           return;
         }
-        announce(cursorWords(state.hoveredTile));
+        // A tap that picks a unit up says it as a key's pick-up does.
+        const picked = state.inspectedUnit;
+        if (!isAiming && picked !== null && picked !== down.held) {
+          announce(selectionWords(picked, readArmy(picked)));
+          return;
+        }
+        const words = cursorWords(state.hoveredTile);
+        announce(isAiming ? touchAimWords(words) : words);
       }, CURSOR_SETTLE_MS);
     };
     const onCancel = () => (press = null);
@@ -271,14 +388,50 @@ function useCursor() {
   }, [tile]);
   useEffect(() => {
     if (tile === null || arrived.current !== tile) return;
-    const timer = window.setTimeout(() => {
+    // A key that acted on the tile before its line was said, as Enter picking
+    // up a unit, is answered by what it did: the tile is not said after it.
+    // One that did nothing there, as Enter on an empty plain, leaves it said.
+    const since = performance.now();
+    let timer: number | undefined;
+    const settle = () => {
+      const pressed = pressedAt.current;
+      if (pressed >= since) {
+        if (isAnswered(pressedOn.current)) return;
+        // A key pressed late in the wait may not be answered yet: it gets the
+        // same wait from its own press before the tile is said.
+        const left = pressed + CURSOR_SETTLE_MS - performance.now();
+        if (left > 0) {
+          timer = window.setTimeout(settle, left);
+          return;
+        }
+      }
       const shown = useGameStore.getState().hoveredTile;
       if (shown === tile && isKeyed.current && isBoard(document.activeElement)) {
         announce(cursorWords(tile));
       }
-    }, CURSOR_SETTLE_MS);
+    };
+    timer = window.setTimeout(settle, CURSOR_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [announce, tile]);
+}
+
+/** What the board has open, held, refused and played, as the store holds each. */
+function boardAnswers(): readonly unknown[] {
+  const state = useGameStore.getState();
+  return [
+    state.unitActions,
+    state.productionOptions,
+    state.attackPreview,
+    state.inspectedUnit,
+    state.refusal,
+    state.momentCount,
+    state.stepBacks,
+  ];
+}
+
+/** Whether the board has answered a key since `before` was read from it. */
+function isAnswered(before: readonly unknown[]): boolean {
+  return boardAnswers().some((answer, index) => answer !== before[index]);
 }
 
 /** Whether this is the board's canvas. */
@@ -394,6 +547,8 @@ export function useMomentAnnouncer(
   outline: readonly LogBoundary[] | null,
   nameOf: (playerId: number | null) => string | null,
   isQuiet = false,
+  /** The seat reading back, whose own actions and turns are said as its own. */
+  viewerSlot: number | null = null,
 ) {
   const announce = useAnnounce({ hasReplace: true });
   const last = useRef<ReplayAt | null>(null);
@@ -408,15 +563,21 @@ export function useMomentAnnouncer(
     const { outline: lines, nameOf: name, position: now } = latest.current;
     if (now === null) return;
     const boundary = lines?.[now.index];
-    const turnHolder = turnBegan(from, now) ? name(now.activePlayerId ?? null) : null;
+    // A turn began on the way if the seat changed, or the day did. A step
+    // that passes the turn always says whose it became, however it was come
+    // to, so the same step always reads the same.
+    const holder = now.activePlayerId ?? null;
+    const isPassed = boundary?.summary ? passesTurn(boundary.summary.verb) : false;
+    const holderName = isPassed || turnBegan(from, now) ? name(holder) : null;
+    const isOwn = (slot: number | null) => viewerSlot !== null && slot === viewerSlot;
     announce(
       replayMomentWords({
         index: now.index,
         total: now.total,
         day: now.day,
         summary: boundary?.summary ?? null,
-        actor: boundary ? name(boundary.actingSlot) : null,
-        turnHolder,
+        actor: boundary && !isOwn(boundary.actingSlot) ? name(boundary.actingSlot) : null,
+        turnHolder: holderName === null ? null : { name: holderName, isViewer: isOwn(holder) },
         isDaySaid: now.index !== from.index + 1,
         isPositionSaid: !isScrubberFocused(),
       }),

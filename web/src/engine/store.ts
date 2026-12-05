@@ -45,6 +45,13 @@ interface GameState {
   plannerSelection: PlannerSelectedUnit | null;
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
+  /**
+   * A press of Whole map the engine has not answered yet: the engine's count
+   * of asks when it was pressed (`BoardView.wholeMapAsks`), or null. It is
+   * the board's, and goes with it: the next match's board opens as a fresh
+   * load would, not still asking for the whole map.
+   */
+  wholeMapAsked: number | null;
   /** The last tile the board would not send a unit to, and why, or null. */
   refusal: BoardRefusal | null;
   /**
@@ -54,6 +61,8 @@ interface GameState {
   moment: (BoardMoment & { count: number }) | null;
   /** How many moments every board so far has marked. */
   momentCount: number;
+  /** What the player's step backs have put away, every board so far. */
+  stepBacks: BoardStepBacks;
 }
 
 /**
@@ -65,6 +74,20 @@ export interface BoardRefusal {
   y: number;
   reason: RefusalReason;
   count: number;
+}
+
+/**
+ * What step backs put away, as the engine reported them. Counted rather
+ * than kept as the last, so the orders and the unit put away together are
+ * both told.
+ */
+export interface BoardStepBacks {
+  /** How many closed the orders. */
+  orders: number;
+  /** How many let a unit go. */
+  units: number;
+  /** The unit the last of those let go, as it was read. */
+  letGo: InspectedUnitReadout | null;
 }
 
 interface GameActions {
@@ -82,10 +105,12 @@ interface GameActions {
   setAreaStrikes: (areaStrikes: AreaStrikesPreviewed | null) => void;
   setPlannerSelection: (plannerSelection: PlannerSelectedUnit | null) => void;
   setBoardView: (boardView: BoardView | null) => void;
+  setWholeMapAsked: (wholeMapAsked: number | null) => void;
   refuse: (refusal: Omit<BoardRefusal, "count">) => void;
   markMoment: (moment: BoardMoment) => void;
   /** Forget the last moment: the board it was marked on is gone. */
   clearMoment: () => void;
+  stepBack: (letGo: InspectedUnitReadout | null) => void;
   reset: () => void;
 }
 
@@ -104,9 +129,11 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
+  wholeMapAsked: null,
   refusal: null,
   moment: null,
   momentCount: 0,
+  stepBacks: { orders: 0, units: 0, letGo: null },
   actions: {
     setCurrentDay: (day) => set({ currentDay: day }),
     setPlayerRoster: (playerRoster) => set({ playerRoster }),
@@ -122,6 +149,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setAreaStrikes: (areaStrikes) => set({ areaStrikes }),
     setPlannerSelection: (plannerSelection) => set({ plannerSelection }),
     setBoardView: (boardView) => set({ boardView }),
+    setWholeMapAsked: (wholeMapAsked) => set({ wholeMapAsked }),
     refuse: (refusal) =>
       set((state) => ({ refusal: { ...refusal, count: (state.refusal?.count ?? 0) + 1 } })),
     markMoment: (moment) =>
@@ -132,6 +160,14 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     // The count goes on, so a moment on the next board is told apart from
     // one a page saw on the last.
     clearMoment: () => set((state) => (state.moment === null ? state : { moment: null })),
+    // The counts go on across boards, as the moments' does.
+    stepBack: (letGo) =>
+      set(({ stepBacks }) => ({
+        stepBacks:
+          letGo === null
+            ? { ...stepBacks, orders: stepBacks.orders + 1 }
+            : { ...stepBacks, units: stepBacks.units + 1, letGo },
+      })),
     reset: () =>
       set({
         currentDay: 1,
@@ -148,6 +184,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
         areaStrikes: null,
         plannerSelection: null,
         boardView: null,
+        wholeMapAsked: null,
         refusal: null,
         moment: null,
       }),

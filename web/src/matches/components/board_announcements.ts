@@ -2,7 +2,11 @@ import type { RefusalReason, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { getFactionByCode } from "#/factions.ts";
 import { unitName } from "#/matches/unit_rules.ts";
 import type { ActionSummary } from "#/matches/components/turn_log.ts";
-import type { CombatSide, SeenOutcome } from "#/matches/components/transition_summary.ts";
+import {
+  othersUnitName,
+  type CombatSide,
+  type SeenOutcome,
+} from "#/matches/components/transition_summary.ts";
 
 /**
  * What the board says to a screen reader. The board is a canvas, so anything
@@ -26,7 +30,8 @@ export function turnPassedWords(
 ): string {
   const now = turnWords(to);
   if (from === null) return now;
-  return from.isViewer ? `Turn ended. ${now}` : `${from.name} ended the turn. ${now}`;
+  const ended = `Ended the turn. ${now}`;
+  return from.isViewer ? ended : `${from.name}: ${ended}`;
 }
 
 /**
@@ -69,6 +74,11 @@ export function playbackWords(
   return null;
 }
 
+/** Whether an action with this log verb passes the turn to the next army. */
+export function passesTurn(verb: string): boolean {
+  return verb === "Ended turn" || verb === "Ran out of time";
+}
+
 /**
  * Where a replay has landed, said once it holds still: the action that
  * reached it, as its log line says it; the turn that began on the way, if one
@@ -79,10 +89,13 @@ export function replayMomentWords(moment: {
   total: number;
   day: number;
   summary: ActionSummary | null;
-  /** Who took the action reaching this moment. */
+  /**
+   * Who took the action reaching this moment, or null for the seat's own,
+   * said bare as it was when it was taken.
+   */
   actor: string | null;
   /** Whose turn began on the way here, or null when the turn is the same. */
-  turnHolder: string | null;
+  turnHolder: { name: string; isViewer: boolean } | null;
   /** Whether the day is news: after a jump, rather than a step. */
   isDaySaid: boolean;
   /** Whether to say `k of n`, which a focused scrubber says itself. */
@@ -90,14 +103,13 @@ export function replayMomentWords(moment: {
 }): string {
   const parts: string[] = [];
   if (moment.index === 0) parts.push("The start.");
-  // What an army did is said of it, whichever way the step went.
-  else if (moment.summary) {
-    const actor = ARMY_VERBS.has(moment.summary.verb) ? moment.actor : null;
-    parts.push(`${summaryWords(moment.summary, actor)}.`);
-  } else if (moment.actor) parts.push(`${moment.actor} acted.`);
+  // Said as it was when it was taken, whichever way the step went: another
+  // army's action with its name before it, the seat's own bare.
+  else if (moment.summary) parts.push(`${summaryWords(moment.summary, moment.actor)}.`);
+  else if (moment.actor) parts.push(`${moment.actor} acted.`);
   if (moment.turnHolder !== null) {
     // The turn says its day, so the day is not said twice.
-    parts.push(turnWords({ day: moment.day, name: moment.turnHolder, isViewer: false }));
+    parts.push(turnWords({ day: moment.day, ...moment.turnHolder }));
   } else if (moment.isDaySaid) {
     parts.push(`Day ${moment.day}.`);
   }
@@ -105,7 +117,10 @@ export function replayMomentWords(moment: {
   return parts.join(" ");
 }
 
-/** The tile under the keyboard's cursor, and the unit on it. */
+/**
+ * The tile under the keyboard's cursor, and the unit on it, named by its army:
+ * a line that describes the board (see `othersUnitName` for the naming rule).
+ */
 export function cursorWords(tile: {
   x: number;
   y: number;
@@ -122,6 +137,74 @@ export function cursorWords(tile: {
     parts.push(`${army ? `${army} ` : ""}${unitName(unit.unit)}${health}.`);
   }
   return parts.join(" ");
+}
+
+/**
+ * A unit the keyboard picked up, or read: what it is, and the reach the board
+ * now draws for it, as the tile window reads it. One of the moving army's is
+ * selected; another army's cannot be, and Enter reads it instead, lighting
+ * the same reach, so it is named by its `army` and not said to be selected.
+ *
+ * `Recon selected: move 8, range 1.` · `Artillery selected: move 5, range 2 to 3.` ·
+ * `APC selected: move 6.` · `Tank selected: already moved, range 1.` ·
+ * `Blue Moon Infantry: move 3, range 1.`
+ */
+export function selectionWords(
+  unit: {
+    unit: UnitKind;
+    movement: number;
+    moved: boolean;
+    rangeMinimum: number | undefined;
+    rangeMaximum: number | undefined;
+  },
+  army: string | null = null,
+): string {
+  const { rangeMinimum: low, rangeMaximum: high } = unit;
+  const range =
+    low === undefined || high === undefined
+      ? null
+      : low === high
+        ? `range ${high}`
+        : `range ${low} to ${high}`;
+  const reach = [unit.moved ? "already moved" : `move ${unit.movement}`, range].filter(
+    (part) => part !== null,
+  );
+  const said = reach.join(", ");
+  return army === null
+    ? `${unitName(unit.unit)} selected: ${said}.`
+    : `${army} ${unitName(unit.unit)}: ${said}.`;
+}
+
+/**
+ * What a step back put away: the orders, and then the unit, named as its
+ * pick-up named it. Said only for a step back, which is otherwise silent;
+ * an action that closes the orders says itself.
+ *
+ * `Orders closed.` · `Recon let go.` · `Blue Moon Infantry let go.` ·
+ * `Orders closed. Recon let go.`
+ */
+export function letGoWords(
+  ordersClosed: boolean,
+  unit: { unit: UnitKind; army: string | null } | null,
+): string {
+  const parts: string[] = [];
+  if (ordersClosed) parts.push("Orders closed.");
+  if (unit !== null) {
+    const name = unitName(unit.unit);
+    parts.push(`${unit.army === null ? name : `${unit.army} ${name}`} let go.`);
+  }
+  return parts.join(" ");
+}
+
+/**
+ * A tile a finger took aim at: the tile, and what fires on it. A finger has
+ * no hover, so the tap that aims is the one the forecast answers, and a
+ * second tap on the target fires.
+ *
+ * `16, 14: Plain. Blue Moon MD Tank, 10 HP. Tap again to fire.`
+ */
+export function touchAimWords(tile: string): string {
+  return `${tile} Tap again to fire.`;
 }
 
 /**
@@ -149,11 +232,18 @@ export function seenActionWords(
  * An attack, said as it lands: who fired on what, the damage both ways and
  * what is left of each side. Null when the seat could not see the target.
  *
- * `Tank attacked Infantry at 14, 12: dealt 6, took 1. Infantry at 4 HP, your Tank at 9 HP.`
- * `Recon attacked your Infantry at 8, 7: dealt 5. Your Infantry destroyed.`
+ * The seat's own unit is the bare subject of what it did, and a target of
+ * the same kind is told apart by its player. The figures are always the
+ * seat's unit's: what it dealt and took, or, when it was the one fired on,
+ * what it took and dealt back.
  *
- * To somebody watching, who holds no unit, each side is named by its army:
- * `Orange Star Infantry attacked Blue Moon Mech at 9, 8: dealt 4.`
+ * `Tank attacked Infantry at 14, 12: dealt 6, took 1. Infantry at 4 HP, your Tank at 9 HP.`
+ * `Recon attacked Misty's Recon at 5, 10: dealt 3. Misty's Recon at 7 HP.`
+ * `Recon attacked your Infantry at 8, 7. Yours took 5. Your Infantry at 5 HP.`
+ *
+ * To somebody watching, who holds no unit, the target is named by its
+ * player, the attacker being the one the line is said of:
+ * `Infantry attacked Misty's Mech at 9, 8: dealt 4.`
  */
 export function attackWords(
   outcome: Extract<SeenOutcome, { type: "attack" }>,
@@ -167,44 +257,119 @@ export function attackWords(
   // it was seen.
   const shooterKind = attacker.kind ?? summary.unit;
   const shooter = shooterKind ? unitName(shooterKind) : null;
-  // Somebody watching is told whose each unit is by its army.
-  const armyTarget = defender.army === undefined ? target : `${defender.army} ${target}`;
-  const armyShooter =
-    shooter === null || attacker.army === undefined ? shooter : `${attacker.army} ${shooter}`;
-  // Two alike are told apart by whose each is, or, where neither is the
-  // seat's and no army names them, by the part each played.
   const isSame = shooter === target;
-  const isAlike =
-    isSame &&
-    !attacker.isOwn &&
-    !defender.isOwn &&
-    (attacker.army === undefined || defender.army === undefined);
-  const subject = attacker.isOwn && isSame ? `Your ${target}` : (armyShooter ?? "A unit");
-  const head = `${subject} attacked ${defender.isOwn ? "your " : ""}${armyTarget}`;
-  const targetName = defender.isOwn ? `your ${target}` : isAlike ? "the target" : armyTarget;
-  const shooterName = attacker.isOwn
-    ? `your ${shooter ?? "unit"}`
-    : isAlike || armyShooter === null
-      ? "the attacker"
-      : armyShooter;
+  const isSeats = attacker.isOwn || defender.isOwn;
+  const names = isSeats
+    ? seatNames(attacker, defender, shooter, target, isSame)
+    : othersNames(attacker, defender, shooter, target, isSame);
   const dealt = loss(defender);
   const taken = loss(attacker);
   // A reply that cost nothing is not counted; a shot that did no harm says
   // so, before what the reply took, if anything.
-  const figures = [
-    dealt === null ? null : dealt === 0 ? "no damage" : `dealt ${dealt}`,
-    taken === null || taken === 0 ? null : `took ${taken}`,
-  ].filter((part) => part !== null);
+  const reply = taken === null || taken === 0 ? null : taken;
+  const figures =
+    defender.isOwn && !attacker.isOwn ? fromTarget(dealt, reply) : fromShooter(dealt, reply);
   const left = [
-    standing(defender, targetName),
+    standing(defender, names.targetName),
     // The attacker's health is news only where the reply hurt it.
     taken === 0 || (taken === null && !attacker.isDestroyed && (attacker.after ?? 10) >= 10)
       ? null
-      : standing(attacker, shooterName),
+      : standing(attacker, names.shooterName),
   ].filter((part) => part !== null);
   const place = outcome.tile ? ` at ${tileWords(outcome.tile)}` : "";
-  const line = `${head}${place}${figures.length ? `: ${figures.join(", ")}` : ""}.`;
+  const line = `${names.subject} attacked ${names.head}${place}${figures}.`;
   return left.length ? `${line} ${capitalize(left.join(", "))}.` : line;
+}
+
+/** The figures from what fired: `: dealt 6, took 1`. */
+function fromShooter(dealt: number | null, reply: number | null): string {
+  const parts = [
+    dealt === null ? null : dealt === 0 ? "no damage" : `dealt ${dealt}`,
+    reply === null ? null : `took ${reply}`,
+  ].filter((part) => part !== null);
+  return parts.length ? `: ${parts.join(", ")}` : "";
+}
+
+/** The figures from the seat's unit that was fired on: `. Yours took 3 and dealt 1`. */
+function fromTarget(dealt: number | null, reply: number | null): string {
+  const parts = [
+    dealt === null ? null : dealt === 0 ? "took no damage" : `took ${dealt}`,
+    reply === null ? null : `dealt ${reply}`,
+  ].filter((part) => part !== null);
+  return parts.length ? `. Yours ${parts.join(" and ")}` : "";
+}
+
+interface AttackNames {
+  /** What fired, as the sentence's subject. */
+  subject: string;
+  /** What was fired on, as the sentence names it. */
+  head: string;
+  /** Each side as what is left of it is said. */
+  targetName: string;
+  shooterName: string;
+}
+
+/**
+ * The names in an attack the seat had a unit in. Its own is bare where it
+ * acted and `your` where it was acted on; the other side is named by its
+ * player only where it is the same kind, or as the enemy's where its player
+ * is unknown.
+ */
+function seatNames(
+  attacker: CombatSide,
+  defender: CombatSide,
+  shooter: string | null,
+  target: string,
+  isSame: boolean,
+): AttackNames {
+  const targetName = defender.isOwn
+    ? `your ${target}`
+    : isSame
+      ? othersUnitName(target, defender.ownerName, "seat")
+      : target;
+  return {
+    subject: shooter ?? "A unit",
+    head: targetName,
+    targetName,
+    shooterName: attacker.isOwn
+      ? `your ${shooter ?? "unit"}`
+      : shooter === null
+        ? "the attacker"
+        : isSame
+          ? othersUnitName(shooter, attacker.ownerName, "seat")
+          : shooter,
+  };
+}
+
+/**
+ * The names in an attack between others. The line says whose the attacker
+ * is ahead of it, so the attacker is its bare subject; the target is named
+ * by its player where known, and so is what is left of an attacker of the
+ * same kind. Two alike that no player names are told apart by the part each
+ * played.
+ */
+function othersNames(
+  attacker: CombatSide,
+  defender: CombatSide,
+  shooter: string | null,
+  target: string,
+  isSame: boolean,
+): AttackNames {
+  const targetName = othersUnitName(target, defender.ownerName, "watcher");
+  const isAlike = isSame && defender.ownerName === undefined;
+  // What is left of an attacker beside a target of its kind says whose it is.
+  const shooterName =
+    shooter === null || isAlike
+      ? "the attacker"
+      : isSame
+        ? othersUnitName(shooter, attacker.ownerName, "watcher")
+        : shooter;
+  return {
+    subject: shooter ?? "A unit",
+    head: targetName,
+    targetName: isAlike ? "the target" : targetName,
+    shooterName,
+  };
 }
 
 /** The health a side lost, where the seat saw it before and after. */
@@ -239,15 +404,25 @@ const ARMY_VERBS = new Set([
 /** A verb as a sentence says it, where that is not the log's word. */
 const SENTENCE_VERBS: Record<string, string> = {
   "Ended turn": "ended the turn",
+  Stopped: "was stopped",
 };
+
+/**
+ * What stopped a unit short, said after the tile it was stopped on. The
+ * engine does not say what stopped it, which the seat may not see.
+ */
+const STOPPED_BY = "by a hidden unit";
 
 /**
  * An action as its log line says it, as a sentence: the unit first, then
  * what it did, to what, and where. `actor` names the army that took it, for
- * an action that was not the viewer's own.
+ * an action that was not the viewer's own, ahead of the line as the viewer
+ * would hear it of their own: one form for every action of another's.
  *
- * `Recon moved to 7, 15` · `Misty: Infantry captured Base at 10, 1` ·
- * `Misty built Tank at 3, 1` · `Ended the turn` · `Misty: Your APC was hit at 14, 11`
+ * `Recon moved to 7, 15` · `Built Tank at 3, 1` · `Misty: Infantry captured
+ * Base at 10, 1` · `Misty: Built Tank at 3, 1` · `Misty: Ended the turn` ·
+ * `Misty: Your APC was hit at 14, 11` · `Tank was stopped at 6, 10 by a
+ * hidden unit`
  */
 export function summaryWords(summary: ActionSummary, actor: string | null = null): string {
   const object = summary.object ? ` ${summary.object}` : "";
@@ -261,14 +436,15 @@ export function summaryWords(summary: ActionSummary, actor: string | null = null
   }
   if (ARMY_VERBS.has(summary.verb)) {
     const made = summary.unit ? ` ${unitName(summary.unit)}` : "";
-    const predicate = `${verb}${made}${object}${place}`;
-    return actor === null ? capitalize(predicate) : `${actor} ${predicate}`;
+    const predicate = capitalize(`${verb}${made}${object}${place}`);
+    return actor === null ? predicate : `${actor}: ${predicate}`;
   }
   // A unit the seat could not see is not named; an archive names none, and
   // its line is the log's own words.
   const subject = summary.unit ? unitName(summary.unit) : actor === null ? null : "A unit";
-  if (subject === null) return `${summary.verb}${object}${place}`;
-  const clause = `${subject} ${verb}${object}${place}`;
+  const by = summary.verb === "Stopped" ? ` ${STOPPED_BY}` : "";
+  if (subject === null) return `${summary.verb}${object}${place}${by}`;
+  const clause = `${subject} ${verb}${object}${place}${by}`;
   return actor === null ? clause : `${actor}: ${clause}`;
 }
 
@@ -279,5 +455,6 @@ export function summaryWords(summary: ActionSummary, actor: string | null = null
  */
 export function rowWords(summary: ActionSummary): string {
   if (summary.subject) return `${summary.verb} ${summary.subject}`;
+  if (summary.verb === "Stopped") return `Stopped ${STOPPED_BY}`;
   return summary.object ? `${summary.verb} ${summary.object}` : summary.verb;
 }

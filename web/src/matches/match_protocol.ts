@@ -127,6 +127,23 @@ export interface ReviewStateMessage extends MatchReviewState {
 }
 
 /**
+ * The refusal of a question about the past that this match will not answer:
+ * one with no log to read, or one somebody watching a fogged match asks.
+ */
+export const REVIEW_REFUSED = "this match cannot be reviewed";
+
+/**
+ * The board a review answer shows its viewer, or null where they may see
+ * none: somebody watching a fogged match. The host sends that as null; an
+ * engine leaves an empty field out, so an answer without one says the same.
+ */
+export function reviewedObservation(
+  message: Pick<ReviewStateMessage, "observation">,
+): ReviewStateMessage["observation"] {
+  return message.observation ?? null;
+}
+
+/**
  * What a seat's log says of a run of actions. `slotIndex` is the seat the
  * host answered for, so a page that has since been handed another seat drops
  * it; null, with no lines, for somebody holding no seat.

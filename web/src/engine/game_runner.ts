@@ -84,6 +84,16 @@ export interface GameRunnerOptions {
   compareView?: () => Promise<CompareView>;
 }
 
+/**
+ * One match page's hold on the board: made once per page, for its match. A
+ * board is loaded for one, and takes moves and read-back positions only from
+ * it, so a page that has gone takes nothing onto the next one's board, even
+ * the board of the same match opened again.
+ */
+export interface MatchBoardKey {
+  readonly matchId: string;
+}
+
 export class GameRunner {
   readonly host = new CanvasCourierHost(
     "",
@@ -107,9 +117,22 @@ export class GameRunner {
   private editorPalettes = new Map<string, Promise<EditorPalette>>();
   private createGamePromise: Promise<GameInstance> | undefined;
   private game: GameInstance | undefined;
-  private pendingLiveTransitions: ObservedTransition[] = [];
+  /** Live updates held for a board still to load, each with the board's key. */
+  private pendingLiveTransitions: { board: MatchBoardKey; transition: ObservedTransition }[] = [];
   /** Keep live updates behind the first match snapshot. */
   private liveBaselinePending = true;
+  /**
+   * The page the board was last loaded for. The runner outlives a match page,
+   * and a page going away can still be answered: a move, or a position it
+   * read back, that lands after the next page's board has begun. Only what
+   * that page sends is put on its board.
+   */
+  private boardKey: MatchBoardKey | null = null;
+  /**
+   * The engine putting the last match's board away for a page that claimed
+   * it: until it has, what the engine reports is of that board, and dropped.
+   */
+  private leaving: Promise<void> | null = null;
   private editorStateHandler: ((state: EditorStateChanged) => void) | undefined;
   /**
    * The last report the board sent, kept for a handler that arrives after it.
@@ -202,6 +225,15 @@ export class GameRunner {
     useGameStore.getState().actions.setPlannerSelection(null);
     useGameStore.getState().actions.clearMoment();
     await game.newReplay(source);
+  }
+
+  /**
+   * A match's map as a smallmap, as a PNG, drawn as its board draws it: each
+   * seat's holdings in the army it sat in, where `armies` gives each seat's
+   * army, as an AWBW faction id, in seat order. No board is needed.
+   */
+  async drawSeatedSmallMap(map: AwbrnMapDocument, armies: readonly number[]): Promise<Blob> {
+    return this.getWorker().drawSeatedSmallMap(map, Uint8Array.from(armies));
   }
 
   /** The name, game and players of a move planner file, read without a board. */
@@ -298,13 +330,23 @@ export class GameRunner {
     await game.loadMapPreview(mapId);
   }
 
-  async loadMatchMap(map: AwbrnMapDocument): Promise<void> {
-    this.liveBaselinePending = true;
-    const game = await this.requireGame();
-    useGameStore.getState().actions.clearMoment();
-    await game.loadMatchMap(map);
-    await this.applyPendingLiveTransitions(game);
-    this.liveBaselinePending = false;
+  /**
+   * Load a match's map with no board behind it, each seat's holdings in the
+   * army `players` say it sat in, as a live board draws them. `isUnseen` draws
+   * it wholly in fog: somebody watching a fogged match sees no tile of it. Its
+   * opening units go with it, as the seats' armies are read from them too, and
+   * a board with nothing behind it draws none.
+   */
+  async loadMatchMap(
+    board: MatchBoardKey,
+    map: AwbrnMapDocument,
+    players: LiveMatchPlayer[],
+    isUnseen = false,
+  ): Promise<void> {
+    const game = await this.beginBoard(board);
+    if (board !== this.boardKey) return;
+    await game.loadMatchMap(map, players, isUnseen);
+    await this.finishBoard(board, game);
   }
 
   /**
@@ -312,22 +354,82 @@ export class GameRunner {
    * as after a reconnect: the view stays as the player left it.
    */
   async loadLiveMatch(
+    board: MatchBoardKey,
     map: AwbrnMapDocument,
     players: LiveMatchPlayer[],
     observation: unknown,
     keepView = false,
   ): Promise<void> {
-    this.liveBaselinePending = true;
-    const game = await this.requireGame();
-    useGameStore.getState().actions.clearMoment();
+    const game = await this.beginBoard(board);
+    if (board !== this.boardKey) return;
     await game.loadLiveMatch(map, players, observation, keepView);
-    await this.applyPendingLiveTransitions(game);
-    this.liveBaselinePending = false;
+    await this.finishBoard(board, game);
   }
 
-  async applyLiveTransition(transition: ObservedTransition): Promise<void> {
+  /**
+   * Take the board for a match page as it opens, before its connection has
+   * sent anything. What another page sent is dropped, and the moves this
+   * page is sent wait for its board. A page for another match starts from an
+   * empty store, and the engine puts the last match's board away: until this
+   * page's board comes, which may be never, the page shows none, rather than
+   * the last match's units, sight, day and funds under its own name.
+   */
+  claimBoard(board: MatchBoardKey): void {
+    if (board === this.boardKey) return;
+    const previous = this.boardKey;
+    this.boardKey = board;
+    this.liveBaselinePending = true;
+    this.pendingLiveTransitions = this.pendingLiveTransitions.filter(
+      (pending) => pending.board === board,
+    );
+    if (previous !== null && previous.matchId === board.matchId) return;
+    useGameStore.getState().actions.reset();
+    const game = this.game;
+    if (!game) return;
+    const leaving = game
+      .leaveMatchBoard()
+      .catch((error: unknown) => {
+        console.error("The last match's board could not be put away:", error);
+      })
+      .finally(() => {
+        if (this.leaving === leaving) this.leaving = null;
+      });
+    this.leaving = leaving;
+  }
+
+  /**
+   * A board for `board`'s page is on its way, claimed if it is not yet. The
+   * engine is ready for it once the last match's board is put away; by then
+   * another page may have claimed the engine, and this board is not loaded.
+   */
+  private async beginBoard(board: MatchBoardKey): Promise<GameInstance> {
+    if (board === this.boardKey) {
+      this.liveBaselinePending = true;
+      useGameStore.getState().actions.clearMoment();
+    } else {
+      this.claimBoard(board);
+    }
+    await this.leaving;
+    return this.requireGame();
+  }
+
+  /** Put on the loaded board what its page was sent while it loaded. */
+  private async finishBoard(board: MatchBoardKey, game: GameInstance): Promise<void> {
+    // A board another page claimed the engine from as it loaded is not given
+    // what that page was sent: its own board takes those.
+    if (board !== this.boardKey) return;
+    await this.applyPendingLiveTransitions(board, game);
+    if (board === this.boardKey) this.liveBaselinePending = false;
+  }
+
+  /**
+   * Put what the match did on its board. One sent before the board is in
+   * place waits for it; one from a page that has gone is dropped.
+   */
+  async applyLiveTransition(board: MatchBoardKey, transition: ObservedTransition): Promise<void> {
+    if (board !== this.boardKey) return;
     if (this.liveBaselinePending || (!this.game && !this.createGamePromise)) {
-      this.pendingLiveTransitions.push(transition);
+      this.pendingLiveTransitions.push({ board, transition });
       return;
     }
     const game = await this.requireGame();
@@ -472,6 +574,8 @@ export class GameRunner {
     this.game = undefined;
     this.pendingLiveTransitions = [];
     this.liveBaselinePending = true;
+    this.boardKey = null;
+    this.leaving = null;
     this.createGamePromise = undefined;
     this.worker = undefined;
     this.rawWorker?.terminate();
@@ -500,7 +604,7 @@ export class GameRunner {
           inputConfig,
           proxy((events: GameEvent[]) => {
             if (version !== this.surfaceVersion) return;
-            for (const event of events) this.handleGameEvent(event);
+            this.receiveGameEvents(events);
           }),
         )
         .then(async (game) => {
@@ -522,14 +626,30 @@ export class GameRunner {
     return this.createGamePromise;
   }
 
-  private async applyPendingLiveTransitions(game: GameInstance): Promise<void> {
-    while (this.pendingLiveTransitions.length > 0) {
+  /**
+   * Put on `board` what its page was sent while it loaded. A page that claims
+   * the engine meanwhile queues what it is sent for its own board, which is
+   * not loaded yet: that waits for its own board, not this one's drain.
+   */
+  private async applyPendingLiveTransitions(
+    board: MatchBoardKey,
+    game: GameInstance,
+  ): Promise<void> {
+    while (board === this.boardKey && this.pendingLiveTransitions.length > 0) {
       const pendingTransitions = this.pendingLiveTransitions;
       this.pendingLiveTransitions = [];
-      for (const transition of pendingTransitions) {
+      for (const { board: sentFor, transition } of pendingTransitions) {
+        if (sentFor !== this.boardKey) continue;
         await game.applyLiveTransition(transition);
       }
     }
+  }
+
+  private receiveGameEvents(events: GameEvent[]): void {
+    // Reported of a board a new match page has claimed the engine from, and
+    // is putting away.
+    if (this.leaving !== null) return;
+    for (const event of events) this.handleGameEvent(event);
   }
 
   private handleGameEvent(event: GameEvent): void {
@@ -584,7 +704,10 @@ export class GameRunner {
         break;
       }
       case "UnitInspectionChanged": {
-        useGameStore.getState().actions.setInspectedUnit(event.unit ?? null);
+        const { actions, inspectedUnit } = useGameStore.getState();
+        // Escape let go of the unit the readout was reading.
+        if (event.steppedBack && inspectedUnit !== null) actions.stepBack(inspectedUnit);
+        actions.setInspectedUnit(event.unit ?? null);
         break;
       }
       case "TileHoverChanged": {
@@ -631,9 +754,9 @@ export class GameRunner {
         break;
       }
       case "UnitActionsChanged": {
-        useGameStore
-          .getState()
-          .actions.setUnitActions(event.destination === undefined ? null : event);
+        const { actions } = useGameStore.getState();
+        if (event.steppedBack) actions.stepBack(null);
+        actions.setUnitActions(event.destination === undefined ? null : event);
         break;
       }
       default: {
@@ -698,19 +821,25 @@ export class GameRunner {
    * {@link applyReviewState}: only the host can say what an earlier board
    * looked like to this viewer.
    */
-  async enterBoardReview(): Promise<void> {
+  async enterBoardReview(board: MatchBoardKey): Promise<void> {
+    if (board !== this.boardKey) return;
     const game = await this.requireGame();
     await game.enterBoardReview();
   }
 
   /** Come back to the match as it stands, catching up on what it did. */
-  async exitBoardReview(): Promise<void> {
+  async exitBoardReview(board: MatchBoardKey): Promise<void> {
+    if (board !== this.boardKey) return;
     const game = await this.requireGame();
     await game.exitBoardReview();
   }
 
-  /** Show a position the host answered a review request with. */
-  async applyReviewState(transition: unknown): Promise<void> {
+  /**
+   * Show a position the host answered a review request with, if it is for
+   * the page the board is.
+   */
+  async applyReviewState(board: MatchBoardKey, transition: unknown): Promise<void> {
+    if (board !== this.boardKey) return;
     const game = await this.requireGame();
     await game.applyReviewState(transition);
   }
@@ -836,10 +965,13 @@ export class GameRunner {
     await game.setClearColor(color);
   }
 
-  /** Let go of the destination menu: a step back, or out of it altogether. */
-  async dismissUnitAction(how: Dismissal): Promise<void> {
+  /**
+   * Let go of the destination menu: a step back, or out of it altogether.
+   * Settles true when the engine kept the orders open.
+   */
+  async dismissUnitAction(how: Dismissal): Promise<boolean> {
     const game = await this.requireGame();
-    await game.dismissUnitAction(how);
+    return await game.dismissUnitAction(how);
   }
 
   /** Say which order the menu's caret is on, so an Unload row lights its tiles. */

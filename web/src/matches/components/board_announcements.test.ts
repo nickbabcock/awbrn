@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   cursorWords,
+  letGoWords,
+  passesTurn,
   playbackWords,
   refusalWords,
   replayMomentWords,
   rowWords,
   scaleWords,
   seenActionWords,
+  selectionWords,
   summaryWords,
+  touchAimWords,
   turnBegan,
   turnPassedWords,
   turnWords,
@@ -23,9 +27,9 @@ describe("board announcements", () => {
   it("says the viewer's turn ended, and whose it is now", () => {
     const misty = { day: 1, name: "Misty", isViewer: true };
     const ash = { day: 1, name: "Ash", isViewer: false };
-    expect(turnPassedWords(misty, ash)).toBe("Turn ended. Ash's turn, day 1.");
+    expect(turnPassedWords(misty, ash)).toBe("Ended the turn. Ash's turn, day 1.");
     expect(turnPassedWords(ash, { ...misty, day: 2 })).toBe(
-      "Ash ended the turn. Your turn, day 2.",
+      "Ash: Ended the turn. Your turn, day 2.",
     );
   });
 
@@ -61,13 +65,47 @@ describe("board announcements", () => {
       isDaySaid: false,
       isPositionSaid: true,
     };
-    expect(replayMomentWords(step)).toBe("LaughingRock built Infantry at 27, 6. 4 of 1796.");
+    expect(replayMomentWords(step)).toBe("LaughingRock: Built Infantry at 27, 6. 4 of 1796.");
     expect(replayMomentWords({ ...step, summary: null, actor: "Ash" })).toBe(
       "Ash acted. 4 of 1796.",
     );
     // A focused scrubber says how far in itself.
     expect(replayMomentWords({ ...step, isPositionSaid: false })).toBe(
-      "LaughingRock built Infantry at 27, 6.",
+      "LaughingRock: Built Infantry at 27, 6.",
+    );
+  });
+
+  it("says every step read back as it was said live: another's named, the seat's own bare", () => {
+    const step = {
+      index: 7,
+      total: 40,
+      day: 2,
+      actor: "Misty",
+      turnHolder: null,
+      isDaySaid: false,
+      isPositionSaid: false,
+    };
+    const sighted = { unit: "tank" as const, verb: "Came into sight", tile: { x: 10, y: 9 } };
+    expect(replayMomentWords({ ...step, summary: sighted })).toBe(
+      "Misty: Tank came into sight at 11, 10.",
+    );
+    const moved = { unit: "infantry" as const, verb: "Moved", tile: { x: 3, y: 4 } };
+    expect(replayMomentWords({ ...step, summary: moved })).toBe("Misty: Infantry moved to 4, 5.");
+    const fired = {
+      unit: "recon" as const,
+      verb: "Attacked",
+      object: "your Recon",
+      tile: { x: 4, y: 9 },
+    };
+    expect(replayMomentWords({ ...step, summary: fired })).toBe(
+      "Misty: Recon attacked your Recon at 5, 10.",
+    );
+    // The same lines as the live ones and the log's rows.
+    expect(replayMomentWords({ ...step, summary: fired })).toBe(
+      `${seenActionWords(fired, "Misty")}`,
+    );
+    expect(replayMomentWords({ ...step, summary: moved, actor: null })).toBe(
+      "Infantry moved to 4, 5.",
     );
   });
 
@@ -83,12 +121,80 @@ describe("board announcements", () => {
       isDaySaid: true,
       isPositionSaid: true,
     };
-    expect(replayMomentWords(jump)).toBe("Ash ended the turn. Day 5. 120 of 1796.");
-    expect(replayMomentWords({ ...jump, turnHolder: "Misty" })).toBe(
-      "Ash ended the turn. Misty's turn, day 5. 120 of 1796.",
+    expect(replayMomentWords(jump)).toBe("Ash: Ended the turn. Day 5. 120 of 1796.");
+    expect(replayMomentWords({ ...jump, turnHolder: { name: "Misty", isViewer: false } })).toBe(
+      "Ash: Ended the turn. Misty's turn, day 5. 120 of 1796.",
+    );
+    // Read back on a seat, its own turn is its own.
+    expect(replayMomentWords({ ...jump, turnHolder: { name: "Misty", isViewer: true } })).toBe(
+      "Ash: Ended the turn. Your turn, day 5. 120 of 1796.",
     );
     expect(replayMomentWords({ ...jump, index: 0, summary: null, actor: null })).toBe(
       "The start. Day 5. 0 of 1796.",
+    );
+  });
+
+  it("says a unit picked up, with the reach the board draws for it", () => {
+    const recon = {
+      unit: "recon" as const,
+      movement: 8,
+      moved: false,
+      rangeMinimum: 1,
+      rangeMaximum: 1,
+    };
+    expect(selectionWords(recon)).toBe("Recon selected: move 8, range 1.");
+    expect(
+      selectionWords({
+        ...recon,
+        unit: "artillery",
+        movement: 5,
+        rangeMinimum: 2,
+        rangeMaximum: 3,
+      }),
+    ).toBe("Artillery selected: move 5, range 2 to 3.");
+    expect(
+      selectionWords({
+        ...recon,
+        unit: "apc",
+        movement: 6,
+        rangeMinimum: undefined,
+        rangeMaximum: undefined,
+      }),
+    ).toBe("APC selected: move 6.");
+    expect(selectionWords({ ...recon, moved: true })).toBe(
+      "Recon selected: already moved, range 1.",
+    );
+    // Another army's cannot be selected: Enter reads it, named by its army.
+    expect(selectionWords({ ...recon, unit: "infantry", movement: 3 }, "Blue Moon")).toBe(
+      "Blue Moon Infantry: move 3, range 1.",
+    );
+  });
+
+  it("says a move a hidden unit stopped short, in the line and the row", () => {
+    const stopped = { unit: "tank", verb: "Stopped", tile: { x: 5, y: 9 } } as const;
+    expect(seenActionWords(stopped, null)).toBe("Tank was stopped at 6, 10 by a hidden unit.");
+    expect(rowWords(stopped)).toBe("Stopped by a hidden unit");
+  });
+
+  it("says a step back: the orders closed, then the unit let go", () => {
+    expect(letGoWords(true, null)).toBe("Orders closed.");
+    expect(letGoWords(false, { unit: "recon", army: null })).toBe("Recon let go.");
+    expect(letGoWords(false, { unit: "infantry", army: "Blue Moon" })).toBe(
+      "Blue Moon Infantry let go.",
+    );
+    expect(letGoWords(true, { unit: "recon", army: null })).toBe("Orders closed. Recon let go.");
+  });
+
+  it("knows the steps that pass the turn", () => {
+    expect(passesTurn("Ended turn")).toBe(true);
+    expect(passesTurn("Ran out of time")).toBe(true);
+    expect(passesTurn("Built")).toBe(false);
+    expect(passesTurn("Moved")).toBe(false);
+  });
+
+  it("tells a finger that a second tap on its target fires", () => {
+    expect(touchAimWords("16, 14: Plain. Blue Moon MD Tank, 10 HP.")).toBe(
+      "16, 14: Plain. Blue Moon MD Tank, 10 HP. Tap again to fire.",
     );
   });
 
@@ -126,7 +232,8 @@ describe("board announcements", () => {
       after: number | null,
       isDestroyed = false,
     ) => ({ kind, isOwn, before, after, isDestroyed });
-    const attack = (attacker: ReturnType<typeof side>, defender: ReturnType<typeof side>) => ({
+    type Side = ReturnType<typeof side> & { ownerName?: string };
+    const attack = (attacker: Side, defender: Side) => ({
       type: "attack" as const,
       tile: { x: 13, y: 11 },
       attacker,
@@ -148,14 +255,41 @@ describe("board announcements", () => {
         attack(side("tank", true, 10, 10), side("infantry", false, 6, 0, true)),
       ),
     ).toBe("Tank attacked Infantry at 14, 12: dealt 6. Infantry destroyed.");
-    // Alike, the two are told apart by whose they are.
+    // The seat's own unit is the bare subject of what it did. Alike, the
+    // other side is told apart by its player, or as the enemy's without one.
+    expect(
+      seenActionWords(
+        fired,
+        null,
+        attack(side("tank", true, 10, 9), { ...side("tank", false, 10, 4), ownerName: "Misty" }),
+      ),
+    ).toBe(
+      "Tank attacked Misty's Tank at 14, 12: dealt 6, took 1. Misty's Tank at 4 HP, your Tank at 9 HP.",
+    );
     expect(
       seenActionWords(fired, null, attack(side("tank", true, 10, 9), side("tank", false, 10, 4))),
-    ).toBe("Your Tank attacked Tank at 14, 12: dealt 6, took 1. Tank at 4 HP, your Tank at 9 HP.");
+    ).toBe(
+      "Tank attacked enemy Tank at 14, 12: dealt 6, took 1. Enemy Tank at 4 HP, your Tank at 9 HP.",
+    );
+    // Fired on, the seat hears what its unit took, and what it dealt back.
+    expect(
+      seenActionWords(
+        { unit: "recon", verb: "Attacked", object: "your Recon", tile: { x: 4, y: 9 } },
+        "Misty",
+        {
+          type: "attack",
+          tile: { x: 4, y: 9 },
+          attacker: { ...side("recon", false, 10, 9), ownerName: "Misty" },
+          defender: side("recon", true, 10, 10),
+        },
+      ),
+    ).toBe(
+      "Misty: Recon attacked your Recon at 5, 10. Yours took no damage and dealt 1. Your Recon at 10 HP, Misty's Recon at 9 HP.",
+    );
     expect(
       seenActionWords(fired, "Ash", attack(side("tank", false, 10, 9), side("tank", true, 10, 4))),
     ).toBe(
-      "Ash: Tank attacked your Tank at 14, 12: dealt 6, took 1. Your Tank at 4 HP, Tank at 9 HP.",
+      "Ash: Tank attacked your Tank at 14, 12. Yours took 6 and dealt 1. Your Tank at 4 HP, enemy Tank at 9 HP.",
     );
     // Somebody else's fight, as a spectator sees it.
     expect(
@@ -172,37 +306,36 @@ describe("board announcements", () => {
     ).toBe(
       "Ash: Tank attacked Tank at 14, 12: dealt 6, took 1. The target at 4 HP, the attacker at 9 HP.",
     );
-    // Somebody watching holds no unit: each side is named by its army, and
-    // two alike are told apart that way too.
-    const army = (one: ReturnType<typeof side>, name: string) => ({ ...one, army: name });
+    // Somebody watching holds no unit: the target is named by its player, the
+    // attacker being the one the line is said of, and two alike are told
+    // apart that way too.
+    const owned = (one: ReturnType<typeof side>, name: string) => ({ ...one, ownerName: name });
     expect(
       seenActionWords({ unit: "infantry", verb: "Attacked", tile: { x: 8, y: 7 } }, "Ash", {
         type: "attack",
         tile: { x: 8, y: 7 },
-        attacker: army(side("infantry", false, 10, 10), "Orange Star"),
+        attacker: owned(side("infantry", false, 10, 10), "Ash"),
         defender: {
           kind: "mech",
           isOwn: false,
-          army: "Blue Moon",
+          ownerName: "Misty",
           before: 10,
           after: 6,
           isDestroyed: false,
         },
       }),
-    ).toBe(
-      "Ash: Orange Star Infantry attacked Blue Moon Mech at 9, 8: dealt 4. Blue Moon Mech at 6 HP.",
-    );
+    ).toBe("Ash: Infantry attacked Misty's Mech at 9, 8: dealt 4. Misty's Mech at 6 HP.");
     expect(
       seenActionWords(
         fired,
         "Ash",
         attack(
-          army(side("tank", false, 10, 9), "Orange Star"),
-          army(side("tank", false, 10, 4), "Blue Moon"),
+          owned(side("tank", false, 10, 9), "Ash"),
+          owned(side("tank", false, 10, 4), "Misty"),
         ),
       ),
     ).toBe(
-      "Ash: Orange Star Tank attacked Blue Moon Tank at 14, 12: dealt 6, took 1. Blue Moon Tank at 4 HP, Orange Star Tank at 9 HP.",
+      "Ash: Tank attacked Misty's Tank at 14, 12: dealt 6, took 1. Misty's Tank at 4 HP, Ash's Tank at 9 HP.",
     );
     // Health the seat was not shown is not guessed at.
     expect(
@@ -211,7 +344,7 @@ describe("board announcements", () => {
         "Ash",
         attack(side("tank", false, null, null), side("infantry", true, 10, 4)),
       ),
-    ).toBe("Ash: Tank attacked your Infantry at 14, 12: dealt 6. Your Infantry at 4 HP.");
+    ).toBe("Ash: Tank attacked your Infantry at 14, 12. Yours took 6. Your Infantry at 4 HP.");
     // The reply can take the attacker; a shot that cost nobody anything says so.
     expect(
       seenActionWords(
@@ -229,11 +362,11 @@ describe("board announcements", () => {
         attack(side("recon", false, 1, 0, true), side("infantry", true, 10, 9)),
       ),
     ).toBe(
-      "Ash: Recon attacked your Infantry at 14, 12: dealt 1, took 1. Your Infantry at 9 HP, Recon destroyed.",
+      "Ash: Recon attacked your Infantry at 14, 12. Yours took 1 and dealt 1. Your Infantry at 9 HP, Recon destroyed.",
     );
     expect(
       seenActionWords(fired, null, attack(side("tank", true, 10, 10), side("tank", false, 10, 10))),
-    ).toBe("Your Tank attacked Tank at 14, 12: no damage. Tank at 10 HP.");
+    ).toBe("Tank attacked enemy Tank at 14, 12: no damage. Enemy Tank at 10 HP.");
   });
 
   it("says a capture as it goes, and once it is done", () => {
@@ -276,7 +409,7 @@ describe("board announcements", () => {
       defender: { kind: "infantry" as const, isOwn: true, before: 5, after: 0, isDestroyed: true },
     };
     expect(seenActionWords(destroyed, "Misty", outcome)).toBe(
-      "Misty: Recon attacked your Infantry at 8, 7: dealt 5. Your Infantry destroyed.",
+      "Misty: Recon attacked your Infantry at 8, 7. Yours took 5. Your Infantry destroyed.",
     );
     // Without the board before, the log line still names both.
     expect(seenActionWords(destroyed, "Misty")).toBe(
@@ -344,10 +477,10 @@ describe("board announcements", () => {
       "Ash: Tank lost to your Anti-Air at 14, 19",
     );
     // An army's own acts name the army, and what it made.
-    expect(say({ unit: "tank", verb: "Built", tile }, "Misty")).toBe("Misty built Tank at 14, 19");
+    expect(say({ unit: "tank", verb: "Built", tile }, "Misty")).toBe("Misty: Built Tank at 14, 19");
     expect(say({ unit: "tank", verb: "Built", tile })).toBe("Built Tank at 14, 19");
     expect(say({ unit: null, verb: "Ended turn", tile: null }, "Misty")).toBe(
-      "Misty ended the turn",
+      "Misty: Ended the turn",
     );
     expect(say({ unit: null, verb: "Used", object: "Forced March", tile: null })).toBe(
       "Used Forced March",

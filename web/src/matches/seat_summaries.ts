@@ -1,4 +1,3 @@
-import { getFactionById } from "#/factions.ts";
 import type { ActionSummary } from "#/matches/components/turn_log.ts";
 import {
   SEAT,
@@ -6,12 +5,7 @@ import {
   type SeenAction,
   type Viewer,
 } from "#/matches/components/transition_summary.ts";
-import type {
-  MatchReviewTileChange,
-  Observation,
-  PlayerId,
-  WasmMatchReview,
-} from "#/wasm/awbrn_server.js";
+import type { MatchReviewTileChange, Observation, WasmMatchReview } from "#/wasm/awbrn_server.js";
 
 /**
  * What a seat's log says of the actions it was not on the page to see.
@@ -44,19 +38,6 @@ export interface SeatSummaryAnswer {
   lines: SeatSummaryLine[];
 }
 
-/**
- * The name of the army each seat plays, by the owner a unit on the board
- * names: the seat's place in the roster.
- */
-export function armyNames(
-  seats: readonly { slotIndex: number; factionId: number }[],
-): (owner: PlayerId) => string | null {
-  return (owner) => {
-    const seat = seats.find((candidate) => String(candidate.slotIndex) === owner);
-    return seat === undefined ? null : (getFactionById(seat.factionId)?.displayName ?? null);
-  };
-}
-
 /** The part of a match review the summaries are read from. */
 export type SeatStepsSource = Pick<WasmMatchReview, "latestIndex" | "seatSteps">;
 
@@ -66,13 +47,10 @@ export type SeatStepsSource = Pick<WasmMatchReview, "latestIndex" | "seatSteps">
  */
 export class SeatSummaries {
   readonly review: SeatStepsSource;
-  private readonly armyOf: (owner: PlayerId) => string | null;
   private readonly bySeat = new Map<number | null, Map<number, ActionSummary | null>>();
 
-  /** `armyOf` names the army a unit's owner plays, for somebody watching. */
-  constructor(review: SeatStepsSource, armyOf: (owner: PlayerId) => string | null = () => null) {
+  constructor(review: SeatStepsSource) {
     this.review = review;
-    this.armyOf = armyOf;
   }
 
   /**
@@ -99,7 +77,9 @@ export class SeatSummaries {
       missingTo = index;
     }
     if (missingFrom !== null) {
-      const viewer: Viewer = slot === null ? { type: "watcher", armyOf: this.armyOf } : SEAT;
+      // The host knows no player's name: a line that names whose a unit is
+      // carries its owner for the page to name, as the page says it live.
+      const viewer: Viewer = { type: slot === null ? "watcher" : "seat" };
       const said = summarizeSteps(this.review, slot, missingFrom, missingTo, viewer);
       for (const [index, summary] of said) {
         known.set(index, summary);

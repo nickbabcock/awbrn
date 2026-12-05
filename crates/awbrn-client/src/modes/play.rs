@@ -1,5 +1,5 @@
 use crate::core::coords::tile_center_world_position;
-use crate::core::{AppState, GameMode};
+use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
     AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
@@ -41,11 +41,10 @@ use pointer::{aim_drop_at_cursor, claim_unit_drag, pick_up_on_rest, update_propo
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
     CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
-    animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk,
-    hide_walked_head_under_ghost, show_refused_destinations, sync_attack_target_highlights,
-    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
-    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
-    sync_proposed_path_arrows,
+    animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk, hide_the_walked_route,
+    show_refused_destinations, sync_attack_target_highlights, sync_attack_target_reticle,
+    sync_buildable_site_highlight, sync_destination_ghost, sync_drop_aim_ghost,
+    sync_drop_target_highlights, sync_move_range_highlights, sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -915,6 +914,7 @@ pub(crate) fn clear_selection_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     production_sink: Option<Res<EventSink<ProductionOptionsChanged>>>,
     mut selection: PlaySelectionState<'_>,
+    mut stepped_back: MessageWriter<SteppedBack>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) {
         return;
@@ -927,8 +927,16 @@ pub(crate) fn clear_selection_on_escape(
         selection.drop.disarm();
     } else if *selection.phase == PlayUiPhase::DestinationSelected {
         return_to_unit_selected(&mut selection);
+        stepped_back.write(SteppedBack::Orders);
     } else {
+        // A unit only being read is let go as one in hand is.
+        if selection.selected.0.is_some() || selection.inspected.0.is_some() {
+            stepped_back.write(SteppedBack::Unit);
+        }
         clear_selection_state(&mut selection);
+        if selection.inspected.0.is_some() {
+            selection.inspected.0 = None;
+        }
     }
     close_production_options(production_sink.as_deref());
 }
@@ -1008,6 +1016,20 @@ pub struct UnitActionDismissed(pub Dismissal);
 /// The server refused the command that was sent.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingCommandRejected;
+
+/// The player stepped back a stage with Escape, Back or the close key, and
+/// what that put away.
+///
+/// The reports that close the orders and end a reading carry it, so a page
+/// that names what a step back put away never names what an order, a
+/// refusal or the board took instead.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteppedBack {
+    /// The orders, back to the unit.
+    Orders,
+    /// The unit, let go.
+    Unit,
+}
 
 /// The orders last put on offer, so a chosen index means something.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
@@ -1107,7 +1129,8 @@ pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SelectedUnit>()
+        run_sprite_update(app)
+            .init_resource::<SelectedUnit>()
             .init_resource::<MoveRange>()
             .init_resource::<SelectedMoveField>()
             .init_resource::<AttackTargets>()
@@ -1139,6 +1162,7 @@ impl Plugin for PlayPlugin {
             .add_message::<UnitActionDismissed>()
             .add_message::<UnitActionHighlighted>()
             .add_message::<PendingCommandRejected>()
+            .add_message::<SteppedBack>()
             // Whether the board is being read or played is settled before
             // anything reads the board, so no frame is half of each. The
             // selection goes on the frame the reading starts, cleared by the
@@ -1269,13 +1293,11 @@ impl Plugin for PlayPlugin {
                             .and_then(not(review::board_is_under_review)),
                     ),
             )
-            // After the frame's walks have laid their courses down, and
-            // before what is drawn is worked out.
+            // After the frame's walks have laid their courses down and its
+            // poses have been set, which draw a unit solid.
             .add_systems(
-                PostUpdate,
-                (hide_walked_head_under_ghost, fade_the_unit_left_behind)
-                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-                    .run_if(in_state(GameMode::Game)),
+                SpriteUpdate,
+                (hide_the_walked_route, fade_the_unit_left_behind).run_if(in_state(GameMode::Game)),
             )
             .add_systems(OnExit(GameMode::Game), cleanup_play_selection)
             // The player's army is framed as the board opens and as their

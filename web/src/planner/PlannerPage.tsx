@@ -236,8 +236,13 @@ export function PlannerPage() {
 
   const order = useCallback(
     (command: PlayerCommand) => {
-      void runner.plannerOrder(command).catch((cause) => {
+      void runner.plannerOrder(command).catch((cause: unknown) => {
         reportError(cause, "The order could not be given.");
+        // The board is waiting on the order it gave: put it back, as a match
+        // does when its host refuses one.
+        void runner.rejectPendingCommand().catch((error: unknown) => {
+          console.error("Error restoring the board after a refused order:", error);
+        });
       });
     },
     [reportError, runner],
@@ -735,11 +740,12 @@ export function PlannerPage() {
               reportError(cause, "The order could not be given.");
             });
           }}
-          onDismiss={(how) => {
-            void runner.dismissUnitAction(how).catch((cause) => {
+          onDismiss={(how) =>
+            runner.dismissUnitAction(how).catch((cause: unknown) => {
               reportError(cause, "The menu could not be closed.");
-            });
-          }}
+              return true;
+            })
+          }
           onHighlight={(index) => {
             void runner.highlightUnitAction(index).catch((cause) => {
               reportError(cause, "The order could not be lit.");
@@ -797,7 +803,12 @@ export function PlannerPage() {
                   waiting={isBoardRequested ? (error ?? "Loading the board") : null}
                   xstyle={styles.boardTable}
                 />
-                {playerRoster ? <TileInfoBar /> : null}
+                {/* The orders and the builds stand over the board's foot on a
+                    narrow screen, where the readout is: it steps aside while
+                    they are open rather than show cut off above them. */}
+                {playerRoster && !(menuPresentation === "sheet" && openMenu !== null) ? (
+                  <TileInfoBar />
+                ) : null}
               </VStack>
               {!isBoardRequested ? (
                 <Center height="100%" width="100%" xstyle={styles.placeholder}>
