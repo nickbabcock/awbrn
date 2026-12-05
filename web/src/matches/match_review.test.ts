@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { MatchBoardKey } from "#/engine/game_runner.ts";
+import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import {
+  handBoardBack,
   liveActiveSlot,
   movesOutline,
   nextTurnStart,
@@ -100,6 +103,42 @@ describe("stepping through a match", () => {
   it("has no turn to cross to at either end", () => {
     expect(stepTarget(outline(), 0, "turn", -1)).toBeNull();
     expect(stepTarget(outline(), 11, "turn", 1)).toBeNull();
+  });
+});
+
+describe("giving a read board back to play", () => {
+  const board = { matchId: "m", slot: 0 } as unknown as MatchBoardKey;
+  const boardAt = (day: number) => ({ day }) as unknown as Observation;
+
+  it("puts on the live board as it stands once the engine has left, not as it was asked", async () => {
+    let live: Observation | null = boardAt(1);
+    const shown: ObservedTransition[] = [];
+    let left = () => {};
+    const engine = {
+      exitBoardReview: () => new Promise<void>((resolve) => (left = resolve)),
+      applyLiveTransition: async (_: MatchBoardKey, transition: ObservedTransition) => {
+        shown.push(transition);
+      },
+    };
+
+    const handedBack = handBoardBack(engine, board, () => live);
+    // The turn comes back while the engine is still leaving the reading,
+    // and goes on the board the ordinary way.
+    const turn = { post: boardAt(2), events: [] } as ObservedTransition;
+    live = turn.post;
+    await engine.applyLiveTransition(board, turn);
+    left();
+    await handedBack;
+
+    expect(shown.map(({ post }) => post)).toEqual([boardAt(2), boardAt(2)]);
+  });
+
+  it("fails rather than leave an empty board", async () => {
+    const engine = {
+      exitBoardReview: async () => {},
+      applyLiveTransition: async () => {},
+    };
+    await expect(handBoardBack(engine, board, () => null)).rejects.toThrow();
   });
 });
 

@@ -357,16 +357,6 @@ impl BevyApp {
         // Serializing copied the changes into JS, so nothing borrowed outlives the call.
         Ok(Ts::new_unchecked(js.js_value()))
     }
-
-    /// Makes the next drain a reset and the whole scene, for a backend that
-    /// lost or never had what came before. Does nothing without a draw list.
-    #[wasm_bindgen]
-    pub fn request_draw_list_snapshot(&mut self) {
-        let world = self.app.world_mut();
-        if let Some(mut list) = world.get_resource_mut::<awbrn_client::draw_list::DrawList>() {
-            list.request_snapshot();
-        }
-    }
 }
 
 #[wasm_bindgen]
@@ -675,13 +665,14 @@ impl BevyApp {
     /// The stops are the scales that draw each map pixel on a whole number of
     /// device pixels, from the fit scale to the maximum that [`BoardView`]
     /// reports. The anchor is in canvas CSS pixels, and the middle of the
-    /// canvas when either coordinate is absent.
+    /// canvas when either coordinate is absent or not a number.
     #[wasm_bindgen]
     pub fn zoom_step(&mut self, steps: i32, anchor_x: Option<f32>, anchor_y: Option<f32>) {
         self.app.world_mut().write_message(CameraCommand::ZoomStep {
             steps,
             anchor: anchor_x
                 .zip(anchor_y)
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
                 .map(|(x, y)| LogicalPx::new(x, y).to_vec2()),
         });
     }
@@ -691,16 +682,6 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn fit_board(&mut self) {
         self.app.world_mut().write_message(CameraCommand::FitBoard);
-    }
-
-    /// Zoom to exactly `scale`, centered on the tile when one is given.
-    /// [`Self::restore_view`] goes back to the view this left.
-    #[wasm_bindgen]
-    pub fn zoom_to(&mut self, scale: f32, tile_x: Option<u8>, tile_y: Option<u8>) {
-        self.app.world_mut().write_message(CameraCommand::ZoomTo {
-            scale,
-            tile: tile_x.zip(tile_y).map(|(x, y)| Pos::new(x, y)),
-        });
     }
 
     /// Show the board at `scale`, landing before the next frame. The first
@@ -714,8 +695,7 @@ impl BevyApp {
             .write_message(CameraCommand::OpenView { scale });
     }
 
-    /// Go back to the view the last [`Self::fit_board`] or [`Self::zoom_to`]
-    /// left.
+    /// Go back to the view the last [`Self::fit_board`] left.
     #[wasm_bindgen]
     pub fn restore_view(&mut self) {
         self.app
@@ -777,24 +757,6 @@ impl BevyApp {
             .world_mut()
             .resource_mut::<BoardCover>()
             .set_if_neq(BoardCover { bottom });
-    }
-
-    /// Paint the canvas outside the map in this sRGB color, with `alpha`
-    /// from 0 to 1.
-    #[wasm_bindgen]
-    pub fn set_clear_color(&mut self, red: u8, green: u8, blue: u8, alpha: f32) {
-        self.app
-            .world_mut()
-            .insert_resource(ClearColor(Color::srgba(
-                f32::from(red) / 255.0,
-                f32::from(green) / 255.0,
-                f32::from(blue) / 255.0,
-                if alpha.is_finite() {
-                    alpha.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                },
-            )));
     }
 
     fn write_touch_input(&mut self, id: u32, phase: TouchPhase, x: f32, y: f32) {

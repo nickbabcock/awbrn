@@ -24,13 +24,13 @@ import { useMatchWebSocket, type MatchWebSocketStatus } from "#/matches/match_we
 import type {
   InitialBoardMessage,
   MatchResults,
-  LiveTransition,
   MatchClockMessage,
   MatchWebSocketMessage,
   ReviewBoundary,
 } from "#/matches/match_protocol.ts";
 import { REVIEW_REFUSED, reviewedObservation } from "#/matches/match_protocol.ts";
 import {
+  handBoardBack,
   liveActiveSlot,
   movesOutline,
   nextTurnStart,
@@ -53,6 +53,7 @@ import {
   holdsSeveralSeats,
   type MatchArmy,
   recordedSeat,
+  yourSeat,
 } from "#/matches/match_armies.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
@@ -150,6 +151,7 @@ import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
   useMomentAnnouncer,
   useSeenActionAnnouncer,
+  useBackToLive,
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
 import {
@@ -284,6 +286,11 @@ export function MatchActivePage({
   const outlineAskedRef = useRef<number | null>(null);
   /** What the engine has been told, read from inside callbacks and effects. */
   const isReviewingRef = useRef(false);
+  /**
+   * Whether this reading has put a moment on the board yet. Until it has, the
+   * board out of play shows only what it showed when the reading began.
+   */
+  const isReviewShownRef = useRef(false);
   const [initialBoard, setInitialBoard] = useState<InitialBoardMessage | null>(null);
   // Funds are in the match state the host opens with, so every army shows
   // them from the first paint rather than waiting on the engine to report.
@@ -368,6 +375,8 @@ export function MatchActivePage({
           summary,
           actorSlot === null || actorSlot === viewerSlot ? null : nameOf(actorSlot),
           seenActionOutcome(transition, pre, viewer),
+          // A review holds the board's moments back, power and all.
+          !isReviewingRef.current,
         );
         livePostRef.current = transition.post;
       }
@@ -450,6 +459,24 @@ export function MatchActivePage({
     return requestReviewSeek(index);
   }, REVIEW_SEEKS);
 
+  /**
+   * End the reading and give the board back to play on, with the newest live
+   * board the page holds put on it: the match as it stands, or, where the host
+   * would not say, as the page was last shown it.
+   */
+  const putBoardBackInPlay = useCallback(() => {
+    isReviewingRef.current = false;
+    isReviewShownRef.current = false;
+    returningToLiveRef.current = false;
+    pendingStepRef.current = null;
+    setIsReviewing(false);
+    setReviewPosition(null);
+    handBoardBack(runner, boardKey, () => livePostRef.current).catch((error: unknown) => {
+      console.error("Error returning to the live match:", error);
+      setReviewError(REVIEW_RESTORE_FAILED);
+    });
+  }, [boardKey, runner]);
+
   const handleMatchMessage = useCallback(
     (message: MatchWebSocketMessage) => {
       if (movesOutline(message)) setOutlineRevision((revision) => revision + 1);
@@ -496,23 +523,48 @@ export function MatchActivePage({
           return;
         }
         case "error": {
-          // The outline the page asks for on its own is a convenience; a match
-          // that cannot be read back says so only when somebody reaches back.
-          if (message.message === REVIEW_REFUSED && !isReviewingRef.current) {
-            outlineAskedRef.current = null;
-            return;
-          }
+          // An order refused. A question about the past is never answered
+          // with an error, so what the page has asked about it stands.
           finishEndingTurn();
           finishResigning();
           finishActivatingPower();
-          // A question about the past that was refused leaves the board where
-          // it is. The keys come back rather than staying pressed. The refusal
-          // answers the oldest question out; the others are still answered.
-          setIsReviewBusy(false);
-          seeks.fail();
-          returningToLiveRef.current = false;
           setMatchError(message.message);
           restoreAfterRefusal();
+          return;
+        }
+        case "reviewFailed": {
+          // A question about the past that was not answered leaves every
+          // order as it stands.
+          if (message.request === "reviewOutline") {
+            // The outline the page asks for on its own is a convenience; a
+            // match that cannot be read back says so only when somebody
+            // reaches back, with a step held for the outline. Seeks already
+            // out are still answered.
+            outlineAskedRef.current = null;
+            if (!isReviewingRef.current || pendingStepRef.current === null) return;
+            pendingStepRef.current = null;
+          } else {
+            // The answer to the oldest seek out; the others are still
+            // answered.
+            seeks.fail();
+          }
+          const wasReturning = returningToLiveRef.current;
+          returningToLiveRef.current = false;
+          const isAnswerComing = seeks.flying !== null;
+          // The keys come back rather than staying pressed.
+          if (!isAnswerComing) setIsReviewBusy(false);
+          // A reading that could not leave, or never showed a moment, would
+          // hold the board out of play with nothing on its way to it. The
+          // seat can always play: the board goes back to the match as the
+          // page was last shown it.
+          if (!isAnswerComing && (wasReturning || !isReviewShownRef.current)) {
+            putBoardBackInPlay();
+          }
+          setReviewError(
+            message.message === REVIEW_REFUSED
+              ? "This match cannot be read back."
+              : "That moment of the match could not be shown.",
+          );
           return;
         }
         case "spectatorNotice": {
@@ -579,6 +631,12 @@ export function MatchActivePage({
         }
         case "reviewState": {
           setIsReviewBusy(false);
+          if (!isReviewingRef.current) {
+            // An answer to a reading the page has already ended is never put
+            // on a board that is live again.
+            seeks.settle();
+            return;
+          }
           // A dragged scrubber passes over moments rather than watching them,
           // so even the one action after the last is shown as a position.
           const isScrubbed = seeks.flying?.target.isScrub ?? false;
@@ -593,31 +651,19 @@ export function MatchActivePage({
           }
 
           if (returningToLiveRef.current) {
-            returningToLiveRef.current = false;
+            // The match as it stands goes on the board. Anything the match
+            // does after this answer arrives the ordinary way.
             livePostRef.current = observation;
-            isReviewingRef.current = false;
-            setIsReviewing(false);
-            setReviewPosition(null);
-            // The board is handed back first, which drops the transitions
-            // held at the edge, and the match as it stands is put on it
-            // second. Anything the match does after this answer arrives the
-            // ordinary way.
-            void runner
-              .exitBoardReview(boardKey)
-              .then(() =>
-                runner.applyLiveTransition(boardKey, {
-                  post: observation,
-                  events: [],
-                } as LiveTransition),
-              )
-              .catch((error) => {
-                console.error("Error returning to the live match:", error);
-                setReviewError(REVIEW_RESTORE_FAILED);
-              });
+            putBoardBackInPlay();
+            // A step pressed during the trip back waits behind it, and goes
+            // out now: it takes the board out of play again before the live
+            // board reaches it. That board is then held at the edge and
+            // dropped, and the next way back puts on a newer one.
             seeks.settle();
             return;
           }
 
+          isReviewShownRef.current = true;
           setReviewPosition({ index: message.index, total: message.latestIndex });
           if (!isScrubbed && message.transition) {
             seeAction(message.transition, message.index, true, undefined);
@@ -659,6 +705,7 @@ export function MatchActivePage({
       finishEndingTurn,
       finishResigning,
       forgetUncounted,
+      putBoardBackInPlay,
       restoreAfterRefusal,
       runner,
       seeAction,
@@ -951,6 +998,7 @@ export function MatchActivePage({
   const beginReview = useCallback(() => {
     if (isReviewingRef.current) return;
     isReviewingRef.current = true;
+    isReviewShownRef.current = false;
     setIsReviewing(true);
     setProductionOptions(null);
     setUnitActions(null);
@@ -1374,6 +1422,12 @@ export function MatchActivePage({
 /** How long a landing postmark keeps its landing: its two frames, and a margin. */
 const POSTMARK_LANDING_MS = 400;
 
+/** The army as it is called in this match: {@link callName}. */
+function withCallName(army: MatchArmy, armies: readonly MatchArmy[]): MatchArmy {
+  const name = callName(army, armies);
+  return name === army.name ? army : { ...army, name };
+}
+
 /**
  * The live day that just opened, while its postmark lands.
  *
@@ -1382,12 +1436,6 @@ const POSTMARK_LANDING_MS = 400;
  * a day). The landing is let go once it has played, so coming back from review
  * or reconnecting does not play it again.
  */
-/** The army as it is called in this match: {@link callName}. */
-function withCallName(army: MatchArmy, armies: readonly MatchArmy[]): MatchArmy {
-  const name = callName(army, armies);
-  return name === army.name ? army : { ...army, name };
-}
-
 function useLandingDay(day: number | null, isLive: boolean): number | null {
   const latestRef = useRef<number | null>(null);
   const [landing, setLanding] = useState<number | null>(null);
@@ -1723,6 +1771,8 @@ function ActiveMatchScreen({
     armies.find((army) => army.entry.playerId === viewerSlotIndex)?.userId ?? null,
     armies,
   );
+  // Whose units the board reads to this viewer as "yours".
+  const ownSeat = yourSeat(viewerArmy ?? undefined, armies);
   const title =
     isOwed && !isHotseat
       ? "Your turn"
@@ -1744,7 +1794,7 @@ function ActiveMatchScreen({
   const headingDay = reviewed
     ? (actionDay(reviewed.boundaries, reviewed.currentIndex) ?? day)
     : day;
-  useTurnAnnouncer(
+  const liveTurn =
     !isReviewing && day !== null && mover !== null
       ? {
           key: String(mover.entry.playerId),
@@ -1753,8 +1803,9 @@ function ActiveMatchScreen({
           name: callName(mover, armies),
           isViewer: isPlayer && !isHotseat && viewerSlotIndex === mover.entry.playerId,
         }
-      : null,
-  );
+      : null;
+  useTurnAnnouncer(liveTurn);
+  useBackToLive(isReviewing, isConnected, liveTurn, focus);
   const factionCode = viewerArmy?.entry.displayFactionCode ?? "os";
   const labUnits = match.settings.labUnits ?? [];
   const labReadout =
@@ -1873,7 +1924,13 @@ function ActiveMatchScreen({
             reviewError === REVIEW_RESTORE_FAILED || !isConnected ? (
               <ReconnectKey onPress={reconnect} />
             ) : (
-              <Button label="Back to live" onClick={onReturnToLive} variant="on-ink" />
+              <Button
+                // A reading the page ended itself left the board live
+                // already; OK only puts the notice away.
+                label={isReviewing ? "Back to live" : "OK"}
+                onClick={onReturnToLive}
+                variant="on-ink"
+              />
             )
           }
           description={reviewError}
@@ -2005,11 +2062,11 @@ function ActiveMatchScreen({
       ) : title === match.name ? null : (
         <b {...stylex.props(styles.matchName)}>{match.name}</b>
       )}
-      {spectatorFogActive === null ? (
-        <ConnectionState status={connection} />
-      ) : (
-        <WatchingTag hasFog={spectatorFogActive} />
-      )}
+      {/* Every watcher is told so, in fog or not: the server sends its
+          notice only for a match in fog. A watcher's socket drops as a
+          player's does, and is said the same way. */}
+      <ConnectionState status={connection} />
+      {viewerSlotIndex === null ? <WatchingTag hasFog={spectatorFogActive === true} /> : null}
     </>
   );
 
@@ -2233,10 +2290,15 @@ function ActiveMatchScreen({
           isSelecting && !hasBuild ? (
             <DockKey
               icon={IconClose}
-              label="Deselect"
+              // A unit only read, such as one already spent, is let go rather
+              // than deselected, as its line says.
+              label={inspectedUnit?.commanded ? "Deselect" : "Let go"}
               onPress={() => {
                 const canvas = runner.host.canvas;
                 if (canvas) pressBoardKey(canvas, "Escape");
+                // The key goes with the unit, and End turn takes its place:
+                // the board takes the keyboard back, as the orders' Close does.
+                focus();
               }}
             />
           ) : (
@@ -2263,7 +2325,7 @@ function ActiveMatchScreen({
                 />
               ) : undefined
             }
-            name={mover.name}
+            name={callName(mover, armies)}
           />
         ) : null}
       </DockRow>
@@ -2310,11 +2372,12 @@ function ActiveMatchScreen({
         surfaceRef={surfaceRef}
         table={
           <BoardTable
+            runner={runner}
             canvasContainerRef={canvasContainerRef}
             layout={layout}
             locator={locator}
             map={mapDims}
-            nameOf={(slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null}
+            nameOf={(slot) => callNameOf(armies, slot)}
             floating={calculator}
             notice={columnNotices}
             overlay={
@@ -2328,6 +2391,7 @@ function ActiveMatchScreen({
             }
             side={side}
             tableRef={tableRef}
+            yourSeat={ownSeat}
             isWaitingSaid={!isWaitingOnConnection}
             waiting={tableWaiting}
           />

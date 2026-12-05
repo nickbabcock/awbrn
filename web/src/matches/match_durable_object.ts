@@ -7,6 +7,7 @@ import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   asReviewRequest,
+  emptySummaries,
   isReviewMessage,
   initialMatchConnectionMessages,
   MATCH_SOCKET_SUPERSEDED,
@@ -14,6 +15,7 @@ import {
   normalizeCaughtError,
   ok,
   REVIEW_REFUSED,
+  reviewRefusal,
   type MatchGameState,
   type MatchResult,
   type WasmActionResponse,
@@ -42,8 +44,8 @@ import {
   advanceClockProgress,
   commandEndsTurn,
   commandLeavesMatch,
+  isSameClock,
   readClockProgress,
-  sameClock,
   startClockProgress,
 } from "./match_clock.ts";
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
@@ -260,12 +262,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const { slotIndex } = deserializeAttachment(ws);
-    const game = this.loadGame();
-    if (game === null) {
-      sendJson(ws, { type: "error", message: "match not initialized" });
-      return;
-    }
-
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -275,27 +271,32 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
 
+    const game = this.loadGame();
+    if (game === null) {
+      // A question about the past is refused as one, so the page never takes
+      // the refusal for its own order's.
+      sendJson(
+        ws,
+        isReviewMessage(command)
+          ? reviewRefusal(command.type, slotIndex, REVIEW_REFUSED)
+          : { type: "error", message: "match not initialized" },
+      );
+      return;
+    }
+
     // A question about the match's past is not an order, so it is open to
     // somebody watching as well as to somebody playing.
     const reviewRequest = asReviewRequest(command);
     if (reviewRequest === null && isReviewMessage(command)) {
-      // Refused as a question about the past, not as a failed order: the page
-      // reads an untied error as its own move refused, and undoes it.
-      const refusal: ReviewSummariesMessage = {
-        type: "reviewSummaries",
-        slotIndex,
-        first: 0,
-        last: -1,
-        lines: [],
-        failed: true,
-      };
-      sendJson(ws, refusal);
+      // Refused as the question it was, not as a failed order: the page reads
+      // an untied error as its own move refused, and undoes it.
+      sendJson(ws, reviewRefusal(command.type, slotIndex, "invalid review request"));
       return;
     }
     if (reviewRequest) {
       const reviewSetup = this.readSetupEvent();
       if (!reviewSetup) {
-        sendJson(ws, { type: "error", message: "match not initialized" });
+        sendJson(ws, reviewRefusal(reviewRequest.type, slotIndex, REVIEW_REFUSED));
         return;
       }
       this.handleReviewRequest(ws, reviewRequest, reviewSetup, slotIndex);
@@ -328,6 +329,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return;
       }
 
+      // The clock as the order found it, so it is sent on only if the order
+      // moved it.
       const clockBefore = this.clockState(setup, game);
       // The engine validates the command it is given; the cast marks the edge
       // where a websocket message stops being untrusted text.
@@ -554,24 +557,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // Somebody holding no seat in a fogged match was shown no board, so
       // there is no earlier one to show them, nor anything their log could
       // say; nor who acted when. The match is not rebuilt to tell them so.
-      if (request.type === "reviewSummaries") {
-        const { first, last } = request;
-        sendJson(ws, {
-          type: "reviewSummaries",
-          slotIndex,
-          first,
-          last,
-          lines: [],
-          failed: false,
-        } satisfies ReviewSummariesMessage);
-      } else {
-        sendJson(ws, { type: "error", message: REVIEW_REFUSED });
-      }
+      sendJson(
+        ws,
+        request.type === "reviewSummaries"
+          ? emptySummaries(slotIndex, false)
+          : reviewRefusal(request.type, slotIndex, REVIEW_REFUSED),
+      );
       return;
     }
     const review = this.loadReview(setup);
     if (review === null) {
-      sendJson(ws, { type: "error", message: REVIEW_REFUSED });
+      sendJson(ws, reviewRefusal(request.type, slotIndex, REVIEW_REFUSED));
       return;
     }
 
@@ -599,14 +595,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // A cursor that could not answer is a cursor that may have stopped
       // part-way through a rebuild. Drop it rather than answering the next
       // question from a position nothing put it in.
-      this.review = null;
+      this.dropReview();
       const failure = normalizeCaughtError(error);
       console.error("Failed to answer a match review request:", {
         matchId: setup.matchId,
         request,
         error: failure.error,
       });
-      sendJson(ws, { type: "error", message: failure.error.message });
+      sendJson(ws, reviewRefusal(request.type, slotIndex, failure.error.message));
     }
   }
 
@@ -639,7 +635,24 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // untouched and stays. The page is told the run failed, which it does
       // not ask again, rather than an error it would take for its own move.
       console.error("Failed to say a seat's log lines:", { slotIndex, first, last, error });
-      return { type: "reviewSummaries", slotIndex, first, last, lines: [], failed: true };
+      return emptySummaries(slotIndex, true);
+    }
+  }
+
+  /**
+   * Let the review cursor go, and the lines read from it, freeing what the
+   * engine holds for it now rather than whenever it is collected.
+   */
+  private dropReview(): void {
+    const review = this.review;
+    this.review = null;
+    this.seatSummaries = null;
+    try {
+      review?.free();
+    } catch (error) {
+      // Nothing reads it again, so a cursor the engine could not free is
+      // left to be collected.
+      console.error("Failed to free a match review:", error);
     }
   }
 
@@ -688,7 +701,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     this.clock = undefined;
     // The cursor may have taken an action the log did not keep. It is built
     // again from the log by the next viewer who asks to read the match.
-    this.review = null;
+    this.dropReview();
     // An append that failed may have left the running total ahead of the log.
     this.clockProgress = undefined;
     try {
@@ -1016,16 +1029,21 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   /**
-   * Tell everyone connected how much time the seats have left, if the
-   * actions since `before` changed it.
+   * Tell everyone watching how much time the seats have left: send every
+   * connection the clock, unless it still reads as it did `before`.
    *
-   * The clock moves only when a turn changes hands, and one sent after every
-   * action would tell somebody watching a fogged match each time a seat
-   * acted, which is all the board keeps from them.
+   * An order that leaves the turn open does not move the clock, and every
+   * connection already has it, so it is not sent again. Sent anyway, it would
+   * tell somebody watching a fogged match each time a seat acted, which is
+   * what the match keeps from them.
    */
-  private broadcastClock(setup: MatchSetup, game: WasmMatch, before: MatchClockState | null): void {
+  private broadcastClock(
+    setup: MatchSetup,
+    game: WasmMatch,
+    before: MatchClockState | null = null,
+  ): void {
     const clock = this.clockState(setup, game);
-    if (clock === null || (before !== null && sameClock(before, clock))) {
+    if (clock === null || (before !== null && isSameClock(before, clock))) {
       return;
     }
     for (const target of this.ctx.getWebSockets()) {
@@ -1308,7 +1326,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         this.review.append(event.payload);
       } catch (error) {
         console.error("Failed to record an action for review:", error);
-        this.review = null;
+        this.dropReview();
       }
     }
 

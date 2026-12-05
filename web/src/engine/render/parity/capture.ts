@@ -58,6 +58,18 @@ export class ParityNotDrawn extends Error {
 }
 
 /**
+ * The board was not shown before a call asking to compare it gave up: it was
+ * put away, or still loading, and the page keeps its canvas hidden until the
+ * engine first reports its view.
+ */
+export class ParityNotShown extends Error {
+  constructor() {
+    super("The board was not shown in time to compare it");
+    this.name = "ParityNotShown";
+  }
+}
+
+/**
  * How many frames a renderer may take to draw its first, while the calls
  * waiting on a comparison wait for it rather than fail, and how long after
  * it was made each call waits. The time bounds a paused or hand-stepped loop,
@@ -70,6 +82,11 @@ interface Waiting {
   options: ParityCaptureOptions;
   /** When the call is refused if no renderer has drawn by then (`now`'s clock). */
   deadline: number;
+  /**
+   * Whether the call has waited on a hidden board: it is then refused at its
+   * deadline unless a frame of the board, shown again, answers it first.
+   */
+  waitedHidden: boolean;
   resolve: (report: ParityReport) => void;
   reject: (error: unknown) => void;
 }
@@ -96,6 +113,13 @@ export class ParityMonitor {
   #notDrawnTimer: ReturnType<typeof setTimeout> | null = null;
   /** Why the calls waiting have waited: the last not-drawn failure. */
   #notDrawn: ParityNotDrawn | null = null;
+  /**
+   * Whether the board is shown: from its first reported view until it is put
+   * away or another loads. The page hides the canvas outside that, and what
+   * is drawn there (a board loading, at no view of its own yet) is no frame
+   * anybody sees.
+   */
+  #shown = false;
 
   constructor(
     private readonly source: ParitySource,
@@ -128,15 +152,52 @@ export class ParityMonitor {
     this.#stats = emptyParityStats();
   }
 
-  /** Compares the next frame drawn. */
+  /** The board is shown: the engine has reported its view. */
+  show(): void {
+    this.#shown = true;
+    this.#armNotDrawn();
+  }
+
+  /**
+   * The board is put away, or another is loading: until the next is shown,
+   * comparisons made unasked are skipped and counted as such, and calls wait.
+   */
+  hide(): void {
+    this.#shown = false;
+    for (const call of this.#waiting) call.waitedHidden = true;
+    this.#armNotDrawn();
+  }
+
+  /**
+   * Compares the next frame drawn, or while the board is hidden, the first
+   * frame drawn once it is shown; refused if that is not within
+   * {@link NOT_DRAWN_MS}.
+   */
   capture(options: ParityCaptureOptions = {}): Promise<ParityReport> {
-    return new Promise((resolve, reject) =>
-      this.#waiting.push({ options, resolve, reject, deadline: this.now() + NOT_DRAWN_MS }),
+    const called = new Promise<ParityReport>((resolve, reject) =>
+      this.#waiting.push({
+        options,
+        resolve,
+        reject,
+        deadline: this.now() + NOT_DRAWN_MS,
+        waitedHidden: !this.#shown,
+      }),
     );
+    if (!this.#shown) this.#armNotDrawn();
+    return called;
   }
 
   /** Frame `frame` was just drawn; `changed` says whether its draw list held anything new. */
   onFrame(frame: number, changed: boolean): void {
+    if (!this.#shown) {
+      // A frame nobody sees is not compared: one the interval would have
+      // compared is counted as skipped, and the calls wait for the board.
+      if (this.schedule.due(frame, changed, false)) {
+        this.schedule.skip(frame);
+        this.#stats = { ...this.#stats, skipped: this.#stats.skipped + 1 };
+      }
+      return;
+    }
     const waiting = this.#waiting;
     if (!this.schedule.due(frame, changed, waiting.length > 0)) return;
     this.#waiting = [];
@@ -252,23 +313,39 @@ export class ParityMonitor {
   }
 
   /**
+   * Why `call` is waiting rather than compared, if its deadline holds: a board
+   * hidden, or shown again with no frame drawn since, before a renderer that
+   * has not drawn.
+   */
+  #waitingWhy(call: Waiting): Error | null {
+    if (!this.#shown) return new ParityNotShown();
+    return this.#notDrawn ?? (call.waitedHidden ? new ParityNotShown() : null);
+  }
+
+  /**
    * Sets the timer for the first deadline among the calls waiting on a
-   * renderer that has not drawn, or clears it when none are.
+   * renderer that has not drawn, or on a board not shown, or clears it when
+   * none are.
    */
   #armNotDrawn(): void {
     if (this.#notDrawnTimer !== null) clearTimeout(this.#notDrawnTimer);
     this.#notDrawnTimer = null;
-    if (this.#notDrawn === null || this.#waiting.length === 0) return;
-    const first = Math.min(...this.#waiting.map(({ deadline }) => deadline));
+    const bounded = this.#waiting.filter((call) => this.#waitingWhy(call) !== null);
+    if (bounded.length === 0) return;
+    const first = Math.min(...bounded.map(({ deadline }) => deadline));
     this.#notDrawnTimer = setTimeout(
       () => {
         this.#notDrawnTimer = null;
-        const error = this.#notDrawn;
-        if (error === null) return;
         const at = this.now();
-        const late = this.#waiting.filter(({ deadline }) => deadline <= at);
-        this.#waiting = this.#waiting.filter(({ deadline }) => deadline > at);
-        for (const { reject } of late) reject(error);
+        const still: Waiting[] = [];
+        const late: [Waiting, Error][] = [];
+        for (const call of this.#waiting) {
+          const error = call.deadline <= at ? this.#waitingWhy(call) : null;
+          if (error === null) still.push(call);
+          else late.push([call, error]);
+        }
+        this.#waiting = still;
+        for (const [{ reject }, error] of late) reject(error);
         this.#armNotDrawn();
       },
       Math.max(0, first - this.now()),

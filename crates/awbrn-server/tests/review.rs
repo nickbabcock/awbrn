@@ -253,14 +253,15 @@ fn a_seat_reviewing_a_fogged_match_is_shown_only_its_own_view() {
     );
 }
 
-/// Every seat's share of every action, stepped from the opening.
+/// Every seat's share of every action, stepped from the opening. A live match
+/// shows each seat a share of every action, empty where it saw nothing.
 fn shares_from_the_opening(
     setup: &GameSetup,
     events: &[StoredActionEvent],
     player: PlayerId,
 ) -> Vec<(
     awvm::semantic::Observation,
-    Option<awvm::semantic::ObservedTransition>,
+    awvm::semantic::ObservedTransition,
 )> {
     let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
     events
@@ -272,7 +273,11 @@ fn shares_from_the_opening(
             let observed = server
                 .replay_stored_action_event_observations(event)
                 .expect("the log replays");
-            (before, observed.for_viewer(Some(player)).cloned())
+            let share = observed
+                .for_viewer(Some(player))
+                .cloned()
+                .expect("every seat is shown a share of every action");
+            (before, share)
         })
         .collect()
 }
@@ -366,12 +371,10 @@ fn assert_steps_are_each_seats_share(setup: &GameSetup, events: &[StoredActionEv
     for player in [p1(), p2()] {
         let truth = shares_from_the_opening(setup, events, player);
         for (event, (_, share)) in events.iter().zip(&truth) {
-            let shown_a_move = share.as_ref().is_some_and(|transition| {
-                transition
-                    .events
-                    .iter()
-                    .any(|observed| matches!(observed, ObservedEvent::UnitMoved { .. }))
-            });
+            let shown_a_move = share
+                .events
+                .iter()
+                .any(|observed| matches!(observed, ObservedEvent::UnitMoved { .. }));
             if event.player != player
                 && matches!(event.command, GameCommand::MoveUnit { .. })
                 && !shown_a_move
@@ -554,12 +557,9 @@ fn a_board_without_its_tiles_spells_everything_else_as_the_observation_does() {
         .seat_steps(Some(p1()), 1, 40)
         .expect("the run replays")
         .expect("the seat plays in the match");
-    for observation in std::iter::once(&run.before).chain(
-        run.steps
-            .iter()
-            .flatten()
-            .map(|transition| &transition.post),
-    ) {
+    for observation in
+        std::iter::once(&run.before).chain(run.steps.iter().map(|transition| &transition.post))
+    {
         let mut whole = serde_json::to_value(observation).expect("an observation serializes");
         whole
             .as_object_mut()
@@ -581,7 +581,7 @@ fn the_tiles_an_action_changed_rebuild_the_board_after_it() {
         .expect("the seat plays in the match");
     let mut board = run.before.board.clone();
     let mut changes = 0;
-    for transition in run.steps.iter().flatten() {
+    for transition in &run.steps {
         let changed: Vec<_> = changed_tiles(&board, &transition.post.board)
             .map(|(position, tile)| (position, tile.clone()))
             .collect();
@@ -690,8 +690,8 @@ fn a_watchers_steps_are_the_public_share_of_each_action() {
         assert_eq!(run.steps.len(), last - first + 1);
         for (offset, step) in run.steps.iter().enumerate() {
             assert_eq!(
-                step.as_ref(),
-                Some(&truth[first - 1 + offset].1),
+                step,
+                &truth[first - 1 + offset].1,
                 "boundary {} is the public share of that action",
                 first + offset
             );

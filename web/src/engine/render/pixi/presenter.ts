@@ -180,6 +180,7 @@ export class LinearPresenter {
   readonly #uniforms = new UniformGroup({
     uClear: { value: new Float32Array(3), type: "vec3<f32>" },
   });
+  readonly #shader: Shader;
   #sharp: SharpPass | undefined;
   #placement: SharpPlacement | null = null;
 
@@ -199,11 +200,11 @@ export class LinearPresenter {
       dynamic: true,
       label: "linear scene",
     });
-    const shader = Shader.from({
+    this.#shader = Shader.from({
       gl: { vertex, fragment },
       resources: { uScene: this.target.source, presentUniforms: this.#uniforms },
     });
-    this.#stage.addChild(fullScreenQuad(this.#geometry, shader));
+    this.#stage.addChild(fullScreenQuad(this.#geometry, this.#shader));
   }
 
   /** Paints the canvas outside the scene in this straight-alpha sRGB color. */
@@ -253,6 +254,9 @@ export class LinearPresenter {
   destroy(): void {
     this.#sharp?.destroy();
     this.#stage.destroy({ children: true });
+    // A mesh leaves its shader to whoever made it; this one goes before the
+    // target its bind group holds, as in the sharp pass.
+    this.#shader.destroy();
     this.#geometry.destroy();
     this.target.destroy(true);
   }

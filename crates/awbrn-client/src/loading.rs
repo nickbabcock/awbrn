@@ -263,6 +263,7 @@ pub(crate) struct LoadingTransitions<'w> {
     game_mode_state: ResMut<'w, NextState<GameMode>>,
     loading_state: ResMut<'w, NextState<LoadingState>>,
     board_loading: Option<ResMut<'w, BoardLoading>>,
+    jump: Option<ResMut<'w, crate::features::camera::JumpToReopen>>,
 }
 
 impl LoadingTransitions<'_> {
@@ -270,7 +271,16 @@ impl LoadingTransitions<'_> {
         if let Some(loading) = self.board_loading.as_deref_mut() {
             loading.begin();
         }
+        // A jump is the board's: only the same match's, loaded again, keeps it.
+        self.forget_jump();
         self.load_again(game_mode);
+    }
+
+    /// Drop the jump kept for the board being replaced.
+    fn forget_jump(&mut self) {
+        if let Some(jump) = self.jump.as_deref_mut() {
+            *jump = default();
+        }
     }
 
     /// Start the load over as the same board: what was asked for the board
@@ -477,16 +487,18 @@ pub(crate) fn detect_pending_game_start(
 ///
 /// The board is built anew for each match, but what is drawn on it is read
 /// from resources a board outlives: the owner each seat last saw on a fogged
-/// property, the seats and the seat it is drawn for, their funds, a reading of
-/// the past and the position it was waiting to show. Each is the last match's
-/// until the next sets its own, and a board that sets none of them, such as
-/// the map of a fogged match somebody only watches, would draw the last
-/// match's: its captures, its funds, and its units. The camera goes back to
+/// property, the seats and the seat it is drawn for, their funds, its weather,
+/// a reading of the past and the position it was waiting to show. Each is the
+/// last match's until the next sets its own, and a board that sets none of
+/// them, such as the map of a fogged match somebody only watches, would draw
+/// the last match's: its captures, its funds, its units and its snow. What
+/// the page was last told of the board is forgotten as the game is left, a
+/// board sent again included. The camera goes back to
 /// the view a first board opens at, its scale as well as its place, rather
 /// than opening the next match where, and as near, the last one was looked
 /// at: from the whole map, say, a board the page opens at no scale of its
 /// own would stay at the whole map. A board sent again for the same match
-/// keeps all of this, as it keeps its view.
+/// keeps the rest, as it keeps its view.
 fn forget_previous_match(world: &mut World) {
     fn reset<R: Resource + Default>(world: &mut World) {
         if world.contains_resource::<R>() {
@@ -516,6 +528,8 @@ fn forget_previous_match(world: &mut World) {
     reset::<BoardReview>(world);
     reset::<PendingReviewTransition>(world);
     reset::<crate::core::view::ViewTransform>(world);
+    reset::<crate::features::CurrentWeather>(world);
+    reset::<crate::features::camera::JumpToReopen>(world);
 }
 
 /// Put the board away while the page for another match waits for its own.
@@ -537,6 +551,12 @@ pub fn leave_match_board(world: &mut World) {
     // another match's.
     world.remove_resource::<ReloadedLiveMatch>();
     forget_previous_match(world);
+    // A board loaded to the frame before it is entered is set to complete
+    // then, which would enter it after all: the step is called off, and it
+    // waits where it was, with nothing left to load.
+    if let Some(mut next) = world.get_resource_mut::<NextState<LoadingState>>() {
+        next.reset();
+    }
     let in_game = world
         .get_resource::<State<AppState>>()
         .is_some_and(|state| *state.get() == AppState::InGame);
@@ -546,6 +566,11 @@ pub fn leave_match_board(world: &mut World) {
             .set(AppState::Loading);
         world.run_schedule(StateTransition);
     }
+    // Leaving the game forgets what the page was told, but a page may leave
+    // with the game left already: for another match, then back to this one
+    // before that one's board came. Its board is then taken up again with
+    // nothing left between, and is told to the page afresh all the same.
+    crate::modes::play::forget_what_the_page_was_told(world);
 }
 
 pub(crate) fn detect_pending_match_map(
@@ -574,10 +599,20 @@ pub(crate) fn detect_pending_match_map(
 ///
 /// The minimap beside the board is drawn from this same map, so the two never
 /// disagree about whose a property is.
+///
+/// A seat whose army is not one the engine knows keeps the holdings the map
+/// gives its place, as though it sat in that army, so the seats after it
+/// still take theirs.
 pub fn seated_map(map: &AwbwMap, armies: impl IntoIterator<Item = u8>) -> AwbwMap {
     let armies: Vec<_> = armies
         .into_iter()
-        .filter_map(awbrn_types::PlayerFaction::from_id)
+        .map(awbrn_types::PlayerFaction::from_id)
+        .collect();
+    let places = map.slot_factions(armies.len());
+    let armies: Vec<_> = armies
+        .iter()
+        .zip(&places)
+        .map(|(army, place)| army.unwrap_or(*place))
         .collect();
     map.with_seat_armies(&armies)
 }
@@ -590,6 +625,7 @@ fn seat_armies(players: &[LiveMatchPlayer]) -> impl Iterator<Item = u8> + '_ {
 pub(crate) fn detect_pending_live_match(
     mut commands: Commands,
     pending: Res<PendingLiveMatch>,
+    viewpoint: Option<Res<awbrn_bevy::replay::ReplayViewpoint>>,
     mut transitions: LoadingTransitions,
 ) {
     // Draw the map as the engine set it up, with each seat's holdings in the
@@ -608,14 +644,30 @@ pub(crate) fn detect_pending_live_match(
     if !pending.keep_view {
         commands.queue(forget_previous_match);
     }
+    // The board keeps its view, and with it the whole map it showed, for the
+    // same seat. The next seat of a hotseat takes the view but not the last
+    // seat's jump: neither the whole map it opened nor where Back would take
+    // it. The seat shown is still the last board's while the next loads.
+    let same_seat = matches!(
+        viewpoint.as_deref(),
+        Some(awbrn_bevy::replay::ReplayViewpoint::Player(seat))
+            if pending.observation.recipient.as_ref() == Some(seat)
+    );
     if !again {
         if pending.keep_view {
             // What the play mode hands over as it lets go of the board is
             // added to it; a reload not yet opened keeps what it had.
             commands.init_resource::<ReloadedLiveMatch>();
+            if same_seat {
+                commands.queue(crate::features::camera::keep_jump_for_reload);
+            }
         } else {
             commands.remove_resource::<ReloadedLiveMatch>();
         }
+    } else if !same_seat {
+        // The board still loading was the same seat's, and kept its jump;
+        // sent again for another seat, it opens without it.
+        transitions.forget_jump();
     }
     commands.remove_resource::<PendingLiveMatch>();
     commands.remove_resource::<PlannerToOpen>();
@@ -639,6 +691,8 @@ pub(crate) fn detect_pending_editor_map(
     commands.remove_resource::<crate::modes::editor::EditorSession>();
     commands.remove_resource::<MapAssetHandle>();
     commands.insert_resource(LoadedEditorMap(pending.0.clone()));
+    // A map being drawn has no weather: the last board's is not drawn on it.
+    commands.insert_resource(crate::features::CurrentWeather::default());
     commands.remove_resource::<PendingEditorMap>();
     commands.remove_resource::<PlannerToOpen>();
     transitions.begin_loading(GameMode::Editor);
@@ -1388,6 +1442,40 @@ pub(crate) mod tests {
         assert!(!visibility.fog_active(), "a match map alone is seen whole");
     }
 
+    /// A seat in an army the engine does not know keeps its place: the seat
+    /// after it takes the holdings of its own place, not those of the seat
+    /// it would move up into.
+    #[test]
+    fn a_seat_in_an_unknown_army_keeps_its_place() {
+        // Orange Star's HQ (42), Blue Moon's (47) and Green Earth's (52).
+        let map = AwbwMap::parse_txt("42,47,52").unwrap();
+        let owners = |armies: &[u8]| {
+            let seated = seated_map(&map, armies.iter().copied());
+            (0..3)
+                .map(|x| match seated.terrain_at(Pos::new(x, 0)) {
+                    Some(AwbwTerrain::Property(property)) => property.faction(),
+                    other => panic!("expected a property, got {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let unknown = u8::MAX;
+        assert!(PlayerFaction::from_id(unknown).is_none());
+        let seats = [
+            PlayerFaction::OrangeStar.id(),
+            unknown,
+            PlayerFaction::YellowComet.id(),
+        ];
+
+        assert_eq!(
+            owners(&seats),
+            vec![
+                TerrainFaction::Player(PlayerFaction::OrangeStar),
+                TerrainFaction::Player(PlayerFaction::BlueMoon),
+                TerrainFaction::Player(PlayerFaction::YellowComet),
+            ]
+        );
+    }
+
     #[test]
     fn a_match_map_draws_each_seats_holdings_in_the_army_it_sat_in() {
         // The map draws Orange Star and Blue Moon; the seats sat as Orange
@@ -1658,6 +1746,10 @@ pub(crate) mod tests {
             post: observation,
             events: Vec::new(),
         })));
+        // It snowed, and a map with no position says nothing of weather.
+        let mut snow = crate::features::CurrentWeather::default();
+        snow.set(awbrn_types::Weather::Snow);
+        app.insert_resource(snow);
         assert!(
             app.world()
                 .contains_resource::<crate::features::player_roster::PlayerRosterConfig>()
@@ -1694,6 +1786,12 @@ pub(crate) mod tests {
         );
         assert!(!world.resource::<BoardReview>().is_active());
         assert!(world.resource::<PendingReviewTransition>().0.is_none());
+        assert_eq!(
+            world
+                .resource::<crate::features::CurrentWeather>()
+                .weather(),
+            awbrn_types::Weather::Clear
+        );
         // Every tile is fogged, and each is drawn with the published map's
         // owner: Blue Moon's HQ, not the seat's capture nor its Yellow Comet.
         assert!(world.resource::<ViewerVisibility>().is_fogged(taken));
@@ -1751,6 +1849,39 @@ pub(crate) mod tests {
         }
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
         assert!(app.world().resource::<ViewerVisibility>().fog_active());
+    }
+
+    /// The page leaves for another match in the frame between a board being
+    /// loaded and its being entered: it is not entered, and the engine is
+    /// left with no board until the next comes.
+    #[test]
+    fn a_board_left_a_frame_before_it_is_entered_is_not_entered() {
+        let mut app = live_loading_app();
+        app.insert_resource(PendingMatchMap {
+            map: two_hq_document(),
+            players: Vec::new(),
+        });
+        app.insert_resource(MatchMapUnseen);
+        app.update();
+        app.update();
+        let next = app.world().resource::<NextState<LoadingState>>();
+        assert!(
+            matches!(next, NextState::Pending(LoadingState::Complete)),
+            "the board is set to be entered next frame: {next:?}"
+        );
+
+        leave_match_board(app.world_mut());
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(states(&app).0, AppState::Loading);
+
+        // The board that does come is entered as any other.
+        app.insert_resource(live_match(false));
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
     }
 
     #[test]
@@ -1841,6 +1972,10 @@ pub(crate) mod tests {
                 .unwrap();
         let mut app = loading_app();
         insert_loaded_awbw_map(app.world_mut(), fetched);
+        // The board left was snowed on.
+        let mut snow = crate::features::CurrentWeather::default();
+        snow.set(awbrn_types::Weather::Snow);
+        app.insert_resource(snow);
         app.insert_resource(PendingEditorMap(AwbwMap::new(
             Dimensions::new(4, 3),
             AwbwTerrain::Plain,
@@ -1851,6 +1986,12 @@ pub(crate) mod tests {
         }
 
         assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        assert_eq!(
+            app.world()
+                .resource::<crate::features::CurrentWeather>()
+                .weather(),
+            awbrn_types::Weather::Clear
+        );
         assert_eq!(
             app.world().resource::<GameMap>().dimensions(),
             Dimensions::new(4, 3)

@@ -22,10 +22,17 @@ export function parseComparePreset(value: string | null | undefined): ComparePre
   return COMPARE_PRESETS.find(({ preset }) => preset === value)?.preset ?? "side";
 }
 
-/** A line saying how the last compared frame and those before it went. */
+/**
+ * A line saying how the last compared frame and those before it went, and
+ * how many frames were skipped while the page hid the board.
+ */
 export function describeParity(latest: ParityReport | null, stats: ParityStats | null): string {
-  if (!latest) return "No frame compared yet";
+  const skipped = stats && stats.skipped > 0 ? `${stats.skipped} hidden frames skipped` : null;
+  if (!latest) return ["No frame compared yet", skipped].filter(Boolean).join(" · ");
   const { frame, differing, maxDelta, tolerance } = latest;
   const line = `Frame ${frame}: ${differing} px over ±${tolerance}, max Δ ${maxDelta}`;
-  return stats ? `${line} · ${stats.over} of ${stats.checked} frames over` : line;
+  if (!stats) return line;
+  return [line, `${stats.over} of ${stats.checked} frames over`, skipped]
+    .filter(Boolean)
+    .join(" · ");
 }

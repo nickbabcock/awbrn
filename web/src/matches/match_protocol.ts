@@ -158,14 +158,55 @@ export interface ReviewSummariesMessage extends SeatSummaryAnswer {
   failed: boolean;
 }
 
-const REVIEW_TYPES = new Set(["reviewOutline", "reviewSeek", "reviewSummaries"]);
+/**
+ * A question about the past that was not answered: the outline, or a moment
+ * of the match. It names the question, so the page never reads it as its own
+ * order refused, as it reads an `error`. `message` is {@link REVIEW_REFUSED}
+ * where the match will not answer the question, and says what failed where it
+ * could not.
+ */
+export interface ReviewFailedMessage {
+  type: "reviewFailed";
+  request: ReviewOutlineRequest["type"] | ReviewSeekRequest["type"];
+  message: string;
+}
+
+/**
+ * An answer about a run of a log that says nothing of it: no run at all.
+ * `failed` where the host could not say the run, and not where it may tell
+ * the viewer nothing, as it tells somebody watching a fogged match.
+ */
+export function emptySummaries(slotIndex: number | null, failed: boolean): ReviewSummariesMessage {
+  return { type: "reviewSummaries", slotIndex, first: 0, last: -1, lines: [], failed };
+}
+
+/**
+ * The answer to a question about the past that cannot be answered, typed as
+ * the question asked: a run of the log comes back as a run that failed, and
+ * anything else as a {@link ReviewFailedMessage}.
+ */
+export function reviewRefusal(
+  question: ReviewRequest["type"],
+  slotIndex: number | null,
+  message: string,
+): ReviewFailedMessage | ReviewSummariesMessage {
+  return question === "reviewSummaries"
+    ? emptySummaries(slotIndex, true)
+    : { type: "reviewFailed", request: question, message };
+}
+
+const REVIEW_TYPES: ReadonlySet<string> = new Set<ReviewRequest["type"]>([
+  "reviewOutline",
+  "reviewSeek",
+  "reviewSummaries",
+]);
 
 /**
  * Whether a websocket message from a viewer is meant as a question about the
  * past, well formed or not: one that is not is refused as such, and never read
  * as an order.
  */
-export function isReviewMessage(message: unknown): boolean {
+export function isReviewMessage(message: unknown): message is { type: ReviewRequest["type"] } {
   return (
     typeof message === "object" &&
     message !== null &&
@@ -286,6 +327,7 @@ export type MatchWebSocketMessage =
   | ReviewOutlineMessage
   | ReviewStateMessage
   | ReviewSummariesMessage
+  | ReviewFailedMessage
   | MatchOverMessage
   | MatchClockMessage;
 

@@ -3,7 +3,8 @@ import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -365,11 +366,14 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
 }
 
 function PhoneBar({
+  barRef,
   children,
   keysXstyle,
   review,
   top,
 }: {
+  /** Given, the bar can take the focus, though none of its keys has it. */
+  barRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
   keysXstyle?: stylex.StyleXStyles;
   review: ReviewModel;
@@ -377,7 +381,12 @@ function PhoneBar({
 }) {
   const scrub = useScrubDraft(review);
   return (
-    <section aria-label="Review" {...stylex.props(styles.phoneBar)}>
+    <section
+      aria-label="Review"
+      ref={barRef}
+      tabIndex={barRef ? -1 : undefined}
+      {...stylex.props(styles.phoneBar)}
+    >
       <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
         {top}
         <HStack as="span" align="center" gap={2} xstyle={styles.keys}>
@@ -397,8 +406,15 @@ function PhoneBar({
 
 /** Reviewing a live match on a phone, in place of the dock. */
 export function PhoneReviewBar({ review }: { review: ReviewModel }) {
+  // The key that began the review goes as the bar comes, and takes the focus
+  // with it: the bar takes it instead, so the next Tab is among its keys.
+  const barRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body) barRef.current?.focus(scriptFocusOptions());
+  }, []);
   return (
-    <PhoneBar keysXstyle={styles.phoneKeysReview} review={review}>
+    <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review}>
       <Button
         isDisabled={review.isBusy}
         label="Back to live"

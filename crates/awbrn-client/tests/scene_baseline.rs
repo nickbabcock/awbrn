@@ -25,7 +25,7 @@ use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
 use awbrn_client::core::{AppState, GameMode};
 use awbrn_client::features::event_bus::Dismissal;
 use awbrn_client::features::input::{
-    BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, TileCursor,
+    BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, PointerIsCoarse, TileCursor,
 };
 use awbrn_client::features::whole_map::WholeMapOutline;
 use awbrn_client::features::{CameraCommand, ReducedMotion};
@@ -53,6 +53,7 @@ use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
     MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
+    leave_match_board,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos};
@@ -1516,11 +1517,21 @@ fn a_fogged_live_board_opens_fogged() {
 fn d_day_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
     let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
     let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
+    live_board(&replay, "D-Day", seat, keep_view)
+}
+
+/// The opening of `replay` as a live board, as seat `seat` is shown it.
+fn live_board(
+    replay: &awbw_replay::AwbwReplay,
+    name: &str,
+    seat: usize,
+    keep_view: bool,
+) -> PendingLiveMatch {
     let game = &replay.games[0];
     let path = format!("maps/{}.json", game.maps_id.as_u32());
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap();
-    let state = awvm_awbw::initial_state(&replay, &map).unwrap();
+    let state = awvm_awbw::initial_state(replay, &map).unwrap();
     let viewer = state.players[seat].id();
     let observation =
         awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, viewer).unwrap();
@@ -1535,7 +1546,7 @@ fn d_day_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
     let document = AwbrnMapDocument::from_awbw_map(
         &AwbwMap::try_from(&map).unwrap(),
         AwbrnMapMetadata {
-            name: "D-Day".to_string(),
+            name: name.to_string(),
             author: "test".to_string(),
             player_count: 2,
         },
@@ -1623,6 +1634,321 @@ fn a_board_loaded_again_never_shows_bare_ground() {
 /// How many times the game has been entered.
 #[derive(Resource, Default)]
 struct GameEntered(usize);
+
+/// Load `board` over the one shown, and settle on it.
+fn switch_to<R: Resource>(app: &mut App, board: R) {
+    app.insert_resource(board);
+    frames(app, 2);
+    update_until_in_game(app);
+    frames(app, 3);
+}
+
+/// A board switched to tells the page what is still in hand, even when the
+/// last board told it the same: the page forgets it as it takes up the next
+/// board, and End Turn waits on it. A board sent again tells it again.
+#[test]
+fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut app = scene_app();
+    let sink = Arc::clone(&told);
+    app.insert_resource(EventSink::<ev::TurnReadinessChanged>::new(
+        move |readiness| sink.lock().unwrap().push(readiness),
+    ));
+    // The seat waiting on the other, with every unit spent: nothing in hand.
+    let spent = |keep_view| {
+        let mut board = d_day_live(1, keep_view);
+        for unit in &mut board.observation.units {
+            unit.action = awvm::semantic::UnitAction::Spent;
+        }
+        board
+    };
+    app.insert_resource(spent(false));
+    update_until_in_game(&mut app);
+    frames(&mut app, 3);
+    let nothing = ev::TurnReadinessChanged {
+        idle_units: 0,
+        free_sites: 0,
+    };
+    assert_eq!(*told.lock().unwrap(), [nothing]);
+    frames(&mut app, 3);
+    assert_eq!(told.lock().unwrap().len(), 1, "told only as it changes");
+
+    // Another match, with nothing in hand either.
+    switch_to(&mut app, spent(false));
+    assert_eq!(*told.lock().unwrap(), [nothing; 2]);
+    switch_to(&mut app, spent(true));
+    assert_eq!(*told.lock().unwrap(), [nothing; 3]);
+
+    // A page for another match puts the board away, and the page comes
+    // back before that match's board has come: the first is loaded with
+    // the game already left.
+    leave_match_board(app.world_mut());
+    frames(&mut app, 2);
+    leave_match_board(app.world_mut());
+    switch_to(&mut app, spent(false));
+    assert_eq!(*told.lock().unwrap(), [nothing; 4]);
+}
+
+/// The cowboy board of [`attack_aim_app`] as a live match, with Blue Moon's
+/// B-Copter in reach of Amber Blossom's corner: seat 0 is Blue Moon, whose
+/// turn it is, and seat 1 Amber Blossom.
+fn copter_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
+    let board = planner(PlayerFaction::BlueMoon, false, |planner| {
+        let copter = planner
+            .pointer_mut("/unitsState/201279162")
+            .expect("the B-Copter in cowboy.json");
+        copter["units_x"] = 3.into();
+        copter["units_y"] = 3.into();
+    });
+    let board = live_board(&board.replay, "Cowboy", seat, keep_view);
+    let turn = &board.observation.turn;
+    assert_eq!(
+        board.observation.recipient.as_ref() == Some(&turn.active_player),
+        seat == 0,
+        "seat 0 is Blue Moon's, whose turn it is"
+    );
+    board
+}
+
+/// What the page was last told of the exchange aimed and the unit read.
+type Told = (
+    Arc<std::sync::Mutex<Vec<ev::AttackPreviewChanged>>>,
+    Arc<std::sync::Mutex<Vec<ev::UnitInspectionChanged>>>,
+);
+
+fn listen_for_aim_and_reading(app: &mut App) -> Told {
+    let previews = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let readings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&previews);
+    app.insert_resource(EventSink::<ev::AttackPreviewChanged>::new(move |told| {
+        sink.lock().unwrap().push(told)
+    }));
+    let sink = Arc::clone(&readings);
+    app.insert_resource(EventSink::<ev::UnitInspectionChanged>::new(move |told| {
+        sink.lock().unwrap().push(told)
+    }));
+    (previews, readings)
+}
+
+/// Whether the page is showing an exchange, and a reading, by what it was
+/// told last.
+fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) {
+    let aimed = previews
+        .lock()
+        .unwrap()
+        .last()
+        .is_some_and(|told| told.forecast.is_some());
+    let read = readings
+        .lock()
+        .unwrap()
+        .last()
+        .and_then(|told| told.unit.as_ref().map(|unit| unit.name.clone()));
+    (aimed, read)
+}
+
+/// A board loaded again for the same match, on a reconnect or as the next
+/// seat takes a hotseat, tells the page the exchange aimed and the unit read
+/// are gone: the page keeps what it was told of the match through a reload,
+/// and would otherwise show the next seat the last one's forecast.
+#[test]
+fn a_board_loaded_again_takes_back_the_aim_and_the_reading_it_told() {
+    let mut app = scene_app();
+    let told = listen_for_aim_and_reading(&mut app);
+    app.insert_resource(copter_live(0, false));
+    update_until_in_game(&mut app);
+    frames(&mut app, 3);
+    let aim = |app: &mut App| {
+        tap(app, Pos::new(3, 3));
+        hover(app, Some(Pos::new(2, 1)));
+        frames(app, 2);
+    };
+
+    for (case, again) in [
+        ("reconnect", copter_live(0, true)),
+        ("handoff", copter_live(1, true)),
+    ] {
+        switch_to(&mut app, copter_live(0, true));
+        aim(&mut app);
+        let (aimed, read) = shown_aim_and_reading(&told);
+        assert!(aimed, "{case}: an exchange is aimed");
+        assert_eq!(
+            read.as_deref(),
+            Some("B-Copter"),
+            "{case}: the copter is read"
+        );
+        switch_to(&mut app, again);
+        assert_eq!(
+            shown_aim_and_reading(&told),
+            (false, None),
+            "{case}: the aim and the reading are taken back"
+        );
+    }
+
+    // A unit read alone, the copter as the other seat sees it.
+    switch_to(&mut app, copter_live(1, true));
+    tap(&mut app, Pos::new(3, 3));
+    frames(&mut app, 2);
+    assert_eq!(shown_aim_and_reading(&told).1.as_deref(), Some("B-Copter"));
+    switch_to(&mut app, copter_live(0, true));
+    assert_eq!(shown_aim_and_reading(&told), (false, None));
+}
+
+/// A reconnect keeps the whole map the player had open, and Back still
+/// leads out of it to the view they left. Another match's board opens
+/// without it.
+#[test]
+fn a_board_sent_again_keeps_the_whole_map_open() {
+    let mut app = scene_app();
+    app.insert_resource(ReducedMotion(true));
+    app.insert_resource(d_day_live(0, false));
+    update_until_in_game(&mut app);
+    frames(&mut app, 3);
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 3.0,
+        tile: Some(Pos::new(10, 8)),
+    });
+    frames(&mut app, 3);
+    let zoomed = *app.world().resource::<ViewTransform>();
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 3);
+    let whole = *app.world().resource::<ViewTransform>();
+    assert_ne!(whole, zoomed);
+    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+
+    switch_to(&mut app, d_day_live(0, true));
+    assert_eq!(*app.world().resource::<ViewTransform>(), whole);
+    assert_eq!(
+        count::<WholeMapOutline>(&mut app),
+        8,
+        "the whole map is still open"
+    );
+    app.world_mut().write_message(CameraCommand::RestoreView);
+    frames(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<ViewTransform>(),
+        zoomed,
+        "Back leads out"
+    );
+    assert_eq!(count::<WholeMapOutline>(&mut app), 0);
+
+    // The next seat of a hotseat takes the board at the view it was left,
+    // but not the whole map the last seat opened, nor its way Back.
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 3);
+    switch_to(&mut app, d_day_live(1, true));
+    assert_eq!(*app.world().resource::<ViewTransform>(), whole);
+    assert_eq!(
+        count::<WholeMapOutline>(&mut app),
+        0,
+        "the next seat opens without it"
+    );
+    app.world_mut().write_message(CameraCommand::RestoreView);
+    frames(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<ViewTransform>(),
+        whole,
+        "Back leads nowhere"
+    );
+
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 3);
+    switch_to(&mut app, d_day_live(1, false));
+    assert_eq!(
+        count::<WholeMapOutline>(&mut app),
+        0,
+        "another match opens without it"
+    );
+}
+
+/// A board sent again for the same seat keeps its whole map, but sent again
+/// for the next seat of a hotseat before it is in place, it opens without
+/// it, as the next seat's board would.
+#[test]
+fn a_board_still_loading_sent_again_for_the_next_seat_drops_the_whole_map() {
+    let mut app = scene_app();
+    app.insert_resource(ReducedMotion(true));
+    app.insert_resource(d_day_live(0, false));
+    update_until_in_game(&mut app);
+    frames(&mut app, 3);
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 3.0,
+        tile: Some(Pos::new(10, 8)),
+    });
+    frames(&mut app, 3);
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 3);
+    let whole = *app.world().resource::<ViewTransform>();
+    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+
+    // The same seat's board, sent again, has begun loading when the next
+    // seat's comes, a frame later.
+    app.insert_resource(d_day_live(0, true));
+    app.update();
+    switch_to(&mut app, d_day_live(1, true));
+    assert_eq!(*app.world().resource::<ViewTransform>(), whole);
+    assert_eq!(
+        count::<WholeMapOutline>(&mut app),
+        0,
+        "the next seat opens without it"
+    );
+    app.world_mut().write_message(CameraCommand::RestoreView);
+    frames(&mut app, 3);
+    assert_eq!(
+        *app.world().resource::<ViewTransform>(),
+        whole,
+        "Back leads nowhere"
+    );
+}
+
+/// On a phone, the whole map kept through a reconnect is not taken for a
+/// board still to be brought up to the touch floor, which would zoom it off
+/// its fit and close it.
+#[test]
+fn a_board_sent_again_to_a_phone_keeps_the_whole_map_open() {
+    let mut app = scene_app();
+    app.insert_resource(PointerIsCoarse(true));
+    app.insert_resource(d_day_live(0, false));
+    update_until_in_game(&mut app);
+    frames(&mut app, 3);
+    let floor = *app.world().resource::<ViewTransform>();
+    app.world_mut().write_message(CameraCommand::FitBoard);
+    frames(&mut app, 3);
+    let whole = *app.world().resource::<ViewTransform>();
+    assert!(
+        whole.scale < floor.scale,
+        "the whole map is under the floor"
+    );
+    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+
+    switch_to(&mut app, d_day_live(0, true));
+    assert_eq!(*app.world().resource::<ViewTransform>(), whole);
+    assert_eq!(
+        count::<WholeMapOutline>(&mut app),
+        8,
+        "the whole map is still open"
+    );
+
+    // Another match's board is brought up to the floor as it opens.
+    switch_to(&mut app, d_day_live(1, false));
+    assert_eq!(count::<WholeMapOutline>(&mut app), 0);
+    assert_eq!(app.world().resource::<ViewTransform>().scale, floor.scale);
+}
+
+/// An AWBW archive opens in its own weather, not the last board's, though
+/// no transition is played to its opening.
+#[test]
+fn an_archive_opened_after_snow_opens_in_its_own_weather() {
+    let mut app = replay_app(D_DAY);
+    app.world_mut()
+        .resource_mut::<CurrentWeather>()
+        .set(awbrn_types::Weather::Snow);
+    frames(&mut app, 2);
+    load_again(&mut app, replay(MISSILE_BOMB));
+    assert_eq!(
+        app.world().resource::<CurrentWeather>().weather(),
+        awbrn_types::Weather::Clear
+    );
+}
 
 /// An editor opened over a replay of another shape whose last frame fogged
 /// every tile, a change the fog overlay has not read yet.

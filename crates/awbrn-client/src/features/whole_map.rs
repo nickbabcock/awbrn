@@ -61,6 +61,11 @@ impl WholeMap {
         self.left.is_some()
     }
 
+    /// The view the player left to open it, while it is open.
+    pub(crate) fn left(&self) -> Option<Rect> {
+        self.left
+    }
+
     /// Count an ask for the whole map, which the camera has taken.
     pub(crate) fn count_ask(&mut self) {
         self.asks = self.asks.wrapping_add(1);

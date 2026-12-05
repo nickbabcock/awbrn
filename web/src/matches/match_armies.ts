@@ -40,6 +40,19 @@ export function callNameOf(armies: readonly MatchArmy[], slot: number | null): s
   return army ? callName(army, armies) : null;
 }
 
+/**
+ * The seat whose units the viewer reads as "yours": their own, and none for a
+ * watcher or for one account in several seats, where "your" would tell none
+ * of them apart.
+ */
+export function yourSeat(
+  viewer: MatchArmy | undefined,
+  armies: readonly MatchArmy[],
+): number | null {
+  if (viewer === undefined || holdsSeveralSeats(viewer.userId, armies)) return null;
+  return viewer.entry.playerId;
+}
+
 /** Whether one account holds more than one of the seats. */
 export function holdsSeveralSeats(userId: string | null, armies: readonly MatchArmy[]): boolean {
   return userId !== null && armies.filter((army) => army.userId === userId).length > 1;

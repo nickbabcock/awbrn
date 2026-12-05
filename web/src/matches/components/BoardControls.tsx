@@ -77,11 +77,6 @@ export function useMapFits(): boolean {
   return useGameStore((state) => state.boardView !== null && viewHoldsMap(state.boardView));
 }
 
-/** The board's scale, or null before the engine reports a view. */
-export function useBoardScale(): number | null {
-  return useGameStore((state) => state.boardView?.scale ?? null);
-}
-
 /** The scale the whole map fits the board at, or null before a view. */
 export function useBoardFitScale(): number | null {
   return useGameStore((state) => state.boardView?.fitScale ?? null);
