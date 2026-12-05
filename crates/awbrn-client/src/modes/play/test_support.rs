@@ -24,6 +24,10 @@ use std::sync::{Arc, Mutex};
 #[derive(Resource, Default)]
 struct TestNextUnitId(u32);
 
+/// A board unit's health out of 100, where it is not full.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct TestHp(pub(super) u32);
+
 #[derive(Resource)]
 pub(super) struct TestObservationSync;
 
@@ -126,12 +130,14 @@ pub(super) fn sync_test_observation(app: &mut App) {
         Option<&Fuel>,
         Has<UnitActive>,
         &UnitId,
+        Option<&TestHp>,
     )>();
     let unit_json = |unit: &Unit,
                      faction: &Faction,
                      fuel: Option<&Fuel>,
                      active: bool,
                      id: &UnitId,
+                     hp: Option<&TestHp>,
                      location: serde_json::Value| {
         let owner = if faction.0 == PlayerFaction::OrangeStar {
             "0"
@@ -142,7 +148,7 @@ pub(super) fn sync_test_observation(app: &mut App) {
             "id": id.0.get(),
             "kind": unit.0,
             "owner": owner,
-            "hp": 100,
+            "hp": hp.map_or(100, |hp| hp.0),
             "fuel": fuel.map_or_else(|| awvm::ruleset::profile(unit.0).max_fuel, |fuel| u64::from(fuel.value())),
             "ammo": awvm::ruleset::profile(unit.0).max_ammo,
             "action": if active && owner == "0" { "ready" } else { "spent" },
@@ -152,12 +158,12 @@ pub(super) fn sync_test_observation(app: &mut App) {
     };
     let mut units: Vec<_> = query
         .iter(app.world())
-        .map(|(position, unit, faction, fuel, active, id)| {
+        .map(|(position, unit, faction, fuel, active, id, hp)| {
             let location = serde_json::json!({
                 "type": "board",
                 "position": [position.position().x, position.position().y]
             });
-            unit_json(unit, faction, fuel, active, id, location)
+            unit_json(unit, faction, fuel, active, id, hp, location)
         })
         .collect();
     let mut cargo = app.world_mut().query::<(
@@ -180,7 +186,7 @@ pub(super) fn sync_test_observation(app: &mut App) {
             "slot": *slot
         });
         *slot += 1;
-        units.push(unit_json(unit, faction, fuel, active, id, location));
+        units.push(unit_json(unit, faction, fuel, active, id, None, location));
     }
     let value = serde_json::json!({
         "ruleset": { "id": "awbw", "revision": "2026-07-10" },

@@ -35,6 +35,8 @@ interface GameState {
    * board the moment one was pressed.
    */
   replayViewpoint: ReplayViewpointChanged | null;
+  /** Whether the loaded archive was played in fog, so a viewpoint changes what is seen. */
+  replayFog: boolean;
   /** Where the previewed super power strikes on a move planner board. */
   areaStrikes: AreaStrikesPreviewed | null;
   /** The unit selected on a move planner board, or null without one. */
@@ -54,6 +56,7 @@ interface GameActions {
   setInspectedUnit: (inspectedUnit: InspectedUnitReadout | null) => void;
   setReplayPosition: (replayPosition: ReplayPositionChanged | null) => void;
   setReplayViewpoint: (replayViewpoint: ReplayViewpointChanged | null) => void;
+  setReplayFog: (replayFog: boolean) => void;
   setAreaStrikes: (areaStrikes: AreaStrikesPreviewed | null) => void;
   setPlannerSelection: (plannerSelection: PlannerSelectedUnit | null) => void;
   setBoardView: (boardView: BoardView | null) => void;
@@ -71,6 +74,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
   inspectedUnit: null,
   replayPosition: null,
   replayViewpoint: null,
+  replayFog: false,
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
@@ -85,6 +89,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setInspectedUnit: (inspectedUnit) => set({ inspectedUnit }),
     setReplayPosition: (replayPosition) => set({ replayPosition }),
     setReplayViewpoint: (replayViewpoint) => set({ replayViewpoint }),
+    setReplayFog: (replayFog) => set({ replayFog }),
     setAreaStrikes: (areaStrikes) => set({ areaStrikes }),
     setPlannerSelection: (plannerSelection) => set({ plannerSelection }),
     setBoardView: (boardView) => set({ boardView }),
@@ -100,6 +105,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
         inspectedUnit: null,
         replayPosition: null,
         replayViewpoint: null,
+        replayFog: false,
         areaStrikes: null,
         plannerSelection: null,
         boardView: null,

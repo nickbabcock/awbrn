@@ -7,8 +7,9 @@
 //! that keeping the wire stable costs a field attribute rather than a second
 //! coordinate type.
 //!
-//! Use it as `#[serde(with = "awbrn_map::xy")]`, or `#[serde(with =
-//! "awbrn_map::xy::vec")]` for a path.
+//! Use it as `#[serde(with = "awbrn_map::xy")]`, `#[serde(with =
+//! "awbrn_map::xy::vec")]` for a path, or `#[serde(with =
+//! "awbrn_map::xy::option")]` for a coordinate that may be absent.
 
 use awvm::semantic::Pos;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -59,5 +60,25 @@ pub mod vec {
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Pos>, D::Error> {
         Vec::<Xy>::deserialize(deserializer)
             .map(|entries| entries.into_iter().map(Pos::from).collect())
+    }
+}
+
+/// The same spelling for a coordinate that may be absent, such as the tile a
+/// menu is open on. Absent is written as nothing at all.
+pub mod option {
+    use super::{Pos, Xy};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        position: &Option<Pos>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        position.map(Xy::from).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Pos>, D::Error> {
+        Option::<Xy>::deserialize(deserializer).map(|xy| xy.map(Pos::from))
     }
 }

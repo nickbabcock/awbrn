@@ -151,10 +151,6 @@ pub(crate) fn restore_unit_visual_state(
     }
 }
 
-pub(crate) fn ease_out_quint(progress: f32) -> f32 {
-    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(5)
-}
-
 pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut Sprite)>) {
     for (mut animation, mut sprite) in query.iter_mut() {
         animation.frame_timer.tick(time.delta());

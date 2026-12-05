@@ -152,7 +152,7 @@ pub(crate) fn send_chained_unload(
     *snapshot = CommittedSnapshot {
         unit: snapshot.unit,
         origin: destination,
-        range: HashMap::new(),
+        range: super::MoveRange::default(),
         attack_targets: HashMap::new(),
         path: vec![destination],
         destination,
