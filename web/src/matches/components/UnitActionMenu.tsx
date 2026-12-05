@@ -239,7 +239,7 @@ export function UnitActionMenu({
           </VStack>
         ) : undefined
       }
-      label="Orders"
+      label={ordersLabel(attacker)}
       onDismiss={stepBack}
       onPressOutside={pressOutside}
       // A menu with an engagement on it needs the width to hold one. Orders
@@ -657,7 +657,7 @@ function OrderDock({
 }) {
   return (
     <section
-      aria-label={attacker ? `${attacker.name}: orders` : "Orders"}
+      aria-label={ordersLabel(attacker)}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -931,3 +931,8 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
   },
 });
+
+/** The orders' name for assistive technology: whose orders they are. */
+function ordersLabel(attacker: UnitBadge | undefined): string {
+  return attacker ? `Orders for ${attacker.name}` : "Orders";
+}

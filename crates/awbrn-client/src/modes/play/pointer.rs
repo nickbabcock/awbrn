@@ -2,16 +2,18 @@ use super::production::{close_production_options, emit_production_options};
 use super::{
     AttackTargets, BoardAnswers, DropTargets, HoverState, MoveRange, PlaySelectionState,
     PlayUiPhase, PlayUnitSelectionParams, PointerPolicy, ProductionOptionsParams, ProposedMovePath,
-    SelectableUnit, UnitActionChosen, can_act_in_place, clear_selection_state,
+    SelectableUnit, SelectedUnit, UnitActionChosen, can_act_in_place, clear_selection_state,
     confirm_selected_destination, field_path, field_route_cost, frame_selection,
     orthogonal_neighbors, pick_up, return_to_unit_selected, select_unit, selectable_unit_at,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
-use crate::features::camera::FocusBoardOn;
+use crate::core::view::ViewTransform;
+use crate::features::camera::{CameraCut, FrameBoardOn};
 use crate::features::input::{
     BoardCursor, BoardPoint, BoardProjection, DragOwner, PointerGesture, PointerGestureKind,
     PointerIsCoarse, PointerState, ReturnToTouchFloor,
 };
+use crate::features::whole_map::WholeMap;
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 use bevy::prelude::*;
@@ -84,6 +86,215 @@ pub(crate) struct PickedUpByRest {
     /// It picked a unit up, so its release is not a second tap on the unit
     /// in hand.
     swallow_release: bool,
+    /// It picked a unit up with a finger, whose range is brought into view
+    /// once the finger lifts: never under it, where the board sliding would
+    /// carry the unit away from the finger about to drag it.
+    frame_on_release: bool,
+}
+
+/// How long the hand stays off the board, after a finger picks a unit up,
+/// before the board slides to bring its range into view.
+///
+/// Long enough for most tap-then-drags a finger moves a unit with: a board
+/// that slid at the lift would carry the unit out from under the finger
+/// coming back down for it. What of the range is in view lights at once, so
+/// the wait costs little. A thumb slower than this is caught by
+/// [`recall_the_board_under_a_press`].
+pub(crate) const FRAME_WHEN_HAND_FREE: Duration = Duration::from_millis(450);
+
+/// How long after the board has slid to frame a range a press may still
+/// reach for the unit where it stood before.
+pub(crate) const RECALL_AFTER_SLIDE: Duration = Duration::from_millis(250);
+
+/// The unit a finger picked up, whose range is framed once the hand is free:
+/// [`FRAME_WHEN_HAND_FREE`] with no press on the board.
+///
+/// The next press decides instead: a drag from the unit carries it as the
+/// board stands, a tap answers it, a pan is the player moving the board
+/// themselves. None of them wants the board to slide after.
+///
+/// Once the board has slid, it remembers where it stood for a while, so a
+/// press aimed at the unit where it was is still taken as on the unit.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct FrameWhenHandFree {
+    waiting: Option<HandFreeFrame>,
+    slid: Option<SlidFrame>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HandFreeFrame {
+    unit: Pos,
+    /// The board clock when the hand was first seen free.
+    since: Option<Duration>,
+}
+
+/// A frame the board has slid to, and the board it slid from.
+#[derive(Debug, Clone, Copy)]
+struct SlidFrame {
+    unit: Pos,
+    /// The view before the slide.
+    before: ViewTransform,
+    /// The camera has been seen to head away from `before`: until then the
+    /// frame may have asked for no move at all.
+    moved: bool,
+    /// The board clock past which a press no longer reaches back: set once
+    /// the slide has stopped.
+    until: Option<Duration>,
+}
+
+impl FrameWhenHandFree {
+    /// Frame the range of the unit at `unit` once the hand is free.
+    pub(super) fn ask(&mut self, unit: Pos) {
+        self.waiting = Some(HandFreeFrame { unit, since: None });
+        self.slid = None;
+    }
+}
+
+/// Whether `unit` is in hand with nowhere chosen yet.
+fn in_hand(unit: Pos, phase: &PlayUiPhase, selected: &SelectedUnit) -> bool {
+    *phase == PlayUiPhase::UnitSelected && selected.0.is_some_and(|s| s.origin == unit)
+}
+
+/// Frame the range of the unit a finger picked up, once the hand has been
+/// free long enough; see [`FrameWhenHandFree`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn frame_when_hand_free(
+    mut frame: ResMut<FrameWhenHandFree>,
+    pointer: Option<Res<PointerState>>,
+    time: Option<Res<Time>>,
+    phase: Res<PlayUiPhase>,
+    selected: Res<SelectedUnit>,
+    move_range: Res<MoveRange>,
+    whole_map: Option<Res<WholeMap>>,
+    camera: CameraCut<'_>,
+    game_map: Res<GameMap>,
+    mut focus: MessageWriter<FrameBoardOn>,
+) {
+    let Some(waiting) = frame.waiting.as_mut() else {
+        return;
+    };
+    // Only a unit still in hand with nowhere chosen is framed; and a new
+    // press is the player's next word, which the frame would talk over, as
+    // the whole map is a view the player asked for since.
+    if !in_hand(waiting.unit, &phase, &selected)
+        || pointer.is_some_and(|pointer| pointer.pressing())
+        || whole_map.is_some_and(|whole_map| whole_map.is_open())
+    {
+        frame.waiting = None;
+        return;
+    }
+    let now = time.map_or(Duration::ZERO, |time| time.elapsed());
+    if now.saturating_sub(*waiting.since.get_or_insert(now)) < FRAME_WHEN_HAND_FREE {
+        return;
+    }
+    let unit = waiting.unit;
+    frame.waiting = None;
+    // A board already on its way somewhere has no one place to go back to.
+    frame.slid = (!camera.is_flying()).then(|| SlidFrame {
+        unit,
+        before: camera.view(),
+        moved: false,
+        until: None,
+    });
+    frame_selection(
+        unit,
+        move_range.tiles.keys().copied(),
+        &game_map,
+        &mut focus,
+    );
+}
+
+/// Whether the board has slid to frame a range and still remembers where it
+/// stood: the only time [`recall_the_board_under_a_press`] has work.
+pub(crate) fn a_slide_is_remembered(frame: Option<Res<FrameWhenHandFree>>) -> bool {
+    frame.is_some_and(|frame| frame.slid.is_some())
+}
+
+/// Put the board back under a press that reaches for the unit where it was
+/// before the board slid to frame its range.
+///
+/// A thumb coming back for the unit it just picked up can land as the board
+/// starts to slide, or just after. A press that starts while the board
+/// slides, or within [`RECALL_AFTER_SLIDE`] of its stopping, is read against
+/// the board as it stood: on the unit's tile there, the slide is undone at
+/// once, so the press starts on the unit, a drag carries it, and the route
+/// follows the finger. Anywhere else, the press is on the board it sees.
+///
+/// It runs before the press is recognized, so every gesture of the press
+/// is read on the board put back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn recall_the_board_under_a_press(
+    mut frame: ResMut<FrameWhenHandFree>,
+    mut buttons: MessageReader<bevy::input::mouse::MouseButtonInput>,
+    mut touches: MessageReader<TouchInput>,
+    pointer_at: Res<crate::core::view::PointerPosition>,
+    pointer: Option<Res<PointerState>>,
+    time: Option<Res<Time>>,
+    hand: (Res<PlayUiPhase>, Res<SelectedUnit>),
+    whole_map: Option<Res<WholeMap>>,
+    board: (Res<crate::core::view::Viewport>, Res<GameMap>),
+    mut camera: CameraCut<'_>,
+) {
+    let pressed_at = buttons
+        .read()
+        .filter(|press| {
+            press.button == MouseButton::Left && press.state == bevy::input::ButtonState::Pressed
+        })
+        .find_map(|_| pointer_at.0);
+    let mut started = touches
+        .read()
+        .filter(|touch| touch.phase == bevy::input::touch::TouchPhase::Started);
+    let touched_at = started.next().map(|touch| touch.position);
+    // Two fingers down at once are a pinch, not a reach for the unit.
+    let pinching = started.next().is_some();
+    let Some(slid) = frame.slid.as_mut() else {
+        return;
+    };
+    let now = time.map_or(Duration::ZERO, |time| time.elapsed());
+    let (phase, selected) = (&hand.0, &hand.1);
+    // The whole map has a tap of its own, and its view is not the slide's.
+    if !in_hand(slid.unit, phase, selected)
+        || slid.until.is_some_and(|until| now > until)
+        || whole_map.is_some_and(|whole_map| whole_map.is_open())
+        || pinching
+    {
+        frame.slid = None;
+        return;
+    }
+    // A frame that asked for no move leaves nothing to put back.
+    if !slid.moved {
+        if camera.destination() == slid.before {
+            frame.slid = None;
+            return;
+        }
+        slid.moved = true;
+    }
+    // The slide keeps the scale: a zoom since is a view the player asked
+    // for, which a press does not undo.
+    if camera.destination().scale != slid.before.scale {
+        frame.slid = None;
+        return;
+    }
+    // A second finger is a pinch, not a reach for the unit.
+    let press = touched_at
+        .or(pressed_at)
+        .filter(|_| !pointer.is_some_and(|pointer| pointer.pressing()));
+    let Some(press) = press else {
+        if slid.until.is_none() && !camera.is_flying() {
+            slid.until = Some(now + RECALL_AFTER_SLIDE);
+        }
+        return;
+    };
+    let (viewport, game_map) = (&board.0, &board.1);
+    let before = slid.before;
+    let on_unit = crate::core::coords::LogicalPx::from_window_position(press)
+        .to_world(viewport, &before)
+        .and_then(|world| world.to_map_position(game_map))
+        .is_some_and(|tile| tile.position() == slid.unit);
+    frame.slid = None;
+    if on_unit {
+        camera.cut_to(before);
+    }
 }
 
 /// Pick up the unit a press rests on, where a tap would pick it up.
@@ -94,20 +305,24 @@ pub(crate) struct PickedUpByRest {
 /// finger moves. It does so only where the tap would, so a slow tap and a
 /// quick one never differ; see [`tap_would_pick_up`]. It runs before
 /// [`claim_unit_drag`], so a drag that starts from the unit just picked up
-/// carries it.
+/// carries it. The board holds still while the press lasts, and a finger's
+/// pick-up is framed when it lifts.
 pub(crate) fn pick_up_on_rest(
     mut gestures: MessageReader<PointerGesture>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
-    mut policy: PointerPolicy<'_>,
     mut selection: PlaySelectionState<'_>,
     production_options: ProductionOptionsParams<'_>,
     pointer: Option<Res<PointerState>>,
     mut rest: ResMut<PickedUpByRest>,
+    jump: crate::features::whole_map::WholeMapJump,
 ) {
     let pointer = pointer.as_deref();
     match pointer.and_then(PointerState::resting) {
         Some(press) if press.rested >= LONG_PRESS_TO_GRAB => {
+            // A finger on the whole map jumps where it lifts, whatever it
+            // rested on.
             if !std::mem::replace(&mut rest.answered, true)
+                && !jump.takes(press.coarse)
                 && let Some(point) = press.point
                 && selection
                     .selected
@@ -117,14 +332,9 @@ pub(crate) fn pick_up_on_rest(
                 && selectable.field.is_some()
             {
                 close_production_options(production_options.sink.as_deref());
-                pick_up_and_frame(
-                    selectable,
-                    press.coarse,
-                    &unit_selection,
-                    &mut selection,
-                    &mut policy.focus,
-                );
+                pick_up(selectable, &unit_selection, &mut selection);
                 rest.swallow_release = true;
+                rest.frame_on_release = press.coarse;
             }
         }
         // A press that has not rested long yet is a new one.
@@ -132,12 +342,14 @@ pub(crate) fn pick_up_on_rest(
         None => rest.answered = false,
     }
 
-    let mut tapped = false;
+    let (mut tapped, mut dropped) = (false, false);
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::Tap => tapped = true,
             // A drag from the unit picked up carries it; its release is a drop.
             PointerGestureKind::DragStart => rest.swallow_release = false,
+            PointerGestureKind::DragEnd => dropped = true,
+            PointerGestureKind::DragCancel => rest.frame_on_release = false,
             _ => {}
         }
     }
@@ -145,6 +357,10 @@ pub(crate) fn pick_up_on_rest(
     // be read as: it dragged, or a second finger or a cancel took it away.
     if !tapped && !pointer.is_some_and(PointerState::pressing) {
         rest.swallow_release = false;
+        // Nor a drop: a second finger took it away, to pinch.
+        if !dropped {
+            rest.frame_on_release = false;
+        }
     }
 }
 
@@ -267,25 +483,25 @@ fn tap_reaches(
 }
 
 /// Pick a unit up from a press on it, and on a coarse pointer bring its range
-/// into view.
+/// into view once the hand is free. The press has lifted: a tap.
 fn pick_up_and_frame(
     selectable: SelectableUnit,
     coarse: bool,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
     selection: &mut PlaySelectionState<'_>,
-    focus: &mut MessageWriter<FocusBoardOn>,
+    frame: &mut FrameWhenHandFree,
 ) {
     let origin = selectable.origin;
     pick_up(selectable, unit_selection, selection);
     if coarse {
-        // The selection already holds the range it just walked, so the frame
-        // reads it rather than walking the field a second time.
-        frame_selection(
-            origin,
-            selection.move_range.tiles.keys().copied(),
-            &unit_selection.game_map,
-            focus,
-        );
+        frame.ask(origin);
+    }
+}
+
+/// Bring the range of the unit in hand into view once the hand is free.
+fn frame_in_hand(selection: &PlaySelectionState<'_>, frame: &mut FrameWhenHandFree) {
+    if let Some(selected) = selection.selected.0 {
+        frame.ask(selected.origin);
     }
 }
 
@@ -304,8 +520,11 @@ pub(crate) fn handle_play_pointer_gestures(
         match gesture.kind {
             PointerGestureKind::Tap => {
                 // The press that picked a unit up by resting on it has done
-                // what it came to do.
+                // what it came to do, and the finger is off the board now.
                 if std::mem::take(&mut picked.swallow_release) {
+                    if std::mem::take(&mut picked.frame_on_release) {
+                        frame_in_hand(&selection, &mut policy.frame);
+                    }
                     continue;
                 }
                 let Some(point) = gesture.board else {
@@ -333,6 +552,11 @@ pub(crate) fn handle_play_pointer_gestures(
                     finish_drag(gesture.tile(), &unit_selection, &mut selection);
                 }
                 *policy.owner = DragOwner::Camera;
+                // A unit a finger picked up and put back where it was is
+                // still in hand: framed once the hand is free.
+                if std::mem::take(&mut picked.frame_on_release) {
+                    frame_in_hand(&selection, &mut policy.frame);
+                }
             }
             PointerGestureKind::DragCancel => {
                 if *policy.owner == DragOwner::Unit {
@@ -476,7 +700,7 @@ pub(super) fn handle_tap(
                 coarse,
                 unit_selection,
                 selection,
-                &mut policy.focus,
+                &mut policy.frame,
             );
             return;
         }
@@ -499,7 +723,7 @@ pub(super) fn handle_tap(
             coarse,
             unit_selection,
             selection,
-            &mut policy.focus,
+            &mut policy.frame,
         );
         return;
     }
@@ -856,7 +1080,7 @@ mod tests {
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
         PendingAttackConfirmation, PendingMoveDestination, PendingMoveDestinationSelection,
-        SelectedMoveField, SelectedUnit,
+        SelectedMoveField,
     };
     use awbrn_bevy::world::FriendlyFactions;
     use awbrn_map::Dimensions;
@@ -1289,6 +1513,535 @@ mod tests {
         );
 
         assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+    }
+
+    /// A finger at `at`, on the canvas, in `phase`.
+    fn finger(app: &mut App, phase: bevy::input::touch::TouchPhase, at: Vec2) {
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position: at,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id: 1,
+        });
+    }
+
+    /// Where the view stands and where it is heading.
+    fn view_center(app: &App) -> Vec2 {
+        app.world()
+            .resource::<crate::core::view::ViewTransform>()
+            .center
+    }
+
+    /// A camera board a finger works, at 3x, above the touch floor, so the
+    /// board opens where it stands: tile (10, 10) in the middle of the
+    /// canvas, 48 px a tile.
+    fn coarse_camera_board() -> App {
+        let mut app = camera_board();
+        app.insert_resource(crate::core::view::ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 3.0,
+        });
+        app.insert_resource(PointerIsCoarse(true));
+        app
+    }
+
+    /// A finger resting on a unit whose range runs off the foot of the view:
+    /// on tile (10, 13), 294 px down a 300 px canvas.
+    fn finger_rests_on_a_unit_by_the_edge(app: &mut App) -> (Entity, Vec2) {
+        use bevy::input::touch::TouchPhase;
+        let unit = spawn_unit(
+            app,
+            Pos::new(10, 13),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(app);
+        let at = Vec2::new(200.0, 294.0);
+        finger(app, TouchPhase::Started, at);
+        app.update();
+        for _ in 0..6 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        (unit, at)
+    }
+
+    /// A finger that rests on a unit picks it up with the board held still
+    /// under it, so a small move draws no route the player did not aim. The
+    /// range comes into view once the finger lifts.
+    #[test]
+    fn a_resting_finger_holds_the_board_still_and_frames_on_release() {
+        use bevy::input::touch::TouchPhase;
+        let mut app = coarse_camera_board();
+        let before = view_center(&app);
+        let (unit, at) = finger_rests_on_a_unit_by_the_edge(&mut app);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+        assert_eq!(view_center(&app), before, "still while the finger rests");
+
+        // A nudge past the drag threshold stays on the unit's own tile.
+        finger(&mut app, TouchPhase::Moved, at + Vec2::new(0.0, -12.0));
+        app.update();
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Unit);
+        assert_eq!(view_center(&app), before, "still under a drag");
+
+        finger(&mut app, TouchPhase::Ended, at + Vec2::new(0.0, -12.0));
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "put back where it was, it is still in hand"
+        );
+        assert_eq!(view_center(&app), before, "still just after the lift");
+        hand_free(&mut app);
+        let after = view_center(&app);
+        assert!(
+            after.y < before.y,
+            "framed down once the hand is free: {after}"
+        );
+    }
+
+    /// A finger that rests on a unit and then drags takes it to the tile it
+    /// is lifted on, as the board stood when it was pressed.
+    #[test]
+    fn a_resting_finger_then_a_drag_carries_the_unit_where_aimed() {
+        use bevy::input::touch::TouchPhase;
+        let mut app = coarse_camera_board();
+        let before = view_center(&app);
+        let (_, at) = finger_rests_on_a_unit_by_the_edge(&mut app);
+        for step in 1..=4 {
+            finger(
+                &mut app,
+                TouchPhase::Moved,
+                at + Vec2::new(0.0, -12.0 * step as f32),
+            );
+            app.update();
+        }
+        assert_eq!(view_center(&app), before);
+        finger(&mut app, TouchPhase::Ended, at + Vec2::new(0.0, -48.0));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<PendingMoveDestination>()
+                .0
+                .as_ref()
+                .map(|pending| pending.destination),
+            Some(Pos::new(10, 12))
+        );
+        app.update();
+        assert_eq!(view_center(&app), before, "a move chosen is not framed");
+    }
+
+    /// A finger that taps a unit whose range is in view leaves the board
+    /// where it is, so the unit stays under it and a drag from it carries it.
+    #[test]
+    fn a_tap_then_a_drag_carries_the_unit_on_a_coarse_pointer() {
+        use bevy::input::touch::TouchPhase;
+        let mut app = coarse_camera_board();
+        // Fuel for a tile each way: its range fits the view.
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(1),
+        );
+        sync_test_observation(&mut app);
+        let before = view_center(&app);
+        let at = Vec2::new(200.0, 150.0);
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+        assert_eq!(view_center(&app), before, "its range is already in view");
+
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        for step in 1..=4 {
+            finger(
+                &mut app,
+                TouchPhase::Moved,
+                at + Vec2::new(12.0 * step as f32, 0.0),
+            );
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Unit);
+        finger(&mut app, TouchPhase::Ended, at + Vec2::new(48.0, 0.0));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<PendingMoveDestination>()
+                .0
+                .as_ref()
+                .map(|pending| pending.destination),
+            Some(Pos::new(11, 10))
+        );
+    }
+
+    /// A unit tapped with its range running out of view slides in only as
+    /// far as the range needs.
+    #[test]
+    fn a_tap_frames_only_as_far_as_the_range_needs() {
+        let mut app = coarse_camera_board();
+        spawn_unit(
+            &mut app,
+            Pos::new(10, 13),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(1),
+        );
+        sync_test_observation(&mut app);
+        let before = view_center(&app);
+        tap_tile(&mut app, Pos::new(10, 13), true);
+        app.update();
+        assert_eq!(view_center(&app), before, "not while the hand may return");
+        hand_free(&mut app);
+        // Fuel for a tile each way: the range's foot is row 14, whose
+        // bottom is 152 - 15 * 16 = -88; the view keeps a tile under it: its
+        // bottom at -104, its center 50 above that. Across, it was in view.
+        assert_eq!(view_center(&app), Vec2::new(before.x, -104.0 + 50.0));
+    }
+
+    /// Let the hand stay off the board until a finger's pick-up is framed.
+    fn hand_free(app: &mut App) {
+        for _ in 0..=FRAME_WHEN_HAND_FREE.as_millis() / 50 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+    }
+
+    /// A phone `width` px across at a pixel ratio of 3, at its touch floor,
+    /// 8 device pixels a texel, with infantry (3 moves) on tile (9, 14), its
+    /// tile against the left of the view and its range, 7 tiles across, off
+    /// the left. Returns where on the canvas the unit is.
+    fn phone_with_infantry_by_the_edge(width: u32) -> (App, Vec2) {
+        let mut app = coarse_camera_board();
+        let scale = 8.0 / 3.0;
+        app.insert_resource(crate::core::view::Viewport::from_physical(
+            width * 3,
+            1800,
+            3.0,
+        ))
+        .insert_resource(crate::core::view::ViewTransform {
+            center: Vec2::new(40.0, -48.0),
+            scale,
+        });
+        spawn_unit(
+            &mut app,
+            Pos::new(9, 14),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        app.update();
+        // Its tile is centered at (-8, -80), 48 left and 32 under the view's.
+        let unit = Vec2::new(width as f32 / 2.0, 300.0) + Vec2::new(-48.0, 32.0) * scale;
+        assert!(unit.x - 8.0 * scale >= 0.0, "its whole tile is in view");
+        (app, unit)
+    }
+
+    /// Drag a finger from `from` a tile to the right, and lift it.
+    fn drag_a_tile_right(app: &mut App, from: Vec2, tile_px: f32) {
+        use bevy::input::touch::TouchPhase;
+        finger(app, TouchPhase::Started, from);
+        app.update();
+        for step in 1..=4 {
+            finger(
+                app,
+                TouchPhase::Moved,
+                from + Vec2::new(tile_px * step as f32 / 4.0, 0.0),
+            );
+            app.update();
+        }
+        finger(app, TouchPhase::Ended, from + Vec2::new(tile_px, 0.0));
+        app.update();
+    }
+
+    fn destination(app: &App) -> Option<Pos> {
+        app.world()
+            .resource::<PendingMoveDestination>()
+            .0
+            .as_ref()
+            .map(|pending| pending.destination)
+    }
+
+    /// On a phone, a tap then a quick drag carries the unit: the board does
+    /// not slide out from under the finger coming back for it, however wide
+    /// its range.
+    #[test]
+    fn a_tap_then_a_quick_drag_carries_a_unit_by_the_edge_of_a_phone() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(390);
+        let before = view_center(&app);
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(100));
+        drag_a_tile_right(&mut app, at, TILE_SIZE * 8.0 / 3.0);
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+        hand_free(&mut app);
+        assert_eq!(view_center(&app), before, "a move chosen is not framed");
+    }
+
+    /// On a phone, a unit tapped and left slides its range in once the hand
+    /// is free, and a drag from where it is then carries it.
+    #[test]
+    fn a_tap_then_a_wait_frames_a_unit_by_the_edge_of_a_phone() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(390);
+        let before = view_center(&app);
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        hand_free(&mut app);
+        // The 7 tiles fit the 9.1 across, a tile inside the left edge.
+        let after = view_center(&app);
+        assert_eq!(after, Vec2::new(-64.0 - 16.0 + 195.0 * 3.0 / 8.0, before.y));
+
+        let scale = 8.0 / 3.0;
+        drag_a_tile_right(
+            &mut app,
+            at + (before - after) * Vec2::X * scale,
+            TILE_SIZE * scale,
+        );
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+    }
+
+    /// On a phone too narrow for a unit's range, framing it moves the board
+    /// only as far as keeping the unit's own tile a tile inside the edge
+    /// takes, rather than centering the range, which would slide the unit
+    /// three tiles out from under the finger.
+    #[test]
+    fn a_range_wider_than_a_phone_frames_around_the_unit() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(360);
+        let before = view_center(&app);
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        hand_free(&mut app);
+        // 7 tiles do not fit 8.4 less a tile each side. The unit's tile, its
+        // left at -16, goes a tile inside the left edge, 67.5 from the middle.
+        let after = view_center(&app);
+        assert_eq!(after, Vec2::new(-16.0 - 16.0 + 67.5, before.y));
+
+        let scale = 8.0 / 3.0;
+        drag_a_tile_right(
+            &mut app,
+            at + (before - after) * Vec2::X * scale,
+            TILE_SIZE * scale,
+        );
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+    }
+
+    /// The phone of [`phone_with_infantry_by_the_edge`] with the board
+    /// sliding as it does unless motion is reduced. A finger taps the
+    /// unit and stays off the board for `wait` in 50 ms frames. Returns where
+    /// the unit was on the canvas and the view before the tap.
+    fn tap_on_a_sliding_phone_and_wait(wait: Duration) -> (App, Vec2, ViewTransform) {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(390);
+        app.insert_resource(crate::features::ReducedMotion(false));
+        let before = *app.world().resource::<ViewTransform>();
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        for _ in 0..wait.as_millis() / 50 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        (app, at, before)
+    }
+
+    /// Where the range of the phone's unit is framed: 7 tiles in the 9.1
+    /// across, a tile inside the left edge.
+    const PHONE_FRAMED_X: f32 = -64.0 - 16.0 + 195.0 * 3.0 / 8.0;
+
+    /// A thumb that comes back for the unit as the board slides to frame
+    /// its range finds the board put back under it, and carries the unit.
+    #[test]
+    fn a_press_mid_slide_on_the_unit_puts_the_board_back_and_carries_it() {
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(550));
+        let sliding = view_center(&app);
+        assert!(
+            sliding.x < before.center.x && sliding.x > PHONE_FRAMED_X,
+            "mid-slide: {sliding}"
+        );
+
+        drag_a_tile_right(&mut app, at, TILE_SIZE * 8.0 / 3.0);
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+        assert_eq!(*app.world().resource::<ViewTransform>(), before);
+    }
+
+    /// Just after the slide stops, a press where the unit stood is still
+    /// read there.
+    #[test]
+    fn a_press_just_after_the_slide_where_the_unit_stood_carries_it() {
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(900));
+        assert_eq!(view_center(&app).x, PHONE_FRAMED_X, "the slide has stopped");
+
+        drag_a_tile_right(&mut app, at, TILE_SIZE * 8.0 / 3.0);
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+        assert_eq!(*app.world().resource::<ViewTransform>(), before);
+    }
+
+    /// Under reduced motion the board cuts to the frame, and a press just
+    /// after, where the unit stood, cuts it back.
+    #[test]
+    fn a_press_just_after_a_cut_to_the_frame_where_the_unit_stood_carries_it() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(390);
+        let before = *app.world().resource::<ViewTransform>();
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        hand_free(&mut app);
+        assert_eq!(view_center(&app).x, PHONE_FRAMED_X);
+
+        drag_a_tile_right(&mut app, at, TILE_SIZE * 8.0 / 3.0);
+        assert_eq!(destination(&app), Some(Pos::new(10, 14)));
+        assert_eq!(*app.world().resource::<ViewTransform>(), before);
+    }
+
+    /// During the slide, a press away from where the unit stood is on the
+    /// board it sees: the slide goes on.
+    #[test]
+    fn a_press_mid_slide_off_the_unit_leaves_the_slide_alone() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(550));
+        let sliding = view_center(&app);
+        assert_ne!(sliding, before.center);
+
+        // Two tiles right of where the unit stood: another tile, either way.
+        let elsewhere = at + Vec2::new(2.0 * TILE_SIZE * 8.0 / 3.0, 0.0);
+        finger(&mut app, TouchPhase::Started, elsewhere);
+        app.update();
+        let after = view_center(&app);
+        assert_ne!(after, before.center, "not put back");
+        assert!(after.x <= sliding.x, "still sliding on: {after}");
+        finger(&mut app, TouchPhase::Ended, elsewhere);
+        app.update();
+    }
+
+    /// Two fingers coming down at once mid-slide are a pinch, even with one
+    /// of them where the unit stood.
+    #[test]
+    fn two_fingers_down_mid_slide_do_not_put_the_board_back() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(550));
+        for (id, position) in [(1, at), (2, at + Vec2::new(60.0, 60.0))] {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Started,
+                position,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id,
+            });
+        }
+        app.update();
+        assert_ne!(view_center(&app), before.center);
+        assert_eq!(destination(&app), None);
+    }
+
+    /// A zoom mid-slide is the player's own view: a press where the unit
+    /// stood does not take the board back to the scale it left.
+    #[test]
+    fn a_zoom_mid_slide_is_not_undone_by_a_press_where_the_unit_stood() {
+        use crate::features::CameraCommand;
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(550));
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        app.update();
+
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        assert_ne!(*app.world().resource::<ViewTransform>(), before);
+        assert!(app.world().resource::<FrameWhenHandFree>().slid.is_none());
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+    }
+
+    /// A tap, then Whole map before the frame: the frame gives way to the
+    /// view the player asked for, and a finger on the whole map is the whole
+    /// map's to answer, not a reach for the board as it stood.
+    #[test]
+    fn whole_map_before_the_frame_leaves_nothing_to_put_back() {
+        use crate::features::CameraCommand;
+        use crate::features::whole_map::WholeMap;
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at, before) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(200));
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        app.update();
+        for _ in 0..12 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        assert!(
+            app.world().resource::<WholeMap>().is_open(),
+            "not framed away"
+        );
+        let frame = app.world().resource::<FrameWhenHandFree>();
+        assert!(frame.waiting.is_none() && frame.slid.is_none());
+
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        assert_ne!(*app.world().resource::<ViewTransform>(), before);
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        assert_ne!(*app.world().resource::<ViewTransform>(), before);
+    }
+
+    /// Well after the slide, a press is on the board as it stands: where
+    /// the unit stood is another tile now, and a drag from it pans.
+    #[test]
+    fn a_press_well_after_the_slide_is_on_the_board_as_it_stands() {
+        let (mut app, at, _) = tap_on_a_sliding_phone_and_wait(Duration::from_millis(1300));
+        drag_a_tile_right(&mut app, at, TILE_SIZE * 8.0 / 3.0);
+        assert_eq!(destination(&app), None);
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+        assert!(
+            view_center(&app).x < PHONE_FRAMED_X,
+            "panned: {}",
+            view_center(&app)
+        );
     }
 
     fn mouse(app: &mut App, state: bevy::input::ButtonState) {
@@ -1989,5 +2742,89 @@ mod tests {
             }],
             "and the board is asked to come back up around the tapped tile"
         );
+    }
+
+    /// Tap to jump: a finger's tap on the whole map brings the board up to
+    /// the touch floor about the tile tapped, and picks up nothing there,
+    /// nor does a finger resting on a unit there past the long press. A
+    /// mouse's click on the same tile still picks the unit up.
+    #[test]
+    fn a_finger_on_the_whole_map_jumps_and_selects_nothing() {
+        use crate::core::coords::tile_center_world_position;
+        use crate::features::CameraCommand;
+        use crate::features::camera::touch_floor_scale;
+        use crate::features::whole_map::WholeMap;
+        use bevy::input::touch::TouchPhase;
+        let mut app = camera_board();
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(4, 15),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let whole_map = |app: &mut App| {
+            app.world_mut().write_message(CameraCommand::FitBoard);
+            app.update();
+            app.update();
+            assert!(app.world().resource::<WholeMap>().is_open());
+            assert!(view_scale(app) < touch_floor_scale());
+        };
+        whole_map(&mut app);
+
+        tap_tile(&mut app, Pos::new(4, 15), true);
+        app.update();
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
+        assert!(
+            view_scale(&app) >= touch_floor_scale(),
+            "up to the floor: {}",
+            view_scale(&app)
+        );
+        assert!(!app.world().resource::<WholeMap>().is_open());
+
+        // A finger resting on the unit past the long press picks nothing up
+        // either, and jumps where it lifts.
+        whole_map(&mut app);
+        let at = {
+            let world = app.world();
+            let center = tile_center_world_position(Pos::new(4, 15), world.resource::<GameMap>());
+            world
+                .resource::<crate::core::view::ViewTransform>()
+                .world_to_viewport(
+                    world.resource::<crate::core::view::Viewport>(),
+                    center.to_vec2(),
+                )
+        };
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        for _ in 0..8 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
+        assert!(view_scale(&app) >= touch_floor_scale());
+        assert!(!app.world().resource::<WholeMap>().is_open());
+
+        whole_map(&mut app);
+        tap_tile(&mut app, Pos::new(4, 15), false);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+    }
+
+    fn view_scale(app: &App) -> f32 {
+        app.world()
+            .resource::<crate::core::view::ViewTransform>()
+            .scale
     }
 }

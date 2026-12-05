@@ -10,11 +10,19 @@ export interface LatestSeekOptions<T> {
    */
   window?: number;
   overlaps?: (target: T) => boolean;
+  /**
+   * One target that stands for a waiting one and the one that follows it,
+   * or null for the newer to replace the older. A step is relative to where
+   * the board is, so a second step pressed while the first waits is taken
+   * with it rather than in place of it.
+   */
+  merge?: (waiting: T, next: T) => T | null;
 }
 
 /**
  * Seeks paced by their answers: one in flight, or a few that overlap, and
- * only the newest target waiting behind them.
+ * only the newest target waiting behind them, unless it can be merged with
+ * the one already waiting.
  *
  * A dragged scrubber asks for a new moment on every move, faster than the
  * board can show them. Sending each one would queue a backlog the board works
@@ -28,6 +36,7 @@ export class LatestSeek<T> {
   private readonly isSame: (a: T, b: T) => boolean;
   private readonly window: number;
   private readonly overlaps: (target: T) => boolean;
+  private readonly merge: (waiting: T, next: T) => T | null;
 
   /**
    * `send` reports whether the seek got out, and so whether an answer is
@@ -36,11 +45,17 @@ export class LatestSeek<T> {
   constructor(
     private readonly send: (target: T) => boolean,
     private readonly onInFlight: (inFlight: boolean) => void = () => {},
-    { isSame = Object.is, window = 1, overlaps = () => false }: LatestSeekOptions<T> = {},
+    {
+      isSame = Object.is,
+      window = 1,
+      overlaps = () => false,
+      merge = () => null,
+    }: LatestSeekOptions<T> = {},
   ) {
     this.isSame = isSame;
     this.window = window;
     this.overlaps = overlaps;
+    this.merge = merge;
   }
 
   /** The oldest seek that is out, whose answer comes back next. */
@@ -48,9 +63,19 @@ export class LatestSeek<T> {
     return this.flight.length > 0 ? { target: this.flight[0]! } : null;
   }
 
+  /**
+   * Where the board is going: the target waiting, else the newest one out,
+   * else null once every answer is in. A relative move counts from here.
+   */
+  get newest(): { target: T } | null {
+    if (this.waiting) return this.waiting;
+    return this.flight.length > 0 ? { target: this.flight[this.flight.length - 1]! } : null;
+  }
+
   request(target: T): void {
     if (!this.canSend(target)) {
-      this.waiting = { target };
+      const waiting = this.waiting;
+      this.waiting = { target: (waiting && this.merge(waiting.target, target)) ?? target };
       return;
     }
     if (!this.send(target)) return;

@@ -1,3 +1,4 @@
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -23,6 +24,7 @@ import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconBack, IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { canZoomWay, markZoomAsked } from "#/matches/components/zoom_asks.ts";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
@@ -34,13 +36,7 @@ import {
   type TableLayout,
   type TableMeasure,
 } from "#/matches/components/table_layout.ts";
-import {
-  followBoardView,
-  openWholeMap,
-  SCALE_EPSILON,
-  WHOLE_MAP_CLOSED,
-  type WholeMapState,
-} from "#/matches/components/whole_map.ts";
+import { isStillAsking, isWholeMapShowing } from "#/matches/components/whole_map.ts";
 
 /** A tile is 16 map pixels; the camera opens at 2x, so 32 CSS px. */
 export const TILE_PX = 16;
@@ -56,8 +52,8 @@ export function useBoardView() {
   }
   return {
     bv,
-    canZoomIn: bv.scale < bv.maxScale - SCALE_EPSILON,
-    canZoomOut: bv.scale > bv.fitScale + SCALE_EPSILON,
+    canZoomIn: canZoomWay(bv, 1),
+    canZoomOut: canZoomWay(bv, -1),
     /** True while every tile of the map is inside the canvas. */
     mapFits: viewHoldsMap(bv),
   };
@@ -110,62 +106,52 @@ function viewHoldsMap(bv: BoardView): boolean {
 }
 
 /**
- * The whole-map view a player opened, and the view they left to open it. It is
- * shared by the desktop keys and the phone view key, so the two never disagree
- * about which way the toggle goes.
+ * A press of Whole map the engine has not answered yet: the engine's count of
+ * asks when it was pressed. It is shared by the desktop keys and the phone
+ * view key, so the two never disagree about which way the toggle goes.
  */
-interface WholeMapStore extends WholeMapState {
-  set: (next: WholeMapState) => void;
-  follow: (bv: BoardView | null) => void;
-}
-
-const useWholeMapStore = create<WholeMapStore>((set) => ({
-  ...WHOLE_MAP_CLOSED,
-  set: (next) => set(next),
-  follow: (bv) =>
-    set((state) => {
-      const current = { left: state.left, awaitingFit: state.awaitingFit };
-      const next = followBoardView(current, bv);
-      return next === current ? state : next;
-    }),
+const useWholeMapAsk = create<{
+  asked: number | null;
+  setAsked: (asked: number | null) => void;
+}>((set) => ({
+  asked: null,
+  setAsked: (asked) => set({ asked }),
 }));
 
 /**
- * Whole map, and back. `fitBoard` saves the view the engine had, `restoreView`
- * goes back to it; a zoom by any other means leaves the whole map without a
- * way back, so the saved view is dropped then (see `followBoardView`).
+ * Whole map, and back. The engine keeps whether the whole map is open, and
+ * the view it left, which it outlines on the board and which `restoreView`
+ * goes back to; it closes the whole map however the camera leaves it (see
+ * `isWholeMapShowing`).
  */
 export function useWholeMap(runner: GameRunner) {
-  const left = useWholeMapStore((state) => state.left);
-  const setWhole = useWholeMapStore((state) => state.set);
-  const follow = useWholeMapStore((state) => state.follow);
+  const asked = useWholeMapAsk((state) => state.asked);
+  const setAsked = useWholeMapAsk((state) => state.setAsked);
   const view = useBoardView();
   const bv = view.bv;
 
   useEffect(() => {
-    follow(bv);
-  }, [bv, follow]);
+    if (asked !== null && !isStillAsking(asked, bv)) setAsked(null);
+  }, [asked, bv, setAsked]);
 
-  const isWhole = left !== null;
+  const isWhole = isWholeMapShowing(bv, asked);
   const open = useCallback(() => {
     if (bv === null) return;
-    setWhole(openWholeMap(bv.view));
+    setAsked(bv.wholeMapAsks);
     void runner.fitBoard().catch((error: unknown) => {
       console.error("Error showing the whole map:", error);
-      setWhole(WHOLE_MAP_CLOSED);
+      setAsked(null);
     });
-  }, [bv, runner, setWhole]);
+  }, [bv, runner, setAsked]);
   const back = useCallback(() => {
-    setWhole(WHOLE_MAP_CLOSED);
+    setAsked(null);
     void runner.restoreView().catch((error: unknown) => {
       console.error("Error returning from the whole map:", error);
     });
-  }, [runner, setWhole]);
+  }, [runner, setAsked]);
 
   return {
     back,
-    /** The view outline to draw over the whole map. */
-    left,
     isWhole,
     /**
      * Nothing to open while the whole map is already in view, or while the
@@ -191,6 +177,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
   const scale = view.bv?.scale ?? OPENING_SCALE;
   // The engine owns the zoom stops and reports where it lands in `scale`.
   const zoom = (steps: number) => {
+    if (canZoomWay(view.bv, steps)) markZoomAsked();
     void runner.zoomStep(steps).catch((error: unknown) => {
       console.error("Error zooming the board:", error);
     });
@@ -228,12 +215,15 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         icon={<Icon icon={IconWholeMap} />}
         isDisabled={!whole.isAvailable}
         isIconOnly
-        label={whole.isWhole ? "Back to the view you left" : "Whole map"}
-        onClick={whole.toggle}
+        label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
+        onClick={() => {
+          markZoomAsked();
+          whole.toggle();
+        }}
         tooltip={
           whole.isAvailable
             ? whole.isWhole
-              ? "Back"
+              ? "Back to the outlined view"
               : "Whole map"
             : "Zoomed out as far as the map goes"
         }
@@ -374,31 +364,6 @@ function clampRect(rect: TileRect, width: number, height: number): TileRect {
   };
 }
 
-/**
- * The view the player left, outlined over the whole map, so they can see where
- * Back returns them. Only the part of it on the map is outlined: a view at the
- * map's edge also shows a strip past it, and a line around nothing there would
- * read as a stray mark.
- */
-export function WholeMapOutline({ runner }: { runner: GameRunner }) {
-  const whole = useWholeMap(runner);
-  const bv = useBoardView().bv;
-  if (!whole.isWhole || whole.left === null || bv === null) return null;
-  const rect = clampRect(whole.left, bv.map.width, bv.map.height);
-  if (rect.width === 0 || rect.height === 0) return null;
-  const tile = TILE_PX * bv.scale;
-  const left = (rect.x - bv.view.x) * tile;
-  const top = (rect.y - bv.view.y) * tile;
-
-  return (
-    <Stack
-      as="span"
-      aria-hidden="true"
-      xstyle={[styles.outline, styles.outlineAt(left, top, rect.width * tile, rect.height * tile)]}
-    />
-  );
-}
-
 /** The phone's one board key, at the end of the tile row: Whole map, then Back. */
 export function ViewKey({ runner }: { runner: GameRunner }) {
   const whole = useWholeMap(runner);
@@ -407,8 +372,11 @@ export function ViewKey({ runner }: { runner: GameRunner }) {
     <Button
       aria-pressed={whole.isWhole}
       isDisabled={!whole.isAvailable}
-      label={whole.isWhole ? "Back to the view you left" : "Whole map"}
-      onClick={whole.toggle}
+      label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
+      onClick={() => {
+        markZoomAsked();
+        whole.toggle();
+      }}
       variant="on-ink"
       xstyle={[styles.viewKey, whole.isWhole && styles.viewKeyOn]}
     >
@@ -425,39 +393,89 @@ export function ViewKey({ runner }: { runner: GameRunner }) {
 const FIRST_TOUCH_KEY = "awbrn.board.firstTouchSeen";
 
 /**
- * Once per device, a phone's tile row says how the board moves: "Drag to pan ·
- * pinch to zoom" with OK. Until then it holds `children` back.
+ * Once per device, a touch screen's tile row says how the board moves: "Drag
+ * to pan · pinch to zoom" with OK. Until then it holds `children` back. A
+ * phone is told from the start. A laptop with a touch screen as well as a
+ * mouse is told once a finger first presses the page, and a mouse alone is
+ * never told about fingers. A finger's first pan or pinch on the board shows
+ * the hint is not needed, so it goes then, or is never shown. It is a hint
+ * and not news, so it is not a live region: a screen reader finds it where it
+ * stands.
  */
 export function FirstTouchHint({ children }: { children: ReactNode }) {
-  const [isShowing, setIsShowing] = useState(false);
+  const isTouchFirst = useMediaQuery("(pointer: coarse)");
+  const canTouch = useMediaQuery("(any-pointer: coarse)");
+  const [hasTouched, setHasTouched] = useState(false);
+  const [isSeen, setIsSeen] = useState(true);
   useEffect(() => {
     try {
-      setIsShowing(window.localStorage.getItem(FIRST_TOUCH_KEY) === null);
+      setIsSeen(window.localStorage.getItem(FIRST_TOUCH_KEY) !== null);
     } catch {
-      setIsShowing(false);
+      setIsSeen(true);
     }
   }, []);
+  const isWatching = !isSeen && (isTouchFirst || canTouch);
+  const isShowing = !isSeen && (isTouchFirst || (canTouch && hasTouched));
+  const dismiss = useCallback(() => {
+    setIsSeen(true);
+    try {
+      window.localStorage.setItem(FIRST_TOUCH_KEY, "1");
+    } catch {
+      // A browser that keeps nothing shows the hint again next time.
+    }
+  }, []);
+
+  // A finger on the page shows a screen can be touched; one that moves on
+  // the board is a pan or a pinch.
+  useEffect(() => {
+    if (!isWatching) return;
+    const starts = new Map<number, { x: number; y: number }>();
+    const onDown = (event: globalThis.PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      setHasTouched(true);
+      if (isBoardCanvas(event.target))
+        starts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    };
+    const onMove = (event: globalThis.PointerEvent) => {
+      const start = starts.get(event.pointerId);
+      if (!start) return;
+      if (
+        starts.size > 1 ||
+        Math.hypot(event.clientX - start.x, event.clientY - start.y) >= PAN_SLOP_PX
+      ) {
+        dismiss();
+      }
+    };
+    const onUp = (event: globalThis.PointerEvent) => starts.delete(event.pointerId);
+    window.addEventListener("pointerdown", onDown, { capture: true });
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
+    window.addEventListener("pointerup", onUp, { capture: true });
+    window.addEventListener("pointercancel", onUp, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onDown, { capture: true });
+      window.removeEventListener("pointermove", onMove, { capture: true });
+      window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("pointercancel", onUp, { capture: true });
+    };
+  }, [dismiss, isWatching]);
+
   if (!isShowing) return <>{children}</>;
   return (
-    <HStack as="span" role="status" xstyle={styles.hint}>
+    <HStack as="span" xstyle={styles.hint}>
       <HStack as="span" xstyle={styles.hintText}>
         Drag to pan · pinch to zoom
       </HStack>
-      <Button
-        label="OK"
-        onClick={() => {
-          setIsShowing(false);
-          try {
-            window.localStorage.setItem(FIRST_TOUCH_KEY, "1");
-          } catch {
-            // A browser that keeps nothing shows the hint again next time.
-          }
-        }}
-        variant="on-ink"
-        xstyle={styles.hintKey}
-      />
+      <Button label="OK" onClick={dismiss} variant="on-ink" xstyle={styles.hintKey} />
     </HStack>
   );
+}
+
+/** How far a finger moves on the board before it is a pan rather than a tap. */
+const PAN_SLOP_PX = 10;
+
+/** Whether this is a board's canvas. */
+function isBoardCanvas(target: EventTarget | null): boolean {
+  return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
 export type { TableLayout, TableMode } from "#/matches/components/table_layout.ts";
@@ -606,9 +624,20 @@ export function useOpeningView(runner: GameRunner, layout: TableLayout, board: u
     });
   }, [runner, scale]);
 
+  // Each board opens once. A new scale for the same board, such as a window
+  // moved to a screen of another pixel ratio, leaves the view where the
+  // viewer has it, the whole map included: the engine keeps that view on the
+  // new canvas.
+  const opened = useRef<{ board: unknown } | null>(null);
   useEffect(() => {
-    if (hasView) open();
-  }, [board, hasView, open]);
+    if (!hasView) {
+      opened.current = null;
+      return;
+    }
+    if (scale === null || (opened.current !== null && opened.current.board === board)) return;
+    opened.current = { board };
+    open();
+  }, [board, hasView, open, scale]);
 
   return open;
 }
@@ -708,19 +737,6 @@ const styles = stylex.create({
     insetBlockStart: `${y}%`,
     inlineSize: `${width}%`,
     blockSize: `${height}%`,
-  }),
-  outline: {
-    position: "absolute",
-    zIndex: 2,
-    borderRadius: borderVars["--border-width"],
-    boxShadow: `0 0 0 ${borderVars["--border-width"]} ${awbrnVars.ink950}, inset 0 0 0 ${spacingVars["--spacing-0-5"]} ${awbrnVars.textOnInkStrong}, inset 0 0 0 calc(3 * ${borderVars["--border-width"]}) ${awbrnVars.ink950}`,
-    pointerEvents: "none",
-  },
-  outlineAt: (left: number, top: number, width: number, height: number) => ({
-    insetInlineStart: `${left}px`,
-    insetBlockStart: `${top}px`,
-    inlineSize: `${width}px`,
-    blockSize: `${height}px`,
   }),
   hint: {
     display: "flex",

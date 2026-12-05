@@ -1,9 +1,12 @@
+import { Banner } from "@astryxdesign/core/Banner";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Text } from "@astryxdesign/core/Text";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
@@ -22,6 +25,7 @@ import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconBack, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
 import { readArchiveOutline } from "./archive_outline.ts";
 import { ReplayScreen } from "./ReplayScreen.tsx";
 
@@ -59,9 +63,16 @@ export function ReplayPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [replayError, setReplayError] = useState<string | null>(null);
+  // A move planner file chosen here, which the planner can open.
+  const [plannerFile, setPlannerFile] = useState<File | null>(null);
+  const navigate = useNavigate();
+  const announce = useAnnounce();
   const [isLoading, setIsLoading] = useState(false);
   const [outline, setOutline] = useState<LogBoundary[] | null>(null);
   const loadCount = useRef(0);
+  // Counts the files chosen, so a file read after a later one was chosen is
+  // let go of.
+  const fileChoices = useRef(0);
   const mapId = playerRoster?.mapId ?? null;
   const { data: awbwMap } = useQuery({
     queryKey: ["awbw", "map", mapId],
@@ -74,6 +85,33 @@ export function ReplayPage() {
     if (!file) return;
     gameActions.setPlayerRoster(null);
     setReplayError(null);
+    setPlannerFile(null);
+    const choice = ++fileChoices.current;
+    // A file chosen while an archive loads takes the page over; the archive
+    // let go of leaves the loading state to it.
+    setIsLoading(false);
+    // A planner file is JSON too, and the engine would say only which field
+    // of an archive it lacks. It is named for what it is instead.
+    if (file.name.toLowerCase().endsWith(".json")) {
+      let isPlanner: boolean;
+      try {
+        isPlanner = isMovePlannerText(await file.text());
+      } catch (error) {
+        if (choice !== fileChoices.current) return;
+        setReplayError(error instanceof Error ? error.message : "The file could not be read.");
+        console.error("Error reading file:", error);
+        if (fileRef.current) fileRef.current.value = "";
+        return;
+      }
+      // Another file was chosen while this one was read.
+      if (choice !== fileChoices.current) return;
+      if (isPlanner) {
+        setPlannerFile(file);
+        announce(plannerFileWords(file));
+        if (fileRef.current) fileRef.current.value = "";
+        return;
+      }
+    }
     setIsLoading(true);
     setOutline(null);
     // The outline is read beside the engine, not after it, so the day ticks
@@ -86,15 +124,21 @@ export function ReplayPage() {
       .then((read) => {
         if (load === loadCount.current) setOutline(read);
       });
+    // A file chosen after this one owns the page: this one neither loads once
+    // it is superseded nor reports on its way out.
+    const isCurrent = () => choice === fileChoices.current;
     try {
-      await runner.loadReplay(file);
+      await runner.loadReplay(file, isCurrent);
     } catch (error) {
+      if (!isCurrent()) return;
       gameActions.setPlayerRoster(null);
       setReplayError(error instanceof Error ? error.message : "Replay failed to load.");
       console.error("Error loading replay:", error);
     } finally {
-      setIsLoading(false);
-      if (fileRef.current) fileRef.current.value = "";
+      if (isCurrent()) {
+        setIsLoading(false);
+        if (fileRef.current) fileRef.current.value = "";
+      }
     }
   }
 
@@ -236,6 +280,28 @@ export function ReplayPage() {
     <Page>
       {fileInput}
       <StandbyBoard runner={runner} />
+      {plannerFile ? (
+        // A notice, not a problem: the file is fine, only for another page.
+        // The page's own key chooses another file.
+        <Banner
+          description={plannerFileWords(plannerFile)}
+          endContent={
+            <Button
+              label="Open in the planner"
+              onClick={() => {
+                handPlannerFile(plannerFile);
+                void navigate({ to: "/planner" });
+              }}
+              size="sm"
+              variant="secondary"
+            />
+          }
+          isDismissable
+          onDismiss={() => setPlannerFile(null)}
+          status="info"
+          title="This is a move planner file"
+        />
+      ) : null}
       {replayError ? (
         <ProblemBanner
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
@@ -361,3 +427,8 @@ const styles = stylex.create({
     fontStretch: "87.5%",
   },
 });
+
+/** What a chosen move planner file is, and where it opens. */
+function plannerFileWords(file: File): string {
+  return `${file.name} is a move planner file, not a replay. The planner can open it.`;
+}

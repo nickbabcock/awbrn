@@ -1,5 +1,5 @@
 use crate::core::{AppState, GameMode};
-use crate::features::camera::FocusBoardOn;
+use crate::features::camera::{FocusBoardOn, FrameBoardOn};
 use crate::features::event_bus::{EventSink, UnitOrder};
 use crate::features::input::{
     BoardPoint, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, ReturnToTouchFloor,
@@ -90,6 +90,7 @@ fn test_app_after(mode: GameMode, first: impl FnOnce(&mut App)) -> App {
     app.init_resource::<crate::core::view::ViewTransform>();
     app.init_resource::<crate::core::view::PointerPosition>();
     app.add_message::<FocusBoardOn>();
+    app.add_message::<FrameBoardOn>();
     first(&mut app);
     app.add_plugins((PlayPlugin, inspect::InspectionPlugin));
     app
@@ -465,7 +466,10 @@ pub(super) fn camera_board() -> App {
             Update,
             recognize_pointer_gestures.in_set(PointerSet::Recognize),
         )
-        .add_plugins(crate::features::camera::CameraPlugin);
+        .add_plugins((
+            crate::features::camera::CameraPlugin,
+            crate::features::whole_map::WholeMapPlugin,
+        ));
     app
 }
 

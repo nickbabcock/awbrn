@@ -135,8 +135,8 @@ export function slotsOn(teams: readonly number[], team: number): number[] {
 
 /**
  * The side an engine or replay team id names: `team-2` (a match's side, A to
- * H) or an AWBW letter (`B`, any letter a replay uses). Null for an id that is
- * one army alone (`player-3`).
+ * H) or an AWBW letter (`B`, any letter a replay uses), bare or as the AWBW
+ * planner's `team:B`. Null for an id that is one army alone (`player-3`).
  */
 export function teamFromId(id: string | null | undefined): number | null {
   const side = id ? /^team-(\d+)$/.exec(id)?.[1] : undefined;
@@ -144,5 +144,17 @@ export function teamFromId(id: string | null | undefined): number | null {
     const team = Number(side);
     return team >= 1 && team <= MAX_SIDES ? team : null;
   }
-  return id && /^[A-Z]$/.test(id) ? id.charCodeAt(0) - 64 : null;
+  const letter = id?.replace(/^team:/, "");
+  return letter && /^[A-Z]$/.test(letter) ? letter.charCodeAt(0) - 64 : null;
+}
+
+/**
+ * A team id as a player reads it: `Team B` for any id naming a side, else
+ * the id without the engine's `team:` prefix. Null for no team, and for an
+ * army alone (`player-3`), which is on no team.
+ */
+export function teamLabel(id: string | null | undefined): string | null {
+  if (!id || /^player-\d+$/.test(id)) return null;
+  const team = teamFromId(id);
+  return `Team ${team === null ? id.replace(/^team[:-]/, "") : teamLetter(team)}`;
 }

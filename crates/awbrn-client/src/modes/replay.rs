@@ -104,6 +104,6 @@ impl Plugin for ReplayPlugin {
 /// cannot see. It is finished first, with its action's state applied, as a
 /// press during it finishes it.
 fn switch_viewpoint(world: &mut World) {
-    beats::FinishPresentation.apply(world);
+    controls::finish_presentation(world);
     refresh_viewer_visibility(world);
 }

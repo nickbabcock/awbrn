@@ -68,11 +68,14 @@ pub const COUNTER_DELAY: Duration = Duration::from_millis(100);
 pub const COUNT_BEFORE: Duration = Duration::from_millis(200);
 /// How long it shows the points left after.
 pub const COUNT_AFTER: Duration = Duration::from_millis(300);
-/// How long a still mark stays when the viewer asked for less motion.
+/// How long a still mark stays when the viewer asked for less motion: on
+/// an archive, at 2×, and as much longer or shorter as the speed it plays
+/// at is slower or faster.
 pub const MARK_LENGTH: Duration = Duration::from_millis(400);
 /// How long the camera is given to slide to an action before its beat
-/// plays, so the beat is not spent off screen. The camera's ease covers
-/// nineteen twentieths of the way in this time.
+/// plays, so the beat is not spent off screen: at 2×, and as much shorter
+/// as the camera's slide at 4×. The camera's ease covers nineteen
+/// twentieths of the way in this time.
 pub const CAMERA_SETTLE: Duration = Duration::from_millis(250);
 /// How long the presses must stop before the camera goes to the step they
 /// skimmed to.
@@ -93,9 +96,10 @@ pub(crate) struct ArchivedStrike(pub(crate) Option<StrikeHint>);
 /// How the camera keeps up with watched steps.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ReplayFollow {
-    /// When the camera last set out to an action it slides to, so the
-    /// action's beat can wait for it to arrive.
-    slid_at: Option<Duration>,
+    /// When the camera last set out to an action it slides to, and how long
+    /// it was given to settle at the speed it set out at, so the action's
+    /// beat can wait for it to arrive.
+    slid_at: Option<(Duration, Duration)>,
     /// When the last watched step was taken. A step soon after it is
     /// skimmed: the camera chasing every one would only swing about.
     stepped_at: Option<Duration>,
@@ -120,10 +124,15 @@ pub(crate) fn skimming_stopped(taken: Duration, now: Duration) -> bool {
 /// skimming through steps.
 pub(crate) fn follow_watched_step(tiles: Vec<Pos>, world: &mut World) {
     let now = board_clock(world);
+    // A playing archive's steps come fast at 4×, but each is shown whole:
+    // none is skimmed.
+    let playing = world
+        .get_resource::<super::playback::ReplayPlayback>()
+        .is_some_and(|playback| playback.playing);
     let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() else {
         return;
     };
-    let at_once = follows_at_once(follow.stepped_at, now);
+    let at_once = playing || follows_at_once(follow.stepped_at, now);
     follow.stepped_at = Some(now);
     if at_once {
         follow.pending = None;
@@ -552,13 +561,15 @@ pub(crate) struct BeatScript {
 impl BeatScript {
     /// The beat played `pace` times as fast: every cue sooner, every travel
     /// and count shorter, and its flipbooks leaving frames out. A power's
-    /// rings are the authored moment, and rare, so they play whole.
+    /// rings are the authored moment, and rare, so they play whole. Still
+    /// marks hold nothing, and stand as long as the step does at each
+    /// speed, so they are left as they are.
     pub(crate) fn quickened(mut self, pace: u32) -> Self {
         let rings = self
             .cues
             .iter()
             .any(|cue| matches!(cue.cue, Cue::PowerRing { .. }));
-        if pace <= 1 || rings {
+        if pace <= 1 || rings || !self.holds_board() {
             return self;
         }
         // A flipbook keeps each frame it still shows whole, so one with an
@@ -885,11 +896,16 @@ pub(crate) struct ActionBeat {
     next: usize,
     committed: bool,
     over: bool,
+    /// The moment the action brings, told to the page as the beat begins,
+    /// so a power's name goes up with its first ring.
+    moment: Option<BoardMoment>,
 }
 
 /// What a beat does as its clock reaches `now`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BeatStep {
+    /// Tell the page of the moment the action brings.
+    Moment(BoardMoment),
     /// Play `cue`, which was due this long ago.
     Cue(Cue, Duration),
     Commit,
@@ -904,7 +920,14 @@ impl ActionBeat {
             next: 0,
             committed: false,
             over: false,
+            moment: None,
         }
+    }
+
+    /// The beat, telling the page of `moment` as it begins.
+    pub(crate) fn announcing(mut self, moment: Option<BoardMoment>) -> Self {
+        self.moment = moment;
+        self
     }
 
     /// Everything due between the last call and `now`, in order: cues, then
@@ -915,7 +938,12 @@ impl ActionBeat {
         let Some(elapsed) = now.checked_sub(self.started) else {
             return Vec::new();
         };
-        let mut steps = Vec::new();
+        let mut steps: Vec<BeatStep> = self
+            .moment
+            .take()
+            .map(BeatStep::Moment)
+            .into_iter()
+            .collect();
         while let Some(cue) = self.script.cues.get(self.next)
             && cue.at <= elapsed
         {
@@ -951,11 +979,12 @@ pub(crate) struct OutcomeMark;
 /// Show an action's transitions with its beat, or apply them now when the
 /// board draws no effects or nothing in them is shown with one.
 pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut World) {
-    announce_moment(transitions.as_slice(), world);
+    let moment = moment_shown(transitions.as_slice(), world);
     let hint = world
         .get_resource_mut::<ArchivedStrike>()
         .and_then(|mut hint| hint.0.take());
     if !world.contains_resource::<EffectsEnabled>() {
+        tell_moment(world, moment);
         apply_deferred_transitions(&transitions, world);
         return;
     }
@@ -964,6 +993,7 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         .get_resource::<ReducedMotion>()
         .is_some_and(|reduced| reduced.0);
     let Some(script) = plan_beat(&facts, reduced_motion) else {
+        tell_moment(world, moment);
         apply_deferred_transitions(&transitions, world);
         return;
     };
@@ -971,17 +1001,29 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
 
     let now = board_clock(world);
     if !script.holds_board() {
+        tell_moment(world, moment);
         apply_deferred_transitions(&transitions, world);
+        // Still marks stand as long as the step does at the archive's speed.
+        let mark = mark_length(world);
         for TimedCue { cue, .. } in script.cues {
+            let cue = match cue {
+                Cue::Count { at, value, .. } => Cue::Count {
+                    at,
+                    value,
+                    lasts: mark,
+                },
+                cue => cue,
+            };
             spawn_cue(world, None, cue, Duration::ZERO, now, 1);
         }
-        note_step_shown(world, MARK_LENGTH);
+        note_step_shown(world, mark);
         return;
     }
 
-    // A beat waits for a camera still on its way to it.
+    // A beat waits for a camera still on its way to it, and the page is
+    // told of its moment as it sets out.
     let started = now + camera_arrival(world);
-    let mut beat = ActionBeat::new(script, started);
+    let mut beat = ActionBeat::new(script, started).announcing(moment);
     let steps = beat.advance_to(now);
     let beat = world.spawn(beat).id();
     world
@@ -990,19 +1032,30 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
     apply_steps(world, beat, steps, now);
 }
 
-/// Tell the page of a turn beginning or a power going up as the action that
-/// brings it is shown.
-fn announce_moment(transitions: &[ObservedTransition], world: &mut World) {
-    let Some(moment) = ActionView::new(transitions, world).moment() else {
-        return;
-    };
-    if let Some(sink) = world.get_resource::<EventSink<BoardMoment>>() {
-        sink.emit(moment);
-    }
+/// The turn beginning or power going up that the action shows, for the
+/// page to be told of as the action is shown: at once, or with the first
+/// ring of a power's beat. A playing archive gives it its time.
+fn moment_shown(transitions: &[ObservedTransition], world: &mut World) -> Option<BoardMoment> {
+    let moment = ActionView::new(transitions, world).moment()?;
+    note_moment_shown(world);
+    Some(moment)
+}
+
+/// Give a moment told now its time: a beat that waited for the camera tells
+/// its moment as it begins, and the moment is read from then.
+fn note_moment_shown(world: &mut World) {
     let still = world
         .get_resource::<ReducedMotion>()
         .is_some_and(|reduced| reduced.0);
-    note_step_shown(world, if still { MOMENT_STILL } else { MOMENT });
+    let (lasts, lasts_still) = moment_lengths(world);
+    note_step_shown(world, if still { lasts_still } else { lasts });
+}
+
+/// Tell the page of a turn beginning or a power going up.
+fn tell_moment(world: &World, moment: Option<BoardMoment>) {
+    if let (Some(moment), Some(sink)) = (moment, world.get_resource::<EventSink<BoardMoment>>()) {
+        sink.emit(moment);
+    }
 }
 
 /// Whether any of the action's events lands on a tile the viewer sees: a
@@ -1030,9 +1083,39 @@ pub(crate) fn touches_seen_tile(transitions: &[ObservedTransition], world: &Worl
 }
 
 /// How long the page shows a turn or a power that it is told of, and with
-/// less motion, when the pill alone is the moment (`BoardMoment.tsx`).
+/// less motion, when the pill alone is the moment (`BoardMoment.tsx`), on a
+/// board that is not an archive's. A playing archive holds a moment as long
+/// as [`MOMENT`] at 2× and 1×, the pill's own length, and half as long at
+/// 4×. With less motion the pill alone is the moment, so it stands
+/// [`MOMENT`] at 2× and as much longer or shorter as the archive plays
+/// slower or faster.
 pub const MOMENT: Duration = Duration::from_millis(600);
 pub const MOMENT_STILL: Duration = Duration::from_millis(1200);
+
+/// How long a moment holds a playing archive, with motion and without.
+pub(crate) fn moment_lengths(world: &World) -> (Duration, Duration) {
+    match paced_speed(world) {
+        Some(speed) => (speed.scaled_at_most_two(MOMENT), speed.scaled(MOMENT)),
+        None => (MOMENT, MOMENT_STILL),
+    }
+}
+
+/// How long a still mark stays, at the archive's speed.
+pub(crate) fn mark_length(world: &World) -> Duration {
+    at_replay_speed(world, MARK_LENGTH)
+}
+
+/// A length `at_two` long on an archive at 2×, at the speed the archive
+/// plays at; on a board that is not an archive's, as it is.
+pub(crate) fn at_replay_speed(world: &World, at_two: Duration) -> Duration {
+    paced_speed(world).map_or(at_two, |speed| speed.scaled(at_two))
+}
+
+/// As [`at_replay_speed`], but never longer than at 2×: for the camera's
+/// travel, which is not time to read anything in.
+pub(crate) fn at_replay_speed_at_most_two(world: &World, at_two: Duration) -> Duration {
+    paced_speed(world).map_or(at_two, |speed| speed.scaled_at_most_two(at_two))
+}
 
 /// Say the action just presented showed the viewer something to read for
 /// at least `lasts` from now, without holding the board: a playing archive
@@ -1051,23 +1134,59 @@ pub(crate) fn note_step_shown(world: &mut World, lasts: Duration) {
 /// thing to wait for it does not wait again.
 pub(crate) fn camera_arrival(world: &mut World) -> Duration {
     let now = board_clock(world);
-    let settle = CAMERA_SETTLE / beat_pace(world);
     world
         .get_resource_mut::<ReplayFollow>()
         .and_then(|mut follow| follow.slid_at.take())
-        .map_or(Duration::ZERO, |since| (since + settle).saturating_sub(now))
+        .map_or(Duration::ZERO, |(since, settle)| {
+            (since + settle).saturating_sub(now)
+        })
 }
 
-/// How many times as fast as authored the board's beats play, and its
-/// camera follows: an archive at 4× quickens them, and nothing else does.
+/// How many times as fast as authored the board's beats play: an archive
+/// at 4× quickens them, and nothing else does.
 pub(crate) fn beat_pace(world: &World) -> u32 {
+    replay_speed(world).map_or(1, super::playback::ReplaySpeed::pace)
+}
+
+/// The speed the archive plays at, on an archive's board.
+pub(crate) fn replay_speed(world: &World) -> Option<super::playback::ReplaySpeed> {
     let replay = world
         .get_resource::<State<crate::core::GameMode>>()
         .is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay);
     world
         .get_resource::<super::playback::ReplayPlayback>()
         .filter(|_| replay)
-        .map_or(1, |playback| playback.speed.pace())
+        .map(|playback| playback.speed)
+}
+
+/// The speed the lengths the board waits on go at, on an archive's board:
+/// the archive's own while it plays itself, and 2× while the viewer steps
+/// it by hand, at whatever speed it would play.
+///
+/// A step taken by hand is read for as long as the viewer likes, so a mark
+/// at 4× would only flash, and at 1× hold the next press up.
+pub(crate) fn paced_speed(world: &World) -> Option<super::playback::ReplaySpeed> {
+    let replay = world
+        .get_resource::<State<crate::core::GameMode>>()
+        .is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay);
+    paced_speed_of(
+        replay,
+        world.get_resource::<super::playback::ReplayPlayback>(),
+    )
+}
+
+/// [`paced_speed`], for a system: whether the board is an archive's, and
+/// how it plays.
+pub(crate) fn paced_speed_of(
+    replay: bool,
+    playback: Option<&super::playback::ReplayPlayback>,
+) -> Option<super::playback::ReplaySpeed> {
+    let playback = playback.filter(|_| replay)?;
+    Some(if playback.playing {
+        playback.speed
+    } else {
+        super::playback::ReplaySpeed::Two
+    })
 }
 
 /// The board clock, which a beat and the camera's follow are timed by.
@@ -1099,6 +1218,10 @@ fn apply_steps(world: &mut World, beat: Entity, steps: Vec<BeatStep>, now: Durat
         .map_or(1, |action_beat| action_beat.script.pace);
     for step in steps {
         match step {
+            BeatStep::Moment(moment) => {
+                note_moment_shown(world);
+                tell_moment(world, Some(moment));
+            }
             BeatStep::Cue(cue, late) => spawn_cue(world, Some(beat), cue, late, now, pace),
             BeatStep::Commit => commit_beat(world, beat),
             BeatStep::End => end_beat(world, beat),
@@ -1117,6 +1240,7 @@ fn spawn_cue(
     // A beat's script already carries its quickened travels and counts; its
     // flipbooks quicken as they spawn.
     let flipbook = matches!(cue, Cue::Spark { .. } | Cue::Explosion { .. });
+    let mark = mark_length(world);
     let effects = {
         let game_map = world.resource::<GameMap>();
         match cue {
@@ -1124,7 +1248,7 @@ fn spawn_cue(
             Cue::Spark { at } => vec![effects::spark(at, game_map)],
             Cue::Explosion { at, domain } => vec![effects::explosion(at, domain, game_map)],
             Cue::Count { at, value, lasts } => effects::count(at, value, lasts, game_map),
-            Cue::Mark { at } => vec![effects::reticle_mark(at, MARK_LENGTH, game_map)],
+            Cue::Mark { at } => vec![effects::reticle_mark(at, mark, game_map)],
             Cue::PowerRing { at } => vec![effects::power_ring(at, game_map)],
             Cue::Hold { unit, hp } => {
                 if let Ok(mut unit) = world.get_entity_mut(unit) {
@@ -1195,6 +1319,21 @@ fn end_beat(world: &mut World, beat: Entity) {
 #[derive(Debug, Clone, Copy)]
 pub struct FinishPresentation;
 
+/// Forget the moment a beat still on the board has yet to tell, for a
+/// seek that leaves its action: a power the viewer jumped away from before
+/// its rings set out is not theirs to be told of.
+pub(crate) fn forget_pending_moment(world: &mut World) {
+    let Some(entity) = world
+        .get_resource::<ReplayAdvanceLock>()
+        .and_then(ReplayAdvanceLock::active_entity)
+    else {
+        return;
+    };
+    if let Some(mut beat) = world.get_mut::<ActionBeat>(entity) {
+        beat.moment = None;
+    }
+}
+
 impl Command for FinishPresentation {
     type Out = ();
 
@@ -1213,7 +1352,10 @@ impl Command for FinishPresentation {
             return;
         };
 
-        if world.get::<ActionBeat>(entity).is_some() {
+        if let Some(mut beat) = world.get_mut::<ActionBeat>(entity) {
+            // A beat finished before it set out still tells its moment.
+            let moment = beat.moment.take();
+            tell_moment(world, moment);
             commit_beat(world, entity);
             end_beat(world, entity);
             return;
@@ -1464,6 +1606,7 @@ impl<'a> ActionView<'a> {
             kind,
             day: u32::try_from(post.turn.day).unwrap_or(u32::MAX),
             player_id: js_player_id(player),
+            still_ms: u32::try_from(moment_lengths(self.world).1.as_millis()).unwrap_or(u32::MAX),
         })
     }
 
@@ -1865,6 +2008,63 @@ pub(crate) fn follow_target(action: Rect, view: Rect, margin: f32) -> Option<Vec
     (!on_screen).then(|| action.center())
 }
 
+/// The units of a power's army for the camera to frame before their rings
+/// play, when none of them is in view: those that a view with one of them at
+/// its middle or along an edge takes in, the most it can, nearest the view
+/// on a tie. None when one is in view already, as the rings then play where
+/// the viewer is looking.
+pub(crate) fn army_to_frame(army: &[Pos], world: &World) -> Vec<Pos> {
+    let (Some(heading), Some(game_map), Some(viewport)) = (
+        crate::features::camera::camera_destination(world),
+        world.get_resource::<GameMap>(),
+        world.get_resource::<Viewport>(),
+    ) else {
+        return Vec::new();
+    };
+    if army.is_empty() || viewport.is_empty() || heading.scale <= 0.0 {
+        return Vec::new();
+    }
+    let center = |tile: Pos| tile_center_world_position(tile, game_map).to_vec2();
+    let size = viewport.size / heading.scale;
+    // A unit is in view when the whole of its tile is.
+    let shown = Rect::from_center_size(heading.center, size).inflate(-TILE_SIZE / 2.0);
+    if army.iter().any(|&tile| shown.contains(center(tile))) {
+        return Vec::new();
+    }
+    // The follow's margin is kept clear around the units it frames.
+    let window =
+        (size - Vec2::splat(2.0 * FOLLOW_MARGIN_TILES * TILE_SIZE + TILE_SIZE)).max(Vec2::ZERO);
+    let taken = |window: Rect| -> Vec<Pos> {
+        (army.iter().copied())
+            .filter(|&tile| window.contains(center(tile)))
+            .collect()
+    };
+    // Two units that fit in a view together may sit too far apart for a view
+    // centered on either to take in both, so a view also has a unit on each
+    // of its edges and corners.
+    let half = window / 2.0;
+    let sides = [-1.0, 0.0, 1.0];
+    let windows = army.iter().flat_map(|&around| {
+        sides.into_iter().flat_map(move |x| {
+            sides.into_iter().map(move |y| {
+                Rect::from_center_size(center(around) + Vec2::new(x, y) * half, window)
+            })
+        })
+    });
+    windows
+        .map(taken)
+        .max_by(|a, b| {
+            let distance = |tiles: &[Pos]| {
+                tiles_rect(tiles, game_map)
+                    .map_or(f32::INFINITY, |rect| rect.center().distance(heading.center))
+            };
+            a.len()
+                .cmp(&b.len())
+                .then_with(|| distance(b).total_cmp(&distance(a)))
+        })
+        .unwrap_or_default()
+}
+
 /// The world rectangle the tiles cover, or `None` for no tiles.
 pub(crate) fn tiles_rect(tiles: &[Pos], game_map: &GameMap) -> Option<Rect> {
     let half = Vec2::splat(TILE_SIZE / 2.0);
@@ -1915,9 +2115,16 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     if lands.distance(heading.center) < 0.5 / heading.scale {
         return;
     }
-    // A quickened archive follows as much faster as its beats play.
+    // A playing archive slides as much faster as it plays, never slower than
+    // at 2×, and at its fastest cuts. One stepped by hand slides as at 2×.
+    let speed = paced_speed(world);
+    let ease = ease && !speed.is_some_and(super::playback::ReplaySpeed::follow_cuts);
     let secs = if ease {
-        crate::features::camera::PAN_EASE_SECS / beat_pace(world) as f32
+        at_replay_speed_at_most_two(
+            world,
+            Duration::from_secs_f32(crate::features::camera::PAN_EASE_SECS),
+        )
+        .as_secs_f32()
     } else {
         0.0
     };
@@ -1931,8 +2138,9 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
             .is_some_and(|reduced| reduced.0);
     if slides {
         let now = board_clock(world);
+        let settle = at_replay_speed_at_most_two(world, CAMERA_SETTLE);
         if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
-            follow.slid_at = Some(now);
+            follow.slid_at = Some((now, settle));
         }
     }
 }
@@ -1960,6 +2168,32 @@ mod tests {
             shown.at.unwrap() + shown.lasts,
             Duration::from_millis(700) + MOMENT_STILL
         );
+    }
+
+    /// A beat that waits for the camera tells its moment as it begins, and
+    /// the moment holds a playing archive its full length from then, not
+    /// from the step that set the camera off.
+    #[test]
+    fn a_moment_told_as_a_late_beat_begins_holds_from_then() {
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.init_resource::<super::super::playback::StepShown>();
+        // As the action is presented: the moment is noted at once.
+        note_moment_shown(&mut world);
+        let wait = Duration::from_millis(250);
+        world.resource_mut::<Time>().advance_by(wait);
+
+        let beat = world.spawn_empty().id();
+        let moment = BoardMoment {
+            kind: BoardMomentKind::Power,
+            day: 1,
+            player_id: 1,
+            still_ms: 1200,
+        };
+        apply_steps(&mut world, beat, vec![BeatStep::Moment(moment)], wait);
+
+        let shown = world.resource::<super::super::playback::StepShown>();
+        assert_eq!(shown.at.unwrap() + shown.lasts, wait + MOMENT);
     }
     use crate::core::view::ViewTransform;
 
@@ -2807,6 +3041,132 @@ mod tests {
         assert!(world.resource::<ReplayFollow>().slid_at.is_some());
     }
 
+    /// The beat waits as long as the camera was given to settle as it set
+    /// out, though the speed changes before the beat comes.
+    #[test]
+    fn a_slide_settles_at_the_speed_it_set_out_at() {
+        use super::super::playback::{ReplayPlayback, ReplaySpeed};
+        let mut world = follow_world();
+        world.insert_resource(ReplayPlayback {
+            playing: true,
+            speed: ReplaySpeed::Two,
+        });
+        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
+        world.resource_mut::<ReplayPlayback>().speed = ReplaySpeed::Four;
+
+        assert_eq!(camera_arrival(&mut world), CAMERA_SETTLE);
+    }
+
+    #[test]
+    fn a_playing_archive_slides_no_slower_than_at_two_times_and_cuts_at_four_times() {
+        use super::super::playback::{ReplayPlayback, ReplaySpeed};
+        let follow_secs = |speed: ReplaySpeed, playing: bool| {
+            let mut world = follow_world();
+            world.insert_resource(ReplayPlayback { playing, speed });
+            follow_tiles(&[Pos::new(0, 0)], true, &mut world);
+            let slid = world.resource::<ReplayFollow>().slid_at.is_some();
+            let commands: Vec<CameraCommand> = world
+                .resource_mut::<Messages<CameraCommand>>()
+                .drain()
+                .collect();
+            match commands.as_slice() {
+                [CameraCommand::Follow { secs, .. }] => (*secs, slid),
+                other => panic!("{other:?}"),
+            }
+        };
+        let two = follow_secs(ReplaySpeed::Two, true);
+        assert!(two.0 > 0.0 && two.1);
+        assert_eq!(
+            follow_secs(ReplaySpeed::One, true),
+            two,
+            "travel is not reading"
+        );
+        assert_eq!(follow_secs(ReplaySpeed::Four, true), (0.0, false), "a cut");
+        // Stepped by hand, the archive slides as at 2×, at any speed.
+        for speed in [ReplaySpeed::One, ReplaySpeed::Two, ReplaySpeed::Four] {
+            assert_eq!(follow_secs(speed, false), two, "{speed:?} by hand");
+        }
+    }
+
+    /// A board as an archive's, the view at its middle on a 40 tile square map.
+    fn follow_world() -> World {
+        let mut map = GameMap::default();
+        map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(40, 40),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        let mut world = World::new();
+        world.insert_resource(map);
+        world.insert_resource(Viewport {
+            size: Vec2::new(320.0, 320.0),
+            scale_factor: 1.0,
+        });
+        world.insert_resource(ViewTransform {
+            center: Vec2::ZERO,
+            scale: 2.0,
+        });
+        world.insert_resource(ReplayFollow::default());
+        world.insert_resource(ReducedMotion(false));
+        world.insert_resource(State::new(crate::core::GameMode::Replay));
+        world.init_resource::<Messages<CameraCommand>>();
+        world
+    }
+
+    /// The lengths the board waits on follow the speed only while the
+    /// archive plays itself; stepped by hand they are 2×'s. With motion a
+    /// moment holds no longer than its pill at 2× stands.
+    #[test]
+    fn an_archive_paces_its_marks_and_moments_only_while_it_plays() {
+        use super::super::playback::{ReplayPlayback, ReplaySpeed};
+        let lengths = |speed: ReplaySpeed, playing: bool| {
+            let mut world = follow_world();
+            world.insert_resource(ReplayPlayback { playing, speed });
+            (mark_length(&world), moment_lengths(&world))
+        };
+        let ms = Duration::from_millis;
+        assert_eq!(
+            lengths(ReplaySpeed::One, true),
+            (ms(800), (ms(600), ms(1200)))
+        );
+        assert_eq!(
+            lengths(ReplaySpeed::Two, true),
+            (ms(400), (ms(600), ms(600)))
+        );
+        assert_eq!(
+            lengths(ReplaySpeed::Four, true),
+            (ms(200), (ms(300), ms(300)))
+        );
+        for speed in [ReplaySpeed::One, ReplaySpeed::Four] {
+            assert_eq!(
+                lengths(speed, false),
+                lengths(ReplaySpeed::Two, true),
+                "{speed:?} by hand"
+            );
+        }
+    }
+
+    /// Two units that a view takes in together, but only off center: neither
+    /// a view centered on one nor the other holds both, and the camera frames
+    /// them both rather than one alone.
+    #[test]
+    fn a_power_frames_the_units_that_fit_together_off_center() {
+        let world = follow_world();
+        // The view is 160 world units, ten tiles, a side; inside the follow's
+        // margin, five. These two stand four tiles apart, the third alone.
+        let pair = [Pos::new(30, 30), Pos::new(34, 30)];
+        let army = [pair[0], Pos::new(5, 38), pair[1]];
+        let mut framed = army_to_frame(&army, &world);
+        framed.sort_by_key(|tile| (tile.x, tile.y));
+        assert_eq!(framed, pair);
+        let mut framed = army_to_frame(&[pair[0], pair[1], Pos::new(30, 34)], &world);
+        framed.sort_by_key(|tile| (tile.x, tile.y));
+        assert_eq!(
+            framed,
+            [Pos::new(30, 30), Pos::new(30, 34), Pos::new(34, 30)],
+            "a corner takes in all three"
+        );
+    }
+
     #[test]
     fn an_action_with_nothing_to_show_has_no_beat() {
         assert_eq!(plan_beat(&BeatFacts::default(), false), None);
@@ -2827,6 +3187,24 @@ mod tests {
     }
 
     #[test]
+    fn a_still_capture_count_holds_nothing_at_four_times() {
+        let facts = BeatFacts {
+            captures: vec![CaptureTick {
+                tile: DEFENDER,
+                before: 10,
+                after: 6,
+                flipped: false,
+            }],
+            ..BeatFacts::default()
+        };
+        let marks = plan_beat(&facts, true).unwrap().quickened(2);
+        assert!(
+            !marks.holds_board(),
+            "a quickened archive holds a still count no more than any other"
+        );
+    }
+
+    #[test]
     fn a_beat_steps_through_its_cues_then_commits_then_ends() {
         let script = plan_beat(
             &strike(Outcome::Damaged(hp(80)), Outcome::Damaged(hp(40))),
@@ -2843,6 +3221,7 @@ mod tests {
                     BeatStep::Cue(Cue::Spark { .. }, _) => "spark",
                     BeatStep::Cue(Cue::Hold { .. }, _) => "hold",
                     BeatStep::Cue(..) => "other",
+                    BeatStep::Moment(_) => "moment",
                     BeatStep::Commit => "commit",
                     BeatStep::End => "end",
                 })

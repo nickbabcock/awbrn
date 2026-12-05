@@ -128,4 +128,44 @@ describe("pacing a dragged scrubber's seeks", () => {
     seek.request(4);
     expect(sent).toEqual([4]);
   });
+
+  it("counts every step pressed while one is out, and lets a seek to a place replace them", () => {
+    type Move = number | { delta: number };
+    const sent: Move[] = [];
+    const seek = new LatestSeek<Move>(
+      (target) => {
+        sent.push(target);
+        return true;
+      },
+      () => {},
+      {
+        merge: (waiting, next) =>
+          typeof waiting === "object" && typeof next === "object"
+            ? { delta: waiting.delta + next.delta }
+            : null,
+      },
+    );
+    seek.request({ delta: 1 });
+    for (let press = 0; press < 49; press += 1) seek.request({ delta: 1 });
+    seek.settle();
+    expect(sent).toEqual([{ delta: 1 }, { delta: 49 }]);
+
+    seek.request({ delta: 1 });
+    seek.request({ delta: -1 });
+    seek.request({ delta: 1 });
+    seek.settle();
+    expect(sent.at(-1)).toEqual({ delta: 1 });
+
+    seek.request({ delta: 1 });
+    seek.request({ delta: 1 });
+    seek.request(7);
+    seek.request({ delta: 1 });
+    seek.settle();
+    expect(sent.at(-1)).toEqual({ delta: 1 });
+    seek.request(9);
+    seek.request({ delta: 1 });
+    seek.request(3);
+    seek.settle();
+    expect(sent.at(-1)).toEqual(3);
+  });
 });

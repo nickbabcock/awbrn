@@ -551,7 +551,7 @@ function Resource({
  * window must not cover the tile it describes. The decision is made from the
  * pointer and the tile rather than from the readout's own bounds, because a
  * window that moves out of its own way would move straight back and flicker
- * between the two corners.
+ * between the two corners. A drag or pinch holds the corner until it ends.
  */
 function useReadoutDock(
   windowRef: RefObject<HTMLElement | null>,
@@ -571,6 +571,17 @@ function useReadoutDock(
     );
   });
 
+  // While a hand is on the board, dragging or pinching it, the window holds
+  // the corner it had when the hand went down: a pan carries the pointer and
+  // the tile across the corner, and a window that hopped each time would
+  // flicker beside the gesture. It settles once the hand lets go.
+  const [heldDock, setHeldDock] = useState<"start" | "end" | null>(null);
+  const shown = heldDock ?? (isTileHome ? "end" : dock);
+  const shownRef = useRef(shown);
+  useEffect(() => {
+    shownRef.current = shown;
+  });
+
   useEffect(() => {
     // The readout is positioned inside the board frame it was rendered into.
     // Reading that frame from the DOM keeps this correct on the first commit,
@@ -578,7 +589,8 @@ function useReadoutDock(
     const surface = windowRef.current?.parentElement;
     if (!surface) return;
 
-    const follow = (event: PointerEvent) => {
+    const down = new Set<number>();
+    const place = (event: PointerEvent) => {
       const bounds = surface.getBoundingClientRect();
       if (bounds.width === 0 || bounds.height === 0) return;
 
@@ -588,20 +600,43 @@ function useReadoutDock(
       );
       setDock(inHomeCorner ? "end" : "start");
     };
-    const goHome = () => setDock("start");
+    const press = (event: PointerEvent) => {
+      down.add(event.pointerId);
+      place(event);
+    };
+    const follow = (event: PointerEvent) => {
+      if (down.size > 0 && event.buttons !== 0) {
+        setHeldDock((held) => held ?? shownRef.current);
+        return;
+      }
+      place(event);
+    };
+    const release = (event: PointerEvent) => {
+      if (!down.delete(event.pointerId) || down.size > 0) return;
+      setHeldDock(null);
+      if (event.type === "pointerup") place(event);
+    };
+    const goHome = () => {
+      if (down.size === 0) setDock("start");
+    };
 
     surface.addEventListener("pointermove", follow);
-    surface.addEventListener("pointerdown", follow);
+    surface.addEventListener("pointerdown", press);
     surface.addEventListener("pointerleave", goHome);
+    // A drag can end outside the board, so its end is heard on the window.
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
 
     return () => {
       surface.removeEventListener("pointermove", follow);
-      surface.removeEventListener("pointerdown", follow);
+      surface.removeEventListener("pointerdown", press);
       surface.removeEventListener("pointerleave", goHome);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
     };
   }, [windowRef]);
 
-  return isTileHome ? "end" : dock;
+  return shown;
 }
 
 /** Whether a point, as fractions of the board across and down, is in the readout's corner. */

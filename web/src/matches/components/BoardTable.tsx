@@ -1,7 +1,14 @@
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { BOARD_LINE_PX } from "#/themes/awbrnTheme.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -12,6 +19,7 @@ import {
 } from "#/matches/components/matchLayout.stylex.ts";
 import { BoardMoment } from "#/matches/components/BoardMoment.tsx";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
+import { onZoomAsked } from "#/matches/components/zoom_asks.ts";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import {
   TILE_PX,
@@ -36,8 +44,8 @@ import {
  * `none` shows no column (the page moves them to the rail). Every column
  * starts level with the board's first tile row. A phone fills the table.
  *
- * `overlay` holds what is drawn over the board (the whole-map outline, a
- * calculator panel); it never takes a press from a tile.
+ * `overlay` holds what is drawn over the board (an order menu, a calculator
+ * panel); it never takes a press from a tile.
  *
  * `waiting` names what the table is waiting on (the board, the archive) until
  * the engine reports its first view of the board. A phone says it in the tile
@@ -274,6 +282,7 @@ function BoardRing({
   scale: number;
 }) {
   const rect = useMapRect(measured, map, scale);
+  const isAway = useFrameAway();
   if (rect === null) return null;
   // The frame goes round the map's tiles. The overhang row above the first
   // tile row is the table's own color, so tall terrain in the first row
@@ -299,6 +308,7 @@ function BoardRing({
       aria-hidden="true"
       xstyle={[
         styles.ring,
+        isAway && styles.frameAway,
         styles.ringLine(line),
         styles.ringAt(left, top, right - left, bottom - top),
         styles.ringClip(
@@ -310,6 +320,68 @@ function BoardRing({
       ]}
     />
   );
+}
+
+/**
+ * How long the scale holds still before the frame comes back. The frame is
+ * placed from the view the engine reports, which reaches the page a few
+ * frames after the canvas draws it: in a zoom, and most of all into and out
+ * of the whole map, a frame placed from it would stand round the map the
+ * canvas has just left. It waits out the zoom instead.
+ */
+const RING_SETTLE_MS = 120;
+
+/**
+ * How long a frame put away for an ask waits for the view to move. A zoom
+ * key at the closest scale moves nothing, and the frame comes back.
+ */
+const ASK_LAND_MS = 600;
+
+/**
+ * Whether the board's frame and its edge fades are put away, as they are
+ * placed from a view the canvas may already have left. They go when the
+ * viewer asks for a zoom, before the view it asks for reaches the page, and
+ * come back once the view has moved and the scale has held still: faded in,
+ * or at once under reduced motion. A wheel or a pinch under reduced motion
+ * still moves the scale a notch at a time, and the frame stays away until it
+ * is done rather than flickering between the notches.
+ */
+function useFrameAway(): boolean {
+  const { bv } = useBoardView();
+  const place = bv === null ? null : `${bv.scale}/${bv.view.x}/${bv.view.y}`;
+  const isZooming = useIsChanging(bv?.scale ?? null, RING_SETTLE_MS);
+  const placeRef = useRef(place);
+  useEffect(() => {
+    placeRef.current = place;
+  });
+  // The view when the viewer asked, until the view leaves it.
+  const [asked, setAsked] = useState<{ place: string | null } | null>(null);
+  useEffect(() => onZoomAsked(() => setAsked({ place: placeRef.current })), []);
+  useEffect(() => {
+    if (asked === null) return;
+    if (place !== asked.place) {
+      setAsked(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setAsked(null), ASK_LAND_MS);
+    return () => window.clearTimeout(timer);
+  }, [asked, place]);
+  return asked !== null || isZooming;
+}
+
+/** Whether `value` changed in the last `ms`. A first value is not a change. */
+function useIsChanging(value: number | null, ms: number): boolean {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (value === settled) return;
+    if (value === null || settled === null) {
+      setSettled(value);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(timer);
+  }, [ms, settled, value]);
+  return value !== null && settled !== null && value !== settled;
 }
 
 /** How far a map edge may stray past the box and still be in it. */
@@ -330,6 +402,7 @@ function BoardFades({
   scale: number;
 }) {
   const rect = useMapRect(box, map, scale);
+  const isAway = useFrameAway();
   if (rect === null) return null;
   const { view, map: tiles } = rect;
   const tile = rect.width / tiles.width;
@@ -344,7 +417,11 @@ function BoardFades({
 
   return (["left", "right", "top", "bottom"] as const).map((side) =>
     more[side] ? (
-      <i aria-hidden="true" key={side} {...stylex.props(styles.fade, fadeSides[side])} />
+      <i
+        aria-hidden="true"
+        key={side}
+        {...stylex.props(styles.fade, fadeSides[side], isAway && styles.frameAway)}
+      />
     ) : null,
   );
 }
@@ -450,10 +527,23 @@ const styles = stylex.create({
     position: "absolute",
     pointerEvents: "none",
     zIndex: 1,
+    transitionProperty: "opacity",
+    transitionDuration: {
+      default: "160ms",
+      [pageLayout.reducedMotionMedia]: "0s",
+    },
     boxShadow: awbrnVars.shadowBoardDrop,
     outlineColor: awbrnVars.ink700,
     outlineOffset: 0,
     outlineStyle: "solid",
+  },
+  // The frame and its fades put away while the view they stand on may be
+  // stale (`useFrameAway`): out at once, so no frame stands round a map the
+  // canvas has left, and back in over a moment (the `ring` and `fade`
+  // transitions), so a zoom step dims the frame rather than blinking it.
+  frameAway: {
+    opacity: 0,
+    transitionDuration: "0s",
   },
   ringLine: (width: number) => ({
     outlineWidth: `${width}px`,
@@ -552,6 +642,11 @@ const styles = stylex.create({
     position: "absolute",
     zIndex: 1,
     pointerEvents: "none",
+    transitionProperty: "opacity",
+    transitionDuration: {
+      default: "160ms",
+      [pageLayout.reducedMotionMedia]: "0s",
+    },
   },
 });
 
