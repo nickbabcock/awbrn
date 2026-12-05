@@ -27,8 +27,9 @@ use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
 use bevy::input::{
+    ButtonState,
     keyboard::KeyboardFocusLost,
-    mouse::{MouseScrollUnit, MouseWheel},
+    mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
     touch::TouchPhase,
 };
 use bevy::prelude::*;
@@ -110,6 +111,34 @@ const EDGE_STRETCH: f32 = TILE_SIZE;
 const EDGE_STRETCH_GIVE: f32 = 0.35;
 /// How long a board pulled past its edge takes to spring back.
 const EDGE_SPRING_SECS: f32 = 0.15;
+/// How far back from its last move a finger's speed is read, in seconds: the
+/// moves of its last few frames, fitted with a curve read at the newest, so
+/// a flick that sped up to the end glides at the speed it ended on.
+const FLING_SAMPLE_SECS: f32 = 0.08;
+/// How long a finger may stand still before it lifts and still glide, in
+/// seconds: about the frame or two a lift arrives after the last move, and
+/// less than a finger held still to stop the board.
+const FLING_STILL_SECS: f32 = 0.05;
+/// The least speed a finger glides on, in logical pixels a second. Slower,
+/// a careful drag stops exactly where it lets go.
+const FLING_MIN_SPEED: f32 = 150.0;
+/// The most speed a glide starts at, in logical pixels a second, so that a
+/// strong flick crosses a few screens and never a whole map: a glide travels
+/// about [`FLING_DECAY_SECS`] times its speed.
+const FLING_MAX_SPEED: f32 = 4500.0;
+/// How fast a glide slows: its speed falls by a factor of e every this many
+/// seconds, whatever the frame rate.
+const FLING_DECAY_SECS: f32 = 0.2;
+/// The speed a glide comes to rest from, in logical pixels a second. A glide
+/// lasts [`FLING_DECAY_SECS`] times the log of its starting speed over this:
+/// a third of a second at the least speed, half a second at 300 and a second
+/// at the most.
+const FLING_REST_SPEED: f32 = 30.0;
+/// The least speed at which a press catches a glide, in logical pixels a
+/// second: a press then only stops the board. Slower, the board has all but
+/// stopped to the eye, so a press stops it and does what it would anyway:
+/// taps, picks up a unit, paints.
+const FLING_CATCH_SPEED: f32 = 2.0 * FLING_REST_SPEED;
 /// How much of each edge the whole-map view may leave out, in world units,
 /// to show the map at the next whole device pixel per map pixel: a tile,
 /// as much as the view may pan past an edge.
@@ -503,10 +532,19 @@ struct Flight {
     duration: f32,
     /// The board sent the camera to show another seat's move.
     follow: bool,
+    /// How a finger's glide travels, when the flight is one. It eases its own
+    /// way, and keeps the scale.
+    glide: Option<Glide>,
 }
 
 impl Flight {
     fn pose(&self) -> ViewTransform {
+        if let Some(glide) = &self.glide {
+            return ViewTransform {
+                center: self.from.center + glide.offset(self.elapsed),
+                scale: self.from.scale,
+            };
+        }
         let t = (self.elapsed / self.duration.max(f32::EPSILON)).clamp(0.0, 1.0);
         // Ease out: quick to answer, gentle to land.
         let eased = 1.0 - (1.0 - t).powi(3);
@@ -533,13 +571,368 @@ impl Flight {
 
 /// Where the camera is traveling to, if anywhere.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-struct CameraFlight(Option<Flight>);
+pub(crate) struct CameraFlight(Option<Flight>);
 
 impl CameraFlight {
     /// Where the camera will be: the end of the flight, or `view`.
     fn destination(&self, view: &ViewTransform) -> ViewTransform {
         self.0.map_or(*view, |flight| flight.to)
     }
+
+    /// Whether the camera is gliding on from a finger's fling.
+    pub(crate) fn is_gliding(&self) -> bool {
+        self.0.is_some_and(|flight| flight.glide.is_some())
+    }
+
+    /// Whether a press now catches the glide rather than acting: the board
+    /// still glides faster than [`FLING_CATCH_SPEED`].
+    pub(crate) fn is_catchable(&self) -> bool {
+        self.0.is_some_and(|flight| {
+            flight.glide.is_some_and(|glide| {
+                glide.velocity(flight.elapsed).length() * flight.from.scale >= FLING_CATCH_SPEED
+            })
+        })
+    }
+}
+
+/// The glide a finger flung the board on: it carries on the way the finger
+/// was going and slows to a stop, on each axis apart, so that an edge can
+/// stop one axis and leave the other.
+///
+/// Like any flight, its pose is worked out afresh each frame from the time
+/// it has run, so it travels the same at any frame rate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Glide {
+    x: GlideAxis,
+    y: GlideAxis,
+    /// Whether it moves the board from the frame it starts in. A finger
+    /// that lifts in the frame of its last move has already moved the board
+    /// as far as it went, so the glide takes over from the next frame; one
+    /// whose lift comes a frame later left that frame's motion to the glide,
+    /// and the board would stand still for a frame without it.
+    under_way: bool,
+}
+
+/// One axis of a [`Glide`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct GlideAxis {
+    /// How far the view's center travels, in world units.
+    distance: f32,
+    /// The time constant it slows by, in seconds.
+    decay: f32,
+    /// When it comes to rest, in seconds.
+    secs: f32,
+}
+
+impl GlideAxis {
+    /// How far along the axis the glide is after `t` seconds.
+    fn offset(&self, t: f32) -> f32 {
+        if t >= self.secs {
+            return self.distance;
+        }
+        self.distance * glide_progress(t.max(0.0), self.decay, self.secs)
+    }
+
+    /// How fast the glide moves along the axis after `t` seconds, in world
+    /// units a second.
+    fn velocity(&self, t: f32) -> f32 {
+        if t >= self.secs {
+            return 0.0;
+        }
+        self.distance * glide_rate(t.max(0.0), self.decay, self.secs)
+    }
+}
+
+impl Glide {
+    /// How far the glide has moved the view's center after `t` seconds.
+    fn offset(&self, t: f32) -> Vec2 {
+        Vec2::new(self.x.offset(t), self.y.offset(t))
+    }
+
+    /// How fast the glide moves the view's center after `t` seconds, in
+    /// world units a second.
+    fn velocity(&self, t: f32) -> Vec2 {
+        Vec2::new(self.x.velocity(t), self.y.velocity(t))
+    }
+
+    /// How long the glide lasts: until its last moving axis rests.
+    fn secs(&self) -> f32 {
+        [self.x, self.y]
+            .iter()
+            .filter(|axis| axis.distance != 0.0)
+            .map(|axis| axis.secs)
+            .fold(0.0, f32::max)
+    }
+}
+
+/// How far a glide that slows with the time constant `decay` and rests at
+/// `secs` has come after `t`, as a share of the way.
+///
+/// The speed falls exponentially, less the little it would still have at
+/// `secs`, so it arrives with none rather than stopping short of a crawl.
+fn glide_progress(t: f32, decay: f32, secs: f32) -> f32 {
+    let decay = decay.max(1e-4);
+    let tail = (-secs / decay).exp() / decay;
+    let traveled = |t: f32| 1.0 - (-t / decay).exp() - t * tail;
+    let whole = traveled(secs);
+    if whole <= f32::EPSILON {
+        return 1.0;
+    }
+    (traveled(t) / whole).clamp(0.0, 1.0)
+}
+
+/// How fast [`glide_progress`] grows after `t`, a share of the way a second.
+fn glide_rate(t: f32, decay: f32, secs: f32) -> f32 {
+    let decay = decay.max(1e-4);
+    let tail = (-secs / decay).exp() / decay;
+    let whole = 1.0 - (-secs / decay).exp() - secs * tail;
+    if whole <= f32::EPSILON {
+        return 0.0;
+    }
+    (((-t / decay).exp() / decay - tail) / whole).max(0.0)
+}
+
+/// How far such a glide travels for each world unit a second it starts at.
+fn glide_reach(decay: f32, secs: f32) -> f32 {
+    let decay = decay.max(1e-4);
+    let tail = (-secs / decay).exp();
+    let whole = 1.0 - tail - secs / decay * tail;
+    decay * whole / (1.0 - tail).max(f32::EPSILON)
+}
+
+/// The time constant a glide lasting `secs` must slow by to travel `reach`
+/// for each world unit a second it starts at, no slower than a free glide:
+/// a glide toward an edge brakes to rest on it.
+fn braking_decay(reach: f32, secs: f32) -> f32 {
+    let (mut low, mut high) = (0.0, FLING_DECAY_SECS);
+    for _ in 0..24 {
+        let mid = (low + high) * 0.5;
+        if glide_reach(mid, secs) < reach {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    (low + high) * 0.5
+}
+
+/// The glide a finger let go of at `velocity` sends the view on from
+/// `center` at `scale`, kept within `reach` of the map's middle, or none
+/// when the finger was too slow to glide.
+///
+/// `velocity` is how the view's center was moving, in world units a second.
+/// An axis headed past the edge brakes to rest on it. One already past it
+/// springs back as a drag let go there does, unless it was heading back in
+/// fast enough to glide inside the edge: then it glides on in, as a phone's
+/// lists do. Either way the glide never meets the spring.
+fn plan_glide(center: Vec2, velocity: Vec2, scale: f32, reach: Rect) -> Option<Glide> {
+    let speed = velocity.length() * scale;
+    // A speed that is not a number glides nowhere either.
+    if speed.is_nan() || speed < FLING_MIN_SPEED {
+        return None;
+    }
+    let velocity = velocity * (FLING_MAX_SPEED / speed).min(1.0);
+    let secs = FLING_DECAY_SECS * (speed.min(FLING_MAX_SPEED) / FLING_REST_SPEED).ln();
+    let free_reach = glide_reach(FLING_DECAY_SECS, secs);
+    let axis = |from: f32, speed: f32, low: f32, high: f32| {
+        let free = speed * free_reach;
+        let to = (from + free).clamp(low, high);
+        let room = to - from;
+        if to == from + free {
+            GlideAxis {
+                distance: free,
+                decay: FLING_DECAY_SECS,
+                secs,
+            }
+        } else if room * speed > 0.0 && room.abs() < free.abs() {
+            GlideAxis {
+                distance: room,
+                decay: braking_decay(room.abs() / speed.abs(), secs),
+                secs,
+            }
+        } else {
+            GlideAxis {
+                distance: room,
+                decay: EDGE_SPRING_SECS / 3.0,
+                secs: EDGE_SPRING_SECS,
+            }
+        }
+    };
+    let from = center - MAP_CENTER_WORLD;
+    let glide = Glide {
+        x: axis(from.x, velocity.x, reach.min.x, reach.max.x),
+        y: axis(from.y, velocity.y, reach.min.y, reach.max.y),
+        under_way: false,
+    };
+    // Less than half a logical pixel to go is no glide.
+    let distance = Vec2::new(glide.x.distance, glide.y.distance);
+    (distance.length() * scale >= 0.5).then_some(glide)
+}
+
+/// How fast the view's center was moving at the newest of `samples`, in
+/// world units a second, read from those of the last [`FLING_SAMPLE_SECS`].
+/// Each sample is the board's clock and how far the drag had pulled the
+/// center then, oldest first.
+///
+/// A curve fitted through them by least squares is read at the newest, so a
+/// flick that sped up to the end, as most do, is read at the speed it ended
+/// on rather than the average over the window. Two samples give the speed
+/// between them. A fit that heads against the average saw the finger turn
+/// back before it lifted, which is no way to glide: it reads as still. So
+/// does a last move against the average, which a fit through the moves
+/// before it still reads as forward.
+///
+/// Each sample is stamped with the frame that drained its move, not the
+/// move's own time, so on a jittery frame clock the fit wanders. It is kept
+/// no slower than half the average over the window, where a wandering fit
+/// would read a steady finger far too slow, yet a finger that slowed toward
+/// the end reads near the speed it ended on; and no faster than twice the
+/// average, which a finger speeding up steadily from rest reaches and does
+/// not pass.
+fn release_velocity(samples: &std::collections::VecDeque<(std::time::Duration, Vec2)>) -> Vec2 {
+    let Some(&(newest_at, newest)) = samples.back() else {
+        return Vec2::ZERO;
+    };
+    let window = std::time::Duration::from_secs_f32(FLING_SAMPLE_SECS);
+    let recent: Vec<(f64, Vec2)> = samples
+        .iter()
+        .filter(|(at, _)| newest_at.saturating_sub(*at) <= window)
+        .map(|&(at, pulled)| (-(newest_at - at).as_secs_f64(), pulled - newest))
+        .collect();
+    let Some(&(oldest_t, oldest)) = recent.first() else {
+        return Vec2::ZERO;
+    };
+    if oldest_t >= 0.0 {
+        return Vec2::ZERO;
+    }
+    // The average over the window: from the oldest sample to the newest.
+    let average = oldest / oldest_t as f32;
+    if recent.len() < 3 {
+        return average;
+    }
+    // The newest sample is the origin, so the one before it is the last
+    // move backward.
+    if (-recent[recent.len() - 2].1).dot(average) < 0.0 {
+        return Vec2::ZERO;
+    }
+    // p(t) = a + b t + c t², t counted back from the newest: p'(0) = b.
+    let moment = |k: i32| recent.iter().map(|(t, _)| t.powi(k)).sum::<f64>();
+    let (m0, m1, m2, m3, m4) = (moment(0), moment(1), moment(2), moment(3), moment(4));
+    let det = |a: [[f64; 3]; 3]| {
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+            - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    };
+    let normal = [[m0, m1, m2], [m1, m2, m3], [m2, m3, m4]];
+    let whole = det(normal);
+    // Distinct times make it solvable; frames all but on top of one another
+    // make it too close to call.
+    if whole.is_nan() || whole.abs() <= 1e-9 * m0 * m2 * m4 {
+        return average;
+    }
+    let slope = |axis: fn(Vec2) -> f32| {
+        let weighted = |k: i32| {
+            recent
+                .iter()
+                .map(|(t, pulled)| t.powi(k) * f64::from(axis(*pulled)))
+                .sum::<f64>()
+        };
+        let (r0, r1, r2) = (weighted(0), weighted(1), weighted(2));
+        // Cramer's rule for b.
+        det([[m0, r0, m2], [m1, r1, m3], [m2, r2, m4]]) / whole
+    };
+    let fitted = Vec2::new(slope(|p| p.x) as f32, slope(|p| p.y) as f32);
+    if !fitted.is_finite() {
+        return average;
+    }
+    if fitted.dot(average) <= 0.0 {
+        return Vec2::ZERO;
+    }
+    fitted.clamp_length(0.5 * average.length(), 2.0 * average.length())
+}
+
+/// Where a finger panning the board has pulled it lately, from which its
+/// release is read for a fling.
+#[derive(Resource, Debug, Default)]
+struct FingerTrail {
+    /// Whether the drag under way is a finger's, panning the board.
+    following: bool,
+    /// How far the drag has pulled the view's center, in world units.
+    pulled: Vec2,
+    /// `pulled` at each recent frame that moved it, with the board's clock
+    /// then, oldest first; no older than [`FLING_SAMPLE_SECS`] before the
+    /// newest.
+    samples: std::collections::VecDeque<(std::time::Duration, Vec2)>,
+}
+
+impl FingerTrail {
+    /// A finger begins to pan the board at `now`.
+    fn follow(&mut self, now: std::time::Duration) {
+        self.following = true;
+        self.pulled = Vec2::ZERO;
+        self.samples.clear();
+        self.samples.push_back((now, Vec2::ZERO));
+    }
+
+    /// Note where the drag has pulled the view by `now`.
+    fn note(&mut self, now: std::time::Duration) {
+        if !self.following {
+            return;
+        }
+        match self.samples.back_mut() {
+            Some((at, pulled)) if *at == now => *pulled = self.pulled,
+            _ => self.samples.push_back((now, self.pulled)),
+        }
+        let window = std::time::Duration::from_secs_f32(FLING_SAMPLE_SECS);
+        while self
+            .samples
+            .front()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) > window)
+        {
+            self.samples.pop_front();
+        }
+    }
+
+    /// Stop following, and say how the finger let go, if it was a finger's
+    /// pan: as fast as its last moves, unless it stood still for
+    /// [`FLING_STILL_SECS`] before it lifted.
+    ///
+    /// The lift itself is no sample. It often reaches the board a frame
+    /// after the last move, and counting that frame as the finger standing
+    /// still would read a flick as half as fast as it went.
+    fn let_go(&mut self, now: std::time::Duration) -> Option<Release> {
+        if !self.following {
+            return None;
+        }
+        let still = std::time::Duration::from_secs_f32(FLING_STILL_SECS);
+        let last_move = self.samples.back().map(|(at, _)| *at);
+        let moving = last_move.is_some_and(|at| now.saturating_sub(at) <= still);
+        let velocity = if moving {
+            release_velocity(&self.samples)
+        } else {
+            Vec2::ZERO
+        };
+        self.forget();
+        Some(Release {
+            velocity,
+            with_last_move: last_move == Some(now),
+        })
+    }
+
+    fn forget(&mut self) {
+        self.following = false;
+        self.samples.clear();
+    }
+}
+
+/// How a finger let go of the board it was panning.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Release {
+    /// How fast it was moving the view's center, in world units a second.
+    velocity: Vec2,
+    /// Whether it lifted in the frame of its last move, which has already
+    /// moved the board as far as the finger did.
+    with_last_move: bool,
 }
 
 /// A wheel or pinch in progress, which settles on a resting scale when it ends.
@@ -667,6 +1060,7 @@ fn fly_to(to: ViewTransform, duration: f32, flight: &mut CameraFlight, view: &mu
             elapsed: 0.0,
             duration,
             follow: false,
+            glide: None,
         });
     } else {
         flight.0 = None;
@@ -1051,19 +1445,51 @@ fn rest_showing(
     best.1
 }
 
-/// Whether the player has hold of the camera: a drag panning it, or a wheel
-/// or pinch that has not settled. A move the board makes on its own, such as
-/// framing a new turn, waits for neither and is dropped instead.
+/// Whether the player has hold of the camera: a drag panning it, a wheel or
+/// pinch that has not settled, or the glide a finger flung it on. A move the
+/// board makes on its own, such as framing a new turn, waits for none of
+/// them and is dropped instead.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct CameraSteering<'w> {
-    drag: Res<'w, CameraDrag>,
-    gesture: Res<'w, ZoomGesture>,
+    hold: CameraHold<'w>,
+    flight: Option<Res<'w, CameraFlight>>,
 }
 
 impl CameraSteering<'_> {
     pub(crate) fn is_steering(&self) -> bool {
-        self.drag.active || self.gesture.start.is_some()
+        self.hold.holds(self.flight.as_deref())
     }
+}
+
+/// What the player may hold the camera by besides a glide: a drag panning
+/// it, and a wheel or pinch that has not settled. For a system that also
+/// moves the camera's flight, and so cannot read it through
+/// [`CameraSteering`].
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraHold<'w> {
+    drag: Option<Res<'w, CameraDrag>>,
+    gesture: Res<'w, ZoomGesture>,
+}
+
+impl CameraHold<'_> {
+    /// Whether the player has hold of the camera, gliding on `flight`
+    /// included; see [`holds_camera`].
+    fn holds(&self, flight: Option<&CameraFlight>) -> bool {
+        holds_camera(self.drag.as_deref(), &self.gesture, flight)
+    }
+}
+
+/// Whether the player has hold of the camera: a drag panning it, a wheel or
+/// pinch that has not settled, or the glide a finger flung it on. The one
+/// test of it, for [`CameraSteering`] and the systems that cannot use it.
+fn holds_camera(
+    drag: Option<&CameraDrag>,
+    gesture: &ZoomGesture,
+    flight: Option<&CameraFlight>,
+) -> bool {
+    drag.is_some_and(|drag| drag.active)
+        || gesture.start.is_some()
+        || flight.is_some_and(CameraFlight::is_gliding)
 }
 
 /// The board as the camera frames it: the canvas, the map drawn on it, and
@@ -1229,6 +1655,46 @@ pub(crate) struct CameraDrag {
     /// The drag has pulled past the edge's slack, and the board springs
     /// back when it ends.
     stretched: bool,
+}
+
+#[cfg(test)]
+impl CameraFlight {
+    /// A second's glide from `from`, 300 world units to the right.
+    pub(crate) fn gliding_from(from: ViewTransform) -> Self {
+        let distance = 300.0;
+        let glide = Glide {
+            x: GlideAxis {
+                distance,
+                decay: FLING_DECAY_SECS,
+                secs: 1.0,
+            },
+            y: GlideAxis {
+                distance: 0.0,
+                decay: FLING_DECAY_SECS,
+                secs: 1.0,
+            },
+            under_way: true,
+        };
+        Self(Some(Flight {
+            from,
+            to: ViewTransform {
+                center: from.center + Vec2::new(distance, 0.0),
+                scale: from.scale,
+            },
+            elapsed: 0.0,
+            duration: glide.secs(),
+            follow: false,
+            glide: Some(glide),
+        }))
+    }
+
+    /// The same flight, `elapsed` seconds in.
+    pub(crate) fn at(mut self, elapsed: f32) -> Self {
+        if let Some(flight) = &mut self.0 {
+            flight.elapsed = elapsed;
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -1487,6 +1953,28 @@ fn handle_camera_scaling(
     }
 }
 
+/// Stop a glide where it is on any press: a finger coming down, or a mouse
+/// button on a device that has both. Whether that press also acts is the
+/// gesture recognizer's to say; see [`CameraFlight::is_catchable`].
+fn stop_glide_on_press(
+    mut flight: ResMut<CameraFlight>,
+    // A board drawn without a mouse has no buttons to read.
+    buttons: Option<MessageReader<MouseButtonInput>>,
+    mut touches: MessageReader<TouchInput>,
+) {
+    let pressed = buttons.is_some_and(|mut buttons| {
+        buttons
+            .read()
+            .any(|button| button.state == ButtonState::Pressed)
+    });
+    let touched = touches
+        .read()
+        .any(|touch| touch.phase == TouchPhase::Started);
+    if (pressed || touched) && flight.is_gliding() {
+        flight.0 = None;
+    }
+}
+
 fn handle_touch_camera(
     board: BoardFrame<'_>,
     mut flight: ResMut<CameraFlight>,
@@ -1607,12 +2095,39 @@ fn hold_follow_under_fingers(
     }
 }
 
+/// What a finger letting go of the board needs to fling it: the clock, the
+/// trail the finger left, and whatever keeps the board from gliding.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Fling<'w> {
+    time: Option<Res<'w, Time>>,
+    trail: ResMut<'w, FingerTrail>,
+    reduced_motion: Res<'w, ReducedMotion>,
+    whole_map: Res<'w, WholeMap>,
+    zoom: Res<'w, ZoomGesture>,
+    touches: Res<'w, TouchCameraState>,
+}
+
+impl Fling<'_> {
+    fn now(&self) -> std::time::Duration {
+        self.time
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |time| time.elapsed())
+    }
+}
+
 /// Pan on any drag the play machine did not claim for a unit.
 ///
 /// This is the whole of pointer panning, for mouse and finger alike. The left
 /// button used to pan and commit a tile at the same time, because the click
 /// fired on press while the pan ran on the same button; a drag now commits
 /// nothing, and a tap is the only thing that does.
+///
+/// A finger that lets go of the board while it moves flings it: the board
+/// glides on the way the finger was going and slows to a stop (see
+/// [`plan_glide`]). Only a finger's pan does; a mouse drag stops where it
+/// lets go, and a unit's drag, the editor's brush and a pinch move no board
+/// to fling. Nor does the board glide under reduced motion or on the whole
+/// map.
 #[allow(clippy::too_many_arguments)]
 fn pan_camera_on_unclaimed_drag(
     owner: Res<DragOwner>,
@@ -1623,20 +2138,47 @@ fn pan_camera_on_unclaimed_drag(
     mut drag: ResMut<CameraDrag>,
     mut gestures: MessageReader<PointerGesture>,
     mut view: ResMut<ViewTransform>,
+    mut fling: Fling<'_>,
 ) {
     if *owner != DragOwner::Camera {
         gestures.clear();
         drag.active = false;
+        fling.trail.forget();
         return;
     }
 
     // A drag starts and ends with no view to pan, so a release while the
     // canvas is empty still lets go; only the moves wait for a view.
     let no_area = viewport.is_some_and(|viewport| viewport.is_empty());
+    let now = fling.now();
     for gesture in gestures.read() {
         match gesture.kind {
-            PointerGestureKind::DragStart => drag.active = true,
-            PointerGestureKind::DragEnd | PointerGestureKind::DragCancel => drag.active = false,
+            PointerGestureKind::DragStart => {
+                drag.active = true;
+                if gesture.coarse {
+                    fling.trail.follow(now);
+                } else {
+                    fling.trail.forget();
+                }
+            }
+            PointerGestureKind::DragEnd => {
+                drag.active = false;
+                let release = fling.trail.let_go(now);
+                if let Some(release) = release.filter(|_| !no_area) {
+                    fling_board(
+                        release,
+                        board.as_ref(),
+                        &cover,
+                        &mut fling,
+                        &mut flight,
+                        &view,
+                    );
+                }
+            }
+            PointerGestureKind::DragCancel => {
+                drag.active = false;
+                fling.trail.forget();
+            }
             PointerGestureKind::Tap => {}
             PointerGestureKind::DragMove => {}
         }
@@ -1647,6 +2189,9 @@ fn pan_camera_on_unclaimed_drag(
         let world_delta =
             viewport_delta_to_world_delta(gesture.delta, view.world_units_per_pixel());
         let pulled = view.center - world_delta;
+        // The finger's own way, as the edge lets it pull the board or not.
+        fling.trail.pulled -= world_delta;
+        fling.trail.note(now);
         view.center = match &board {
             Some((game_map, viewport)) => {
                 let reach = below_cover(
@@ -1680,6 +2225,51 @@ fn pan_camera_on_unclaimed_drag(
             _ => flight.0 = None,
         }
     }
+}
+
+/// Send the board gliding from a finger let go as `release` says, unless it
+/// may not glide or the finger was too slow.
+fn fling_board(
+    release: Release,
+    board: Option<&(Res<GameMap>, Res<Viewport>)>,
+    cover: &BoardCover,
+    fling: &mut Fling<'_>,
+    flight: &mut CameraFlight,
+    view: &ViewTransform,
+) {
+    let Some((game_map, viewport)) = board else {
+        return;
+    };
+    // A zoom still settling, from a wheel or a pinch, is left to land.
+    let zooming = fling.zoom.start.is_some() || flight.0.is_some_and(|zoom| zoom.changes_scale());
+    // Nor does the board glide from under another finger still down, one
+    // that came down as this one lifted: it was not there to catch it.
+    let touched = !fling.touches.contacts.is_empty();
+    if fling.reduced_motion.0 || fling.whole_map.is_open() || zooming || touched {
+        return;
+    }
+    let reach = below_cover(
+        edge_reach(game_map, viewport, view.scale),
+        cover.world(viewport, view.scale),
+    );
+    let Some(mut glide) = plan_glide(view.center, release.velocity, view.scale, reach) else {
+        return;
+    };
+    glide.under_way = !release.with_last_move;
+    let to = ViewTransform {
+        center: view.center + glide.offset(f32::INFINITY),
+        scale: view.scale,
+    };
+    flight.0 = Some(Flight {
+        from: *view,
+        to,
+        elapsed: 0.0,
+        duration: glide.secs(),
+        follow: false,
+        glide: Some(glide),
+    });
+    // The fling takes the camera in `apply_camera_commands`, later this
+    // frame, as every frame the player holds it does.
 }
 
 /// Whether this board has been brought up to the touch floor for a coarse
@@ -1827,8 +2417,10 @@ fn apply_camera_commands(
         held.commands.insert(0, CameraCommand::OpenView { scale });
     }
     // Whether the player has hold of the camera, a drag or pinch read this
-    // frame included: a turn is framed before the camera reads them.
-    let steering = drag.is_some_and(|drag| drag.active) || gesture.start.is_some();
+    // frame included: a turn is framed before the camera reads them. A
+    // finger's glide is theirs too, until it rests or anything else moves
+    // the camera.
+    let steering = holds_camera(drag.as_deref(), &gesture, Some(&flight));
     if steering {
         home.settle();
     }
@@ -1927,13 +2519,15 @@ fn apply_camera_commands(
                 // A follow sent the frame before the player took the camera,
                 // or put a finger on the board, is dropped: the camera is
                 // theirs by the time it is read. So is one read with a
-                // command of theirs, which took the camera above.
+                // command of theirs, which took the camera above. Nor does
+                // the board follow a step from under a glide.
                 let now = time
                     .as_ref()
                     .map_or(std::time::Duration::ZERO, |time| time.elapsed());
-                if taken
-                    .as_deref()
-                    .is_some_and(|taken| taken.holds_follow(now))
+                if flight.is_gliding()
+                    || taken
+                        .as_deref()
+                        .is_some_and(|taken| taken.holds_follow(now))
                 {
                     continue;
                 }
@@ -2286,13 +2880,17 @@ fn keep_clear_of_cover(
     game_map: Res<GameMap>,
     viewport: Res<Viewport>,
     reduced_motion: Res<ReducedMotion>,
-    steering: CameraSteering,
+    hold: CameraHold<'_>,
     mut flight: ResMut<CameraFlight>,
     mut view: ResMut<ViewTransform>,
     mut watch: Local<CoverWatch>,
 ) {
     watch.pending |= cover.is_changed() || clear.is_changed();
-    if !watch.pending || steering.is_steering() || game_map.width() == 0 || game_map.height() == 0 {
+    if !watch.pending
+        || hold.holds(Some(&flight))
+        || game_map.width() == 0
+        || game_map.height() == 0
+    {
         return;
     }
     watch.pending = false;
@@ -2397,11 +2995,48 @@ fn settle_ended_gesture(
     fly_to(to, zoom_ease(&reduced_motion), &mut flight, &mut view);
 }
 
+/// Stop a glide where it is when the canvas changes size or pixel ratio, or
+/// a cover closes on the room it was gliding into. It was planned to the old
+/// edges: it would glide past the new one and jump back, or, on a new
+/// canvas, rest short of it. A board already in the room a cover gave up
+/// springs back to the new edge, as one let go there by a drag does. A cover
+/// that only adds room leaves the glide be, and is framed once it rests.
+fn stop_glide_on_new_limits(
+    viewport: Res<Viewport>,
+    game_map: Res<GameMap>,
+    cover: Res<BoardCover>,
+    mut drag: ResMut<CameraDrag>,
+    mut flight: ResMut<CameraFlight>,
+) {
+    let Some(glide) = flight.0.filter(|flight| flight.glide.is_some()) else {
+        return;
+    };
+    let shut_out = cover.is_changed() && {
+        let scale = glide.to.scale;
+        let reach = below_cover(
+            edge_reach(&game_map, &viewport, scale),
+            cover.world(&viewport, scale),
+        );
+        is_past(glide.to.center - MAP_CENTER_WORLD, widen(reach, 0.01))
+    };
+    if viewport.is_changed() || shut_out {
+        flight.0 = None;
+    }
+    if shut_out {
+        drag.stretched = true;
+    }
+}
+
 /// Move the camera along its flight, landing at the end.
 fn fly_camera(time: Res<Time>, mut flight: ResMut<CameraFlight>, mut view: ResMut<ViewTransform>) {
     let Some(current) = &mut flight.0 else {
         return;
     };
+    if let Some(glide) = &mut current.glide
+        && !std::mem::replace(&mut glide.under_way, true)
+    {
+        return;
+    }
     current.elapsed += time.delta_secs();
     if current.elapsed >= current.duration {
         *view = current.to;
@@ -2587,7 +3222,9 @@ fn forget_board_views(
     mut home: ResMut<BoardHome>,
     mut limits: ResMut<LastZoomLimits>,
     mut floor: ResMut<TouchFloorChecked>,
+    mut trail: ResMut<FingerTrail>,
 ) {
+    trail.forget();
     view_to_restore.0 = None;
     limits.0 = None;
     floor.0 = false;
@@ -2666,6 +3303,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<ZoomGesture>()
             .init_resource::<SnappedCenter>()
             .init_resource::<CameraDrag>()
+            .init_resource::<FingerTrail>()
             .init_resource::<BoardHome>()
             .init_resource::<CameraTaken>()
             .init_resource::<ReducedMotion>()
@@ -2704,6 +3342,7 @@ impl Plugin for CameraPlugin {
                         apply_touch_floor_on_first_board.run_if(
                             in_state(crate::core::AppState::InGame).and_then(viewport_has_area),
                         ),
+                        stop_glide_on_press,
                         handle_touch_camera,
                         hold_follow_under_fingers,
                         // Before the zoom, so the board grabbed stays under
@@ -2724,6 +3363,7 @@ impl Plugin for CameraPlugin {
                         .in_set(CameraSystems::Focus),
                     (
                         (
+                            stop_glide_on_new_limits,
                             keep_whole_map_on_new_limits,
                             outline_back_on_new_canvas,
                             keep_scale_at_or_above_fit,
@@ -2892,6 +3532,7 @@ mod tests {
             elapsed: 0.0,
             duration: PAN_EASE_SECS,
             follow: false,
+            glide: None,
         }
     }
 
@@ -3830,6 +4471,7 @@ mod tests {
                 .init_resource::<CameraDrag>()
                 .init_resource::<LastZoomLimits>()
                 .init_resource::<TouchFloorChecked>()
+                .init_resource::<FingerTrail>()
                 .init_resource::<BoardLoading>();
             let looking = ViewTransform {
                 center: Vec2::new(100.0, -50.0),
@@ -4058,6 +4700,30 @@ mod tests {
         let flush = keep_center_on_map(past_edge, &test_map(20, 20), &test_viewport(400, 300), 2.0);
         assert_ne!(flush, past_edge);
         assert_eq!(center(&app), flush);
+    }
+
+    #[test]
+    fn a_cover_that_changes_under_a_glide_waits_for_it_to_rest() {
+        let mut app = cover_app();
+        let center = |app: &App| app.world().resource::<ViewTransform>().center;
+        let start = cover_tile(10, 13);
+        app.world_mut().resource_mut::<ViewTransform>().center = start;
+        app.insert_resource(cover_order(cover_tile(10, 15)));
+        app.update();
+        let view = *app.world().resource::<ViewTransform>();
+        let glide = CameraFlight::gliding_from(view);
+        app.insert_resource(glide);
+
+        // The orders open over the board as it glides: the glide goes on.
+        app.insert_resource(BoardCover { bottom: 150.0 });
+        app.update();
+        assert_eq!(*app.world().resource::<CameraFlight>(), glide);
+        assert_eq!(center(&app), start);
+
+        // Once it rests, the board rises clear of the orders.
+        app.insert_resource(CameraFlight::default());
+        app.update();
+        assert!(center(&app).y < start.y, "{}", center(&app));
     }
 
     #[test]
@@ -4784,6 +5450,11 @@ mod tests {
             .init_resource::<Recognized>()
             .init_resource::<CameraDrag>()
             .init_resource::<BoardCover>()
+            .init_resource::<FingerTrail>()
+            .init_resource::<ReducedMotion>()
+            .init_resource::<WholeMap>()
+            .init_resource::<ZoomGesture>()
+            .init_resource::<TouchCameraState>()
             .insert_resource(CameraFlight(Some(far_flight())))
             .insert_resource(ViewTransform {
                 center: Vec2::new(10.0, 10.0),
@@ -4934,6 +5605,7 @@ mod tests {
                 elapsed: 0.0,
                 duration: PAN_EASE_SECS,
                 follow: false,
+                glide: None,
             })))
             .insert_resource(test_view(2.0))
             .add_systems(Update, fly_camera);
@@ -5951,5 +6623,864 @@ mod tests {
             ),
             Vec2::new(0.0, -64.0 - 8.0 - 16.0 + 75.0)
         );
+    }
+
+    /// A finger's pan in the camera's own words: pressed, dragged `step`
+    /// logical pixels a frame for `frames` frames of `frame` seconds, and let
+    /// go in the frame after.
+    fn drag_and_let_go(app: &mut App, step: Vec2, frames: usize, frame: f32, coarse: bool) {
+        drag_then(app, step, frames, frame, coarse, |_| {});
+    }
+
+    /// [`drag_and_let_go`], with `before_release` done just before the
+    /// frame the finger lets go in.
+    fn drag_then(
+        app: &mut App,
+        step: Vec2,
+        frames: usize,
+        frame: f32,
+        coarse: bool,
+        before_release: impl FnOnce(&mut App),
+    ) {
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        advance(app, frame);
+        for _ in 0..frames {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, step));
+            advance(app, frame);
+        }
+        before_release(app);
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+        advance(app, frame);
+    }
+
+    fn gliding(app: &App) -> bool {
+        app.world().resource::<CameraFlight>().is_gliding()
+    }
+
+    /// The board in play at 2x on a 400x300 canvas, with motion allowed,
+    /// centered at `center`. The left edge rests at x = -236.
+    fn fling_app(center: Vec2) -> App {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ViewTransform { center, scale: 2.0 });
+        advance(&mut app, 1.0 / 60.0);
+        app
+    }
+
+    /// Where the camera stands each frame of `frame` seconds until it rests.
+    fn glide_path(app: &mut App, frame: f32) -> Vec<Vec2> {
+        let mut path = vec![camera_pose(app).center];
+        for _ in 0..1000 {
+            if app.world().resource::<CameraFlight>().0.is_none() {
+                return path;
+            }
+            advance(app, frame);
+            path.push(camera_pose(app).center);
+        }
+        panic!("the glide never rested");
+    }
+
+    fn trail_of(
+        samples: &[(f32, Vec2)],
+    ) -> std::collections::VecDeque<(std::time::Duration, Vec2)> {
+        samples
+            .iter()
+            .map(|&(at, pulled)| (std::time::Duration::from_secs_f32(at), pulled))
+            .collect()
+    }
+
+    #[test]
+    fn a_release_is_read_from_the_last_moves_of_the_finger() {
+        // Steady at 600 units a second, read over the last 80 ms of frames.
+        let steady: Vec<_> = (0..20)
+            .map(|frame| (frame as f32 / 60.0, Vec2::new(10.0 * frame as f32, 0.0)))
+            .collect();
+        let velocity = release_velocity(&trail_of(&steady));
+        assert!(
+            velocity.abs_diff_eq(Vec2::new(600.0, 0.0), 0.5),
+            "{velocity}"
+        );
+        // Two samples give the speed between them.
+        let velocity = release_velocity(&trail_of(&steady[18..]));
+        assert!(
+            velocity.abs_diff_eq(Vec2::new(600.0, 0.0), 0.5),
+            "{velocity}"
+        );
+
+        // A flick that slowed at the end is read at the end: what came
+        // before the last 80 ms counts for nothing.
+        let mut slowed = steady.clone();
+        let last = slowed.last().copied().unwrap();
+        slowed.extend((1..=6).map(|frame| {
+            (
+                last.0 + frame as f32 / 60.0,
+                last.1 + Vec2::new(0.0, -frame as f32),
+            )
+        }));
+        let velocity = release_velocity(&trail_of(&slowed));
+        assert!(
+            velocity.abs_diff_eq(Vec2::new(0.0, -60.0), 0.5),
+            "{velocity}"
+        );
+
+        // A finger that never moved has no speed.
+        assert_eq!(release_velocity(&trail_of(&steady[..1])), Vec2::ZERO);
+        assert_eq!(release_velocity(&trail_of(&[])), Vec2::ZERO);
+
+        // The trail keeps only the last 80 ms, and merges moves in a frame.
+        let mut trail = FingerTrail::default();
+        trail.follow(std::time::Duration::ZERO);
+        for frame in 1..=30 {
+            trail.pulled += Vec2::new(5.0, 0.0);
+            let at = std::time::Duration::from_secs_f32(frame as f32 / 120.0);
+            trail.note(at);
+            trail.pulled += Vec2::new(5.0, 0.0);
+            trail.note(at);
+        }
+        assert!(trail.samples.len() <= 11, "{}", trail.samples.len());
+        // The lift a frame later is read as the moves before it went: ten
+        // units a frame at 120 Hz.
+        let let_go = std::time::Duration::from_secs_f32(31.0 / 120.0);
+        let release = trail.let_go(let_go).unwrap();
+        assert!((release.velocity.x - 1200.0).abs() < 1.0, "{release:?}");
+        assert!(!release.with_last_move);
+        assert_eq!(trail.let_go(let_go), None, "let go once");
+
+        // A finger that stood still before it lifted has no speed.
+        let mut trail = FingerTrail::default();
+        trail.follow(std::time::Duration::ZERO);
+        for frame in 1..=30 {
+            trail.pulled += Vec2::new(10.0, 0.0);
+            trail.note(std::time::Duration::from_secs_f32(frame as f32 / 120.0));
+        }
+        let stood = 30.0 / 120.0 + FLING_STILL_SECS * 1.1;
+        let release = trail.let_go(std::time::Duration::from_secs_f32(stood));
+        assert_eq!(release.map(|release| release.velocity), Some(Vec2::ZERO));
+
+        // A lift in the frame of the last move says so.
+        let mut trail = FingerTrail::default();
+        trail.follow(std::time::Duration::ZERO);
+        let last = std::time::Duration::from_secs_f32(10.0 / 120.0);
+        for frame in 1..=10 {
+            trail.pulled += Vec2::new(10.0, 0.0);
+            trail.note(std::time::Duration::from_secs_f32(frame as f32 / 120.0));
+        }
+        let release = trail.let_go(last).unwrap();
+        assert!(release.with_last_move);
+        assert!((release.velocity.x - 1200.0).abs() < 1.0, "{release:?}");
+    }
+
+    #[test]
+    fn only_a_finger_moving_fast_enough_glides() {
+        let reach = Rect::from_center_size(Vec2::ZERO, Vec2::splat(10_000.0));
+        let at = |speed: f32| plan_glide(Vec2::ZERO, Vec2::new(speed / 2.0, 0.0), 2.0, reach);
+        // The threshold is in logical pixels: at 2x, half as many units.
+        assert_eq!(at(FLING_MIN_SPEED * 0.99), None);
+        assert_eq!(at(0.0), None);
+        assert_eq!(at(f32::NAN), None);
+        let slow = at(FLING_MIN_SPEED * 1.01).expect("glides");
+        let fast = at(FLING_MAX_SPEED).expect("glides");
+        let faster = at(FLING_MAX_SPEED * 3.0).expect("glides");
+        // A glide goes about its decay times its speed, and the fastest no
+        // further than the most speed takes it.
+        let went = |glide: Glide| glide.x.distance * 2.0;
+        assert!(went(slow) > 0.0 && went(slow) < FLING_MIN_SPEED * FLING_DECAY_SECS);
+        assert!(
+            (went(fast) - FLING_MAX_SPEED * FLING_DECAY_SECS).abs()
+                < FLING_MAX_SPEED * FLING_DECAY_SECS * 0.05,
+            "{}",
+            went(fast)
+        );
+        assert_eq!(fast, faster);
+        // Slow ones rest sooner: within a second whatever the speed.
+        assert!(slow.secs() < 0.4, "{}", slow.secs());
+        assert!((fast.secs() - 1.0).abs() < 0.01, "{}", fast.secs());
+        assert_eq!(slow.y.distance, 0.0);
+    }
+
+    #[test]
+    fn a_glide_travels_the_same_at_any_frame_rate() {
+        let reach = Rect::from_center_size(Vec2::ZERO, Vec2::splat(10_000.0));
+        let glide = plan_glide(Vec2::ZERO, Vec2::new(900.0, -400.0), 2.0, reach).unwrap();
+        let run = |hz: u32| {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .insert_resource(test_view(2.0))
+                .insert_resource(CameraFlight(Some(Flight {
+                    from: test_view(2.0),
+                    to: ViewTransform {
+                        center: glide.offset(f32::INFINITY),
+                        scale: 2.0,
+                    },
+                    elapsed: 0.0,
+                    duration: glide.secs(),
+                    follow: false,
+                    glide: Some(glide),
+                })))
+                .add_systems(Update, fly_camera);
+            // The frame the finger lets go moves the board as the finger did.
+            app.update();
+            assert_eq!(camera_pose(&mut app).center, Vec2::ZERO);
+            // A sixth of a second is a whole number of frames at either rate.
+            let per_sixth = hz / 6;
+            let mut path = Vec::new();
+            let mut steps = Vec::new();
+            let mut last = Vec2::ZERO;
+            for frame in 1..=hz * 2 {
+                advance(&mut app, 1.0 / hz as f32);
+                let at = camera_pose(&mut app).center;
+                steps.push(at.distance(last));
+                last = at;
+                if frame % per_sixth == 0 {
+                    path.push(at);
+                }
+            }
+            (path, steps)
+        };
+        let (slow, slow_steps) = run(30);
+        let (fast, fast_steps) = run(144);
+        for (a, b) in slow.iter().zip(&fast) {
+            assert!(a.abs_diff_eq(*b, 0.01), "{a} at 30 Hz, {b} at 144 Hz");
+        }
+        assert_eq!(slow.last(), Some(&glide.offset(f32::INFINITY)));
+        // It slows every frame, at either rate, until it rests.
+        for steps in [slow_steps, fast_steps] {
+            assert!(
+                steps.windows(2).all(|pair| pair[1] <= pair[0] + 1e-4),
+                "{steps:?}"
+            );
+            assert_eq!(steps.last(), Some(&0.0));
+        }
+    }
+
+    #[test]
+    fn a_fling_glides_on_the_way_the_finger_went_and_rests() {
+        let mut app = fling_app(Vec2::ZERO);
+        // 15 px a frame at 120 Hz to the left, at 2x: the view's center
+        // goes right at 900 units a second.
+        drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true);
+        assert!(gliding(&app));
+        let released = camera_pose(&mut app).center;
+        let path = glide_path(&mut app, 1.0 / 60.0);
+        let rested = *path.last().unwrap();
+        let went = rested - released;
+        assert!(went.x > 100.0 && went.y == 0.0, "{went}");
+        assert!(path.windows(2).all(|pair| pair[1].x >= pair[0].x - 1e-3));
+        // Within the second the fastest glide takes.
+        assert!(path.len() <= 62, "{} frames", path.len());
+        assert!(!gliding(&app));
+    }
+
+    #[test]
+    fn a_fling_into_an_edge_brakes_to_rest_on_it() {
+        // Let go 36 units in from the left edge, going left at 1500 units
+        // a second.
+        let mut app = fling_app(Vec2::new(-100.0, 0.0));
+        drag_and_let_go(&mut app, Vec2::new(25.0, 0.0), 8, 1.0 / 120.0, true);
+        assert!(gliding(&app));
+        let path = glide_path(&mut app, 1.0 / 60.0);
+        // The drag left it at -200; the lift, a frame later, glided on.
+        assert!(path[0].x < -200.0, "{path:?}");
+        // Never past the edge, never back: no bounce at all.
+        assert!(
+            path.windows(2).all(|pair| pair[1].x <= pair[0].x + 1e-3),
+            "{path:?}"
+        );
+        assert!(path.iter().all(|at| at.x >= -236.0 - 1e-3), "{path:?}");
+        assert_eq!(path.last().unwrap().x, -236.0);
+        // And it stays there.
+        advance(&mut app, EDGE_SPRING_SECS * 2.0);
+        assert_eq!(camera_pose(&mut app).center.x, -236.0);
+
+        // Into a corner: each axis brakes on its own edge.
+        let reach = edge_reach(&test_map(40, 40), &test_viewport(400, 300), 2.0);
+        let mut app = fling_app(Vec2::new(-100.0, reach.max.y - 130.0));
+        // Right and down: the view goes left and up.
+        drag_and_let_go(&mut app, Vec2::new(25.0, 25.0), 8, 1.0 / 120.0, true);
+        let path = glide_path(&mut app, 1.0 / 60.0);
+        assert_eq!(*path.last().unwrap(), Vec2::new(reach.min.x, reach.max.y));
+        assert!(path.windows(2).all(|pair| pair[1].x <= pair[0].x + 1e-3));
+        assert!(path.windows(2).all(|pair| pair[1].y >= pair[0].y - 1e-3));
+        assert!(path.iter().all(|at| at.y <= reach.max.y + 1e-3), "{path:?}");
+    }
+
+    #[test]
+    fn a_fling_let_go_past_the_edge_springs_back_once() {
+        // Pulled past the left edge, still going as the finger lifts.
+        let mut app = fling_app(Vec2::new(-230.0, 0.0));
+        drag_and_let_go(&mut app, Vec2::new(12.0, 0.0), 8, 1.0 / 120.0, true);
+        let released = camera_pose(&mut app).center.x;
+        assert!(released < -236.0, "{released}");
+        let path = glide_path(&mut app, 1.0 / 120.0);
+        // Straight back to the edge, as quick as a drag's spring.
+        assert!(
+            path.windows(2).all(|pair| pair[1].x >= pair[0].x - 1e-3),
+            "{path:?}"
+        );
+        assert!(path.iter().all(|at| at.x <= -236.0 + 1e-3), "{path:?}");
+        assert_eq!(path.last().unwrap().x, -236.0);
+        assert!(path.len() as f32 / 120.0 <= EDGE_SPRING_SECS + 0.02);
+    }
+
+    #[test]
+    fn a_fling_let_go_past_the_edge_heading_back_in_glides_on_in() {
+        // Pulled out to the end of the stretch past the left edge, held, then
+        // flicked back in, still past the edge as the finger lifts.
+        let mut app = fling_app(Vec2::new(-236.0, 0.0));
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse: true,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        advance(&mut app, 1.0 / 120.0);
+        for _ in 0..10 {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, Vec2::new(12.0, 0.0)));
+            advance(&mut app, 1.0 / 120.0);
+        }
+        assert_eq!(camera_pose(&mut app).center.x, -252.0);
+        advance(&mut app, 0.2);
+        for _ in 0..3 {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, Vec2::new(-4.0, 0.0)));
+            advance(&mut app, 1.0 / 120.0);
+        }
+        assert_eq!(camera_pose(&mut app).center.x, -246.0);
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+        advance(&mut app, 1.0 / 120.0);
+        assert!(gliding(&app));
+        // On in across the edge without a stop on it, slowing to rest inside.
+        let path = glide_path(&mut app, 1.0 / 120.0);
+        assert!(
+            path.windows(2).all(|pair| pair[1].x >= pair[0].x - 1e-3),
+            "{path:?}"
+        );
+        assert!(path.last().unwrap().x > -236.0 + 16.0, "{path:?}");
+    }
+
+    #[test]
+    fn only_a_finger_panning_the_board_flings_it() {
+        let flung = |owner: DragOwner, coarse: bool, setup: &dyn Fn(&mut App)| {
+            let mut app = fling_app(Vec2::ZERO);
+            app.insert_resource(owner);
+            setup(&mut app);
+            drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, coarse);
+            gliding(&app)
+        };
+        let nothing = |_: &mut App| {};
+        assert!(flung(DragOwner::Camera, true, &nothing));
+        assert!(!flung(DragOwner::Camera, false, &nothing), "a mouse");
+        assert!(!flung(DragOwner::Unit, true, &nothing), "a unit's drag");
+        assert!(!flung(DragOwner::Brush, true, &nothing), "the brush");
+        assert!(
+            !flung(DragOwner::Camera, true, &|app| {
+                app.insert_resource(ReducedMotion(true));
+            }),
+            "reduced motion"
+        );
+        // The whole map open as the finger lets go.
+        let mut app = fling_app(Vec2::ZERO);
+        drag_then(
+            &mut app,
+            Vec2::new(-15.0, 0.0),
+            12,
+            1.0 / 120.0,
+            true,
+            |app| {
+                let left = Rect::from_center_size(Vec2::ZERO, Vec2::ONE);
+                app.world_mut().resource_mut::<WholeMap>().open(left);
+            },
+        );
+        assert!(!gliding(&app), "the whole map");
+
+        // A drag the second finger of a pinch cut off is no fling.
+        let mut app = fling_app(Vec2::ZERO);
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse: true,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        for _ in 0..12 {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, Vec2::new(-15.0, 0.0)));
+            advance(&mut app, 1.0 / 120.0);
+        }
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragCancel, Vec2::ZERO));
+        advance(&mut app, 1.0 / 120.0);
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+        advance(&mut app, 1.0 / 120.0);
+        assert!(!gliding(&app), "a pinch");
+    }
+
+    #[test]
+    fn a_new_finger_stops_a_glide_where_it_is() {
+        let mut app = fling_app(Vec2::ZERO);
+        drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true);
+        advance(&mut app, 0.1);
+        assert!(gliding(&app));
+        app.world_mut()
+            .write_message(touch(7, TouchPhase::Started, 100.0, 100.0));
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!gliding(&app));
+        let stopped = camera_pose(&mut app);
+        app.world_mut()
+            .write_message(touch(7, TouchPhase::Ended, 100.0, 100.0));
+        advance(&mut app, 0.5);
+        assert_eq!(camera_pose(&mut app), stopped);
+    }
+
+    #[test]
+    fn a_fling_takes_the_camera_and_holds_off_the_board_until_it_rests() {
+        let mut app = fling_app(Vec2::ZERO);
+        let mut taken = CameraTaken::default();
+        taken.watch(true);
+        app.insert_resource(taken);
+        drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true);
+        assert!(app.world().resource::<CameraTaken>().is_taken());
+        assert!(gliding(&app));
+        let heading = app.world().resource::<CameraFlight>().0.unwrap().to;
+
+        // Nothing the board does on its own moves it from under the glide.
+        use bevy::ecs::system::RunSystemOnce;
+        let steering = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(|steering: CameraSteering| steering.is_steering())
+                .unwrap()
+        };
+        assert!(steering(&mut app));
+        app.world_mut().write_message(CameraCommand::Follow {
+            world: Vec2::new(-300.0, 100.0),
+            secs: 0.2,
+        });
+        app.world_mut().write_message(CameraCommand::Frame {
+            center: Vec2::new(-300.0, 100.0),
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(gliding(&app));
+        assert_eq!(
+            app.world().resource::<CameraFlight>().0.unwrap().to,
+            heading
+        );
+
+        // Once it rests, they may.
+        glide_path(&mut app, 1.0 / 60.0);
+        assert!(!steering(&mut app));
+    }
+
+    /// How far the board moves each frame of a finger's steady pan at 120 Hz
+    /// and on past its release: the lift in the frame of the last move, or
+    /// in the frame after.
+    fn release_steps(lift_with_last_move: bool) -> Vec<f32> {
+        let mut app = fling_app(Vec2::ZERO);
+        let frame = 1.0 / 120.0;
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse: true,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        advance(&mut app, frame);
+        let mut at = vec![camera_pose(&mut app).center.x];
+        for moved in 1..=12 {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, Vec2::new(-15.0, 0.0)));
+            if lift_with_last_move && moved == 12 {
+                app.world_mut()
+                    .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+            }
+            advance(&mut app, frame);
+            at.push(camera_pose(&mut app).center.x);
+        }
+        if !lift_with_last_move {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+            advance(&mut app, frame);
+            at.push(camera_pose(&mut app).center.x);
+        }
+        assert!(gliding(&app));
+        for _ in 0..6 {
+            advance(&mut app, frame);
+            at.push(camera_pose(&mut app).center.x);
+        }
+        at.windows(2).map(|pair| pair[1] - pair[0]).collect()
+    }
+
+    #[test]
+    fn the_board_never_stands_still_as_the_finger_lets_go() {
+        // 7.5 units a frame under the finger at 2x; the glide carries on at
+        // the finger's speed, with no frame where the board stops between.
+        for lift_with_last_move in [false, true] {
+            let steps = release_steps(lift_with_last_move);
+            let said = format!("lift with the last move: {lift_with_last_move}, {steps:?}");
+            // The pan, the release frame and the one after at the finger's
+            // speed, give or take the half-unit device pixels at 2x.
+            assert!(
+                steps[..14].iter().all(|step| (6.5..=8.0).contains(step)),
+                "{said}"
+            );
+            // Then slowing, a little each frame, never stopping.
+            assert!(steps.iter().all(|step| *step > 0.0), "{said}");
+            assert!(
+                steps.windows(2).all(|pair| pair[1] <= pair[0] + 0.5),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_glide_starts_at_the_fingers_release_speed() {
+        let reach = Rect::new(-236.0, -1000.0, 1000.0, 1000.0);
+        // Free on both axes.
+        let velocity = Vec2::new(900.0, -400.0);
+        let glide = plan_glide(Vec2::ZERO, velocity, 2.0, reach).unwrap();
+        assert!(
+            glide.velocity(0.0).abs_diff_eq(velocity, 1.0),
+            "{}",
+            glide.velocity(0.0)
+        );
+        // Toward an edge it brakes harder to rest on it, but sets off at the
+        // finger's speed all the same.
+        let velocity = Vec2::new(-1500.0, 200.0);
+        let glide = plan_glide(
+            MAP_CENTER_WORLD + Vec2::new(-100.0, 0.0),
+            velocity,
+            2.0,
+            reach,
+        )
+        .unwrap();
+        assert!(glide.x.decay < FLING_DECAY_SECS, "{glide:?}");
+        assert!((glide.x.distance + 136.0).abs() < 1e-3, "{glide:?}");
+        assert!(
+            glide.velocity(0.0).abs_diff_eq(velocity, 1.5),
+            "{}",
+            glide.velocity(0.0)
+        );
+        assert_eq!(glide.velocity(glide.secs()), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_flick_that_speeds_up_is_read_at_the_speed_it_ended_on() {
+        // Speeding up steadily to 2160 units a second over 120 ms, at 120 Hz;
+        // the average over the last 80 ms is 1440.
+        let accel = 2160.0 / 0.12;
+        let at = |t: f32| Vec2::new(0.5 * accel * t * t, 0.0);
+        let flick: Vec<_> = (0..=14)
+            .map(|frame| frame as f32 / 120.0 + 0.12 - 14.0 / 120.0)
+            .map(|t| (t, at(t)))
+            .collect();
+        let velocity = release_velocity(&trail_of(&flick));
+        assert!((velocity.x - 2160.0).abs() < 216.0, "{velocity}");
+
+        // On a frame clock that jitters by a few milliseconds too.
+        let jitter: [f32; 8] = [0.0, 0.003, -0.002, 0.004, -0.003, 0.001, -0.004, 0.002];
+        let jittered: Vec<_> = flick
+            .iter()
+            .enumerate()
+            .map(|(frame, &(t, _))| t + jitter[frame % jitter.len()].min(0.12 - t))
+            .map(|t| (t, at(t)))
+            .collect();
+        let velocity = release_velocity(&trail_of(&jittered));
+        assert!((velocity.x - 2160.0).abs() < 216.0, "{velocity}");
+
+        // Slowing steadily from 1000 to 400 units a second over the last
+        // 80 ms, the average over which is 700: read at 400.
+        let slowing = |t: f32| Vec2::new(1300.0 * t - 0.5 * 7500.0 * t * t, 0.0);
+        let flick: Vec<_> = (0..=14)
+            .map(|frame| frame as f32 / 120.0)
+            .map(|t| (t, slowing(t)))
+            .collect();
+        let velocity = release_velocity(&trail_of(&flick));
+        assert!((velocity.x - 400.0).abs() < 40.0, "{velocity}");
+
+        // A jittery frame clock reads the finger no faster than twice the
+        // average over the window, and no slower than half of it.
+        let reads = |xs: [f32; 5]| {
+            let samples: Vec<_> = xs
+                .iter()
+                .enumerate()
+                .map(|(frame, &x)| (frame as f32 / 120.0, Vec2::new(x, 0.0)))
+                .collect();
+            let average = xs[4] / (4.0 / 120.0);
+            (release_velocity(&trail_of(&samples)).x, average)
+        };
+        let (late_jump, average) = reads([0.0, 0.0, 0.0, 0.0, 10.0]);
+        assert!((late_jump - 2.0 * average).abs() < 1e-2, "{late_jump}");
+        let (easing, average) = reads([0.0, 4.0, 7.0, 9.0, 10.5]);
+        assert!((easing - 0.5 * average).abs() < 1e-2, "{easing}");
+    }
+
+    #[test]
+    fn a_finger_that_turns_back_before_it_lifts_flings_nothing() {
+        // 600 units a second forward, then three frames back at 480, as a
+        // finger pulled back to set a unit in the middle.
+        let mut pulled_back: Vec<_> = (0..=12)
+            .map(|frame| (frame as f32 / 120.0, Vec2::new(5.0 * frame as f32, 0.0)))
+            .collect();
+        for back in 1..=3 {
+            pulled_back.push((
+                (12 + back) as f32 / 120.0,
+                Vec2::new(60.0 - 4.0 * back as f32, 0.0),
+            ));
+        }
+        assert_eq!(release_velocity(&trail_of(&pulled_back)), Vec2::ZERO);
+
+        // Slowing from 600 to nothing over 100 ms, then rolling a unit back
+        // as it lifts.
+        let mut wobble: Vec<_> = (0..=12)
+            .map(|frame| frame as f32 / 120.0)
+            .map(|t| (t, Vec2::new(600.0 * t - 3000.0 * t * t, 0.0)))
+            .collect();
+        let (_, last) = *wobble.last().unwrap();
+        wobble.push((13.0 / 120.0, last - Vec2::X));
+        assert_eq!(release_velocity(&trail_of(&wobble)), Vec2::ZERO);
+
+        // Panned at the speed of a flick, then pulled back three frames
+        // before the lift: the board stays where the finger left it.
+        let mut app = fling_app(Vec2::ZERO);
+        let frame = 1.0 / 120.0;
+        let gesture = |kind, delta| PointerGesture {
+            kind,
+            delta,
+            board: None,
+            coarse: true,
+        };
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragStart, Vec2::ZERO));
+        advance(&mut app, frame);
+        let moves = [Vec2::new(-15.0, 0.0); 12]
+            .into_iter()
+            .chain([Vec2::new(12.0, 0.0); 3]);
+        for delta in moves {
+            app.world_mut()
+                .write_message(gesture(PointerGestureKind::DragMove, delta));
+            advance(&mut app, frame);
+        }
+        let left_at = camera_pose(&mut app).center;
+        app.world_mut()
+            .write_message(gesture(PointerGestureKind::DragEnd, Vec2::ZERO));
+        for _ in 0..30 {
+            advance(&mut app, frame);
+        }
+        assert!(!gliding(&app));
+        assert_eq!(camera_pose(&mut app).center, left_at);
+    }
+
+    #[test]
+    fn a_finger_that_turns_back_only_as_it_lifts_flings_nothing() {
+        // A steady 15 units a frame forward, then one back in the last frame:
+        // the fit through the window still heads forward, and the floor
+        // would read it at half the average.
+        let turned: Vec<_> = [0.0, 15.0, 30.0, 45.0, 44.0]
+            .into_iter()
+            .enumerate()
+            .map(|(frame, x)| (frame as f32 * 0.016, Vec2::new(x, 0.0)))
+            .collect();
+        assert_eq!(release_velocity(&trail_of(&turned)), Vec2::ZERO);
+        // Its last move forward, however short, still glides.
+        let mut eased = turned.clone();
+        eased.last_mut().unwrap().1.x = 46.0;
+        assert!(release_velocity(&trail_of(&eased)).x > 0.0);
+    }
+
+    #[test]
+    fn only_a_glide_still_visibly_moving_is_caught() {
+        let view = ViewTransform {
+            center: Vec2::ZERO,
+            scale: 2.0,
+        };
+        let glide = CameraFlight::gliding_from(view);
+        assert!(glide.is_catchable());
+        // Find where it slows below the catch speed: a press before that
+        // catches it, a press after acts, though it still glides.
+        let crossing = (0..1000)
+            .map(|ms| ms as f32 / 1000.0)
+            .find(|&t| !glide.at(t).is_catchable())
+            .unwrap();
+        let speed = |t: f32| {
+            let flight = glide.at(t).0.unwrap();
+            flight.glide.unwrap().velocity(t).length() * view.scale
+        };
+        assert!((speed(crossing) - FLING_CATCH_SPEED).abs() < 2.0);
+        assert!(glide.at(crossing - 0.01).is_catchable());
+        assert!(!glide.at(crossing + 0.01).is_catchable());
+        assert!(glide.at(crossing + 0.01).is_gliding());
+        assert!(!CameraFlight::default().is_catchable());
+    }
+
+    #[test]
+    fn a_mouse_press_stops_a_glide_where_it_is() {
+        let mut app = fling_app(Vec2::ZERO);
+        app.add_message::<MouseButtonInput>();
+        drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true);
+        advance(&mut app, 0.1);
+        assert!(gliding(&app));
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!gliding(&app));
+        let stopped = camera_pose(&mut app);
+        advance(&mut app, 0.5);
+        assert_eq!(camera_pose(&mut app), stopped);
+    }
+
+    #[test]
+    fn no_glide_starts_under_another_finger() {
+        // A second finger comes down as the first lifts from its flick.
+        let mut app = fling_app(Vec2::ZERO);
+        drag_then(
+            &mut app,
+            Vec2::new(-15.0, 0.0),
+            12,
+            1.0 / 120.0,
+            true,
+            |app| {
+                app.world_mut()
+                    .write_message(touch(9, TouchPhase::Started, 100.0, 100.0));
+            },
+        );
+        assert!(!gliding(&app));
+        let at = camera_pose(&mut app);
+        advance(&mut app, 0.3);
+        assert_eq!(camera_pose(&mut app), at);
+    }
+
+    #[test]
+    fn a_new_canvas_stops_a_glide_where_it_is() {
+        // Flung toward the right edge, which rests at x = 236 on this canvas.
+        let mut app = fling_app(Vec2::ZERO);
+        drag_and_let_go(&mut app, Vec2::new(-25.0, 0.0), 8, 1.0 / 120.0, true);
+        assert!(gliding(&app));
+        let before = camera_pose(&mut app).center;
+        // A wider canvas brings that edge in to x = 186 at the same scale.
+        app.insert_resource(test_viewport(600, 300));
+        let reach = edge_reach(&test_map(40, 40), &test_viewport(600, 300), 2.0);
+        assert_eq!(reach.max.x, 186.0);
+        assert!(before.x < reach.max.x, "{before:?}");
+        advance(&mut app, 1.0 / 60.0);
+        // It stops in the frame the canvas changes, where it was, and stays
+        // there: it neither glides past the new edge nor jumps back from it.
+        assert!(!gliding(&app));
+        let stopped = camera_pose(&mut app).center;
+        assert!(stopped.distance(before) < 1.0, "{before:?} -> {stopped:?}");
+        for _ in 0..60 {
+            advance(&mut app, 1.0 / 60.0);
+            assert_eq!(camera_pose(&mut app).center, stopped);
+        }
+    }
+
+    #[test]
+    fn a_cover_that_closes_under_a_glide_into_its_room_stops_it() {
+        // The orders cover the canvas's foot, letting the board down to
+        // y = -344 rather than -269.
+        let cover = BoardCover { bottom: 150.0 };
+        let reach = |cover: BoardCover| {
+            let viewport = test_viewport(400, 300);
+            below_cover(
+                edge_reach(&test_map(40, 40), &viewport, 2.0),
+                cover.world(&viewport, 2.0),
+            )
+        };
+        assert_eq!(reach(cover).min.y, -344.0);
+        let open = reach(BoardCover::default()).min.y;
+        assert_eq!(open, -269.0);
+        let flung = |cover_after: BoardCover, into_its_room: bool| {
+            let mut app = fling_app(Vec2::new(0.0, -150.0));
+            app.insert_resource(cover);
+            advance(&mut app, 1.0 / 60.0);
+            // Flung down into the room the cover made.
+            drag_and_let_go(&mut app, Vec2::new(0.0, -10.0), 8, 1.0 / 120.0, true);
+            assert!(gliding(&app));
+            let heading = app.world().resource::<CameraFlight>().0.unwrap().to;
+            assert!(heading.center.y < open, "{heading:?}");
+            advance(&mut app, 1.0 / 120.0);
+            // Well into it, 10 world units past the old edge.
+            while into_its_room && camera_pose(&mut app).center.y > open - 10.0 {
+                advance(&mut app, 1.0 / 120.0);
+                assert!(gliding(&app));
+            }
+            app.insert_resource(cover_after);
+            advance(&mut app, 1.0 / 120.0);
+            (app, heading)
+        };
+
+        // The orders close before the board reaches the old edge: it stops
+        // where it is, rather than gliding past the edge and jumping back.
+        let (mut app, _) = flung(BoardCover::default(), false);
+        let path: Vec<f32> = glide_path(&mut app, 1.0 / 120.0)
+            .iter()
+            .map(|at| at.y)
+            .collect();
+        assert!(path.iter().all(|&y| y >= open), "{path:?}");
+        assert_eq!(path.len(), 1, "{path:?}");
+        let stopped = camera_pose(&mut app).center;
+        for _ in 0..60 {
+            advance(&mut app, 1.0 / 60.0);
+            assert_eq!(camera_pose(&mut app).center, stopped);
+        }
+
+        // The orders close once the board is in the room they made: it
+        // springs back to the edge, as a drag let go there does, rather than
+        // jumping there in one frame.
+        let (mut app, _) = flung(BoardCover::default(), true);
+        let left = camera_pose(&mut app).center.y;
+        assert!(left < open - 5.0, "{left}");
+        let path: Vec<f32> = glide_path(&mut app, 1.0 / 120.0)
+            .iter()
+            .map(|at| at.y)
+            .collect();
+        assert!(path.len() > 2, "{path:?}");
+        assert!(path.windows(2).all(|pair| pair[1] >= pair[0]), "{path:?}");
+        assert_eq!(*path.last().unwrap(), open, "{path:?}");
+
+        // A cover that grows under a glide leaves it be.
+        let (app, heading) = flung(BoardCover { bottom: 200.0 }, false);
+        assert!(gliding(&app));
+        assert_eq!(
+            app.world().resource::<CameraFlight>().0.unwrap().to,
+            heading
+        );
+    }
+
+    #[test]
+    fn a_glide_rests_on_whole_device_pixels() {
+        // A phone: 390x844 at three device pixels to the logical one, 2x.
+        let viewport = Viewport::from_physical(1170, 2532, 3.0);
+        let mut app = in_game_camera_app(viewport);
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(3.0, -5.0),
+            scale: 2.0,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        drag_and_let_go(&mut app, Vec2::new(-13.3, 7.1), 10, 1.0 / 120.0, true);
+        assert!(gliding(&app));
+        let path = glide_path(&mut app, 1.0 / 60.0);
+        assert!(path.len() > 10);
+        for center in path {
+            let origin = world_origin_physical_position(center, 0.5, &viewport);
+            assert!(origin.abs_diff_eq(origin.round(), 1e-3), "{origin}");
+        }
     }
 }

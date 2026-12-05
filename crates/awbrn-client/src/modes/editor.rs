@@ -16,7 +16,9 @@ use crate::core::{AppState, GameMode, LoadingState};
 use crate::features::CameraCommand;
 use crate::features::camera::{FitCeiling, FocusBoardOn};
 use crate::features::event_bus::EventSink;
-use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind, PointerSet};
+use crate::features::input::{
+    DragOwner, PointerGesture, PointerGestureKind, PointerSet, PointerState,
+};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     BoardIndex, BoardOf, Faction, GameMap, GraphicalHp, TerrainTile, Unit, UnitActive, board_root,
@@ -626,16 +628,19 @@ fn read_state(session: &EditorSession) -> EditorStateChanged {
 ///
 /// Holding space gives the drag back to the camera, which is the gesture every
 /// drawing tool uses and the only way to reach a board larger than the window
-/// without putting the brush down.
+/// without putting the brush down. A finger that stopped the board gliding
+/// pans too, rather than painting where it landed to stop it.
 pub(crate) fn claim_drag_for_brush(
     mut gestures: MessageReader<PointerGesture>,
     keys: Res<ButtonInput<KeyCode>>,
+    pointer: Option<Res<PointerState>>,
     mut owner: ResMut<DragOwner>,
 ) {
+    let caught = pointer.is_some_and(|pointer| pointer.caught_a_glide());
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::DragStart => {
-                if !keys.pressed(KeyCode::Space) && gesture.tile().is_some() {
+                if !keys.pressed(KeyCode::Space) && !caught && gesture.tile().is_some() {
                     *owner = DragOwner::Brush;
                 }
             }
@@ -1816,5 +1821,35 @@ mod tests {
 
         let square = read_state(&session(8, 8));
         assert!(square.available_symmetries.contains(&Symmetry::Rotate90));
+    }
+
+    /// A finger that stopped the board gliding pans if it drags, rather than
+    /// painting the tile it landed on to stop it.
+    #[test]
+    fn a_drag_from_the_finger_that_stopped_a_glide_paints_nothing() {
+        let claim = |caught: bool| {
+            let mut game_map = GameMap::default();
+            game_map.set(awbrn_map::AwbrnMap::new(
+                Dimensions::new(4, 4),
+                GraphicalTerrain::Plain,
+            ));
+            let board = crate::features::input::BoardPoint::tile_center(Pos::new(1, 1), &game_map);
+            let mut app = App::new();
+            app.init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<DragOwner>()
+                .insert_resource(PointerState::after_catching(caught))
+                .add_message::<PointerGesture>()
+                .add_systems(Update, claim_drag_for_brush);
+            app.world_mut().write_message(PointerGesture {
+                kind: PointerGestureKind::DragStart,
+                delta: Vec2::new(10.0, 0.0),
+                board: Some(board),
+                coarse: true,
+            });
+            app.update();
+            *app.world().resource::<DragOwner>()
+        };
+        assert_eq!(claim(false), DragOwner::Brush);
+        assert_eq!(claim(true), DragOwner::Camera);
     }
 }

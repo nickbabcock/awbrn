@@ -402,7 +402,11 @@ pub(crate) fn claim_unit_drag(
                 .as_deref()
                 .map(PointerState::drag_rest)
                 .unwrap_or_default();
+            // A finger that stopped a glide pans if it drags; see
+            // [`PointerState::caught_a_glide`].
+            let caught = pointer.as_deref().is_some_and(PointerState::caught_a_glide);
             let claimed = *selection.phase != PlayUiPhase::AwaitingServer
+                && !caught
                 && drag_grabs_unit(starts_on_selected, rested)
                 && tile
                     .and_then(|tile| selectable_unit_at(tile, &unit_selection))
@@ -1601,6 +1605,101 @@ mod tests {
         });
         app.insert_resource(PointerIsCoarse(true));
         app
+    }
+
+    /// Send the board on a second's glide from where it stands.
+    fn glide(app: &mut App) {
+        let view = *app.world().resource::<crate::core::view::ViewTransform>();
+        app.insert_resource(crate::features::camera::CameraFlight::gliding_from(view));
+    }
+
+    /// A tap in a glide's last crawl, on a board that looks still, stops
+    /// it and picks the unit up, as on a board at rest.
+    #[test]
+    fn a_tap_as_a_glide_all_but_stops_picks_the_unit_up() {
+        use bevy::input::touch::TouchPhase;
+        let mut app = coarse_camera_board();
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        let view = *app.world().resource::<crate::core::view::ViewTransform>();
+        let crawl = crate::features::camera::CameraFlight::gliding_from(view).at(0.97);
+        assert!(crawl.is_gliding() && !crawl.is_catchable());
+        app.insert_resource(crawl);
+        let on_unit = Vec2::new(200.0, 150.0);
+        finger(&mut app, TouchPhase::Started, on_unit);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, on_unit);
+        app.update();
+        let selected = app.world().resource::<SelectedUnit>().0.map(|s| s.entity);
+        assert_eq!(selected, Some(unit));
+    }
+
+    /// A finger put down to stop the board gliding stops it and does
+    /// nothing else: a tap there picks no unit up, nor does a rest, and a
+    /// drag from the unit in hand pans rather than carrying it.
+    #[test]
+    fn a_finger_that_stops_a_glide_picks_nothing_up_and_carries_nothing() {
+        use bevy::input::touch::TouchPhase;
+        let mut app = coarse_camera_board();
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(10, 10),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        sync_test_observation(&mut app);
+        let on_unit = Vec2::new(200.0, 150.0);
+        let selected = |app: &App| app.world().resource::<SelectedUnit>().0.map(|s| s.entity);
+
+        glide(&mut app);
+        finger(&mut app, TouchPhase::Started, on_unit);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, on_unit);
+        app.update();
+        assert_eq!(selected(&app), None, "a tap");
+
+        glide(&mut app);
+        finger(&mut app, TouchPhase::Started, on_unit);
+        app.update();
+        for _ in 0..12 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(50));
+            app.update();
+        }
+        finger(&mut app, TouchPhase::Ended, on_unit);
+        app.update();
+        assert_eq!(selected(&app), None, "a rest");
+
+        // On a board at rest, the same tap picks the unit up.
+        finger(&mut app, TouchPhase::Started, on_unit);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, on_unit);
+        app.update();
+        assert_eq!(selected(&app), Some(unit));
+
+        glide(&mut app);
+        finger(&mut app, TouchPhase::Started, on_unit);
+        app.update();
+        finger(&mut app, TouchPhase::Moved, on_unit + Vec2::new(0.0, -48.0));
+        app.update();
+        assert_eq!(*app.world().resource::<DragOwner>(), DragOwner::Camera);
+        finger(&mut app, TouchPhase::Ended, on_unit + Vec2::new(0.0, -48.0));
+        app.update();
+        assert_eq!(selected(&app), Some(unit), "still in hand, not moved");
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
     }
 
     /// A finger resting on a unit whose range runs off the foot of the view:
