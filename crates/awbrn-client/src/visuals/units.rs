@@ -1,14 +1,13 @@
-use crate::core::INACTIVE_UNIT_COLOR;
 use crate::core::VisualFootprint;
 use crate::core::coords::TILE_SIZE;
 use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
 use crate::visuals::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
-use crate::visuals::{UiAtlas, UnitAtlasResource};
+use crate::visuals::{SpentUnitAtlasResource, UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::{CarriedBy, Faction, Unit, UnitActive};
-use awbrn_content::get_unit_animation_frames;
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
+use awbrn_content::{get_unit_animation_frames, spent_unit_index};
 use bevy::ecs::query::{QueryData, QueryFilter};
 use bevy::sprite::Anchor;
 use bevy::{log, prelude::*};
@@ -20,6 +19,13 @@ use bevy::{log, prelude::*};
 /// show the real HP again.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthOverlayOverride(pub awbrn_bevy::world::GraphicalHp);
+
+/// A unit drawn as one that cannot act: from the spent unit sheet, which
+/// holds each kind and army in its first idle frame, darkened and half gray.
+///
+/// The sheet is baked, as neither renderer has a shader to gray a sprite.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DrawnSpent;
 
 /// A unit's HP digit, drawn as a child of the unit.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,24 +315,68 @@ pub(crate) fn handle_unit_spawn(
     let animation_frames =
         get_unit_animation_frames(awbrn_types::GraphicalMovement::Idle, unit.0, faction.0);
 
-    let color = if has_active {
-        Color::WHITE
-    } else {
-        INACTIVE_UNIT_COLOR
-    };
-
-    let mut sprite = Sprite::from_atlas_image(
+    let sprite = Sprite::from_atlas_image(
         unit_atlas.texture.clone(),
         TextureAtlas {
             layout: unit_atlas.layout.clone(),
             index: animation_frames.start_index() as usize,
         },
     );
-    sprite.color = color;
 
-    commands
-        .entity(entity)
-        .insert((sprite, Anchor::default(), Visibility::Hidden));
+    let mut unit = commands.entity(entity);
+    unit.insert((sprite, Anchor::default(), Visibility::Hidden));
+    if !has_active {
+        unit.insert(DrawnSpent);
+    }
+}
+
+/// A unit, the army it is shown in, and its sprite and spent look.
+type SheetQueryItem<'w> = (
+    &'w Unit,
+    &'w Faction,
+    Option<&'w ProjectedUnitRenderState>,
+    &'w mut Sprite,
+    Has<DrawnSpent>,
+);
+
+/// Draws each unit from the sheet it is shown with: its kind and shown army's
+/// cell of the spent sheet while it is [`DrawnSpent`], the unit sheet
+/// otherwise.
+///
+/// Whatever ends the spent look sets the unit's pose on the unit sheet, so
+/// only the sheet changes back here.
+fn draw_units_from_their_sheet(
+    unit_atlas: Res<UnitAtlasResource>,
+    spent_atlas: Res<SpentUnitAtlasResource>,
+    mut units: Query<SheetQueryItem<'_>>,
+) {
+    for (unit, faction, projected, mut sprite, spent) in &mut units {
+        let (image, layout, index) = if spent {
+            // The army the viewer chose to show, as the ready sprite uses.
+            let shown = projected.map_or(faction.0, |projected| projected.faction.0);
+            let index = usize::from(spent_unit_index(unit.0, shown));
+            (&spent_atlas.texture, &spent_atlas.layout, Some(index))
+        } else {
+            (&unit_atlas.texture, &unit_atlas.layout, None)
+        };
+        let Some(atlas) = &sprite.texture_atlas else {
+            continue;
+        };
+        let current = sprite.image == *image
+            && atlas.layout == *layout
+            && index.is_none_or(|index| atlas.index == index);
+        if current {
+            continue;
+        }
+        let sprite = sprite.as_mut();
+        sprite.image = image.clone();
+        if let Some(atlas) = &mut sprite.texture_atlas {
+            atlas.layout = layout.clone();
+            if let Some(index) = index {
+                atlas.index = index;
+            }
+        }
+    }
 }
 
 /// A sprite that an editor landing stands in for, hidden until the landing
@@ -398,6 +448,15 @@ impl Plugin for UnitVisualsPlugin {
                     align_unit_sprites.after(sync_projected_unit_render_state),
                 )
                     .run_if(in_state(crate::core::AppState::InGame)),
+            )
+            // After every write to a unit's pose, and in Update: Bevy makes
+            // each sprite's material early in PostUpdate, and a sprite
+            // changed after that draws a frame late.
+            .add_systems(
+                Update,
+                draw_units_from_their_sheet
+                    .after(sync_projected_unit_render_state)
+                    .run_if(resource_exists::<SpentUnitAtlasResource>),
             );
     }
 }
@@ -414,11 +473,17 @@ mod tests {
 
     fn unit_render_test_app() -> App {
         let mut app = App::new();
-        app.insert_resource(UnitAtlasResource {
-            texture: Handle::default(),
-            layout: Handle::default(),
-        });
+        let mut images = Assets::<Image>::default();
         let mut layouts = Assets::<TextureAtlasLayout>::default();
+        app.insert_resource(UnitAtlasResource {
+            texture: images.add(Image::default()),
+            layout: layouts.add(TextureAtlasLayout::new_empty(UVec2::ONE)),
+        });
+        app.insert_resource(SpentUnitAtlasResource {
+            texture: images.add(Image::default()),
+            layout: layouts.add(TextureAtlasLayout::new_empty(UVec2::ONE)),
+        });
+        app.insert_resource(images);
         let layout = layouts.add(crate::visuals::ui_atlas_layout());
         app.insert_resource(layouts);
         app.insert_resource(UiAtlasResource {
@@ -439,7 +504,21 @@ mod tests {
             )
                 .chain(),
         );
+        app.add_systems(
+            Update,
+            draw_units_from_their_sheet.after(sync_projected_unit_render_state),
+        );
         app
+    }
+
+    /// The sheet the unit is drawn from, as (spent, cell).
+    fn drawn_from(app: &App, unit: Entity) -> (bool, usize) {
+        let sprite = app.world().entity(unit).get::<Sprite>().unwrap();
+        let spent = app.world().resource::<SpentUnitAtlasResource>();
+        let atlas = sprite.texture_atlas.as_ref().unwrap();
+        let on_spent = sprite.image == spent.texture;
+        assert_eq!(on_spent, atlas.layout == spent.layout);
+        (on_spent, atlas.index)
     }
 
     /// Move the board clock to `second` and draw that frame.
@@ -699,25 +778,90 @@ mod tests {
     }
 
     #[test]
-    fn inactive_unit_spawn_stays_grey_and_unanimated() {
+    fn inactive_unit_spawn_is_drawn_spent_and_unanimated() {
         let mut app = unit_render_test_app();
         let entity = spawn_test_unit(&mut app, PlayerFaction::GreenEarth, false);
 
         app.update();
 
-        let expected = get_unit_animation_frames(
-            GraphicalMovement::Idle,
-            awbrn_types::Unit::Infantry,
-            PlayerFaction::GreenEarth,
-        );
+        let expected = spent_unit_index(awbrn_types::Unit::Infantry, PlayerFaction::GreenEarth);
         let sprite = app.world().entity(entity).get::<Sprite>().unwrap();
 
-        assert_eq!(sprite.color, INACTIVE_UNIT_COLOR);
-        assert_eq!(
-            sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
-        );
+        assert_eq!(sprite.color, Color::WHITE, "the sheet shades it");
+        assert!(app.world().entity(entity).contains::<DrawnSpent>());
+        assert_eq!(drawn_from(&app, entity), (true, usize::from(expected)));
         assert!(app.world().entity(entity).get::<Animation>().is_none());
+    }
+
+    /// A spent unit is drawn in the army the viewer chose to show its player
+    /// in, as it is while it can act.
+    #[test]
+    fn a_spent_unit_takes_its_display_faction() {
+        use crate::features::player_display::PlayerDisplayFactionOverrides;
+        use crate::features::player_roster::{PlayerRosterConfig, PlayerRosterPlayer};
+        use awvm::semantic::PlayerId;
+
+        let mut app = unit_render_test_app();
+        app.insert_resource(PlayerRosterConfig {
+            match_id: 1,
+            map_id: 1,
+            funds_per_property: 1000,
+            players: vec![PlayerRosterPlayer {
+                player_id: PlayerId::from("1"),
+                user_id: None,
+                turn_order: 1,
+                team: None,
+                eliminated: false,
+                faction: PlayerFaction::GreenEarth,
+                faction_code: "ge".to_string(),
+                faction_name: "Green Earth".to_string(),
+                co_key: None,
+                co_name: None,
+                tag_co_key: None,
+                tag_co_name: None,
+            }],
+        });
+        let mut overrides = PlayerDisplayFactionOverrides::default();
+        overrides.set(PlayerId::from("1"), Some(PlayerFaction::BlueMoon));
+        app.insert_resource(overrides);
+        let entity = spawn_test_unit(&mut app, PlayerFaction::GreenEarth, false);
+        app.update();
+
+        let shown = |faction| usize::from(spent_unit_index(awbrn_types::Unit::Infantry, faction));
+        assert_eq!(
+            drawn_from(&app, entity),
+            (true, shown(PlayerFaction::BlueMoon))
+        );
+
+        app.insert_resource(PlayerDisplayFactionOverrides::default());
+        app.update();
+        assert_eq!(
+            drawn_from(&app, entity),
+            (true, shown(PlayerFaction::GreenEarth))
+        );
+    }
+
+    #[test]
+    fn a_unit_that_can_act_again_goes_back_to_the_unit_sheet() {
+        let mut app = unit_render_test_app();
+        let entity = spawn_test_unit(&mut app, PlayerFaction::OrangeStar, false);
+        app.update();
+        assert!(drawn_from(&app, entity).0);
+
+        app.world_mut().entity_mut(entity).insert(UnitActive);
+        app.update();
+
+        let idle = get_unit_animation_frames(
+            GraphicalMovement::Idle,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+        );
+        assert!(!app.world().entity(entity).contains::<DrawnSpent>());
+        assert_eq!(
+            drawn_from(&app, entity),
+            (false, usize::from(idle.start_index()))
+        );
+        assert!(app.world().entity(entity).get::<Animation>().is_some());
     }
 
     #[test]
@@ -784,12 +928,11 @@ mod tests {
         assert_eq!(active_animation.start_index, expected.start_index());
         assert_eq!(active_sprite.color, Color::WHITE);
 
-        let inactive_sprite = app.world().entity(inactive_entity).get::<Sprite>().unwrap();
+        let spent = spent_unit_index(awbrn_types::Unit::Infantry, PlayerFaction::BlueMoon);
         assert_eq!(
-            inactive_sprite.texture_atlas.as_ref().unwrap().index,
-            expected.start_index() as usize
+            drawn_from(&app, inactive_entity),
+            (true, usize::from(spent))
         );
-        assert_eq!(inactive_sprite.color, INACTIVE_UNIT_COLOR);
         assert!(
             app.world()
                 .entity(inactive_entity)

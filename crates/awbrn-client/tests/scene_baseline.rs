@@ -17,7 +17,9 @@ use std::time::Duration;
 
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::ReplayState;
-use awbrn_bevy::world::{CurrentWeather, GameMap, TerrainTile, Unit, UnitId, ViewerVisibility};
+use awbrn_bevy::world::{
+    CarriedBy, CurrentWeather, GameMap, TerrainTile, Unit, UnitId, ViewerVisibility,
+};
 use awbrn_client::core::coords::tile_center_world_position;
 use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
 use awbrn_client::core::{AppState, GameMode};
@@ -41,7 +43,7 @@ use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransit
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
 use awbrn_client::textures::{KeyedTextures, TextureSource};
 use awbrn_client::visuals::effects::{BoardEffect, HeldHealth};
-use awbrn_client::visuals::fog_overlay::FogOverlayTile;
+use awbrn_client::visuals::fog_overlay::{FOG_TINT, FogOverlayTile};
 use awbrn_client::visuals::map::MapBackdrop;
 use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
 use awbrn_client::{self as ev, EventSink};
@@ -568,13 +570,18 @@ fn fit<'a, V>(
 }
 
 /// A terrain tile as it prints when it fits its row: its frame on the sheet
-/// grid, untinted and shown.
-fn terrain_line(frame: usize, at: Units) -> String {
+/// grid, shown, and untinted or tinted as fog.
+fn terrain_line(frame: usize, fogged: bool, at: Units) -> String {
     let columns = awbrn_content::TILESHEET_COLUMNS as usize;
     let width = awbrn_content::TERRAIN_SPRITE_WIDTH as usize;
     let height = awbrn_content::TERRAIN_SPRITE_HEIGHT as usize;
+    let tint = if fogged {
+        color(FOG_TINT)
+    } else {
+        "white".to_string()
+    };
     format!(
-        "textures/tiles.png#{frame}[{},{},{width},{height}] white shown at={}",
+        "textures/tiles.png#{frame}[{},{},{width},{height}] {tint} shown at={}",
         frame % columns * width,
         frame / columns * height,
         units_text(at),
@@ -599,7 +606,10 @@ fn terrain_rows(rows: &[&Row]) -> Vec<String> {
                 |(_, x)| [TILE * x as i64, 0, 0],
                 |row, at| {
                     let frame = row.frame?;
-                    (terrain_line(frame, at) == row.line).then_some(frame)
+                    [false, true]
+                        .into_iter()
+                        .find(|&fogged| terrain_line(frame, fogged, at) == row.line)
+                        .map(|fogged| (frame, fogged))
                 },
             );
             let head = fit
@@ -617,8 +627,10 @@ fn terrain_rows(rows: &[&Row]) -> Vec<String> {
         if let Some(head) = head {
             let last = fit.cells.keys().map(|cell| cell.1).max().unwrap_or(0);
             let frames: String = (0..=last)
+                // A fogged tile's frame is marked `#`.
                 .map(|x| match fit.cells.get(&(0, x)) {
-                    Some(frame) => format!(" {frame:>4}"),
+                    Some((frame, false)) => format!(" {frame:>4}"),
+                    Some((frame, true)) => format!(" {:>4}", format!("#{frame}")),
                     None => format!(" {:>4}", "_"),
                 })
                 .collect();
@@ -845,6 +857,7 @@ fn fog_midgame(app: &mut App) {
 #[test]
 fn replay_walk() {
     let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(app.world_mut(), None, true);
     navigate(&mut app, ReplayTarget::Jump(794));
     navigate(&mut app, ReplayTarget::Action(1));
@@ -996,6 +1009,20 @@ fn attack_aim_app() -> App {
     app
 }
 
+/// Orange Star's Recon among its own Infantry: a route to a tile it can only
+/// pass, faded and crossed out, the pass-through corners over the Infantry,
+/// and the cross a press on that tile flashes.
+#[test]
+fn planner_dead_end() {
+    let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
+    frames(&mut app, 2);
+    tap(&mut app, Pos::new(12, 10));
+    tap(&mut app, Pos::new(12, 12));
+    hover(&mut app, Some(Pos::new(12, 11)));
+    hover(&mut app, Some(Pos::new(12, 12)));
+    insta::assert_snapshot!(render_scene(&mut app));
+}
+
 /// A T-Copter moved, and its damaged Mech aimed at a landing tile.
 #[test]
 fn planner_drop_aim() {
@@ -1003,12 +1030,41 @@ fn planner_drop_aim() {
     insta::assert_snapshot!(render_scene(&mut app));
 }
 
+/// Cargo that boarded this turn is drawn from the spent sheet while carried;
+/// its ghost at the landing tile is drawn in its colors all the same.
+#[test]
+fn a_spent_cargos_drop_ghost_is_drawn_ready() {
+    let ghost = |app: &mut App| {
+        render_scene(app)
+            .lines()
+            .find(|line| line.starts_with("DropAimGhost | textures/units"))
+            .map(str::to_owned)
+    };
+    let ready = ghost(&mut drop_aim_app()).expect("a ghost of the Mech");
+    let mut app = drop_aim_app_with(|mech| mech["units_moved"] = 1.into());
+    let carried = app
+        .world_mut()
+        .query_filtered::<(), (
+            With<CarriedBy>,
+            With<awbrn_client::visuals::units::DrawnSpent>,
+        )>()
+        .iter(app.world())
+        .count();
+    assert_eq!(carried, 1, "the Mech is carried spent");
+    assert_eq!(ghost(&mut app), Some(ready));
+}
+
 fn drop_aim_app() -> App {
+    drop_aim_app_with(|_| {})
+}
+
+fn drop_aim_app_with(edit_mech: impl FnOnce(&mut serde_json::Value)) -> App {
     let mut app = planner_app(PlayerFaction::RedFire, false, |planner| {
         let mech = planner
             .pointer_mut("/unitsState/201285613")
             .expect("the T-Copter's Mech in cowboy.json");
         mech["units_hit_points"] = 7.into();
+        edit_mech(mech);
     });
     frames(&mut app, 2);
     tap(&mut app, Pos::new(13, 21));
@@ -1743,4 +1799,372 @@ fn an_attacker_destroyed_by_a_counter_fired_first_never_fires() {
     };
     assert!(strike.from_x > 0.0, "it sets out from the tank");
     assert_eq!(explosions, 1);
+}
+
+/// A walk off screen waits where it starts while the camera slides to it,
+/// then sets out, so the viewer sees it go.
+#[test]
+fn a_walk_waits_for_the_camera_that_slides_to_it() {
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    app.insert_resource(Viewport::from_physical(920, 708, 1.0));
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 2.0,
+        tile: None,
+    });
+    frames(&mut app, 30);
+    let center = |app: &App| app.world().resource::<ViewTransform>().center;
+    let walker = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<(Entity, &Transform), With<awbrn_client::visuals::animation::UnitPathAnimation>>()
+            .iter(world)
+            .map(|(entity, transform)| (entity, transform.translation.truncate()))
+            .next()
+    };
+
+    for _ in 0..80 {
+        let before = center(&app);
+        navigate(&mut app, ReplayTarget::Action(1));
+        let Some((entity, start)) = walker(&mut app) else {
+            frames(&mut app, 90);
+            continue;
+        };
+        app.update();
+        if center(&app) == before {
+            frames(&mut app, 90);
+            continue;
+        }
+        // The camera is on its way: 150 ms in, the walker has not moved.
+        frames(&mut app, 8);
+        assert_ne!(center(&app), before);
+        let position = |app: &App| {
+            app.world()
+                .get::<Transform>(entity)
+                .unwrap()
+                .translation
+                .truncate()
+        };
+        assert_eq!(position(&app), start, "the walk waits for the camera");
+        frames(&mut app, 20);
+        assert_ne!(position(&app), start, "then sets out");
+        return;
+    }
+    panic!("no walk off screen in the first 80 actions");
+}
+
+/// A shot at a pipe seam lands as one at a unit does: a reticle from the
+/// attacker and a spark on the seam. A seam it breaks goes up, and is a
+/// broken seam from the explosion's peak.
+#[test]
+fn a_shot_at_a_pipe_seam_lands_and_breaks_it() {
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let seams: Vec<(usize, Pos, bool)> = {
+        let replay = app
+            .world()
+            .resource::<awbrn_client::loading::LoadedReplay>()
+            .0
+            .awbw()
+            .unwrap();
+        replay
+            .turns
+            .iter()
+            .enumerate()
+            .filter_map(|(index, action)| match action {
+                awbw_replay::turn_models::Action::AttackSeam {
+                    attack_seam_action, ..
+                } => Some((
+                    index,
+                    Pos::new(
+                        attack_seam_action.seam_x as u8,
+                        attack_seam_action.seam_y as u8,
+                    ),
+                    attack_seam_action.buildings_hit_points <= 0,
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let &(index, seam, _) = seams
+        .iter()
+        .find(|(_, _, broken)| *broken)
+        .expect("a seam broken in the archive");
+
+    navigate(&mut app, ReplayTarget::Jump(index as _));
+    navigate(&mut app, ReplayTarget::Action(1));
+    let terrain = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<(&MapPosition, &TerrainTile)>()
+            .iter(world)
+            .find(|(tile, _)| tile.position() == seam)
+            .map(|(_, terrain)| format!("{:?}", terrain.terrain))
+            .unwrap()
+    };
+    let before = terrain(&mut app);
+    let mut kinds: Vec<String> = Vec::new();
+    let mut swapped_with = None;
+    for _ in 0..240 {
+        app.update();
+        let world = app.world_mut();
+        // What is on the board this frame: an explosion already over when
+        // the seam swaps does not count as the swap's.
+        let now: Vec<String> = world
+            .query::<&BoardEffect>()
+            .iter(world)
+            .map(|effect| {
+                format!("{:?}", effect.frame())
+                    .trim_end_matches(char::is_numeric)
+                    .to_string()
+            })
+            .collect();
+        for kind in &now {
+            if !kinds.contains(kind) {
+                kinds.push(kind.clone());
+            }
+        }
+        if swapped_with.is_none() && terrain(&mut app) != before {
+            swapped_with = Some(now);
+        }
+    }
+    let swapped_with = swapped_with.expect("the seam breaks");
+    assert!(
+        swapped_with.iter().any(|kind| kind.contains("Explosion")),
+        "the seam is broken from the explosion's peak: {swapped_with:?}"
+    );
+    assert!(
+        kinds.iter().any(|kind| kind == "EffectsTarget"),
+        "{kinds:?}"
+    );
+    assert!(kinds.iter().any(|kind| kind == "EffectsHit"), "{kinds:?}");
+}
+
+/// With less motion a move shows its route a moment with the unit at its
+/// start, then the unit stands at the end of it and the route fades.
+#[test]
+fn reduced_motion_shows_a_route_then_cuts_the_unit_to_its_end() {
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(794));
+    navigate(&mut app, ReplayTarget::Action(1));
+    let (walker, start) = {
+        let world = app.world_mut();
+        world
+            .query_filtered::<(Entity, &Transform), With<awbrn_client::visuals::animation::UnitPathAnimation>>()
+            .iter(world)
+            .map(|(entity, transform)| (entity, transform.translation.truncate()))
+            .next()
+            .expect("the move")
+    };
+    let position = |app: &App| {
+        app.world()
+            .get::<Transform>(walker)
+            .unwrap()
+            .translation
+            .truncate()
+    };
+    // The route's sprites, by their opacity.
+    let route = |app: &mut App| -> Vec<f32> {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Sprite, With<awbrn_client::modes::replay::navigation::CourseArrowPiece>>()
+            .iter(world)
+            .map(|sprite| sprite.color.alpha())
+            .collect()
+    };
+
+    frames(&mut app, 10);
+    assert_eq!(position(&app), start, "the unit waits at its start");
+    let shown = route(&mut app);
+    assert!(!shown.is_empty(), "the route shows");
+
+    frames(&mut app, 4);
+    assert_ne!(position(&app), start, "the unit stands at the end");
+    let fading = route(&mut app);
+    assert!(!fading.is_empty(), "the route is still there");
+    let most = |opacities: &[f32]| opacities.iter().copied().fold(0.0, f32::max);
+    assert!(most(&fading) < most(&shown), "and fading: {fading:?}");
+
+    frames(&mut app, 14);
+    assert!(route(&mut app).is_empty(), "then gone");
+}
+
+/// Space plays the archive: it steps on by itself, holding between the
+/// actions it shows, and a step the viewer takes stops it where they went.
+#[test]
+fn space_plays_the_archive_until_the_viewer_steps() {
+    use awbrn_client::modes::replay::playback::ReplayPlayback;
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    navigate(&mut app, ReplayTarget::Jump(780));
+    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<Window>>()
+        .iter(app.world())
+        .next()
+        .unwrap_or(Entity::PLACEHOLDER);
+    let space = |state| KeyboardInput {
+        key_code: KeyCode::Space,
+        logical_key: Key::Space,
+        state,
+        text: None,
+        repeat: false,
+        window,
+    };
+    app.world_mut().write_message(space(ButtonState::Pressed));
+    app.update();
+    app.world_mut().write_message(space(ButtonState::Released));
+    assert!(app.world().resource::<ReplayPlayback>().playing);
+
+    let started = index(&app);
+    frames(&mut app, 240);
+    let played = index(&app);
+    assert!(played >= started + 3, "{started} -> {played}");
+
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 2);
+    assert!(!app.world().resource::<ReplayPlayback>().playing);
+    let stopped = index(&app);
+    frames(&mut app, 120);
+    assert_eq!(
+        index(&app),
+        stopped,
+        "the play stopped where the viewer went"
+    );
+}
+
+/// The first action of `file` that `pick` says is one, by index.
+fn first_action(app: &App, pick: impl Fn(&awbw_replay::turn_models::Action) -> bool) -> u32 {
+    let replay = app
+        .world()
+        .resource::<awbrn_client::loading::LoadedReplay>()
+        .0
+        .awbw()
+        .unwrap();
+    let index = replay
+        .turns
+        .iter()
+        .position(pick)
+        .expect("the archive has one");
+    u32::try_from(index).unwrap()
+}
+
+/// The moments the board told the page of, from now on.
+fn moments(app: &mut App) -> Arc<std::sync::Mutex<Vec<ev::BoardMoment>>> {
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&said);
+    app.insert_resource(EventSink::<ev::BoardMoment>::new(move |moment| {
+        sink.lock().unwrap().push(moment);
+    }));
+    said
+}
+
+fn power_rings(app: &mut App) -> usize {
+    use awbrn_content::UiFrame;
+    app.world_mut()
+        .query::<&BoardEffect>()
+        .iter(app.world())
+        .filter(|effect| {
+            matches!(
+                effect.frame(),
+                UiFrame::EffectsPowerSelectCircle
+                    | UiFrame::EffectsPowerSelect0
+                    | UiFrame::EffectsPowerSelect1
+                    | UiFrame::EffectsPowerSelect2
+                    | UiFrame::EffectsPowerSelect3
+                    | UiFrame::EffectsPowerSelect4
+                    | UiFrame::EffectsPowerSelect5
+                    | UiFrame::EffectsPowerSelect6
+                    | UiFrame::EffectsPowerSelect7
+            )
+        })
+        .count()
+}
+
+#[test]
+fn a_power_rings_its_army_and_is_over_within_six_hundred_ms() {
+    let mut app = replay_app(D_DAY);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let power = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::Power(_))
+    });
+    navigate(&mut app, ReplayTarget::Jump(power));
+    frames(&mut app, 30);
+    let said = moments(&mut app);
+
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 2);
+    let moment = said.lock().unwrap().first().copied().expect("a moment");
+    assert!(
+        matches!(
+            moment.kind,
+            ev::BoardMomentKind::Power | ev::BoardMomentKind::SuperPower
+        ),
+        "{moment:?}"
+    );
+    let mut most = 0;
+    let mut frame = 0;
+    while app.world().resource::<ReplayAdvanceLock>().is_active() {
+        most = most.max(power_rings(&mut app));
+        frames(&mut app, 1);
+        frame += 1;
+        assert!(frame < 60, "the power still holds the board");
+    }
+    assert!(most > 1, "the rings overlap as they cross the army: {most}");
+    // Any wait for the camera is on top of the moment's own 600 ms.
+    assert!(
+        FRAME * frame <= Duration::from_millis(600) + Duration::from_millis(300),
+        "{frame} frames"
+    );
+    assert_eq!(power_rings(&mut app), 0);
+
+    // With less motion the page still names the power; the board rings
+    // nothing and holds nothing.
+    navigate(&mut app, ReplayTarget::Jump(power));
+    frames(&mut app, 30);
+    app.insert_resource(ReducedMotion(true));
+    said.lock().unwrap().clear();
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 1);
+    assert_eq!(said.lock().unwrap().len(), 1);
+    assert_eq!(power_rings(&mut app), 0);
+    assert!(!app.world().resource::<ReplayAdvanceLock>().is_active());
+}
+
+#[test]
+fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
+    let mut app = replay_app(D_DAY);
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let end = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::End { .. })
+    });
+    let said = moments(&mut app);
+    navigate(&mut app, ReplayTarget::Jump(end + 1));
+    frames(&mut app, 4);
+    assert!(said.lock().unwrap().is_empty(), "a jump is not a moment");
+
+    navigate(&mut app, ReplayTarget::Jump(end));
+    frames(&mut app, 4);
+    navigate(&mut app, ReplayTarget::Action(1));
+    frames(&mut app, 4);
+    let state = app.world().resource::<ReplayState>();
+    let player = state.active_player_id.clone().unwrap();
+    let day = state.day;
+    let said = said.lock().unwrap();
+    assert_eq!(
+        *said,
+        vec![ev::BoardMoment {
+            kind: ev::BoardMomentKind::Turn,
+            day,
+            player_id: awbrn_client::features::event_bus::js_player_id(&player),
+        }]
+    );
 }

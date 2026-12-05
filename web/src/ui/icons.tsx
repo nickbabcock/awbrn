@@ -309,6 +309,11 @@ export const IconSpinner = drawn(
 
 const roundJoins = { strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
+/** Play an archive from where it stands. */
+export const IconStart = drawn("IconStart", <path d="M7 4.5v15l12-7.5z" />, roundJoins);
+
+export const IconPause = drawn("IconPause", <path d="M8 5v14M16 5v14" />, roundJoins);
+
 export const IconUndo = drawn(
   "IconUndo",
   <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,

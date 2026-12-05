@@ -160,7 +160,7 @@ export function UnitActionMenu({
     [onHighlight],
   );
 
-  // Armed, the board takes the keyboard: its arrows and Tab aim, in every
+  // Armed, the board takes the keyboard: its arrows, E and Q aim, in every
   // presentation, since a dock can be driven by a keyboard too. Stepping back
   // returns the caret to the Unload row that was armed.
   const bodyRef = useRef<HTMLElement>(null);

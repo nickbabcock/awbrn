@@ -1,7 +1,6 @@
 import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import {
@@ -22,7 +21,8 @@ import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
-import { IconBack, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
+import { IconBack, IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
+import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
@@ -167,8 +167,12 @@ export function useWholeMap(runner: GameRunner) {
     /** The view outline to draw over the whole map. */
     left,
     isWhole,
-    /** Nothing to open while the whole map is already in view. */
-    isAvailable: isWhole || (bv !== null && !view.mapFits),
+    /**
+     * Nothing to open while the whole map is already in view, or while the
+     * board is at the whole map's scale, which may leave out a strip at the
+     * edges to show the map larger.
+     */
+    isAvailable: isWhole || (bv !== null && !view.mapFits && view.canZoomOut),
     open,
     toggle: isWhole ? back : open,
   };
@@ -208,7 +212,6 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         <HStack as="span" aria-hidden="true" xstyle={[figureStyles.figure, styles.readout]}>
           {formatScale(scale)}
         </HStack>
-        <SettledScale scale={scale} />
         <Button
           icon={<Icon icon={IconPlus} />}
           isDisabled={!view.canZoomIn}
@@ -232,33 +235,23 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
             ? whole.isWhole
               ? "Back"
               : "Whole map"
-            : "The whole map is on the table"
+            : "Zoomed out as far as the map goes"
         }
         variant="ghost-on-ink"
         xstyle={[styles.key, styles.frame, whole.isWhole && styles.wholeOn]}
       />
+      <Button
+        aria-haspopup="dialog"
+        icon={<Icon icon={IconKeyboard} />}
+        isIconOnly
+        aria-keyshortcuts="?"
+        label="Keys"
+        onClick={openKeysHelp}
+        tooltip="Keys (?)"
+        variant="ghost-on-ink"
+        xstyle={[styles.key, styles.frame]}
+      />
     </HStack>
-  );
-}
-
-/** How long the scale holds still before it is announced. */
-const SCALE_SETTLE_MS = 500;
-
-/**
- * The scale for assistive tech, announced once a zoom has settled. The
- * readout itself redraws every frame of a pinch; a live region on it would
- * read out every frame.
- */
-function SettledScale({ scale }: { scale: number }) {
-  const [settled, setSettled] = useState(scale);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(scale), SCALE_SETTLE_MS);
-    return () => window.clearTimeout(timer);
-  }, [scale]);
-  return (
-    <VisuallyHidden>
-      <Text color="inherit" type="inherit" role="status">{`Scale ${formatScale(settled)}`}</Text>
-    </VisuallyHidden>
   );
 }
 
@@ -381,23 +374,27 @@ function clampRect(rect: TileRect, width: number, height: number): TileRect {
   };
 }
 
-/** The view the player left, outlined over the whole map, so they can see where Back returns them. */
+/**
+ * The view the player left, outlined over the whole map, so they can see where
+ * Back returns them. Only the part of it on the map is outlined: a view at the
+ * map's edge also shows a strip past it, and a line around nothing there would
+ * read as a stray mark.
+ */
 export function WholeMapOutline({ runner }: { runner: GameRunner }) {
   const whole = useWholeMap(runner);
   const bv = useBoardView().bv;
   if (!whole.isWhole || whole.left === null || bv === null) return null;
+  const rect = clampRect(whole.left, bv.map.width, bv.map.height);
+  if (rect.width === 0 || rect.height === 0) return null;
   const tile = TILE_PX * bv.scale;
-  const left = (whole.left.x - bv.view.x) * tile;
-  const top = (whole.left.y - bv.view.y) * tile;
+  const left = (rect.x - bv.view.x) * tile;
+  const top = (rect.y - bv.view.y) * tile;
 
   return (
     <Stack
       as="span"
       aria-hidden="true"
-      xstyle={[
-        styles.outline,
-        styles.outlineAt(left, top, whole.left.width * tile, whole.left.height * tile),
-      ]}
+      xstyle={[styles.outline, styles.outlineAt(left, top, rect.width * tile, rect.height * tile)]}
     />
   );
 }
@@ -593,9 +590,11 @@ export function useTableLayout(
 }
 
 /**
- * Open each desktop board at the layout's scale, in the middle of the table.
- * Returns the way back to that view, which the page takes when the viewer's
- * turn ends. A phone keeps the engine's own opening and its touch floor.
+ * Open each desktop board at the layout's scale, on what the engine opens it
+ * on: the player's army in a match, else the middle of the table. Returns the
+ * way back to that scale, which the page takes when the viewer's turn ends;
+ * it keeps the view where the viewer left it. A phone keeps the engine's own
+ * opening and its touch floor.
  */
 export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown) {
   const hasView = useGameStore((state) => state.boardView !== null);

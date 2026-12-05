@@ -52,6 +52,12 @@ type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
 
 export interface GameSurface extends CanvasCourierSurface {}
 
+/** How fast an archive's moves go, as a multiple of a unit's own pace. */
+export type ReplaySpeed = 1 | 2 | 4;
+
+/** The speeds a viewer can choose, slowest first. */
+export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [1, 2, 4];
+
 /** The viewer's motion preference, when this page can read one. */
 function reducedMotionQuery(): MediaQueryList | undefined {
   return typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -583,6 +589,14 @@ export class GameRunner {
         this.editorStateHandler?.(event);
         break;
       }
+      case "BoardMoment": {
+        useGameStore.getState().actions.markMoment(event);
+        break;
+      }
+      case "DestinationRefused": {
+        useGameStore.getState().actions.refuse({ x: event.x, y: event.y, reason: event.reason });
+        break;
+      }
       case "UnitActionsChanged": {
         useGameStore
           .getState()
@@ -702,6 +716,18 @@ export class GameRunner {
     await game.replaySeekEnd();
   }
 
+  /** Start or stop the loaded archive playing itself. */
+  async replaySetPlaying(playing: boolean): Promise<void> {
+    const game = await this.requireGame();
+    await game.replaySetPlaying(playing);
+  }
+
+  /** Set how fast the archive's moves go: 1, 2 or 4 times a unit's own pace. */
+  async replaySetSpeed(multiple: ReplaySpeed): Promise<void> {
+    const game = await this.requireGame();
+    await game.replaySetSpeed(multiple);
+  }
+
   /**
    * Step `steps` zoom stops in (positive) or out (negative), keeping the board
    * under `anchor` still. The engine owns the stops: each draws a map pixel on
@@ -732,7 +758,11 @@ export class GameRunner {
     await game.zoomTo(scale, tile);
   }
 
-  /** Show the map in the middle of the canvas at exactly `scale`, as a board opens. */
+  /**
+   * Show the map at exactly `scale`. The first time, as a board opens, the
+   * view frames what the engine opens on, such as the player's army; after
+   * that only the scale changes and the view keeps its center.
+   */
   async openView(scale: number): Promise<void> {
     const game = await this.requireGame();
     await game.openView(scale);

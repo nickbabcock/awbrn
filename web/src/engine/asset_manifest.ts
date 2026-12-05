@@ -1,6 +1,7 @@
 import tilesTextureUrl from "../../../assets/textures/tiles.png?url";
 import uiTextureUrl from "../../../assets/textures/ui.png?url";
 import unitsTextureUrl from "../../../assets/textures/units.png?url";
+import unitsSpentTextureUrl from "../../../assets/textures/units_spent.png?url";
 import type { TextureKey } from "#/wasm/awbrn_wasm.js";
 
 /**
@@ -11,6 +12,7 @@ import type { TextureKey } from "#/wasm/awbrn_wasm.js";
 const textureUrls = {
   "textures/tiles.png": tilesTextureUrl,
   "textures/units.png": unitsTextureUrl,
+  "textures/units_spent.png": unitsSpentTextureUrl,
   "textures/ui.png": uiTextureUrl,
 } satisfies Record<TextureKey, string>;
 

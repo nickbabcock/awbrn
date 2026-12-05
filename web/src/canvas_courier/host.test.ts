@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CanvasCourierHost } from "./host";
+import { BOARD_HINT, BOARD_LABEL, CanvasCourierHost } from "./host";
 import type { CanvasCourierTransport } from "./dom_transport";
 import {
   SharedCanvasEventAction,
@@ -21,6 +21,7 @@ class TestContainer {
 class TestCanvas extends EventTarget {
   className = "";
   tabIndex = -1;
+  attributes = new Map<string, string>();
   width = 300;
   height = 150;
   style = { cursor: "", touchAction: "" };
@@ -29,6 +30,10 @@ class TestCanvas extends EventTarget {
 
   getBoundingClientRect() {
     return { width: 480, height: 320 };
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
   }
 
   focus() {
@@ -103,6 +108,17 @@ describe("CanvasCourierHost", () => {
     vi.stubGlobal("window", undefined);
     const host = new CanvasCourierHost("board", vi.fn());
     expect(host.canvas).toBeNull();
+    host.dispose();
+  });
+
+  it("names the board for a screen reader and points it at the keys", () => {
+    const host = new CanvasCourierHost("board", vi.fn());
+    const container = new TestContainer();
+    host.attach(containerElement(container));
+    const canvas = container.child!;
+    expect(canvas.attributes.get("role")).toBe("application");
+    expect(canvas.attributes.get("aria-label")).toBe(BOARD_LABEL);
+    expect(canvas.attributes.get("aria-description")).toBe(BOARD_HINT);
     host.dispose();
   });
 

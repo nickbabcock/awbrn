@@ -266,6 +266,7 @@ export const awbrnTheme = {
       "repeating-linear-gradient(-45deg, #d42a3c 0 10px, #ffffff 10px 15px, #2747b0 15px 25px, #ffffff 25px 30px)",
     "--shadow-sheet": "0 1px 2px rgba(16, 27, 58, 0.06), 0 6px 16px -10px rgba(16, 27, 58, 0.28)",
     "--shadow-board": "0 0 0 2px #283d78, 0 24px 60px -20px rgba(0, 0, 0, 0.8)",
+    "--shadow-board-drop": "0 24px 60px -20px rgba(0, 0, 0, 0.8)",
     "--shadow-board-picture": "drop-shadow(0 24px 40px rgba(0, 0, 0, 0.65))",
     "--hatch-well":
       "repeating-linear-gradient(-45deg, transparent 0 6px, rgba(16, 27, 58, 0.07) 6px 12px)",

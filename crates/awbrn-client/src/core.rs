@@ -5,22 +5,18 @@ use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
 use bevy::prelude::*;
 
-/// Color used for inactive units
-pub const INACTIVE_UNIT_COLOR: Color = Color::srgb(
-    awbrn_content::INACTIVE_UNIT_TINT_SRGB,
-    awbrn_content::INACTIVE_UNIT_TINT_SRGB,
-    awbrn_content::INACTIVE_UNIT_TINT_SRGB,
-);
-
 /// Z-layer ordering for rendering. Higher values render on top.
 /// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.
 #[derive(Debug)]
 pub struct DrawLayer;
 
 impl DrawLayer {
-    pub const BACKDROP: i8 = 0;
+    pub const BACKDROP: i8 = -1;
+    /// The fog over the ground between the terrain sprites, under them: a
+    /// fogged tile's own sprite is tinted instead, so a tall one at the
+    /// fog's edge is shaded whole by the tile it stands on.
+    pub const FOG_OVERLAY: i8 = 0;
     pub const TERRAIN: i8 = 1;
-    pub const FOG_OVERLAY: i8 = 2;
     pub const MOVE_RANGE_OVERLAY: i8 = 3;
     pub const UNIT: i8 = 4;
     pub const COURSE_ARROW: i8 = 5;

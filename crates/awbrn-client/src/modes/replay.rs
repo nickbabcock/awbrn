@@ -2,6 +2,7 @@ pub mod beats;
 pub mod bootstrap;
 pub mod controls;
 pub mod navigation;
+pub mod playback;
 pub mod presentation;
 pub(crate) mod roster;
 pub(crate) mod state;
@@ -20,6 +21,7 @@ impl Plugin for ReplayPlugin {
         app.init_resource::<presentation::ReplayAdvanceLock>()
             .init_resource::<beats::ArchivedStrike>()
             .init_resource::<beats::ReplayFollow>()
+            .init_resource::<playback::ReplayPlayback>()
             .init_resource::<timeline::ReplayOutline>()
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)
@@ -47,6 +49,14 @@ impl Plugin for ReplayPlugin {
                     .chain()
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
+            // A playing archive steps on its own once the board is free.
+            .add_systems(
+                Update,
+                playback::autoplay
+                    .after(timeline::handle_replay_navigation)
+                    .before(navigation::animate_unit_paths)
+                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
+            )
             // The controls redraw from the position, so the position is
             // reported after everything that could have moved it.
             .add_systems(
@@ -56,7 +66,8 @@ impl Plugin for ReplayPlugin {
                     .run_if(resource_exists::<EventSink<ReplayPositionChanged>>)
                     .run_if(
                         resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>
-                            .or_else(resource_exists_and_changed::<timeline::ReplayOutline>),
+                            .or_else(resource_exists_and_changed::<timeline::ReplayOutline>)
+                            .or_else(resource_changed::<playback::ReplayPlayback>),
                     )
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )

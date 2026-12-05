@@ -80,6 +80,7 @@ pub(crate) fn apply_pending_live_transition(
     lock: Res<ReplayAdvanceLock>,
     mut committed: ResMut<CommittedCommand>,
     mut returning: ResMut<ReturningTransport>,
+    mut turn_view: ResMut<super::turn_view::TurnView>,
 ) {
     if lock.is_active() {
         return;
@@ -90,6 +91,9 @@ pub(crate) fn apply_pending_live_transition(
     else {
         return;
     };
+    if super::turn_view::begins_viewers_turn(&transition) {
+        turn_view.turn_began();
+    }
     settle_unload(&mut committed, &mut returning);
     commands.queue(LiveTransitionCommand { transition });
 }

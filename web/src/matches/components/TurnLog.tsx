@@ -312,7 +312,7 @@ function LineArt({ factionCode, unit }: { factionCode: string | null; unit: Unit
 
 /** What the line says: the action's verb, or who acted where it is not named. */
 function lineVerb(line: LogLine, army: MatchArmy | null): string {
-  return line.summary?.verb ?? army?.name ?? "Action";
+  return line.summary?.verb ?? (army ? `${army.name} acted` : "Action");
 }
 
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {

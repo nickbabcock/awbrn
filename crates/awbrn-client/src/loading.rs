@@ -9,6 +9,7 @@ use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
 use awbw_replay::game_models::AwbwPlayer;
 use awbw_replay::{AwbwReplay, game_models::AwbwBuilding};
 use awvm::semantic::{Observation, ObservedTransition, PlayerId};
+use bevy::asset::LoadState;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
@@ -577,6 +578,30 @@ fn setup_ui_atlas(
     });
 }
 
+/// Says, once a sheet fails to load, how it is made: the sheets are built
+/// from the AWBW Replay Player's art and not checked in, so a checkout whose
+/// assets predate a new sheet draws nothing from it.
+fn report_failed_textures(
+    asset_server: Res<AssetServer>,
+    textures: Res<KeyedTextures>,
+    mut told: Local<Vec<TextureKey>>,
+) {
+    for key in TextureKey::ALL {
+        let LoadState::Failed(error) = asset_server.load_state(textures.get(key)) else {
+            continue;
+        };
+        if told.contains(&key) {
+            continue;
+        }
+        told.push(key);
+        error!(
+            "{} did not load ({error}). In a local checkout the texture sheets are built by \
+             `mise run assets`: run it again after pulling changes to crates/xtask-assets.",
+            key.path()
+        );
+    }
+}
+
 /// A new board asks again for a UI texture that failed to load, since
 /// `AssetServer::load` retries a failed path.
 fn retry_failed_ui_texture(
@@ -626,7 +651,9 @@ impl LoadingPlugin {
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         match self.texture_source {
-            TextureSource::AssetServer => app.add_systems(PreStartup, load_textures),
+            TextureSource::AssetServer => app
+                .add_systems(PreStartup, load_textures)
+                .add_systems(Update, report_failed_textures),
             TextureSource::Placeholder => app.add_systems(PreStartup, placeholder_textures),
         };
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())

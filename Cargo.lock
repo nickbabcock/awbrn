@@ -487,6 +487,7 @@ dependencies = [
  "insta",
  "serde",
  "serde_json",
+ "strum",
 ]
 
 [[package]]
@@ -6971,6 +6972,7 @@ name = "xtask-assets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "awbrn-content",
  "awbrn-types",
  "awbw-types",
  "awvm-awbw",

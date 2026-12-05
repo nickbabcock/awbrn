@@ -26,7 +26,11 @@ impl Plugin for WeatherPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentWeather>().add_systems(
             Update,
-            handle_weather_toggle.run_if(in_state(crate::core::AppState::InGame)),
+            // Space plays an archive in a replay.
+            handle_weather_toggle.run_if(
+                in_state(crate::core::AppState::InGame)
+                    .and_then(not(in_state(crate::core::GameMode::Replay))),
+            ),
         );
     }
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { ParityMonitor, canvasParitySource } from "./capture.ts";
+import {
+  NOT_DRAWN_FRAMES,
+  NOT_DRAWN_MS,
+  ParityMonitor,
+  ParityNotDrawn,
+  canvasParitySource,
+} from "./capture.ts";
 import type { ParitySource } from "./capture.ts";
 
 /** A 2×1 frame: one pixel the same in both, one apart by `delta` in red. */
@@ -156,6 +162,86 @@ describe("ParityMonitor", () => {
     expect(monitor.latest?.frame).toBe(2);
   });
 
+  it("waits quietly for a renderer that has not drawn its first frame", async () => {
+    const { monitor, source } = harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(source.snapshot).mockRejectedValueOnce(new ParityNotDrawn());
+    monitor.schedule.interval = 1;
+    // Unasked: nothing is said.
+    monitor.onFrame(1, true);
+    await settle();
+    // Asked: the call goes on to the next frame.
+    vi.mocked(source.snapshot).mockRejectedValueOnce(new ParityNotDrawn());
+    const report = monitor.capture();
+    monitor.onFrame(2, true);
+    await settle();
+    monitor.onFrame(3, true);
+    await expect(report).resolves.toMatchObject({ frame: 3, differing: 0 });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("gives up on a renderer that never draws", async () => {
+    const { monitor, source } = harness();
+    vi.mocked(source.snapshot).mockRejectedValue(new ParityNotDrawn());
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    await settle();
+    monitor.onFrame(1 + NOT_DRAWN_FRAMES, true);
+    await expect(report).rejects.toThrow("has not drawn");
+  });
+
+  it("gives up on a renderer that never draws while no frames come", async () => {
+    vi.useFakeTimers();
+    try {
+      const { monitor, source } = harness();
+      vi.mocked(source.snapshot).mockRejectedValue(new ParityNotDrawn());
+      const report = monitor.capture();
+      const refused = expect(report).rejects.toThrow("has not drawn");
+      monitor.onFrame(1, true);
+      // A paused loop draws nothing more.
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("calls a canvas that cannot be copied after a comparison a failure", async () => {
+    const { monitor, source } = harness();
+    monitor.onFrame(1, true);
+    const first = monitor.capture();
+    monitor.onFrame(2, true);
+    await first;
+    vi.mocked(source.snapshot).mockRejectedValueOnce(new ParityNotDrawn());
+    const report = monitor.capture();
+    monitor.onFrame(3, true);
+    await expect(report).rejects.toThrow("could not be copied");
+  });
+
+  it("calls a canvas that cannot be copied not drawn", async () => {
+    const drawn = new OffscreenCanvasStub(2, 1);
+    const undrawn = new OffscreenCanvasStub(2, 1);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async (canvas: unknown) => {
+        if (canvas === undrawn) {
+          throw new DOMException("The ImageBitmap could not be allocated.", "InvalidStateError");
+        }
+        return bitmap(new Uint8ClampedArray(8));
+      }),
+    );
+    try {
+      const source = canvasParitySource(
+        drawn as unknown as OffscreenCanvas,
+        undrawn as unknown as OffscreenCanvas,
+      );
+      await expect(source.snapshot()).rejects.toBeInstanceOf(ParityNotDrawn);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("answers at the tolerance set when the frame was drawn, though it changes meanwhile", async () => {
     const { monitor, source } = harness(3);
     let release!: () => void;
@@ -220,3 +306,10 @@ describe("canvasParitySource", () => {
     }
   });
 });
+
+class OffscreenCanvasStub {
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {}
+}

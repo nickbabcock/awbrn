@@ -1,5 +1,5 @@
-use crate::core::INACTIVE_UNIT_COLOR;
 use crate::modes::replay::navigation;
+use crate::visuals::units::DrawnSpent;
 use awbrn_bevy::world::{Faction, Unit};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_types::GraphicalMovement;
@@ -32,6 +32,13 @@ pub struct UnitPathAnimation {
     pub total_duration: Duration,
     pub elapsed: Duration,
     pub current_movement: GraphicalMovement,
+    /// How long the walk waits before it sets out, for a camera still on
+    /// its way to it.
+    pub wait: Duration,
+    /// Whether the unit goes to the end of its path in one step once the
+    /// wait is over, rather than walking it, for a viewer who asked for less
+    /// motion.
+    pub cut: bool,
 }
 
 impl UnitPathAnimation {
@@ -49,6 +56,8 @@ impl UnitPathAnimation {
             motion,
             total_duration,
             elapsed: Duration::ZERO,
+            wait: Duration::ZERO,
+            cut: false,
         })
     }
 }
@@ -109,6 +118,8 @@ pub(crate) fn set_unit_animation_state(
     set_unit_pose(sprite, visual_state, movement);
     let (_, new_animation) = unit_animation_for(visual_state.unit, visual_state.faction, movement);
     sprite.color = Color::WHITE;
+    // The pose just set is on the unit sheet.
+    commands.entity(entity).remove::<DrawnSpent>();
 
     if let Some(mut animation) = animation {
         animation.start_index = new_animation.start_index;
@@ -146,8 +157,12 @@ pub(crate) fn restore_unit_visual_state(
             GraphicalMovement::Idle,
         );
     } else {
-        sprite.color = INACTIVE_UNIT_COLOR;
-        commands.entity(entity).remove::<Animation>();
+        // The spent sheet shades it.
+        sprite.color = Color::WHITE;
+        commands
+            .entity(entity)
+            .remove::<Animation>()
+            .insert(DrawnSpent);
     }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardOwnsKey, canvasPhysicalSize } from "./dom_transport";
+import { boardOwnsKey, isPageKey, canvasPhysicalSize } from "./dom_transport";
 
 describe("canvasPhysicalSize", () => {
   it("uses a plausible device-pixel content box", () => {
@@ -32,11 +32,13 @@ describe("boardOwnsKey", () => {
     for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Backspace"]) {
       expect(boardOwnsKey({ key, shiftKey: false })).toBe(true);
     }
-    expect(boardOwnsKey({ key: "Tab", shiftKey: false })).toBe(true);
   });
 
-  it("leaves Shift+Tab as the way out of the board", () => {
+  it("leaves Tab both ways as the way out of the board", () => {
+    expect(boardOwnsKey({ key: "Tab", shiftKey: false })).toBe(false);
     expect(boardOwnsKey({ key: "Tab", shiftKey: true })).toBe(false);
+    expect(isPageKey({ key: "Tab" })).toBe(true);
+    expect(isPageKey({ key: "e" })).toBe(false);
   });
 
   it("leaves every other key to the page", () => {
