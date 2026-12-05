@@ -506,7 +506,7 @@ pub(crate) enum Counter {
     After,
     /// The defender's commander fired first, and the attacker lived to fire
     /// back. One that did not plays as the defender's own strike, as the
-    /// engine names the first to fire as the attacker.
+    /// engagement is read in the order of fire.
     First,
 }
 
@@ -1505,8 +1505,8 @@ fn counter_from_causes(causes: impl IntoIterator<Item = KnownReason>) -> Option<
     match first? {
         KnownReason::CombatCounter if shot_after_counter => Some(Counter::First),
         // A counter with no shot seen after it: either the shot was hidden,
-        // or the attacker never lived to fire, and the engine named the
-        // defender as the attacker. Both play as one strike.
+        // or the attacker never lived to fire, and the engagement is read
+        // with the defender first. Both play as one strike.
         KnownReason::CombatCounter => Some(Counter::None),
         _ if countered => Some(Counter::After),
         _ => Some(Counter::None),
@@ -1541,8 +1541,8 @@ pub(crate) fn gather_facts(
                 },
             };
             let counter = view.observed_counter();
-            // The engine names the first to fire as the attacker, which is
-            // the defender when its commander fires first.
+            // The engagement is read in the order of fire, which puts the
+            // defender first when its commander fires first.
             let (attacker, defender) = match counter {
                 Some(Counter::First) => (defender, attacker),
                 _ => (attacker, defender),
@@ -1782,11 +1782,22 @@ impl<'a> ActionView<'a> {
         })
     }
 
-    /// The two units of a live or planned attack, by its own event.
+    /// The two units of a live or planned attack, by its own event, the first
+    /// to fire first: the defender, when its commander fires first.
     fn engagement(&self) -> Option<(Option<Pos>, Option<Pos>)> {
         self.events.iter().find_map(|event| match event {
-            ObservedEvent::CombatEngaged { attacker, defender } => {
-                Some((self.tile_of(*attacker), self.tile_of(*defender)))
+            ObservedEvent::CombatEngaged {
+                attacker,
+                defender,
+                counter_first,
+            } => {
+                let attacker = self.tile_of(*attacker);
+                let defender = self.tile_of(*defender);
+                Some(if *counter_first {
+                    (defender, attacker)
+                } else {
+                    (attacker, defender)
+                })
             }
             _ => None,
         })
@@ -2871,6 +2882,7 @@ mod tests {
                     defender: ObservedUnitRef::Enemy {
                         position: infantry.tile,
                     },
+                    counter_first: false,
                 },
             ],
         );
@@ -2894,6 +2906,130 @@ mod tests {
         assert_eq!(strike.attacker.outcome, Outcome::Destroyed);
         assert_eq!(strike.defender.outcome, Outcome::Damaged(hp(70)));
         let cues = cues(&plan_beat(&facts, false).unwrap());
+        assert!(
+            cues.contains(&Cue::Explosion {
+                at: stop,
+                domain: UnitDomain::Ground
+            }),
+            "{cues:?}"
+        );
+    }
+
+    /// The viewer's Tank walks up to attack an Infantry whose commander fires
+    /// first. The engagement names the Tank as the attacker and says the
+    /// Infantry fired first, so the Infantry's counter shows first.
+    fn counter_fired_first(lethal: bool) -> (BeatFacts, Pos, Pos) {
+        let tank = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Tank,
+            seat: "0",
+            hp: 30,
+            tile: Pos::new(1, 0),
+        };
+        let infantry = Piece {
+            id: 2,
+            kind: awbrn_types::Unit::Infantry,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(3, 0),
+        };
+        let stop = Pos::new(2, 0);
+        let all: Vec<Pos> = (0..6).map(|x| Pos::new(x, 0)).collect();
+        let world = board_before(&[tank, infantry], &all, &[tank.id, infantry.id]);
+        let after = if lethal {
+            vec![infantry]
+        } else {
+            vec![
+                Piece {
+                    hp: 20,
+                    tile: stop,
+                    ..tank
+                },
+                Piece { hp: 70, ..infantry },
+            ]
+        };
+        let mut transition = shown_after(
+            &after,
+            &all,
+            vec![
+                ObservedEvent::UnitMoved {
+                    unit: friendly(tank.id),
+                    from: tank.tile,
+                    to: stop,
+                    path: vec![tank.tile, stop],
+                },
+                ObservedEvent::CombatEngaged {
+                    attacker: friendly(tank.id),
+                    defender: ObservedUnitRef::Enemy {
+                        position: infantry.tile,
+                    },
+                    counter_first: true,
+                },
+            ],
+        );
+        let counter = ObservedReason::Declared(Reason::Known(KnownReason::CombatCounter));
+        if lethal {
+            transition.events.push(ObservedEvent::UnitRemoved {
+                unit: friendly(tank.id),
+                reason: counter,
+            });
+        } else {
+            let tank_after = transition.post.units[0].clone();
+            let infantry_after = transition.post.units[1].clone();
+            transition.events.extend([
+                ObservedEvent::UnitChanged {
+                    unit: friendly(tank.id),
+                    state: tank_after,
+                    reason: counter,
+                },
+                ObservedEvent::UnitChanged {
+                    unit: ObservedUnitRef::Enemy {
+                        position: infantry.tile,
+                    },
+                    state: infantry_after,
+                    reason: ObservedReason::Declared(Reason::Known(KnownReason::Combat)),
+                },
+            ]);
+        }
+        let facts = gather_facts(std::slice::from_ref(&transition), None, &world);
+        (facts, stop, infantry.tile)
+    }
+
+    #[test]
+    fn a_counter_fired_first_sets_out_before_the_attackers_shot() {
+        let (facts, stop, infantry) = counter_fired_first(false);
+        let strike = facts.strike.unwrap();
+        assert_eq!(strike.counter, Counter::First);
+        assert_eq!(strike.attacker.tile, stop, "the Tank attacked");
+        assert_eq!(strike.defender.tile, infantry);
+        let reticles: Vec<_> = cues(&plan_beat(&facts, false).unwrap())
+            .into_iter()
+            .filter_map(|cue| match cue {
+                Cue::Reticle { from, to, .. } => Some((from, to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reticles, [(infantry, stop), (stop, infantry)]);
+    }
+
+    #[test]
+    fn an_attacker_a_counter_fired_first_destroys_never_fires() {
+        let (facts, stop, infantry) = counter_fired_first(true);
+        let strike = facts.strike.unwrap();
+        // It plays as the Infantry's own strike on the Tank.
+        assert_eq!(strike.attacker.tile, infantry);
+        assert_eq!(strike.defender.tile, stop);
+        assert_eq!(strike.defender.outcome, Outcome::Destroyed);
+        assert_eq!(strike.counter, Counter::None);
+        let cues = cues(&plan_beat(&facts, false).unwrap());
+        let reticles: Vec<_> = cues
+            .iter()
+            .filter_map(|cue| match cue {
+                Cue::Reticle { from, to, .. } => Some((*from, *to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reticles, [(infantry, stop)]);
         assert!(
             cues.contains(&Cue::Explosion {
                 at: stop,

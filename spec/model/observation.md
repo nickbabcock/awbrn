@@ -347,12 +347,24 @@ even when fog hides one or more affected units. Each subsequent
 impact coordinate does not reveal a hidden unit.
 
 For the first `attack-resolved` between two units in one engagement, emit
-`combat-engaged{attacker, defender}` only when both endpoints are visible to the
-recipient in the pre-view or the post-view. Use a friendly reference for a
-team-owned endpoint. Use the endpoint's applicable board position for an enemy
-reference. A counterattack between the same pair does not emit a second
-`combat-engaged`. This event discloses only the pairing. It does not disclose
-the weapon, damage, HP, or an authoritative enemy identifier.
+`combat-engaged{attacker, defender, counter_first?}` only when both endpoints are
+visible to the recipient in the pre-view or the post-view. Use a friendly
+reference for a team-owned endpoint. Use the endpoint's applicable board
+position for an enemy reference. A counterattack between the same pair does not
+emit a second `combat-engaged`.
+
+`attacker` is the unit that initiated the engagement and `defender` the unit it
+attacked, whichever fired first. The first `attack-resolved` is the defender's
+counter, fired first under a counter-first commander power, exactly when the
+`unit-damaged` it reports for its target carries reason `combat-counter`. Its
+`attacker` is then the defender, so the event names that strike's target as
+`attacker` and its striker as `defender`, and carries `counter_first: true`.
+Otherwise `counter_first` is omitted, which means `false`.
+
+This event discloses only the pairing and which side fired first: the side that
+initiated is the active player's, and the order of fire is the order of the
+`combat` and `combat-counter` reasons the recipient is shown. It does not
+disclose the weapon, damage, HP, or an authoritative enemy identifier.
 
 `phase-changed`, `turn-selected`, `day-advanced`, `weather-changed`,
 `power-activated`, `power-ended`, `commander-swapped`,
