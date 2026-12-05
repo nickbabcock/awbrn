@@ -56,6 +56,11 @@ export class CanvasCourierHost {
     }
   }
 
+  /** The page moved the canvas in a way its events do not report. */
+  canvasMoved(): void {
+    this.transport.canvasMoved();
+  }
+
   attach(container: HTMLElement): void {
     this.container = container;
     if (this.element === null) {

@@ -41,6 +41,12 @@ export function useCanvasCourierSurface({
     surfaceRef,
   });
 
+  // Full screen built out of CSS moves the canvas with no event the transport
+  // hears, and leaves its size alone where the board's box keeps its size.
+  useLayoutEffect(() => {
+    host.canvasMoved();
+  }, [host, mode]);
+
   return {
     surfaceRef,
     canvasContainerRef,

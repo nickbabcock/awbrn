@@ -202,6 +202,64 @@ export function assertSharedArrayBufferAvailable() {
   }
 }
 
+/** A point in CSS pixels. */
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Where the canvas's padding box stands in the viewport, read once a press
+ * and kept while one is held, so a drag places each move by its `clientX`
+ * and `clientY` alone.
+ *
+ * A pointer event's `offsetX` and `offsetY` are worked out from layout, and
+ * reading them after the page has changed anything lays the page out again
+ * there and then, on every move of a drag. The canvas does not move under a
+ * held press unless something moves it, and whatever does (a resize, a
+ * scroll, full screen, a new pixel ratio) calls {@link invalidate}: the next
+ * event reads the origin again. With no press held there is no move to save
+ * and no press to read the origin on, so a hovering mouse keeps `offsetX`,
+ * which no layout change can leave stale.
+ */
+export class PressOrigin {
+  private origin: CanvasPoint | null = null;
+  private isStale = false;
+  private readonly pressed = new Set<number>();
+
+  constructor(private readonly measure: () => CanvasPoint) {}
+
+  /** A pointer went down on the canvas: the origin is read afresh. */
+  press(pointerId: number): void {
+    this.pressed.add(pointerId);
+    this.origin = this.measure();
+    this.isStale = false;
+  }
+
+  /** A pointer let go of the canvas. The origin goes with the last one. */
+  release(pointerId: number): void {
+    this.pressed.delete(pointerId);
+    if (this.pressed.size === 0) {
+      this.origin = null;
+      this.isStale = false;
+    }
+  }
+
+  /** Something may have moved the canvas: read the origin again before using it. */
+  invalidate(): void {
+    if (this.origin !== null) this.isStale = true;
+  }
+
+  /** The origin to place a pointer event by, or null to read its offset instead. */
+  current(): CanvasPoint | null {
+    if (this.origin !== null && this.isStale) {
+      this.origin = this.measure();
+      this.isStale = false;
+    }
+    return this.origin;
+  }
+}
+
 export class SharedCanvasInputWriter {
   private readonly controls: Int32Array;
   private readonly float32Scratch = new Float32Array(1);
@@ -235,7 +293,16 @@ export class SharedCanvasInputWriter {
     });
   }
 
-  enqueuePointer(event: PointerEvent, action: SharedCanvasEventAction) {
+  /**
+   * `origin` is where the canvas's padding box stands in the viewport, when
+   * it is known (see {@link PressOrigin}); without it the event's own offset
+   * is read, which may lay the page out.
+   */
+  enqueuePointer(
+    event: PointerEvent,
+    action: SharedCanvasEventAction,
+    origin: CanvasPoint | null = null,
+  ) {
     const button =
       action === SharedCanvasEventAction.Move || action === SharedCanvasEventAction.Leave
         ? EMPTY_BUTTON
@@ -247,15 +314,15 @@ export class SharedCanvasInputWriter {
       action,
       modifiers: encodeModifierBits(event),
       metadata: encodePointerKind(event.pointerType),
-      dataA: event.offsetX,
-      dataB: event.offsetY,
+      dataA: origin === null ? event.offsetX : event.clientX - origin.x,
+      dataB: origin === null ? event.offsetY : event.clientY - origin.y,
       timestamp: event.timeStamp,
       detail: button | (pointerId << 16),
     });
   }
 
-  enqueuePointerLeave(event: PointerEvent) {
-    this.enqueuePointer(event, SharedCanvasEventAction.Leave);
+  enqueuePointerLeave(event: PointerEvent, origin: CanvasPoint | null = null) {
+    this.enqueuePointer(event, SharedCanvasEventAction.Leave, origin);
   }
 
   enqueueWheel(event: WheelEvent) {
