@@ -54,6 +54,24 @@ export function ViewpointSelector({
   );
 }
 
+/**
+ * Whose eyes the board is drawn through, said over the board: in fog the same
+ * moment reads differently from every seat, and the control that changes it
+ * sits away from the board.
+ */
+export function viewpointLabel(
+  viewpoint: ReplayViewpointChanged | null,
+  armies: readonly MatchArmy[],
+): string {
+  const playerId = viewpoint?.playerId ?? null;
+  if (playerId !== null) {
+    const name = armies.find((army) => army.entry.playerId === playerId)?.name;
+    if (name !== undefined) return `Viewing as ${name}`;
+  }
+  if (viewpoint?.followsActivePlayer) return "Viewing as the turn holder";
+  return "Viewing every army";
+}
+
 function selectedValue(viewpoint: ReplayViewpointChanged | null): string {
   if (viewpoint === null) return EVERYONE;
   if (viewpoint.followsActivePlayer) return TURN_HOLDER;

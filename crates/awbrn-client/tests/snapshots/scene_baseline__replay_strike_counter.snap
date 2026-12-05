@@ -1,0 +1,126 @@
+---
+source: crates/awbrn-client/tests/scene_baseline.rs
+expression: render_scene(&mut app)
+---
+camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
+layout textures/tiles.png 1024x1024 frames=2048
+layout textures/ui.png 241x241 frames=77
+layout textures/units.png 1598x2338 frames=5760
+drawn=800
+BoardEffect | textures/ui.png#39:Effects/Hit-2.png[205,198,14,14] white shown at=(-80,-104,7.315)
+BoardEffect | textures/ui.png#42:Effects/Target.png[177,214,26,26] white shown at=(-80,-104,7.514)
+fog at=(-144,136,2)
+fog .........##......##
+fog ...................
+fog ..#...............#
+fog .#.............#...
+fog ...................
+fog ..................#
+fog ..............#....
+fog .......#...........
+fog .............#...#.
+fog ...#........####..#
+fog ##..........####.##
+fog ...........########
+fog ..........#########
+fog #........##########
+fog #.....#.###########
+fog ##.#...############
+fog ###...#############
+fog ####.##############
+fog ###################
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(304,304) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
+terrain y=0 at=(-144,144,1)         98   22   95  583  597  579  579  579   33  579  579  579  669  100  583  597  579   33   28
+terrain y=1 at=(-144,128,1.001)     25   95  664  590  575  100    1    3   18   92   19    2    1    3  640  632   92  583   28
+terrain y=2 at=(-144,112,1.002)     95  662    3  642  632    1    2   18   20    1   16    1   92   22   15   15   23  583   33
+terrain y=3 at=(-144,96,1.003)     571   33  571    8    1    3    1   92    1  194   16    1    1   16    1    3   16  672  598
+terrain y=4 at=(-144,80,1.004)      28   28  597   13   11    4    8   16    1    0   92    1    3   21   34    1   21   34  583
+terrain y=5 at=(-144,64,1.005)     597  579  671  194    5  102    5   16    3   18   20    1    1    1    1    1    1  646   33
+terrain y=6 at=(-144,48,1.006)       5  100    7   27   13   27    9   21   92   20    1    1   34   19    3   18  253  622   28
+terrain y=7 at=(-144,32,1.007)      10   27    9   25   15   23    1    3    1    1    1    3    1   21   15   20    1  656  598
+terrain y=8 at=(-144,16,1.008)      18   15   92   20    1   16    1    1  612  608  604    1    1    1    1    2    1    3  672
+terrain y=9 at=(-144,0,1.009)       92    1    1    3    1   92    3    1  620  286  620    1    3   34    1    3    1    1   34
+terrain y=10 at=(-144,-16,1.01)    663    3    1    2    1    1    1    1  624  608  616    1    1   16    1   18  167   15   20
+terrain y=11 at=(-144,-32,1.011)   596  645    1   18   15   19    1    3    1    1    1    3    1   25   15   23    7   27    8
+terrain y=12 at=(-144,-48,1.012)    28  621  260   20    3   21   34    1    1   18   34   19    7   27   11   27    9   37    5
+terrain y=13 at=(-144,-64,1.013)    33  653    1    1    1    1    1    1   18   20    3   16    5  180    5  194  674  571  595
+terrain y=14 at=(-144,-80,1.014)   575   92   19    1   34   19    3    1   34    2    1   16   10    4   13   11  595   28   28
+terrain y=15 at=(-144,-96,1.015)   596  663   16    3    1   16    1    1   16  194    1   34    1    3    1   10  579   33  579
+terrain y=16 at=(-144,-112,1.016)   33  575   25   15   15   24   34    1   16    1   18   20    2    1  638  633    3  668  171
+terrain y=17 at=(-144,-128,1.017)   28  575   34  638  629    3    1    2   21   34   20    3    1   37  583  592  661   35   23
+terrain y=18 at=(-144,-144,1.018)   28   33  571  595  575   37  666  571  571  571   33  571  571  571  595  575  171   24   36
+TileCursor | textures/ui.png#43:Effects/TileCursor.png[205,214,26,26] white hidden at=(0,0,10)
+Unit u187895860 @1,6 | textures/units.png#5622[1351,2263,23,24] white shown at=(-131.5,44,4.006)
+Unit u187895861 @7,0 | textures/units.png#5603[876,2263,23,24] rgba(0.67,0.67,0.67,1) shown at=(-35.5,140,4)
+Unit u187895862 @11,18 | textures/units.png#1614[351,651,23,24] white hidden at=(28.5,-148,4.018)
+Unit u187895862 @11,18 > StatusCorner | textures/ui.png#46:HasCargo.png[231,1,8,8] white hidden at=(29,-156,5.018)
+Unit u187895863 @11,14 | textures/units.png#1427[476,573,23,24] white hidden at=(28.5,-84,4.014)
+Unit u187895864 @17,16 | textures/units.png#1632[801,651,23,24] white hidden at=(124.5,-116,4.016)
+Unit u187895864 @17,16 > StatusCorner | textures/ui.png#46:HasCargo.png[231,1,8,8] white hidden at=(125,-124,5.016)
+Unit u187895870 @10,5 | textures/units.png#5417[1026,2185,23,24] white shown at=(12.5,60,4.005)
+Unit u187895871 @4,14 | textures/units.png#5417[1026,2185,23,24] white shown at=(-83.5,-84,4.014)
+Unit u187895871 @4,14 > Health | textures/ui.png#53:Healthv2/6.png[169,54,8,7] white shown at=(-76,-92.5,5.0145)
+Unit u187895871 @4,14 > StatusCorner | textures/ui.png#7:Capturing.png[218,122,8,8] white shown at=(-83,-92,5.014)
+Unit u187896134 @17,5 | textures/units.png#1427[476,573,23,24] white shown at=(124.5,60,4.005)
+Unit u187896134 @17,5 > Health | textures/ui.png#55:Healthv2/8.png[189,54,8,7] white shown at=(132,51.5,5.0055)
+Unit u187896176 @11,7 | textures/units.png#5417[1026,2185,23,24] white shown at=(28.5,28,4.007)
+Unit u187896176 @11,7 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] white shown at=(36,19.5,5.0075)
+Unit u187896180 @10,4 | textures/units.png#5417[1026,2185,23,24] white shown at=(12.5,76,4.004)
+Unit u187896180 @10,4 > Health | textures/ui.png#52:Healthv2/5.png[223,54,8,7] white shown at=(20,67.5,5.0045)
+Unit u187896428 @7,17 | textures/units.png#1427[476,573,23,24] white hidden at=(-35.5,-132,4.017)
+Unit u187896434 @8,12 | textures/units.png#1427[476,573,23,24] white shown at=(-19.5,-52,4.012)
+Unit u187896593 @6,11 | textures/units.png#5417[1026,2185,23,24] white shown at=(-51.5,-36,4.011)
+Unit u187896595 @16,5 | textures/units.png#5473[826,2211,23,24] white shown at=(108.5,60,4.005)
+Unit u187896595 @16,5 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] white shown at=(116,51.5,5.0055)
+Unit u187939037 @16,4 | textures/units.png#1483[276,599,23,24] white shown at=(108.5,76,4.004)
+Unit u187939037 @16,4 > Health | textures/ui.png#55:Healthv2/8.png[189,54,8,7] white shown at=(116,67.5,5.0045)
+Unit u187939039 @16,6 | textures/units.png#1427[476,573,23,24] white shown at=(108.5,44,4.006)
+Unit u187939039 @16,6 > Health | textures/ui.png#56:Healthv2/9.png[135,54,8,7] white shown at=(116,35.5,5.0065)
+Unit u187939039 @16,6 > StatusCorner | textures/ui.png#7:Capturing.png[218,122,8,8] white shown at=(109,36,5.006)
+Unit u187940863 @15,5 | textures/units.png#5417[1026,2185,23,24] white shown at=(92.5,60,4.005)
+Unit u187940863 @15,5 > Health | textures/ui.png#49:Healthv2/2.png[231,11,8,7] white shown at=(100,51.5,5.0055)
+Unit u187940865 @16,1 | textures/units.png#5415[976,2185,23,24] rgba(0.67,0.67,0.67,1) shown at=(108.5,124,4.001)
+Unit u187940866 @12,3 | textures/units.png#5417[1026,2185,23,24] white shown at=(44.5,92,4.003)
+Unit u187941033 @3,17 | textures/units.png#1427[476,573,23,24] white hidden at=(-99.5,-132,4.017)
+Unit u187941036 @4,15 | textures/units.png#1425[426,573,23,24] white shown at=(-83.5,-100,4.015)
+Unit u187941036 @4,15 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] white shown at=(-76,-108.5,5.0155)
+Unit u187941038 @6,13 | textures/units.png#1427[476,573,23,24] white shown at=(-51.5,-68,4.013)
+Unit u187941178 @2,11 | textures/units.png#5417[1026,2185,23,24] white shown at=(-115.5,-36,4.011)
+Unit u187941181 @4,12 | textures/units.png#5471[776,2211,23,24] rgba(0.67,0.67,0.67,1) shown at=(-83.5,-52,4.012)
+Unit u187941181 @4,12 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] white shown at=(-76,-60.5,5.0125)
+Unit u187941516 @15,8 | textures/units.png#1427[476,573,23,24] white shown at=(92.5,12,4.008)
+Unit u187941518 @15,6 | textures/units.png#1427[476,573,23,24] white shown at=(92.5,44,4.006)
+Unit u187941518 @15,6 > Health | textures/ui.png#56:Healthv2/9.png[135,54,8,7] white shown at=(100,35.5,5.0065)
+Unit u187941788 @8,10 | textures/units.png#5458[451,2211,23,24] rgba(0.67,0.67,0.67,1) shown at=(-19.5,-20,4.01)
+Unit u187941793 @9,5 | textures/units.png#5417[1026,2185,23,24] white shown at=(-3.5,60,4.005)
+Unit u187941795 @7,5 | textures/units.png#5417[1026,2185,23,24] white shown at=(-35.5,60,4.005)
+Unit u187942885 @17,10 | textures/units.png#1427[476,573,23,24] white hidden at=(124.5,-20,4.01)
+Unit u187942887 @7,12 | textures/units.png#1483[276,599,23,24] white shown at=(-35.5,-52,4.012)
+Unit u187942888 @9,14 | textures/units.png#1427[476,573,23,24] white hidden at=(-3.5,-84,4.014)
+Unit u187943156 @8,5 | textures/units.png#5523[476,2237,23,24] white shown at=(-19.5,60,4.005)
+Unit u187943158 @5,9 | textures/units.png#5417[1026,2185,23,24] white shown at=(-67.5,-4,4.009)
+Unit u187943159 @4,10 | textures/units.png#5417[1026,2185,23,24] white shown at=(-83.5,-20,4.01)
+Unit u187944008 @11,15 | textures/units.png#1427[476,573,23,24] white hidden at=(28.5,-100,4.015)
+Unit u187944010 @15,10 | textures/units.png#1427[476,573,23,24] white hidden at=(92.5,-20,4.01)
+Unit u187944237 @7,11 | textures/units.png#5567[1576,2237,23,24] rgba(0.67,0.67,0.67,1) shown at=(-35.5,-36,4.011)
+Unit u187944240 @12,1 | textures/units.png#5417[1026,2185,23,24] white shown at=(44.5,124,4.001)
+Unit u187944241 @13,0 | textures/units.png#5417[1026,2185,23,24] white shown at=(60.5,140,4)
+Unit u187944243 @4,3 | textures/units.png#5417[1026,2185,23,24] white shown at=(-83.5,92,4.003)
+Unit u187951552 | textures/units.png#1470[1551,573,23,24] white hidden at=(0,0,0)
+Unit u187951554 @13,15 | textures/units.png#1427[476,573,23,24] white hidden at=(60.5,-100,4.015)
+Unit u187951555 | textures/units.png#1427[476,573,23,24] white hidden at=(0,0,0)
+Unit u187954469 @6,6 | textures/units.png#5567[1576,2237,23,24] rgba(0.67,0.67,0.67,1) shown at=(-51.5,44,4.006)
+Unit u187954482 @5,2 | textures/units.png#5473[826,2211,23,24] white shown at=(-67.5,108,4.002)
+Unit u187954484 @1,7 | textures/units.png#5417[1026,2185,23,24] white shown at=(-131.5,28,4.007)
+Unit u187954489 @2,6 | textures/units.png#5417[1026,2185,23,24] white shown at=(-115.5,44,4.006)
+Unit u187989576 @18,12 | textures/units.png#1579[1076,625,23,24] white hidden at=(140.5,-52,4.012)
+Unit u187989577 | textures/units.png#1427[476,573,23,24] white hidden at=(0,0,0)
+Unit u187989578 | textures/units.png#1427[476,573,23,24] white hidden at=(0,0,0)
+Unit u187989579 @15,16 | textures/units.png#1427[476,573,23,24] white hidden at=(92.5,-116,4.016)
+Unit u187990030 @0,2 | textures/units.png#5473[826,2211,23,24] white shown at=(-147.5,108,4.002)
+Unit u187990063 @1,1 | textures/units.png#5460[501,2211,23,24] white shown at=(-131.5,124,4.001)
+Unit u187990504 @2,0 | textures/units.png#5499[1476,2211,23,24] white shown at=(-115.5,140,4)
+Unit u187991990 @18,18 | textures/units.png#1579[1076,625,23,24] white hidden at=(140.5,-148,4.018)
+Unit u187991994 @17,17 | textures/units.png#1483[276,599,23,24] white hidden at=(124.5,-132,4.017)
+Unit u187991996 @18,16 | textures/units.png#1427[476,573,23,24] white hidden at=(140.5,-116,4.016)
+Unit u187991997 @16,18 | textures/units.png#1427[476,573,23,24] white hidden at=(108.5,-148,4.018)

@@ -1,25 +1,48 @@
 use super::production::BuildableSites;
 use super::{
-    AttackTargets, DropTargets, MoveRange, OfferedActions, PendingMoveDestination, PlayUiPhase,
-    ProposedMovePath,
+    AttackTargets, CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, MoveRange,
+    OfferedActions, PendingMoveDestination, PlaySelectionState, PlayUiPhase, ProposedMovePath,
+    return_to_unit_selected,
 };
-use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{DrawLayer, GameMode, VisualFootprint};
-use crate::features::event_bus::UnitOrder;
+use crate::features::ReducedMotion;
+use crate::features::event_bus::{DestinationRefused, EventSink, UnitOrder};
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
 use crate::visuals::UiAtlas;
-use crate::visuals::course_arrow::{COURSE_ARROW_SPRITE_SIZE, build_course_arrow_spawns};
+use crate::visuals::animation::UnitPathAnimation;
+use crate::visuals::course_arrow::{
+    COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, build_course_arrow_spawns, course_arrow_piece,
+};
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{CarriedBy, GameMap, GraphicalHp};
 use awbrn_content::{UiFrame, UnitOverlay, unit_overlay_spec};
 use awbrn_map::Pos;
 use bevy::prelude::*;
+use std::time::Duration;
 
-pub(crate) const MOVE_RANGE_GLASS_COLOR: Color = Color::srgba(0.18, 0.82, 0.9, 0.28);
+/// The range's glass. Strong enough to tint deep sea and a gray road, which a
+/// lighter wash left looking untouched, and still clear enough to read the
+/// terrain through.
+pub(crate) const MOVE_RANGE_GLASS_COLOR: Color = Color::srgba(0.2, 0.86, 1.0, 0.4);
 
-pub(crate) const MOVE_RANGE_GLASS_LIGHT_EDGE: Color = Color::srgba(0.82, 1.0, 1.0, 0.82);
+pub(crate) const MOVE_RANGE_GLASS_LIGHT_EDGE: Color = Color::srgba(0.86, 1.0, 1.0, 0.95);
 
-pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Color = Color::srgba(0.02, 0.34, 0.42, 0.72);
+/// The bevel's shadow is near-black teal: over sea and shoal, where the light
+/// edge and the fill are close to the water's own blues, the dark side is the
+/// edge that carries.
+pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Color = Color::srgba(0.0, 0.2, 0.28, 0.88);
+
+/// A tile the unit may cross but not stop on, because a unit of its own army
+/// stands there and nothing can be done with it: half the glass, so the
+/// range still reads as one region and the tile does not read as a place to
+/// go.
+const PASS_THROUGH_GLASS_COLOR: Color = Color::srgba(0.2, 0.86, 1.0, 0.14);
+
+/// The pass-through tile's hatching: a line every fourth texel down the tile,
+/// in the glass's light edge.
+const PASS_THROUGH_HATCH_COLOR: Color = Color::srgba(0.86, 1.0, 1.0, 0.7);
+const PASS_THROUGH_HATCH_PITCH: f32 = 4.0;
 
 const MOVE_RANGE_EDGE_WIDTH: f32 = 1.0;
 
@@ -39,8 +62,6 @@ pub(crate) const DARK_EDGE_Z: f32 = LIGHT_EDGE_Z + 0.0005;
 /// alone vanishes over sea, shoal and river, where cargo is often put down.
 const DROP_TARGET_EDGE_WIDTH: f32 = MOVE_RANGE_EDGE_WIDTH * 2.0;
 
-const PROPOSED_PATH_COLOR: Color = Color::srgba(0.88, 1.0, 0.96, 0.96);
-
 /// The base under the cursor has something to build. Gold rather than the
 /// range's cyan or a target's red: it is neither a place a unit may go nor one
 /// it may fire on, and reading it as either would be worse than not seeing it.
@@ -50,17 +71,24 @@ const BUILD_SITE_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.95, 0.74, 0.86);
 
 const BUILD_SITE_GLASS_DARK_EDGE: Color = Color::srgba(0.4, 0.26, 0.0, 0.78);
 
-const ATTACK_TARGET_GLASS_COLOR: Color = Color::srgba(0.92, 0.08, 0.12, 0.38);
+/// A target's glass lies under the unit, so it can be strong: the unit's own
+/// army colors stay whole over it, where a wash laid over the sprite turned
+/// every target the same red.
+const ATTACK_TARGET_GLASS_COLOR: Color = Color::srgba(0.95, 0.1, 0.12, 0.55);
 
-const ATTACK_TARGET_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.64, 0.66, 0.88);
+const ATTACK_TARGET_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.68, 0.7, 0.95);
 
-const ATTACK_TARGET_GLASS_DARK_EDGE: Color = Color::srgba(0.42, 0.01, 0.03, 0.82);
+const ATTACK_TARGET_GLASS_DARK_EDGE: Color = Color::srgba(0.36, 0.0, 0.02, 0.9);
 
-const TARGET_RETICLE_ROTATIONS_PER_SECOND: f32 = 0.5;
+/// How often the reticle breathes out and in. It moves in whole texels and
+/// two steps, so the art never lands between screen pixels.
+const TARGET_RETICLE_BREATHS_PER_SECOND: f32 = 0.8;
 
-const TARGET_RETICLE_PULSES_PER_SECOND: f32 = 0.8;
+/// How far each quarter of the reticle steps out on the out-breath.
+const TARGET_RETICLE_BREATH: f32 = 1.0;
 
-const TARGET_RETICLE_PULSE_SCALE: f32 = 0.1;
+/// The reticle's art, 26 texels square, quartered.
+const TARGET_RETICLE_SIZE: f32 = 26.0;
 
 pub(super) const MOVE_RANGE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
@@ -68,16 +96,21 @@ pub(super) const MOVE_RANGE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
 
+/// A target's edges stand over the unit, above its status marks, so the
+/// frame closes over the sprite.
 const ATTACK_TARGET_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
     z_index: DrawLayer::UNIT + 1,
 };
 
+/// A target's fill lies with the range's glass, under the unit.
+const ATTACK_TARGET_FILL_SIZE: VisualFootprint = MOVE_RANGE_SPRITE_SIZE;
+
 const TARGET_RETICLE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    z_index: DrawLayer::COURSE_ARROW + 1,
+    z_index: DrawLayer::STRIKE_MARK,
 };
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,10 +151,12 @@ pub(crate) fn sync_buildable_site_highlight(
         return;
     };
 
+    let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map);
     spawn_tile_glass(
         &mut commands,
         BuildableSiteHighlight,
-        position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map),
+        center,
+        center,
         TileGlass {
             fill: BUILD_SITE_GLASS_COLOR,
             light_edge: BUILD_SITE_GLASS_LIGHT_EDGE,
@@ -139,16 +174,20 @@ struct TileGlass {
 }
 
 /// One tile of glass framed on its own, lit from the top left.
+///
+/// The fill and the frame can lie at different depths: `fill` and `frame` are
+/// the middle of the same tile at each.
 fn spawn_tile_glass(
     commands: &mut Commands,
     marker: impl Component + Copy,
+    fill: Vec3,
     center: Vec3,
     glass: TileGlass,
 ) {
     commands.spawn((
         marker,
         Sprite::from_color(glass.fill, Vec2::splat(TILE_SIZE)),
-        Transform::from_translation(center),
+        Transform::from_translation(fill),
     ));
     let half = (TILE_SIZE - MOVE_RANGE_EDGE_WIDTH) * 0.5;
     let horizontal = Vec2::new(TILE_SIZE, MOVE_RANGE_EDGE_WIDTH);
@@ -212,10 +251,9 @@ const DROP_GHOST_ALPHA: f32 = 0.6;
 const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
 
 /// That is the course arrow's layer, and the arrow's tip lies on the ghost's
-/// tile, at the same depth: the renderer would draw the two in no set order.
-/// The ghost goes over the tip, by half a row's depth bias so it stays apart
-/// from every other row's.
-const GHOST_OVER_ARROW_Z: f32 = 0.0005;
+/// tile. The ghost stands over the proposed arrow and its casing, and under
+/// the reticle a layer up, row bias and all.
+const GHOST_OVER_ARROW_Z: f32 = 0.6;
 
 /// Where a ghost of a `footprint` sprite stands on `position`.
 fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) -> Vec3 {
@@ -254,11 +292,22 @@ pub(crate) fn sync_move_range_highlights(
 
     for position in positions {
         let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, position, &game_map);
+        let pass_through = move_range.pass_through.contains(&position);
         commands.spawn((
             MoveRangeHighlight,
-            Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
+            Sprite::from_color(
+                if pass_through {
+                    PASS_THROUGH_GLASS_COLOR
+                } else {
+                    MOVE_RANGE_GLASS_COLOR
+                },
+                Vec2::splat(TILE_SIZE),
+            ),
             Transform::from_translation(center),
         ));
+        if pass_through {
+            spawn_hatching(&mut commands, center);
+        }
 
         let neighbors = [
             (
@@ -307,6 +356,23 @@ pub(crate) fn sync_move_range_highlights(
     }
 }
 
+/// Where a pass-through tile's hatching sits: over its glass and under both
+/// of its edges, which it meets at the tile's sides.
+const HATCH_Z: f32 = LIGHT_EDGE_Z * 0.5;
+
+/// Rule a pass-through tile across, a line every few texels.
+fn spawn_hatching(commands: &mut Commands, center: Vec3) {
+    let lines = (TILE_SIZE / PASS_THROUGH_HATCH_PITCH) as usize;
+    for line in 1..lines {
+        let y = TILE_SIZE * 0.5 - line as f32 * PASS_THROUGH_HATCH_PITCH - 0.5;
+        commands.spawn((
+            MoveRangeHighlight,
+            Sprite::from_color(PASS_THROUGH_HATCH_COLOR, Vec2::new(TILE_SIZE, 1.0)),
+            Transform::from_translation(center + Vec3::new(0.0, y, HATCH_Z)),
+        ));
+    }
+}
+
 /// Mark the enemies the selected unit can shoot.
 ///
 /// The marks stand for everywhere the unit could have gone until the player
@@ -349,6 +415,7 @@ pub(crate) fn sync_attack_target_highlights(
         spawn_tile_glass(
             &mut commands,
             AttackTargetHighlight,
+            position_to_world_translation(&ATTACK_TARGET_FILL_SIZE, position, &game_map),
             position_to_world_translation(&ATTACK_TARGET_SPRITE_SIZE, position, &game_map),
             TileGlass {
                 fill: ATTACK_TARGET_GLASS_COLOR,
@@ -420,39 +487,98 @@ pub(crate) fn sync_drop_target_highlights(
     }
 }
 
+/// The order sent and not yet answered by its walk, when it moves a unit.
+fn committed_move<'a>(
+    committed: &'a CommittedCommand,
+    phase: &PlayUiPhase,
+) -> Option<&'a CommittedSnapshot> {
+    committed.0.as_ref().filter(|snapshot| {
+        *phase == PlayUiPhase::AwaitingServer
+            && matches!(
+                snapshot.kind,
+                CommittedKind::Move | CommittedKind::MoveThenUnload { .. }
+            )
+    })
+}
+
+/// Whether the unit of the order last sent has set out on its walk.
+///
+/// The route and the ghost an order was given with stay up while it is on its
+/// way, and give way to the walk itself: the walk draws its own course, and
+/// the ghost fades as the unit arrives. Once set out, the order is not drawn
+/// again, though the board may wait on it a while longer, through the beat
+/// the move ends in.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CommittedWalk {
+    unit: Option<Entity>,
+    set_out: bool,
+}
+
+pub(crate) fn follow_committed_walk(
+    committed: Res<CommittedCommand>,
+    phase: Res<PlayUiPhase>,
+    walkers: Query<(), With<UnitPathAnimation>>,
+    mut walk: ResMut<CommittedWalk>,
+) {
+    let unit = committed_move(&committed, &phase).map(|snapshot| snapshot.unit);
+    let set_out = unit
+        .is_some_and(|unit| (walk.unit == Some(unit) && walk.set_out) || walkers.contains(unit));
+    walk.set_if_neq(CommittedWalk { unit, set_out });
+}
+
+/// Draw the route the unit in hand would take, and keep it up for an order on
+/// its way until the unit sets out along it.
+///
+/// The walk lays down its own course in this one's place, piece for piece the
+/// same, so the arrow the player chose is the arrow the unit follows: nothing
+/// goes out between the press and the first step, and nothing new comes in.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_proposed_path_arrows(
     mut commands: Commands,
     game_map: Res<GameMap>,
     proposed: Res<ProposedMovePath>,
     drop: Res<DropTargets>,
+    committed: Res<CommittedCommand>,
+    phase: Res<PlayUiPhase>,
+    walk: Res<CommittedWalk>,
     ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
-    mut was_hidden: Local<bool>,
+    mut drawn: Local<Vec<Pos>>,
 ) {
     // A drop tile can lie on the route, and the ghost already holds the
     // destination.
-    let hidden = !drop.tiles.is_empty();
-    if !proposed.is_changed() && *was_hidden == hidden {
+    let path: &[Pos] = if !drop.tiles.is_empty() {
+        &[]
+    } else if let Some(snapshot) = committed_move(&committed, &phase) {
+        if walk.set_out { &[] } else { &snapshot.path }
+    } else {
+        &proposed.path
+    };
+    // The arrows go with the board, so a reloaded board draws them again.
+    if *drawn == path && arrows.is_empty() == (path.len() < 2) {
         return;
     }
-    *was_hidden = hidden;
+    drawn.clear();
+    drawn.extend_from_slice(path);
     for entity in &arrows {
         commands.entity(entity).try_despawn();
     }
-    if hidden {
-        return;
+    for spawn in build_course_arrow_spawns(path) {
+        let center =
+            position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, spawn.position, &game_map);
+        for (sprite, transform) in
+            course_arrow_piece(&spawn, center, CourseArrowDepth::PROPOSED, &ui_atlas)
+        {
+            commands.spawn((ProposedPathArrow, sprite, transform));
+        }
     }
-    for spawn in build_course_arrow_spawns(&proposed.path) {
-        let mut sprite = ui_atlas.sprite(spawn.kind.frame());
-        sprite.color = PROPOSED_PATH_COLOR;
-        let mut transform = Transform::from_translation(position_to_world_translation(
-            &COURSE_ARROW_SPRITE_SIZE,
-            spawn.position,
-            &game_map,
-        ));
-        transform.rotation = Quat::from_rotation_z(spawn.rotation_degrees.to_radians());
-        commands.spawn((ProposedPathArrow, sprite, transform));
-    }
+}
+
+/// One quarter of the reticle, and the way it steps out on the out-breath.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ReticleQuarter {
+    rest: Vec3,
+    outward: Vec2,
 }
 
 pub(crate) fn sync_attack_target_reticle(
@@ -472,31 +598,55 @@ pub(crate) fn sync_attack_target_reticle(
         return;
     };
 
-    commands.spawn((
-        AttackTargetReticle,
-        ui_atlas.sprite(UiFrame::EffectsTarget),
-        Transform::from_translation(position_to_world_translation(
-            &TARGET_RETICLE_SPRITE_SIZE,
-            target,
-            &game_map,
-        )),
-    ));
+    // Quartered, so it can breathe in whole texels: each quarter steps out
+    // from the middle and back, and the art is never scaled or turned.
+    let center = position_to_world_translation(&TARGET_RETICLE_SPRITE_SIZE, target, &game_map);
+    let half = TARGET_RETICLE_SIZE * 0.5;
+    for outward in [
+        Vec2::new(-1.0, 1.0),
+        Vec2::new(1.0, 1.0),
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(1.0, -1.0),
+    ] {
+        // The quarter's corner of the art, in texels from its top left, y
+        // down.
+        let min = Vec2::new(
+            if outward.x < 0.0 { 0.0 } else { half },
+            if outward.y > 0.0 { 0.0 } else { half },
+        );
+        let mut sprite = ui_atlas.sprite(UiFrame::EffectsTarget);
+        sprite.rect = Some(Rect::from_corners(min, min + Vec2::splat(half)));
+        let rest = center + (outward * half * 0.5).extend(0.0);
+        commands.spawn((
+            AttackTargetReticle,
+            ReticleQuarter { rest, outward },
+            sprite,
+            Transform::from_translation(rest),
+        ));
+    }
 }
 
-fn apply_attack_target_reticle_pose(elapsed_seconds: f32, transform: &mut Transform) {
-    let rotation = elapsed_seconds * std::f32::consts::TAU * TARGET_RETICLE_ROTATIONS_PER_SECOND;
-    let pulse = (elapsed_seconds * std::f32::consts::TAU * TARGET_RETICLE_PULSES_PER_SECOND).sin();
-    transform.rotation = Quat::from_rotation_z(rotation);
-    transform.scale = Vec3::splat(1.0 + pulse * TARGET_RETICLE_PULSE_SCALE);
+/// Whether the reticle is on its out-breath `elapsed_seconds` into the board's
+/// clock: two steps, out and in, `TARGET_RETICLE_BREATHS_PER_SECOND` times a
+/// second.
+fn reticle_breathes_out(elapsed_seconds: f32) -> bool {
+    (elapsed_seconds * TARGET_RETICLE_BREATHS_PER_SECOND * 2.0) as u64 % 2 == 1
 }
 
 pub(crate) fn animate_attack_target_reticle(
     time: Res<Time>,
-    mut reticles: Query<&mut Transform, With<AttackTargetReticle>>,
+    reduced_motion: Option<Res<ReducedMotion>>,
+    mut quarters: Query<(&ReticleQuarter, &mut Transform)>,
 ) {
-    let elapsed = time.elapsed_secs();
-    for mut transform in &mut reticles {
-        apply_attack_target_reticle_pose(elapsed, &mut transform);
+    // Still, a reticle is whole: the at-rest step is the art as drawn.
+    let out = !reduced_motion.is_some_and(|reduced| reduced.0)
+        && reticle_breathes_out(time.elapsed_secs());
+    let step = if out { TARGET_RETICLE_BREATH } else { 0.0 };
+    for (quarter, mut transform) in &mut quarters {
+        let translation = quarter.rest + (quarter.outward * step).extend(0.0);
+        if transform.translation != translation {
+            transform.translation = translation;
+        }
     }
 }
 
@@ -509,51 +659,210 @@ pub(super) type SelectionMarks = Or<(
     With<DestinationGhost>,
     With<DropTargetHighlight>,
     With<DropAimGhost>,
+    With<RefusalMark>,
 )>;
 
-/// Draw the unit where it would end up, faintly, while the menu is open.
+/// Draw the unit where it would end up, faintly, while the menu is open, and
+/// while the order it was given is on its way.
 ///
 /// `DestinationSelected` used to look almost exactly like `UnitSelected`, which
 /// is what made an accidental commit so cheap to make and so expensive to
-/// discover.
+/// discover. Once the unit sets out the ghost is where it is going, and it
+/// fades over the last tile of the walk, so the unit arrives into it rather
+/// than through it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_destination_ghost(
     mut commands: Commands,
     game_map: Res<GameMap>,
     pending: Res<PendingMoveDestination>,
-    sprites: Query<(&Sprite, &VisualFootprint)>,
-    ghosts: Query<Entity, With<DestinationGhost>>,
+    committed: Res<CommittedCommand>,
+    phase: Res<PlayUiPhase>,
+    walk: Res<CommittedWalk>,
+    units: Query<
+        (&Sprite, &VisualFootprint, Option<&UnitPathAnimation>),
+        Without<DestinationGhost>,
+    >,
+    mut ghosts: Query<(Entity, &mut Sprite), With<DestinationGhost>>,
+    mut shown: Local<Option<(Entity, Pos)>>,
 ) {
-    if !pending.is_changed() {
+    let held = pending
+        .0
+        .as_ref()
+        .map(|pending| (pending.unit, pending.origin, pending.destination))
+        .or_else(|| {
+            committed_move(&committed, &phase)
+                .map(|snapshot| (snapshot.unit, snapshot.origin, snapshot.destination))
+        })
+        .filter(|(_, origin, destination)| origin != destination);
+    let ghost = held.and_then(|(unit, _, destination)| {
+        let (sprite, sprite_size, walking) = units.get(unit).ok()?;
+        let alpha = match walking {
+            Some(walking) if walking.path.len() >= 2 => {
+                let left =
+                    (walking.path.len() - 1) as f32 - walking.motion.distance_at(walking.elapsed);
+                GHOST_ALPHA * left.clamp(0.0, 1.0)
+            }
+            // Arrived: the unit is standing where the ghost stood.
+            _ if walk.set_out && walk.unit == Some(unit) => 0.0,
+            _ => GHOST_ALPHA,
+        };
+        Some((unit, destination, sprite, sprite_size, alpha))
+    });
+    let Some((unit, destination, sprite, sprite_size, alpha)) =
+        ghost.filter(|(.., alpha)| *alpha > 0.0)
+    else {
+        *shown = None;
+        for (entity, _) in &ghosts {
+            commands.entity(entity).try_despawn();
+        }
+        return;
+    };
+
+    // The ghost goes with the board, so a reloaded board draws it again.
+    if *shown == Some((unit, destination)) && !ghosts.is_empty() {
+        for (_, mut ghost) in &mut ghosts {
+            if ghost.color.alpha() != alpha {
+                ghost.color.set_alpha(alpha);
+            }
+        }
         return;
     }
-    for entity in &ghosts {
+    *shown = Some((unit, destination));
+    for (entity, _) in &ghosts {
         commands.entity(entity).try_despawn();
     }
-    let Some(pending) = pending.0.as_ref() else {
-        return;
-    };
-    if pending.destination == pending.origin {
-        return;
-    }
-    let Ok((sprite, sprite_size)) = sprites.get(pending.unit) else {
-        return;
-    };
 
     // The alignment offset that centers a sprite in its cell depends on the
     // sprite's own dimensions, and a unit is 23x24 rather than a 16x16 tile.
     // Taking the size from the unit being depicted is what keeps the ghost on
     // the grid; a constant here drifts the moment any sprite is not tile-sized.
     let mut ghost = sprite.clone();
-    ghost.color = ghost.color.with_alpha(GHOST_ALPHA);
+    ghost.color = ghost.color.with_alpha(alpha);
     commands.spawn((
         DestinationGhost,
         ghost,
-        Transform::from_translation(ghost_translation(
-            sprite_size,
-            pending.destination,
-            &game_map,
-        )),
+        Transform::from_translation(ghost_translation(sprite_size, destination, &game_map)),
     ));
+}
+
+/// A destination the board turned down, being shown where it was.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
+pub struct RefusalMark {
+    /// The board clock when the refusal was made.
+    born: Duration,
+}
+
+/// Destinations turned down this frame, to be marked on the board and told to
+/// the page.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DestinationRefusals(pub(crate) Vec<Pos>);
+
+/// How long a refusal shows, and the stretch in the middle of that it is off:
+/// two flashes, a short one and a long one. Reduced motion shows it the whole
+/// time.
+const REFUSAL_LENGTH: Duration = Duration::from_millis(450);
+const REFUSAL_GAP: (Duration, Duration) = (Duration::from_millis(140), Duration::from_millis(220));
+
+/// The cross, drawn in steps of a texel from one corner to the other.
+const REFUSAL_REACH: i32 = 4;
+const REFUSAL_COLOR: Color = Color::srgb(1.0, 0.22, 0.18);
+const REFUSAL_INK: Color = Color::srgb(0.06, 0.05, 0.08);
+
+/// Over the units and their marks, where a strike's aim is drawn.
+const REFUSAL_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.6;
+const REFUSAL_INK_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.5;
+
+/// Whether a refusal `age` old is lit.
+fn refusal_lit(age: Duration, reduced_motion: bool) -> bool {
+    age < REFUSAL_LENGTH && (reduced_motion || !(REFUSAL_GAP.0..REFUSAL_GAP.1).contains(&age))
+}
+
+/// Mark each destination turned down this frame with a cross, and tell the
+/// page.
+///
+/// A tile in reach that the unit can only pass, under a unit it can neither
+/// join nor board, used to close the press without a word: the
+/// menu that should have opened simply did not, and the unit stayed in hand
+/// as if the press had missed. The press was heard and the answer is no; this
+/// says so on the tile, and the page can say it aloud.
+///
+/// A destination can also be turned down after it was proposed, when the
+/// orders asked for it come back empty; the proposal is then taken back here.
+pub(crate) fn show_refused_destinations(
+    mut commands: Commands,
+    mut selection: PlaySelectionState<'_>,
+    game_map: Res<GameMap>,
+    time: Option<Res<Time>>,
+    sink: Option<Res<EventSink<DestinationRefused>>>,
+    marks: Query<Entity, With<RefusalMark>>,
+) {
+    // One press a frame: the last refusal is the one to show.
+    let Some(tile) = selection.refusals.0.pop() else {
+        return;
+    };
+    selection.refusals.0.clear();
+    if selection
+        .pending_destination
+        .0
+        .as_ref()
+        .is_some_and(|pending| pending.destination == tile)
+    {
+        return_to_unit_selected(&mut selection);
+    }
+    for entity in &marks {
+        commands.entity(entity).try_despawn();
+    }
+    if let Some(sink) = sink.as_deref() {
+        sink.emit(DestinationRefused {
+            x: tile.x,
+            y: tile.y,
+        });
+    }
+
+    let born = time.map(|time| time.elapsed()).unwrap_or_default();
+    let center = tile_center_world_position(tile, &game_map).to_vec2();
+    for step in -REFUSAL_REACH..=REFUSAL_REACH {
+        // The diagonals cross at the middle: one square there, not two.
+        let diagonals = if step == 0 { 1 } else { 2 };
+        let step = step as f32;
+        for at in [Vec2::new(step, step), Vec2::new(step, -step)]
+            .into_iter()
+            .take(diagonals)
+        {
+            commands.spawn((
+                RefusalMark { born },
+                Sprite::from_color(REFUSAL_INK, Vec2::splat(4.0)),
+                Transform::from_translation((center + at).extend(REFUSAL_INK_Z)),
+            ));
+            commands.spawn((
+                RefusalMark { born },
+                Sprite::from_color(REFUSAL_COLOR, Vec2::splat(2.0)),
+                Transform::from_translation((center + at).extend(REFUSAL_Z)),
+            ));
+        }
+    }
+}
+
+pub(crate) fn animate_refusal_marks(
+    mut commands: Commands,
+    time: Res<Time>,
+    reduced_motion: Option<Res<ReducedMotion>>,
+    mut marks: Query<(Entity, &RefusalMark, &mut Visibility)>,
+) {
+    let reduced = reduced_motion.is_some_and(|reduced| reduced.0);
+    for (entity, mark, mut visibility) in &mut marks {
+        let age = time.elapsed().saturating_sub(mark.born);
+        if age >= REFUSAL_LENGTH {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        visibility.set_if_neq(if refusal_lit(age, reduced) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -804,8 +1113,12 @@ mod tests {
         };
         for position in [Pos::new(0, 0), Pos::new(2, 3), Pos::new(4, 4)] {
             let ghost = ghost_translation(&unit, position, map).z;
-            let tip = position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, position, map).z;
+            let tip = CourseArrowDepth::PROPOSED.fill();
             assert!(ghost > tip, "{position:?}: ghost at {ghost}, tip at {tip}");
+            assert!(
+                ghost < f32::from(DrawLayer::STRIKE_MARK),
+                "{position:?}: the reticle stands over the ghost"
+            );
         }
     }
 
@@ -980,23 +1293,566 @@ mod tests {
         assert_eq!(app.world().resource::<ProposedMovePath>().path, traced);
     }
 
-    #[test]
-    fn attack_target_reticle_rotates_and_pulses() {
-        let mut expanded = Transform::default();
-        apply_attack_target_reticle_pose(
-            1.0 / (4.0 * TARGET_RETICLE_PULSES_PER_SECOND),
-            &mut expanded,
-        );
-        assert!(expanded.scale.x > 1.0);
-        assert_ne!(expanded.rotation, Quat::IDENTITY);
+    /// The reticle's four quarters, as (where, turned, scaled), top left
+    /// first.
+    fn reticle_quarters(app: &mut App) -> Vec<(Vec2, Quat, Vec3)> {
+        let mut quarters: Vec<_> = app
+            .world_mut()
+            .query_filtered::<&Transform, With<ReticleQuarter>>()
+            .iter(app.world())
+            .map(|transform| {
+                (
+                    transform.translation.truncate(),
+                    transform.rotation,
+                    transform.scale,
+                )
+            })
+            .collect();
+        quarters.sort_by(|a, b| (-a.0.y, a.0.x).partial_cmp(&(-b.0.y, b.0.x)).unwrap());
+        quarters
+    }
 
-        let mut contracted = Transform::default();
-        apply_attack_target_reticle_pose(
-            3.0 / (4.0 * TARGET_RETICLE_PULSES_PER_SECOND),
-            &mut contracted,
+    /// The reticle breathes out a texel and back, twice a breath, and is never
+    /// turned or scaled: a turned or scaled sprite puts its texels between
+    /// screen pixels, and they crawl.
+    #[test]
+    fn the_reticle_breathes_in_whole_texels_and_never_turns() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        })
+        .insert_resource(Time::<()>::default());
+        app.world_mut()
+            .resource_mut::<ProposedMovePath>()
+            .attack_intent = Some(Pos::new(2, 2));
+        app.update();
+
+        let rest = reticle_quarters(&mut app);
+        assert_eq!(rest.len(), 4);
+        for (at, rotation, scale) in &rest {
+            assert_eq!(*rotation, Quat::IDENTITY);
+            assert_eq!(*scale, Vec3::ONE);
+            // Thirteen texels a side, so the middle is half a texel off the
+            // grid and the edges are on it.
+            assert_eq!((at.x - 0.5).fract(), 0.0, "{at}");
+            assert_eq!((at.y - 0.5).fract(), 0.0, "{at}");
+        }
+
+        let advance = |app: &mut App, seconds: f32| {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f32(seconds));
+            app.update();
+            reticle_quarters(app)
+        };
+        let out = advance(&mut app, 0.7);
+        let outward = [
+            Vec2::new(-1.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+        ];
+        for ((rest, out), outward) in rest.iter().zip(&out).zip(outward) {
+            assert_eq!(out.0 - rest.0, outward, "a texel out, corner first");
+            assert_eq!((out.1, out.2), (Quat::IDENTITY, Vec3::ONE));
+        }
+        assert_eq!(advance(&mut app, 0.6), rest, "and back in");
+
+        app.insert_resource(ReducedMotion(true));
+        assert_eq!(advance(&mut app, 0.6), rest, "still under reduced motion");
+    }
+
+    #[test]
+    fn the_reticle_breathes_twice_a_breath_at_its_rate() {
+        let period = 1.0 / TARGET_RETICLE_BREATHS_PER_SECOND;
+        assert!(!reticle_breathes_out(0.0));
+        assert!(reticle_breathes_out(period * 0.75));
+        assert!(!reticle_breathes_out(period * 1.25));
+    }
+
+    fn count<M: Component>(app: &mut App) -> usize {
+        app.world_mut()
+            .query_filtered::<Entity, With<M>>()
+            .iter(app.world())
+            .count()
+    }
+
+    fn ghost_alpha(app: &mut App) -> Option<f32> {
+        app.world_mut()
+            .query_filtered::<&Sprite, With<DestinationGhost>>()
+            .iter(app.world())
+            .next()
+            .map(|sprite| sprite.color.alpha())
+    }
+
+    /// A tile under a unit of the same army that can neither be joined nor
+    /// boarded is one the unit can only pass. A press on it is turned down
+    /// out loud rather than closing on an empty menu.
+    #[test]
+    fn a_tile_the_unit_can_only_pass_is_refused_and_marked() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(Time::<()>::default());
+        let refused = capture::<DestinationRefused>(&mut app);
+        let recon = spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
         );
-        assert!(contracted.scale.x < 1.0);
-        assert_ne!(contracted.rotation, expanded.rotation);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(0, 0));
+        let range = app.world().resource::<MoveRange>().clone();
+        assert!(
+            range.tiles.contains_key(&Pos::new(1, 0)),
+            "it can be crossed"
+        );
+        assert!(range.tiles.contains_key(&Pos::new(2, 0)));
+        assert_eq!(
+            range.pass_through.iter().copied().collect::<Vec<_>>(),
+            [Pos::new(1, 0)]
+        );
+        // The pass-through tile is drawn as its own kind of glass.
+        let pass_through_glass = app
+            .world_mut()
+            .query_filtered::<&Sprite, With<MoveRangeHighlight>>()
+            .iter(app.world())
+            .filter(|sprite| sprite.color == PASS_THROUGH_GLASS_COLOR)
+            .count();
+        assert_eq!(pass_through_glass, 1);
+
+        click_tile(&mut app, Pos::new(1, 0));
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "the unit stays in hand"
+        );
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.unwrap().entity,
+            recon
+        );
+        assert!(app.world().resource::<PendingMoveDestination>().0.is_none());
+        // Two diagonals of nine squares crossing on one, in ink and in red.
+        assert_eq!(count::<RefusalMark>(&mut app), 2 * 17, "the tile is marked");
+        let mut squares: Vec<_> = app
+            .world_mut()
+            .query_filtered::<&Transform, With<RefusalMark>>()
+            .iter(app.world())
+            .map(|transform| transform.translation.to_array().map(f32::to_bits))
+            .collect();
+        squares.sort();
+        squares.dedup();
+        assert_eq!(squares.len(), 2 * 17, "no square drawn twice");
+        assert_eq!(
+            *refused.lock().unwrap(),
+            [DestinationRefused { x: 1, y: 0 }],
+            "and the page is told"
+        );
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(REFUSAL_LENGTH);
+        app.update();
+        assert_eq!(count::<RefusalMark>(&mut app), 0, "the mark is brief");
+    }
+
+    /// A damaged unit of the same kind can be joined, so its tile is a
+    /// destination like any other, not one the unit can only pass.
+    #[test]
+    fn a_unit_that_can_be_joined_is_not_passed_over() {
+        let mut app = friendly_board(6, 1);
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let damaged = spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut().entity_mut(damaged).insert(TestHp(40));
+
+        click_tile(&mut app, Pos::new(0, 0));
+        let range = app.world().resource::<MoveRange>().clone();
+        assert!(range.tiles.contains_key(&Pos::new(1, 0)));
+        assert!(range.pass_through.is_empty(), "{:?}", range.pass_through);
+    }
+
+    /// A tile the unit could only pass when it was picked up is a destination
+    /// once the unit in the way has left it: the orders judge it now.
+    #[test]
+    fn a_tile_left_by_the_unit_in_the_way_is_no_longer_refused() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(Time::<()>::default());
+        app.world_mut().insert_resource(
+            EventSink::<crate::features::event_bus::UnitActionsChanged>::new(|_| {}),
+        );
+        let refused = capture::<DestinationRefused>(&mut app);
+        let recon = spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let blocker = spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(0, 0));
+        assert!(
+            app.world()
+                .resource::<MoveRange>()
+                .pass_through
+                .contains(&Pos::new(1, 0))
+        );
+
+        // Moved by the same player in another session.
+        app.world_mut()
+            .entity_mut(blocker)
+            .insert(awbrn_bevy::MapPosition::from(Pos::new(3, 0)));
+        click_tile(&mut app, Pos::new(1, 0));
+
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        let pending = app.world().resource::<PendingMoveDestination>().0.clone();
+        let pending = pending.unwrap();
+        assert_eq!((pending.unit, pending.destination), (recon, Pos::new(1, 0)));
+        assert_eq!(count::<RefusalMark>(&mut app), 0);
+        assert!(refused.lock().unwrap().is_empty());
+    }
+
+    /// A refusal one press leaves is not taken for the answer to a later
+    /// press in the same frame, by another unit, on the same tile.
+    #[test]
+    fn a_refusal_is_not_another_presss_answer() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(Time::<()>::default());
+        app.world_mut().insert_resource(
+            EventSink::<crate::features::event_bus::UnitActionsChanged>::new(|_| {}),
+        );
+        let refused = capture::<DestinationRefused>(&mut app);
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let damaged = spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        app.world_mut().entity_mut(damaged).insert(TestHp(40));
+        let tank = spawn_unit(
+            &mut app,
+            Pos::new(4, 0),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(0, 0));
+        assert!(
+            app.world()
+                .resource::<MoveRange>()
+                .pass_through
+                .contains(&Pos::new(1, 0)),
+            "the infantry can only pass the tank"
+        );
+
+        // Three presses in one frame: the infantry's refused one, the other
+        // tank picked up, and its join.
+        sync_test_observation(&mut app);
+        for tile in [Pos::new(1, 0), Pos::new(4, 0), Pos::new(1, 0)] {
+            let tap = gesture(
+                &app,
+                crate::features::input::PointerGestureKind::Tap,
+                Some(tile),
+            );
+            app.world_mut()
+                .resource_mut::<Messages<crate::features::input::PointerGesture>>()
+                .write(tap);
+        }
+        app.update();
+
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        let pending = app.world().resource::<PendingMoveDestination>().0.clone();
+        let pending = pending.unwrap();
+        assert_eq!((pending.unit, pending.destination), (tank, Pos::new(1, 0)));
+        assert_eq!(count::<RefusalMark>(&mut app), 0);
+        assert!(refused.lock().unwrap().is_empty());
+    }
+
+    /// A destination proposed, whose orders come back empty, is taken back
+    /// and refused as one the field already knew it could only pass.
+    #[test]
+    fn a_destination_with_no_orders_is_taken_back_and_refused() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(Time::<()>::default());
+        app.world_mut().insert_resource(
+            EventSink::<crate::features::event_bus::UnitActionsChanged>::new(|_| {}),
+        );
+        let refused = capture::<DestinationRefused>(&mut app);
+        let recon = spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        click_tile(&mut app, Pos::new(0, 0));
+        // As if the selection had not seen the tile for what it is: the press
+        // proposes it, and only the menu finds nothing to offer.
+        app.world_mut()
+            .resource_mut::<MoveRange>()
+            .pass_through
+            .clear();
+        click_tile(&mut app, Pos::new(1, 0));
+
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.unwrap().entity,
+            recon
+        );
+        assert!(app.world().resource::<PendingMoveDestination>().0.is_none());
+        assert!(count::<RefusalMark>(&mut app) > 0);
+        assert_eq!(
+            *refused.lock().unwrap(),
+            [DestinationRefused { x: 1, y: 0 }]
+        );
+    }
+
+    /// Reading the board stops the play systems, the mark's clock among them,
+    /// so the mark goes with the rest of the selection rather than stay lit
+    /// on the board being read.
+    #[test]
+    fn a_refusal_goes_when_the_board_is_taken_for_reading() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(Time::<()>::default());
+        spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 0),
+            awbrn_types::Unit::Recon,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(0, 0));
+        click_tile(&mut app, Pos::new(1, 0));
+        assert!(count::<RefusalMark>(&mut app) > 0);
+        // One left to show, as if pressed on the frame the reading starts.
+        app.world_mut()
+            .resource_mut::<DestinationRefusals>()
+            .0
+            .push(Pos::new(1, 0));
+
+        app.world_mut()
+            .write_message(crate::modes::play::review::BoardReviewEntered);
+        app.update();
+        app.update();
+
+        assert_eq!(count::<RefusalMark>(&mut app), 0);
+        assert!(app.world().resource::<DestinationRefusals>().0.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_flashes_twice_or_holds_still() {
+        let at = Duration::from_millis;
+        assert!(refusal_lit(at(0), false));
+        assert!(!refusal_lit(at(180), false));
+        assert!(refusal_lit(at(300), false));
+        assert!(!refusal_lit(REFUSAL_LENGTH, false));
+        for ms in [0, 180, 300] {
+            assert!(refusal_lit(at(ms), true), "{ms} ms, reduced motion");
+        }
+    }
+
+    /// The route and the ghost a move was ordered with stay up while the order
+    /// is on its way, give way to the walk the moment it sets out, and the
+    /// ghost fades as the unit arrives into it.
+    #[test]
+    fn an_ordered_route_hands_over_to_its_walk() {
+        let mut app = friendly_board(6, 1);
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        });
+        capture::<crate::features::event_bus::UnitActionsChanged>(&mut app);
+        capture::<crate::features::event_bus::MoveCommandRequested>(&mut app);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(0, 0),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        // The ghost is a copy of the unit's own sprite.
+        app.world_mut().entity_mut(unit).insert((
+            Sprite::from_color(Color::WHITE, Vec2::new(23.0, 24.0)),
+            VisualFootprint {
+                width: 23.0,
+                height: 24.0,
+                z_index: DrawLayer::UNIT,
+            },
+        ));
+        click_tile(&mut app, Pos::new(0, 0));
+        click_tile(&mut app, Pos::new(2, 0));
+        let arrows = |app: &mut App| {
+            let mut arrows: Vec<Entity> = app
+                .world_mut()
+                .query_filtered::<Entity, With<ProposedPathArrow>>()
+                .iter(app.world())
+                .collect();
+            arrows.sort();
+            arrows
+        };
+        let proposed = arrows(&mut app);
+        assert_eq!(proposed.len(), 2 * 5, "two pieces, each cased");
+        assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+
+        let wait = app
+            .world()
+            .resource::<OfferedActions>()
+            .0
+            .iter()
+            .position(|option| option.name == "Wait")
+            .expect("Wait is offered");
+        app.world_mut()
+            .resource_mut::<Messages<crate::modes::play::UnitActionChosen>>()
+            .write(crate::modes::play::UnitActionChosen { index: wait });
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+        assert_eq!(arrows(&mut app), proposed, "the same arrow, untouched");
+        assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+
+        // The order lands and the unit sets out.
+        let path = vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)];
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(UnitPathAnimation::new(path).unwrap());
+        app.update();
+        assert!(arrows(&mut app).is_empty(), "the walk draws its own course");
+        assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+
+        // Half a tile out, the ghost is half gone.
+        let mut walk = app.world_mut().get_mut::<UnitPathAnimation>(unit).unwrap();
+        let end = walk.total_duration;
+        walk.elapsed = (0..=1000)
+            .map(|step| end.mul_f32(step as f32 / 1000.0))
+            .find(|at| walk.motion.distance_at(*at) >= 1.5)
+            .unwrap();
+        app.update();
+        let alpha = ghost_alpha(&mut app).unwrap();
+        assert!((alpha - GHOST_ALPHA * 0.5).abs() < 0.02, "{alpha}");
+
+        // Arrived, and still waiting on the beat: nothing of the order shows.
+        app.world_mut()
+            .entity_mut(unit)
+            .remove::<UnitPathAnimation>();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::AwaitingServer
+        );
+        assert_eq!(ghost_alpha(&mut app), None);
+        assert!(arrows(&mut app).is_empty());
+    }
+
+    /// A target's glass lies under the unit and its frame over it.
+    #[test]
+    fn a_targets_fill_lies_under_the_unit_and_its_frame_over_it() {
+        let mut app = friendly_board(5, 3);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(3, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            Some(99),
+        );
+        click_tile(&mut app, Pos::new(1, 1));
+        let glass: Vec<(Option<Vec2>, f32)> = app
+            .world_mut()
+            .query_filtered::<(&Sprite, &Transform), With<AttackTargetHighlight>>()
+            .iter(app.world())
+            .map(|(sprite, transform)| (sprite.custom_size, transform.translation.z))
+            .collect();
+        assert_eq!(glass.len(), 5);
+        let unit = f32::from(DrawLayer::UNIT);
+        for (size, z) in glass {
+            if size == Some(Vec2::splat(TILE_SIZE)) {
+                assert!(z < unit, "the fill at {z}");
+            } else {
+                assert!(z > unit + 1.0, "an edge at {z}, over the unit's marks");
+            }
+        }
     }
 
     /// The board says a base is free before the player has to ask it.

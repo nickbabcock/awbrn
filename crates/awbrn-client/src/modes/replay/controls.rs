@@ -1,7 +1,8 @@
 use crate::features::event_bus::{EventSink, ReplayViewpointChanged, js_player_id};
 use crate::loading::LoadedReplay;
+use crate::modes::replay::beats::FinishPresentation;
 use crate::modes::replay::navigation::action_requires_path_animation;
-use crate::modes::replay::presentation::{ReplayAdvanceLock, ReplaySeekCommand, ReplayTurnCommand};
+use crate::modes::replay::presentation::{ReplaySeekCommand, ReplayTurnCommand};
 use crate::modes::replay::state::ReplayControlState;
 use awbrn_bevy::replay::{ReplayState, ReplayViewpoint};
 use awvm::semantic::PlayerId;
@@ -13,13 +14,6 @@ pub(crate) enum ReplayAdvanceResult {
     Advanced,
     AdvancedWithLock,
     Exhausted,
-}
-
-impl ReplayAdvanceResult {
-    /// Whether the action being presented holds the archive until it is done.
-    pub(crate) fn is_locked(self) -> bool {
-        matches!(self, Self::AdvancedWithLock)
-    }
 }
 
 pub(crate) fn advance_replay_action(
@@ -53,14 +47,12 @@ pub(crate) fn handle_replay_controls(
     mut replay_control: Local<ReplayControlState>,
     mut replay_state: ResMut<ReplayState>,
     loaded_replay: Res<LoadedReplay>,
-    replay_lock: Res<ReplayAdvanceLock>,
     viewpoint_params: (
         ResMut<awbrn_bevy::replay::ReplayViewpoint>,
         Res<awbrn_bevy::replay::ReplayPlayerRegistry>,
     ),
 ) {
     let (mut viewpoint, registry) = viewpoint_params;
-    let mut replay_blocked = replay_lock.is_active();
 
     for event in keyboard_input.read() {
         if event.state != ButtonState::Pressed {
@@ -71,32 +63,28 @@ pub(crate) fn handle_replay_controls(
         }
 
         match event.key_code {
+            // A press while an action is shown finishes it at once and then
+            // does what it asks, so no press is lost and a held key steps on.
             KeyCode::ArrowLeft => {
-                if replay_blocked || replay_state.next_action_index == 0 {
+                if replay_state.next_action_index == 0 {
                     continue;
                 }
 
+                commands.queue(FinishPresentation);
                 commands.queue(ReplaySeekCommand {
                     target_index: replay_state.next_action_index - 1,
                 });
                 replay_control.suppress_exhausted_repeat = false;
             }
             KeyCode::ArrowRight => {
-                if replay_blocked {
-                    continue;
-                }
-
                 if event.repeat && replay_control.suppress_exhausted_repeat {
                     continue;
                 }
 
+                commands.queue(FinishPresentation);
                 match advance_replay_action(&mut commands, &mut replay_state, &loaded_replay) {
-                    ReplayAdvanceResult::Advanced => {
+                    ReplayAdvanceResult::Advanced | ReplayAdvanceResult::AdvancedWithLock => {
                         replay_control.suppress_exhausted_repeat = false;
-                    }
-                    ReplayAdvanceResult::AdvancedWithLock => {
-                        replay_control.suppress_exhausted_repeat = false;
-                        replay_blocked = true;
                     }
                     ReplayAdvanceResult::Exhausted => {
                         info!("Reached the end of the replay turns");
@@ -203,6 +191,7 @@ mod tests {
     use super::*;
     use crate::loading::apply_replay_building_overrides;
     use crate::modes::replay::bootstrap::initialize_loaded_replay_world;
+    use crate::modes::replay::presentation::ReplayAdvanceLock;
     use crate::modes::replay::timeline::{
         ReplayNavigate, ReplayOutline, ReplayTarget, handle_replay_navigation,
     };
@@ -292,8 +281,10 @@ mod tests {
         assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
     }
 
+    /// A press while a move is shown finishes it and steps on, so every
+    /// press counts.
     #[test]
-    fn replay_move_action_blocks_additional_presses_in_same_frame() {
+    fn replay_presses_during_a_shown_move_each_step() {
         let mut app = replay_controls_test_app_with_actions(vec![
             test_move_action(),
             test_replay_action(),
@@ -305,7 +296,7 @@ mod tests {
         send_key_event(&mut app, KeyCode::ArrowRight, ButtonState::Pressed, true);
         app.update();
 
-        assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
+        assert_eq!(app.world().resource::<ReplayState>().next_action_index, 3);
     }
 
     #[test]
@@ -344,8 +335,9 @@ mod tests {
         assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
     }
 
+    /// A step back during a watched step finishes the step, then rewinds.
     #[test]
-    fn replay_left_repeat_is_ignored_while_advance_is_locked() {
+    fn replay_left_during_a_watched_step_finishes_it_then_rewinds() {
         let (mut app, replay) = replay_rewind_controls_test_app();
         for index in 0..replay.turns.len() {
             ReplayTurnCommand { index }.apply(app.world_mut());
@@ -361,7 +353,8 @@ mod tests {
         send_key_event(&mut app, KeyCode::ArrowLeft, ButtonState::Pressed, true);
         app.update();
 
-        assert_eq!(app.world().resource::<ReplayState>().next_action_index, 2);
+        assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
+        assert!(!app.world().resource::<ReplayAdvanceLock>().is_active());
     }
 
     #[test]
@@ -461,6 +454,305 @@ mod tests {
                 world.resource::<GameMap>(),
             ),
             "the walker stands on its tile rather than part-way along the walk"
+        );
+    }
+
+    /// A move's course is framed only for a mover the viewer sees.
+    #[test]
+    fn an_archived_move_is_framed_only_for_a_mover_in_sight() {
+        let action = test_move_action();
+        assert_eq!(
+            crate::modes::replay::beats::archived_action_tiles(&action, None, |_| true),
+            [awbrn_map::Pos::new(2, 2), awbrn_map::Pos::new(3, 2)]
+        );
+        assert!(
+            crate::modes::replay::beats::archived_action_tiles(&action, None, |_| false).is_empty()
+        );
+    }
+
+    /// A line picked in the log does not frame the course of a unit that
+    /// crossed tiles in sight unseen, such as a submerged Sub: the camera
+    /// going there would give it away.
+    #[test]
+    fn a_log_line_does_not_frame_a_hidden_movers_course() {
+        let framed = |mover_seen: bool| {
+            let mut world = World::new();
+            let mut map = GameMap::default();
+            map.set(AwbrnMap::new(
+                awbrn_map::Dimensions::new(30, 30),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.insert_resource(crate::core::view::Viewport::from_physical(64, 64, 1.0));
+            world.insert_resource(crate::core::view::ViewTransform {
+                center: Vec2::new(200.0, -200.0),
+                scale: 1.0,
+            });
+            world.init_resource::<Messages<crate::features::CameraCommand>>();
+            world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
+                AwbwReplay {
+                    games: Vec::new(),
+                    turns: vec![test_move_action()],
+                },
+            )));
+            world.init_resource::<StrongIdMap<UnitId>>();
+            world.spawn(UnitId(awvm::semantic::UnitId::new(1)));
+            let mut viewer = crate::features::visibility::ViewerVisibility::default();
+            viewer.reset(true, awbrn_map::Dimensions::new(30, 30));
+            for x in 0..30 {
+                for y in 0..30 {
+                    viewer.set_tile_visible(awbrn_map::Pos::new(x, y));
+                }
+            }
+            if mover_seen {
+                viewer.set_unit_visible(awvm::semantic::UnitId::new(1));
+            }
+            world.insert_resource(viewer);
+
+            crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
+            world
+                .resource_mut::<Messages<crate::features::CameraCommand>>()
+                .drain()
+                .count()
+        };
+        assert_eq!(framed(true), 1);
+        assert_eq!(framed(false), 0);
+    }
+
+    /// A mover gone from the board by the time its line is picked, such as a
+    /// submerged Sub the counter sank, is framed only for a viewer the
+    /// archive showed it to as it moved.
+    #[test]
+    fn a_log_line_frames_a_gone_mover_only_for_a_viewer_shown_it() {
+        use awbrn_bevy::replay::ReplayViewpoint;
+        use awbw_replay::Hidden;
+        use awbw_replay::turn_models::TargetedPlayer;
+
+        let framed = |viewpoint: ReplayViewpoint| {
+            let Action::Move(mut move_action) = test_move_action() else {
+                unreachable!()
+            };
+            let shown = move_action
+                .unit
+                .swap_remove(&TargetedPlayer::Global)
+                .unwrap();
+            move_action.unit = [
+                (TargetedPlayer::Player(AwbwGamePlayerId::new(1)), shown),
+                (
+                    TargetedPlayer::Player(AwbwGamePlayerId::new(2)),
+                    Hidden::Hidden,
+                ),
+            ]
+            .into();
+            let mut world = World::new();
+            let mut map = GameMap::default();
+            map.set(AwbrnMap::new(
+                awbrn_map::Dimensions::new(30, 30),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.insert_resource(crate::core::view::Viewport::from_physical(64, 64, 1.0));
+            world.insert_resource(crate::core::view::ViewTransform {
+                center: Vec2::new(200.0, -200.0),
+                scale: 1.0,
+            });
+            world.init_resource::<Messages<crate::features::CameraCommand>>();
+            world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
+                AwbwReplay {
+                    games: Vec::new(),
+                    turns: vec![Action::Move(move_action)],
+                },
+            )));
+            // The mover is no longer on the board.
+            world.init_resource::<StrongIdMap<UnitId>>();
+            world.insert_resource(viewpoint);
+            crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
+            world
+                .resource_mut::<Messages<crate::features::CameraCommand>>()
+                .drain()
+                .count()
+        };
+        assert_eq!(framed(seat("1")), 1);
+        assert_eq!(framed(seat("2")), 0);
+        assert_eq!(framed(ReplayViewpoint::Spectator), 1);
+    }
+
+    /// A world for picking a log line as `viewpoint`, on a map the viewer
+    /// sees all of, with `units` on the board and seen there.
+    fn log_viewer_world(viewpoint: awbrn_bevy::replay::ReplayViewpoint, units: &[u32]) -> World {
+        let mut world = World::new();
+        world.insert_resource(viewpoint);
+        world.init_resource::<StrongIdMap<UnitId>>();
+        let mut viewer = crate::features::visibility::ViewerVisibility::default();
+        viewer.reset(true, awbrn_map::Dimensions::new(30, 30));
+        for x in 0..30 {
+            for y in 0..30 {
+                viewer.set_tile_visible(awbrn_map::Pos::new(x, y));
+            }
+        }
+        for &unit in units {
+            let id = awvm::semantic::UnitId::new(unit);
+            world.spawn(UnitId(id));
+            viewer.set_unit_visible(id);
+        }
+        world.insert_resource(viewer);
+        world
+    }
+
+    fn seat(id: &str) -> awbrn_bevy::replay::ReplayViewpoint {
+        awbrn_bevy::replay::ReplayViewpoint::Player(awvm::semantic::PlayerId::from(id))
+    }
+
+    /// A Sub that crossed the sea submerged and surfaced beside the viewer's
+    /// ship is framed where it surfaced: its owner's row shows its whole
+    /// route, but the viewer's shows only the end of it.
+    #[test]
+    fn a_log_line_frames_only_the_course_the_viewer_was_shown() {
+        use awbw_replay::turn_models::{PathTile, TargetedPlayer};
+
+        let Action::Move(mut move_action) = test_move_action() else {
+            unreachable!()
+        };
+        let shown = move_action
+            .unit
+            .swap_remove(&TargetedPlayer::Global)
+            .unwrap();
+        let owner = TargetedPlayer::Player(AwbwGamePlayerId::new(1));
+        let watcher = TargetedPlayer::Player(AwbwGamePlayerId::new(2));
+        move_action.unit = [(owner, shown.clone()), (watcher, shown)].into();
+        let course = |seen: [bool; 3]| {
+            seen.into_iter()
+                .zip(2..)
+                .map(|(unit_visible, x)| PathTile {
+                    unit_visible,
+                    x,
+                    y: 2,
+                })
+                .collect::<Vec<_>>()
+        };
+        move_action.paths = [
+            (owner, course([true; 3])),
+            (watcher, course([false, false, true])),
+        ]
+        .into();
+        let action = Action::Move(move_action);
+
+        let tiles = |viewpoint| {
+            let world = log_viewer_world(viewpoint, &[1]);
+            crate::modes::replay::timeline::viewer_action_tiles(&world, &action)
+        };
+        let at = |x| awbrn_map::Pos::new(x, 2);
+        assert_eq!(tiles(seat("2")), [at(4)]);
+        assert_eq!(tiles(seat("1")), [at(2), at(3), at(4)]);
+        assert_eq!(
+            tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator),
+            [at(2), at(3), at(4)]
+        );
+    }
+
+    /// A mover hidden in the row for everyone and shown in the viewer's own
+    /// is framed along the course in the viewer's row, the one shown with it.
+    #[test]
+    fn a_log_line_frames_the_course_shown_with_the_mover() {
+        use awbw_replay::turn_models::{PathTile, TargetedPlayer};
+
+        let Action::Move(mut move_action) = test_move_action() else {
+            unreachable!()
+        };
+        let shown = move_action
+            .unit
+            .swap_remove(&TargetedPlayer::Global)
+            .unwrap();
+        let watcher = TargetedPlayer::Player(AwbwGamePlayerId::new(2));
+        move_action.unit = [
+            (TargetedPlayer::Global, awbw_replay::Hidden::Hidden),
+            (watcher, shown),
+        ]
+        .into();
+        let course = |y| {
+            (2..5)
+                .map(|x| PathTile {
+                    unit_visible: true,
+                    x,
+                    y,
+                })
+                .collect::<Vec<_>>()
+        };
+        move_action.paths = [(TargetedPlayer::Global, course(5)), (watcher, course(2))].into();
+        let action = Action::Move(move_action);
+
+        let world = log_viewer_world(seat("2"), &[1]);
+        let at = |x| awbrn_map::Pos::new(x, 2);
+        assert_eq!(
+            crate::modes::replay::timeline::viewer_action_tiles(&world, &action),
+            [at(2), at(3), at(4)]
+        );
+    }
+
+    /// A shot at a unit hidden from the viewer, in a match of three, frames
+    /// the attacker they saw fire and not the tile of the unit it hit.
+    #[test]
+    fn a_log_line_does_not_frame_a_defender_hidden_from_the_viewer() {
+        use awbw_replay::Masked;
+        use awbw_replay::turn_models::{
+            CombatInfo, CombatInfoVision, CombatUnit, CopValueInfo, CopValues, FireAction,
+            TargetedPlayer,
+        };
+
+        let unit = |id: u32, x: u32, y: u32| {
+            Masked::Visible(CombatUnit {
+                units_ammo: 0,
+                units_hit_points: None,
+                units_id: awbw_replay::AwbwUnitId::new(id),
+                units_x: x,
+                units_y: y,
+            })
+        };
+        let row = |id: u32, defender: Masked<CombatUnit>| {
+            (
+                TargetedPlayer::Player(AwbwGamePlayerId::new(id)),
+                CombatInfoVision {
+                    has_vision: true,
+                    combat_info: CombatInfo {
+                        attacker: unit(1, 1, 1),
+                        defender,
+                    },
+                },
+            )
+        };
+        let cop = |id: u32| CopValueInfo {
+            player_id: AwbwGamePlayerId::new(id),
+            cop_value: 0,
+            tag_value: None,
+        };
+        let action = Action::Fire {
+            move_action: None,
+            fire_action: FireAction {
+                combat_info_vision: [
+                    row(1, unit(2, 5, 5)),
+                    row(3, unit(2, 5, 5)),
+                    row(2, Masked::Masked),
+                ]
+                .into(),
+                cop_values: CopValues {
+                    attacker: cop(1),
+                    defender: cop(3),
+                },
+                eliminated: None,
+            },
+        };
+
+        let tiles = |viewpoint, units: &[u32]| {
+            let world = log_viewer_world(viewpoint, units);
+            crate::modes::replay::timeline::viewer_action_tiles(&world, &action)
+        };
+        let attacker = awbrn_map::Pos::new(1, 1);
+        let defender = awbrn_map::Pos::new(5, 5);
+        assert_eq!(tiles(seat("2"), &[1]), [attacker]);
+        assert_eq!(tiles(seat("1"), &[1, 2]), [attacker, defender]);
+        assert_eq!(
+            tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator, &[1, 2]),
+            [attacker, defender]
         );
     }
 

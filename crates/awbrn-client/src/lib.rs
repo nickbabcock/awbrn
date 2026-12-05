@@ -16,11 +16,11 @@ pub mod visuals;
 pub use awbrn_plugin::AwbrnPlugin;
 pub use bevy_adapter::BoardCamera;
 pub use features::event_bus::{
-    AttackPreviewChanged, BoardView, DeleteUnitCommandRequested, EndTurnRequested, EventSink,
-    HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout, MapDimensions,
-    MoveCommandRequested, NewDay, PlayerRosterEntry, PlayerRosterSnapshot, PlayerRosterStats,
-    PostMoveAction, ProductionOption, ProductionOptionsChanged, ProductionSite, ReplayLoaded,
-    ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged, ScreenPoint,
+    AttackPreviewChanged, BoardView, DeleteUnitCommandRequested, DestinationRefused,
+    EndTurnRequested, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout,
+    MapDimensions, MoveCommandRequested, NewDay, PlayerRosterEntry, PlayerRosterSnapshot,
+    PlayerRosterStats, PostMoveAction, ProductionOption, ProductionOptionsChanged, ProductionSite,
+    ReplayLoaded, ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged, ScreenPoint,
     TileHoverChanged, TileRect, TileSelected, TileSize, TurnReadinessChanged, UnitActionOption,
     UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved, UnitOrder,
     UnloadCommandRequested,

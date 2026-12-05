@@ -27,6 +27,9 @@ impl DrawLayer {
     /// Marks that sit above the units and their HP digits, such as the aim
     /// point of an area strike.
     pub const STRIKE_MARK: i8 = 6;
+    /// The marks an action is shown with: a traveling reticle, the flash a
+    /// shot lands with, an explosion, a capture count.
+    pub const ACTION_EFFECT: i8 = 7;
     pub const CURSOR: i8 = 10;
 }
 

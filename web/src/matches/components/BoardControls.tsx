@@ -7,6 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -24,6 +25,16 @@ import { figureStyles } from "#/ui/Figure.tsx";
 import { IconBack, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
+  cssUnitStep,
+  deviceGrid,
+  OPENING_LAYOUT,
+  phoneTableLayout,
+  tableLayout,
+  type DeviceGrid,
+  type TableLayout,
+  type TableMeasure,
+} from "#/matches/components/table_layout.ts";
+import {
   followBoardView,
   openWholeMap,
   SCALE_EPSILON,
@@ -36,8 +47,6 @@ export const TILE_PX = 16;
 export const OPENING_SCALE = 2;
 /** The furthest a desktop board opens: the engine's own zoom limit. */
 const MAX_OPENING_SCALE = 4;
-/** Each zoom key steps by the same factor the wheel and pinch use. */
-const ZOOM_STEP = 1.25;
 
 /** How much of the board the camera shows, read from the engine's `BoardView`. */
 export function useBoardView() {
@@ -52,6 +61,40 @@ export function useBoardView() {
     /** True while every tile of the map is inside the canvas. */
     mapFits: viewHoldsMap(bv),
   };
+}
+
+/**
+ * The board's map size in tiles, or null before the engine reports a view.
+ * Unlike `useBoardView`, a page that reads only this is not drawn again for
+ * every camera frame.
+ */
+export function useBoardMap(): { width: number; height: number } | null {
+  const width = useGameStore((state) => state.boardView?.map.width ?? null);
+  const height = useGameStore((state) => state.boardView?.map.height ?? null);
+  return useMemo(
+    () => (width === null || height === null ? null : { width, height }),
+    [width, height],
+  );
+}
+
+/** True while every tile of the map is inside the canvas; read once per change. */
+export function useMapFits(): boolean {
+  return useGameStore((state) => state.boardView !== null && viewHoldsMap(state.boardView));
+}
+
+/** The board's scale, or null before the engine reports a view. */
+export function useBoardScale(): number | null {
+  return useGameStore((state) => state.boardView?.scale ?? null);
+}
+
+/** The scale the whole map fits the board at, or null before a view. */
+export function useBoardFitScale(): number | null {
+  return useGameStore((state) => state.boardView?.fitScale ?? null);
+}
+
+/** True once the engine has reported its first view of the board. */
+export function useHasBoardView(): boolean {
+  return useGameStore((state) => state.boardView !== null);
 }
 
 function viewHoldsMap(bv: BoardView): boolean {
@@ -142,8 +185,9 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
   const view = useBoardView();
   const whole = useWholeMap(runner);
   const scale = view.bv?.scale ?? OPENING_SCALE;
-  const zoom = (factor: number) => {
-    void runner.zoomBy(factor).catch((error: unknown) => {
+  // The engine owns the zoom stops and reports where it lands in `scale`.
+  const zoom = (steps: number) => {
+    void runner.zoomStep(steps).catch((error: unknown) => {
       console.error("Error zooming the board:", error);
     });
   };
@@ -156,7 +200,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
           isDisabled={!view.canZoomOut}
           isIconOnly
           label="Zoom out"
-          onClick={() => zoom(1 / ZOOM_STEP)}
+          onClick={() => zoom(-1)}
           tooltip="Zoom out (-)"
           variant="ghost-on-ink"
           xstyle={styles.key}
@@ -170,7 +214,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
           isDisabled={!view.canZoomIn}
           isIconOnly
           label="Zoom in"
-          onClick={() => zoom(ZOOM_STEP)}
+          onClick={() => zoom(1)}
           tooltip="Zoom in (=)"
           variant="ghost-on-ink"
           xstyle={styles.key}
@@ -419,24 +463,7 @@ export function FirstTouchHint({ children }: { children: ReactNode }) {
   );
 }
 
-export type TableMode = "pending" | "dock" | "gather" | "none" | "phone";
-
-export interface TableLayout {
-  mode: TableMode;
-  /** The scale the board opens at. */
-  scale: number;
-  /** The canvas box, or null to fill the table. */
-  box: { width: number; height: number } | null;
-  /** The column width in gather mode. */
-  columnWidth: number;
-  /** Where the docked columns start, level with the board's first tile row. */
-  columnTop: number;
-}
-
-/** A margin narrower than this holds no column. */
-const COLUMN_MIN = 212;
-const COLUMN_MAX = 240;
-const TABLE_INSET = 12;
+export type { TableLayout, TableMode } from "#/matches/components/table_layout.ts";
 
 /**
  * The scale a desktop board opens at: 2x, or more while the whole map still
@@ -454,7 +481,44 @@ export function openingScale(
     table.height / ((map.height + 1) * TILE_PX),
   );
   const stepped = Math.floor(fit * pixelRatio + 1e-6) / pixelRatio;
-  return Math.min(Math.max(stepped, OPENING_SCALE), MAX_OPENING_SCALE);
+  // The engine rests only on whole device pixels per map pixel: 2x at the
+  // nearest one, halves up, and 4x at the one at or below it.
+  const least = Math.max(Math.round(OPENING_SCALE * pixelRatio), 1) / pixelRatio;
+  const most = Math.max(Math.floor(MAX_OPENING_SCALE * pixelRatio + 1e-6), 1) / pixelRatio;
+  return Math.min(Math.max(stepped, least), most);
+}
+
+const gridsByRatio = new Map<number, DeviceGrid>();
+
+/**
+ * The device pixel grid layout holds lengths on at `ratio` (`DeviceGrid`),
+ * found once per ratio by laying out a probe a whole number of device pixels
+ * wide and reading it back: a browser that lays out in CSS pixel units gives
+ * back a little less.
+ */
+function deviceGridHere(ratio: number): DeviceGrid {
+  const known = gridsByRatio.get(ratio);
+  if (known) return known;
+  const step = cssUnitStep(ratio);
+  let grid = deviceGrid(ratio);
+  if (step > 1) {
+    // A measuring probe, never painted; its widths are the device pixel
+    // counts under test, so they are set directly.
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:0;top:0;height:1px;visibility:hidden";
+    document.body.appendChild(probe);
+    // Some count in a run of `step` is not a multiple of it.
+    for (let count = 801; count < 801 + step; count += 1) {
+      probe.style.width = `${count / ratio}px`;
+      if (Math.abs(probe.getBoundingClientRect().width * ratio - count) > 1e-3) {
+        grid = { ratio, step };
+        break;
+      }
+    }
+    probe.remove();
+  }
+  gridsByRatio.set(ratio, grid);
+  return grid;
 }
 
 /**
@@ -468,49 +532,64 @@ export function useTableLayout(
   map: { width: number; height: number } | null,
   isPhone: boolean,
 ): TableLayout {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [measure, setMeasure] = useState<(TableMeasure & { grid: DeviceGrid }) | null>(null);
 
   useEffect(() => {
     const table = tableRef.current;
     if (!table) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      setSize((previous) =>
-        previous && previous.width === width && previous.height === height
+    const read = () => {
+      const bounds = table.getBoundingClientRect();
+      const next = {
+        width: bounds.width,
+        height: bounds.height,
+        left: bounds.left + window.scrollX,
+        top: bounds.top + window.scrollY,
+        grid: deviceGridHere(window.devicePixelRatio || 1),
+      };
+      setMeasure((previous) =>
+        previous &&
+        previous.width === next.width &&
+        previous.height === next.height &&
+        previous.left === next.left &&
+        previous.top === next.top &&
+        previous.grid === next.grid
           ? previous
-          : { width, height },
+          : next,
       );
-    });
+    };
+    const observer = new ResizeObserver(read);
     observer.observe(table);
-    return () => observer.disconnect();
+    // A page that reflows (a scrollbar comes or goes, a banner opens above)
+    // moves the table without resizing it.
+    observer.observe(document.documentElement);
+    window.addEventListener("resize", read);
+    // A window moved to a screen of another pixel ratio resizes nothing in
+    // CSS pixels. A resolution query matches one ratio, so it is re-armed for
+    // the new ratio each time it changes (as `dom_transport.ts` does).
+    let ratioQuery: MediaQueryList | null = null;
+    const watchRatio = () => {
+      ratioQuery?.removeEventListener("change", onRatio);
+      ratioQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      ratioQuery.addEventListener("change", onRatio);
+    };
+    const onRatio = () => {
+      read();
+      watchRatio();
+    };
+    watchRatio();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", read);
+      ratioQuery?.removeEventListener("change", onRatio);
+    };
   }, [tableRef]);
 
-  const opening = { box: null, columnWidth: 0, columnTop: TABLE_INSET, scale: OPENING_SCALE };
-  if (isPhone) return { ...opening, mode: "phone" };
-  if (size === null || map === null) return { ...opening, mode: "pending" };
-
-  const scale = openingScale(size, map, window.devicePixelRatio || 1);
-  const tile = TILE_PX * scale;
-  const mapWidth = map.width * tile;
-  // The overhang row above the first tile row is drawn, so it is boxed.
-  const mapHeight = (map.height + 1) * tile;
-  // A box a fraction of a pixel short of the map would crop it.
-  const width = Math.min(Math.floor(size.width), Math.ceil(mapWidth));
-  const height = Math.min(Math.floor(size.height), Math.ceil(mapHeight));
-  const spare = size.width - width;
-  const fitsHeight = mapHeight <= size.height;
-  const columnTop = fitsHeight ? Math.round((size.height - height) / 2 + tile) : TABLE_INSET;
-  const mode: TableMode =
-    spare / 2 >= COLUMN_MIN ? "dock" : spare >= COLUMN_MIN ? "gather" : "none";
-
-  return {
-    mode,
-    scale,
-    box: { width, height },
-    columnWidth: Math.min(spare - 40, COLUMN_MAX),
-    columnTop,
-  };
+  const opening = { ...OPENING_LAYOUT, scale: OPENING_SCALE };
+  if (measure === null) return { ...opening, mode: isPhone ? "phone" : "pending" };
+  if (isPhone) return phoneTableLayout(measure, OPENING_SCALE, measure.grid);
+  if (map === null) return { ...opening, mode: "pending" };
+  const scale = openingScale(measure, map, measure.grid.ratio);
+  return tableLayout(measure, map, TILE_PX * scale, scale, measure.grid);
 }
 
 /**

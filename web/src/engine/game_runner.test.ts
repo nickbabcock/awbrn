@@ -166,7 +166,7 @@ describe("GameRunner live transitions", () => {
 describe("GameRunner camera", () => {
   function cameraFixture() {
     const game = {
-      zoomBy: vi.fn().mockResolvedValue(undefined),
+      zoomStep: vi.fn().mockResolvedValue(undefined),
       fitBoard: vi.fn().mockResolvedValue(undefined),
       zoomTo: vi.fn().mockResolvedValue(undefined),
       restoreView: vi.fn().mockResolvedValue(undefined),
@@ -185,8 +185,8 @@ describe("GameRunner camera", () => {
   it("forwards each camera command to the game", async () => {
     const { runner, game } = cameraFixture();
 
-    await runner.zoomBy(1.25);
-    await runner.zoomBy(0.8, { x: 40, y: 12 });
+    await runner.zoomStep(1);
+    await runner.zoomStep(-1, { x: 40, y: 12 });
     await runner.fitBoard();
     await runner.zoomTo(2.5, { x: 3, y: 4 });
     await runner.restoreView();
@@ -194,8 +194,8 @@ describe("GameRunner camera", () => {
     await runner.centerOn({ x: 1, y: 2 }, false);
     await runner.setClearColor({ r: 10, g: 17, b: 40, a: 1 });
 
-    expect(game.zoomBy).toHaveBeenNthCalledWith(1, 1.25, undefined);
-    expect(game.zoomBy).toHaveBeenNthCalledWith(2, 0.8, { x: 40, y: 12 });
+    expect(game.zoomStep).toHaveBeenNthCalledWith(1, 1, undefined);
+    expect(game.zoomStep).toHaveBeenNthCalledWith(2, -1, { x: 40, y: 12 });
     expect(game.fitBoard).toHaveBeenCalledOnce();
     expect(game.zoomTo).toHaveBeenCalledWith(2.5, { x: 3, y: 4 });
     expect(game.restoreView).toHaveBeenCalledOnce();
@@ -243,6 +243,30 @@ describe("GameRunner camera", () => {
     expect(useGameStore.getState().boardView).toEqual({ type: "BoardView", ...view });
     useGameStore.getState().actions.reset();
     expect(useGameStore.getState().boardView).toBeNull();
+    runner.dispose();
+  });
+
+  it("keeps whether each archive is fogged, until the screen is reset", () => {
+    const { runner, internals } = cameraFixture();
+    useGameStore.getState().actions.reset();
+    const loaded = (fog: boolean) =>
+      ({
+        type: "ReplayLoaded",
+        gameId: 1,
+        mapId: 2,
+        day: 1,
+        fog,
+        teamGame: false,
+        players: [],
+      }) as GameEvent;
+
+    internals.handleGameEvent(loaded(true));
+    expect(useGameStore.getState().replayFog).toBe(true);
+    internals.handleGameEvent(loaded(false));
+    expect(useGameStore.getState().replayFog).toBe(false);
+    internals.handleGameEvent(loaded(true));
+    useGameStore.getState().actions.reset();
+    expect(useGameStore.getState().replayFog).toBe(false);
     runner.dispose();
   });
 

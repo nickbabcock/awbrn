@@ -514,6 +514,7 @@ export class GameRunner {
         // seat, and the seat the last archive was watched from is not one this
         // archive need have.
         useGameStore.getState().actions.setReplayViewpoint(null);
+        useGameStore.getState().actions.setReplayFog(event.fog);
         break;
       }
       case "AreaStrikesPreviewed": {
@@ -702,14 +703,15 @@ export class GameRunner {
   }
 
   /**
-   * Zoom by `factor` (the board keys send 1.25 and 0.8), keeping the board
-   * under `anchor` still. The anchor is in canvas CSS pixels and defaults to
-   * the middle of the canvas; the scale stays within the limits
-   * {@link BoardView} reports.
+   * Step `steps` zoom stops in (positive) or out (negative), keeping the board
+   * under `anchor` still. The engine owns the stops: each draws a map pixel on
+   * a whole number of device pixels, from the fit scale to the maximum
+   * {@link BoardView} reports. The anchor is in canvas CSS pixels and defaults
+   * to the middle of the canvas.
    */
-  async zoomBy(factor: number, anchor?: CanvasPoint): Promise<void> {
+  async zoomStep(steps: number, anchor?: CanvasPoint): Promise<void> {
     const game = await this.requireGame();
-    await game.zoomBy(factor, anchor);
+    await game.zoomStep(steps, anchor);
   }
 
   /** Show the whole map. {@link restoreView} goes back to the view this left. */

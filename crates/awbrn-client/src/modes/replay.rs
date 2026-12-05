@@ -1,3 +1,4 @@
+pub mod beats;
 pub mod bootstrap;
 pub mod controls;
 pub mod navigation;
@@ -17,10 +18,23 @@ pub struct ReplayPlugin;
 impl Plugin for ReplayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<presentation::ReplayAdvanceLock>()
+            .init_resource::<beats::ArchivedStrike>()
+            .init_resource::<beats::ReplayFollow>()
             .init_resource::<timeline::ReplayOutline>()
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)
             .add_observer(presentation::on_new_day)
+            // What one board was showing is not the next board's.
+            .add_systems(OnExit(AppState::InGame), beats::drop_presentation)
+            // A beat plays in every mode that presents actions: a replay, a
+            // planned order, a live one. Its walk is over before it starts.
+            .add_systems(
+                Update,
+                (beats::run_action_beats, beats::follow_after_skimming)
+                    .after(navigation::animate_unit_paths)
+                    .run_if(resource_exists::<crate::visuals::effects::EffectsEnabled>)
+                    .run_if(in_state(AppState::InGame)),
+            )
             .add_systems(
                 Update,
                 (
@@ -47,10 +61,11 @@ impl Plugin for ReplayPlugin {
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
             // Switching viewpoint re-selects a recipient projection the ECS
-            // was already reconciled from; nothing recomputes vision.
+            // was already reconciled from; nothing recomputes vision. What
+            // the board was showing is finished first (see `switch_viewpoint`).
             .add_systems(
                 Update,
-                refresh_viewer_visibility
+                switch_viewpoint
                     .run_if(resource_changed::<ReplayViewpoint>)
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
@@ -68,4 +83,15 @@ impl Plugin for ReplayPlugin {
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             );
     }
+}
+
+/// Draw the board through the newly selected seat.
+///
+/// A beat or a walk under way was planned from the last seat's sight: its
+/// reticles, explosions and marks would go on showing the new seat places it
+/// cannot see. It is finished first, with its action's state applied, as a
+/// press during it finishes it.
+fn switch_viewpoint(world: &mut World) {
+    beats::FinishPresentation.apply(world);
+    refresh_viewer_visibility(world);
 }
