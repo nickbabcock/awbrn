@@ -51,6 +51,62 @@ export function actionDay(boundaries: readonly LogBoundary[], index: number): nu
   return before?.day ?? null;
 }
 
+/**
+ * Where a review of the past stands, for the heading that replaces whose turn
+ * it is: `Reviewing · Day 1 · Ash · 3/6`. The army is the one whose action
+ * is being read; the opening names none.
+ */
+export function reviewHeading(
+  boundaries: readonly LogBoundary[],
+  index: number,
+  nameOf: (slot: number) => string | null,
+  /** Leave out `k/n` where the review's own bar says it beside the heading. */
+  isPositionShown = true,
+): string {
+  const day = actionDay(boundaries, index);
+  const slot = boundaries[index]?.actingSlot ?? null;
+  const name = slot === null ? null : nameOf(slot);
+  const total = Math.max(boundaries.length - 1, 0);
+  return [
+    "Reviewing",
+    day === null ? null : `Day ${day}`,
+    name,
+    isPositionShown ? `${Math.min(Math.max(index, 0), total)}/${total}` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/** What a live match's outline says of each moment: the turn it is, too. */
+export interface TurnBoundary {
+  day: number;
+  actingSlot: number | null;
+  /** The seat holding the turn here; absent once the match is over. */
+  activeSlot: number | null;
+}
+
+/**
+ * A live match's outline as a log. The match says who acted but not what they
+ * did, except that an action handing the turn on is plainly the turn's end,
+ * which the log says as a replay does.
+ */
+export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBoundary[] {
+  return boundaries.map((boundary, index) => {
+    const before = boundaries[index - 1];
+    const endsTurn =
+      before !== undefined &&
+      boundary.actingSlot !== null &&
+      // A match that ends has no next turn: its last action won it.
+      boundary.activeSlot !== null &&
+      boundary.activeSlot !== before.activeSlot;
+    return {
+      day: boundary.day,
+      actingSlot: boundary.actingSlot,
+      summary: endsTurn ? { unit: null, verb: "Ends turn", tile: null } : null,
+    };
+  });
+}
+
 /** Every action taken on one day, in order. */
 export function dayLines(boundaries: readonly LogBoundary[], day: number): LogLine[] {
   const lines: LogLine[] = [];

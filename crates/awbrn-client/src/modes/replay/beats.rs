@@ -24,10 +24,10 @@ use awbrn_bevy::world::{
 use awbrn_bevy::world::{UnitId, ViewerVisibility};
 use awbrn_map::Pos;
 use awbrn_types::{UnitDomain, UnitExt};
-use awvm::event::{EventKind, ObservedReason};
+use awvm::event::{EventKind, ObservedReason, PublicEventKind};
 use awvm::semantic::{
     KnownReason, Location, ObservedEvent, ObservedTransition, ObservedUnit, ObservedUnitRef,
-    Reason, TileVisibility,
+    PowerState, Reason, TileVisibility,
 };
 use bevy::prelude::*;
 
@@ -35,6 +35,7 @@ use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::{ViewTransform, Viewport};
 use crate::features::CameraCommand;
 use crate::features::ReducedMotion;
+use crate::features::event_bus::{BoardMoment, BoardMomentKind, EventSink, js_player_id};
 use crate::modes::replay::presentation::{
     DeferredTransitions, ReplayAdvanceLock, ReplayTransitionFailed, apply_deferred_transitions,
     selected_transition,
@@ -44,6 +45,14 @@ use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::effects::{
     self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth,
 };
+
+/// How far apart the rings of a power set out, unit by unit, as the source
+/// tool plays them.
+pub const POWER_RING_STAGGER: Duration = Duration::from_millis(75);
+
+/// The latest a power's last ring sets out, however many units the army has,
+/// so the whole moment is over within 600 ms.
+pub const POWER_RING_SPREAD: Duration = Duration::from_millis(300);
 
 /// How long the reticle takes to reach the unit it is fired at.
 pub const STRIKE_TRAVEL: Duration = Duration::from_millis(300);
@@ -158,12 +167,35 @@ pub(crate) struct StrikeHint {
     /// `None` when the archive hides the attacker from every viewer.
     pub(crate) attacker: Option<Pos>,
     pub(crate) defender: Pos,
+    /// Whether the shot was at a pipe seam on `defender`, not a unit.
+    pub(crate) seam: bool,
 }
 
 /// Where an archived attack's units stood when it was fired, read off the
 /// archive. The positions are the same in every viewer's copy that shows
 /// them; one that masks a unit leaves it out.
 pub(crate) fn archived_strike(action: &awbw_replay::turn_models::Action) -> Option<StrikeHint> {
+    if let awbw_replay::turn_models::Action::AttackSeam {
+        attack_seam_action, ..
+    } = action
+    {
+        let seam = Pos::new(
+            u8::try_from(attack_seam_action.seam_x).ok()?,
+            u8::try_from(attack_seam_action.seam_y).ok()?,
+        );
+        let attacker = attack_seam_action.unit.values().find_map(|combat| {
+            let unit = combat.combat_info.get_value()?;
+            Some(Pos::new(
+                u8::try_from(unit.units_x).ok()?,
+                u8::try_from(unit.units_y).ok()?,
+            ))
+        });
+        return Some(StrikeHint {
+            attacker,
+            defender: seam,
+            seam: true,
+        });
+    }
     let awbw_replay::turn_models::Action::Fire { fire_action, .. } = action else {
         return None;
     };
@@ -181,7 +213,11 @@ pub(crate) fn archived_strike(action: &awbw_replay::turn_models::Action) -> Opti
     };
     let defender = combats().find_map(|combat| tile(combat.defender.get_value()?))?;
     let attacker = combats().find_map(|combat| tile(combat.attacker.get_value()?));
-    Some(StrikeHint { attacker, defender })
+    Some(StrikeHint {
+        attacker,
+        defender,
+        seam: false,
+    })
 }
 
 /// The tiles an archived action happened on, for the camera to show when the
@@ -253,23 +289,38 @@ pub(crate) fn archived_action_tiles(
         .filter(|tile| tile.unit_visible)
         .map(|tile| tile.position)
         .collect();
+    let combat_tile = |unit: &awbw_replay::turn_models::CombatUnit| {
+        Some(Pos::new(
+            u8::try_from(unit.units_x).ok()?,
+            u8::try_from(unit.units_y).ok()?,
+        ))
+    };
     if let Action::Fire { fire_action, .. } = action {
         let combats =
             || read(&fire_action.combat_info_vision, rows).map(|vision| &vision.combat_info);
-        let tile = |unit: &awbw_replay::turn_models::CombatUnit| {
-            Some(Pos::new(
-                u8::try_from(unit.units_x).ok()?,
-                u8::try_from(unit.units_y).ok()?,
-            ))
-        };
         // A shot the viewer saw fired into the fog frames the attacker
         // alone.
         let attacker = combats()
             .find_map(|combat| combat.attacker.get_value())
             .filter(|attacker| unit_seen(attacker.units_id));
-        tiles.extend(attacker.and_then(tile));
+        tiles.extend(attacker.and_then(combat_tile));
         let defender = combats().find_map(|combat| combat.defender.get_value());
-        tiles.extend(defender.and_then(tile));
+        tiles.extend(defender.and_then(combat_tile));
+    }
+    if let Action::AttackSeam {
+        attack_seam_action, ..
+    } = action
+    {
+        let attacker = read(&attack_seam_action.unit, rows)
+            .find_map(|combat| combat.combat_info.get_value())
+            .filter(|attacker| unit_seen(attacker.units_id));
+        tiles.extend(attacker.and_then(combat_tile));
+        tiles.extend(
+            u8::try_from(attack_seam_action.seam_x)
+                .ok()
+                .zip(u8::try_from(attack_seam_action.seam_y).ok())
+                .map(|(x, y)| Pos::new(x, y)),
+        );
     }
     match action {
         Action::Build {
@@ -387,6 +438,16 @@ pub(crate) enum Counter {
     First,
 }
 
+/// A shot at a pipe seam the viewer can see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SeamStrike {
+    /// Where the attacker fired from, when the viewer can see it.
+    pub(crate) attacker: Option<Pos>,
+    pub(crate) seam: Pos,
+    /// Whether the shot broke the seam open.
+    pub(crate) broken: bool,
+}
+
 /// A building's capture points going down, or the building changing hands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CaptureTick {
@@ -400,6 +461,7 @@ pub(crate) struct CaptureTick {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct BeatFacts {
     pub(crate) strike: Option<Strike>,
+    pub(crate) seam: Option<SeamStrike>,
     /// Units destroyed by something other than the strike, such as a
     /// bomb's own blast.
     pub(crate) explosions: Vec<(Pos, UnitDomain)>,
@@ -408,6 +470,9 @@ pub(crate) struct BeatFacts {
     pub(crate) arrivals: Vec<Pos>,
     /// The tiles the viewer watched a unit walk.
     pub(crate) path: Vec<Pos>,
+    /// The units a commander's power rings, in the order the rings set out:
+    /// the army's units the viewer can see.
+    pub(crate) power: Vec<Pos>,
 }
 
 impl BeatFacts {
@@ -420,6 +485,10 @@ impl BeatFacts {
                     tiles.push(combatant.tile);
                 }
             }
+        }
+        if let Some(seam) = &self.seam {
+            tiles.extend(seam.attacker);
+            tiles.push(seam.seam);
         }
         tiles.extend(self.explosions.iter().map(|(tile, _)| *tile));
         tiles.extend(self.captures.iter().map(|capture| capture.tile));
@@ -455,6 +524,10 @@ pub(crate) enum Cue {
     },
     /// The reticle resting on a tile, for a board without motion.
     Mark {
+        at: Pos,
+    },
+    /// A power's ring on a unit of its army.
+    PowerRing {
         at: Pos,
     },
 }
@@ -630,6 +703,29 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
         );
         script.land(attacker, COUNTER_TRAVEL);
     }
+    if let Some(seam) = facts.seam {
+        // A shot at a seam lands as one at a unit does. A seam it breaks
+        // goes up as a unit would on land, and is a broken seam from the
+        // explosion's peak, as the source tool shows it.
+        script.cue(
+            Duration::ZERO,
+            Cue::Reticle {
+                from: seam.attacker.unwrap_or(seam.seam),
+                to: seam.seam,
+                travel: STRIKE_TRAVEL,
+            },
+            STRIKE_TRAVEL,
+        );
+        script.cue(
+            STRIKE_TRAVEL,
+            Cue::Spark { at: seam.seam },
+            effects::spark_length(),
+        );
+        script.commit_no_earlier_than(STRIKE_TRAVEL);
+        if seam.broken {
+            script.explode(seam.seam, UnitDomain::Ground, STRIKE_TRAVEL);
+        }
+    }
     for &(tile, domain) in &facts.explosions {
         script.explode(tile, domain, Duration::ZERO);
     }
@@ -668,6 +764,21 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             effects::spark_length(),
         );
     }
+    // A power is in force at once; its rings follow one another across the
+    // army, closer together the more units there are.
+    let gaps = u32::try_from(facts.power.len().saturating_sub(1)).unwrap_or(u32::MAX);
+    let stagger = match gaps {
+        0 => Duration::ZERO,
+        gaps => POWER_RING_STAGGER.min(POWER_RING_SPREAD / gaps),
+    };
+    for (index, &tile) in facts.power.iter().enumerate() {
+        let at = stagger * u32::try_from(index).unwrap_or(u32::MAX);
+        script.cue(
+            at,
+            Cue::PowerRing { at: tile },
+            effects::power_ring_length(),
+        );
+    }
     script.finish()
 }
 
@@ -697,6 +808,9 @@ fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
         if hit_back {
             mark(Cue::Mark { at: attacker.tile });
         }
+    }
+    if let Some(seam) = facts.seam {
+        mark(Cue::Mark { at: seam.seam });
     }
     for &(tile, _) in &facts.explosions {
         mark(Cue::Mark { at: tile });
@@ -794,6 +908,7 @@ pub(crate) struct OutcomeMark;
 /// Show an action's transitions with its beat, or apply them now when the
 /// board draws no effects or nothing in them is shown with one.
 pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut World) {
+    announce_moment(transitions.as_slice(), world);
     let hint = world
         .get_resource_mut::<ArchivedStrike>()
         .and_then(|mut hint| hint.0.take());
@@ -820,10 +935,7 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
     }
 
     // A beat waits for a camera still on its way to it.
-    let started = world
-        .get_resource_mut::<ReplayFollow>()
-        .and_then(|mut follow| follow.slid_at.take())
-        .map_or(now, |since| now.max(since + CAMERA_SETTLE));
+    let started = now + camera_arrival(world);
     let mut beat = ActionBeat::new(script, started);
     let steps = beat.advance_to(now);
     let beat = world.spawn(beat).id();
@@ -831,6 +943,30 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         .resource_mut::<ReplayAdvanceLock>()
         .hold(beat, transitions);
     apply_steps(world, beat, steps, now);
+}
+
+/// Tell the page of a turn beginning or a power going up as the action that
+/// brings it is shown.
+fn announce_moment(transitions: &[ObservedTransition], world: &World) {
+    let Some(sink) = world.get_resource::<EventSink<BoardMoment>>() else {
+        return;
+    };
+    if let Some(moment) = ActionView::new(transitions, world).moment() {
+        sink.emit(moment);
+    }
+}
+
+/// How long until the camera that slid to an action arrives, for the walk or
+/// beat that shows it to wait. The slide is spent: what follows the first
+/// thing to wait for it does not wait again.
+pub(crate) fn camera_arrival(world: &mut World) -> Duration {
+    let now = board_clock(world);
+    world
+        .get_resource_mut::<ReplayFollow>()
+        .and_then(|mut follow| follow.slid_at.take())
+        .map_or(Duration::ZERO, |since| {
+            (since + CAMERA_SETTLE).saturating_sub(now)
+        })
 }
 
 /// The board clock, which a beat and the camera's follow are timed by.
@@ -875,6 +1011,7 @@ fn spawn_cue(world: &mut World, beat: Option<Entity>, cue: Cue, late: Duration, 
             Cue::Explosion { at, domain } => vec![effects::explosion(at, domain, game_map)],
             Cue::Count { at, value, lasts } => effects::count(at, value, lasts, game_map),
             Cue::Mark { at } => vec![effects::reticle_mark(at, MARK_LENGTH, game_map)],
+            Cue::PowerRing { at } => vec![effects::power_ring(at, game_map)],
             Cue::Hold { unit, hp } => {
                 if let Ok(mut unit) = world.get_entity_mut(unit) {
                     unit.insert(HeldHealth(hp));
@@ -985,7 +1122,13 @@ impl Command for FinishPresentation {
 /// commit the old board's action into it the moment the next one starts.
 pub(crate) fn drop_presentation(world: &mut World) {
     let shown: Vec<Entity> = world
-        .query_filtered::<Entity, Or<(With<ActionBeat>, With<BoardEffect>, With<OutcomeMark>)>>()
+        .query_filtered::<Entity, Or<(
+            With<ActionBeat>,
+            With<BoardEffect>,
+            With<OutcomeMark>,
+            // A route, fading or not, lies on this board's tiles only.
+            With<super::navigation::CourseArrowPiece>,
+        )>>()
         .iter(world)
         .collect();
     for entity in shown {
@@ -998,6 +1141,10 @@ pub(crate) fn drop_presentation(world: &mut World) {
     world.insert_resource(ArchivedStrike::default());
     world.insert_resource(ReplayFollow::default());
     world.remove_resource::<ReplayTransitionFailed>();
+    // A new board opens paused, at the speed the viewer chose.
+    if let Some(mut playback) = world.get_resource_mut::<super::playback::ReplayPlayback>() {
+        playback.playing = false;
+    }
 }
 
 fn clear_outcome_marks(world: &mut World) {
@@ -1051,7 +1198,9 @@ pub(crate) fn gather_facts(
     world: &World,
 ) -> BeatFacts {
     let view = ActionView::new(transitions, world);
+    let seam = view.seam_strike(hint);
     let strike = hint
+        .filter(|hint| !hint.seam)
         .map(|hint| (hint.attacker, Some(hint.defender)))
         .or_else(|| view.engagement())
         .or_else(|| view.unseen_shot())
@@ -1111,10 +1260,12 @@ pub(crate) fn gather_facts(
 
     BeatFacts {
         strike,
+        seam,
         explosions,
         captures: view.captures(),
         arrivals: view.arrivals(),
         path: view.watched_path(),
+        power: view.power_units(),
     }
 }
 
@@ -1142,6 +1293,75 @@ impl<'a> ActionView<'a> {
             selected,
             events,
         }
+    }
+
+    fn announces(&self, kind: PublicEventKind) -> bool {
+        self.events.iter().any(|event| {
+            matches!(event, ObservedEvent::PublicEvent { kind: announced } if *announced == kind)
+        })
+    }
+
+    /// The board after the action, as the viewer has it, or as any
+    /// recipient does when the viewer has none.
+    fn post(&self) -> Option<&'a awvm::semantic::Observation> {
+        self.selected
+            .or_else(|| self.transitions.first())
+            .map(|transition| &transition.post)
+    }
+
+    /// A turn beginning or a power going up, which the page marks.
+    fn moment(&self) -> Option<BoardMoment> {
+        let post = self.post()?;
+        let player = &post.turn.active_player;
+        let kind = if self.announces(PublicEventKind::PowerActivated) {
+            let power =
+                post.players.iter().find(|entry| entry.id() == player).map(
+                    |entry| match entry {
+                        awvm::semantic::ObservedPlayer::Private { power_state, .. }
+                        | awvm::semantic::ObservedPlayer::Public { power_state, .. } => {
+                            power_state.clone()
+                        }
+                    },
+                )?;
+            match power {
+                PowerState::Cop { .. } => BoardMomentKind::Power,
+                PowerState::Scop { .. } => BoardMomentKind::SuperPower,
+                PowerState::None => return None,
+            }
+        } else if self.announces(PublicEventKind::TurnSelected) {
+            BoardMomentKind::Turn
+        } else {
+            return None;
+        };
+        Some(BoardMoment {
+            kind,
+            day: u32::try_from(post.turn.day).unwrap_or(u32::MAX),
+            player_id: js_player_id(player),
+        })
+    }
+
+    /// The units a power that went up with this action rings: the active
+    /// army's units on the board that the viewer sees, in reading order.
+    fn power_units(&self) -> Vec<Pos> {
+        if !self.announces(PublicEventKind::PowerActivated) {
+            return Vec::new();
+        }
+        let Some(post) = self.post() else {
+            return Vec::new();
+        };
+        let mut tiles: Vec<Pos> = post
+            .units
+            .iter()
+            .filter(|unit| unit.owner == post.turn.active_player)
+            .filter_map(|unit| match unit.location {
+                Location::Board { position } => Some(position),
+                _ => None,
+            })
+            .filter(|tile| self.seen(*tile))
+            .collect();
+        tiles.sort_by_key(|tile| (tile.y, tile.x));
+        tiles.dedup();
+        tiles
     }
 
     fn seen(&self, tile: Pos) -> bool {
@@ -1270,6 +1490,55 @@ impl<'a> ActionView<'a> {
         self.world
             .get::<Unit>(unit)
             .map_or(UnitDomain::Ground, |unit| unit.0.domain())
+    }
+
+    /// A shot at a pipe seam the viewer can see: the archive's, or the
+    /// engine's, which says the seam was damaged.
+    fn seam_strike(&self, hint: Option<StrikeHint>) -> Option<SeamStrike> {
+        let (seam, attacker) = match hint {
+            Some(hint) if hint.seam => (hint.defender, hint.attacker),
+            _ => {
+                let seam = self.events.iter().find_map(|event| match event {
+                    ObservedEvent::TileChanged {
+                        position,
+                        reason: ObservedReason::Kind(EventKind::DestructibleDamaged),
+                        ..
+                    } => Some(*position),
+                    _ => None,
+                })?;
+                (seam, self.actor_tile())
+            }
+        };
+        if !self.seen(seam) {
+            return None;
+        }
+        let broken = self.events.iter().any(|event| {
+            matches!(event, ObservedEvent::TileChanged { position, tile, .. }
+                if *position == seam && tile.terrain != awvm::ruleset::Terrain::PipeSeam)
+        });
+        Some(SeamStrike {
+            // The firer as a shot at a unit judges it: a hidden unit on a tile
+            // in sight is not seen there.
+            attacker: attacker
+                .filter(|tile| self.combatant(*tile).is_some_and(|attacker| attacker.seen)),
+            seam,
+            broken,
+        })
+    }
+
+    /// Where the unit that acted stands once it has: at the end of its walk,
+    /// or where it was spent.
+    fn actor_tile(&self) -> Option<Pos> {
+        self.moves().map(|(_, _, to, _)| to).next().or_else(|| {
+            self.events.iter().find_map(|event| match event {
+                ObservedEvent::UnitChanged {
+                    unit,
+                    reason: ObservedReason::Declared(Reason::Known(KnownReason::Attack)),
+                    ..
+                } => self.tile_of(*unit),
+                _ => None,
+            })
+        })
     }
 
     /// What the transitions say of the defender shooting back, or `None`
@@ -1496,6 +1765,19 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     let Some(world_target) = follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE) else {
         return;
     };
+    // An action by the map's edge is never inside the margin once the view
+    // rests at that edge, but the camera stops there: there is no slide for
+    // the action to wait for.
+    let lands = crate::features::camera::focus_from(
+        view.center,
+        world_target,
+        game_map,
+        viewport,
+        view.scale,
+    );
+    if lands.distance(view.center) < 0.5 / view.scale {
+        return;
+    }
     world.write_message(CameraCommand::Focus {
         world: world_target,
         ease,
@@ -2002,6 +2284,7 @@ mod tests {
             Some(StrikeHint {
                 attacker: Some(sub.tile),
                 defender: cruiser.tile,
+                seam: false,
             }),
             &world,
         );
@@ -2055,6 +2338,7 @@ mod tests {
         let hint = Some(StrikeHint {
             attacker: Some(tank.tile),
             defender: recon.tile,
+            seam: false,
         });
         let transition = shown_after(
             &[],
@@ -2267,6 +2551,68 @@ mod tests {
         let script = plan_beat(&facts, false).unwrap();
         assert_eq!(script.commit_at, Duration::ZERO);
         assert_eq!(script.ends_at, effects::spark_length());
+    }
+
+    #[test]
+    fn a_power_rings_its_army_unit_by_unit_and_is_over_within_six_hundred_ms() {
+        let few = BeatFacts {
+            power: vec![Pos::new(1, 1), Pos::new(2, 1), Pos::new(1, 2)],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&few, false).unwrap();
+        let starts: Vec<u64> = timeline(&script).iter().map(|(at, _)| *at).collect();
+        assert_eq!(starts, vec![0, 75, 150], "the source tool's 75 ms apart");
+        assert_eq!(script.commit_at, Duration::ZERO, "in force at once");
+
+        let many = BeatFacts {
+            power: (0..40).map(|x| Pos::new(x, 0)).collect(),
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&many, false).unwrap();
+        let last = script.cues.last().unwrap().at;
+        assert!(last <= POWER_RING_SPREAD, "{last:?}");
+        assert!(script.ends_at <= ms(600), "{:?}", script.ends_at);
+
+        assert_eq!(plan_beat(&many, true), None, "less motion rings nothing");
+    }
+
+    #[test]
+    fn an_action_at_the_edge_the_view_rests_on_waits_for_no_slide() {
+        let mut map = GameMap::default();
+        map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(40, 40),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        let viewport = Viewport {
+            size: Vec2::new(320.0, 320.0),
+            scale_factor: 1.0,
+        };
+        let scale = 2.0;
+        // The view resting on the map's top-left corner.
+        let corner = crate::features::camera::focus_within_map(
+            Vec2::new(-10_000.0, 10_000.0),
+            &map,
+            &viewport,
+            scale,
+        );
+        let mut world = World::new();
+        world.insert_resource(map);
+        world.insert_resource(viewport);
+        world.insert_resource(ViewTransform {
+            center: corner,
+            scale,
+        });
+        world.insert_resource(ReplayFollow::default());
+        world.insert_resource(ReducedMotion(false));
+        world.init_resource::<Messages<CameraCommand>>();
+
+        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
+        assert_eq!(world.resource::<ReplayFollow>().slid_at, None);
+        assert!(world.resource::<Messages<CameraCommand>>().is_empty());
+
+        // An action across the map still slides there, and waits.
+        follow_tiles(&[Pos::new(30, 30)], true, &mut world);
+        assert!(world.resource::<ReplayFollow>().slid_at.is_some());
     }
 
     #[test]

@@ -10,6 +10,7 @@ use awbrn_client::draw_list::{
 };
 use awbrn_client::textures::TextureKey;
 use awbrn_client::visuals::animation::UnitPathAnimation;
+use awbrn_client::visuals::units::DrawnSpent;
 use awbrn_content::get_unit_animation_frames;
 use awbrn_map::Dimensions;
 use awbrn_types::GraphicalMovement;
@@ -219,16 +220,22 @@ pub fn check(app: &mut App) {
         }
     }
     // Units walking, and units standing in an idle frame, whose art never
-    // reaches the columns their frames hang over the tile to their left.
+    // reaches the columns their frames hang over the tile to their left. A
+    // spent unit is always in its first idle frame.
     let (walking, standing) = {
         let world = app.world_mut();
         let mut walkers = world.query_filtered::<Entity, With<UnitPathAnimation>>();
         let walking: Vec<_> = walkers.iter(world).collect();
-        let mut units = world
-            .query_filtered::<(Entity, &Unit, &Faction, &Sprite), Without<UnitPathAnimation>>();
+        let mut units = world.query_filtered::<
+            (Entity, &Unit, &Faction, &Sprite, Has<DrawnSpent>),
+            Without<UnitPathAnimation>,
+        >();
         let standing: Vec<_> = units
             .iter(world)
-            .filter(|(_, unit, faction, sprite)| {
+            .filter(|(_, unit, faction, sprite, spent)| {
+                if *spent {
+                    return true;
+                }
                 let idle = get_unit_animation_frames(GraphicalMovement::Idle, unit.0, faction.0);
                 let start = usize::from(idle.start_index());
                 let index = sprite.texture_atlas.as_ref().map(|atlas| atlas.index);
@@ -294,13 +301,15 @@ pub fn check(app: &mut App) {
 /// neighbors. A unit in `walking` can, and must then sit over every standing
 /// unit it overlaps but those of the rows below, half a row and more above.
 fn assert_one_order(model: &Model, walking: &[NodeId], standing: &[NodeId]) {
-    let units = model
+    // Units are drawn from the unit sheet, or the spent one.
+    let units: Vec<_> = model
         .textures
         .iter()
-        .find_map(|(id, texture)| match texture {
-            Texture::Key(TextureKey::Units, _) => Some(*id),
+        .filter_map(|(id, texture)| match texture {
+            Texture::Key(TextureKey::Units | TextureKey::UnitsSpent, _) => Some(*id),
             _ => None,
-        });
+        })
+        .collect();
     let mut shown: Vec<_> = model
         .nodes
         .iter()
@@ -329,7 +338,7 @@ fn assert_one_order(model: &Model, walking: &[NodeId], standing: &[NodeId]) {
         .collect();
     shown.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let flat = |node: &DrawNode| model.texture(node.texture).is_none();
-    let unit = |node: &DrawNode| units.is_some_and(|units| node.texture == units);
+    let unit = |node: &DrawNode| units.contains(&node.texture);
     let overlap = |a: Rect, b: Rect| {
         let overlap = a.intersect(b);
         overlap.width() > 1e-3 && overlap.height() > 1e-3
@@ -679,10 +688,15 @@ fn a_sprite_at_its_own_size_is_placed_too() {
 fn a_pan_changes_only_the_view() {
     let mut app = replay_app(D_DAY);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    // Close enough in that the map overflows the view and has room to pan.
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 4.0,
+        tile: None,
+    });
     frames(&mut app, 2);
     let before = app.world().resource::<Model>().view;
     app.world_mut().write_message(CameraCommand::CenterOn {
-        tile: Pos::new(3, 3),
+        tile: Pos::new(8, 6),
         ease: false,
     });
     app.update();

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { actionDay, dayLines, dayStarts, logDays, type LogBoundary } from "./turn_log.ts";
+import {
+  actionDay,
+  dayLines,
+  dayStarts,
+  logDays,
+  reviewHeading,
+  turnLogBoundaries,
+  type LogBoundary,
+} from "./turn_log.ts";
 
 /** Two seats over two days: seat 0 acts twice and ends, seat 1 acts once and ends. */
 const outline: LogBoundary[] = [
@@ -38,5 +46,46 @@ describe("turn log", () => {
 
   it("ticks the boundary where each new day begins", () => {
     expect(dayStarts(outline)).toEqual([5]);
+  });
+});
+
+describe("a live match's log", () => {
+  it("says the action that hands the turn on ends it, and leaves the rest, and the winning action, unnamed", () => {
+    const log = turnLogBoundaries([
+      { day: 1, actingSlot: null, activeSlot: 0 },
+      { day: 1, actingSlot: 0, activeSlot: 0 },
+      { day: 1, actingSlot: 0, activeSlot: 1 },
+      { day: 2, actingSlot: 1, activeSlot: 0 },
+      { day: 2, actingSlot: 0, activeSlot: null },
+    ]);
+    expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
+      null,
+      null,
+      "Ends turn",
+      "Ends turn",
+      null,
+    ]);
+    expect(log[2]).toMatchObject({ day: 1, actingSlot: 0 });
+  });
+});
+
+describe("a review's heading", () => {
+  const boundaries: LogBoundary[] = [
+    { day: 1, actingSlot: null },
+    { day: 1, actingSlot: 0 },
+    { day: 1, actingSlot: 1 },
+    { day: 2, actingSlot: 1 },
+  ];
+  const nameOf = (slot: number) => ["Misty", "Ash"][slot] ?? null;
+
+  it("names the day, the army whose action is read, and how far in", () => {
+    expect(reviewHeading(boundaries, 2, nameOf)).toBe("Reviewing · Day 1 · Ash · 2/3");
+    // The action that ends a day was taken on it.
+    expect(reviewHeading(boundaries, 3, nameOf)).toBe("Reviewing · Day 1 · Ash · 3/3");
+  });
+
+  it("names no army at the opening", () => {
+    expect(reviewHeading(boundaries, 0, nameOf)).toBe("Reviewing · Day 1 · 0/3");
+    expect(reviewHeading(boundaries, 1, nameOf, false)).toBe("Reviewing · Day 1 · Misty");
   });
 });

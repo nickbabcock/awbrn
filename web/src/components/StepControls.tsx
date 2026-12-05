@@ -13,9 +13,22 @@ import {
   IconFirst,
   IconLast,
   IconNext,
+  IconPause,
+  IconStart,
   IconTurnBack,
   IconTurnNext,
 } from "#/ui/icons.tsx";
+import { REPLAY_SPEEDS, type ReplaySpeed } from "#/engine/game_runner.ts";
+
+/** An archive playing itself, and how fast. */
+export interface PlaybackModel {
+  isPlaying: boolean;
+  speed: ReplaySpeed;
+  /** Nothing is left to play at the end. */
+  canPlay: boolean;
+  onTogglePlay: () => void;
+  onSpeed: (speed: ReplaySpeed) => void;
+}
 
 /** Walking a game by actions or by turns, and the scrubber along it. */
 export interface ReviewModel {
@@ -51,6 +64,42 @@ export interface ReviewModel {
   dayStarts?: number[];
   /** An archive has an end to jump to; a live match ends at Live. */
   hasLastKey: boolean;
+  /** An archive can play itself; a live match cannot. */
+  playback?: PlaybackModel;
+}
+
+/** The speed after `speed`, back to the slowest after the fastest. */
+function nextSpeed(speed: ReplaySpeed): ReplaySpeed {
+  return REPLAY_SPEEDS[(REPLAY_SPEEDS.indexOf(speed) + 1) % REPLAY_SPEEDS.length] ?? speed;
+}
+
+/** Play or pause the archive. */
+function PlayKey({ playback, size }: { playback: PlaybackModel; size: "foot" | "dock" }) {
+  return (
+    <StepKey
+      icon={playback.isPlaying ? IconPause : IconStart}
+      isDisabled={!playback.isPlaying && !playback.canPlay}
+      label={playback.isPlaying ? "Pause" : "Play"}
+      onPress={playback.onTogglePlay}
+      size={size}
+    />
+  );
+}
+
+/** How fast the archive's moves go; each press goes one speed faster, round. */
+function SpeedKey({ playback }: { playback: PlaybackModel }) {
+  const next = nextSpeed(playback.speed);
+  return (
+    <Button
+      aria-label={`Speed ${playback.speed}×, change to ${next}×`}
+      label={`${playback.speed}×`}
+      onClick={() => playback.onSpeed(next)}
+      size="sm"
+      tooltip="Speed"
+      variant="on-ink"
+      xstyle={styles.speedKey}
+    />
+  );
 }
 
 function positionLabel(review: ReviewModel, held: number | null): ReactNode {
@@ -287,6 +336,19 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
           />
         ) : null}
       </HStack>
+      {review.playback ? (
+        <HStack
+          as="span"
+          align="center"
+          aria-label="Play"
+          gap={1}
+          role="group"
+          xstyle={styles.keys}
+        >
+          <PlayKey playback={review.playback} size="foot" />
+          <SpeedKey playback={review.playback} />
+        </HStack>
+      ) : null}
       <Scrubber review={review} scrub={scrub} />
       <Position held={scrub.held} review={review} />
       {review.isAtLatest || review.hasLastKey ? null : (
@@ -318,11 +380,15 @@ function PhoneBar({
     <section aria-label="Review" {...stylex.props(styles.phoneBar)}>
       <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
         {top}
-        <Position held={scrub.held} review={review} />
+        <HStack as="span" align="center" gap={2} xstyle={styles.keys}>
+          {review.playback ? <SpeedKey playback={review.playback} /> : null}
+          <Position held={scrub.held} review={review} />
+        </HStack>
       </HStack>
       <Scrubber review={review} scrub={scrub} size="phone" />
       <Stack as="span" xstyle={[styles.phoneKeys, keysXstyle]}>
         <TurnAndActionKeys review={review} size="dock" />
+        {review.playback ? <PlayKey playback={review.playback} size="dock" /> : null}
         {children}
       </Stack>
     </section>
@@ -395,13 +461,18 @@ const styles = stylex.create({
   },
   dockKey: {
     inlineSize: "100%",
-    minInlineSize: "52px",
+    // A replay's dock holds seven keys on the narrowest phone.
+    minInlineSize: "44px",
     blockSize: "52px",
     paddingInline: 0,
   },
   dockGlyph: {
     width: matchLayout.dockGlyph,
     height: matchLayout.dockGlyph,
+  },
+  speedKey: {
+    minInlineSize: "44px",
+    fontVariantNumeric: "tabular-nums",
   },
   litKey: {
     backgroundColor: awbrnVars.ink100,

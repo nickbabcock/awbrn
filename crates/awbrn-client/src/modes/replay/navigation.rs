@@ -17,6 +17,7 @@ use awbw_replay::turn_models::{MoveAction, TargetedPlayer};
 use bevy::prelude::*;
 use std::time::Duration;
 
+use crate::features::ReducedMotion;
 use crate::modes::replay::presentation::{ReplayAdvanceLock, ReplayFollowupCommand};
 
 /// Multiplier for replay path-related animation timing.
@@ -28,6 +29,11 @@ pub const UNIT_PATH_ACCEL_MS: u64 = 300;
 /// Time to go from full speed to stop. It is longer than the acceleration
 /// so that the unit settles softly on the destination tile.
 pub const UNIT_PATH_DECEL_MS: u64 = 540;
+/// With less motion, how long a move's route shows with the unit still at
+/// its start, before the unit stands at the end of it.
+pub const STILL_ROUTE_SHOWN: Duration = Duration::from_millis(200);
+/// With less motion, how long the route then takes to fade.
+pub const STILL_ROUTE_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayPathTile {
@@ -112,17 +118,25 @@ pub struct UnitPathMotion {
 
 impl UnitPathMotion {
     pub fn new(segment_count: usize) -> Option<Self> {
+        Self::with_speed(segment_count, REPLAY_PATH_ANIMATION_SPEED_FACTOR)
+    }
+
+    /// The motion of a walk `speed` times as fast as a unit's own pace.
+    pub fn with_speed(segment_count: usize, speed: f32) -> Option<Self> {
         if segment_count == 0 {
             return None;
         }
 
+        let scaled = |base_ms: u64| {
+            Duration::from_secs_f64(base_ms as f64 / 1000.0 / f64::from(speed.max(f32::EPSILON)))
+        };
         let distance = segment_count as f32;
         let cruise_speed = 1.0
-            / scaled_animation_duration(UNIT_PATH_CRUISE_TILE_MS)
+            / scaled(UNIT_PATH_CRUISE_TILE_MS)
                 .as_secs_f32()
                 .max(f32::EPSILON);
-        let accel_secs = scaled_animation_duration(UNIT_PATH_ACCEL_MS).as_secs_f32();
-        let decel_secs = scaled_animation_duration(UNIT_PATH_DECEL_MS).as_secs_f32();
+        let accel_secs = scaled(UNIT_PATH_ACCEL_MS).as_secs_f32();
+        let decel_secs = scaled(UNIT_PATH_DECEL_MS).as_secs_f32();
 
         // A half cosine ramp covers half the distance of the same time at
         // the peak speed.
@@ -211,7 +225,7 @@ pub(crate) struct CourseArrows(Vec<Entity>);
 
 /// One sprite of a walked course: a piece's fill or one copy of its casing.
 #[derive(Component, Debug, Clone, Copy)]
-pub(crate) struct CourseArrowPiece {
+pub struct CourseArrowPiece {
     /// The index in the walked path of the tile the piece lies on. The piece
     /// goes when the walker stands on that tile.
     pub(crate) path_index: usize,
@@ -306,9 +320,11 @@ const COURSE_PIECE_LEAD: f32 = 0.25;
 
 pub(crate) fn consume_course_arrows(
     mut commands: Commands,
-    pieces: Query<(Entity, &CourseArrowPiece, Option<&CourseArrowOf>)>,
+    pieces: Query<(Entity, &CourseArrowPiece, Option<&CourseArrowOf>), Without<CourseFade>>,
     walks: Query<&UnitPathAnimation>,
+    reduced_motion: Option<Res<ReducedMotion>>,
 ) {
+    let fade = reduced_motion.is_some_and(|reduced| reduced.0);
     for (entity, piece, owner) in &pieces {
         // A walker gone from the board takes the relationship with it.
         let walked = owner
@@ -316,8 +332,41 @@ pub(crate) fn consume_course_arrows(
             .filter(|walk| walk.path.len() >= 2 && walk.elapsed < walk.total_duration)
             .map(|walk| walk.motion.distance_at(walk.elapsed));
         if walked.is_none_or(|walked| walked + COURSE_PIECE_LEAD >= piece.path_index as f32) {
-            commands.entity(entity).despawn();
+            // With less motion the walker does not cover the route as it
+            // goes, so the route fades instead of vanishing.
+            if fade {
+                commands.entity(entity).insert(CourseFade::default());
+            } else {
+                commands.entity(entity).despawn();
+            }
         }
+    }
+}
+
+/// A piece of a walked course on its way out: how long it has faded, and the
+/// opacity it was drawn with, read in its first frame of fading.
+#[derive(Component, Debug, Default)]
+pub(crate) struct CourseFade {
+    faded: Duration,
+    drawn: Option<f32>,
+}
+
+/// Fade each fading piece of a course over [`STILL_ROUTE_FADE`], then take
+/// it up.
+pub(crate) fn fade_course_arrows(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut pieces: Query<(Entity, &mut CourseFade, &mut Sprite)>,
+) {
+    for (entity, mut fade, mut sprite) in &mut pieces {
+        let drawn = *fade.drawn.get_or_insert(sprite.color.alpha());
+        fade.faded += time.delta();
+        if fade.faded >= STILL_ROUTE_FADE {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let left = 1.0 - fade.faded.as_secs_f32() / STILL_ROUTE_FADE.as_secs_f32();
+        sprite.color.set_alpha(drawn * left);
     }
 }
 
@@ -388,9 +437,21 @@ pub(crate) fn animate_unit_paths(
             continue;
         }
 
+        // A walk waiting on the camera stays at its start, already a walker,
+        // so it draws over its neighbors as it will once it sets out.
+        let mut delta = time.delta();
+        if !path_animation.wait.is_zero() {
+            let waited = path_animation.wait.min(delta);
+            path_animation.wait -= waited;
+            delta -= waited;
+        }
+        // A cut walk is over in the step after its wait.
+        if path_animation.cut && path_animation.wait.is_zero() {
+            delta = path_animation.total_duration;
+        }
         let previous_elapsed = path_animation.elapsed;
         path_animation.elapsed =
-            (path_animation.elapsed + time.delta()).min(path_animation.total_duration);
+            (path_animation.elapsed + delta).min(path_animation.total_duration);
         let (segment_index, segment_t) = current_segment_and_progress(&path_animation);
 
         let moving_right = if segment_index + 1 < path_animation.path.len() {
@@ -490,6 +551,7 @@ impl Plugin for NavigationPlugin {
             (
                 animate_unit_paths.before(crate::visuals::animation::animate_units),
                 consume_course_arrows.after(animate_unit_paths),
+                fade_course_arrows.after(consume_course_arrows),
             )
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
@@ -667,6 +729,29 @@ mod tests {
         app.world_mut().despawn(unit);
         app.update();
         assert!(pieces(&mut app).is_empty());
+    }
+
+    /// A board that closes takes its route with it, fading or not: the next
+    /// board's tiles are not this one's.
+    #[test]
+    fn a_closing_board_takes_up_its_course() {
+        for fading in [false, true] {
+            let mut app = course_app();
+            app.insert_resource(ReducedMotion(true));
+            let tiles = [(0, 0), (1, 0), (2, 0)];
+            let unit = walker(&mut app, &tiles, 0.0);
+            app.world_mut().trigger(course(unit, &tiles));
+            app.update();
+            if fading {
+                // With less motion a route its walker has left fades out.
+                app.world_mut().despawn(unit);
+                app.update();
+            }
+            assert!(!pieces(&mut app).is_empty());
+
+            crate::modes::replay::beats::drop_presentation(app.world_mut());
+            assert!(pieces(&mut app).is_empty(), "fading: {fading}");
+        }
     }
 
     #[test]

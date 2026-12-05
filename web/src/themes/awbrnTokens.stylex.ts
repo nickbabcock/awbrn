@@ -42,6 +42,8 @@ export const awbrnVars = stylex.defineConsts({
   band: "var(--airmail-band)",
   shadowSheet: "var(--shadow-sheet)",
   shadowBoard: "var(--shadow-board)",
+  /** `shadowBoard` without the line, for a board that draws its line itself. */
+  shadowBoardDrop: "var(--shadow-board-drop)",
   /** A `filter`. */
   shadowBoardPicture: "var(--shadow-board-picture)",
   /** A `backgroundImage`. */

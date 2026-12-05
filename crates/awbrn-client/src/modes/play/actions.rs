@@ -325,7 +325,8 @@ pub(crate) fn emit_unit_actions(
         // rather than left proposed behind a menu that never opens.
         offered.0.clear();
         close_unit_actions(Some(sink));
-        refusals.0.push(destination);
+        let reason = super::refusal_reason(pending.unit, destination, &unit_selection);
+        refusals.0.push((destination, reason));
         return;
     }
 

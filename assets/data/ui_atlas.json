@@ -1,7 +1,7 @@
 {
   "size": {
     "width": 241,
-    "height": 241
+    "height": 439
   },
   "sprites": [
     {
@@ -542,6 +542,69 @@
       "y": 198,
       "width": 52,
       "height": 14
+    },
+    {
+      "name": "Effects/PowerSelect-0.png",
+      "x": 1,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-1.png",
+      "x": 67,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-2.png",
+      "x": 133,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-3.png",
+      "x": 1,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-4.png",
+      "x": 67,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-5.png",
+      "x": 133,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-6.png",
+      "x": 1,
+      "y": 374,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-7.png",
+      "x": 67,
+      "y": 374,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-Circle.png",
+      "x": 133,
+      "y": 374,
+      "width": 64,
+      "height": 64
     }
   ]
 }

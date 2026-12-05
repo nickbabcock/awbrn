@@ -2,6 +2,7 @@ import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { BOARD_LINE_PX } from "#/themes/awbrnTheme.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import {
@@ -9,6 +10,8 @@ import {
   matchLayout,
   matchType,
 } from "#/matches/components/matchLayout.stylex.ts";
+import { BoardMoment } from "#/matches/components/BoardMoment.tsx";
+import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import {
   TILE_PX,
@@ -38,7 +41,8 @@ import {
  *
  * `waiting` names what the table is waiting on (the board, the archive) until
  * the engine reports its first view of the board. A phone says it in the tile
- * row instead.
+ * row instead. `isWaitingSaid` false shows it without announcing it, for a
+ * wait the page already announces elsewhere.
  *
  * `notice` is a match notice for when the table has no mode yet, so no column
  * or View block to hold it (no board has come: a signed-out viewer, a refused
@@ -51,11 +55,13 @@ export function BoardTable({
   layout,
   locator,
   map,
+  nameOf,
   notice = null,
   overlay,
   side,
   tableRef,
   waiting = null,
+  isWaitingSaid = true,
   xstyle,
 }: {
   canvasContainerRef: RefObject<HTMLDivElement | null>;
@@ -64,11 +70,14 @@ export function BoardTable({
   layout: TableLayout;
   locator?: ReactNode;
   map: { width: number; height: number } | null;
+  /** What the page calls a seat, for the turn and power the board marks. */
+  nameOf?: (playerId: number) => string | null;
   notice?: ReactNode;
   overlay?: ReactNode;
   side?: ReactNode;
   tableRef: RefObject<HTMLDivElement | null>;
   waiting?: string | null;
+  isWaitingSaid?: boolean;
   /** Where the table sits, when it is not a match frame's own table. */
   xstyle?: stylex.StyleXStyles;
 }) {
@@ -118,6 +127,7 @@ export function BoardTable({
         <Stack xstyle={[boardCanvasMarker, styles.box]}>
           <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
           <BoardFades box={box} map={framedMap} scale={layout.scale} />
+          <BoardMoment nameOf={nameOf} />
           {overlay}
         </Stack>
         <BoardRing box={box} map={framedMap} scale={layout.scale} />
@@ -134,9 +144,10 @@ export function BoardTable({
       {mode === "pending" && notice !== null ? (
         <Stack xstyle={styles.notice}>{notice}</Stack>
       ) : waiting !== null && !hasBoardView ? (
-        <Waiting label={waiting} xstyle={styles.waiting} />
+        <Waiting isSaid={isWaitingSaid} label={waiting} xstyle={styles.waiting} />
       ) : null}
       {floating}
+      <BoardAnnouncer />
     </Stack>
   );
 }
@@ -192,9 +203,17 @@ export function WaitingLine({ label }: { label: string }) {
   return <Waiting label={label} xstyle={styles.waitingLine} />;
 }
 
-function Waiting({ label, xstyle }: { label: string; xstyle: stylex.StyleXStyles }) {
+function Waiting({
+  isSaid = true,
+  label,
+  xstyle,
+}: {
+  isSaid?: boolean;
+  label: string;
+  xstyle: stylex.StyleXStyles;
+}) {
   return (
-    <HStack as="span" role="status" xstyle={xstyle}>
+    <HStack as="span" role={isSaid ? "status" : undefined} xstyle={xstyle}>
       <Stack as="span" aria-hidden="true" xstyle={styles.waitingDot} />
       {label}
     </HStack>
@@ -256,12 +275,11 @@ function BoardRing({
 }) {
   const rect = useMapRect(measured, map, scale);
   if (rect === null) return null;
-  // The overhang row above the first tile row is drawn, tall terrain reaching
-  // into it, so the frame goes round it rather than through it.
-  const overhang = rect.height / rect.map.height;
-
+  // The frame goes round the map's tiles. The overhang row above the first
+  // tile row is the table's own color, so tall terrain in the first row
+  // stands up out of the frame rather than a dark band sitting inside it.
   const left = rect.left;
-  const top = rect.top - overhang;
+  const top = rect.top;
   const right = rect.left + rect.width;
   const bottom = rect.top + rect.height;
 
@@ -270,12 +288,18 @@ function BoardRing({
   // side past the box is cut at the box's edge, where the box fades into the
   // table; a side in the box keeps its frame and the shadow outside it.
   const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
+  // The ring's line is a whole number of device pixels, or its outer edge
+  // falls between two and blurs (2px at 1.25 is 2.5 device pixels). It is
+  // never thinner than a picture of a board draws it.
+  const ratio = window.devicePixelRatio || 1;
+  const line = Math.ceil(BOARD_LINE_PX * ratio) / ratio;
   return (
     <Stack
       as="span"
       aria-hidden="true"
       xstyle={[
         styles.ring,
+        styles.ringLine(line),
         styles.ringAt(left, top, right - left, bottom - top),
         styles.ringClip(
           cut(-top),
@@ -426,15 +450,29 @@ const styles = stylex.create({
     position: "absolute",
     pointerEvents: "none",
     zIndex: 1,
-    boxShadow: awbrnVars.shadowBoard,
+    boxShadow: awbrnVars.shadowBoardDrop,
+    outlineColor: awbrnVars.ink700,
+    outlineOffset: 0,
+    outlineStyle: "solid",
   },
+  ringLine: (width: number) => ({
+    outlineWidth: `${width}px`,
+  }),
   // The board has the keyboard. The box may fill the table, which clips
-  // anything outside it, so the ring is drawn just inside its edge.
+  // anything outside it, so the ring is drawn just inside its edge, over the
+  // map. It is two lines, light outside and dark in, so one of them stands
+  // apart from any terrain under it: snow and roads take the light one in,
+  // sea and forest the dark.
   focusRing: {
     position: "absolute",
     inset: 0,
     zIndex: 2,
     pointerEvents: "none",
+    boxShadow: {
+      default: "none",
+      [stylex.when.siblingBefore(":has(canvas:focus-visible)", boardCanvasMarker)]:
+        `inset 0 0 0 calc(2 * ${RING}) ${awbrnVars.ink900}`,
+    },
     outlineColor: awbrnVars.blueOnInk,
     outlineOffset: `calc(-1 * ${RING})`,
     outlineStyle: {

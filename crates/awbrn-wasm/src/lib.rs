@@ -1,8 +1,8 @@
 use awbrn_client::features::event_bus::player_id_from_js;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
-    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
-    DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
+    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardMoment,
+    BoardView, DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
     EditorSession, EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer,
     MapAssetPathResolver, MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay,
     PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
@@ -64,6 +64,7 @@ pub enum GameEvent {
     DeleteUnitCommandRequested(DeleteUnitCommandRequested),
     UnitActionsChanged(UnitActionsChanged),
     DestinationRefused(DestinationRefused),
+    BoardMoment(BoardMoment),
     TurnReadinessChanged(TurnReadinessChanged),
     EndTurnRequested(EndTurnRequested),
     UnitInspectionChanged(UnitInspectionChanged),
@@ -452,6 +453,7 @@ impl BevyApp {
             wasm_sink!(DeleteUnitCommandRequested, DeleteUnitCommandRequested);
             wasm_sink!(UnitActionsChanged, UnitActionsChanged);
             wasm_sink!(DestinationRefused, DestinationRefused);
+            wasm_sink!(BoardMoment, BoardMoment);
             wasm_sink!(TurnReadinessChanged, TurnReadinessChanged);
             wasm_sink!(EndTurnRequested, EndTurnRequested);
             wasm_sink!(UnitInspectionChanged, UnitInspectionChanged);
@@ -688,6 +690,17 @@ impl BevyApp {
             scale,
             tile: tile_x.zip(tile_y).map(|(x, y)| Pos::new(x, y)),
         });
+    }
+
+    /// Show the board at `scale`, landing before the next frame. The first
+    /// time, as it opens, the view frames what the board opens on (the
+    /// player's own army in a match, else the middle of the map); after
+    /// that only the scale changes.
+    #[wasm_bindgen]
+    pub fn open_view(&mut self, scale: f32) {
+        self.app
+            .world_mut()
+            .write_message(CameraCommand::OpenView { scale });
     }
 
     /// Go back to the view the last [`Self::fit_board`] or [`Self::zoom_to`]
@@ -1111,6 +1124,23 @@ impl BevyApp {
         self.navigate_replay(awbrn_client::modes::replay::timeline::ReplayTarget::Turn(
             delta,
         ));
+    }
+
+    /// Start or stop the loaded archive playing itself.
+    #[wasm_bindgen]
+    pub fn replay_set_playing(&mut self, playing: bool) {
+        awbrn_client::modes::replay::playback::set_replay_playing(self.app.world_mut(), playing);
+    }
+
+    /// Set how fast the archive's moves go: 1, 2 or 4 times a unit's own
+    /// pace. Any other multiple is ignored.
+    #[wasm_bindgen]
+    pub fn replay_set_speed(&mut self, multiple: u8) {
+        if let Some(speed) =
+            awbrn_client::modes::replay::playback::ReplaySpeed::from_multiple(multiple)
+        {
+            awbrn_client::modes::replay::playback::set_replay_speed(self.app.world_mut(), speed);
+        }
     }
 
     /// Watch the archive through one seat's eyes, or through none.

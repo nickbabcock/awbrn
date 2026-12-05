@@ -45,11 +45,13 @@ pub(crate) struct CourseArrowDepth {
 }
 
 impl CourseArrowDepth {
-    /// A route being proposed lies over the units and their marks, so it reads
-    /// across a unit it passes and over a health digit.
+    /// A route being proposed lies on the ground as well, under the units it
+    /// passes and the one it may end on, so the arrow never hides who stands
+    /// in the way. It sits a little over the walked depths, so the two never
+    /// share one in the frame the walk takes over from the proposal.
     pub(crate) const PROPOSED: Self = Self {
-        fill: DrawLayer::COURSE_ARROW as f32 + 0.5,
-        casing: DrawLayer::COURSE_ARROW as f32 + 0.3,
+        fill: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.75,
+        casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.4,
     };
 
     /// A route being walked lies on the ground, over the range glass and

@@ -54,6 +54,31 @@ pub struct NewDay {
     pub day: u32,
 }
 
+/// What a board moment marks: a turn beginning, or a commander's power.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum BoardMomentKind {
+    Turn,
+    Power,
+    SuperPower,
+}
+
+/// A moment the board marks as it is shown: a turn beginning, or a power
+/// going up. The board rings the army's units for a power; the page names
+/// the moment over the board, and lets a press put it away.
+///
+/// Sent as the action is shown, never for a jump or a seek past it.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMoment {
+    pub kind: BoardMomentKind,
+    pub day: u32,
+    /// The seat whose turn begins, or whose commander's power goes up.
+    pub player_id: u32,
+}
+
 /// Where the viewer is standing in an archive, and what is beside them.
 ///
 /// Everything the controls need to draw themselves: which steps are still
@@ -67,14 +92,18 @@ pub struct ReplayPositionChanged {
     pub total: u32,
     pub day: u32,
     /// The seat holding the turn, absent once the game is over.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub active_player_id: Option<u32>,
     /// Where a step back by a whole turn lands, absent in the first turn.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub previous_turn_index: Option<u32>,
     /// Where a step on by a whole turn lands, absent in the last turn.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub next_turn_index: Option<u32>,
+    /// Whether the archive is playing itself.
+    pub playing: bool,
+    /// How fast its moves go: 1, 2 or 4 times a unit's own pace.
+    pub speed: u8,
 }
 
 /// Whose eyes the archive is being watched through.
@@ -89,7 +118,7 @@ pub struct ReplayPositionChanged {
 pub struct ReplayViewpointChanged {
     /// The seat the board is drawn for, absent while watching every seat at
     /// once and while the followed turn belongs to nobody.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub player_id: Option<u32>,
     /// Whether the seat moves with the turn instead of staying where it was put.
     pub follows_active_player: bool,
@@ -333,6 +362,26 @@ pub struct TurnReadinessChanged {
 pub struct DestinationRefused {
     pub x: u8,
     pub y: u8,
+    pub reason: RefusalReason,
+}
+
+/// Why no order could end the move on a tile.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum RefusalReason {
+    /// A unit of the player's side stands there, of a kind the mover can
+    /// neither join nor board.
+    OccupiedByAlly,
+    /// A unit of the mover's own kind stands there, but joining it is not
+    /// allowed: it is at full health, or one of the two carries cargo.
+    CannotJoin,
+    /// A transport that could carry the mover stands there, but has no room
+    /// for it.
+    CannotLoad,
+    /// Nothing the rules offer ends a move there, for any other reason: a
+    /// unit that cannot stay on its own tile, or a menu that came back empty.
+    NoOrders,
 }
 
 /// The player asked, from the board, to end the turn.

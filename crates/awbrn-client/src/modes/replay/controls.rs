@@ -51,6 +51,7 @@ pub(crate) fn handle_replay_controls(
         ResMut<awbrn_bevy::replay::ReplayViewpoint>,
         Res<awbrn_bevy::replay::ReplayPlayerRegistry>,
     ),
+    mut playback: Option<ResMut<crate::modes::replay::playback::ReplayPlayback>>,
 ) {
     let (mut viewpoint, registry) = viewpoint_params;
 
@@ -70,6 +71,7 @@ pub(crate) fn handle_replay_controls(
                     continue;
                 }
 
+                stop_playing(&mut playback);
                 commands.queue(FinishPresentation);
                 commands.queue(ReplaySeekCommand {
                     target_index: replay_state.next_action_index - 1,
@@ -81,6 +83,7 @@ pub(crate) fn handle_replay_controls(
                     continue;
                 }
 
+                stop_playing(&mut playback);
                 commands.queue(FinishPresentation);
                 match advance_replay_action(&mut commands, &mut replay_state, &loaded_replay) {
                     ReplayAdvanceResult::Advanced | ReplayAdvanceResult::AdvancedWithLock => {
@@ -95,8 +98,20 @@ pub(crate) fn handle_replay_controls(
             KeyCode::Digit0 | KeyCode::Numpad0 => {
                 viewpoint.set_if_neq(awbrn_bevy::replay::ReplayViewpoint::Spectator);
             }
-            KeyCode::Tab => {
+            // 9 follows whoever holds the turn; 1 to 8 are the seats.
+            KeyCode::Digit9 | KeyCode::Numpad9 => {
                 viewpoint.set_if_neq(awbrn_bevy::replay::ReplayViewpoint::ActivePlayer);
+            }
+            // Space plays the archive from here, or stops it. There is
+            // nothing to play at the end.
+            KeyCode::Space if !event.repeat => {
+                let at_end = replay_state.next_action_index as usize >= loaded_replay.0.len();
+                if let Some(playback) = playback.as_mut() {
+                    let playing = !playback.playing && !at_end;
+                    if playback.playing != playing {
+                        playback.playing = playing;
+                    }
+                }
             }
             key @ (KeyCode::Digit1
             | KeyCode::Digit2
@@ -133,6 +148,17 @@ pub(crate) fn handle_replay_controls(
             }
             _ => {}
         }
+    }
+}
+
+/// A step the viewer takes stops the archive playing, here where the key is
+/// read: by the time autoplay runs, a step taken in the frame play began is
+/// already the board's, and cannot be told from where play started.
+fn stop_playing(playback: &mut Option<ResMut<crate::modes::replay::playback::ReplayPlayback>>) {
+    if let Some(playback) = playback.as_mut()
+        && playback.playing
+    {
+        playback.playing = false;
     }
 }
 
@@ -209,6 +235,60 @@ mod tests {
     use bevy::input::keyboard::{Key, NativeKey};
     use std::path::Path;
 
+    /// A step the viewer takes while the board still shows the one before
+    /// play began stops the play, as a step taken later does.
+    #[test]
+    fn a_step_while_play_waits_on_the_board_stops_it() {
+        use crate::modes::replay::playback::{ReplayPlayback, autoplay};
+
+        let mut app = replay_controls_test_app(3);
+        app.init_resource::<ReplayPlayback>()
+            .init_resource::<Time>()
+            .add_systems(Update, autoplay.after(handle_replay_controls));
+        app.world_mut()
+            .resource_mut::<ReplayAdvanceLock>()
+            .hold_for_test(Entity::PLACEHOLDER);
+        app.world_mut().resource_mut::<ReplayPlayback>().playing = true;
+        app.update();
+        assert!(app.world().resource::<ReplayPlayback>().playing);
+
+        // The viewer steps on before the board is free.
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .next_action_index = 1;
+        app.update();
+        assert!(!app.world().resource::<ReplayPlayback>().playing);
+    }
+
+    /// Space and a step pressed in the same frame: the step stops the play
+    /// the Space began, though the board has already taken it by the time
+    /// autoplay runs. Space alone plays.
+    #[test]
+    fn a_step_pressed_with_play_in_one_frame_stops_it() {
+        use crate::modes::replay::playback::{ReplayPlayback, autoplay};
+
+        for step in [None, Some(KeyCode::ArrowRight), Some(KeyCode::ArrowLeft)] {
+            let mut app = replay_controls_test_app(10);
+            app.init_resource::<ReplayPlayback>()
+                .init_resource::<Time>()
+                .add_systems(Update, autoplay.after(handle_replay_controls));
+            app.world_mut()
+                .resource_mut::<ReplayState>()
+                .next_action_index = 1;
+            send_key_event(&mut app, KeyCode::Space, ButtonState::Pressed, false);
+            if let Some(step) = step {
+                send_key_event(&mut app, step, ButtonState::Pressed, false);
+            }
+            app.update();
+            app.update();
+            assert_eq!(
+                app.world().resource::<ReplayPlayback>().playing,
+                step.is_none(),
+                "{step:?}"
+            );
+        }
+    }
+
     #[test]
     fn replay_press_advances_immediately() {
         let mut app = replay_controls_test_app(2);
@@ -217,6 +297,35 @@ mod tests {
         app.update();
 
         assert_eq!(app.world().resource::<ReplayState>().next_action_index, 1);
+    }
+
+    #[test]
+    fn nine_follows_the_turn_and_zero_watches_every_army() {
+        use awbrn_bevy::replay::ReplayViewpoint;
+        let mut app = replay_controls_test_app(2);
+        app.world_mut().insert_resource(ReplayViewpoint::Spectator);
+
+        send_key_event(&mut app, KeyCode::Digit9, ButtonState::Pressed, false);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<ReplayViewpoint>(),
+            ReplayViewpoint::ActivePlayer
+        );
+
+        send_key_event(&mut app, KeyCode::Numpad0, ButtonState::Pressed, false);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<ReplayViewpoint>(),
+            ReplayViewpoint::Spectator
+        );
+
+        // Tab is the page's: it leaves the board.
+        send_key_event(&mut app, KeyCode::Tab, ButtonState::Pressed, false);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<ReplayViewpoint>(),
+            ReplayViewpoint::Spectator
+        );
     }
 
     #[test]
@@ -753,6 +862,67 @@ mod tests {
         assert_eq!(
             tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator, &[1, 2]),
             [attacker, defender]
+        );
+    }
+
+    /// A shot at a pipe seam by a unit hidden from the viewer as it fired, in
+    /// a match of three, frames the seam it hit and not the tile it fired
+    /// from.
+    #[test]
+    fn a_log_line_does_not_frame_a_seam_attacker_hidden_from_the_viewer() {
+        use awbw_replay::Masked;
+        use awbw_replay::turn_models::{
+            AttackSeamAction, AttackSeamCombat, CombatUnit, TargetedPlayer,
+        };
+
+        let row = |id: u32, attacker: Masked<CombatUnit>| {
+            (
+                TargetedPlayer::Player(AwbwGamePlayerId::new(id)),
+                AttackSeamCombat {
+                    has_vision: true,
+                    combat_info: attacker,
+                },
+            )
+        };
+        let attacker = || {
+            Masked::Visible(CombatUnit {
+                units_ammo: 0,
+                units_hit_points: None,
+                units_id: awbw_replay::AwbwUnitId::new(1),
+                units_x: 1,
+                units_y: 1,
+            })
+        };
+        let action = Action::AttackSeam {
+            move_action: None,
+            attack_seam_action: AttackSeamAction {
+                unit: [
+                    row(1, attacker()),
+                    row(3, attacker()),
+                    row(2, Masked::Masked),
+                ]
+                .into(),
+                buildings_hit_points: 50,
+                buildings_terrain_id: 113,
+                seam_x: 5,
+                seam_y: 5,
+            },
+        };
+
+        let tiles = |viewpoint, units: &[u32]| {
+            let world = log_viewer_world(viewpoint, units);
+            crate::modes::replay::timeline::viewer_action_tiles(&world, &action)
+        };
+        let attacker = awbrn_map::Pos::new(1, 1);
+        let seam = awbrn_map::Pos::new(5, 5);
+        // Not even once it is in their sight: the line shows the shot as
+        // they were shown it.
+        assert_eq!(tiles(seat("2"), &[]), [seam]);
+        assert_eq!(tiles(seat("2"), &[1]), [seam]);
+        assert_eq!(tiles(seat("1"), &[1]), [attacker, seam]);
+        assert_eq!(
+            tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator, &[1]),
+            [attacker, seam]
         );
     }
 

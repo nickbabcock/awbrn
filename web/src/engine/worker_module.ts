@@ -101,6 +101,8 @@ export interface GameInstance {
   replaySeek: (index: number) => Promise<void>;
   replayJump: (index: number) => Promise<void>;
   replaySeekEnd: () => Promise<void>;
+  replaySetPlaying: (playing: boolean) => Promise<void>;
+  replaySetSpeed: (multiple: number) => Promise<void>;
   zoomStep: (steps: number, anchor?: CanvasPoint) => Promise<void>;
   fitBoard: () => Promise<void>;
   zoomTo: (scale: number, tile?: BoardTile) => Promise<void>;
@@ -552,6 +554,12 @@ export const createGame = async (
       showWaitingJumps();
       app.replay_seek_end();
     },
+    replaySetPlaying: async (playing: boolean) => {
+      app.replay_set_playing(playing);
+    },
+    replaySetSpeed: async (multiple: number) => {
+      app.replay_set_speed(multiple);
+    },
     zoomStep: async (steps: number, anchor?: CanvasPoint) => {
       app.zoom_step(steps, anchor?.x, anchor?.y);
     },
@@ -564,11 +572,8 @@ export const createGame = async (
     restoreView: async () => {
       app.restore_view();
     },
-    // Both commands land before the next frame, so the whole map never shows
-    // on the way.
     openView: async (scale: number) => {
-      app.fit_board();
-      app.zoom_to(scale, undefined, undefined);
+      app.open_view(scale);
     },
     centerOn: async (tile: BoardTile, ease: boolean) => {
       app.center_on(tile.x, tile.y, ease);

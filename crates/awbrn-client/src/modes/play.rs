@@ -3,7 +3,7 @@ use crate::core::{AppState, GameMode};
 use crate::features::camera::{CameraSystems, FocusBoardOn};
 use crate::features::event_bus::{
     AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
-    ProductionOptionsChanged, ScreenPoint, TurnReadinessChanged, UnitActionOption,
+    ProductionOptionsChanged, RefusalReason, ScreenPoint, TurnReadinessChanged, UnitActionOption,
     UnitActionsChanged, UnitBadge, UnloadCommandRequested,
 };
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
@@ -28,6 +28,7 @@ mod production;
 pub mod review;
 #[cfg(test)]
 mod test_support;
+mod turn_view;
 mod visuals;
 
 use actions::{
@@ -36,7 +37,7 @@ use actions::{
     handle_unit_action_highlighted, relight_drop_targets,
 };
 use live::{apply_pending_live_transition, return_to_transport, send_chained_unload};
-use pointer::{aim_drop_at_cursor, claim_unit_drag, update_proposed_move_path};
+use pointer::{aim_drop_at_cursor, claim_unit_drag, pick_up_on_rest, update_proposed_move_path};
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
     CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
@@ -68,9 +69,9 @@ pub struct SelectedUnit(pub Option<SelectedUnitSelection>);
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct MoveRange {
     pub tiles: HashMap<Pos, u8>,
-    /// Tiles of `tiles` the unit can cross but not stop on: a unit of its own
-    /// army stands there that it can neither join nor board.
-    pub pass_through: HashSet<Pos>,
+    /// Tiles of `tiles` the unit can cross but not stop on, and why: a unit
+    /// of its side stands there that it can neither join nor board.
+    pub pass_through: HashMap<Pos, RefusalReason>,
 }
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -412,6 +413,7 @@ fn friendly_unit_at(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, 
 }
 
 fn move_range(
+    entity: Entity,
     field: &awvm::query::MoveField,
     session: &awvm::session::Session,
     index: awvm::session::UnitIdx,
@@ -425,7 +427,10 @@ fn move_range(
         })
         .filter_map(|(position, cost)| Some((position, u8::try_from(cost).ok()?)))
         .collect();
-    let pass_through = pass_through_tiles(field, session, index, tiles.keys().copied());
+    let pass_through = pass_through_tiles(field, session, index, tiles.keys().copied())
+        .into_iter()
+        .map(|tile| (tile, refusal_reason(entity, tile, unit_selection)))
+        .collect();
     MoveRange {
         tiles,
         pass_through,
@@ -459,6 +464,49 @@ fn pass_through_tiles(
             orders.is_empty()
         })
         .collect()
+}
+
+/// Why `mover` cannot end its move on `tile`, from the unit standing there.
+///
+/// The occupant is friendly, or the tile would not be passable. A unit of the
+/// mover's kind is one it could join (the rules join across a team), so it
+/// cannot join this one. A transport that carries the mover's kind is one it
+/// could board only if it is the mover's own player's, so only then is it full.
+/// Anything else, a teammate's transport included, is simply in the way.
+fn refusal_reason(
+    mover: Entity,
+    tile: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> RefusalReason {
+    let unit = |entity| {
+        unit_selection
+            .units
+            .get(entity)
+            .ok()
+            .map(|(unit, faction, ..)| (unit.0, faction.0))
+    };
+    let occupant = unit_selection
+        .board_index
+        .unit_entity(tile)
+        .ok()
+        .flatten()
+        .filter(|occupant| *occupant != mover);
+    let (Some((mover, owner)), Some((occupant, occupant_owner))) =
+        (unit(mover), occupant.and_then(unit))
+    else {
+        return RefusalReason::NoOrders;
+    };
+    if occupant == mover {
+        RefusalReason::CannotJoin
+    } else if occupant_owner == owner
+        && awvm::ruleset::profile(occupant)
+            .transport
+            .is_some_and(|transport| transport.cargo.contains(mover))
+    {
+        RefusalReason::CannotLoad
+    } else {
+        RefusalReason::OccupiedByAlly
+    }
 }
 
 /// The session a rules question about `entity` is asked through, and the seat
@@ -610,7 +658,7 @@ fn select_unit(
     } = selectable;
     let range = field
         .as_ref()
-        .map(|field| move_range(field, &session, index, unit_selection))
+        .map(|field| move_range(entity, field, &session, index, unit_selection))
         .unwrap_or_default();
     let attack_targets = unit_attack_targets(&session, index, field.as_ref());
     selection.selected.0 = Some(SelectedUnitSelection { entity, origin });
@@ -681,7 +729,7 @@ fn confirm_selected_destination(
     // heard, so it is answered, and the unit stays in hand. The range was
     // read when the unit was picked up; a blocker that has left since (a move
     // from another session) leaves the orders to judge the tile.
-    if selection.move_range.pass_through.contains(&destination)
+    if selection.move_range.pass_through.contains_key(&destination)
         && friendly_unit_at(destination, unit_selection)
     {
         refuse_destination(destination, selection);
@@ -792,8 +840,14 @@ fn selectable_unit_at(
 /// Turn a destination down: the unit stays in hand with its range, and the
 /// board marks the tile.
 fn refuse_destination(destination: Pos, selection: &mut PlaySelectionState<'_>) {
+    let reason = selection
+        .move_range
+        .pass_through
+        .get(&destination)
+        .copied()
+        .unwrap_or(RefusalReason::NoOrders);
     return_to_unit_selected(selection);
-    selection.refusals.0.push(destination);
+    selection.refusals.0.push((destination, reason));
 }
 
 /// Step back to the unit with its range still shown.
@@ -1020,6 +1074,7 @@ impl Plugin for PlayPlugin {
             .init_resource::<PendingAttackConfirmation>()
             .init_resource::<EmittedAttackPreview>()
             .init_resource::<ProposedMovePath>()
+            .init_resource::<pointer::PickedUpByRest>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
             .init_resource::<EmittedTurnReadiness>()
@@ -1070,11 +1125,16 @@ impl Plugin for PlayPlugin {
             // never pans a unit and a unit never rides a pan.
             .add_systems(
                 Update,
-                claim_unit_drag.in_set(PointerSet::Claim).run_if(
-                    in_state(GameMode::Game)
-                        .and_then(in_state(AppState::InGame))
-                        .and_then(not(review::board_is_under_review)),
-                ),
+                // A press resting on a unit picks it up before a drag from it
+                // is claimed, so the drag carries what the rest picked up.
+                (pick_up_on_rest, claim_unit_drag)
+                    .chain()
+                    .in_set(PointerSet::Claim)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(not(review::board_is_under_review)),
+                    ),
             )
             .add_systems(
                 Update,
@@ -1150,7 +1210,30 @@ impl Plugin for PlayPlugin {
                             .and_then(not(review::board_is_under_review)),
                     ),
             )
-            .add_systems(OnExit(GameMode::Game), cleanup_play_selection);
+            .add_systems(OnExit(GameMode::Game), cleanup_play_selection)
+            // The player's army is framed as the board opens and as their
+            // turn begins, before the camera reads this frame's requests. A
+            // planner board is everybody's, so it opens as it is.
+            .init_resource::<turn_view::TurnView>()
+            .add_systems(
+                Update,
+                turn_view::frame_army_on_turn
+                    .in_set(PointerSet::Consume)
+                    .before(CameraSystems::Input)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(crate::core::view::viewport_has_area)
+                            .and_then(not(review::board_is_under_review))
+                            .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
+                    ),
+            )
+            .add_systems(
+                OnExit(AppState::InGame),
+                |mut turn_view: ResMut<turn_view::TurnView>| {
+                    *turn_view = turn_view::TurnView::default();
+                },
+            );
     }
 }
 
@@ -1251,7 +1334,7 @@ mod tests {
         app.update();
         assert!(app.world().get::<CanUnload>(apc).is_some());
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         assert_eq!(
             app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
             Some(apc),
