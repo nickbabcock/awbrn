@@ -6,6 +6,8 @@ import {
   logDays,
   reviewHeading,
   turnLogBoundaries,
+  withSeenActions,
+  type ActionSummary,
   type LogBoundary,
 } from "./turn_log.ts";
 
@@ -87,5 +89,33 @@ describe("a review's heading", () => {
   it("names no army at the opening", () => {
     expect(reviewHeading(boundaries, 0, nameOf)).toBe("Reviewing · Day 1 · 0/3");
     expect(reviewHeading(boundaries, 1, nameOf, false)).toBe("Reviewing · Day 1 · Misty");
+  });
+});
+
+describe("a live match's log with the actions this page saw", () => {
+  it("says what a seen action was, and leaves a turn's end and an unseen action as they were", () => {
+    const live = turnLogBoundaries([
+      { day: 1, actingSlot: null, activeSlot: 0 },
+      { day: 1, actingSlot: 0, activeSlot: 0 },
+      { day: 1, actingSlot: 0, activeSlot: 0 },
+      { day: 1, actingSlot: 0, activeSlot: 1 },
+    ]);
+    const moved: ActionSummary = { unit: "infantry", verb: "Moves", tile: { x: 11, y: 3 } };
+    const waited: ActionSummary = { unit: "tank", verb: "Waits", tile: { x: 1, y: 1 } };
+    const log = withSeenActions(
+      live,
+      new Map([
+        [1, moved],
+        [3, waited],
+      ]),
+    );
+    expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
+      null,
+      "Moves",
+      null,
+      "Ends turn",
+    ]);
+    expect(log[1]?.summary).toEqual(moved);
+    expect(withSeenActions(live, new Map())).toEqual(live);
   });
 });

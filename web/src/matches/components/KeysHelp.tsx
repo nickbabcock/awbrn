@@ -1,5 +1,5 @@
 import { Kbd } from "@astryxdesign/core/Kbd";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -92,35 +92,53 @@ export function KeysHelp({ board }: { board: KeysBoard }) {
 
   return (
     <ModalSheet isOpen={isOpen} onOpenChange={setIsOpen} title="Keys">
-      <MetadataList columns="single" xstyle={styles.list}>
+      {/* The keys keep the width they need on one line, and the action beside
+          them wraps in what is left: four arrows in a row read as the cursor's
+          keys, and a key cut in half reads as some other key. */}
+      <List density="compact" xstyle={styles.list}>
         {KEYS_LINES[board].map((line) => (
-          <MetadataListItem key={line.action} label={line.action}>
-            <HStack align="center" gap={1} wrap="wrap">
-              {line.keys.map((keys, index) => (
-                <HStack align="center" as="span" gap={1} key={keys}>
-                  {index > 0 && line.join !== null ? (
-                    <Text color="secondary" type="supporting">
-                      {line.join ?? "or"}
-                    </Text>
-                  ) : null}
-                  <Kbd keys={keys} />
-                </HStack>
-              ))}
-              {line.after ? (
-                <Text color="secondary" type="supporting">
-                  {line.after}
-                </Text>
-              ) : null}
-            </HStack>
-          </MetadataListItem>
+          <ListItem
+            align="first-line"
+            endContent={<LineKeys line={line} />}
+            key={line.action}
+            label={<Text type="body">{line.action}</Text>}
+          />
         ))}
-      </MetadataList>
+      </List>
     </ModalSheet>
+  );
+}
+
+/** The keys of one line, on one line. */
+function LineKeys({ line }: { line: KeysLine }) {
+  return (
+    <HStack align="center" as="span" gap={1}>
+      {line.keys.map((keys, index) => (
+        <HStack align="center" as="span" gap={1} key={keys}>
+          {index > 0 && line.join !== null ? (
+            <Text color="secondary" type="supporting" xstyle={styles.join}>
+              {line.join ?? "or"}
+            </Text>
+          ) : null}
+          <Kbd keys={keys} />
+        </HStack>
+      ))}
+      {line.after ? (
+        <Text color="secondary" type="supporting" xstyle={styles.join}>
+          {line.after}
+        </Text>
+      ) : null}
+    </HStack>
   );
 }
 
 const styles = stylex.create({
   list: {
     padding: spacingVars["--spacing-5"],
+  },
+  // A joining word is part of the keys: "+ arrows" broken over two lines
+  // reads as two hints.
+  join: {
+    whiteSpace: "nowrap",
   },
 });

@@ -22,6 +22,7 @@ use crate::features::event_bus::{BoardView, EventSink, MapDimensions, TileRect, 
 use crate::features::input::{
     DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, PointerSet, ReturnToTouchFloor,
 };
+use crate::features::whole_map::WholeMap;
 use awbrn_bevy::world::GameMap;
 use awbrn_map::Pos;
 use bevy::input::{
@@ -78,7 +79,11 @@ const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;
 /// The least a zoom key changes the scale by, as a ratio. The keys step
 /// through whole device pixels per map pixel, skipping those closer than this
 /// to the last, so a press always reads as a zoom on a dense screen too.
-const ZOOM_KEY_MIN_RATIO: f32 = 1.2;
+///
+/// A tenth is about the least a zoom reads as one. Up to a pixel ratio of 2
+/// that is every whole step (the closest, 8 over 7, is 14%); at 3 the last
+/// step under the maximum, 11, gives way to it.
+const ZOOM_KEY_MIN_RATIO: f32 = 1.1;
 /// How long a zoom key, the whole map, Back and a settling gesture take.
 const ZOOM_EASE_SECS: f32 = 0.15;
 /// How long a slide to a place on the board takes.
@@ -136,6 +141,58 @@ struct TouchCameraState {
 pub struct FocusBoardOn {
     /// The middle of what must be visible, in world units.
     pub world: Vec2,
+}
+
+/// Bring these tiles into view, from the tile centered at `low` to the one
+/// centered at `high`, moving the board as little as that takes.
+///
+/// What a selection asks for. A range already in view leaves the board
+/// still, so the unit stays under the finger that picked it up and a drag
+/// from it carries it; one partly out of view slides just far enough in.
+/// Across a range wider than the view, the board moves only as far as it
+/// takes to keep the unit's own tile in view: the rest of the range is a
+/// pan away, and the unit stays where the player last saw it.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct FrameBoardOn {
+    /// The center of the lowest, leftmost tile, in world units.
+    pub low: Vec2,
+    /// The center of the highest, rightmost tile.
+    pub high: Vec2,
+    /// The center of the unit's own tile, among them.
+    pub unit: Vec2,
+}
+
+/// How far inside the view's edge [`FrameBoardOn`] keeps its tiles.
+const FRAME_MARGIN: f32 = TILE_SIZE;
+
+/// Where the camera centers to show what `frame` asks for, from `center`,
+/// with `view_half` world units shown each side of it.
+fn frame_from(center: Vec2, frame: FrameBoardOn, view_half: Vec2) -> Vec2 {
+    let half_tile = Vec2::splat(TILE_SIZE * 0.5);
+    let room = (view_half - FRAME_MARGIN).max(Vec2::ZERO);
+    let range = (
+        frame.low.min(frame.high) - half_tile,
+        frame.low.max(frame.high) + half_tile,
+    );
+    let unit = (frame.unit - half_tile, frame.unit + half_tile);
+    // The least move that puts `low..high` inside the room, or its middle
+    // in the middle when it is wider.
+    let keep = |center: f32, low: f32, high: f32, room: f32| {
+        if high - low > 2.0 * room {
+            (low + high) * 0.5
+        } else {
+            center.clamp(high - room, low + room)
+        }
+    };
+    let axis = |axis: usize| {
+        let (low, high) = if range.1[axis] - range.0[axis] > 2.0 * room[axis] {
+            unit
+        } else {
+            range
+        };
+        keep(center[axis], low[axis], high[axis], room[axis])
+    };
+    Vec2::new(axis(0), axis(1))
 }
 
 /// How far the fit scale may grow on a board smaller than its canvas.
@@ -553,8 +610,12 @@ pub enum CameraCommand {
     /// to the maximum. `anchor` is in canvas logical pixels, and the middle of
     /// the canvas when absent.
     ZoomStep { steps: i32, anchor: Option<Vec2> },
-    /// Show the whole map, in the middle of the canvas.
+    /// Show the whole map, in the middle of the canvas, with the view left
+    /// outlined on it until the camera leaves the whole map.
     FitBoard,
+    /// Show the whole map of a board that has just opened or changed shape,
+    /// as [`Self::FitBoard`] does but with no view to go back to.
+    FitNewBoard,
     /// Zoom to `scale`, centered on `tile` when one is given. The scale lands
     /// on the nearest resting scale.
     ZoomTo { scale: f32, tile: Option<Pos> },
@@ -665,6 +726,72 @@ impl CameraSteering<'_> {
     }
 }
 
+/// The board as the camera frames it: the canvas, the map drawn on it, and
+/// how far the fit may grow.
+#[derive(bevy::ecs::system::SystemParam)]
+struct BoardFrame<'w> {
+    viewport: Res<'w, Viewport>,
+    game_map: Res<'w, GameMap>,
+    ceiling: Res<'w, FitCeiling>,
+}
+
+impl BoardFrame<'_> {
+    /// How far the camera zooms on this board.
+    fn limits(&self) -> ZoomLimits {
+        ZoomLimits::new(&self.game_map, &self.viewport, *self.ceiling)
+    }
+}
+
+/// The camera as the board's own gestures may put it back: what it shows,
+/// whether it is still on its way somewhere, and a cut to a view it showed.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct CameraCut<'w> {
+    view: ResMut<'w, ViewTransform>,
+    flight: Option<ResMut<'w, CameraFlight>>,
+}
+
+impl CameraCut<'_> {
+    /// What the camera shows now.
+    pub(crate) fn view(&self) -> ViewTransform {
+        *self.view
+    }
+
+    /// Where the camera will be: the end of its flight, or where it is.
+    pub(crate) fn destination(&self) -> ViewTransform {
+        self.flight
+            .as_ref()
+            .map_or(*self.view, |flight| flight.destination(&self.view))
+    }
+
+    /// Whether the camera is on its way somewhere.
+    pub(crate) fn is_flying(&self) -> bool {
+        self.flight
+            .as_ref()
+            .is_some_and(|flight| flight.0.is_some())
+    }
+
+    /// Stop where the camera is going and show `pose` now, as it was.
+    pub(crate) fn cut_to(&mut self, pose: ViewTransform) {
+        if let Some(flight) = self.flight.as_mut() {
+            flight.0 = None;
+        }
+        if *self.view != pose {
+            *self.view = pose;
+        }
+    }
+}
+
+/// Where the camera is, where it is going, and the jumps it can undo: what a
+/// command from the page moves.
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraMotion<'w> {
+    view: ResMut<'w, ViewTransform>,
+    flight: ResMut<'w, CameraFlight>,
+    gesture: ResMut<'w, ZoomGesture>,
+    view_to_restore: ResMut<'w, ViewToRestore>,
+    whole_map: ResMut<'w, WholeMap>,
+}
+
 /// The view the last jump left, so Back can return to it.
 ///
 /// A jump is a whole-map view or an exact zoom, which the player asked for
@@ -674,12 +801,19 @@ impl CameraSteering<'_> {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 struct ViewToRestore(Option<ViewTransform>);
 
+/// A request to bring part of the board into view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HeldFocus {
+    On(FocusBoardOn),
+    Frame(FrameBoardOn),
+}
+
 /// Requests that arrived while the viewport was empty, for the board they
 /// were made on.
 #[derive(Resource, Debug, Default)]
 struct HeldCameraRequests {
     commands: Vec<CameraCommand>,
-    focus: Option<FocusBoardOn>,
+    focus: Option<HeldFocus>,
     /// The last opening asked for, with the board it was asked for, which
     /// waits for that board and is dropped with it.
     opening: Option<(u32, f32)>,
@@ -745,7 +879,8 @@ fn tile_center_on_map(tile: Pos, game_map: &GameMap) -> Option<Vec2> {
         .then(|| tile_center_world_position(tile, game_map).to_vec2())
 }
 
-/// What the camera shows of the board, or `None` before there is a map.
+/// What the camera shows of the board, or `None` before there is a map. It
+/// says the whole map is closed: whether it is open is the caller's to say.
 fn compute_board_view(
     game_map: &GameMap,
     viewport: &Viewport,
@@ -769,6 +904,8 @@ fn compute_board_view(
         fit_scale: limits.fit,
         max_scale: limits.max,
         touch_floor_scale: touch_floor_scale(),
+        whole_map: false,
+        whole_map_asks: 0,
         view: TileRect {
             x: origin.x,
             y: origin.y,
@@ -901,19 +1038,17 @@ fn unsnap_camera(snapped: Res<SnappedCenter>, mut view: ResMut<ViewTransform>) {
 #[allow(clippy::too_many_arguments)]
 fn handle_camera_scaling(
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    viewport: Res<Viewport>,
+    board: BoardFrame<'_>,
     pointer: Res<PointerPosition>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
     reduced_motion: Res<ReducedMotion>,
     mut flight: ResMut<CameraFlight>,
     mut gesture: ResMut<ZoomGesture>,
     mut view: ResMut<ViewTransform>,
     mut wheel_reader: MessageReader<MouseWheel>,
 ) {
-    let viewport = viewport.as_ref();
-    let game_map = game_map.as_ref();
-    let limits = ZoomLimits::new(game_map, viewport, *ceiling);
+    let viewport = board.viewport.as_ref();
+    let game_map = board.game_map.as_ref();
+    let limits = board.limits();
 
     let steps = i32::from(keyboard_input.just_pressed(KeyCode::Equal))
         - i32::from(keyboard_input.just_pressed(KeyCode::Minus));
@@ -953,18 +1088,15 @@ fn handle_camera_scaling(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_touch_camera(
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
+    board: BoardFrame<'_>,
     mut flight: ResMut<CameraFlight>,
     mut gesture: ResMut<ZoomGesture>,
     mut touch_reader: MessageReader<TouchInput>,
     mut touch_state: ResMut<TouchCameraState>,
     mut view: ResMut<ViewTransform>,
 ) {
-    let viewport = viewport.as_ref();
+    let viewport = board.viewport.as_ref();
 
     let mut changed = false;
     let mut contact_set_changed = false;
@@ -1033,7 +1165,7 @@ fn handle_touch_camera(
             let target = view.scale * current_distance / previous_distance;
             let before = view.viewport_to_world(viewport, previous_centroid);
 
-            let limits = ZoomLimits::new(game_map.as_ref(), viewport, *ceiling);
+            let limits = board.limits();
             view.scale = limits.clamp(target);
 
             let after = view.viewport_to_world(viewport, current_centroid);
@@ -1088,7 +1220,7 @@ fn pan_camera_on_unclaimed_drag(
             Some((game_map, viewport)) => {
                 let reach = edge_reach(game_map, viewport, view.scale);
                 let center = stretch_past_edge(view.center, pulled, reach);
-                if (center - MAP_CENTER_WORLD).abs().cmpgt(reach).any() {
+                if is_past(center - MAP_CENTER_WORLD, reach) {
                     drag.stretched = true;
                 }
                 center
@@ -1116,38 +1248,54 @@ fn pan_camera_on_unclaimed_drag(
     }
 }
 
-/// Bring the board up to the touch floor the first time a finger arrives.
+/// Whether this board has been brought up to the touch floor for a coarse
+/// pointer yet. Dropped with the board.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TouchFloorChecked(bool);
+
+/// Bring the board up to the touch floor as it opens on a coarse pointer.
 ///
 /// The default zoom is chosen for a mouse, and on a phone it is the trap this
 /// whole pass exists to remove: the zoom that lets a player see the battlefield
-/// is the zoom at which they cannot reliably touch it. Nothing knows the
-/// pointer is coarse until one is used, so the correction happens on the first
-/// touch rather than at load.
+/// is the zoom at which they cannot reliably touch it. The page says whether
+/// its pointer is coarse before the board loads, so the board opens at the
+/// floor and the first touch acts like any other. A coarse pointer the page
+/// did not report shows itself by its first touch instead; the board grows
+/// about that finger, so the tile under it stays and the tap still lands on
+/// it.
 #[allow(clippy::too_many_arguments)]
 fn apply_touch_floor_on_first_board(
     coarse: Res<PointerIsCoarse>,
+    mut checked: ResMut<TouchFloorChecked>,
     mut requests: MessageReader<ReturnToTouchFloor>,
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
+    mut touches: MessageReader<TouchInput>,
+    board: BoardFrame<'_>,
     mut flight: ResMut<CameraFlight>,
     mut gesture: ResMut<ZoomGesture>,
     mut view: ResMut<ViewTransform>,
 ) {
     let request = requests.read().last().copied();
-    if (request.is_none() && !(coarse.is_changed() && coarse.0)) || !view.is_below_touch_floor() {
+    let touched = touches
+        .read()
+        .filter(|touch| touch.phase == TouchPhase::Started)
+        .last()
+        .map(|touch| touch.position);
+    let opening = coarse.0 && !std::mem::replace(&mut checked.0, true);
+    if (request.is_none() && !opening) || !view.is_below_touch_floor() {
         return;
     }
-    let viewport = viewport.as_ref();
-    let limits = ZoomLimits::new(game_map.as_ref(), viewport, *ceiling);
+    let viewport = board.viewport.as_ref();
+    let limits = board.limits();
     flight.0 = None;
     *gesture = ZoomGesture::default();
 
-    // A tap that asked keeps its tile under the finger. The first touch names
-    // no tile, and the board grows about its middle.
+    // A tap that asked keeps its tile under the finger, and so does the
+    // touch that first showed the pointer is coarse. A board opening grows
+    // about its middle, which is what it opened on.
     let anchor = request
-        .and_then(|request| tile_center_on_map(request.tile, game_map.as_ref()))
+        .and_then(|request| tile_center_on_map(request.tile, &board.game_map))
         .map(|world| view.world_to_viewport(viewport, world))
+        .or(touched)
         .unwrap_or_else(|| viewport.center());
     zoom_camera_at_viewport_position(
         &mut view,
@@ -1169,18 +1317,22 @@ fn apply_touch_floor_on_first_board(
 fn apply_camera_commands(
     mut requests: MessageReader<CameraCommand>,
     mut held: ResMut<HeldCameraRequests>,
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
+    board: BoardFrame<'_>,
     reduced_motion: Res<ReducedMotion>,
-    mut flight: ResMut<CameraFlight>,
-    mut gesture: ResMut<ZoomGesture>,
-    mut view_to_restore: ResMut<ViewToRestore>,
+    motion: CameraMotion<'_>,
     mut home: ResMut<BoardHome>,
     drag: Option<Res<CameraDrag>>,
+    coarse: Option<Res<PointerIsCoarse>>,
     load: crate::loading::BoardLoad,
-    mut view: ResMut<ViewTransform>,
 ) {
+    let CameraMotion {
+        mut view,
+        mut flight,
+        mut gesture,
+        mut view_to_restore,
+        mut whole_map,
+    } = motion;
+    let coarse = coarse.is_some_and(|coarse| coarse.0);
     for request in requests.read().copied() {
         match request {
             CameraCommand::OpenView { scale } => {
@@ -1189,7 +1341,7 @@ fn apply_camera_commands(
             request => held.commands.push(request),
         }
     }
-    if viewport.is_empty() {
+    if board.viewport.is_empty() {
         return;
     }
     // An opening asked for as a board loads is that board's, and waits for
@@ -1204,9 +1356,9 @@ fn apply_camera_commands(
     if drag.is_some_and(|drag| drag.active) || gesture.start.is_some() {
         home.settle();
     }
-    let viewport = viewport.as_ref();
-    let game_map = game_map.as_ref();
-    let limits = ZoomLimits::new(game_map, viewport, *ceiling);
+    let viewport = board.viewport.as_ref();
+    let game_map = board.game_map.as_ref();
+    let limits = board.limits();
     let ease = zoom_ease(&reduced_motion);
 
     for request in std::mem::take(&mut held.commands) {
@@ -1229,9 +1381,22 @@ fn apply_camera_commands(
                     &mut view,
                 );
             }
-            CameraCommand::FitBoard => {
+            CameraCommand::FitBoard | CameraCommand::FitNewBoard => {
                 *gesture = ZoomGesture::default();
-                view_to_restore.0 = Some(current);
+                if request == CameraCommand::FitBoard {
+                    whole_map.count_ask();
+                } else {
+                    // A board of a new shape has no view to go back to: the
+                    // one left, and its outline, were on the old board.
+                    view_to_restore.0 = None;
+                    whole_map.close();
+                }
+                // A second press while the whole map is open keeps the view
+                // Back returns to, rather than taking the whole map's own.
+                if request == CameraCommand::FitBoard && !whole_map.is_open() {
+                    view_to_restore.0 = Some(current);
+                    whole_map.open(WholeMap::view_rect(&current, viewport));
+                }
                 let to = ViewTransform {
                     scale: limits.fit,
                     center: MAP_CENTER_WORLD,
@@ -1245,6 +1410,7 @@ fn apply_camera_commands(
                 flight.0 = None;
                 *gesture = ZoomGesture::default();
                 view_to_restore.0 = Some(current);
+                whole_map.close();
                 let scale = limits.nearest_rest(scale);
                 match tile.and_then(|tile| tile_center_on_map(tile, game_map)) {
                     Some(center) => *view = ViewTransform { scale, center },
@@ -1282,6 +1448,7 @@ fn apply_camera_commands(
                 fly_to(to, secs, &mut flight, &mut view);
             }
             CameraCommand::RestoreView => {
+                whole_map.close();
                 let Some(pose) = view_to_restore.0.take() else {
                     continue;
                 };
@@ -1298,7 +1465,11 @@ fn apply_camera_commands(
                 }
                 flight.0 = None;
                 *gesture = ZoomGesture::default();
-                let scale = limits.nearest_rest(scale);
+                let mut scale = limits.nearest_rest(scale);
+                // A finger opens no smaller than it can work at.
+                if coarse && scale < touch_floor_scale() {
+                    scale = limits.rest_at_or_above(touch_floor_scale());
+                }
                 let opening = !home.opened;
                 let framed = std::mem::take(&mut home.places)
                     .and_then(|places| frame_places(&places, viewport.size / scale));
@@ -1333,18 +1504,80 @@ fn apply_camera_commands(
     }
 }
 
+/// The zoom limits the camera last worked to, so a new canvas or pixel ratio
+/// can tell where the whole map was. Dropped with the board.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+struct LastZoomLimits(Option<ZoomLimits>);
+
+/// Keep the whole map in view when the canvas or its pixel ratio changes.
+///
+/// The whole map is a place the player asked to be, not a scale: while it is
+/// open, the view goes to the new fit, as Whole map would put it there now,
+/// and the view to go back to is kept as it was. A flight to the old fit, as
+/// a new board opens on, goes to the new one.
+///
+/// A wheel or a pinch settling decides where the view rests first, so the
+/// limits are taken up only once it has.
+fn keep_whole_map_on_new_limits(
+    board: BoardFrame<'_>,
+    gesture: Res<ZoomGesture>,
+    whole_map: Res<WholeMap>,
+    mut last: ResMut<LastZoomLimits>,
+    mut flight: ResMut<CameraFlight>,
+    mut view: ResMut<ViewTransform>,
+) {
+    if gesture.start.is_some() {
+        return;
+    }
+    let limits = board.limits();
+    let Some(before) = last.0.replace(limits) else {
+        return;
+    };
+    if before == limits {
+        return;
+    }
+    let refit = |pose: &ViewTransform| ViewTransform {
+        scale: limits.fit,
+        center: keep_center_on_map(pose.center, &board.game_map, &board.viewport, limits.fit),
+    };
+    // Only a view still at, or headed for, the old fit is the whole map: a
+    // zoom taken this frame, to the new limits, has left it and is kept.
+    match &mut flight.0 {
+        Some(going) if before.is_fit(going.to.scale) => going.to = refit(&going.to),
+        Some(_) => {}
+        None if whole_map.is_open() && before.is_fit(view.scale) => *view = refit(&view),
+        None => {}
+    }
+}
+
+/// Outline, on a canvas of a new size or pixel ratio, the view Back now
+/// returns to: the pose kept shows more or less of the map on it than it did
+/// on the canvas the whole map was opened from.
+fn outline_back_on_new_canvas(
+    board: BoardFrame<'_>,
+    view_to_restore: Res<ViewToRestore>,
+    mut whole_map: ResMut<WholeMap>,
+) {
+    if !board.viewport.is_changed() || !whole_map.is_open() {
+        return;
+    }
+    let Some(pose) = view_to_restore.0 else {
+        return;
+    };
+    let back = ViewTransform {
+        scale: board.limits().nearest_rest(pose.scale),
+        center: pose.center,
+    };
+    whole_map.open(WholeMap::view_rect(&back, &board.viewport));
+}
+
 /// Keep the board from being drawn smaller than the canvas it fills.
 ///
 /// The fit scale moves when the canvas does, so a board left at the old fit is
 /// raised to the new one when the canvas grows. Zooming never goes below it.
-fn keep_scale_at_or_above_fit(
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
-    mut view: ResMut<ViewTransform>,
-) {
-    let viewport = viewport.as_ref();
-    let limits = ZoomLimits::new(game_map.as_ref(), viewport, *ceiling);
+fn keep_scale_at_or_above_fit(board: BoardFrame<'_>, mut view: ResMut<ViewTransform>) {
+    let viewport = board.viewport.as_ref();
+    let limits = board.limits();
     if view.scale >= limits.fit {
         return;
     }
@@ -1355,6 +1588,7 @@ fn keep_scale_at_or_above_fit(
 #[allow(clippy::too_many_arguments)]
 fn accept_focus_requests(
     mut requests: MessageReader<FocusBoardOn>,
+    mut frames: MessageReader<FrameBoardOn>,
     mut held: ResMut<HeldCameraRequests>,
     reduced_motion: Res<ReducedMotion>,
     game_map: Option<Res<GameMap>>,
@@ -1363,8 +1597,18 @@ fn accept_focus_requests(
     mut home: ResMut<BoardHome>,
     mut view: ResMut<ViewTransform>,
 ) {
-    if let Some(request) = requests.read().last() {
-        held.focus = Some(*request);
+    // A selection frames after any focus the same frame, which is the
+    // later word.
+    let asked = requests
+        .read()
+        .last()
+        .map(|request| HeldFocus::On(*request));
+    let framed = frames
+        .read()
+        .last()
+        .map(|request| HeldFocus::Frame(*request));
+    if let Some(request) = framed.or(asked) {
+        held.focus = Some(request);
         home.settle();
     }
     if viewport.is_empty() {
@@ -1374,15 +1618,21 @@ fn accept_focus_requests(
         return;
     };
     let heading = flight.destination(&view);
+    let world = match request {
+        HeldFocus::On(request) => request.world,
+        HeldFocus::Frame(frame) => {
+            let view_half = viewport.size * 0.5 / heading.scale.max(f32::EPSILON);
+            let world = frame_from(heading.center, frame, view_half);
+            // Already in view: the board holds still.
+            if world == heading.center {
+                return;
+            }
+            world
+        }
+    };
     let target = match game_map {
-        Some(game_map) => focus_from(
-            heading.center,
-            request.world,
-            &game_map,
-            &viewport,
-            heading.scale,
-        ),
-        None => request.world,
+        Some(game_map) => focus_from(heading.center, world, &game_map, &viewport, heading.scale),
+        None => world,
     };
     head_for(target, !reduced_motion.0, &mut flight, &mut view);
 }
@@ -1419,8 +1669,9 @@ pub(crate) fn focus_from(
         focus_within_map(Vec2::splat(f32::MAX), game_map, viewport, scale) - MAP_CENTER_WORLD;
     let slack = edge_reach(game_map, viewport, scale);
     let current = current - MAP_CENTER_WORLD;
-    let axis = |current: f32, target: f32, flush: f32, slack: f32| {
+    let axis = |current: f32, target: f32, flush: f32, low: f32, high: f32| {
         let at_edge = flush > 0.0 && target.abs() >= flush && target * current > 0.0;
+        let slack = if current > 0.0 { high } else { -low };
         if at_edge && current.abs() > flush && current.abs() <= slack {
             current
         } else {
@@ -1429,36 +1680,63 @@ pub(crate) fn focus_from(
     };
     MAP_CENTER_WORLD
         + Vec2::new(
-            axis(current.x, target.x, flush.x, slack.x),
-            axis(current.y, target.y, flush.y, slack.y),
+            axis(current.x, target.x, flush.x, slack.min.x, slack.max.x),
+            axis(current.y, target.y, flush.y, slack.min.y, slack.max.y),
         )
 }
 
-/// How far from the map's middle the camera may rest at `scale`, per axis.
+/// How far from the map's middle the camera may rest at `scale`: the
+/// offsets of the center from it, the least and the most per axis.
 ///
 /// On an axis where the map is larger than the view, the map's edge may pass
 /// the view's by [`EDGE_SLACK`], or by as much as the map overflows when that
 /// is less, so the slack grows from nothing as the map outgrows the view. On
 /// an axis where the map fits, it stays in the middle.
-fn edge_reach(game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
+///
+/// The top is the exception. The drawn map already has a row of overhang
+/// above the first tile row, mostly empty, which is slack of its own: the
+/// view goes no further than the top of it, so the tallest sprites on the
+/// first row show whole and the top reads as far from the tiles as the other
+/// edges.
+fn edge_reach(game_map: &GameMap, viewport: &Viewport, scale: f32) -> Rect {
     let map_half = map_world_size(game_map) * 0.5;
     let view_half = viewport.size * 0.5 / scale.max(f32::EPSILON);
     let spare = (map_half - view_half).max(Vec2::ZERO);
-    spare + spare.min(Vec2::splat(EDGE_SLACK))
+    let reach = spare + spare.min(Vec2::splat(EDGE_SLACK));
+    Rect {
+        min: -reach,
+        max: Vec2::new(reach.x, spare.y),
+    }
+}
+
+/// Whether `offset` from the map's middle lies past `reach` on either axis.
+fn is_past(offset: Vec2, reach: Rect) -> bool {
+    offset.cmplt(reach.min).any() || offset.cmpgt(reach.max).any()
+}
+
+/// `reach` grown by `by` on every side.
+fn widen(reach: Rect, by: f32) -> Rect {
+    Rect {
+        min: reach.min - by,
+        max: reach.max + by,
+    }
 }
 
 /// Where the camera may rest at `scale`: within [`edge_reach`] of the map's
 /// middle.
 fn keep_center_on_map(center: Vec2, game_map: &GameMap, viewport: &Viewport, scale: f32) -> Vec2 {
     let reach = edge_reach(game_map, viewport, scale);
-    MAP_CENTER_WORLD + (center - MAP_CENTER_WORLD).clamp(-reach, reach)
+    MAP_CENTER_WORLD + (center - MAP_CENTER_WORLD).clamp(reach.min, reach.max)
 }
 
 /// Where a drag from `from` toward `to` takes the center, with the edge at
 /// `reach`: freely inside it, and past it at [`EDGE_STRETCH_GIVE`] of the
 /// drag, up to [`EDGE_STRETCH`] more, where it holds.
-fn stretch_past_edge(from: Vec2, to: Vec2, reach: Vec2) -> Vec2 {
-    let axis = |from: f32, to: f32, reach: f32| {
+fn stretch_past_edge(from: Vec2, to: Vec2, reach: Rect) -> Vec2 {
+    // Each side of an axis has its own edge, the one `to` is toward, and
+    // is worked as a distance out from the middle.
+    let axis = |from: f32, to: f32, low: f32, high: f32| {
+        let reach = if to >= 0.0 { high } else { -low };
         let limit = reach + EDGE_STRETCH;
         if to.abs() <= reach || (to.abs() <= from.abs() && to * from >= 0.0) {
             // Inside the edge, or back toward it: as dragged, but never
@@ -1476,16 +1754,17 @@ fn stretch_past_edge(from: Vec2, to: Vec2, reach: Vec2) -> Vec2 {
             .copysign(to)
     };
     let (from, to) = (from - MAP_CENTER_WORLD, to - MAP_CENTER_WORLD);
-    MAP_CENTER_WORLD + Vec2::new(axis(from.x, to.x, reach.x), axis(from.y, to.y, reach.y))
+    MAP_CENTER_WORLD
+        + Vec2::new(
+            axis(from.x, to.x, reach.min.x, reach.max.x),
+            axis(from.y, to.y, reach.min.y, reach.max.y),
+        )
 }
 
 /// Settle a wheel or pinch on a resting scale once it has stopped.
-#[allow(clippy::too_many_arguments)]
 fn settle_ended_gesture(
     time: Res<Time>,
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
+    board: BoardFrame<'_>,
     reduced_motion: Res<ReducedMotion>,
     mut gesture: ResMut<ZoomGesture>,
     mut flight: ResMut<CameraFlight>,
@@ -1506,9 +1785,9 @@ fn settle_ended_gesture(
     }
     let anchor = gesture.anchor;
     *gesture = ZoomGesture::default();
-    let viewport = viewport.as_ref();
-    let game_map = game_map.as_ref();
-    let limits = ZoomLimits::new(game_map, viewport, *ceiling);
+    let viewport = board.viewport.as_ref();
+    let game_map = board.game_map.as_ref();
+    let limits = board.limits();
     let scale = limits.settle(start, view.scale);
     // A slide that began since, such as a selection being framed, keeps
     // going: the settle zooms where it was heading.
@@ -1535,9 +1814,7 @@ fn fly_camera(time: Res<Time>, mut flight: ResMut<CameraFlight>, mut view: ResMu
 /// one, at once. A new canvas, a new pixel ratio or a scale set from outside
 /// gets here; a gesture or a zoom key settles by itself.
 fn keep_scale_at_rest(
-    viewport: Res<Viewport>,
-    game_map: Res<GameMap>,
-    ceiling: Res<FitCeiling>,
+    board: BoardFrame<'_>,
     flight: Res<CameraFlight>,
     gesture: Res<ZoomGesture>,
     mut view: ResMut<ViewTransform>,
@@ -1545,8 +1822,8 @@ fn keep_scale_at_rest(
     if flight.0.is_some() || gesture.start.is_some() {
         return;
     }
-    let viewport = viewport.as_ref();
-    let limits = ZoomLimits::new(game_map.as_ref(), viewport, *ceiling);
+    let viewport = board.viewport.as_ref();
+    let limits = board.limits();
     if limits.is_at_rest(view.scale) {
         return;
     }
@@ -1571,14 +1848,15 @@ fn keep_view_on_map(
     }
     if drag.active {
         let reach = edge_reach(&game_map, &viewport, view.scale);
-        let stretch = reach + EDGE_STRETCH;
-        let center = MAP_CENTER_WORLD + (view.center - MAP_CENTER_WORLD).clamp(-stretch, stretch);
+        let stretch = widen(reach, EDGE_STRETCH);
+        let center =
+            MAP_CENTER_WORLD + (view.center - MAP_CENTER_WORLD).clamp(stretch.min, stretch.max);
         if center != view.center {
             view.center = center;
         }
         // However it got past the edge, a zoom under the drag included, it
         // springs back when the drag lets go.
-        if (center - MAP_CENTER_WORLD).abs().cmpgt(reach).any() {
+        if is_past(center - MAP_CENTER_WORLD, reach) {
             drag.stretched = true;
         }
         return;
@@ -1620,6 +1898,25 @@ fn snap_camera_to_device_pixels(
     }
 }
 
+/// Leave the whole map once the camera heads anywhere but it: a wheel, a
+/// pinch, a zoom key or a tap that zooms in leaves it as Back does, and the
+/// outline of the view left goes with it.
+fn leave_whole_map_off_fit(
+    board: BoardFrame<'_>,
+    flight: Res<CameraFlight>,
+    view: Res<ViewTransform>,
+    mut whole_map: ResMut<WholeMap>,
+) {
+    if !whole_map.is_open() {
+        return;
+    }
+    let fit = board.limits().fit;
+    let heading = flight.destination(&view).scale;
+    if (heading - fit).abs() > fit * REST_TOLERANCE {
+        whole_map.close();
+    }
+}
+
 /// Draw the board resampled while it rests at a scale between whole
 /// device pixels, which only the whole map does. On the way there and away
 /// the board is drawn straight, as every zoom passes such scales.
@@ -1649,10 +1946,11 @@ fn emit_board_view(
     game_map: Res<GameMap>,
     ceiling: Res<FitCeiling>,
     view: Res<ViewTransform>,
+    whole_map: Res<WholeMap>,
     sink: Res<EventSink<BoardView>>,
     mut sent: ResMut<SentBoardView>,
 ) {
-    let Some(view) = compute_board_view(
+    let Some(mut view) = compute_board_view(
         game_map.as_ref(),
         &viewport,
         *ceiling,
@@ -1661,6 +1959,8 @@ fn emit_board_view(
     ) else {
         return;
     };
+    view.whole_map = whole_map.is_open();
+    view.whole_map_asks = whole_map.asks();
     if sent.0 == Some(view) {
         return;
     }
@@ -1680,8 +1980,12 @@ fn forget_board_views(
     mut touches: ResMut<TouchCameraState>,
     mut drag: ResMut<CameraDrag>,
     mut home: ResMut<BoardHome>,
+    mut limits: ResMut<LastZoomLimits>,
+    mut floor: ResMut<TouchFloorChecked>,
 ) {
     view_to_restore.0 = None;
+    limits.0 = None;
+    floor.0 = false;
     *home = BoardHome::default();
     *drag = CameraDrag::default();
     sent.0 = None;
@@ -1752,6 +2056,7 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FitCeiling>()
             .init_resource::<TouchCameraState>()
+            .init_resource::<WholeMap>()
             .init_resource::<CameraFlight>()
             .init_resource::<ZoomGesture>()
             .init_resource::<SnappedCenter>()
@@ -1760,10 +2065,13 @@ impl Plugin for CameraPlugin {
             .init_resource::<ReducedMotion>()
             .init_resource::<Prescale>()
             .init_resource::<ViewToRestore>()
+            .init_resource::<LastZoomLimits>()
+            .init_resource::<TouchFloorChecked>()
             .init_resource::<SentBoardView>()
             .init_resource::<HeldCameraRequests>()
             .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
             .add_message::<FocusBoardOn>()
+            .add_message::<FrameBoardOn>()
             .add_message::<CameraCommand>()
             .add_message::<KeyboardFocusLost>()
             .configure_sets(
@@ -1799,6 +2107,8 @@ impl Plugin for CameraPlugin {
                     accept_focus_requests.in_set(CameraSystems::Focus),
                     (
                         (
+                            keep_whole_map_on_new_limits,
+                            outline_back_on_new_canvas,
                             keep_scale_at_or_above_fit,
                             settle_ended_gesture,
                             fly_camera,
@@ -1822,6 +2132,13 @@ impl Plugin for CameraPlugin {
                     .run_if(in_state(crate::core::AppState::InGame))
                     .after(PointerSet::Consume)
                     .after(CameraSystems::Settle),
+            )
+            .add_systems(
+                Update,
+                leave_whole_map_off_fit
+                    .run_if(in_state(crate::core::AppState::InGame).and_then(viewport_has_area))
+                    .in_set(CameraSystems::Settle)
+                    .after(snap_camera_to_device_pixels),
             )
             .add_systems(
                 Update,
@@ -2026,6 +2343,7 @@ mod tests {
             .init_resource::<ZoomGesture>()
             .init_resource::<ReducedMotion>()
             .init_resource::<ViewToRestore>()
+            .init_resource::<WholeMap>()
             .init_resource::<HeldCameraRequests>()
             .init_resource::<BoardHome>()
             .insert_resource(viewport)
@@ -2221,6 +2539,56 @@ mod tests {
         assert_eq!(camera_pose(&mut app), left);
     }
 
+    /// Whole map pressed again while it shows keeps the view Back returns
+    /// to, not the whole map's own.
+    #[test]
+    fn a_second_whole_map_keeps_the_view_to_go_back_to() {
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        app.insert_resource(ReducedMotion(true));
+        send(
+            &mut app,
+            CameraCommand::ZoomStep {
+                steps: 1,
+                anchor: Some(Vec2::new(10.0, 10.0)),
+            },
+        );
+        let left = camera_pose(&mut app);
+
+        send(&mut app, CameraCommand::FitBoard);
+        assert!(app.world().resource::<WholeMap>().is_open());
+        send(&mut app, CameraCommand::FitBoard);
+        // Both asks were taken; Back still goes to the view left first.
+        assert_eq!(app.world().resource::<WholeMap>().asks(), 2);
+
+        send(&mut app, CameraCommand::RestoreView);
+        assert_eq!(camera_pose(&mut app), left);
+        assert!(!app.world().resource::<WholeMap>().is_open());
+    }
+
+    /// A board that changes shape while the whole map is open, as the
+    /// editor resizes one, opens fitted with nothing to go back to: the view
+    /// left and its outline were on the board it replaced.
+    #[test]
+    fn a_new_board_under_the_whole_map_leaves_nothing_to_go_back_to() {
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        app.insert_resource(ReducedMotion(true));
+        send(
+            &mut app,
+            CameraCommand::ZoomStep {
+                steps: 1,
+                anchor: Some(Vec2::new(10.0, 10.0)),
+            },
+        );
+        send(&mut app, CameraCommand::FitBoard);
+        assert!(app.world().resource::<WholeMap>().is_open());
+
+        send(&mut app, CameraCommand::FitNewBoard);
+        assert!(!app.world().resource::<WholeMap>().is_open());
+        let fitted = camera_pose(&mut app);
+        send(&mut app, CameraCommand::RestoreView);
+        assert_eq!(camera_pose(&mut app), fitted);
+    }
+
     #[test]
     fn center_on_moves_at_the_same_scale_eased_or_not() {
         let game_map = test_map(40, 40);
@@ -2332,6 +2700,8 @@ mod tests {
                 .init_resource::<SnappedCenter>()
                 .init_resource::<TouchCameraState>()
                 .init_resource::<CameraDrag>()
+                .init_resource::<LastZoomLimits>()
+                .init_resource::<TouchFloorChecked>()
                 .init_resource::<BoardLoading>();
             let looking = ViewTransform {
                 center: Vec2::new(100.0, -50.0),
@@ -2462,6 +2832,7 @@ mod tests {
         let tile_center = tile_center_on_map(Pos::new(15, 16), &game_map).unwrap();
         let mut app = camera_command_app(test_viewport(400, 300), game_map);
         app.add_message::<FocusBoardOn>()
+            .add_message::<FrameBoardOn>()
             .add_systems(Update, accept_focus_requests.before(apply_camera_commands))
             .insert_resource(ReducedMotion(true));
 
@@ -2597,6 +2968,7 @@ mod tests {
         // 400x300 canvas shows 200x150, so it fits across and is cropped down.
         let mut app = camera_command_app(test_viewport(400, 300), test_map(10, 10));
         app.add_message::<FocusBoardOn>()
+            .add_message::<FrameBoardOn>()
             .add_systems(Update, accept_focus_requests.before(apply_camera_commands))
             .insert_resource(ReducedMotion(true));
 
@@ -2622,7 +2994,9 @@ mod tests {
             .init_resource::<ZoomGesture>()
             .insert_resource(viewport)
             .insert_resource(test_view(0.5))
+            .init_resource::<TouchFloorChecked>()
             .add_message::<ReturnToTouchFloor>()
+            .add_message::<TouchInput>()
             .add_systems(Update, apply_touch_floor_on_first_board);
         let on_screen_before = test_view(0.5).world_to_viewport(&viewport, tile_world);
 
@@ -2653,7 +3027,9 @@ mod tests {
             .init_resource::<ZoomGesture>()
             .insert_resource(viewport)
             .insert_resource(test_view(0.5))
+            .init_resource::<TouchFloorChecked>()
             .add_message::<ReturnToTouchFloor>()
+            .add_message::<TouchInput>()
             .add_systems(Update, apply_touch_floor_on_first_board);
 
         app.world_mut().write_message(ReturnToTouchFloor {
@@ -2823,6 +3199,37 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1].scale, sent[1].fit_scale);
+    }
+
+    /// Whole map and a zoom handled in one frame: the whole map closes in
+    /// the frame it opened, so the view never says it is open, and the ask
+    /// it took is what tells the page its press was answered.
+    #[test]
+    fn whole_map_and_a_zoom_in_one_frame_count_the_ask() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sink_sent = Arc::clone(&sent);
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(EventSink::<BoardView>::new(move |view| {
+            sink_sent.lock().unwrap().push(view);
+        }));
+        advance(&mut app, 1.0 / 60.0);
+        let before = *sent.lock().unwrap().last().expect("a view is sent");
+        assert!(!before.whole_map);
+
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        advance(&mut app, 1.0);
+
+        let sent = sent.lock().unwrap();
+        assert!(sent.iter().all(|view| !view.whole_map), "{sent:?}");
+        let last = sent.last().unwrap();
+        assert_eq!(last.whole_map_asks, before.whole_map_asks + 1);
+        assert!(last.scale > last.fit_scale);
+        assert!(!app.world().resource::<WholeMap>().is_open());
     }
 
     #[test]
@@ -3251,13 +3658,15 @@ mod tests {
             (1.0, &[1.0, 2.0, 3.0, 4.0]),
             (1.25, &[1.0, 2.0, 3.0, 4.0, 5.0]),
             (1.5, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
-            // 7 is within 1.2x of 6, so the keys skip it.
-            (2.0, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0]),
-            (3.0, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0]),
-            // The maximum, 7 and 9, would be within 1.2x of 6 and 8: those
-            // give way to it.
-            (1.75, &[1.0, 2.0, 3.0, 4.0, 5.0, 7.0]),
-            (2.25, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 9.0]),
+            // Every whole step, 7 included.
+            (2.0, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
+            // The maximum, 12, is within 1.1x of 11: that gives way to it.
+            (
+                3.0,
+                &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0],
+            ),
+            (1.75, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]),
+            (2.25, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]),
         ];
         for (ratio, devices) in cases {
             let limits = limits_at(Vec2::new(100.0, 75.0), ratio, (40, 40), FitCeiling::Opening);
@@ -3304,7 +3713,8 @@ mod tests {
         assert_eq!(limits.step(2.0, i32::MAX), limits.max);
         assert_eq!(limits.step(2.0, i32::MIN), limits.fit);
 
-        // A fit of 7 device pixels at 3: 8 is too close to it to stop at.
+        // A fit of 7.6 device pixels at 3 rests at 7: 8 is far enough from
+        // that to stop at, and 11 gives way to the maximum.
         let raw = 7.3 / 3.0;
         let limits = limits_at(
             Vec2::new(160.0, 176.0) * raw,
@@ -3313,8 +3723,8 @@ mod tests {
             FitCeiling::Maximum,
         );
         let devices: Vec<f32> = limits.key_stops().iter().map(|stop| stop * 3.0).collect();
-        assert_eq!(devices.len(), 3, "{devices:?}");
-        for (found, device) in devices.iter().zip([7.0, 10.0, 12.0]) {
+        assert_eq!(devices.len(), 5, "{devices:?}");
+        for (found, device) in devices.iter().zip([7.0, 8.0, 9.0, 10.0, 12.0]) {
             assert!((found - device).abs() < 1e-4, "{devices:?}");
         }
 
@@ -3780,6 +4190,17 @@ mod tests {
             keep_center_on_map(far, &test_map(4, 4), &viewport, 2.0),
             Vec2::ZERO
         );
+        // The top is the drawn map's own, the overhang row above the first
+        // tile row: the view goes no further than it, so the first row has
+        // a tile of room above it, as the bottom row has below it.
+        let up = keep_center_on_map(-far, &test_map(40, 40), &viewport, 2.0);
+        assert_eq!(up, Vec2::new(-(320.0 - 100.0 + 16.0), 328.0 - 75.0));
+        let view_top = up.y + 75.0;
+        let row_0_top = test_map(40, 40).height() as f32 * TILE_SIZE * 0.5 - TILE_SIZE * 0.5;
+        assert_eq!(view_top - row_0_top, TILE_SIZE);
+        let view_bottom = keep_center_on_map(far, &test_map(40, 40), &viewport, 2.0).y - 75.0;
+        let last_row_bottom = row_0_top - 40.0 * TILE_SIZE;
+        assert_eq!(last_row_bottom - view_bottom, TILE_SIZE);
 
         // A drag past the edge stretches a tile further and holds; let go,
         // it springs back to the edge, or lands there at once under reduced
@@ -3796,7 +4217,7 @@ mod tests {
                 });
                 advance(&mut app, 1.0 / 60.0);
             }
-            assert_eq!(camera_pose(&mut app).center, Vec2::new(-252.0, 285.0));
+            assert_eq!(camera_pose(&mut app).center, Vec2::new(-252.0, 269.0));
             app.world_mut().write_message(PointerGesture {
                 kind: PointerGestureKind::DragEnd,
                 delta: Vec2::ZERO,
@@ -3806,14 +4227,14 @@ mod tests {
             advance(&mut app, 1.0 / 60.0);
             let mid = camera_pose(&mut app).center;
             if reduced {
-                assert_eq!(mid, Vec2::new(-236.0, 269.0));
+                assert_eq!(mid, Vec2::new(-236.0, 253.0));
             } else {
-                assert_eq!(mid, Vec2::new(-252.0, 285.0));
+                assert_eq!(mid, Vec2::new(-252.0, 269.0));
                 advance(&mut app, EDGE_SPRING_SECS * 0.5);
                 let half = camera_pose(&mut app).center;
                 assert!(half.x > -252.0 && half.x < -236.0, "{half}");
                 advance(&mut app, EDGE_SPRING_SECS);
-                assert_eq!(camera_pose(&mut app).center, Vec2::new(-236.0, 269.0));
+                assert_eq!(camera_pose(&mut app).center, Vec2::new(-236.0, 253.0));
             }
         }
     }
@@ -3852,7 +4273,10 @@ mod tests {
 
     #[test]
     fn a_drag_past_the_edge_gives_less_than_it_is_dragged() {
-        let reach = Vec2::new(100.0, 50.0);
+        let reach = Rect {
+            min: Vec2::new(-100.0, -50.0),
+            max: Vec2::new(100.0, 50.0),
+        };
         // Inside the edge, as dragged.
         assert_eq!(
             stretch_past_edge(Vec2::ZERO, Vec2::new(90.0, -40.0), reach),
@@ -3872,6 +4296,24 @@ mod tests {
         assert_eq!(
             stretch_past_edge(Vec2::new(110.0, 0.0), Vec2::new(500.0, -500.0), reach),
             Vec2::new(100.0 + EDGE_STRETCH, -50.0 - EDGE_STRETCH)
+        );
+        // Each side holds at its own edge: a top nearer the middle than the
+        // bottom stretches from there.
+        let reach = Rect {
+            min: Vec2::new(-100.0, -50.0),
+            max: Vec2::new(100.0, 20.0),
+        };
+        assert_eq!(
+            stretch_past_edge(Vec2::ZERO, Vec2::new(0.0, -40.0), reach),
+            Vec2::new(0.0, -40.0)
+        );
+        assert_eq!(
+            stretch_past_edge(Vec2::new(0.0, 10.0), Vec2::new(0.0, 30.0), reach),
+            Vec2::new(0.0, 23.5)
+        );
+        assert_eq!(
+            stretch_past_edge(Vec2::ZERO, Vec2::new(0.0, 500.0), reach),
+            Vec2::new(0.0, 20.0 + EDGE_STRETCH)
         );
     }
 
@@ -3936,5 +4378,211 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         assert!((camera_pose(&mut app).scale - 4.0 / 1.5).abs() < 1e-6);
         assert_eq!(goal(&app), None);
+    }
+
+    #[test]
+    fn the_whole_map_stays_whole_across_a_new_pixel_ratio_or_canvas() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        let looking = camera_pose(&mut app);
+        let fit_at = |app: &App| {
+            let limits = ZoomLimits::new(
+                app.world().resource::<GameMap>(),
+                app.world().resource::<Viewport>(),
+                FitCeiling::Opening,
+            );
+            limits.fit
+        };
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0);
+        assert_eq!(camera_pose(&mut app).scale, fit_at(&app));
+
+        for viewport in [
+            Viewport::from_physical(500, 375, 1.25),
+            Viewport::from_physical(600, 450, 1.5),
+            Viewport::from_physical(700, 520, 1.0),
+            Viewport::from_physical(800, 600, 2.0),
+        ] {
+            app.insert_resource(viewport);
+            advance(&mut app, 1.0 / 60.0);
+            let pose = camera_pose(&mut app);
+            let fit = fit_at(&app);
+            assert!(
+                (pose.scale - fit).abs() <= fit * 1e-4,
+                "{viewport:?}: {pose:?}"
+            );
+            // In the middle, to the device pixel the snap puts it on.
+            let device_px = 1.0 / (pose.scale * viewport.scale_factor);
+            assert!(
+                pose.center.abs_diff_eq(MAP_CENTER_WORLD, device_px),
+                "{viewport:?}: {pose:?}"
+            );
+        }
+
+        // Back goes where it was before the whole map.
+        app.world_mut().write_message(CameraCommand::RestoreView);
+        advance(&mut app, 1.0);
+        assert_eq!(camera_pose(&mut app).center, looking.center);
+
+        // A change on the way to the whole map lands on the new one.
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        app.insert_resource(Viewport::from_physical(500, 375, 1.25));
+        advance(&mut app, 1.0);
+        let fit = fit_at(&app);
+        assert!((camera_pose(&mut app).scale - fit).abs() <= fit * 1e-4);
+    }
+
+    /// A zoom taken in the frame the canvas changes under the whole map is
+    /// kept: it leaves the whole map rather than being refitted onto it.
+    #[test]
+    fn a_zoom_in_the_frame_the_canvas_changes_leaves_the_whole_map() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0);
+        assert!(app.world().resource::<WholeMap>().is_open());
+
+        app.insert_resource(Viewport::from_physical(600, 450, 1.0));
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        advance(&mut app, 1.0);
+
+        let fit = ZoomLimits::new(
+            app.world().resource::<GameMap>(),
+            app.world().resource::<Viewport>(),
+            FitCeiling::Opening,
+        )
+        .fit;
+        assert!(camera_pose(&mut app).scale > fit);
+        assert!(!app.world().resource::<WholeMap>().is_open());
+    }
+
+    /// The outline on the whole map is the view Back returns to on the
+    /// canvas as it is now, not as it was when the whole map opened.
+    #[test]
+    fn the_outline_follows_the_canvas_back_returns_to() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        let looking = camera_pose(&mut app);
+        assert_eq!(looking.scale, 2.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0);
+
+        app.insert_resource(Viewport::from_physical(800, 600, 1.0));
+        advance(&mut app, 1.0 / 60.0);
+
+        let mut expected = WholeMap::default();
+        expected.count_ask();
+        expected.open(Rect::from_center_size(
+            looking.center,
+            Vec2::new(800.0, 600.0) / 2.0,
+        ));
+        assert_eq!(*app.world().resource::<WholeMap>(), expected);
+    }
+
+    #[test]
+    fn a_board_opens_at_the_touch_floor_for_a_finger_the_page_reported() {
+        let mut app = camera_plugin_app(test_viewport(400, 300));
+        app.insert_resource(PointerIsCoarse(true));
+        app.world_mut()
+            .resource_mut::<NextState<crate::core::AppState>>()
+            .set(crate::core::AppState::InGame);
+        app.update();
+        // 2.5x rounds up to 3, about the middle of the board.
+        let pose = camera_pose(&mut app);
+        assert_eq!(pose.scale, 3.0);
+        assert_eq!(pose.center, ViewTransform::default().center);
+
+        // Zoomed out by the player, it stays: the floor is the opening's.
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: -1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+        touch_at(&mut app, 1, TouchPhase::Started, 100.0);
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+
+        // The next board opens at the floor again.
+        for state in [crate::core::AppState::Menu, crate::core::AppState::InGame] {
+            app.world_mut()
+                .resource_mut::<NextState<crate::core::AppState>>()
+                .set(state);
+            app.update();
+        }
+        assert_eq!(camera_pose(&mut app).scale, 3.0);
+    }
+
+    #[test]
+    fn a_first_touch_the_page_did_not_report_grows_the_board_about_the_finger() {
+        let viewport = test_viewport(400, 300);
+        let mut app = in_game_camera_app(viewport);
+        let before = camera_pose(&mut app);
+        assert_eq!(before.scale, 2.0);
+        let finger = Vec2::new(100.0, 150.0);
+        let under = before.viewport_to_world(&viewport, finger);
+        // The finger shows the pointer is coarse, as the gestures would.
+        app.insert_resource(PointerIsCoarse(true));
+        touch_at(&mut app, 1, TouchPhase::Started, finger.x);
+        app.update();
+        let after = camera_pose(&mut app);
+        assert_eq!(after.scale, 3.0);
+        assert!(
+            after
+                .viewport_to_world(&viewport, finger)
+                .abs_diff_eq(under, 1.0 / 3.0),
+            "{after:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_moves_the_board_only_as_far_as_its_tiles_need() {
+        // 200×150 world units shown, a tile kept inside each edge.
+        let half = Vec2::new(100.0, 75.0);
+        let frame = |low: (f32, f32), high: (f32, f32), unit: (f32, f32)| FrameBoardOn {
+            low: low.into(),
+            high: high.into(),
+            unit: unit.into(),
+        };
+        // In view: no move.
+        assert_eq!(
+            frame_from(
+                Vec2::ZERO,
+                frame((-40.0, -30.0), (40.0, 30.0), (0.0, 0.0)),
+                half
+            ),
+            Vec2::ZERO
+        );
+        // Off the right and the foot: in just far enough, a tile inside.
+        assert_eq!(
+            frame_from(
+                Vec2::ZERO,
+                frame((40.0, -80.0), (120.0, 0.0), (80.0, -40.0)),
+                half
+            ),
+            Vec2::new(120.0 + 8.0 + 16.0 - 100.0, -80.0 - 8.0 - 16.0 + 75.0)
+        );
+        // Taller than the view, the unit in view: still that way, where
+        // centering the range would have slid it 100 up.
+        assert_eq!(
+            frame_from(
+                Vec2::ZERO,
+                frame((0.0, -200.0), (0.0, 0.0), (0.0, -40.0)),
+                half
+            ),
+            Vec2::ZERO
+        );
+        // Taller than the view, the unit by the foot: in just far enough to
+        // keep its own tile a tile inside.
+        assert_eq!(
+            frame_from(
+                Vec2::ZERO,
+                frame((0.0, -200.0), (0.0, 0.0), (0.0, -64.0)),
+                half
+            ),
+            Vec2::new(0.0, -64.0 - 8.0 - 16.0 + 75.0)
+        );
     }
 }

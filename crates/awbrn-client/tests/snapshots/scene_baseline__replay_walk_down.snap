@@ -65,7 +65,7 @@ Unit u187896180 @12,11 > Health | textures/ui.png#50:Healthv2/3.png[203,54,8,7] 
 Unit u187940865 @15,8 | textures/units.png#5416[1001,2185,23,24] white shown at=(92.5,12,4.008)
 Unit u187940865 @15,8 > Health | textures/ui.png#49:Healthv2/2.png[231,11,8,7] white shown at=(100,3.5,5.0085)
 Unit u187941788 @2,15 | textures/units.png#5459[476,2211,23,24] white shown at=(-115.5,-100,4.015)
-Unit u187943156 @13,12 | textures/units.png#5532[701,2237,23,24] white flip_x anchor=(-0.3043,0) shown at=(42.443,-36,4.0112)
+Unit u187943156 @13,12 | textures/units.png#5532[701,2237,23,24] white flip_x anchor=(-0.3043,0) shown at=(42.5,-36,4.0112)
 Unit u187943158 @5,9 | textures/units.png#5416[1001,2185,23,24] white shown at=(-67.5,-4,4.009)
 Unit u187943158 @5,9 > Health | textures/ui.png#55:Healthv2/8.png[189,54,8,7] white shown at=(-60,-12.5,5.0095)
 Unit u187944240 @16,6 | textures/units_spent.png#475[676,183,23,24] white shown at=(108.5,44,4.006)

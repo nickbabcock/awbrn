@@ -14,7 +14,7 @@ use awbrn_client::{
     core::coords::LogicalPx,
     core::view::PointerInput,
     editor_document, editor_is_open,
-    features::{CameraCommand, ReducedMotion},
+    features::{CameraCommand, ReducedMotion, input::PointerIsCoarse},
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -737,6 +737,27 @@ impl BevyApp {
     #[wasm_bindgen]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.app.world_mut().insert_resource(ReducedMotion(reduced));
+    }
+
+    /// Say the page's primary pointer is coarse, a finger, before it is
+    /// used, so a board opens at a size a finger can work at and the first
+    /// touch acts. A finger the page did not report is seen on its first
+    /// touch instead.
+    ///
+    /// It is one-way: once coarse, the session stays a touch session, and a
+    /// fine answer later changes nothing. So an iPad that reports a finger
+    /// and then gets a trackpad stays a touch session: the tile cursor and
+    /// the hover readout show the tile last tapped or clicked, not the one
+    /// under the trackpad's pointer, and neither the route nor a drop's aim
+    /// follows hover. A click still answers as a click: one press fires.
+    #[wasm_bindgen]
+    pub fn set_coarse_pointer(&mut self, coarse: bool) {
+        if coarse {
+            self.app
+                .world_mut()
+                .resource_mut::<PointerIsCoarse>()
+                .set_if_neq(PointerIsCoarse(true));
+        }
     }
 
     /// Paint the canvas outside the map in this sRGB color, with `alpha`

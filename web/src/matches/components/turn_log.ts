@@ -107,6 +107,22 @@ export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBound
   });
 }
 
+/**
+ * A live match's log with what this page saw each action do, where the
+ * outline itself does not say: a turn's end says itself, and an action the
+ * page never saw still says only who took it.
+ */
+export function withSeenActions(
+  boundaries: readonly LogBoundary[],
+  seen: ReadonlyMap<number, ActionSummary>,
+): LogBoundary[] {
+  if (seen.size === 0) return [...boundaries];
+  return boundaries.map((boundary, index) => {
+    const summary = boundary.summary ?? seen.get(index) ?? null;
+    return summary === (boundary.summary ?? null) ? boundary : { ...boundary, summary };
+  });
+}
+
 /** Every action taken on one day, in order. */
 export function dayLines(boundaries: readonly LogBoundary[], day: number): LogLine[] {
   const lines: LogLine[] = [];

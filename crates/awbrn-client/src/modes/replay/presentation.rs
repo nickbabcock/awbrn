@@ -373,7 +373,12 @@ impl ReplayTurnCommand {
         // The step is watched, so the camera goes to it when it is off
         // screen, before the walk sets out.
         let facts = crate::modes::replay::beats::gather_facts(&observed, hint, world);
-        let watched = facts.tiles();
+        let mut watched = facts.tiles();
+        // A power whose army is all out of view frames it first, so its
+        // rings are seen.
+        if watched.is_empty() && !facts.power.is_empty() {
+            watched = crate::modes::replay::beats::army_to_frame(&facts.power, world);
+        }
         if !watched.is_empty() || crate::modes::replay::beats::touches_seen_tile(&observed, world) {
             // Something the viewer sees changed, held or not.
             crate::modes::replay::beats::note_step_shown(world, std::time::Duration::ZERO);
@@ -611,12 +616,17 @@ fn start_typed_movement_animation(
     }
     animation.wait = crate::modes::replay::beats::camera_arrival(world);
     // With less motion the route shows a moment with the unit at its start,
-    // and the unit then stands at the end of it.
+    // as long as the archive's speed gives it, and the unit then stands at
+    // the end of it.
     if world
         .get_resource::<crate::features::ReducedMotion>()
         .is_some_and(|reduced| reduced.0)
     {
-        animation.wait = animation.wait.max(super::navigation::STILL_ROUTE_SHOWN);
+        let shown = crate::modes::replay::beats::at_replay_speed(
+            world,
+            super::navigation::STILL_ROUTE_SHOWN,
+        );
+        animation.wait = animation.wait.max(shown);
         animation.cut = true;
     }
     // A move the viewer could watch nowhere reports an empty path and was

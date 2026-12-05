@@ -119,7 +119,16 @@ export function cursorWords(tile: {
   return parts.join(" ");
 }
 
-function summaryWords(summary: ActionSummary): string {
+/**
+ * An action in a live match, as it lands: who took it, unless it was the
+ * viewer, and what it was, as its log line says it.
+ */
+export function seenActionWords(summary: ActionSummary, actor: string | null): string {
+  return actor === null ? `${summaryWords(summary)}.` : `${actor}: ${summaryWords(summary)}.`;
+}
+
+/** An action as its log line says it: the verb, the unit and the tile. */
+export function summaryWords(summary: ActionSummary): string {
   const unit = summary.unit ? ` ${unitWord(summary.unit)}` : "";
   const at = summary.tile ? ` at ${tileWords(summary.tile)}` : "";
   return `${summary.verb}${unit}${at}`;

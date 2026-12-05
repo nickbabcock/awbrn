@@ -1,6 +1,6 @@
 use crate::features::event_bus::{EventSink, ReplayViewpointChanged, js_player_id};
 use crate::loading::LoadedReplay;
-use crate::modes::replay::beats::FinishPresentation;
+use crate::modes::replay::beats::{FinishPresentation, forget_pending_moment};
 use crate::modes::replay::navigation::action_requires_path_animation;
 use crate::modes::replay::presentation::{
     ReplaySeekCommand, ReplayTransitionFailed, ReplayTurnCommand,
@@ -43,11 +43,60 @@ pub(crate) fn advance_replay_action(
     }
 }
 
+/// Step the archive on one action from where it stands as this command
+/// lands, rather than from where it stood when the step was asked for.
+pub(crate) fn advance_replay_action_now(world: &mut World) {
+    let index = world.resource::<ReplayState>().next_action_index as usize;
+    if index >= world.resource::<LoadedReplay>().0.len() {
+        return;
+    }
+    world.resource_mut::<ReplayState>().next_action_index += 1;
+    ReplayTurnCommand { index }.apply(world);
+}
+
+/// One action on or back from wherever the commands queued before it leave
+/// the archive.
+///
+/// The position only moves once the queued seeks and steps land, so a press
+/// that read it when pressed would step from the same place as every other
+/// press in the same frame. Read as the command lands, each press moves the
+/// archive one action, in the order they came.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReplayStepCommand {
+    pub(crate) forward: bool,
+}
+
+impl Command for ReplayStepCommand {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        if self.forward {
+            finish_presentation(world);
+            advance_replay_action_now(world);
+            return;
+        }
+        let index = world.resource::<ReplayState>().next_action_index;
+        if let Some(target_index) = index.checked_sub(1) {
+            // A step back is a seek: the action it leaves tells nothing more.
+            forget_pending_moment(world);
+            finish_presentation(world);
+            ReplaySeekCommand { target_index }.apply(world);
+        }
+    }
+}
+
+/// Finish whatever the board is showing, and what that queued, before the
+/// archive moves on from it.
+pub(crate) fn finish_presentation(world: &mut World) {
+    FinishPresentation.apply(world);
+    world.flush();
+}
+
 pub(crate) fn handle_replay_controls(
     mut commands: Commands,
     mut keyboard_input: MessageReader<KeyboardInput>,
     mut replay_control: Local<ReplayControlState>,
-    mut replay_state: ResMut<ReplayState>,
+    replay_state: Res<ReplayState>,
     loaded_replay: Res<LoadedReplay>,
     viewpoint_params: (
         ResMut<awbrn_bevy::replay::ReplayViewpoint>,
@@ -60,6 +109,9 @@ pub(crate) fn handle_replay_controls(
 ) {
     let (mut viewpoint, registry) = viewpoint_params;
     let (mut playback, failed) = playback_params;
+    // Where the presses read so far leave the archive, once they land.
+    let total = loaded_replay.0.len() as u32;
+    let mut at = replay_state.next_action_index;
 
     for event in keyboard_input.read() {
         if event.state != ButtonState::Pressed {
@@ -73,15 +125,13 @@ pub(crate) fn handle_replay_controls(
             // A press while an action is shown finishes it at once and then
             // does what it asks, so no press is lost and a held key steps on.
             KeyCode::ArrowLeft => {
-                if replay_state.next_action_index == 0 {
+                if at == 0 {
                     continue;
                 }
 
                 stop_playing(&mut playback);
-                commands.queue(FinishPresentation);
-                commands.queue(ReplaySeekCommand {
-                    target_index: replay_state.next_action_index - 1,
-                });
+                at -= 1;
+                commands.queue(ReplayStepCommand { forward: false });
                 replay_control.suppress_exhausted_repeat = false;
             }
             KeyCode::ArrowRight => {
@@ -90,16 +140,15 @@ pub(crate) fn handle_replay_controls(
                 }
 
                 stop_playing(&mut playback);
-                commands.queue(FinishPresentation);
-                match advance_replay_action(&mut commands, &mut replay_state, &loaded_replay) {
-                    ReplayAdvanceResult::Advanced | ReplayAdvanceResult::AdvancedWithLock => {
-                        replay_control.suppress_exhausted_repeat = false;
-                    }
-                    ReplayAdvanceResult::Exhausted => {
-                        info!("Reached the end of the replay turns");
-                        replay_control.suppress_exhausted_repeat = true;
-                    }
+                if at >= total {
+                    commands.queue(FinishPresentation);
+                    info!("Reached the end of the replay turns");
+                    replay_control.suppress_exhausted_repeat = true;
+                    continue;
                 }
+                at += 1;
+                commands.queue(ReplayStepCommand { forward: true });
+                replay_control.suppress_exhausted_repeat = false;
             }
             KeyCode::Digit0 | KeyCode::Numpad0 => {
                 viewpoint.set_if_neq(awbrn_bevy::replay::ReplayViewpoint::Spectator);
@@ -112,7 +161,7 @@ pub(crate) fn handle_replay_controls(
             // nothing to play at the end, nor in an archive whose moves can
             // no longer be trusted.
             KeyCode::Space if !event.repeat => {
-                let at_end = replay_state.next_action_index as usize >= loaded_replay.0.len();
+                let at_end = at >= total;
                 if let Some(playback) = playback.as_mut() {
                     let playing = !playback.playing && !at_end && failed.is_none();
                     if playback.playing != playing {
@@ -508,6 +557,96 @@ mod tests {
         assert_eq!(app.world().resource::<ReplayState>().next_action_index, 2);
     }
 
+    /// Where every unit on the board stands, once whatever is shown has
+    /// finished.
+    fn units_at_rest(app: &mut App) -> Vec<(u32, MapPosition)> {
+        FinishPresentation.apply(app.world_mut());
+        let world = app.world_mut();
+        let mut units: Vec<_> = world
+            .query::<(&UnitId, &MapPosition)>()
+            .iter(world)
+            .map(|(id, position)| (id.0.get(), *position))
+            .collect();
+        units.sort_by_key(|(id, _)| *id);
+        units
+    }
+
+    fn rewind_app_at(index: u32) -> App {
+        let (mut app, _) = replay_navigation_test_app();
+        ReplaySeekCommand {
+            target_index: index,
+        }
+        .apply(app.world_mut());
+        app
+    }
+
+    /// Steps pressed faster than frames each move the archive one action,
+    /// back as well as on, in the order they were pressed, and the board
+    /// stands where a seek to the same place would leave it.
+    #[test]
+    fn every_key_step_in_one_frame_counts_in_its_order() {
+        for (from, keys, to) in [
+            (6, &[KeyCode::ArrowLeft; 5][..], 1),
+            (1, &[KeyCode::ArrowRight; 5][..], 6),
+            (
+                4,
+                &[KeyCode::ArrowLeft, KeyCode::ArrowLeft, KeyCode::ArrowRight][..],
+                3,
+            ),
+            (2, &[KeyCode::ArrowLeft; 5][..], 0),
+        ] {
+            let mut app = rewind_app_at(from);
+            for &key in keys {
+                send_key_event(&mut app, key, ButtonState::Pressed, false);
+            }
+            app.update();
+            assert_eq!(
+                app.world().resource::<ReplayState>().next_action_index,
+                to,
+                "{keys:?} from {from}"
+            );
+            assert_eq!(
+                units_at_rest(&mut app),
+                units_at_rest(&mut rewind_app_at(to)),
+                "{keys:?} from {from}"
+            );
+        }
+    }
+
+    /// The page's steps and turns asked for in one frame each start from where
+    /// the one before left the archive.
+    #[test]
+    fn every_step_and_turn_asked_for_in_one_frame_counts_in_its_order() {
+        let arrive = |from: u32, targets: &[ReplayTarget]| {
+            let mut app = rewind_app_at(from);
+            assert!(!app.world().resource::<ReplayOutline>().0.is_empty());
+            for &target in targets {
+                app.world_mut().write_message(ReplayNavigate { target });
+            }
+            app.update();
+            let index = app.world().resource::<ReplayState>().next_action_index;
+            (index, units_at_rest(&mut app))
+        };
+
+        let (index, units) = arrive(
+            0,
+            &[
+                ReplayTarget::Action(1),
+                ReplayTarget::Action(-1),
+                ReplayTarget::Action(-1),
+                ReplayTarget::Action(1),
+            ],
+        );
+        assert_eq!(index, 1);
+        assert_eq!(units, units_at_rest(&mut rewind_app_at(1)));
+
+        let two_turns = arrive(0, &[ReplayTarget::Turn(2)]);
+        assert!(two_turns.0 > 0);
+        assert_eq!(arrive(0, &[ReplayTarget::Turn(1); 2]), two_turns);
+        let back = arrive(two_turns.0, &[ReplayTarget::Turn(-2)]);
+        assert_eq!(arrive(two_turns.0, &[ReplayTarget::Turn(-1); 2]), back);
+    }
+
     #[test]
     fn a_step_to_the_next_boundary_is_watched_and_a_jump_there_is_not() {
         let arrive = |target: fn(u32) -> ReplayTarget| {
@@ -656,6 +795,27 @@ mod tests {
         };
         assert_eq!(framed(true), 1);
         assert_eq!(framed(false), 0);
+    }
+
+    /// Only a jump followed by another jump is passed over: a step asked for
+    /// after a jump steps from where the jump landed, and is watched.
+    #[test]
+    fn a_step_after_a_jump_in_one_frame_starts_where_the_jump_lands() {
+        let (mut app, replay) = replay_navigation_test_app();
+        let watched = replay
+            .turns
+            .iter()
+            .position(action_requires_path_animation)
+            .unwrap() as u32;
+        for target in [ReplayTarget::Jump(watched), ReplayTarget::Action(1)] {
+            app.world_mut().write_message(ReplayNavigate { target });
+        }
+        app.update();
+        assert_eq!(
+            app.world().resource::<ReplayState>().next_action_index,
+            watched + 1
+        );
+        assert!(app.world().resource::<ReplayAdvanceLock>().is_active());
     }
 
     /// A mover gone from the board by the time its line is picked, such as a

@@ -307,7 +307,6 @@ pub(crate) fn sync_move_range_highlights(
         ));
         if pass_through {
             spawn_hatching(&mut commands, center);
-            spawn_pass_through_corner(&mut commands, position, &game_map);
         }
 
         let neighbors = [
@@ -371,58 +370,6 @@ fn spawn_hatching(commands: &mut Commands, center: Vec3) {
             Sprite::from_color(PASS_THROUGH_HATCH_COLOR, Vec2::new(TILE_SIZE, 1.0)),
             Transform::from_translation(center + Vec3::new(0.0, y, HATCH_Z)),
         ));
-    }
-}
-
-/// The corner a pass-through tile shows over its unit: two strokes cut across
-/// its top right, light on dark ink.
-///
-/// The tile's own hatching lies on the ground, and a unit stands on nearly
-/// every tile the mover can only pass, so the hatching hid under it. The
-/// corner is drawn over the unit, clear of its health and status marks, which
-/// keep to the bottom corners.
-const PASS_THROUGH_CORNER_LIGHT: Color = Color::srgb(0.88, 1.0, 1.0);
-const PASS_THROUGH_CORNER_INK: Color = Color::srgb(0.06, 0.05, 0.08);
-/// Over the unit, and under the overlays a unit wears a whole depth above it.
-const PASS_THROUGH_CORNER_Z: f32 = 0.9;
-/// The strokes, by how far they stand in from the corner, in texels.
-const PASS_THROUGH_STROKES: [u8; 2] = [3, 5];
-/// How far in from the right edge a stroke may run: it stops short of the
-/// tile's middle, where the cross on a route to this tile stands. Both light
-/// strokes still meet the top edge; only the outer shadow stops a texel short.
-const PASS_THROUGH_STROKE_REACH_IN: u8 = 5;
-
-fn spawn_pass_through_corner(commands: &mut Commands, position: Pos, game_map: &GameMap) {
-    let footprint = VisualFootprint {
-        width: TILE_SIZE,
-        height: TILE_SIZE,
-        z_index: DrawLayer::UNIT,
-    };
-    let center = position_to_world_translation(&footprint, position, game_map);
-    // The texel `in_x` left of the right edge and `down` below the top.
-    let texel = |in_x: u8, down: u8| {
-        center
-            + Vec3::new(
-                TILE_SIZE * 0.5 - f32::from(in_x) - 0.5,
-                TILE_SIZE * 0.5 - f32::from(down) - 0.5,
-                PASS_THROUGH_CORNER_Z,
-            )
-    };
-    for reach in PASS_THROUGH_STROKES {
-        // A stroke and its shadow: the texels `reach` from the corner, and
-        // the ones a step further in.
-        for (sum, color) in [
-            (reach, PASS_THROUGH_CORNER_LIGHT),
-            (reach + 1, PASS_THROUGH_CORNER_INK),
-        ] {
-            for in_x in 0..=sum.min(PASS_THROUGH_STROKE_REACH_IN) {
-                commands.spawn((
-                    MoveRangeHighlight,
-                    Sprite::from_color(color, Vec2::ONE),
-                    Transform::from_translation(texel(in_x, sum - in_x)),
-                ));
-            }
-        }
     }
 }
 
@@ -597,7 +544,9 @@ pub(crate) fn sync_proposed_path_arrows(
     move_range: Res<MoveRange>,
     ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
-    mut drawn: Local<(Vec<Pos>, bool)>,
+    refusals: Query<&RefusalMark>,
+    time: Option<Res<Time>>,
+    mut drawn: Local<(Vec<Pos>, bool, bool)>,
 ) {
     // A drop tile can lie on the route, and the ghost already holds the
     // destination.
@@ -615,13 +564,28 @@ pub(crate) fn sync_proposed_path_arrows(
         && path
             .last()
             .is_some_and(|tip| move_range.pass_through.contains_key(tip));
+    // A press on the tip flashes its own badge in the same corner, which
+    // blinks only if this one steps aside for it. It comes back in the frame
+    // the flash ends, before the flash is taken away later in the frame.
+    let now = time.map(|time| time.elapsed()).unwrap_or_default();
+    let flashing = refused
+        && path.last().is_some_and(|tip| {
+            refusals
+                .iter()
+                .any(|mark| mark.tile == *tip && now.saturating_sub(mark.born) < REFUSAL_LENGTH)
+        });
     // The arrows go with the board, so a reloaded board draws them again.
-    if drawn.0 == path && drawn.1 == refused && arrows.is_empty() == (path.len() < 2) {
+    if drawn.0 == path
+        && drawn.1 == refused
+        && drawn.2 == flashing
+        && arrows.is_empty() == (path.len() < 2)
+    {
         return;
     }
     drawn.0.clear();
     drawn.0.extend_from_slice(path);
     drawn.1 = refused;
+    drawn.2 = flashing;
     for entity in &arrows {
         commands.entity(entity).try_despawn();
     }
@@ -640,24 +604,19 @@ pub(crate) fn sync_proposed_path_arrows(
             commands.spawn((ProposedPathArrow, sprite, *transform));
         }
     }
-    if let Some(tip) = path.last().filter(|_| refused) {
-        let center = tile_center_world_position(*tip, &game_map).to_vec2() + REFUSED_TIP_OFFSET;
-        for (sprite, transform) in cross(center, REFUSED_TIP_REACH, REFUSAL_COLOR, REFUSED_TIP_Z) {
+    if let Some(tip) = path.last().filter(|_| refused && !flashing) {
+        for (sprite, transform) in refusal_badge(*tip, &game_map, TIP_BADGE, REFUSED_TIP_Z) {
             commands.spawn((ProposedPathArrow, sprite, transform));
         }
     }
 }
 
 /// A route to a tile the unit can only pass is drawn faded and without its
-/// casing, and its tip is crossed out over the unit standing there: the route
-/// is there to show why the tile cannot be chosen, not to offer it. The cross
-/// is small and keeps to the tile's top left, clear of the pass-through
-/// strokes in the top right, so the unit in the way still shows.
+/// casing, and its tip wears the refusal badge over the unit standing there:
+/// the route is there to show why the tile cannot be chosen, not to offer it.
 const REFUSED_ROUTE_ALPHA: f32 = 0.45;
-const REFUSED_TIP_REACH: i32 = 2;
-const REFUSED_TIP_OFFSET: Vec2 = Vec2::new(-3.0, 3.0);
-/// Over the units, and under a refusal's own cross, which flashes over this
-/// one when the tile is pressed anyway.
+/// Over the units, and under a refusal's own badge, which flashes over this
+/// one's place when the tile is pressed anyway.
 const REFUSED_TIP_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.3;
 
 /// One quarter of the reticle, and the way it steps out on the out-breath.
@@ -837,6 +796,8 @@ pub(crate) fn sync_destination_ghost(
 pub struct RefusalMark {
     /// The board clock when the refusal was made.
     born: Duration,
+    /// The tile turned down.
+    tile: Pos,
 }
 
 /// Destinations turned down this frame, to be marked on the board and told to
@@ -850,40 +811,67 @@ pub(crate) struct DestinationRefusals(pub(crate) Vec<(Pos, RefusalReason)>);
 const REFUSAL_LENGTH: Duration = Duration::from_millis(820);
 const REFUSAL_GAP: (Duration, Duration) = (Duration::from_millis(110), Duration::from_millis(190));
 
-/// The cross, drawn in steps of a texel from one corner to the other.
-const REFUSAL_REACH: i32 = 4;
 const REFUSAL_COLOR: Color = Color::srgb(1.0, 0.22, 0.18);
 const REFUSAL_INK: Color = Color::srgb(0.06, 0.05, 0.08);
-/// A light casing round the ink, so the cross reads on a red army and on dark
+/// A light casing round the badge, so it reads on a red army and on dark
 /// ground alike.
 const REFUSAL_CASING: Color = Color::srgb(0.97, 0.95, 0.9);
 
 /// Over the units and their marks, where a strike's aim is drawn.
 const REFUSAL_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.6;
 
-/// One cross: a light casing, dark ink, and the color, each a square stepped
-/// along both diagonals, at `z` and the two depths under it.
-fn cross(center: Vec2, reach: i32, color: Color, z: f32) -> Vec<(Sprite, Transform)> {
-    let layers = [
-        (REFUSAL_CASING, 6.0, z - 0.2),
-        (REFUSAL_INK, 4.0, z - 0.1),
-        (color, 2.0, z),
+/// The badge's side, casing and all, in texels: odd, so the cross has a
+/// middle texel.
+const REFUSAL_BADGE_SIDE: i8 = 7;
+
+/// The badge's field and cross: red crossed out in ink on a route's tip, and
+/// the two swapped, ink crossed out in red, in the flash a press on the tile
+/// sets off. The badge may already be up on the tip when the press lands, and
+/// the swap answers the press in the frame it is made, under reduced motion
+/// too, where nothing blinks. The flash keeps the badge's size, so it covers
+/// no more of the unit than the tip's badge does.
+const TIP_BADGE: (Color, Color) = (REFUSAL_COLOR, REFUSAL_INK);
+const FLASH_BADGE: (Color, Color) = (REFUSAL_INK, REFUSAL_COLOR);
+
+/// The refusal badge in `tile`'s top left corner: a square `field` crossed
+/// out in `cross`, in a light casing, at `z` and the two depths under it.
+///
+/// It keeps to a corner so the unit it was refused for still shows: its
+/// health and status marks keep to the bottom of the tile, below the badge,
+/// and the tile cursor stands outside the tile, clear of it.
+fn refusal_badge(
+    tile: Pos,
+    game_map: &GameMap,
+    (field, cross): (Color, Color),
+    z: f32,
+) -> Vec<(Sprite, Transform)> {
+    let reach = (REFUSAL_BADGE_SIDE - 2) / 2;
+    let side = f32::from(REFUSAL_BADGE_SIDE);
+    let corner = tile_center_world_position(tile, game_map).to_vec2()
+        + Vec2::new(-TILE_SIZE, TILE_SIZE) * 0.5;
+    let middle = corner + Vec2::new(side, -side) * 0.5;
+    let mut squares = vec![
+        (
+            Sprite::from_color(REFUSAL_CASING, Vec2::splat(side)),
+            Transform::from_translation(middle.extend(z - 0.2)),
+        ),
+        (
+            Sprite::from_color(field, Vec2::splat(side - 2.0)),
+            Transform::from_translation(middle.extend(z - 0.1)),
+        ),
     ];
-    let mut squares = Vec::new();
-    for (color, size, z) in layers {
-        for step in -reach..=reach {
-            // The diagonals cross at the middle: one square there, not two.
-            let diagonals = if step == 0 { 1 } else { 2 };
-            let step = step as f32;
-            for at in [Vec2::new(step, step), Vec2::new(step, -step)]
-                .into_iter()
-                .take(diagonals)
-            {
-                squares.push((
-                    Sprite::from_color(color, Vec2::splat(size)),
-                    Transform::from_translation((center + at).extend(z)),
-                ));
-            }
+    for step in -reach..=reach {
+        // The diagonals cross at the middle: one texel there, not two.
+        let diagonals = if step == 0 { 1 } else { 2 };
+        let step = f32::from(step);
+        for at in [Vec2::new(step, step), Vec2::new(step, -step)]
+            .into_iter()
+            .take(diagonals)
+        {
+            squares.push((
+                Sprite::from_color(cross, Vec2::ONE),
+                Transform::from_translation((middle + at).extend(z)),
+            ));
         }
     }
     squares
@@ -894,8 +882,8 @@ fn refusal_lit(age: Duration, reduced_motion: bool) -> bool {
     age < REFUSAL_LENGTH && (reduced_motion || !(REFUSAL_GAP.0..REFUSAL_GAP.1).contains(&age))
 }
 
-/// Mark each destination turned down this frame with a cross, and tell the
-/// page.
+/// Mark each destination turned down this frame with the refusal badge, and
+/// tell the page.
 ///
 /// A tile in reach that the unit can only pass, under a unit it can neither
 /// join nor board, used to close the press without a word: the
@@ -938,9 +926,8 @@ pub(crate) fn show_refused_destinations(
     }
 
     let born = time.map(|time| time.elapsed()).unwrap_or_default();
-    let center = tile_center_world_position(tile, &game_map).to_vec2();
-    for (sprite, transform) in cross(center, REFUSAL_REACH, REFUSAL_COLOR, REFUSAL_Z) {
-        commands.spawn((RefusalMark { born }, sprite, transform));
+    for (sprite, transform) in refusal_badge(tile, &game_map, FLASH_BADGE, REFUSAL_Z) {
+        commands.spawn((RefusalMark { born, tile }, sprite, transform));
     }
 }
 
@@ -1056,6 +1043,7 @@ pub(crate) fn sync_drop_aim_ghost(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::input::KeyboardCursor;
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
         PendingMoveDestinationSelection, SelectedUnit, SelectedUnitSelection,
@@ -1522,6 +1510,10 @@ mod tests {
     fn a_tile_the_unit_can_only_pass_is_refused_and_marked() {
         let mut app = friendly_board(6, 1);
         app.insert_resource(Time::<()>::default());
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        });
         let refused = capture::<DestinationRefused>(&mut app);
         let recon = spawn_unit(
             &mut app,
@@ -1560,24 +1552,17 @@ mod tests {
             .filter(|sprite| sprite.color == PASS_THROUGH_GLASS_COLOR)
             .count();
         assert_eq!(pass_through_glass, 1);
-        // And its corner is cut over the unit standing there.
-        let unit_depth = position_to_world_translation(
-            &VisualFootprint {
-                width: TILE_SIZE,
-                height: TILE_SIZE,
-                z_index: DrawLayer::UNIT,
-            },
-            Pos::new(1, 0),
-            app.world().resource::<GameMap>(),
-        )
-        .z;
-        let corner = app
-            .world_mut()
-            .query_filtered::<&Transform, With<MoveRangeHighlight>>()
-            .iter(app.world())
-            .filter(|transform| transform.translation.z > unit_depth)
-            .count();
-        assert_eq!(corner, 4 + 5 + 6 + 6, "two strokes and their shadows");
+        // Pointed at, the route to it wears the badge.
+        app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 0));
+        app.update();
+        assert_eq!(tip_badge(&mut app), BADGE_SQUARES);
+
+        // A tile it can stop on does not.
+        app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(2, 0));
+        app.update();
+        assert_eq!(tip_badge(&mut app), 0);
+        app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 0));
+        app.update();
 
         click_tile(&mut app, Pos::new(1, 0));
         assert_eq!(
@@ -1590,18 +1575,56 @@ mod tests {
             recon
         );
         assert!(app.world().resource::<PendingMoveDestination>().0.is_none());
-        // Two diagonals of nine squares crossing on one, in a light casing,
-        // ink and red.
-        assert_eq!(count::<RefusalMark>(&mut app), 3 * 17, "the tile is marked");
-        let mut squares: Vec<_> = app
+        assert_eq!(
+            count::<RefusalMark>(&mut app),
+            BADGE_SQUARES,
+            "the tile is marked"
+        );
+        let flash: Vec<_> = app
             .world_mut()
-            .query_filtered::<&Transform, With<RefusalMark>>()
+            .query_filtered::<(&Transform, &Sprite), With<RefusalMark>>()
             .iter(app.world())
-            .map(|transform| transform.translation.to_array().map(f32::to_bits))
+            .map(|(transform, sprite)| {
+                let size = sprite.custom_size.unwrap();
+                let rect = Rect::from_center_size(transform.translation.truncate(), size);
+                (rect, sprite.color)
+            })
             .collect();
-        squares.sort();
+        // The tip's badge with its field and cross swapped: ink crossed out
+        // in red.
+        let field = |size: f32| {
+            flash
+                .iter()
+                .filter(|(rect, _)| rect.width() == size)
+                .map(|(_, color)| *color)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(field(7.0), [REFUSAL_CASING]);
+        assert_eq!(field(5.0), [REFUSAL_INK]);
+        assert_eq!(field(1.0), [REFUSAL_COLOR; 9]);
+        let mut squares: Vec<_> = flash.into_iter().map(|(rect, _)| rect).collect();
+        // In the tile's top left corner, on whole texels, above the marks
+        // along the bottom.
+        let tile =
+            tile_center_world_position(Pos::new(1, 0), app.world().resource::<GameMap>()).to_vec2();
+        let top_left = tile + Vec2::new(-TILE_SIZE, TILE_SIZE) * 0.5;
+        let corner = Rect::from_corners(top_left, top_left + Vec2::new(7.0, -7.0));
+        for square in &squares {
+            assert_eq!(corner.union(*square), corner, "{square:?} in the corner");
+            assert_eq!(
+                square.min,
+                square.min.round(),
+                "{square:?} on the texel grid"
+            );
+            assert_eq!(
+                square.max,
+                square.max.round(),
+                "{square:?} on the texel grid"
+            );
+        }
+        squares.sort_by(|a, b| a.min.to_array().partial_cmp(&b.min.to_array()).unwrap());
         squares.dedup();
-        assert_eq!(squares.len(), 3 * 17, "no square drawn twice");
+        assert_eq!(squares.len(), BADGE_SQUARES, "no square drawn twice");
         assert_eq!(
             *refused.lock().unwrap(),
             [DestinationRefused {
@@ -1611,12 +1634,34 @@ mod tests {
             }],
             "and the page is told"
         );
+        // The route comes back with the cursor still on the tile, and its
+        // badge steps aside while the press's own flashes in its place.
+        app.update();
+        assert!(count::<ProposedPathArrow>(&mut app) > 0);
+        assert_eq!(tip_badge(&mut app), 0);
 
         app.world_mut()
             .resource_mut::<Time>()
             .advance_by(REFUSAL_LENGTH);
         app.update();
         assert_eq!(count::<RefusalMark>(&mut app), 0, "the mark is brief");
+        assert_eq!(
+            tip_badge(&mut app),
+            BADGE_SQUARES,
+            "and the tip's is back in the same frame"
+        );
+    }
+
+    /// A casing, its field, and the nine texels of the cross.
+    const BADGE_SQUARES: usize = 2 + 9;
+
+    /// The squares of the badge on the route's tip.
+    fn tip_badge(app: &mut App) -> usize {
+        app.world_mut()
+            .query_filtered::<&Transform, With<ProposedPathArrow>>()
+            .iter(app.world())
+            .filter(|transform| transform.translation.z >= REFUSED_TIP_Z - 0.2)
+            .count()
     }
 
     /// Why a tile the unit can only pass is refused, by what stands there: a
@@ -1932,8 +1977,8 @@ mod tests {
     }
 
     /// The route to a tile the unit can only pass lies under the unit there,
-    /// faded, with its tip crossed out over that unit; a route to a tile it
-    /// can stop on is drawn whole, and has no cross.
+    /// faded, with the refusal badge in its tip's corner over that unit; a
+    /// route to a tile it can stop on is drawn whole, and has no badge.
     #[test]
     fn a_route_to_a_dead_end_is_faded_and_crossed_out() {
         let mut app = friendly_board(6, 1);
@@ -1988,16 +2033,12 @@ mod tests {
         for (color, _) in pieces {
             assert_eq!(color.alpha(), REFUSED_ROUTE_ALPHA);
         }
-        assert_eq!(
-            crossed.len(),
-            3 * 9,
-            "a cross of reach two, in three layers"
-        );
+        assert_eq!(crossed.len(), BADGE_SQUARES);
         assert!(
             crossed
                 .iter()
                 .all(|(_, z)| *z > f32::from(DrawLayer::UNIT) + 1.0 && *z < REFUSAL_Z - 0.2),
-            "over the unit and its marks, under a refusal's cross"
+            "over the unit and its marks, under a refusal's badge"
         );
     }
 

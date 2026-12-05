@@ -1,3 +1,4 @@
+use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
 use crate::visuals::units::DrawnSpent;
 use awbrn_bevy::world::{Faction, Unit};
@@ -166,8 +167,32 @@ pub(crate) fn restore_unit_visual_state(
     }
 }
 
-pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut Sprite)>) {
+/// Step every unit's loop. With less motion a unit holds the first frame
+/// of its loop: an idle loop is motion that says nothing.
+pub(crate) fn animate_units(
+    time: Res<Time>,
+    reduced_motion: Option<Res<ReducedMotion>>,
+    mut query: Query<(&mut Animation, &mut Sprite)>,
+) {
+    let still = reduced_motion.is_some_and(|reduced| reduced.0);
     for (mut animation, mut sprite) in query.iter_mut() {
+        if still {
+            let first = animation.start_index as usize;
+            if animation.current_frame != 0 {
+                animation.current_frame = 0;
+                let lasts = u64::from(animation.frame_durations[0]);
+                animation.frame_timer = Timer::new(Duration::from_millis(lasts), TimerMode::Once);
+            }
+            if sprite
+                .texture_atlas
+                .as_ref()
+                .is_some_and(|atlas| atlas.index != first)
+                && let Some(atlas) = &mut sprite.texture_atlas
+            {
+                atlas.index = first;
+            }
+            continue;
+        }
         animation.frame_timer.tick(time.delta());
 
         if animation.frame_timer.just_finished() {
@@ -232,5 +257,58 @@ impl Plugin for AnimationPlugin {
             Update,
             (animate_units, animate_terrain).run_if(in_state(crate::core::AppState::InGame)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown_frame(app: &App, unit: Entity) -> usize {
+        let sprite = app.world().get::<Sprite>(unit).unwrap();
+        sprite.texture_atlas.as_ref().unwrap().index
+    }
+
+    fn advance(app: &mut App, ms: u64) {
+        (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(ms));
+        app.update();
+    }
+
+    #[test]
+    fn with_less_motion_a_unit_holds_the_first_frame_of_its_loop() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(ReducedMotion(false))
+            .add_systems(Update, animate_units);
+        let animation = Animation {
+            start_index: 10,
+            frame_durations: [100, 100, 100, 0],
+            current_frame: 0,
+            frame_timer: Timer::new(Duration::from_millis(100), TimerMode::Once),
+        };
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: 10,
+            }),
+            ..default()
+        };
+        let unit = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, 150);
+        assert_eq!(shown_frame(&app, unit), 11, "the loop plays");
+
+        app.insert_resource(ReducedMotion(true));
+        advance(&mut app, 16);
+        assert_eq!(shown_frame(&app, unit), 10, "back to the first frame");
+        for _ in 0..5 {
+            advance(&mut app, 150);
+            assert_eq!(shown_frame(&app, unit), 10, "and held there");
+        }
+
+        app.insert_resource(ReducedMotion(false));
+        advance(&mut app, 16);
+        advance(&mut app, 100);
+        assert_eq!(shown_frame(&app, unit), 11, "the loop plays again");
     }
 }

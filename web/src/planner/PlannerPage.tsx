@@ -23,7 +23,7 @@ import {
   typeScaleVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
@@ -36,7 +36,7 @@ import {
   useImmersiveNotice,
 } from "#/components/GameFullscreen.tsx";
 import { TileInfoBar } from "#/components/TileInfoBar.tsx";
-import { useReplayRunner } from "#/engine/runtime_context.tsx";
+import { useCurrentReplayRunner, useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import {
   BoardKeys,
@@ -47,7 +47,6 @@ import {
   TILE_PX,
   useOpeningView,
   useTableLayout,
-  WholeMapOutline,
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
@@ -55,6 +54,8 @@ import { AttackPreview } from "#/matches/components/AttackPreview.tsx";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { describeTurnResidue } from "#/matches/turn_residue.ts";
+import { teamLabel } from "#/matches/teams.ts";
+import { takePlannerFile } from "#/planner/planner_handoff.ts";
 import {
   canActivatePower,
   readPowerMeter,
@@ -142,6 +143,7 @@ interface BoardPress {
 
 export function PlannerPage() {
   const runner = useReplayRunner();
+  const currentRunner = useCurrentReplayRunner();
   const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const areaStrikes = useGameStore((state) => state.areaStrikes);
@@ -167,6 +169,14 @@ export function PlannerPage() {
    */
   const gameLinkChanges = useRef(0);
   const plannerFileChanges = useRef(0);
+  // Whether the page is still open, so a read it outlives starts no engine.
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
 
   /** Show the result of a fill, and tell a screen reader, which cannot see it appear. */
   function reportFilled(message: string) {
@@ -256,7 +266,11 @@ export function PlannerPage() {
 
     try {
       const data = new Uint8Array(await file.arrayBuffer());
-      const summary = await runner.readMovePlanner(data);
+      // A file handed over from the replay page is read as this page opens,
+      // and the replay page's runner, which this render was given, is let go
+      // of during the read. A page closed during it asks for no runner.
+      if (!isOpen.current || fileChange !== plannerFileChanges.current) return;
+      const summary = await currentRunner().readMovePlanner(data);
       if (fileChange !== plannerFileChanges.current) return;
       loadedPlanner.current = { data, summary };
       setPlanner(loadedPlanner.current);
@@ -276,6 +290,16 @@ export function PlannerPage() {
       reportError(cause, "The move planner file could not be read.");
     }
   }
+
+  // A planner file chosen on the replay page, which sent it here.
+  const openHandedFile = useEffectEvent((file: File) => {
+    setPlannerFile(file);
+    void handlePlannerFileChange(file);
+  });
+  useEffect(() => {
+    const file = takePlannerFile();
+    if (file) openHandedFile(file);
+  }, []);
 
   const seatFor = (playerId: number) => seats[playerId] ?? DEFAULT_SEAT;
   const updateSeat = (playerId: number, change: Partial<SeatInput>) =>
@@ -753,12 +777,7 @@ export function PlannerPage() {
                   layout={layout}
                   locator={locator}
                   map={isBoardRequested ? boardMap : null}
-                  overlay={
-                    <>
-                      <WholeMapOutline runner={runner} />
-                      {isBoardMenu ? boardMenus : null}
-                    </>
-                  }
+                  overlay={isBoardMenu ? boardMenus : null}
                   side={isBoardRequested ? <BoardKeys runner={runner} /> : undefined}
                   tableRef={tableRef}
                   xstyle={styles.boardTable}
@@ -959,7 +978,7 @@ export function PlannerPage() {
                     >
                       {planner.summary.players.map((player) => (
                         <RadioListItem
-                          description={player.team ? `Team ${player.team}` : "No team"}
+                          description={teamLabel(player.team) ?? "No team"}
                           key={player.playerId}
                           label={player.factionName}
                           value={String(player.playerId)}
