@@ -17,6 +17,7 @@ import {
   seenActionSummary,
   type Viewer,
 } from "./components/transition_summary.ts";
+import type { MatchDurableObject } from "./match_durable_object.ts";
 import { REVIEW_REFUSED, type ReviewSummariesMessage } from "./match_protocol.ts";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
 import {
@@ -264,7 +265,7 @@ describe("a seat's log, said by the host", () => {
       walkSeatSteps(review, 0, 1, events.length, (index, action, pre) => {
         walked += 1;
         const line = lines.get(index) ?? null;
-        const { tiles, kinds } = shownTo([pre!, action!.post]);
+        const { tiles, kinds } = shownTo([pre, action.post]);
         if (line?.tile) expect(tiles).toContain(`${line.tile.x},${line.tile.y}`);
         if (line?.unit) expect(kinds).toContain(line.unit);
       });
@@ -279,9 +280,9 @@ describe("a seat's log, said by the host", () => {
     const review = new WasmMatchReview(setup, events);
     try {
       for (const slot of [0, 1]) {
-        const walked: { index: number; pre: Observation | null; post: Observation | null }[] = [];
+        const walked: { index: number; pre: Observation; post: Observation }[] = [];
         walkSeatSteps(review, slot, 2, events.length, (index, action, pre) => {
-          walked.push({ index, pre, post: action?.post ?? null });
+          walked.push({ index, pre, post: action.post });
         });
         expect(walked.map(({ index }) => index)).toEqual(
           Array.from({ length: events.length - 1 }, (_, offset) => offset + 2),
@@ -336,11 +337,51 @@ describe("a seat's log, said by the host", () => {
       expect(replayed).toBe(events.length);
       summaries.read(0, 2, 4);
       expect(replayed).toBe(events.length + 3);
+
+      // A run past the log is the empty run just after it, however far.
+      for (const first of [events.length + 1, 2 ** 53, 1e300]) {
+        expect(summaries.read(1, first, first + 5)).toEqual({
+          first: events.length + 1,
+          last: events.length,
+          lines: [],
+        });
+      }
+      expect(replayed).toBe(events.length + 3);
     } finally {
       review.free();
     }
   });
 });
+
+/**
+ * What the host sends the connections it accepted, from now on or from the
+ * last `clear`. Only its own sockets are read, and every socket still sends:
+ * one that swallowed what it was given would swallow the test runner's own
+ * report of a failure, and the run would never end.
+ */
+function readHostSends(instance: MatchDurableObject) {
+  const send = vi.spyOn(WebSocket.prototype, "send");
+  let from = send.mock.calls.length;
+  return {
+    sent(): { type: string; activeSlot?: number }[] {
+      const host = new Set(instance["ctx"].getWebSockets());
+      return send.mock.calls.flatMap(([text], index) =>
+        index >= from && host.has(send.mock.contexts[index] as WebSocket)
+          ? [JSON.parse(String(text))]
+          : [],
+      );
+    },
+    clear() {
+      from = send.mock.calls.length;
+    },
+  };
+}
+
+/** Close the host's connections and clear its alarm, however the test ended. */
+async function closeHost(instance: MatchDurableObject): Promise<void> {
+  for (const ws of instance["ctx"].getWebSockets()) ws.close(1000, "the test is over");
+  await instance["ctx"].storage.deleteAlarm();
+}
 
 /** A socket the host answers on, signed in as one seat or as nobody. */
 function socket(slotIndex: number | null, userId: string) {
@@ -397,8 +438,8 @@ describe("asking the match host for a seat's log", () => {
       expect(sent.at(-1)).toEqual({
         type: "reviewSummaries",
         slotIndex: 0,
-        first: 1,
-        last: 5,
+        first: 0,
+        last: -1,
         lines: [],
         failed: true,
       });
@@ -429,11 +470,39 @@ describe("asking the match host for a seat's log", () => {
       ]) {
         await instance.webSocketMessage(ws, JSON.stringify(malformed));
       }
-      const refusal = { type: "reviewSummaries", slotIndex: 0, first: 0, last: -1, lines: [] };
+      // Each is refused as the question it was, so a page waiting on a seek
+      // hears its answer.
       expect(sent).toEqual([
-        { ...refusal, failed: true },
-        { ...refusal, failed: true },
+        { type: "reviewSummaries", slotIndex: 0, first: 0, last: -1, lines: [], failed: true },
+        { type: "reviewFailed", request: "reviewSeek", message: "invalid review request" },
       ]);
+    });
+  });
+
+  it("answers a seek it could not make as a seek, and lets the cursor go", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const { ws, sent } = socket(0, "someone");
+      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      const review = instance["review"] as WasmMatchReview;
+      const freed = vi.spyOn(review, "free");
+
+      vi.spyOn(WasmMatchReview.prototype, "seek").mockImplementation(() => {
+        throw new Error("the log does not replay");
+      });
+      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      expect(sent.at(-1)).toEqual({
+        type: "reviewFailed",
+        request: "reviewSeek",
+        message: expect.any(String),
+      });
+      expect(sent.some((message) => (message as { type: string }).type === "error")).toBe(false);
+      expect(instance["review"]).toBeNull();
+      expect(freed).toHaveBeenCalledOnce();
     });
   });
 
@@ -468,9 +537,11 @@ describe("asking the match host for a seat's log", () => {
 
   it("tells somebody watching a fogged match nothing", async () => {
     const answer = await ask(null, { type: "reviewSummaries", first: 1, last: 5, slotIndex: 1 });
-    expect(answer).toMatchObject({
+    expect(answer).toEqual({
       type: "reviewSummaries",
       slotIndex: null,
+      first: 0,
+      last: -1,
       lines: [],
       failed: false,
     });
@@ -576,9 +647,9 @@ describe("somebody watching a fogged match", () => {
     vi.restoreAllMocks();
   });
 
-  it("is sent no board and no unit, live or on opening the match", () => {
+  it("is sent nothing as the seats act, and no board or unit on opening the match", () => {
     const { watched, opening } = playFogTurn();
-    // Nothing at all as the seats act: the notice is sent once, as they connect.
+    // Nothing at all, so neither how many actions a seat takes nor when.
     expect(watched.length).toBeGreaterThan(0);
     for (const message of watched) {
       expect(message).toBeUndefined();
@@ -591,11 +662,8 @@ describe("somebody watching a fogged match", () => {
     const { setup, events } = playFogTurn();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
     await runInDurableObject(stub, async (instance) => {
-      // Read what the host sent without silencing every socket, which would
-      // silence the test runner's own report too, and close the host's
-      // sockets however the test ends, so the run can end.
-      const send = vi.spyOn(WebSocket.prototype, "send");
       try {
+        const host = readHostSends(instance);
         instance["appendEvent"]({ kind: "setup", payload: setup });
         for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
         // The match lets this watcher in; who may watch is tested apart.
@@ -605,10 +673,7 @@ describe("somebody watching a fogged match", () => {
           "watcher",
           setup,
         );
-        const host = new Set(instance["ctx"].getWebSockets());
-        const sent = send.mock.calls.flatMap(([text], index) =>
-          host.has(send.mock.contexts[index] as WebSocket) ? [JSON.parse(String(text))] : [],
-        );
+        const sent = host.sent();
         const opening = sent.find((message) => message.type === "initialBoard");
         expect(opening).toMatchObject({ type: "initialBoard", gameState: null });
         expect(sent).toContainEqual({ type: "spectatorNotice", fogActive: true });
@@ -617,9 +682,44 @@ describe("somebody watching a fogged match", () => {
         );
         expect(unitsIn(sent)).toEqual([]);
       } finally {
-        for (const ws of instance["ctx"].getWebSockets()) ws.close(1000, "the test is over");
-        await instance["ctx"].storage.deleteAlarm();
-        send.mockRestore();
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is sent the clock as a turn ends, and not as a seat acts within it", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        // Orange Star has ended its turn: Blue Moon is on the move.
+        instance["appendEvent"]({ kind: "action", payload: events[0]! });
+        // The match lets this watcher in; who may watch is tested apart.
+        instance["mayWatch"] = async () => true;
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "watcher",
+          setup,
+        );
+        expect(host.sent()).toContainEqual(
+          expect.objectContaining({ type: "clock", activeSlot: 1 }),
+        );
+        host.clear();
+
+        const seat = socket(1, "user_bm");
+        const [, ...blueTurn] = events;
+        for (const event of blueTurn) {
+          await instance.webSocketMessage(seat.ws, JSON.stringify(event.command));
+        }
+        expect(seat.sent).toEqual([]);
+        // Nothing for the moves, which would say when Blue Moon acted; the
+        // turn's end hands the turn on, and every connection is told.
+        expect(host.sent()).toEqual([expect.objectContaining({ type: "clock", activeSlot: 0 })]);
+      } finally {
+        await closeHost(instance);
       }
     });
   });
@@ -640,12 +740,16 @@ describe("somebody watching a fogged match", () => {
       ]) {
         await instance.webSocketMessage(ws, JSON.stringify(question));
       }
-      const refused = { type: "error", message: REVIEW_REFUSED };
+      const refused = (request: string) => ({
+        type: "reviewFailed",
+        request,
+        message: REVIEW_REFUSED,
+      });
       expect(sent).toEqual([
-        refused,
-        refused,
-        refused,
-        { type: "reviewSummaries", slotIndex: null, first: 1, last: 5, lines: [], failed: false },
+        refused("reviewOutline"),
+        refused("reviewSeek"),
+        refused("reviewSeek"),
+        { type: "reviewSummaries", slotIndex: null, first: 0, last: -1, lines: [], failed: false },
       ]);
       expect(rebuild).not.toHaveBeenCalled();
 

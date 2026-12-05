@@ -4,6 +4,7 @@ import {
   NOT_DRAWN_MS,
   ParityMonitor,
   ParityNotDrawn,
+  ParityNotShown,
   canvasParitySource,
   isBlank,
 } from "./capture.ts";
@@ -38,6 +39,8 @@ function harness(delta = 0, now?: () => number) {
   };
   let clock = 0;
   const monitor = new ParityMonitor(source, now ?? (() => (clock += 5)));
+  // A board shown, as the engine reports one.
+  monitor.show();
   return {
     monitor,
     source,
@@ -83,6 +86,104 @@ describe("ParityMonitor", () => {
     expect(source.snapshot).toHaveBeenCalledTimes(2);
     expect(monitor.latest?.frame).toBe(4);
     expect(monitor.stats).toMatchObject({ checked: 2, over: 0 });
+  });
+
+  it("skips and counts the frames due unasked while the board is hidden", async () => {
+    const { monitor, source } = harness();
+    monitor.schedule.interval = 2;
+    // A board put away: what is drawn until the next is shown is not seen.
+    monitor.hide();
+    for (let frame = 1; frame <= 6; frame++) monitor.onFrame(frame, true);
+    await settle();
+    expect(source.snapshot).not.toHaveBeenCalled();
+    expect(monitor.stats).toMatchObject({ checked: 0, skipped: 3 });
+
+    // From its first view the board is compared again, moving or not.
+    monitor.show();
+    monitor.onFrame(8, false);
+    await settle();
+    expect(source.snapshot).toHaveBeenCalledOnce();
+    expect(monitor.stats).toMatchObject({ checked: 1, skipped: 3 });
+    monitor.resetStats();
+    expect(monitor.stats).toMatchObject({ checked: 0, skipped: 0 });
+  });
+
+  it("has a call made while the board is hidden wait for it to be shown", async () => {
+    const { monitor, source } = harness(9);
+    monitor.hide();
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    monitor.onFrame(2, true);
+    await settle();
+    expect(source.snapshot).not.toHaveBeenCalled();
+    monitor.show();
+    monitor.onFrame(3, false);
+    await expect(report).resolves.toMatchObject({ frame: 3, differing: 1 });
+    // A call waiting is not counted skipped: it is answered, later.
+    expect(monitor.stats).toMatchObject({ checked: 1, skipped: 0 });
+  });
+
+  it("refuses a call whose board is not shown in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const { monitor } = harness(0, () => Date.now());
+      monitor.hide();
+      const report = monitor.capture();
+      const refused = expect(report).rejects.toBeInstanceOf(ParityNotShown);
+      monitor.onFrame(1, true);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
+      await refused;
+
+      // Shown before its time, a call is answered and not refused after.
+      const shown = monitor.capture();
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2);
+      monitor.show();
+      monitor.onFrame(2, false);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
+      await expect(shown).resolves.toMatchObject({ frame: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a call made while hidden when the board is shown but no frame comes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { monitor } = harness(0, () => Date.now());
+      monitor.hide();
+      const report = monitor.capture();
+      const refused = expect(report).rejects.toBeInstanceOf(ParityNotShown);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2);
+      // Shown by a view the engine reports while its loop draws nothing.
+      monitor.show();
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2);
+      await refused;
+
+      // A call made while shown waits for the next frame however long.
+      const shown = monitor.capture();
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS * 2);
+      monitor.onFrame(1, false);
+      await expect(shown).resolves.toMatchObject({ frame: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a call waiting on a hidden board was not shown, after a renderer had not drawn", async () => {
+    vi.useFakeTimers();
+    try {
+      const { monitor, source } = harness(0, () => Date.now());
+      vi.mocked(source.snapshot).mockRejectedValueOnce(new ParityNotDrawn());
+      const report = monitor.capture();
+      const refused = expect(report).rejects.toBeInstanceOf(ParityNotShown);
+      monitor.onFrame(1, true);
+      await vi.advanceTimersByTimeAsync(0);
+      monitor.hide();
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers each call at its own tolerance, counting at the monitor's", async () => {

@@ -29,10 +29,11 @@ use crate::visuals::outline::{
 };
 
 use crate::features::event_bus::{
-    EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged,
+    EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged, js_player_id,
 };
 
 use super::{PendingMoveDestination, PlayUnitSelectionParams, SelectedUnit};
+use crate::features::player_roster::{PlayerRosterConfig, player_id_for_faction};
 
 /// The unit the board is currently reporting on.
 ///
@@ -581,10 +582,11 @@ pub(crate) fn cleanup_inspection(
     mut fields: ResMut<InspectionFields>,
     mut emitted: ResMut<EmittedInspection>,
     mut turn: ResMut<InspectionTurn>,
+    sink: Option<Res<EventSink<UnitInspectionChanged>>>,
 ) {
     inspected.0 = None;
     fields.clear();
-    emitted.0 = None;
+    emitted.let_go(sink.as_deref());
     // The next match starts on its own first turn rather than on a boundary
     // out of the last one.
     *turn = InspectionTurn::default();
@@ -856,15 +858,35 @@ pub(crate) fn sync_inspection_move_glass(
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EmittedInspection(Option<InspectedUnitReadout>);
 
+impl EmittedInspection {
+    /// End a reading the page was told of, telling it so: a board loaded
+    /// again for the same match keeps the page's readout, which would
+    /// otherwise go on naming a unit nobody is reading, even to the next
+    /// seat in a hotseat.
+    pub(crate) fn let_go(&mut self, sink: Option<&EventSink<UnitInspectionChanged>>) {
+        if self.0.take().is_some()
+            && let Some(sink) = sink
+        {
+            sink.emit(UnitInspectionChanged {
+                unit: None,
+                stepped_back: false,
+            });
+        }
+    }
+}
+
 /// Send the three numbers to the readout.
 ///
 /// The numbers travel with the paint they describe. A legend that named a value
 /// the board was not drawing would be worse than no legend, because a player
 /// would trust it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_inspection_readout(
     fields: Res<InspectionFields>,
     inspected: Res<InspectedUnit>,
+    selected: Res<SelectedUnit>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
+    roster: Option<Res<PlayerRosterConfig>>,
     sink: Option<Res<EventSink<UnitInspectionChanged>>>,
     mut emitted: ResMut<EmittedInspection>,
     mut stepped_back: MessageReader<super::SteppedBack>,
@@ -873,7 +895,8 @@ pub(crate) fn emit_inspection_readout(
     let let_go = stepped_back
         .read()
         .any(|step| *step == super::SteppedBack::Unit);
-    if !fields.is_changed() {
+    // A unit read and then picked up is the same unit with the same fields.
+    if !fields.is_changed() && !selected.is_changed() {
         return;
     }
     let Some(sink) = sink else {
@@ -894,6 +917,13 @@ pub(crate) fn emit_inspection_readout(
                 range_minimum: values.range.map(|(minimum, _)| minimum),
                 range_maximum: values.range.map(|(_, maximum)| maximum),
                 sight: values.sight,
+                commanded: selected
+                    .0
+                    .is_some_and(|selection| selection.entity == entity),
+                player_id: roster
+                    .as_deref()
+                    .and_then(|roster| player_id_for_faction(roster, faction.0))
+                    .map(js_player_id),
             })
         });
 
@@ -976,6 +1006,7 @@ impl Plugin for InspectionPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::player_roster::PlayerRosterPlayer;
     use crate::modes::play::inspect;
     use crate::modes::play::test_support::*;
     use crate::modes::play::{AttackTargets, PlayUiPhase};
@@ -1198,6 +1229,75 @@ mod tests {
                 .movement_drawn_by_selection,
             "the selection owns the glass when it holds the same unit"
         );
+    }
+
+    /// The readout says whether the unit is in hand or only read, which is
+    /// the board's to know: a unit of the player's own picked up is commanded,
+    /// and the enemy's is read.
+    #[test]
+    fn the_readout_says_whether_the_unit_is_commanded_or_read() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let seat = |player_id: &str, faction: PlayerFaction| PlayerRosterPlayer {
+            player_id: PlayerId::from(player_id),
+            user_id: None,
+            turn_order: 0,
+            team: None,
+            eliminated: false,
+            faction,
+            faction_code: String::new(),
+            faction_name: String::new(),
+            co_key: None,
+            co_name: None,
+            tag_co_key: None,
+            tag_co_name: None,
+        };
+        app.insert_resource(PlayerRosterConfig {
+            match_id: 1,
+            map_id: 1,
+            funds_per_property: 1000,
+            players: vec![
+                seat("0", PlayerFaction::OrangeStar),
+                seat("1", PlayerFaction::BlueMoon),
+            ],
+        });
+        let readings = capture::<UnitInspectionChanged>(&mut app);
+        let last = |readings: &std::sync::Mutex<Vec<UnitInspectionChanged>>| {
+            let readings = readings.lock().unwrap();
+            let reading = readings.last().and_then(|reading| reading.unit.clone());
+            let reading = reading.expect("a unit is read");
+            (reading.commanded, reading.player_id)
+        };
+        app.update();
+
+        click_tile(&mut app, Pos::new(5, 5));
+        assert_eq!(
+            last(&readings),
+            (false, Some(1)),
+            "the enemy's is only read"
+        );
+        click_tile(&mut app, Pos::new(2, 2));
+        assert_eq!(last(&readings), (true, Some(0)), "our own unit is in hand");
     }
 
     /// A route held open moves the question. Sight is answered from the tile

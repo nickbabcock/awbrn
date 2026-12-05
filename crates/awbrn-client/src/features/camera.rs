@@ -1027,6 +1027,61 @@ struct CameraMotion<'w> {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 struct ViewToRestore(Option<ViewTransform>);
 
+/// The jump a board sent again for the same match takes over from the board
+/// it replaces: the whole map left open, and the view Back returns to.
+///
+/// The board keeps its view through such a reload, as after a reconnect, so
+/// a whole map it was showing is still showing, and Back still leads out of
+/// it. Every other load forgets it as it begins.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct JumpToReopen(Option<KeptJump>);
+
+/// What of a board's jump the same match's board, loaded again, takes over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KeptJump {
+    /// The view the whole map was opened from, when it is open.
+    whole_map_left: Option<Rect>,
+    /// The view Back returns to.
+    back_to: Option<ViewTransform>,
+    /// Whether the board was brought up to the touch floor already: the
+    /// view kept was, or was zoomed out from it since. Checked again, a
+    /// whole map kept open would be zoomed up off its fit, and closed.
+    touch_floor_checked: bool,
+}
+
+/// Keep the board's jump for the same match's board, loaded again.
+pub(crate) fn keep_jump_for_reload(world: &mut World) {
+    let kept = KeptJump {
+        whole_map_left: world.get_resource::<WholeMap>().and_then(WholeMap::left),
+        back_to: world
+            .get_resource::<ViewToRestore>()
+            .and_then(|pose| pose.0),
+        touch_floor_checked: world
+            .get_resource::<TouchFloorChecked>()
+            .is_some_and(|checked| checked.0),
+    };
+    if let Some(mut reopen) = world.get_resource_mut::<JumpToReopen>() {
+        reopen.0 = Some(kept);
+    }
+}
+
+/// Put back the jump the board loaded again took over.
+fn reopen_kept_jump(
+    mut reopen: ResMut<JumpToReopen>,
+    mut whole_map: ResMut<WholeMap>,
+    mut view_to_restore: ResMut<ViewToRestore>,
+    mut floor: ResMut<TouchFloorChecked>,
+) {
+    let Some(kept) = reopen.0.take() else {
+        return;
+    };
+    if let Some(left) = kept.whole_map_left {
+        whole_map.open(left);
+    }
+    view_to_restore.0 = kept.back_to;
+    floor.0 = kept.touch_floor_checked;
+}
+
 /// A request to bring part of the board into view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum HeldFocus {
@@ -2439,6 +2494,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<ReducedMotion>()
             .init_resource::<Prescale>()
             .init_resource::<ViewToRestore>()
+            .init_resource::<JumpToReopen>()
             .init_resource::<LastZoomLimits>()
             .init_resource::<TouchFloorChecked>()
             .init_resource::<SentBoardView>()
@@ -2508,6 +2564,7 @@ impl Plugin for CameraPlugin {
                 ),
             )
             .add_systems(OnExit(crate::core::AppState::InGame), forget_board_views)
+            .add_systems(OnEnter(crate::core::AppState::InGame), reopen_kept_jump)
             .add_systems(OnExit(crate::core::AppState::InGame), draw_straight)
             .add_systems(
                 Update,

@@ -1,13 +1,15 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { getFactionByCode } from "#/factions.ts";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
 import {
+  backToLiveWords,
   cursorWords,
+  isSaidByBoard,
   letGoWords,
   playbackWords,
   passesTurn,
+  readerName,
   replayMomentWords,
   refusalWords,
   scaleWords,
@@ -34,12 +36,12 @@ const SCALE_SETTLE_MS = 500;
  * What each has said is forgotten when the store is reset for the next
  * board, so the next board's first news is not taken for old news.
  */
-export function BoardAnnouncer() {
+export function BoardAnnouncer({ yourSeat = null }: { yourSeat?: number | null }) {
   useSettledScale();
   useRefusals();
-  useCursor();
-  useKeyedSelection();
-  useSteppingBack();
+  useCursor(yourSeat);
+  useKeyedSelection(yourSeat);
+  useSteppingBack(yourSeat);
   return null;
 }
 
@@ -53,12 +55,13 @@ const PICK_UP_MS = 600;
  * A unit the keyboard picks up, said with the reach the board draws for it.
  * A press on the board lights the same reach and the pointer is on the unit;
  * a key's pick-up is otherwise silent, the cursor having said the tile when
- * it got there. Reading a unit that is not the seat's to command shows the
- * same reach, and is said the same way.
+ * it got there. Reading a unit that is not the viewer's to command now shows
+ * the same reach, and is said the same way, named by whose it is.
  */
-function useKeyedSelection() {
+function useKeyedSelection(yourSeat: number | null) {
   const inspected = useGameStore((state) => state.inspectedUnit);
   const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const askedAt = useRef(-Infinity);
   const previous = useRef(inspected);
   useEffect(() => {
@@ -83,24 +86,8 @@ function useKeyedSelection() {
       return;
     }
     askedAt.current = -Infinity;
-    announce(selectionWords(inspected, readArmy(inspected)));
+    announce(selectionWords(inspected, owner(inspected)));
   }, [announce, inspected]);
-}
-
-/**
- * The army a unit picked up is named by: none for the army whose turn it is,
- * whose unit is commanded, and its own for any other, whose unit is read, as
- * the cursor names it.
- */
-function readArmy(inspected: InspectedUnitReadout): string | null {
-  const roster = useGameStore.getState().playerRoster;
-  const mover = roster?.players.find((player) => player.playerId === roster.activePlayerId);
-  const isMovers =
-    mover !== undefined &&
-    [mover.factionCode, mover.displayFactionCode, mover.actualFactionCode].includes(
-      inspected.factionCode,
-    );
-  return isMovers ? null : (getFactionByCode(inspected.factionCode)?.displayName ?? null);
 }
 
 /**
@@ -110,9 +97,10 @@ function readArmy(inspected: InspectedUnitReadout): string | null {
  * says which were a step back: an order chosen closes the orders and lets
  * its unit go once it has acted, and says itself.
  */
-function useSteppingBack() {
+function useSteppingBack(yourSeat: number | null) {
   const stepBacks = useGameStore((state) => state.stepBacks);
   const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const said = useRef(stepBacks);
   useEffect(() => {
     const before = said.current;
@@ -121,7 +109,7 @@ function useSteppingBack() {
     const ordersClosed = stepBacks.orders !== before.orders;
     const letGo = stepBacks.units === before.units ? null : stepBacks.letGo;
     if (!ordersClosed && letGo === null) return;
-    announce(letGoWords(ordersClosed, letGo && { unit: letGo.unit, army: readArmy(letGo) }));
+    announce(letGoWords(ordersClosed, letGo && { unit: letGo.unit, army: owner(letGo) }));
   }, [announce, stepBacks]);
 }
 
@@ -245,6 +233,33 @@ function useRefusals() {
   }, [announce, refusal]);
 }
 
+/**
+ * The codes of the keys that move the board's cursor or answer the tile it is
+ * on, by where the key is, as the engine reads them.
+ */
+const CURSOR_CODES = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "Numpad8",
+  "Numpad2",
+  "Numpad4",
+  "Numpad6",
+  "KeyE",
+  "KeyQ",
+  "Enter",
+  "NumpadEnter",
+  "Space",
+]);
+
+/** Keys held with another, which neither move the cursor nor the board. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
 /** How long the keyboard's cursor rests on a tile before the tile is said. */
 const CURSOR_SETTLE_MS = 200;
 
@@ -256,9 +271,10 @@ const TAP_SLOP_PX = 10;
  * and the tile a finger taps, which is the cursor on a phone. A mouse's tile
  * is not said: the hand on the mouse can see it.
  */
-function useCursor() {
+function useCursor(yourSeat: number | null) {
   const tile = useGameStore((state) => state.hoveredTile);
   const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
   const isKeyed = useRef(false);
   /** When Enter or Space was last pressed on the board. */
   const pressedAt = useRef(-Infinity);
@@ -280,7 +296,9 @@ function useCursor() {
     let timer: number | undefined;
     const onKey = (event: KeyboardEvent) => {
       if (!isBoard(event.target)) return;
-      isKeyed.current = true;
+      // A zoom moves the board under a resting mouse, and the tile under it
+      // with it; only a key that moves the cursor makes its tile the keyboard's.
+      if (!MODIFIERS.has(event.key)) isKeyed.current = CURSOR_CODES.has(event.code);
       if (event.key === "Enter" || event.key === " ") {
         pressedAt.current = performance.now();
         pressedOn.current = boardAnswers();
@@ -349,7 +367,7 @@ function useCursor() {
         // A tap that picks a unit up says it as a key's pick-up does.
         const picked = state.inspectedUnit;
         if (!isAiming && picked !== null && picked !== down.held) {
-          announce(selectionWords(picked, readArmy(picked)));
+          announce(selectionWords(picked, owner(picked)));
           return;
         }
         const words = cursorWords(state.hoveredTile);
@@ -483,6 +501,36 @@ export function useTurnAnnouncer(turn: TurnNow | null) {
 }
 
 /**
+ * Says the return from a review to the live match, with whose turn it is
+ * there: the board changes back without a word otherwise. The review's keys
+ * go with the review, and the key that came back with them took the focus
+ * along; the board takes the keyboard instead.
+ *
+ * A review a dropped connection ended is not a return to live: the board is
+ * not live until the match comes back, and the connection's own status says
+ * so.
+ */
+export function useBackToLive(
+  isReviewing: boolean,
+  isConnected: boolean,
+  turn: { day: number; name: string; isViewer: boolean } | null,
+  focusBoard: () => void,
+) {
+  const announce = useAnnounce({ hasReplace: true });
+  const was = useRef(isReviewing);
+  const onReturn = useEffectEvent(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body) focusBoard();
+    if (isConnected) announce(backToLiveWords(turn));
+  });
+  useEffect(() => {
+    const wasReviewing = was.current;
+    was.current = isReviewing;
+    if (wasReviewing && !isReviewing) onReturn();
+  }, [isReviewing]);
+}
+
+/**
  * Says each action of a live match as it lands, the viewer's own included: a
  * Wait chosen from the menu otherwise ends in silence, as the board only
  * draws it. Returns the sayer, for the page that hears the match.
@@ -490,12 +538,19 @@ export function useTurnAnnouncer(turn: TurnNow | null) {
 export function useSeenActionAnnouncer(): (
   summary: ActionSummary | null,
   actor: string | null,
-  outcome?: SeenOutcome | null,
+  outcome: SeenOutcome | null,
+  isBoardPlaying: boolean,
 ) => void {
   const announce = useAnnounce({ hasReplace: true });
   return useCallback(
-    (summary: ActionSummary | null, actor: string | null, outcome: SeenOutcome | null = null) => {
-      if (summary !== null) announce(seenActionWords(summary, actor, outcome));
+    (
+      summary: ActionSummary | null,
+      actor: string | null,
+      outcome: SeenOutcome | null,
+      isBoardPlaying: boolean,
+    ) => {
+      if (summary === null || isSaidByBoard(summary, isBoardPlaying)) return;
+      announce(seenActionWords(summary, actor, outcome));
     },
     [announce],
   );

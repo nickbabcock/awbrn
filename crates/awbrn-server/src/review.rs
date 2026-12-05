@@ -235,7 +235,8 @@ impl MatchReview {
             .range(..=before_index)
             .next_back()
             .expect("the opening position is always kept");
-        // A copy, replayed for one viewer only, and dropped after the run.
+        // A copy, replayed for one viewer only, and dropped after the run. The
+        // actions before the run are projected for nobody.
         let mut server = checkpoint.clone();
         for (index, event) in self
             .events
@@ -245,7 +246,7 @@ impl MatchReview {
             .skip(*start)
         {
             server
-                .replay_stored_action_event(event)
+                .replay_stored_action_event_unprojected(event)
                 .map_err(|source| ReplayError::Event { index, source })?;
         }
         let before = match viewer {
@@ -262,9 +263,7 @@ impl MatchReview {
         for (index, event) in self.events.iter().enumerate().take(last).skip(before_index) {
             let transition = match viewer {
                 Some(player) => server.replay_stored_action_event_observation(event, player),
-                None => server
-                    .replay_stored_action_event_public_observation(event)
-                    .map(Some),
+                None => server.replay_stored_action_event_public_observation(event),
             }
             .map_err(|source| ReplayError::Event { index, source })?;
             let step = SeatStep::Action {
@@ -309,11 +308,11 @@ impl MatchReview {
 pub enum SeatStep {
     /// The seat's board just before the run.
     Before(Observation),
-    /// The action reaching boundary `index`: the seat's share of it, `None`
-    /// where the action was addressed to nobody in that seat.
+    /// The action reaching boundary `index`: the seat's share of it. An
+    /// action the seat saw nothing of is a share with no events.
     Action {
         index: usize,
-        transition: Option<ObservedTransition>,
+        transition: ObservedTransition,
     },
 }
 
@@ -324,9 +323,9 @@ pub struct SeatSteps {
     pub first: usize,
     /// The seat's board just before the first step.
     pub before: Observation,
-    /// The seat's share of each action in turn, `None` where the action was
-    /// addressed to nobody in that seat.
-    pub steps: Vec<Option<ObservedTransition>>,
+    /// The seat's share of each action in turn. An action the seat saw
+    /// nothing of is a share with no events.
+    pub steps: Vec<ObservedTransition>,
 }
 
 /// An observation without its board, spelled as the observation spells

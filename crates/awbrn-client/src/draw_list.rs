@@ -465,6 +465,11 @@ impl DrawList {
 
     /// Makes the next drain a [`DrawChange::Reset`] and the whole scene as
     /// last brought up to date, for a backend that lost what came before.
+    ///
+    /// The page asks for none: Pixi keeps every texture's source, and loads
+    /// them again itself after a lost context. It is kept for a backend that
+    /// cannot, and the web applier's fixture is recorded from one, so the
+    /// applier is held to a whole scene arriving over one it holds.
     pub fn request_snapshot(&mut self) {
         self.snapshot = true;
     }
@@ -524,6 +529,13 @@ impl DrawList {
         if held {
             return;
         }
+        self.rewrite(id, node);
+    }
+
+    /// Write `node` even when the backend holds it as it is, because what it
+    /// draws from has changed under it.
+    fn rewrite(&mut self, id: NodeId, node: DrawNode) {
+        let i = id.index();
         self.nodes[i] = node;
         if !std::mem::replace(&mut self.dirty[i], true) {
             self.changed.push(id);
@@ -655,7 +667,9 @@ impl DrawList {
     }
 
     /// Follows an image as it appears, changes and goes. Returns the image
-    /// when the nodes drawing it must be written again.
+    /// when the nodes drawing it must be written again: as it comes to be
+    /// drawn or stops, and as a made image is remade at another size, which
+    /// a backend places each node by.
     fn image_event(
         &mut self,
         event: &AssetEvent<Image>,
@@ -671,6 +685,7 @@ impl DrawList {
         let &texture = self.by_image.get(&id)?;
         let entry = self.entry(texture);
         let (sent, made) = (entry.registration.is_some(), entry.key.is_none());
+        let sent_size = pixel_size(entry.registration.as_ref());
         let change = match event {
             AssetEvent::Removed { .. } => None,
             AssetEvent::Modified { .. } if made => self.texture_change(texture, sources),
@@ -682,9 +697,12 @@ impl DrawList {
             None if sent => self.changes.push(DrawChange::TextureRemove { id: texture }),
             None => return None,
         }
+        let resized = sent_size
+            .zip(pixel_size(change.as_ref()))
+            .is_some_and(|(before, after)| before != after);
         let now = change.is_some();
         self.entry_mut(texture).registration = change;
-        (now != sent).then_some(id)
+        (now != sent || resized).then_some(id)
     }
 
     fn node(
@@ -784,6 +802,14 @@ impl DrawList {
     }
 }
 
+/// The size of a made image as it was sent.
+fn pixel_size(change: Option<&DrawChange>) -> Option<(u32, u32)> {
+    match change? {
+        DrawChange::TexturePixels { width, height, .. } => Some((*width, *height)),
+        _ => None,
+    }
+}
+
 /// A sprite without every part a node is made from leaves the list until it
 /// has them again.
 fn remove_node(
@@ -864,20 +890,24 @@ fn update_draw_list(
         list.changes.push(DrawChange::Globals(current));
     }
 
-    let mut write = |(entity, sprite, anchor, global, visibility): NodeItem| {
+    let mut write = |(entity, sprite, anchor, global, visibility): NodeItem, again: bool| {
         let id = list.id(entity).unwrap_or_else(|| list.add(entity));
         let node = list.node((sprite, anchor, global, visibility), &sources);
-        list.write(id, node);
+        if again {
+            list.rewrite(id, node);
+        } else {
+            list.write(id, node);
+        }
     };
     if everything {
-        all.iter().for_each(write);
+        all.iter().for_each(|item| write(item, false));
         return;
     }
-    changed.iter().for_each(&mut write);
+    changed.iter().for_each(|item| write(item, false));
     if !stale.is_empty() {
         (all.iter())
             .filter(|(_, sprite, ..)| stale.contains(&sprite.image.id()))
-            .for_each(write);
+            .for_each(|item| write(item, true));
     }
 }
 
@@ -1518,11 +1548,39 @@ mod tests {
         assert!(sent.changes.contains(&pixels));
         assert_eq!(sent.upserts[0].1.texture, MADE);
 
-        // Remade in place, it is sent again under its id.
+        // Remade in place, it is sent again under its id, and the node
+        // drawing it is as it was.
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         images.get_mut(&handle).unwrap().data = Some(vec![9; 8]);
         let next = drain(&mut app);
         assert_eq!(textures(&next), [(MADE.0, format!("{:?}", vec![9u8; 8]))]);
+        assert_eq!(next.upserts, []);
+
+        // Remade at another size, the node is written again too: a backend
+        // places it by the image's size.
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        images
+            .insert(
+                &handle,
+                Image::new(
+                    Extent3d {
+                        width: 2,
+                        height: 2,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    vec![5; 16],
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::default(),
+                ),
+            )
+            .unwrap();
+        let resized = drain(&mut app);
+        assert_eq!(
+            textures(&resized),
+            [(MADE.0, format!("{:?}", vec![5u8; 16]))]
+        );
+        assert_eq!(ids(&resized), [0]);
     }
 
     /// One texel of `format`.

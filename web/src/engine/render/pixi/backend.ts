@@ -392,8 +392,13 @@ export class PixiBackend implements DrawBackend {
     if (!view) return;
     const { origin, scale, scaleFactor, prescale } = view;
     // Whole device pixels from the canvas's corner, as the draw list
-    // promises, so texels land on pixels as they do in Bevy.
-    const canvasOrigin: [number, number] = [origin[0] * scaleFactor, origin[1] * scaleFactor];
+    // promises, so texels land on pixels as they do in Bevy. The camera
+    // snaps to them in f32, so the product is rounded to the pixel it means,
+    // as the prescaled target's origin is.
+    const canvasOrigin: [number, number] = [
+      Math.round(origin[0] * scaleFactor),
+      Math.round(origin[1] * scaleFactor),
+    ];
     const { width, height } = this.renderer;
     const target =
       prescale > 0

@@ -402,10 +402,8 @@ describe("GameRunner camera", () => {
     const game = {
       zoomStep: vi.fn().mockResolvedValue(undefined),
       fitBoard: vi.fn().mockResolvedValue(undefined),
-      zoomTo: vi.fn().mockResolvedValue(undefined),
       restoreView: vi.fn().mockResolvedValue(undefined),
       centerOn: vi.fn().mockResolvedValue(undefined),
-      setClearColor: vi.fn().mockResolvedValue(undefined),
     };
     const runner = new GameRunner();
     const internals = runner as unknown as {
@@ -422,20 +420,16 @@ describe("GameRunner camera", () => {
     await runner.zoomStep(1);
     await runner.zoomStep(-1, { x: 40, y: 12 });
     await runner.fitBoard();
-    await runner.zoomTo(2.5, { x: 3, y: 4 });
     await runner.restoreView();
     await runner.centerOn({ x: 7, y: 9 });
     await runner.centerOn({ x: 1, y: 2 }, false);
-    await runner.setClearColor({ r: 10, g: 17, b: 40, a: 1 });
 
     expect(game.zoomStep).toHaveBeenNthCalledWith(1, 1, undefined);
     expect(game.zoomStep).toHaveBeenNthCalledWith(2, -1, { x: 40, y: 12 });
     expect(game.fitBoard).toHaveBeenCalledOnce();
-    expect(game.zoomTo).toHaveBeenCalledWith(2.5, { x: 3, y: 4 });
     expect(game.restoreView).toHaveBeenCalledOnce();
     expect(game.centerOn).toHaveBeenNthCalledWith(1, { x: 7, y: 9 }, true);
     expect(game.centerOn).toHaveBeenNthCalledWith(2, { x: 1, y: 2 }, false);
-    expect(game.setClearColor).toHaveBeenCalledWith({ r: 10, g: 17, b: 40, a: 1 });
     runner.dispose();
   });
 

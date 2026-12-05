@@ -4,8 +4,9 @@ use awbrn_bevy::replay::{
     refresh_viewer_visibility,
 };
 use awbrn_bevy::world::{
-    Ammo, BoardOf, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp, TerrainHp, TerrainTile,
-    Unit, UnitActive, UnitId, ViewerVisibility, VisionRange, initialize_terrain_semantic_world,
+    Ammo, BoardOf, CurrentWeather, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp,
+    TerrainHp, TerrainTile, Unit, UnitActive, UnitId, ViewerVisibility, VisionRange,
+    initialize_terrain_semantic_world,
 };
 use awbrn_map::Pos;
 use awbrn_types::PlayerFaction;
@@ -26,19 +27,27 @@ use crate::modes::replay::roster::player_roster_seed_from_replay;
 /// Without them a viewpoint switched before the first action has nothing to
 /// select and falls back to the omniscient spectator view.
 fn seed_initial_observations(world: &mut World) {
-    let Some(source) = world.get_resource::<ReplayTransitionSource>() else {
-        return;
-    };
-    match source.initial_observations() {
-        Ok(observations) => {
-            if let Some(observation) = observations.first() {
-                world.insert_resource(power_meters_from_observation(observation));
+    // The archive opens in its own weather, rather than the last board's: an
+    // AWBW archive has no transition to the opening that would set it, and
+    // the weather is only set again by the first transition played. An
+    // opening that cannot be observed opens clear.
+    let mut weather = awbrn_types::Weather::Clear;
+    if let Some(source) = world.get_resource::<ReplayTransitionSource>() {
+        match source.initial_observations() {
+            Ok(observations) => {
+                if let Some(observation) = observations.first() {
+                    weather = observation.weather.kind;
+                    world.insert_resource(power_meters_from_observation(observation));
+                }
+                world
+                    .resource_mut::<RecipientObservations>()
+                    .set(observations);
             }
-            world
-                .resource_mut::<RecipientObservations>()
-                .set(observations);
+            Err(error) => error!("{error}"),
         }
-        Err(error) => error!("{error}"),
+    }
+    if let Some(mut current) = world.get_resource_mut::<CurrentWeather>() {
+        current.set(weather);
     }
     refresh_viewer_visibility(world);
 }
