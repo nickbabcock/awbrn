@@ -65,8 +65,9 @@ export interface ArmyView {
   /** Changes how this army is drawn (its depicted faction). */
   onFactionChange?: (factionId: number) => void;
   /**
-   * The page will never read this army's state (a signed-out viewer), so it
-   * holds no room for a meter or figures that are not coming.
+   * The page will never read this army's state (a signed-out viewer, or
+   * somebody watching a fogged match), so it holds no room for a meter or
+   * figures that are not coming.
    */
   isRecordOnly?: boolean;
   /**
@@ -533,6 +534,12 @@ function Purse({
   );
 }
 
+/** Whether the engine has reported any of an army's four figures. */
+function hasArmyStats(entry: PlayerRosterEntry): boolean {
+  const { funds, income, unitCount, unitValue } = entry.stats;
+  return [funds, income, unitCount, unitValue].some((value) => value !== undefined);
+}
+
 /** The four figures as tiles. A figure the engine has not reported is left out. */
 function ArmyStats({ entry, tone = "ink" }: { entry: PlayerRosterEntry; tone?: "ink" | "paper" }) {
   const { funds, income, unitCount, unitValue } = entry.stats;
@@ -764,8 +771,9 @@ export function Ledger({
                     <PowerOn entry={entry} isLive={view.isLive}>
                       {/* A key says the power is ready, so the readout goes beside one;
                           the super key means a full meter, and two keys leave no room
-                          for a 7 to 10 star one, so the stars go too. */}
-                      {keys.includes("scop") ? null : (
+                          for a 7 to 10 star one, so the stars go too. A meter
+                          the page will never read is not held a place. */}
+                      {keys.includes("scop") || view.isRecordOnly ? null : (
                         <StarMeter entry={entry} hasReadout={keys.length === 0} size="sm" />
                       )}
                     </PowerOn>
@@ -1137,23 +1145,25 @@ export function ArmySheet({
           </Text>
         ) : null}
       </HStack>
-      {entry.activePower === undefined ? (
+      {/* A meter or a figure the viewer is not told, as somebody watching a
+          fogged match is told none, leaves no empty row in its place. */}
+      {entry.activePower === undefined && meter ? (
         <HStack as="span" xstyle={sheetStyles.meterRow}>
           <StarMeter entry={entry} tone="paper" />
-          {meter ? (
-            <Text
-              color="inherit"
-              type="inherit"
-              xstyle={[figureStyles.figure, sheetStyles.meterReadout]}
-            >
-              {formatStars(meter.charged)} / {meter.totalStars}
-            </Text>
-          ) : null}
+          <Text
+            color="inherit"
+            type="inherit"
+            xstyle={[figureStyles.figure, sheetStyles.meterReadout]}
+          >
+            {formatStars(meter.charged)} / {meter.totalStars}
+          </Text>
         </HStack>
       ) : null}
-      <Stack as="span" xstyle={sheetStyles.stats}>
-        <ArmyStats entry={entry} tone="paper" />
-      </Stack>
+      {hasArmyStats(entry) ? (
+        <Stack as="span" xstyle={sheetStyles.stats}>
+          <ArmyStats entry={entry} tone="paper" />
+        </Stack>
+      ) : null}
       {meter ? (
         <Stack as="span" xstyle={sheetStyles.powers}>
           {(["cop", "scop"] as const).map((level) => {

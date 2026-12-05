@@ -811,7 +811,7 @@ pub(crate) fn recognize_pointer_gestures(
         state.primary = None;
 
         let viewport = viewport.unwrap_or(active.viewport);
-        let travelled =
+        let traveled =
             active.dragging || active.start_viewport.distance(viewport) > GESTURE_MOVE_THRESHOLD;
 
         if active.abandoned || cancelled {
@@ -828,7 +828,7 @@ pub(crate) fn recognize_pointer_gestures(
 
         let board = locate(viewport);
         gestures.write(PointerGesture {
-            kind: if travelled {
+            kind: if traveled {
                 PointerGestureKind::DragEnd
             } else {
                 PointerGestureKind::Tap
@@ -837,7 +837,7 @@ pub(crate) fn recognize_pointer_gestures(
             board,
             coarse: active.coarse,
         });
-        if !travelled
+        if !traveled
             && board.is_none()
             && let Some(world) = projection.world_at(viewport)
         {

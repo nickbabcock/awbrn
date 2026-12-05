@@ -22,6 +22,12 @@ import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { onZoomAsked } from "#/matches/components/zoom_asks.ts";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import {
+  fadedSides,
+  fadeLooks,
+  sameSides,
+  type BoardSide,
+} from "#/matches/components/board_fades.ts";
+import {
   TILE_PX,
   useBoardView,
   useHasBoardView,
@@ -345,13 +351,14 @@ const RING_SETTLE_MS = 120;
 const ASK_LAND_MS = 600;
 
 /**
- * Whether the board's frame and its edge fades are put away, as they are
- * placed from a view the canvas may already have left. They go when the
- * viewer asks for a zoom, before the view it asks for reaches the page, and
- * come back once the view has moved and the scale has held still: faded in,
- * or at once under reduced motion. A wheel or a pinch under reduced motion
- * still moves the scale a notch at a time, and the frame stays away until it
- * is done rather than flickering between the notches.
+ * Whether the board's frame is put away, as it is placed from a view the
+ * canvas may already have left, and with it any edge fade whose side
+ * changed. They go when the viewer asks for a zoom, before the view it asks
+ * for reaches the page, and come back once the view has moved and the scale
+ * has held still: faded in, or at once under reduced motion. A wheel or a
+ * pinch under reduced motion still moves the scale a notch at a time, and the
+ * frame stays away until it is done rather than flickering between the
+ * notches.
  */
 function useFrameAway(): boolean {
   const { bv } = useBoardView();
@@ -376,19 +383,32 @@ function useFrameAway(): boolean {
   return asked !== null || isZooming;
 }
 
-/** Whether `value` changed in the last `ms`. A first value is not a change. */
+/**
+ * How far apart two scales may be and still be one. A camera flight that
+ * moves the view alone, as a board pulled past its edge springing back,
+ * reports its scale through a logarithm and back, a hair off the one it
+ * holds: that is no zoom, and the frame has no reason to go.
+ */
+const SAME_SCALE = 1e-4;
+
+/**
+ * Whether `value` changed by more than {@link SAME_SCALE} of itself in the
+ * last `ms`. A first value is not a change.
+ */
 function useIsChanging(value: number | null, ms: number): boolean {
   const [settled, setSettled] = useState(value);
+  const isSame =
+    value !== null && settled !== null && Math.abs(value - settled) <= SAME_SCALE * settled;
   useEffect(() => {
-    if (value === settled) return;
+    if (value === settled || isSame) return;
     if (value === null || settled === null) {
       setSettled(value);
       return;
     }
     const timer = window.setTimeout(() => setSettled(value), ms);
     return () => window.clearTimeout(timer);
-  }, [ms, settled, value]);
-  return value !== null && settled !== null && value !== settled;
+  }, [isSame, ms, settled, value]);
+  return value !== null && settled !== null && !isSame;
 }
 
 /** How far a map edge may stray past the box and still be in it. */
@@ -410,27 +430,29 @@ function BoardFades({
 }) {
   const rect = useMapRect(box, map, scale);
   const isAway = useFrameAway();
-  if (rect === null) return null;
-  const { view, map: tiles } = rect;
-  const tile = rect.width / tiles.width;
-  // A side fades where the frame is cut (`BoardRing`): where more map, or the
-  // overhang row above the first tile row, lies past the box.
-  const more = {
-    left: view.x * tile > EDGE_SLACK,
-    right: (tiles.width - view.x - view.width) * tile > EDGE_SLACK,
-    top: (view.y + 1) * tile > EDGE_SLACK,
-    bottom: (tiles.height - view.y - view.height) * tile > EDGE_SLACK,
-  };
+  const more = rect === null ? null : fadedSides(rect.view, rect.map);
+  // The sides as they last faded with the frame in place, held while it is
+  // away: those are what a side that has not changed keeps showing.
+  const [steady, setSteady] = useState<Record<BoardSide, boolean> | null>(null);
+  if (!isAway && more !== null && !sameSides(steady, more)) setSteady(more);
+  if (rect === null || more === null) return null;
+  const looks = fadeLooks(more, steady, isAway);
 
-  return (["left", "right", "top", "bottom"] as const).map((side) =>
-    more[side] ? (
-      <i
-        aria-hidden="true"
-        key={side}
-        {...stylex.props(styles.fade, fadeSides[side], isAway && styles.frameAway)}
-      />
-    ) : null,
-  );
+  // Each side's fade stays in place, shown or not, so one coming or going
+  // eases as the view nears an edge rather than blinking, and one that does
+  // not change holds steady while the frame is away.
+  return (["left", "right", "top", "bottom"] as const).map((side) => (
+    <i
+      aria-hidden="true"
+      key={side}
+      {...stylex.props(
+        styles.fade,
+        fadeSides[side],
+        looks[side] === "hidden" && styles.fadeOff,
+        looks[side] === "gone" && styles.frameAway,
+      )}
+    />
+  ));
 }
 
 const FADE = matchLayout.boardFade;
@@ -547,10 +569,11 @@ const styles = stylex.create({
     outlineOffset: 0,
     outlineStyle: "solid",
   },
-  // The frame and its fades put away while the view they stand on may be
-  // stale (`useFrameAway`): out at once, so no frame stands round a map the
-  // canvas has left, and back in over a moment (the `ring` and `fade`
-  // transitions), so a zoom step dims the frame rather than blinking it.
+  // The frame, and any fade whose side changed, put away while the view
+  // they stand on may be stale (`useFrameAway`): out at once, so no frame
+  // stands round a map the canvas has left, and back in over a moment (the
+  // `ring` and `fade` transitions), so a zoom step dims the frame rather than
+  // blinking it. A fade whose side did not change holds (`fadeLooks`).
   frameAway: {
     opacity: 0,
     transitionDuration: "0s",
@@ -657,6 +680,9 @@ const styles = stylex.create({
       default: "160ms",
       [pageLayout.reducedMotionMedia]: "0s",
     },
+  },
+  fadeOff: {
+    opacity: 0,
   },
 });
 

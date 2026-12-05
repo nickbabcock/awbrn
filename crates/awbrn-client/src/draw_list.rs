@@ -102,6 +102,22 @@ impl TextureId {
     /// One white texel, never registered.
     pub const WHITE: Self = Self(0);
 
+    /// The id `key`'s sheet always has, whatever was drawn first. Each is
+    /// set here, so reordering [`TextureKey::ALL`] renumbers nothing. Images
+    /// made in memory take the ids after the sheets' (see [`Self::SHEETS`]).
+    pub const fn keyed(key: TextureKey) -> Self {
+        match key {
+            TextureKey::Tiles => Self(1),
+            TextureKey::Units => Self(2),
+            TextureKey::UnitsSpent => Self(3),
+            TextureKey::Ui => Self(4),
+        }
+    }
+
+    /// How many ids the sheets keep, from 1: the highest of
+    /// [`Self::keyed`].
+    pub const SHEETS: u32 = 4;
+
     fn index(self) -> usize {
         self.0 as usize - 1
     }
@@ -404,8 +420,10 @@ pub struct DrawList {
     drained: Vec<NodeId>,
     changes: Vec<DrawChange>,
     drained_changes: Vec<DrawChange>,
-    /// Texture id `n` is `textures[n - 1]`.
-    textures: Vec<Texture>,
+    /// Texture id `n` is `textures[n - 1]`: the keyed sheets first, each at
+    /// its own place whether drawn yet or not (see [`TextureId::keyed`]),
+    /// then the images made in memory.
+    textures: Vec<Option<Texture>>,
     by_image: HashMap<AssetId<Image>, TextureId>,
     default_filter: TextureFilter,
     view: Option<DrawView>,
@@ -463,7 +481,7 @@ impl DrawList {
     fn fill_snapshot(&mut self) {
         self.changes.clear();
         self.changes.push(DrawChange::Reset);
-        let registrations = self.textures.iter().filter_map(|t| t.registration.clone());
+        let registrations = (self.textures.iter().flatten()).filter_map(|t| t.registration.clone());
         self.changes.extend(registrations);
         self.changes.extend(self.view.map(DrawChange::View));
         self.changes.extend(self.globals.map(DrawChange::Globals));
@@ -534,12 +552,31 @@ impl DrawList {
                     self.warn_once("an image loaded by path rather than by key");
                     return None;
                 }
-                self.textures.push(Texture {
+                let texture = Texture {
                     image,
                     key,
                     registration: None,
-                });
-                let id = TextureId(self.textures.len() as u32);
+                };
+                // The sheets' places are kept for them, so an id does not
+                // hang on which sprite happened to be drawn first.
+                let sheets = TextureId::SHEETS as usize;
+                if self.textures.len() < sheets {
+                    self.textures.resize_with(sheets, || None);
+                }
+                let id = match key {
+                    Some(key) => TextureId::keyed(key),
+                    None => {
+                        self.textures.push(None);
+                        TextureId(self.textures.len() as u32)
+                    }
+                };
+                // A sheet's image is set once. Were another to take its id,
+                // the old image going would take the id from the new one.
+                debug_assert!(
+                    (self.textures[id.index()].as_ref()).is_none_or(|held| held.image == image),
+                    "the {key:?} sheet's id already holds another image",
+                );
+                self.textures[id.index()] = Some(texture);
                 self.by_image.insert(image, id);
                 id
             }
@@ -549,19 +586,32 @@ impl DrawList {
 
     /// Registers `id` unless the backend holds it; false while it cannot.
     fn send_texture(&mut self, id: TextureId, sources: &TextureSources) -> bool {
-        if self.textures[id.index()].registration.is_some() {
+        if self.entry(id).registration.is_some() {
             return true;
         }
         let Some(change) = self.texture_change(id, sources) else {
             return false;
         };
         self.changes.push(change.clone());
-        self.textures[id.index()].registration = Some(change);
+        self.entry_mut(id).registration = Some(change);
         true
     }
 
+    /// The texture handed out as `id`.
+    fn entry(&self, id: TextureId) -> &Texture {
+        self.textures[id.index()]
+            .as_ref()
+            .expect("an id handed out has its texture")
+    }
+
+    fn entry_mut(&mut self, id: TextureId) -> &mut Texture {
+        self.textures[id.index()]
+            .as_mut()
+            .expect("an id handed out has its texture")
+    }
+
     fn texture_change(&mut self, id: TextureId, sources: &TextureSources) -> Option<DrawChange> {
-        let texture = &self.textures[id.index()];
+        let texture = self.entry(id);
         let (image, key) = (sources.images.get(texture.image), texture.key);
         let Some(image) = image else {
             // A sheet still loading is not worth a warning.
@@ -619,7 +669,7 @@ impl DrawList {
             return None;
         };
         let &texture = self.by_image.get(&id)?;
-        let entry = &self.textures[texture.index()];
+        let entry = self.entry(texture);
         let (sent, made) = (entry.registration.is_some(), entry.key.is_none());
         let change = match event {
             AssetEvent::Removed { .. } => None,
@@ -633,7 +683,7 @@ impl DrawList {
             None => return None,
         }
         let now = change.is_some();
-        self.textures[texture.index()].registration = change;
+        self.entry_mut(texture).registration = change;
         (now != sent).then_some(id)
     }
 
@@ -1312,6 +1362,39 @@ mod tests {
         images.insert(&handle, image).unwrap();
     }
 
+    /// The id the first image made in memory is given, after the sheets'.
+    const MADE: TextureId = TextureId(1 + TextureId::SHEETS);
+
+    #[test]
+    fn the_sheets_ids_are_one_each_and_fill_their_range() {
+        let mut ids: Vec<u32> = TextureKey::ALL.map(|key| TextureId::keyed(key).0).into();
+        ids.sort();
+        let all: Vec<u32> = (1..=TextureId::SHEETS).collect();
+        assert_eq!(ids, all);
+    }
+
+    #[test]
+    fn a_sheets_id_is_its_own_whatever_is_drawn_first() {
+        let mut app = app();
+        reserve_keyed(&mut app);
+        for key in [TextureKey::Ui, TextureKey::Tiles] {
+            make_keyed(&mut app, key);
+            let image = keyed(&app, key);
+            app.world_mut().spawn(Sprite::from_image(image));
+        }
+        let mut sent = textures(&drain(&mut app));
+        sent.sort();
+        assert_eq!(
+            sent,
+            [
+                (1, "textures/tiles.png".to_string()),
+                (4, "textures/ui.png".to_string())
+            ]
+        );
+        assert_eq!(TextureId::keyed(TextureKey::Tiles), TextureId(1));
+        assert_eq!(TextureId::keyed(TextureKey::Ui), TextureId(4));
+    }
+
     #[test]
     fn a_sheet_is_sent_by_key_once_its_image_exists() {
         let mut app = app();
@@ -1325,7 +1408,7 @@ mod tests {
         make_keyed(&mut app, TextureKey::Units);
         let made = drain(&mut app);
         let key = DrawChange::TextureKey {
-            id: TextureId(1),
+            id: TextureId::keyed(TextureKey::Units),
             key: TextureKey::Units,
             filter: TextureFilter::Nearest,
         };
@@ -1333,7 +1416,7 @@ mod tests {
         let node = made.upserts[0].1;
         assert_eq!(
             (node.texture, node.flags),
-            (TextureId(1), DrawFlags::VISIBLE)
+            (TextureId::keyed(TextureKey::Units), DrawFlags::VISIBLE)
         );
 
         // Its pixels are the backend's, so a change to them sends nothing.
@@ -1342,7 +1425,10 @@ mod tests {
         images.get_mut(&units).unwrap().data = Some(vec![9; 4]);
         let next = drain(&mut app);
         assert_eq!(textures(&next), []);
-        assert_eq!(next.upserts[0].1.texture, TextureId(1));
+        assert_eq!(
+            next.upserts[0].1.texture,
+            TextureId::keyed(TextureKey::Units)
+        );
     }
 
     /// Loads a manifest as one white texel.
@@ -1423,20 +1509,20 @@ mod tests {
         app.world_mut().spawn(Sprite::from_image(handle.clone()));
         let sent = drain(&mut app);
         let pixels = DrawChange::TexturePixels {
-            id: TextureId(1),
+            id: MADE,
             width: 1,
             height: 2,
             filter: TextureFilter::Linear,
             rgba8: Arc::from([1, 2, 3, 4, 5, 6, 7, 8]),
         };
         assert!(sent.changes.contains(&pixels));
-        assert_eq!(sent.upserts[0].1.texture, TextureId(1));
+        assert_eq!(sent.upserts[0].1.texture, MADE);
 
         // Remade in place, it is sent again under its id.
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         images.get_mut(&handle).unwrap().data = Some(vec![9; 8]);
         let next = drain(&mut app);
-        assert_eq!(textures(&next), [(1, format!("{:?}", vec![9u8; 8]))]);
+        assert_eq!(textures(&next), [(MADE.0, format!("{:?}", vec![9u8; 8]))]);
     }
 
     /// One texel of `format`.
@@ -1467,21 +1553,15 @@ mod tests {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         images.insert(&handle, image).unwrap();
         let made = drain(&mut app);
-        assert_eq!(textures(&made), [(1, format!("{:?}", vec![7u8; 4]))]);
+        assert_eq!(textures(&made), [(MADE.0, format!("{:?}", vec![7u8; 4]))]);
         let node = made.upserts[0].1;
-        assert_eq!(
-            (node.texture, node.flags),
-            (TextureId(1), DrawFlags::VISIBLE)
-        );
+        assert_eq!((node.texture, node.flags), (MADE, DrawFlags::VISIBLE));
 
         app.world_mut()
             .resource_mut::<Assets<Image>>()
             .remove(&handle);
         let gone = drain(&mut app);
-        assert_eq!(
-            gone.changes,
-            [DrawChange::TextureRemove { id: TextureId(1) }]
-        );
+        assert_eq!(gone.changes, [DrawChange::TextureRemove { id: MADE }]);
         let node = gone.upserts[0].1;
         assert_eq!(
             (node.texture, node.flags),

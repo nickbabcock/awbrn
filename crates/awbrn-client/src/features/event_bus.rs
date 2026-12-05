@@ -257,6 +257,11 @@ pub struct HoveredTile {
 #[serde(rename_all = "camelCase")]
 pub struct UnitInspectionChanged {
     pub unit: Option<InspectedUnitReadout>,
+    /// Whether the reading ended because the player let the unit go with
+    /// Escape. A unit that acted is let go once its walk ends, and the turn
+    /// passing or the unit leaving the board end a reading too: each of
+    /// those says itself, so only this one is the page's to say.
+    pub stepped_back: bool,
 }
 
 /// The three answers a unit gives about itself.
@@ -533,6 +538,11 @@ pub struct AttackForecast {
     pub destroys: bool,
     /// Whether the strongest roll finishes it, when the weakest does not.
     pub may_destroy: bool,
+    /// Whether even the weakest reply finishes the attacker.
+    pub counter_destroys: bool,
+    /// Whether the strongest reply finishes the attacker, when the weakest
+    /// does not.
+    pub counter_may_destroy: bool,
     /// Whether the target's health is hidden and was read as full. The
     /// damage is then the least the strike does and the counter the most.
     pub assumes_full_health: bool,
@@ -654,6 +664,11 @@ pub struct UnitActionsChanged {
     /// Where a cargo would land, once a tile is aimed at.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub aim: Option<DropAim>,
+    /// Whether these orders closed because the player stepped back from them
+    /// with Escape, Back or the close key. An order chosen, a refusal put
+    /// back and a board that moved on close them too: each of those says
+    /// itself, so only this one is the page's to say.
+    pub stepped_back: bool,
 }
 
 /// How the page let go of the orders.
@@ -895,6 +910,7 @@ mod tests {
             opens_with_caret: true,
             armed: None,
             aim: None,
+            stepped_back: false,
         };
         let sent = serde_json::to_value(&menu).unwrap();
         assert_eq!(sent["destination"], json!({ "x": 2, "y": 5 }));

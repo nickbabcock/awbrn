@@ -1,5 +1,5 @@
 use crate::core::coords::{backdrop_world_translation, map_tile_world_size};
-use crate::core::{AppState, DrawLayer};
+use crate::core::{AppState, DrawLayer, SpriteUpdate, run_sprite_update};
 use crate::features::weather::CurrentWeather;
 use crate::projection::{ClientProjectionSet, ProjectedTerrainRenderState};
 use crate::textures::{KeyedTextures, TextureKey};
@@ -182,20 +182,20 @@ pub struct MapVisualsPlugin;
 
 impl Plugin for MapVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_terrain_atlas)
-            // After every Update write to the board, so an editor resize and
-            // the backdrop land in the same frame.
+        // After every Update write to the board, so an editor resize and
+        // the backdrop land in the same frame, and in time for Bevy to draw
+        // the backdrop the frame it is spawned.
+        run_sprite_update(app)
+            .add_systems(Startup, setup_terrain_atlas)
             .add_systems(
-                PostUpdate,
-                sync_map_backdrop
-                    .run_if(
-                        in_state(AppState::InGame).and_then(
-                            resource_changed::<GameMap>
-                                .or_else(resource_changed::<CurrentWeather>)
-                                .or_else(not(any_with_component::<MapBackdrop>)),
-                        ),
-                    )
-                    .before(TransformSystems::Propagate),
+                SpriteUpdate,
+                sync_map_backdrop.run_if(
+                    in_state(AppState::InGame).and_then(
+                        resource_changed::<GameMap>
+                            .or_else(resource_changed::<CurrentWeather>)
+                            .or_else(not(any_with_component::<MapBackdrop>)),
+                    ),
+                ),
             )
             .add_systems(
                 Update,

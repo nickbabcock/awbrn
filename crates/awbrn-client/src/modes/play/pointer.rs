@@ -2923,11 +2923,17 @@ mod tests {
         );
         assert!(!app.world().resource::<WholeMap>().is_open());
         // About that tile, though the view stops at the map's edge rather
-        // than holding the tile out over the band.
+        // than holding the tile out over the band, and its row rises only so
+        // far that the row below it shows whole: at 3x, a tile and a half
+        // above the canvas's foot.
         let after = on_screen(&app, edge_tile);
         assert!(
-            after.x > 0.0 && after.x < 100.0 && (after.y - before.y).abs() < 1.0,
-            "the edge column by the canvas's edge, the row held: {after}"
+            after.x > 0.0 && after.x < 100.0 && after.y <= before.y,
+            "the edge column by the canvas's edge: {after}"
+        );
+        assert!(
+            (after.y - (300.0 - 1.5 * 16.0 * 3.0)).abs() < 1.0,
+            "the row held as near as its ring allows: {before} to {after}"
         );
         // The band has no tile for the cursor to follow the finger to, so it
         // is sent to the tile jumped to, which is the one then read out.

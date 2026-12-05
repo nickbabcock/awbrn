@@ -47,7 +47,8 @@ export interface ParitySource {
  * A renderer has not drawn its first frame, so its canvas has nothing to
  * copy. Bevy's renderer starts after the page's first frames: until it has
  * presented once, its WebGPU canvas cannot be read ("The ImageBitmap could
- * not be allocated"), though it has its size.
+ * not be allocated"), though it has its size. Or it can be read, but holds
+ * nothing: see {@link isBlank}.
  */
 export class ParityNotDrawn extends Error {
   constructor(options?: ErrorOptions) {
@@ -175,6 +176,9 @@ export class ParityMonitor {
       const { width, height } = bevy;
       const a = this.source.pixels(bevy);
       const b = this.source.pixels(pixi);
+      // Until both have drawn once, a blank canvas is one still to be drawn,
+      // not a frame to compare. Once they have, it is a frame like any other.
+      if (!this.#hasCompared && (isBlank(a) || isBlank(b))) throw new ParityNotDrawn();
       const reports = new Map<number, ParityReport>();
       for (const each of tolerances) {
         const diff = diffFrames(a, b, width, height, { tolerance: each });
@@ -270,6 +274,19 @@ export class ParityMonitor {
       Math.max(0, first - this.now()),
     );
   }
+}
+
+/**
+ * Whether `rgba` holds no color at all: a canvas copied before its renderer
+ * first presented to it. Bevy's WebGPU canvas, once configured, can sometimes
+ * be copied before its first frame, and reads black. Neither renderer draws
+ * black where nothing is, as both clear to the board's own color first.
+ */
+export function isBlank(rgba: Uint8ClampedArray): boolean {
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i] !== 0 || rgba[i + 1] !== 0 || rgba[i + 2] !== 0) return false;
+  }
+  return true;
 }
 
 /**

@@ -324,13 +324,13 @@ impl BoardEffect {
 
     /// Where the sprite's middle is.
     pub fn position(&self) -> Vec2 {
-        self.from + self.travelled()
+        self.from + self.traveled()
     }
 
     /// How far from where it set out the sprite's middle is, in world
     /// units: drawn, it is rounded to whole device pixels, so the sprite
     /// keeps the phase it has at both ends and never lands between them.
-    fn travelled(&self) -> Vec2 {
+    fn traveled(&self) -> Vec2 {
         if self.travel.is_zero() {
             return self.to - self.from;
         }
@@ -501,7 +501,7 @@ pub(crate) fn animate_board_effects(
         }
         let position = effect.from
             + device_pixel_offset(
-                effect.travelled(),
+                effect.traveled(),
                 view.as_deref(),
                 viewport.as_deref(),
                 prescale.as_deref(),

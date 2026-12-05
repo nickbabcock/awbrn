@@ -36,6 +36,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
   const preview = useGameStore((state) => state.attackPreview);
   const anchor = useAimAnchor(surfaceRef, preview);
   const target = useTargetTile(surfaceRef, preview);
+  const isTouchAim = useIsTouchAim(preview);
   if (preview === null || preview.forecast === undefined) {
     return null;
   }
@@ -44,7 +45,9 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
     <BoardAnchoredPanel
       anchor={anchor}
       target={target}
-      inlineSize={boardMenuLayout.actionForecastInlineSize}
+      inlineSize={boardMenuLayout.actionForecastFitInlineSize}
+      maxInlineSize={boardMenuLayout.actionForecastMaxInlineSize}
+      minInlineSize={boardMenuLayout.actionForecastInlineSize}
       xstyle={styles.panel}
     >
       <VStack gap={0} xstyle={boardMenuStyles.body}>
@@ -69,6 +72,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
         <HStack as="span" xstyle={styles.engagement}>
           <AttackEngagement forecast={preview.forecast} spriteScale={2} />
         </HStack>
+        {isTouchAim ? <TapAgain /> : null}
       </VStack>
     </BoardAnchoredPanel>
   );
@@ -81,6 +85,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
 export function DockedAttackPreview() {
   const preview = useGameStore((state) => state.attackPreview);
   const hasOrders = useGameStore((state) => state.unitActions !== null);
+  const isTouchAim = useIsTouchAim(preview);
   if (preview === null || preview.forecast === undefined || hasOrders) return null;
 
   return (
@@ -95,8 +100,54 @@ export function DockedAttackPreview() {
       <HStack as="span" xstyle={[styles.engagement, styles.dockedEngagement]}>
         <AttackEngagement forecast={preview.forecast} spriteScale={2} />
       </HStack>
+      {isTouchAim ? <TapAgain isDocked /> : null}
     </section>
   );
+}
+
+/**
+ * How a finger fires: a cursor fires with the press that aims, and a key
+ * with Enter, but a finger's first tap only aims, and nothing else on the
+ * screen says a second one fires. Said in words to a screen reader too, by
+ * the board's announcer.
+ */
+function TapAgain({ isDocked = false }: { isDocked?: boolean }) {
+  return (
+    <Text
+      color="inherit"
+      type="inherit"
+      xstyle={[styles.tapAgain, isDocked && styles.tapAgainDocked]}
+    >
+      Tap again to fire.
+    </Text>
+  );
+}
+
+/**
+ * Whether the aim being shown was taken by a finger: the last press before
+ * it was a touch, and no key has been pressed since. A pen is read by the
+ * engine as a mouse is, and its press on a target opens the orders.
+ */
+function useIsTouchAim(preview: AttackPreviewChanged | null): boolean {
+  const byRef = useRef<"touch" | "other">("other");
+  const [isTouch, setIsTouch] = useState(false);
+  useEffect(() => {
+    const onPointer = (event: PointerEvent) => {
+      byRef.current = event.pointerType === "touch" ? "touch" : "other";
+    };
+    const onKey = () => (byRef.current = "other");
+    window.addEventListener("pointerdown", onPointer, { capture: true, passive: true });
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, { capture: true });
+      window.removeEventListener("keydown", onKey, { capture: true });
+    };
+  }, []);
+  // Before paint, as the panel's anchor is: the hint lands with the aim.
+  useLayoutEffect(() => {
+    setIsTouch(preview?.forecast !== undefined && byRef.current === "touch");
+  }, [preview]);
+  return isTouch;
 }
 
 /**
@@ -218,5 +269,19 @@ const styles = stylex.create({
     display: "flex",
     paddingBlock: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-2"],
+  },
+  // The way to fire, under what firing would cost, receding as the figures'
+  // labels do.
+  tapAgain: {
+    display: "block",
+    paddingInline: spacingVars["--spacing-2"],
+    paddingBlockEnd: spacingVars["--spacing-2"],
+    color: colorVars["--color-text-secondary"],
+    fontSize: awbrnVars.text13,
+    fontWeight: 600,
+  },
+  tapAgainDocked: {
+    paddingInline: awbrnVars.spacing3_5,
+    paddingBlockEnd: spacingVars["--spacing-3"],
   },
 });

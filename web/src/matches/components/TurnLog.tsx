@@ -11,7 +11,7 @@ import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
-import type { MatchArmy } from "#/matches/match_armies.ts";
+import { callName, type MatchArmy } from "#/matches/match_armies.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -163,7 +163,7 @@ export function LogMoment({
         unit={line.summary?.unit ?? null}
       />
       <Text color="inherit" type="inherit" xstyle={styles.verb}>
-        {lineVerb(line, army)}
+        {lineVerb(line, army ? callName(army, armies) : null)}
       </Text>
     </HStack>
   );
@@ -269,7 +269,7 @@ function LogList({
         const army = armyFor(armies, line.actingSlot);
         return (
           <LogRow
-            armyName={army?.name ?? null}
+            armyName={army ? callName(army, armies) : null}
             factionCode={army?.entry.displayFactionCode ?? null}
             index={line.index}
             isDisabled={isDisabled}
@@ -280,7 +280,7 @@ function LogList({
             number={line.number}
             onSeek={seek}
             summary={line.summary}
-            verb={lineVerb(line, army)}
+            verb={lineVerb(line, army ? callName(army, armies) : null)}
           />
         );
       })}
@@ -445,9 +445,9 @@ function LineArt({ factionCode, unit }: { factionCode: string | null; unit: Unit
 }
 
 /** What the line says: what the action did, or who acted where it is not named. */
-function lineVerb(line: LogLine, army: MatchArmy | null): string {
+function lineVerb(line: LogLine, armyName: string | null): string {
   if (line.summary) return rowWords(line.summary);
-  return army ? `${army.name} acted` : "Action";
+  return armyName ? `${armyName} acted` : "Action";
 }
 
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {

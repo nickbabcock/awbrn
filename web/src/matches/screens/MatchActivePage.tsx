@@ -5,7 +5,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
 import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
@@ -15,7 +15,7 @@ import { useLatestSeek, type LatestSeekOptions } from "#/components/latest_seek.
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
-import type { GameRunner } from "#/engine/game_runner.ts";
+import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import type { LiveMatchPlayer } from "#/engine/worker_module.ts";
 import { getFactionByCode } from "#/factions.ts";
@@ -29,7 +29,14 @@ import type {
   MatchWebSocketMessage,
   ReviewBoundary,
 } from "#/matches/match_protocol.ts";
-import { nextTurnStart, previousTurnStart, stepTarget } from "#/matches/match_review.ts";
+import { REVIEW_REFUSED, reviewedObservation } from "#/matches/match_protocol.ts";
+import {
+  liveActiveSlot,
+  movesOutline,
+  nextTurnStart,
+  previousTurnStart,
+  stepTarget,
+} from "#/matches/match_review.ts";
 import {
   clockPressure,
   findClockPreset,
@@ -39,7 +46,14 @@ import {
   seatRemainingMs,
 } from "#/matches/match_clock.ts";
 import { useClockNow } from "#/matches/components/SeatClock.tsx";
-import { buildArmies, type MatchArmy, recordedSeat } from "#/matches/match_armies.ts";
+import {
+  buildArmies,
+  callName,
+  callNameOf,
+  holdsSeveralSeats,
+  type MatchArmy,
+  recordedSeat,
+} from "#/matches/match_armies.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import type { MatchSnapshot } from "#/matches/schemas.ts";
@@ -84,7 +98,9 @@ import {
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
-import { armyNames, logLines, MAX_SUMMARY_SPAN, type SeenLine } from "#/matches/seat_summaries.ts";
+import { seatArmyIds } from "#/matches/seat_armies.ts";
+import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
+import { logLines, MAX_SUMMARY_SPAN, type SeenLine } from "#/matches/seat_summaries.ts";
 import {
   actionDay,
   dayLines,
@@ -137,6 +153,7 @@ import {
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
 import {
+  nameSummaryOwner,
   SEAT,
   seenActionOutcome,
   seenActionSummary,
@@ -148,8 +165,6 @@ import {
 const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
 /** Said when the board could not be put back after a reading; a reconnect rebuilds it. */
 const REVIEW_RESTORE_FAILED = "The live board could not be restored. Reconnect to catch up.";
-/** The host's answer when a match's log cannot be opened for reading. */
-const REVIEW_REFUSED = "this match cannot be reviewed";
 
 /**
  * One boundary asked of the host, `null` being the match as it stands. A
@@ -184,6 +199,14 @@ export function MatchActivePage({
   const session = useAppSession();
   const queryClient = useQueryClient();
   const runner = useActiveMatchRunner();
+  // This page's hold on the board, which the runner outlives: what the page
+  // puts on it once it has gone, the next page's board does not take.
+  const boardKey = useMemo<MatchBoardKey>(() => ({ matchId }), [matchId]);
+  // Taken before the page first paints, so it never shows the last match's
+  // board or figures while its own connection opens, or after it fails.
+  useLayoutEffect(() => {
+    runner.claimBoard(boardKey);
+  }, [boardKey, runner]);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
   const setUnitActions = useGameStore((state) => state.actions.setUnitActions);
@@ -301,7 +324,7 @@ export function MatchActivePage({
   const actionContextRef = useRef<{
     viewerSlot: number | null | undefined;
     nameOf: (slot: number) => string | null;
-    /** Who a line is said to: a seat, or somebody watching, told armies. */
+    /** Who a line is said to: a seat, or somebody watching, and the names it knows. */
     viewer: Viewer;
   }>({ viewerSlot: undefined, nameOf: () => null, viewer: SEAT });
   const sayAction = useSeenActionAnnouncer();
@@ -429,12 +452,14 @@ export function MatchActivePage({
 
   const handleMatchMessage = useCallback(
     (message: MatchWebSocketMessage) => {
+      if (movesOutline(message)) setOutlineRevision((revision) => revision + 1);
+      const activeSlot = liveActiveSlot(message);
+      if (activeSlot !== undefined) setActivePlayerSlot(activeSlot);
       switch (message.type) {
         case "initialBoard": {
           setBoardError(null);
           forgetUncounted();
           setInitialBoard(message);
-          setActivePlayerSlot(message.gameState?.activePlayerSlot ?? null);
           const opening = message.gameState?.observation;
           livePostRef.current = opening ?? null;
           if (opening) setFalls((known) => recordFalls(known, opening, true));
@@ -510,12 +535,10 @@ export function MatchActivePage({
           return;
         }
         case "playerUpdate": {
-          setOutlineRevision((revision) => revision + 1);
           seeLiveAction(message.transition, message.activePlayerSlot);
-          setActivePlayerSlot(message.activePlayerSlot);
           setFalls((known) => recordFalls(known, message.transition.post, false));
           finishEndingTurn();
-          void runner.applyLiveTransition(message.transition).catch((error) => {
+          void runner.applyLiveTransition(boardKey, message.transition).catch((error) => {
             console.error("Error applying live player transition:", error);
           });
           return;
@@ -539,9 +562,17 @@ export function MatchActivePage({
           // go on saying who acted, and are not asked about again.
           setToldAnswers((count) => count + 1);
           if (message.lines.length === 0) return;
+          // The host names no player: the page names the owners it left.
+          const { viewer } = actionContextRef.current;
+          const nameOf = viewer.nameOf ?? (() => null);
           setToldActions((known) => {
             const next = new Map(known);
-            for (const line of message.lines) next.set(line.index, line.summary);
+            for (const line of message.lines) {
+              next.set(
+                line.index,
+                line.summary && nameSummaryOwner(line.summary, nameOf, viewer.type),
+              );
+            }
             return next;
           });
           return;
@@ -551,7 +582,8 @@ export function MatchActivePage({
           // A dragged scrubber passes over moments rather than watching them,
           // so even the one action after the last is shown as a position.
           const isScrubbed = seeks.flying?.target.isScrub ?? false;
-          if (message.observation === null) {
+          const observation = reviewedObservation(message);
+          if (observation === null) {
             // A fogged match has no public board, so somebody holding no seat
             // in it has no earlier board to be shown either.
             returningToLiveRef.current = false;
@@ -562,7 +594,7 @@ export function MatchActivePage({
 
           if (returningToLiveRef.current) {
             returningToLiveRef.current = false;
-            livePostRef.current = message.observation;
+            livePostRef.current = observation;
             isReviewingRef.current = false;
             setIsReviewing(false);
             setReviewPosition(null);
@@ -571,10 +603,10 @@ export function MatchActivePage({
             // second. Anything the match does after this answer arrives the
             // ordinary way.
             void runner
-              .exitBoardReview()
+              .exitBoardReview(boardKey)
               .then(() =>
-                runner.applyLiveTransition({
-                  post: message.observation,
+                runner.applyLiveTransition(boardKey, {
+                  post: observation,
                   events: [],
                 } as LiveTransition),
               )
@@ -590,11 +622,12 @@ export function MatchActivePage({
           if (!isScrubbed && message.transition) {
             seeAction(message.transition, message.index, true, undefined);
           }
-          reviewPostRef.current = { index: message.index, post: message.observation };
+          reviewPostRef.current = { index: message.index, post: observation };
           void runner
             .applyReviewState(
+              boardKey,
               (isScrubbed ? null : message.transition) ?? {
-                post: message.observation,
+                post: observation,
                 events: [],
               },
             )
@@ -608,10 +641,9 @@ export function MatchActivePage({
         case "spectatorState": {
           if (!message.transition) return;
           const post = message.transition.post;
-          setOutlineRevision((revision) => revision + 1);
           seeLiveAction(message.transition, message.gameState.activePlayerSlot);
           setFalls((known) => recordFalls(known, post, false));
-          void runner.applyLiveTransition(message.transition).catch((error) => {
+          void runner.applyLiveTransition(boardKey, message.transition).catch((error) => {
             console.error("Error applying live spectator transition:", error);
           });
           return;
@@ -622,6 +654,7 @@ export function MatchActivePage({
       }
     },
     [
+      boardKey,
       finishActivatingPower,
       finishEndingTurn,
       finishResigning,
@@ -686,6 +719,9 @@ export function MatchActivePage({
   // its sprites are the ones the menu shows, in whatever depiction the viewer
   // has chosen for it.
   const viewerArmy = armies.find((army) => army.entry.playerId === seatSlot);
+  // One account in more than one seat, as in hotseat: "your" tells none of
+  // them apart, and each is named by its army in what is read back.
+  const isHotseat = holdsSeveralSeats(viewerArmy?.userId ?? null, armies);
 
   useEffect(() => {
     if (activatingPower !== undefined && viewerArmy?.entry.activePower !== undefined) {
@@ -918,10 +954,10 @@ export function MatchActivePage({
     setIsReviewing(true);
     setProductionOptions(null);
     setUnitActions(null);
-    void runner.enterBoardReview().catch((error) => {
+    void runner.enterBoardReview(boardKey).catch((error) => {
       console.error("Error taking the board out of play:", error);
     });
-  }, [runner, setProductionOptions, setUnitActions]);
+  }, [boardKey, runner, setProductionOptions, setUnitActions]);
 
   /** Ask for one boundary, and report whether the question got out. */
   const requestReviewSeek = useCallback(
@@ -1077,15 +1113,16 @@ export function MatchActivePage({
     setIsReviewBusy(false);
     setReviewPosition(null);
     setReviewOutline(null);
+    // The outline is not asked for again here: the next connection opens
+    // with its board, which asks for it.
     setOutlineAnswered(null);
-    outlineAskedRef.current = null;
     // The engine is told as well as the page. A board left under review holds
     // the live match at the edge, so the next connection's own board would
     // wait there rather than being played on.
-    void runner.exitBoardReview().catch((error: unknown) => {
+    void runner.exitBoardReview(boardKey).catch((error: unknown) => {
       console.error("Error giving the board back after a dropped connection:", error);
     });
-  }, [runner, seeks, status]);
+  }, [boardKey, runner, seeks, status]);
 
   // The seat spending its bank is the only one that can run out while the page
   // is open, so it sets how often every readout redraws.
@@ -1102,7 +1139,9 @@ export function MatchActivePage({
   const views = useMemo<ArmyView[]>(
     () =>
       armies.map((army) => ({
-        army,
+        // One account in several seats would title every card with one
+        // name: each is titled with its army, as the turn and the log say.
+        army: withCallName(army, armies),
         isViewer: seatSlot === army.entry.playerId,
         clock: readArmyClock(clock, army.entry.playerId, now, clockInitialMs),
         fall: army.entry.eliminated
@@ -1115,7 +1154,8 @@ export function MatchActivePage({
                 factionId === getFactionByCode(army.entry.actualFactionCode)?.id ? null : factionId,
               )
           : undefined,
-        isRecordOnly: isSignedOut,
+        // Somebody watching a fogged match is told no army's state either.
+        isRecordOnly: isSignedOut || spectatorFogActive === true,
         isLive: !isReviewing && status === "connected",
       })),
     [
@@ -1129,6 +1169,7 @@ export function MatchActivePage({
       now,
       reviewOutline,
       seatSlot,
+      spectatorFogActive,
       status,
       turnOrder,
     ],
@@ -1195,15 +1236,19 @@ export function MatchActivePage({
           hasLastKey: false,
         };
 
-  const watcher = useMemo<Viewer>(
-    () => ({ type: "watcher", armyOf: armyNames(match.participants) }),
-    [match.participants],
-  );
   useEffect(() => {
+    const nameOf = (slot: number) => callNameOf(armies, slot);
+    // Somebody watching is told whose every unit in a fight is; a seat, whose
+    // another's unit of the same kind as its own is, to tell the two apart.
+    // Both by the name the army is called by, as the line's own prefix names
+    // it: its player's, or in hotseat its own.
     actionContextRef.current = {
       viewerSlot: viewerSlotIndex,
-      nameOf: (slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null,
-      viewer: viewerSlotIndex === null ? watcher : SEAT,
+      nameOf,
+      viewer: {
+        type: viewerSlotIndex === null ? "watcher" : "seat",
+        nameOf: (owner) => nameOf(Number(owner)),
+      },
     };
   });
   // A reading of the past says each step as the replay does. Out of a
@@ -1219,13 +1264,16 @@ export function MatchActivePage({
           activePlayerId: reviewOutline?.[momentIndex]?.activeSlot ?? null,
         },
     turnLog,
-    (playerId) => armies.find((army) => army.entry.playerId === playerId)?.name ?? null,
+    (playerId) => callNameOf(armies, playerId),
     !isReviewing,
+    // Seats held alike are each named, the seat up now too.
+    isHotseat ? null : (viewerSlotIndex ?? null),
   );
   return (
     <>
       <ActiveMatchScreen
         activatingPower={activatingPower}
+        boardKey={boardKey}
         activePlayerSlot={activePlayerSlot}
         armies={armies}
         alertsOffer={alertsOffer}
@@ -1334,6 +1382,12 @@ const POSTMARK_LANDING_MS = 400;
  * a day). The landing is let go once it has played, so coming back from review
  * or reconnecting does not play it again.
  */
+/** The army as it is called in this match: {@link callName}. */
+function withCallName(army: MatchArmy, armies: readonly MatchArmy[]): MatchArmy {
+  const name = callName(army, armies);
+  return name === army.name ? army : { ...army, name };
+}
+
 function useLandingDay(day: number | null, isLive: boolean): number | null {
   const latestRef = useRef<number | null>(null);
   const [landing, setLanding] = useState<number | null>(null);
@@ -1406,6 +1460,7 @@ function readArmyClock(
 
 function ActiveMatchScreen({
   activatingPower,
+  boardKey,
   activePlayerSlot,
   alertsOffer,
   armies,
@@ -1445,6 +1500,7 @@ function ActiveMatchScreen({
   views,
 }: {
   activatingPower: ActivatablePowerLevel | undefined;
+  boardKey: MatchBoardKey;
   activePlayerSlot: number | null;
   alertsOffer: ReturnType<typeof useTurnAlertsOffer>;
   armies: MatchArmy[];
@@ -1542,7 +1598,10 @@ function ActiveMatchScreen({
   // the player had, zoom and all. A turn or a return from review loads none.
   const [openings, setOpenings] = useState(0);
   const openView = useOpeningView(runner, layout, openings);
-  /** The live board the engine holds, by match and map, until a load fails. */
+  /**
+   * The board the engine holds, live or the map only, by match and map, until
+   * a load fails.
+   */
   const liveBoardRef = useRef<string | null>(null);
   const liveBoard = `${match.matchId}:${match.mapId}@${match.mapRevision}`;
   const whole = useWholeMap(runner);
@@ -1552,6 +1611,21 @@ function ActiveMatchScreen({
   );
   // Each Try again loads the board afresh.
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const isFogged = match.settings.fogEnabled;
+  // Somebody watching a fogged match: shown the map, and no army on it.
+  const isFogWatch = spectatorFogActive === true;
+  // A phone has no column to open the board at a scale, so a watcher of a
+  // fogged match, who has no army to open on and nothing to read up close,
+  // opens on the whole map, once for each board.
+  const hasBoardView = useGameStore((state) => state.boardView !== null);
+  const wholeOpenedRef = useRef<number | null>(null);
+  const openWhole = whole.open;
+  useEffect(() => {
+    if (!isPhone || !isFogWatch || !hasBoardView || openings === 0) return;
+    if (wholeOpenedRef.current === openings) return;
+    wholeOpenedRef.current = openings;
+    openWhole();
+  }, [hasBoardView, isFogWatch, isPhone, openWhole, openings]);
 
   useEffect(() => {
     if (!initialBoard) return;
@@ -1560,19 +1634,24 @@ function ActiveMatchScreen({
     void Promise.resolve()
       .then(async () => {
         if (canceled) return;
-        const isAgain = Boolean(initialBoard.gameState) && liveBoardRef.current === liveBoard;
+        const board = `${initialBoard.gameState ? "live" : "map"}:${liveBoard}`;
+        const isAgain = liveBoardRef.current === board;
         if (initialBoard.gameState) {
           await runner.loadLiveMatch(
+            boardKey,
             initialBoard.map,
             playersRef.current,
             initialBoard.gameState.observation,
             isAgain,
           );
-          liveBoardRef.current = liveBoard;
-        } else {
-          await runner.loadMatchMap(initialBoard.map);
-          liveBoardRef.current = null;
+        } else if (!isAgain) {
+          // No board comes with the map only for somebody watching a fogged
+          // match, who sees no tile of it: the map is drawn wholly in fog. The
+          // same map sent again, as after a reconnect, has nothing new to
+          // draw, and the view stays as the watcher left it.
+          await runner.loadMatchMap(boardKey, initialBoard.map, playersRef.current, isFogged);
         }
+        liveBoardRef.current = board;
         if (!canceled && !isAgain) setOpenings((count) => count + 1);
       })
       .catch((error: unknown) => {
@@ -1586,7 +1665,7 @@ function ActiveMatchScreen({
     return () => {
       canceled = true;
     };
-  }, [initialBoard, liveBoard, loadAttempt, runner]);
+  }, [boardKey, initialBoard, isFogged, liveBoard, loadAttempt, runner]);
 
   const dismissBuildMenu = useCallback(() => {
     setProductionOptions(null);
@@ -1602,11 +1681,12 @@ function ActiveMatchScreen({
     [runner],
   );
   const dismissUnitActions = useCallback(
-    (how: Dismissal) => {
-      void runner.dismissUnitAction(how).catch((error) => {
+    (how: Dismissal) =>
+      // A dismissal that never reached the engine left the orders open.
+      runner.dismissUnitAction(how).catch((error: unknown) => {
         console.error("Error dismissing the destination menu:", error);
-      });
-    },
+        return true;
+      }),
     [runner],
   );
   const highlightUnitAction = useCallback(
@@ -1619,6 +1699,12 @@ function ActiveMatchScreen({
   );
 
   const mapName = initialBoard?.map.metadata.name ?? catalogEntry?.name ?? null;
+  const minimap = useSeatedSmallMap(
+    runner,
+    `${match.mapId}@${match.mapRevision}`,
+    initialBoard?.map ?? null,
+    seatArmyIds(match.participants),
+  );
   const isViewerTurn = isPlayer && viewerSlotIndex === activePlayerSlot;
   // The viewer's turn ends with the board back as it opened, wherever the turn
   // left the view.
@@ -1631,7 +1717,18 @@ function ActiveMatchScreen({
   const isConnected = status === "connected";
   const mover = armies.find((army) => army.entry.playerId === activePlayerSlot) ?? null;
   const moverView = views.find((view) => view.army.entry.playerId === activePlayerSlot) ?? null;
-  const title = isOwed ? "Your turn" : mover ? `${mover.name}'s turn` : (mapName ?? match.name);
+  // One account in more than one seat: the turn passes between armies, not
+  // to "you".
+  const isHotseat = holdsSeveralSeats(
+    armies.find((army) => army.entry.playerId === viewerSlotIndex)?.userId ?? null,
+    armies,
+  );
+  const title =
+    isOwed && !isHotseat
+      ? "Your turn"
+      : mover
+        ? `${callName(mover, armies)}'s turn`
+        : (mapName ?? match.name);
   // A review heads the page with the moment being read, not the turn the
   // match is on: whose turn it is now is not what the board shows.
   const reviewed = isReviewing && log !== null ? log : null;
@@ -1639,7 +1736,7 @@ function ActiveMatchScreen({
     ? reviewHeading(
         reviewed.boundaries,
         reviewed.currentIndex,
-        (slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null,
+        (slot) => callNameOf(armies, slot),
         // The phone's review bar says how far in, under a heading with no room.
         !isPhone,
       )
@@ -1653,8 +1750,8 @@ function ActiveMatchScreen({
           key: String(mover.entry.playerId),
           scope: match.matchId,
           day,
-          name: mover.name,
-          isViewer: isPlayer && viewerSlotIndex === mover.entry.playerId,
+          name: callName(mover, armies),
+          isViewer: isPlayer && !isHotseat && viewerSlotIndex === mover.entry.playerId,
         }
       : null,
   );
@@ -1696,7 +1793,7 @@ function ActiveMatchScreen({
     moverClock === null ? null : (
       <StripClock
         detail={moverClock.detail}
-        label={`${mover?.name ?? "The mover"}: ${moverClock.label}`}
+        label={`${mover ? callName(mover, armies) : "The mover"}: ${moverClock.label}`}
         pressure={moverClock.pressure}
         value={moverClock.value}
       />
@@ -1725,6 +1822,15 @@ function ActiveMatchScreen({
           })}
           description={boardError}
           title="The board could not be loaded"
+        />
+      ) : null}
+      {isFogWatch ? (
+        // Nothing on the board says why it is empty, so this does. The
+        // reading keys are not offered, for the same reason.
+        <MatchNotice
+          description="Watchers see the map as it began, and no units. Only players can review earlier turns."
+          title="Fog of war"
+          tone="info"
         />
       ) : null}
       {connection === "signedOut" ? (
@@ -1777,6 +1883,7 @@ function ActiveMatchScreen({
     </>
   );
   const hasNotice =
+    isFogWatch ||
     connection === "signedOut" ||
     connection === "refused" ||
     isSuperseded ||
@@ -1788,6 +1895,15 @@ function ActiveMatchScreen({
   // Worked out by the menu from the tile's width as it is drawn, so the page
   // does not draw again on every frame of a zoom.
   const tileClearance = menuClearance;
+  const ownerOfFaction = useCallback(
+    (code: string) => {
+      // A target carries the army its unit's seat sat in. A seat may draw its
+      // army in another's colors, even those of a seat that sat in that army.
+      const army = armies.find((candidate) => candidate.entry.actualFactionCode === code);
+      return army ? callName(army, armies) : null;
+    },
+    [armies],
+  );
   const orderOptions = unitActions?.options;
   const ordersClearance = useCallback(
     (tilePx: number) => menuClearance(tilePx, orderOptions),
@@ -1813,6 +1929,7 @@ function ActiveMatchScreen({
       onRestoreFocus={focus}
       opensWithCaret={unitActions.opensWithCaret}
       options={unitActions.options}
+      ownerOf={ownerOfFaction}
       preselected={unitActions.preselected ?? undefined}
       presentation={isPhone ? "dock" : "board"}
     />
@@ -1850,9 +1967,7 @@ function ActiveMatchScreen({
   };
   const buildMenu = hasBuild && !isPhone ? renderBuildMenu(productionOptions, "board") : null;
   const locator =
-    catalogEntry && mapName ? (
-      <Locator mapName={mapName} runner={runner} src={catalogEntry.screenshot.small} />
-    ) : null;
+    minimap && mapName ? <Locator mapName={mapName} runner={runner} src={minimap} /> : null;
   // A notice, or the Turn alerts offer, takes the tile window's place beside
   // the orders, as it takes the tile row on a phone.
   const tileMessage =

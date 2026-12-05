@@ -23,7 +23,8 @@ use crate::features::input::{
     DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, PointerSet, ReturnToTouchFloor,
 };
 use crate::features::whole_map::WholeMap;
-use awbrn_bevy::world::GameMap;
+use awbrn_bevy::MapPosition;
+use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
 use bevy::input::{
     keyboard::KeyboardFocusLost,
@@ -822,15 +823,7 @@ fn open_on_places(
     viewport: &Viewport,
     scale: f32,
 ) -> Vec2 {
-    // A view edge on a place's edge is not a cut of it.
-    const SLOP: f32 = 0.01;
     let half = viewport.size * 0.5 / scale.max(f32::EPSILON);
-    let flush = focus_within_map(framed, game_map, viewport, scale);
-    let reach = edge_reach(game_map, viewport, scale);
-    let (least, most) = (
-        MAP_CENTER_WORLD + reach.min.min(reach.max),
-        MAP_CENTER_WORLD + reach.min.max(reach.max),
-    );
     // The places the frame took in, as [`frame_places`] takes them.
     let took = frame_reach(half * 2.0);
     let extents: Vec<(Rect, bool)> = places
@@ -840,6 +833,31 @@ fn open_on_places(
             (place_extent(*place), taken)
         })
         .collect();
+    rest_showing(framed, extents, OPENING_MARGIN, game_map, viewport, scale)
+}
+
+/// Where the view rests near `wanted` showing each extent marked taken
+/// whole, `margin` in from its edge where it is large enough, and cutting no
+/// extent it reaches: each is shown whole or left out whole. Within that the
+/// view rests as near `wanted` as the map's edge lets it, and goes past the
+/// edge into the slack a drag may rest in only as far as it must.
+fn rest_showing(
+    wanted: Vec2,
+    extents: Vec<(Rect, bool)>,
+    margin: f32,
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Vec2 {
+    // A view edge on a place's edge is not a cut of it.
+    const SLOP: f32 = 0.01;
+    let half = viewport.size * 0.5 / scale.max(f32::EPSILON);
+    let flush = focus_within_map(wanted, game_map, viewport, scale);
+    let reach = edge_reach(game_map, viewport, scale);
+    let (least, most) = (
+        MAP_CENTER_WORLD + reach.min.min(reach.max),
+        MAP_CENTER_WORLD + reach.min.max(reach.max),
+    );
     // Where a view showing the places taken whole may rest, so the only
     // places that count are those such a view could reach.
     let (low, high) = (extents.iter().filter(|(_, taken)| *taken)).fold(
@@ -868,8 +886,8 @@ fn open_on_places(
         for (extent, _) in &extents {
             let (low, high) = (extent.min[axis], extent.max[axis]);
             stops.extend([
-                low - OPENING_MARGIN + half,
-                high + OPENING_MARGIN - half,
+                low - margin + half,
+                high + margin - half,
                 low + half,
                 high - half,
                 low - half,
@@ -897,8 +915,8 @@ fn open_on_places(
                 taken_out += usize::from(!inside);
                 // Each edge a place is too near counts, so a margin kept
                 // across counts where one down cannot be.
-                let close = extent.min.cmplt(from + OPENING_MARGIN - SLOP)
-                    | extent.max.cmpgt(to - OPENING_MARGIN + SLOP);
+                let close =
+                    extent.min.cmplt(from + margin - SLOP) | extent.max.cmpgt(to - margin + SLOP);
                 taken_close += close.bitmask().count_ones();
             }
         }
@@ -1476,6 +1494,11 @@ struct TouchFloorChecked(bool);
 /// did not report shows itself by its first touch instead; the board grows
 /// about that finger, so the tile under it stays and the tap still lands on
 /// it.
+///
+/// A tap that asked shows its tile whole with the ring of tiles about it,
+/// units standing on them included, and cuts no unit at the view's edge, as
+/// an opening does (see [`open_on_places`]): a tap at the map's edge, or in
+/// the band past it, would otherwise leave its neighbors half out of view.
 #[allow(clippy::too_many_arguments)]
 fn apply_touch_floor_on_first_board(
     coarse: Res<PointerIsCoarse>,
@@ -1483,6 +1506,7 @@ fn apply_touch_floor_on_first_board(
     mut requests: MessageReader<ReturnToTouchFloor>,
     mut touches: MessageReader<TouchInput>,
     board: BoardFrame<'_>,
+    units: Query<(&MapPosition, &Visibility), With<Unit>>,
     mut flight: ResMut<CameraFlight>,
     mut gesture: ResMut<ZoomGesture>,
     mut view: ResMut<ViewTransform>,
@@ -1502,8 +1526,9 @@ fn apply_touch_floor_on_first_board(
     flight.0 = None;
     *gesture = ZoomGesture::default();
 
-    // A tap that asked keeps its tile under the finger, and so does the
-    // touch that first showed the pointer is coarse. A board opening grows
+    // A tap that asked keeps its tile under the finger, as far as showing it
+    // whole allows (below), and so does the touch that first showed the
+    // pointer is coarse. A board opening grows
     // about its middle, which is what it opened on.
     let anchor = request
         .and_then(|request| tile_center_on_map(request.tile, &board.game_map))
@@ -1517,6 +1542,36 @@ fn apply_touch_floor_on_first_board(
         anchor,
         limits.rest_at_or_above(touch_floor_scale()),
     );
+    if let Some(request) = request {
+        let shown = units
+            .iter()
+            .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+            .filter_map(|(position, _)| tile_center_on_map(position.position(), &board.game_map))
+            .map(|place| (place_extent(place), false));
+        let extents = tile_ring(request.tile, &board.game_map)
+            .map(|place| (place_extent(place), true))
+            .chain(shown)
+            .collect();
+        view.center = rest_showing(
+            view.center,
+            extents,
+            0.0,
+            &board.game_map,
+            viewport,
+            view.scale,
+        );
+    }
+}
+
+/// The centers of `tile` and the tiles about it that lie on the map.
+fn tile_ring(tile: Pos, game_map: &GameMap) -> impl Iterator<Item = Vec2> + '_ {
+    (-1..=1)
+        .flat_map(move |dy| (-1..=1).map(move |dx| (dx, dy)))
+        .filter_map(move |(dx, dy)| {
+            let x = u8::try_from(i16::from(tile.x) + dx).ok()?;
+            let y = u8::try_from(i16::from(tile.y) + dy).ok()?;
+            tile_center_on_map(Pos::new(x, y), game_map)
+        })
 }
 
 /// Do what the page asked of the camera.
@@ -3731,7 +3786,8 @@ mod tests {
     #[test]
     fn a_tap_below_the_floor_returns_to_it_with_the_tile_held_in_place() {
         let game_map = test_map(40, 40);
-        let tile = Pos::new(30, 6);
+        // Far enough in that the tiles about it are shown whole where it is.
+        let tile = Pos::new(24, 16);
         let tile_world = tile_center_on_map(tile, &game_map).unwrap();
         let viewport = test_viewport(400, 300);
         let mut app = App::new();
@@ -3757,6 +3813,68 @@ mod tests {
         assert_eq!(pose.scale, 3.0);
         let on_screen_after = pose.world_to_viewport(&viewport, tile_world);
         assert!(on_screen_before.abs_diff_eq(on_screen_after, 0.001));
+    }
+
+    /// A phone's whole map, a 20×20 board fit across a tall canvas, and a
+    /// tap in the band above it that jumps to the corner tile, with units on
+    /// the tiles about it and one further along the edge.
+    #[test]
+    fn a_jump_to_the_edge_shows_the_tile_and_its_ring_cutting_no_unit() {
+        let game_map = test_map(20, 20);
+        let viewport = test_viewport(390, 700);
+        let fit = 390.0 / 320.0;
+        let mut app = App::new();
+        app.insert_resource(test_map(20, 20))
+            .init_resource::<FitCeiling>()
+            .init_resource::<PointerIsCoarse>()
+            .init_resource::<CameraFlight>()
+            .init_resource::<ZoomGesture>()
+            .insert_resource(viewport)
+            .insert_resource(test_view(fit))
+            .init_resource::<TouchFloorChecked>()
+            .add_message::<ReturnToTouchFloor>()
+            .add_message::<TouchInput>()
+            .add_systems(Update, apply_touch_floor_on_first_board);
+        let units = [
+            Pos::new(0, 1),
+            Pos::new(1, 1),
+            Pos::new(0, 3),
+            Pos::new(4, 0),
+        ];
+        for at in units {
+            app.world_mut().spawn((
+                MapPosition::from(at),
+                Unit(awbrn_types::Unit::Infantry),
+                Visibility::Inherited,
+            ));
+        }
+
+        for tile in [Pos::new(0, 0), Pos::new(19, 0), Pos::new(0, 19)] {
+            app.insert_resource(test_view(fit));
+            app.world_mut().write_message(ReturnToTouchFloor { tile });
+            app.update();
+
+            let pose = camera_pose(&mut app);
+            assert!(pose.scale >= touch_floor_scale());
+            let half = viewport.size * 0.5 / pose.scale;
+            let (from, to) = (pose.center - half, pose.center + half);
+            let inside = |extent: Rect| {
+                extent.min.cmpge(from - 0.01).all() && extent.max.cmple(to + 0.01).all()
+            };
+            let outside = |extent: Rect| {
+                extent.max.cmple(from + 0.01).any() || extent.min.cmpge(to - 0.01).any()
+            };
+            for place in tile_ring(tile, &game_map) {
+                assert!(inside(place_extent(place)), "{tile:?}: {place} is cut");
+            }
+            for at in units {
+                let extent = place_extent(tile_center_on_map(at, &game_map).unwrap());
+                assert!(
+                    inside(extent) || outside(extent),
+                    "{tile:?}: the unit on {at:?} is cut"
+                );
+            }
+        }
     }
 
     #[test]
