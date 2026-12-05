@@ -1,4 +1,34 @@
+import type { MatchBoardKey } from "#/engine/game_runner.ts";
+import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import type { MatchWebSocketMessage, ReviewBoundary } from "./match_protocol";
+
+/** What giving a board back to play asks of the engine. */
+export interface BoardHandBack {
+  exitBoardReview(board: MatchBoardKey): Promise<void>;
+  applyLiveTransition(board: MatchBoardKey, transition: ObservedTransition): Promise<void>;
+}
+
+/**
+ * Give a board that was being read back to play, with the newest live board
+ * on it.
+ *
+ * The engine drops what it held at the edge as it leaves the reading, so the
+ * live board goes on after. It is read once the engine has left, not when it
+ * was asked to: a live action that landed during the trip has gone on the
+ * board already, and an older board put on after it would undo it, with
+ * nothing to correct it until a reconnect. Putting the newest board on again
+ * after the action that brought it changes nothing.
+ */
+export async function handBoardBack(
+  engine: BoardHandBack,
+  board: MatchBoardKey,
+  latestLive: () => Observation | null,
+): Promise<void> {
+  await engine.exitBoardReview(board);
+  const live = latestLive();
+  if (live === null) throw new Error("no live board to put back");
+  await engine.applyLiveTransition(board, { post: live, events: [] });
+}
 
 /**
  * Whether `message` can leave the match past the outline last read, so the

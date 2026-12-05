@@ -23,6 +23,13 @@ export function turnWords(turn: { day: number; name: string; isViewer: boolean }
   return `${turn.isViewer ? "Your turn" : `${turn.name}'s turn`}, day ${turn.day}.`;
 }
 
+/** The live match come back to from a review, and whose turn it is there. */
+export function backToLiveWords(
+  turn: { day: number; name: string; isViewer: boolean } | null,
+): string {
+  return turn === null ? "Back to live." : `Back to live. ${turnWords(turn)}`;
+}
+
 /** The turn passed from `from` to `to`; the viewer's own turn ending is said as such. */
 export function turnPassedWords(
   from: { name: string; isViewer: boolean } | null,
@@ -140,14 +147,32 @@ export function cursorWords(tile: {
 }
 
 /**
+ * Who a unit picked up or read is named as, by what the board says of it and
+ * the viewer's seat: none for a unit in hand, which is selected; "Your" for
+ * one of the seat's own that is only read, as off their turn or once it has
+ * moved; and its army for any other. Whose a unit is goes by its seat, not
+ * its colors, which a player may give any army. `yourSeat` is null for a
+ * watcher, and for one account in several seats, where "your" would tell
+ * none of them apart.
+ */
+export function readerName(
+  unit: { factionCode: string; commanded: boolean; playerId?: number },
+  yourSeat: number | null,
+): string | null {
+  if (unit.commanded) return null;
+  if (yourSeat !== null && unit.playerId === yourSeat) return "Your";
+  return getFactionByCode(unit.factionCode)?.displayName ?? null;
+}
+
+/**
  * A unit the keyboard picked up, or read: what it is, and the reach the board
- * now draws for it, as the tile window reads it. One of the moving army's is
- * selected; another army's cannot be, and Enter reads it instead, lighting
- * the same reach, so it is named by its `army` and not said to be selected.
+ * now draws for it, as the tile window reads it. One in hand is selected; one
+ * only read lights the same reach, and is named by its `owner` rather than
+ * said to be selected.
  *
  * `Recon selected: move 8, range 1.` · `Artillery selected: move 5, range 2 to 3.` ·
- * `APC selected: move 6.` · `Tank selected: already moved, range 1.` ·
- * `Blue Moon Infantry: move 3, range 1.`
+ * `APC selected: move 6.` · `Blue Moon Infantry: move 3, range 1.` ·
+ * `Your Tank: already moved, range 1.`
  */
 export function selectionWords(
   unit: {
@@ -156,8 +181,9 @@ export function selectionWords(
     moved: boolean;
     rangeMinimum: number | undefined;
     rangeMaximum: number | undefined;
+    commanded: boolean;
   },
-  army: string | null = null,
+  owner: string | null = null,
 ): string {
   const { rangeMinimum: low, rangeMaximum: high } = unit;
   const range =
@@ -170,9 +196,9 @@ export function selectionWords(
     (part) => part !== null,
   );
   const said = reach.join(", ");
-  return army === null
-    ? `${unitName(unit.unit)} selected: ${said}.`
-    : `${army} ${unitName(unit.unit)}: ${said}.`;
+  const name = unitName(unit.unit);
+  if (unit.commanded) return `${name} selected: ${said}.`;
+  return `${owner === null ? name : `${owner} ${name}`}: ${said}.`;
 }
 
 /**
@@ -205,6 +231,16 @@ export function letGoWords(
  */
 export function touchAimWords(tile: string): string {
   return `${tile} Tap again to fire.`;
+}
+
+/**
+ * Whether the board says this action itself, as its moment: a power going up
+ * on a board that plays it as it lands. A board held behind a review plays
+ * nothing, and is put back whole when the review ends, so the line is the
+ * only word of it then.
+ */
+export function isSaidByBoard(summary: ActionSummary, isBoardPlaying: boolean): boolean {
+  return isBoardPlaying && summary.verb === "Used" && summary.unit === null;
 }
 
 /**

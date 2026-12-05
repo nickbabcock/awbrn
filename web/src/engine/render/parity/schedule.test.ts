@@ -98,6 +98,7 @@ describe("parity reports", () => {
     for (const report of [clean, bad, worse, bad]) stats = countReport(stats, report);
     expect(stats).toEqual({
       checked: 4,
+      skipped: 0,
       over: 3,
       maxDelta: 40,
       worst: { frame: 3, differing: 9, maxDelta: 12 },

@@ -23,8 +23,16 @@ describe("compare presets", () => {
       elapsed: 1,
     };
     expect(describeParity(latest, null)).toBe("Frame 12: 3 px over ±2, max Δ 9");
-    expect(describeParity(latest, { checked: 5, over: 2, maxDelta: 9, worst: null })).toBe(
+    const stats = { checked: 5, skipped: 0, over: 2, maxDelta: 9, worst: null };
+    expect(describeParity(latest, stats)).toBe(
       "Frame 12: 3 px over ±2, max Δ 9 · 2 of 5 frames over",
+    );
+    // Frames the page hid are said, not dropped.
+    expect(describeParity(latest, { ...stats, skipped: 7 })).toBe(
+      "Frame 12: 3 px over ±2, max Δ 9 · 2 of 5 frames over · 7 hidden frames skipped",
+    );
+    expect(describeParity(null, { ...stats, checked: 0, skipped: 3 })).toBe(
+      "No frame compared yet · 3 hidden frames skipped",
     );
   });
 });

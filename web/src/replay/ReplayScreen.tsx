@@ -260,8 +260,14 @@ export function ReplayScreen({
             isPlaying: replayPosition?.playing ?? false,
             speed: replaySpeed(replayPosition?.speed),
             canPlay: position.index < position.total,
-            onTogglePlay: () => void pressPlayKey(runner, replayPosition?.playing ?? false),
-            onSpeed: (speed) => void runner.replaySetSpeed(speed),
+            onTogglePlay: () =>
+              void pressPlayKey(runner, replayPosition?.playing ?? false).catch((error: unknown) =>
+                console.error("The replay could not be played or paused:", error),
+              ),
+            onSpeed: (speed) =>
+              void runner
+                .replaySetSpeed(speed)
+                .catch((error: unknown) => console.error("The replay's speed was not set:", error)),
           },
         };
   const day = position?.day ?? null;
@@ -492,6 +498,7 @@ export function ReplayScreen({
         surfaceRef={surfaceRef}
         table={
           <BoardTable
+            runner={runner}
             canvasContainerRef={canvasContainerRef}
             layout={layout}
             locator={locator}

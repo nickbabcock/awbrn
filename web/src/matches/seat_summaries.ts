@@ -60,8 +60,11 @@ export class SeatSummaries {
    * replayed.
    */
   read(slot: number | null, first: number, last: number): SeatSummaryAnswer {
-    const from = Math.max(first, 1);
-    const to = Math.min(last, this.review.latestIndex(), from + MAX_SUMMARY_SPAN - 1);
+    const latest = this.review.latestIndex();
+    // A run past the end of the log is answered as the empty run just after
+    // it, so the echo never names boundaries the log is nowhere near.
+    const from = Math.min(Math.max(first, 1), latest + 1);
+    const to = Math.min(last, latest, from + MAX_SUMMARY_SPAN - 1);
     if (to < from) return { first: from, last: from - 1, lines: [] };
 
     let known = this.bySeat.get(slot);
@@ -109,15 +112,15 @@ export function summarizeSteps(
 ): Map<number, ActionSummary | null> {
   const said = new Map<number, ActionSummary | null>();
   walkSeatSteps(review, slot, first, last, (index, action, pre) => {
-    said.set(index, action === null ? null : seenActionSummary(action, pre, viewer));
+    said.set(index, seenActionSummary(action, pre, viewer));
   });
   return said;
 }
 
 /**
  * Each action of a run as `slot` was shown it, or, for `null`, as an open
- * match shows everyone, with the board shown just before it; null where it
- * was shown nothing of the action.
+ * match shows everyone, with the board shown just before it. An action the
+ * seat was shown nothing of comes with no events.
  *
  * The host hands the run over one step at a time, the board as the tiles
  * each action changed, so a run holds two boards here at most: the one
@@ -128,7 +131,7 @@ export function walkSeatSteps(
   slot: number | null,
   first: number,
   last: number,
-  visit: (index: number, action: SeenAction | null, pre: Observation | null) => void,
+  visit: (index: number, action: SeenAction, pre: Observation) => void,
 ): void {
   let shown: Observation["board"] | null = null;
   let pre: Observation | null = null;
@@ -138,12 +141,8 @@ export function walkSeatSteps(
         shown = step.observation.board;
         pre = step.observation;
         return;
-      case "unseen":
-        visit(step.index, null, pre);
-        pre = null;
-        return;
       case "action": {
-        if (shown === null) throw new Error("a seat's run opens on its board");
+        if (shown === null || pre === null) throw new Error("a seat's run opens on its board");
         shown = withChangedTiles(shown, step.changedTiles);
         const post: Observation = { ...step.post, board: shown };
         visit(step.index, { post, events: step.events }, pre);

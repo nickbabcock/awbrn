@@ -68,7 +68,11 @@ impl AwbrnReplayFile {
                 replay.version
             ));
         }
-        replay.game_setup()?;
+        // Opening the archive is where a game starts from its setup, but
+        // that is not until the next frame: an archive no game can start from
+        // is turned away now, while whoever asked for it can still be told,
+        // and the board already shown stays shown.
+        Authority::new(&replay.game_setup()?).map_err(|error| error.to_string())?;
         Ok(replay)
     }
 
@@ -493,12 +497,14 @@ mod tests {
     use serde_json::json;
 
     /// The archive as the server writes it: a stored AWBRN map document, and
-    /// a string map identifier rather than an AWBW number.
+    /// a string map identifier rather than an AWBW number. The map is for two,
+    /// as the two seats are: the server starts no match on a map whose other
+    /// armies would hold units nobody plays.
     fn replay_json(version: u32) -> Vec<u8> {
         let awbw: AwbwMapData = serde_json::from_slice(
             &std::fs::read(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../assets/maps/162795.json"),
+                    .join("../../assets/maps/159501.json"),
             )
             .unwrap(),
         )
@@ -568,6 +574,19 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.contains("Unsupported AWBRN replay version 2"));
+    }
+
+    /// A setup no game can start from is refused as the archive is read,
+    /// not on the frame it was to be opened in.
+    #[test]
+    fn rejects_an_archive_no_game_can_start_from() {
+        let mut archive: serde_json::Value = serde_json::from_slice(&replay_json(1)).unwrap();
+        archive["setup"]["players"] = json!([]);
+        let error = match ReplayArchive::parse(&serde_json::to_vec(&archive).unwrap()) {
+            Ok(_) => panic!("an archive with no players should fail"),
+            Err(error) => error,
+        };
+        assert!(error.contains("at least one player"), "{error}");
     }
 
     /// Land on boundaries through the checkpoints an outline keeps, and check

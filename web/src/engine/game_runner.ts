@@ -27,7 +27,6 @@ import type {
 } from "#/wasm/awbrn_wasm.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import type {
-  BoardColor,
   BoardTile,
   CanvasPoint,
   GameSurfaces,
@@ -49,8 +48,6 @@ import type { GameWorker } from "./worker_types";
 import { spawnGameWorker } from "./spawn_worker";
 
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
-
-export interface GameSurface extends CanvasCourierSurface {}
 
 /** How fast an archive's moves go, as a multiple of a unit's own pace. */
 export type ReplaySpeed = 1 | 2 | 4;
@@ -156,7 +153,11 @@ export class GameRunner {
     void this.game?.setReducedMotion(event.matches);
   };
   private readonly pointerQuery = coarsePointerQuery();
-  /** A screen that becomes a finger's, such as a tablet folding its keyboard away. */
+  /**
+   * A screen that becomes a finger's, such as a tablet folding its keyboard
+   * away. The engine latches a touch session, so only the change to a finger
+   * is sent: a pointer turning fine again would change nothing there.
+   */
   private readonly forwardCoarsePointer = (event: MediaQueryListEvent) => {
     if (event.matches) void this.game?.setCoarsePointer(true);
   };
@@ -173,14 +174,17 @@ export class GameRunner {
     this.pointerQuery?.addEventListener?.("change", this.forwardCoarsePointer);
   }
 
-  private startSurface(surface: GameSurface, transport: CanvasCourierTransport): void {
+  private startSurface(surface: CanvasCourierSurface, transport: CanvasCourierTransport): void {
     if (this.surfaceVersion > 0) {
+      // A renewed canvas takes a new worker. The board the last one was
+      // putting away goes with it, unanswered: nothing waits on it.
       this.rawWorker?.terminate();
       this.rawWorker = undefined;
       this.worker = undefined;
       this.game = undefined;
       this.createGamePromise = undefined;
       this.battleCatalogPromise = undefined;
+      this.leaving = null;
     }
     const version = ++this.surfaceVersion;
 
@@ -658,9 +662,6 @@ export class GameRunner {
         useGameStore.getState().actions.setCurrentDay(event.day);
         break;
       }
-      case "MapDimensions": {
-        break;
-      }
       case "BoardView": {
         useGameStore.getState().actions.setBoardView(event);
         break;
@@ -909,18 +910,6 @@ export class GameRunner {
   }
 
   /**
-   * Zoom to exactly `scale`, centered on `tile` when one is given.
-   * {@link restoreView} goes back to the view this left.
-   *
-   * No screen calls this yet: the whole map's "tap to jump" is the engine's
-   * own, since the page would only see the tap after the engine had read it.
-   */
-  async zoomTo(scale: number, tile?: BoardTile): Promise<void> {
-    const game = await this.requireGame();
-    await game.zoomTo(scale, tile);
-  }
-
-  /**
    * Show the map at exactly `scale`. The first time, as a board opens, the
    * view frames what the engine opens on, such as the player's army; after
    * that only the scale changes and the view keeps its center.
@@ -941,7 +930,7 @@ export class GameRunner {
     await game.setBoardCover(bottom);
   }
 
-  /** Go back to the view the last {@link fitBoard} or {@link zoomTo} left. */
+  /** Go back to the view the last {@link fitBoard} left. */
   async restoreView(): Promise<void> {
     const game = await this.requireGame();
     await game.restoreView();
@@ -954,15 +943,6 @@ export class GameRunner {
   async centerOn(tile: BoardTile, ease = true): Promise<void> {
     const game = await this.requireGame();
     await game.centerOn(tile, ease);
-  }
-
-  /**
-   * Paint the canvas outside the map in this color. The engine opens on
-   * `#0a1128` (ink 950), which every screen uses, so no screen calls this yet.
-   */
-  async setClearColor(color: BoardColor): Promise<void> {
-    const game = await this.requireGame();
-    await game.setClearColor(color);
   }
 
   /**

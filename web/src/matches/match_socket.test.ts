@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { getAuth } from "#/auth/auth.server.ts";
-import { MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
+import { MATCH_SOCKET_SUPERSEDED, REVIEW_REFUSED, emptySummaries } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import type { MatchSetup } from "./schemas.ts";
 
@@ -248,9 +248,17 @@ describe("a fogged match's past", () => {
 
       instance["handleReviewRequest"](ws, { type: "reviewOutline" }, setup, null);
       instance["handleReviewRequest"](ws, { type: "reviewSeek", index: 0 }, setup, null);
+      instance["handleReviewRequest"](
+        ws,
+        { type: "reviewSummaries", first: 1, last: 3 },
+        setup,
+        null,
+      );
       expect(sent).toEqual([
-        { type: "error", message: "this match cannot be reviewed" },
-        { type: "error", message: "this match cannot be reviewed" },
+        { type: "reviewFailed", request: "reviewOutline", message: REVIEW_REFUSED },
+        { type: "reviewFailed", request: "reviewSeek", message: REVIEW_REFUSED },
+        // Its log has nothing to say either, and saying so is not a failure.
+        emptySummaries(null, false),
       ]);
       expect(loadReview).not.toHaveBeenCalled();
 

@@ -6,9 +6,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
+import type { RendererMode } from "#/engine/render/renderer_mode.ts";
 import { BOARD_LINE_PX } from "#/themes/awbrnTheme.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -72,11 +74,13 @@ export function BoardTable({
   nameOf,
   notice = null,
   overlay,
+  runner,
   side,
   tableRef,
   waiting = null,
   isWaitingSaid = true,
   xstyle,
+  yourSeat,
 }: {
   canvasContainerRef: RefObject<HTMLDivElement | null>;
   /** A panel the player opened over the whole table (the calculator). */
@@ -88,12 +92,16 @@ export function BoardTable({
   nameOf?: (playerId: number) => string | null;
   notice?: ReactNode;
   overlay?: ReactNode;
+  /** The runner drawing the board, which says how it draws it. */
+  runner: { readonly renderer: RendererMode };
   side?: ReactNode;
   tableRef: RefObject<HTMLDivElement | null>;
   waiting?: string | null;
   isWaitingSaid?: boolean;
   /** Where the table sits, when it is not a match frame's own table. */
   xstyle?: stylex.StyleXStyles;
+  /** The viewer's seat, whose units the board reads as "yours". */
+  yourSeat?: number | null;
 }) {
   const { box, mode } = layout;
   const boxRef = useRef<HTMLDivElement>(null);
@@ -103,6 +111,7 @@ export function BoardTable({
   const framedMap = mode === "phone" ? null : map;
   const hasBoardView = useHasBoardView();
   const hasColumns = mode === "dock" || mode === "gather";
+  const isComparing = useIsComparing(runner);
 
   return (
     <Stack
@@ -151,7 +160,7 @@ export function BoardTable({
           <BoardMoment nameOf={nameOf} />
           {overlay}
         </Stack>
-        <BoardRing box={box} map={framedMap} scale={layout.scale} />
+        {isComparing ? null : <BoardRing box={box} map={framedMap} scale={layout.scale} />}
         <Stack as="span" aria-hidden="true" xstyle={styles.focusRing} />
       </Stack>
       {mode === "dock" ? (
@@ -168,7 +177,7 @@ export function BoardTable({
         <Waiting isSaid={isWaitingSaid} label={waiting} xstyle={styles.waiting} />
       ) : null}
       {floating}
-      <BoardAnnouncer />
+      <BoardAnnouncer yourSeat={yourSeat} />
     </Stack>
   );
 }
@@ -192,6 +201,8 @@ function useDeviceGridNudge(ref: RefObject<HTMLElement | null>) {
   // Read again when a move the budget refused is owed. A frame does not run in
   // a hidden tab, so the read waits until the tab is shown.
   const [, setRead] = useState(0);
+  const reread = useRef<number | undefined>(undefined);
+  useEffect(() => () => cancelAnimationFrame(reread.current ?? 0), []);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -204,7 +215,8 @@ function useDeviceGridNudge(ref: RefObject<HTMLElement | null>) {
     );
     if (next === null || !budget.take()) return;
     if (budget.isFresh) {
-      requestAnimationFrame(() => {
+      reread.current = requestAnimationFrame(() => {
+        reread.current = undefined;
         if (budget.refill()) setRead((count) => count + 1);
       });
     }
@@ -283,6 +295,22 @@ function useMapRect(
     view: { x: -left / tile, y: -top / tile, width: box.width / tile, height: box.height / tile },
     map,
   };
+}
+
+const unchanging = () => () => {};
+
+/**
+ * Whether `runner` draws the board twice side by side, to compare the
+ * renderers. The frame is laid round the map as one canvas draws it across
+ * the whole box, so with two it would stand round neither. A page drawn on
+ * the server draws one.
+ */
+function useIsComparing(runner: { readonly renderer: RendererMode }): boolean {
+  return useSyncExternalStore(
+    unchanging,
+    () => runner.renderer === "compare",
+    () => false,
+  );
 }
 
 function BoardRing({
