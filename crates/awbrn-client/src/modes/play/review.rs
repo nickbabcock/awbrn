@@ -97,6 +97,7 @@ pub(crate) fn handle_board_review_exited(
     mut review: ResMut<BoardReview>,
     mut pending: Option<ResMut<PendingLiveTransitions>>,
     mut pending_review: ResMut<PendingReviewTransition>,
+    mut follow: Option<ResMut<super::live::LiveFollow>>,
 ) {
     if exited.read().last().is_none() {
         return;
@@ -108,6 +109,10 @@ pub(crate) fn handle_board_review_exited(
     pending_review.0 = None;
     if let Some(pending) = pending.as_deref_mut() {
         pending.0.clear();
+    }
+    // A backlog being caught up on went with the queue.
+    if let Some(follow) = follow.as_deref_mut() {
+        follow.forget_queue();
     }
 }
 
@@ -127,7 +132,11 @@ pub(crate) fn apply_pending_review_transition(
     let Some(transition) = pending.0.take() else {
         return;
     };
-    commands.queue(LiveTransitionCommand { transition });
+    // A moment read is arrived at, not watched played.
+    commands.queue(LiveTransitionCommand {
+        transition,
+        follow: false,
+    });
 }
 
 #[cfg(test)]
@@ -223,6 +232,28 @@ mod tests {
                 .resource::<PendingReviewTransition>()
                 .0
                 .is_none()
+        );
+    }
+
+    /// A backlog the board was catching up on goes with the queue it was in:
+    /// the moves after review are followed again.
+    #[test]
+    fn coming_back_forgets_a_backlog_being_caught_up_on() {
+        let mut app = app();
+        app.insert_resource(crate::modes::play::live::LiveFollow::catching_up(5));
+        app.world_mut().write_message(BoardReviewEntered);
+        app.world_mut()
+            .run_system_once(handle_board_review_entered)
+            .unwrap();
+        app.world_mut().write_message(BoardReviewExited);
+        app.world_mut()
+            .run_system_once(handle_board_review_exited)
+            .unwrap();
+
+        assert!(
+            !app.world()
+                .resource::<crate::modes::play::live::LiveFollow>()
+                .is_catching_up()
         );
     }
 

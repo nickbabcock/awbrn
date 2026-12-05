@@ -131,9 +131,21 @@ pub struct PendingLiveMatch {
 pub(crate) struct ReloadedLiveMatch {
     /// Whose turn the live match was last seen on before the reload.
     pub(crate) turn_before: Option<PlayerId>,
+    /// The day of that turn: the same seat on a later day is a turn of
+    /// theirs that came round again while the board was away.
+    pub(crate) day_before: Option<u64>,
     /// The board being replaced had the player's turn begun and not yet
     /// framed.
     pub(crate) turn_pending: bool,
+    /// The player had taken the camera while another seat played (see
+    /// [`crate::features::camera::CameraTaken`]).
+    pub(crate) camera_taken: bool,
+    /// The player had taken the camera as their turn came, which is then
+    /// not framed.
+    pub(crate) taken_as_turn_came: bool,
+    /// The seat whose moves the player stopped following, for the rest of
+    /// its turn.
+    pub(crate) follow_stopped: Option<awvm::semantic::PlayerId>,
 }
 
 /// Which board is the latest, counted as each starts loading, and whether
