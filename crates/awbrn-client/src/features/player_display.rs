@@ -1,6 +1,7 @@
 use crate::features::player_roster::{
     PlayerRosterConfig, emit_player_roster_updated, player_id_for_faction,
 };
+use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_types::PlayerFaction;
 use awvm::semantic::PlayerId;
 use bevy::prelude::*;
@@ -73,7 +74,7 @@ pub struct PlayerDisplayPlugin;
 impl Plugin for PlayerDisplayPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SetPlayerDisplayFaction>()
-            .init_resource::<PlayerDisplayFactionOverrides>()
+            .init_match_resource::<PlayerDisplayFactionOverrides>()
             .add_systems(
                 Update,
                 (

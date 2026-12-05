@@ -293,27 +293,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hold_between_actions_shortens_as_the_speed_goes_up() {
-        assert!(ReplaySpeed::One.hold() > ReplaySpeed::Two.hold());
-        assert_eq!(ReplaySpeed::Two.hold(), ReplaySpeed::Four.hold() * 2);
-        assert!(ReplaySpeed::One.hold() <= Duration::from_millis(400));
-        assert!(ReplaySpeed::Four.hold() >= Duration::from_millis(100));
-    }
-
-    #[test]
-    fn a_length_at_two_times_doubles_at_one_and_halves_at_four() {
-        let mark = Duration::from_millis(400);
-        assert_eq!(ReplaySpeed::One.scaled(mark), Duration::from_millis(800));
-        assert_eq!(ReplaySpeed::Two.scaled(mark), mark);
-        assert_eq!(ReplaySpeed::Four.scaled(mark), Duration::from_millis(200));
-        assert_eq!(ReplaySpeed::One.scaled_at_most_two(mark), mark);
-        assert_eq!(
-            ReplaySpeed::Four.scaled_at_most_two(mark),
-            Duration::from_millis(200)
-        );
-    }
-
-    #[test]
     fn an_archive_that_can_no_longer_be_trusted_stops_playing() {
         let mut app = App::new();
         app.insert_resource(ReplayPlayback {

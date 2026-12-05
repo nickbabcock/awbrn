@@ -2231,6 +2231,7 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::view::ViewTransform;
 
     /// A moment told once a walk is over is read for its full length from
     /// then, though the step that set the walk out was noted before it.
@@ -2278,7 +2279,6 @@ mod tests {
         let shown = world.resource::<super::super::playback::StepShown>();
         assert_eq!(shown.at.unwrap() + shown.lasts, wait + MOMENT);
     }
-    use crate::core::view::ViewTransform;
 
     const ATTACKER: Pos = Pos::new(2, 2);
     const DEFENDER: Pos = Pos::new(3, 2);
@@ -2797,6 +2797,103 @@ mod tests {
         );
     }
 
+    /// An explosion, a capture, a built unit or a power's ring on a tile in
+    /// fog is not shown, read off the viewer's own projection or, for a
+    /// viewer with none, off every seat's: the cue would give the tile away.
+    #[test]
+    fn nothing_is_cued_on_a_tile_in_fog() {
+        let piece = |id, seat, tile| Piece {
+            id,
+            kind: awbrn_types::Unit::Tank,
+            seat,
+            hp: 100,
+            tile: Pos::new(tile, 0),
+        };
+        // Tiles 0 to 2 are in sight, 3 to 5 in fog.
+        let sight = [Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)];
+        let lost = [piece(3, "2", 1), piece(4, "2", 4)];
+        let built = [piece(5, "1", 0), piece(6, "1", 3)];
+        let world = board_before(&lost, &sight, &[3, 4]);
+        let post = shown_after(&built, &sight, Vec::new()).post;
+        let mut events: Vec<ObservedEvent> = lost
+            .iter()
+            .map(|lost| ObservedEvent::UnitRemoved {
+                unit: friendly(lost.id),
+                reason: ObservedReason::Declared(Reason::Other(RECORDED.into())),
+            })
+            .collect();
+        for x in [2, 5] {
+            let position = Pos::new(x, 0);
+            events.push(ObservedEvent::TileChanged {
+                position,
+                tile: post.board.get(position).unwrap().clone(),
+                reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
+            });
+        }
+        for unit in &post.units {
+            let Location::Board { position } = unit.location else {
+                unreachable!()
+            };
+            events.push(ObservedEvent::UnitAppeared {
+                unit: unit.clone(),
+                position,
+            });
+        }
+        events.push(ObservedEvent::PublicEvent {
+            kind: PublicEventKind::PowerActivated,
+        });
+        let shown = ObservedTransition { post, events };
+        // Another seat's projection, shown nothing.
+        let other = shown_after(&built, &sight, Vec::new());
+
+        for transitions in [vec![shown.clone()], vec![other, shown]] {
+            let facts = gather_facts(&transitions, None, &world);
+            assert_eq!(facts.explosions, [(Pos::new(1, 0), UnitDomain::Ground)]);
+            assert_eq!(
+                facts.captures,
+                [CaptureTick {
+                    tile: Pos::new(2, 0),
+                    before: CaptureProgress::REQUIRED,
+                    after: 0,
+                    flipped: true,
+                }]
+            );
+            assert_eq!(facts.arrivals, [Pos::new(0, 0)]);
+            assert_eq!(facts.power, [Pos::new(0, 0)]);
+        }
+    }
+
+    /// A shot at a pipe seam from a unit hidden on a tile in sight, such as
+    /// a submerged Sub, flies from nowhere: the seam alone is shown.
+    #[test]
+    fn a_seam_shot_from_a_unit_hidden_on_a_tile_in_sight_does_not_give_it_away() {
+        let sub = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Sub,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(1, 0),
+        };
+        let seam = Pos::new(2, 0);
+        let sight = [sub.tile, seam];
+        let hint = Some(StrikeHint {
+            attacker: Some(sub.tile),
+            defender: seam,
+            seam: true,
+        });
+        let transition = shown_after(&[], &sight, Vec::new());
+        let facts = |units: &[u32]| {
+            let world = board_before(&[sub], &sight, units);
+            gather_facts(std::slice::from_ref(&transition), hint, &world)
+                .seam
+                .unwrap()
+        };
+        assert_eq!(facts(&[sub.id]).attacker, Some(sub.tile));
+        let hidden = facts(&[]);
+        assert_eq!(hidden.attacker, None);
+        assert_eq!(hidden.seam, seam);
+    }
+
     /// The viewer's lone Recon is destroyed, and its sight goes with it: the
     /// shot it watched land is still shown, and so is its explosion. The
     /// Tank that fired is not read as destroyed for going dark.
@@ -3157,7 +3254,7 @@ mod tests {
         };
         let script = plan_beat(&facts, false).unwrap();
         assert_eq!(script.commit_at, Duration::ZERO);
-        assert_eq!(script.ends_at, effects::spark_length());
+        assert_eq!(script.ends_at, ms(150), "the spark's three frames");
     }
 
     #[test]
@@ -3182,10 +3279,12 @@ mod tests {
 
     /// At 4x a power is over within about 300 ms, as its pill is, however
     /// many units ring: the rings set out twice as close together and each
-    /// plays every other frame of its flipbook.
+    /// plays every other frame of its flipbook, 5 of its 9 frames of 33 ms.
     #[test]
     fn at_four_times_a_power_rings_with_its_pill() {
-        for count in [1, 2, 3, 12, 40] {
+        // The units that ring, when the last ring sets out, and when the
+        // last ring is over.
+        for (count, last, ends) in [(1, 0, 165), (3, 75, 240), (13, 150, 315)] {
             let power = BeatFacts {
                 power: (0..count).map(|x| Pos::new(x, 0)).collect(),
                 ..BeatFacts::default()
@@ -3193,21 +3292,56 @@ mod tests {
             let rings = plan_beat(&power, false).unwrap();
             let quick = rings.clone().quickened(2);
             assert_eq!(quick.commit_at, Duration::ZERO, "in force at once");
-            assert!(quick.ends_at <= ms(320), "{count}: {:?}", quick.ends_at);
-            assert!(
-                quick.ends_at * 2 >= rings.ends_at,
-                "{count}: {:?}",
-                quick.ends_at
-            );
+            assert_eq!(quick.cues.last().unwrap().at, ms(last), "{count}");
+            assert_eq!(quick.ends_at, ms(ends), "{count}");
             for (fast, slow) in quick.cues.iter().zip(&rings.cues) {
                 assert_eq!(fast.at, slow.at / 2);
             }
-            // The last ring has played every frame it shows by the end.
-            let last = quick.cues.last().unwrap().at;
-            assert!(last + quickened_ring_length(2) <= quick.ends_at);
         }
-        assert_eq!(quickened_ring_length(1), effects::power_ring_length());
-        assert!(quickened_ring_length(2) * 2 >= effects::power_ring_length());
+    }
+
+    /// An archive playing at 4x plays its beats at twice the pace they are
+    /// authored at, and at 2x as authored.
+    #[test]
+    fn an_archive_at_four_times_plays_its_beats_at_twice_the_pace() {
+        use super::super::playback::{ReplayPlayback, ReplaySpeed};
+
+        let tank = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Tank,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(0, 0),
+        };
+        let power = shown_after(
+            &[tank],
+            &[tank.tile],
+            vec![ObservedEvent::PublicEvent {
+                kind: PublicEventKind::PowerActivated,
+            }],
+        );
+        for (speed, pace) in [(ReplaySpeed::Two, 1), (ReplaySpeed::Four, 2)] {
+            let mut world = board_before(&[tank], &[tank.tile], &[tank.id]);
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(6, 1),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.insert_resource(EffectsEnabled);
+            world.init_resource::<ReplayAdvanceLock>();
+            world.insert_resource(State::new(crate::core::GameMode::Replay));
+            world.insert_resource(ReplayPlayback {
+                playing: true,
+                speed,
+            });
+            present_with_beat(
+                DeferredTransitions::Complete(vec![power.clone()]),
+                &mut world,
+            );
+            let beat = world.query::<&ActionBeat>().single(&world).unwrap();
+            assert_eq!(beat.script.pace, pace, "{speed:?}");
+        }
     }
 
     #[test]

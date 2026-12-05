@@ -23,11 +23,12 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use crate::core::board_scope::BoardScopeExt;
 use crate::core::coords::{
     TILE_SIZE, WorldPos, map_tile_world_size, tile_center_world_position, world_to_tile_grid,
 };
 use crate::core::view::{Prescale, ViewTransform, Viewport};
-use crate::core::{AppState, DrawLayer, SpriteUpdate, run_sprite_update};
+use crate::core::{DrawLayer, SpriteUpdate, run_sprite_update};
 use crate::features::input::{
     InspectTile, PointerGesture, PointerGestureKind, PointerSet, ReturnToTouchFloor, TapPastMap,
 };
@@ -121,23 +122,15 @@ pub(crate) struct WholeMapPlugin;
 impl Plugin for WholeMapPlugin {
     fn build(&self, app: &mut App) {
         run_sprite_update(app)
-            .init_resource::<WholeMap>()
+            // A new board has no view to go back to.
+            .init_board_resource::<WholeMap>()
             .add_message::<TapPastMap>()
-            .add_systems(OnExit(AppState::InGame), close_whole_map)
             .add_systems(Update, jump_from_the_whole_map.in_set(PointerSet::Claim))
-            .add_systems(
-                Update,
-                keep_outline_pieces.after(crate::features::camera::CameraSystems::Settle),
-            )
+            .add_systems(Update, keep_outline_pieces.in_set(PointerSet::Present))
             // Once the frame's view is settled, in time for Bevy to draw the
             // outline as the draw list does.
             .add_systems(SpriteUpdate, place_whole_map_outline);
     }
-}
-
-/// A new board has no view to go back to.
-fn close_whole_map(mut whole_map: ResMut<WholeMap>) {
-    whole_map.close();
 }
 
 /// Whether a finger on the board now jumps from the whole map rather than

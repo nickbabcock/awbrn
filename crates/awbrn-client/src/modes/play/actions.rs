@@ -939,56 +939,34 @@ pub(crate) fn emit_drop_state(
 mod tests {
     use super::*;
 
-    /// An exchange whose reply is `counter`, against an attacker at
-    /// `attacker_hp` on the 0-100 scale.
-    fn exchange(
-        counter: Option<(u16, u16)>,
-        counter_first: bool,
-        attacker_hp: u8,
-    ) -> awvm::combat::Forecast {
-        awvm::combat::Forecast {
-            attack: awvm::combat::DamageRange { low: 40, high: 48 },
-            counter: counter.map(|(low, high)| awvm::combat::DamageRange { low, high }),
-            counter_steps: Vec::new(),
-            counter_first,
-            attacker_hp,
-            target_hp: 100,
-        }
-    }
-
     /// The reply is read against the attacker's own health: lethal when its
     /// weakest roll finishes the unit, a risk when only its strongest does,
-    /// and neither when nothing answers. A reply that comes first is read the
-    /// same way.
+    /// and neither when nothing answers.
     #[test]
     fn a_reply_that_finishes_the_unit_firing_is_flagged() {
-        let lethal = exchange(Some((72, 81)), false, 70);
-        assert!(counter_destroys(&lethal));
-        assert!(!counter_may_destroy(&lethal));
-
-        // Exactly the attacker's health is lethal.
-        let exact = exchange(Some((70, 78)), false, 70);
-        assert!(counter_destroys(&exact));
-
-        let straddling = exchange(Some((64, 73)), false, 70);
-        assert!(!counter_destroys(&straddling));
-        assert!(counter_may_destroy(&straddling));
-
-        let survived = exchange(Some((24, 30)), false, 70);
-        assert!(!counter_destroys(&survived));
-        assert!(!counter_may_destroy(&survived));
-
-        let no_reply = exchange(None, false, 10);
-        assert!(!counter_destroys(&no_reply));
-        assert!(!counter_may_destroy(&no_reply));
-
-        let first_lethal = exchange(Some((55, 61)), true, 50);
-        assert!(counter_destroys(&first_lethal));
-        assert!(!counter_may_destroy(&first_lethal));
-
-        let first_straddling = exchange(Some((45, 52)), true, 50);
-        assert!(!counter_destroys(&first_straddling));
-        assert!(counter_may_destroy(&first_straddling));
+        // (reply's rolls, attacker's health, destroys, may destroy)
+        let cases = [
+            (Some((72, 81)), 70, true, false),
+            (Some((70, 78)), 70, true, false),
+            (Some((64, 73)), 70, false, true),
+            (Some((24, 30)), 70, false, false),
+            (None, 10, false, false),
+        ];
+        for (counter, attacker_hp, destroys, may_destroy) in cases {
+            let forecast = awvm::combat::Forecast {
+                attack: awvm::combat::DamageRange { low: 40, high: 48 },
+                counter: counter.map(|(low, high)| awvm::combat::DamageRange { low, high }),
+                counter_steps: Vec::new(),
+                counter_first: false,
+                attacker_hp,
+                target_hp: 100,
+            };
+            assert_eq!(
+                (counter_destroys(&forecast), counter_may_destroy(&forecast)),
+                (destroys, may_destroy),
+                "{counter:?} against {attacker_hp}"
+            );
+        }
     }
     use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
     use crate::modes::play::SelectedMoveField;

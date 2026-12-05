@@ -1,3 +1,4 @@
+use crate::core::board_scope::BoardScopeExt;
 use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
@@ -5,11 +6,12 @@ use crate::features::event_bus::{
     AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
     MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
     TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
-    UnitInspectionChanged, UnloadCommandRequested,
+    UnloadCommandRequested,
 };
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
+use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{
     BoardIndex, CarriedBy, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp, HasCargo, Unit,
@@ -201,14 +203,16 @@ pub struct CanUnload;
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EmittedAttackPreview(Option<AttackAim>);
 
-impl EmittedAttackPreview {
-    /// Take back an exchange the page was told of, telling it so.
-    fn withdraw(&mut self, sink: Option<&EventSink<AttackPreviewChanged>>) {
-        if self.0.take().is_some()
-            && let Some(sink) = sink
-        {
-            sink.emit(AttackPreviewChanged { aim: None });
-        }
+/// Take back an exchange the page was told of as the board is left, telling
+/// it so.
+fn withdraw_attack_preview(
+    mut preview: ResMut<EmittedAttackPreview>,
+    sink: Option<Res<EventSink<AttackPreviewChanged>>>,
+) {
+    if preview.0.take().is_some()
+        && let Some(sink) = sink
+    {
+        sink.emit(AttackPreviewChanged { aim: None });
     }
 }
 
@@ -1153,32 +1157,43 @@ pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
+        // What the page was last told of the board is forgotten with it, and
+        // told again: were the engine still to hold it, a board telling the
+        // same, such as a turn with every unit moved in both matches, would
+        // tell the page nothing, and End Turn waits on the readiness. An
+        // exchange the page was told of is ended by telling it so, as "none"
+        // is a message of its own: a board loaded again for the same match
+        // keeps the page's, and would show the last seat's aim.
         run_sprite_update(app)
+            .init_board_resource::<EmittedUnitActions>()
+            .init_board_resource::<EmittedTurnReadiness>()
+            .init_resource::<EmittedAttackPreview>()
+            .add_systems(OnExit(AppState::InGame), withdraw_attack_preview)
             .init_resource::<SelectedUnit>()
             .init_resource::<MoveRange>()
             .init_resource::<SelectedMoveField>()
             .init_resource::<AttackTargets>()
             .init_resource::<PendingMoveDestination>()
             .init_resource::<PendingAttackConfirmation>()
-            .init_resource::<EmittedAttackPreview>()
             .init_resource::<ProposedMovePath>()
             .init_resource::<pointer::PickedUpByRest>()
             .init_resource::<pointer::FrameWhenHandFree>()
             .init_resource::<pointer::ClickOpenedOrders>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
-            .init_resource::<EmittedTurnReadiness>()
             .init_resource::<OfferedActions>()
             .init_resource::<DropTargets>()
             .init_resource::<KeepClearOfCover>()
-            .init_resource::<EmittedUnitActions>()
             .init_resource::<ReturningTransport>()
             .init_resource::<CommittedCommand>()
             .init_resource::<CommittedWalk>()
             .init_resource::<DestinationRefusals>()
             .init_resource::<ReplayAdvanceLock>()
-            .init_resource::<review::BoardReview>()
-            .init_resource::<review::PendingReviewTransition>()
+            // A reading left open, and the position it was still to show, are
+            // of the last match: shown in the next, they would put its board
+            // on that one.
+            .init_match_resource::<review::BoardReview>()
+            .init_match_resource::<review::PendingReviewTransition>()
             .add_message::<review::BoardReviewEntered>()
             .add_message::<review::BoardReviewExited>()
             .add_message::<UnitActionChosen>()
@@ -1347,10 +1362,6 @@ impl Plugin for PlayPlugin {
                 turn_view::frame_army_on_turn
                     .in_set(PointerSet::Consume)
                     .before(CameraSystems::Input)
-                    // A reload that opens takes its keep-view mark; a board
-                    // sent again in that same frame marks itself afterward,
-                    // so the mark the opening takes is never the new one.
-                    .before(crate::loading::detect_pending_live_match)
                     .run_if(
                         in_state(GameMode::Game)
                             .and_then(in_state(AppState::InGame))
@@ -1361,42 +1372,9 @@ impl Plugin for PlayPlugin {
             )
             .add_systems(
                 OnExit(AppState::InGame),
-                (
-                    turn_view::hand_turn_to_reload,
-                    live::forget_live_follow,
-                    forget_what_the_page_was_told,
-                ),
+                (turn_view::hand_turn_to_reload, live::forget_live_follow),
             );
     }
-}
-
-/// Forget what the page was last told of the board being left.
-///
-/// A page taking up another match's board forgets it as well, and waits to
-/// be told again. Were the engine still to hold it, a board telling the
-/// same, such as a turn with every unit moved in both matches, would tell the
-/// page nothing, and End Turn waits on the readiness. So it is forgotten as
-/// the game is left, and as a page leaves the board, which it may do with
-/// the game left already (see [`crate::loading::leave_match_board`]). A
-/// board loaded again for the same match is told it once more, which does
-/// no harm.
-pub(crate) fn forget_what_the_page_was_told(world: &mut World) {
-    fn reset<R: Resource + Default>(world: &mut World) {
-        if world.contains_resource::<R>() {
-            world.insert_resource(R::default());
-        }
-    }
-    reset::<EmittedUnitActions>(world);
-    reset::<EmittedTurnReadiness>(world);
-    // An exchange or a reading the page was told of is ended by telling it
-    // so, as "none" is a message of its own: a board loaded again for the
-    // same match keeps the page's, and would show the last seat's aim.
-    world.try_resource_scope(|world, mut preview: Mut<EmittedAttackPreview>| {
-        preview.withdraw(world.get_resource::<EventSink<AttackPreviewChanged>>());
-    });
-    world.try_resource_scope(|world, mut inspection: Mut<inspect::EmittedInspection>| {
-        inspection.let_go(world.get_resource::<EventSink<UnitInspectionChanged>>());
-    });
 }
 
 /// Where a menu about this tile belongs on the canvas.
@@ -1419,104 +1397,139 @@ mod tests {
     use awvm::semantic::PlayerId;
 
     /// A board sent again to keep its view, in the very frame a reload
-    /// opens and takes its own mark, keeps the mark it makes: the board
-    /// after it keeps the player's view too.
+    /// would open, whichever of the two runs first: the reload either opens
+    /// with its own mark, or does not open and hands that mark on whole.
+    /// Either way the board after it opens with what the player had. A
+    /// watcher's board, never framed, takes only its own mark too.
     #[test]
     fn a_board_sent_again_as_a_reload_opens_keeps_its_view() {
-        use crate::loading::{ReloadedLiveMatch, detect_pending_live_match};
+        use crate::loading::{BoardLoading, ReloadedLiveMatch, detect_pending_live_match};
         use crate::modes::replay::presentation::ReplayAdvanceLock;
         use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayState, ReplayViewpoint};
 
-        // The loading systems go in first, as the app adds the loading
-        // plugin before the play mode's, so the order is the play mode's
-        // to set.
-        let mut app = play_test_app_after(|app| {
-            app.add_systems(
-                Update,
-                detect_pending_live_match
-                    .run_if(resource_exists::<crate::loading::PendingLiveMatch>),
-            );
-        });
-        app.add_sub_state::<crate::core::LoadingState>();
-        app.add_message::<crate::features::camera::CameraCommand>();
-        app.init_resource::<crate::features::camera::BoardHome>();
-        app.init_resource::<crate::features::camera::CameraDrag>();
-        app.init_resource::<crate::features::camera::ZoomGesture>();
-        app.init_resource::<ReplayAdvanceLock>();
-        set_plain_map(&mut app, 5, 5);
-        let me = PlayerId::from("me");
-        let mut registry = ReplayPlayerRegistry::default();
-        registry.add_player(me.clone(), PlayerFaction::OrangeStar, 0);
-        app.insert_resource(registry)
-            .insert_resource(ReplayViewpoint::Player(me.clone()))
-            .insert_resource(ReplayState {
+        // The board sent again is noticed after the opening, before it, or
+        // before it with its commands applied only after both.
+        let orders = ["after", "before", "before, deferred"];
+        let sent_again_as_it_opens = |order: &str, watching: bool| {
+            let mut app = play_test_app_after(|app| {
+                let detect = detect_pending_live_match
+                    .run_if(resource_exists::<crate::loading::PendingLiveMatch>);
+                let opening = turn_view::frame_army_on_turn;
+                match order {
+                    "after" => app.add_systems(Update, detect.after(opening)),
+                    "before" => app.add_systems(Update, detect.before(opening)),
+                    _ => app.add_systems(Update, detect.before_ignore_deferred(opening)),
+                };
+            });
+            app.add_sub_state::<crate::core::LoadingState>();
+            app.add_message::<crate::features::camera::CameraCommand>();
+            app.init_resource::<crate::features::camera::BoardHome>();
+            app.init_resource::<crate::features::camera::CameraDrag>();
+            app.init_resource::<crate::features::camera::ZoomGesture>();
+            app.init_resource::<ReplayAdvanceLock>();
+            app.init_resource::<BoardLoading>();
+            set_plain_map(&mut app, 5, 5);
+            let me = PlayerId::from("me");
+            let mut registry = ReplayPlayerRegistry::default();
+            registry.add_player(me.clone(), PlayerFaction::OrangeStar, 0);
+            let viewpoint = if watching {
+                ReplayViewpoint::Spectator
+            } else {
+                ReplayViewpoint::Player(me.clone())
+            };
+            let state = ReplayState {
                 active_player_id: Some(me.clone()),
                 ..ReplayState::default()
-            })
-            .insert_resource(crate::core::view::Viewport::from_physical(320, 240, 1.0));
-        // The reload that opens now, and the board sent again behind it.
-        app.insert_resource(ReloadedLiveMatch {
-            turn_before: Some(me),
-            ..ReloadedLiveMatch::default()
-        });
-        app.insert_resource(crate::loading::tests::live_match(true));
+            };
+            let day = u64::from(state.day);
+            app.insert_resource(registry)
+                .insert_resource(viewpoint)
+                .insert_resource(state)
+                .insert_resource(crate::core::view::Viewport::from_physical(320, 240, 1.0));
+            // The reload that opens now, left on the other seat's turn with
+            // the camera taken, so that taking the mark leaves the player's
+            // turn to frame; or, for a watcher, on this same turn with the
+            // camera taken, which stays theirs. And the board sent again
+            // behind it.
+            app.insert_resource(if watching {
+                ReloadedLiveMatch {
+                    turn_before: Some(me.clone()),
+                    day_before: Some(day),
+                    camera_taken: true,
+                    ..ReloadedLiveMatch::default()
+                }
+            } else {
+                ReloadedLiveMatch {
+                    turn_before: Some(PlayerId::from("rival")),
+                    camera_taken: true,
+                    taken_as_turn_came: true,
+                    ..ReloadedLiveMatch::default()
+                }
+            });
+            app.insert_resource(crate::loading::tests::live_match(true));
+            app.update();
+            app
+        };
 
-        app.update();
-
-        let reloaded = app.world().get_resource::<ReloadedLiveMatch>();
-        assert!(
-            reloaded.is_some_and(|reloaded| reloaded.turn_before.is_none()),
-            "the board sent again keeps a fresh mark: {reloaded:?}"
-        );
-
-        // Unordered, the schedule may still sort them this way by chance:
-        // the order is asked for, not left to it.
-        assert!(
-            runs_before(
-                &app,
-                turn_view::frame_army_on_turn,
-                detect_pending_live_match
-            ),
-            "the opening takes its mark before a board sent again marks itself"
-        );
-    }
-
-    /// Whether `Update` is told to run `first` before `then`, by a
-    /// `.before(then)` declared on one of `first`'s systems, or on a system
-    /// chained after one, or through a set those systems run before that is
-    /// itself ordered before `then`. An order declared as `then.after(first)`,
-    /// on a set holding `first`, or as `(first, then).chain()` is not
-    /// followed: this answers false for it.
-    fn runs_before<A, B, MA, MB>(app: &App, first: A, then: B) -> bool
-    where
-        A: IntoSystemSet<MA>,
-        B: IntoSystemSet<MB>,
-    {
-        use bevy::ecs::schedule::graph::Direction;
-        use bevy::ecs::schedule::{InternedSystemSet, NodeId};
-
-        let schedules = app.world().resource::<Schedules>();
-        let graph = schedules.get(Update).unwrap().graph();
-        let set = |set: InternedSystemSet| graph.system_sets.get_key(set).unwrap();
-        let first = first.into_system_set().intern();
-        let then = NodeId::Set(set(then.into_system_set().intern()));
-        let dependency = graph.dependency().graph();
-        let mut stack: Vec<NodeId> = graph
-            .systems_in_set(first)
-            .unwrap()
-            .iter()
-            .map(|&system| NodeId::System(system))
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        while let Some(node) = stack.pop() {
-            if node == then {
-                return true;
-            }
-            if seen.insert(node) {
-                stack.extend(dependency.neighbors_directed(node, Direction::Outgoing));
-            }
+        for order in orders {
+            let mut app = sent_again_as_it_opens(order, false);
+            // Noticed first, the board sent again has begun loading, and the
+            // reload is let go of unopened.
+            let turn_view = app.world().resource::<turn_view::TurnView>();
+            let opened = turn_view.has_opened();
+            assert_eq!(opened, order == "after", "noticed {order}: opened");
+            assert!(
+                !opened || turn_view.is_pending(),
+                "noticed {order}: the reload opened without its mark",
+            );
+            // The board that opened, or not, is let go of and hands over.
+            app.world_mut()
+                .run_system_cached(turn_view::hand_turn_to_reload)
+                .unwrap();
+            let reloaded = app.world().get_resource::<ReloadedLiveMatch>();
+            let handed_on = if opened {
+                // What it showed: its own turn, still to frame, the camera
+                // taken as it came.
+                reloaded.is_some_and(|reloaded| {
+                    reloaded.turn_before == Some(PlayerId::from("me"))
+                        && reloaded.turn_pending
+                        && reloaded.taken_as_turn_came
+                })
+            } else {
+                // The mark it never took, whole.
+                reloaded.is_some_and(|reloaded| {
+                    reloaded.turn_before == Some(PlayerId::from("rival"))
+                        && reloaded.camera_taken
+                        && reloaded.taken_as_turn_came
+                })
+            };
+            assert!(
+                handed_on && reloaded.is_some_and(|reloaded| reloaded.for_board == 1),
+                "noticed {order}: the board sent again is marked with what the \
+                 player had: {reloaded:?}",
+            );
         }
-        false
+
+        // A watcher's board takes the mark only when it is the board the
+        // game was entered on; noticed first, the board sent again keeps
+        // it. Either way the next board has the camera the watcher took.
+        for order in orders {
+            let mut app = sent_again_as_it_opens(order, true);
+            let kept = app
+                .world()
+                .resource::<crate::features::camera::CameraTaken>()
+                .is_taken();
+            assert_eq!(kept, order == "after", "watching, noticed {order}: kept");
+            app.world_mut()
+                .run_system_cached(turn_view::hand_turn_to_reload)
+                .unwrap();
+            let reloaded = app.world().get_resource::<ReloadedLiveMatch>();
+            assert!(
+                reloaded.is_some_and(|reloaded| reloaded.for_board == 1 && reloaded.camera_taken),
+                "watching, noticed {order}: the board sent again is marked with \
+                 the camera taken: {reloaded:?}",
+            );
+        }
     }
 
     #[test]

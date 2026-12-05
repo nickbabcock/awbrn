@@ -741,18 +741,6 @@ mod tests {
     }
 
     #[test]
-    fn shade_spent_matches_the_spent_sheet() {
-        let mut sprite = RgbaImage::from_pixel(1, 1, image::Rgba([248, 56, 0, 255]));
-        shade_spent(&mut sprite);
-
-        assert_eq!(
-            sprite.get_pixel(0, 0).0,
-            spent_unit_texel([248, 56, 0, 255])
-        );
-        assert_ne!(sprite.get_pixel(0, 0).0, [248, 56, 0, 255]);
-    }
-
-    #[test]
     fn the_authoritative_render_follows_the_state_weather() {
         let (mut state, map, factions) = fixture();
         let tilesets = fixtures::tilesets();

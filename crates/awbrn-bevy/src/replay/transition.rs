@@ -632,6 +632,7 @@ pub enum TransitionApplyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use awbrn_types::Weather;
 
     #[test]
     fn sync_capture_progress_counts_down_from_the_authoritative_value() {
@@ -653,5 +654,42 @@ mod tests {
                 .map(|progress| progress.value()),
             Some(5)
         );
+    }
+
+    /// New weather redraws every tile, which restarts every building's
+    /// animation, so a step in the weather already shown leaves the resource
+    /// untouched.
+    #[test]
+    fn a_step_marks_the_weather_changed_only_when_it_changes() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/movement/infantry-plain-move.json"
+        ))
+        .unwrap();
+        let state: awvm::semantic::State =
+            serde_json::from_value(fixture["initial_state"].clone()).unwrap();
+        let mut post = awvm::semantic::observe(
+            &awvm::semantic::AwbwVisibility,
+            &state,
+            &state.turn.active_player,
+        )
+        .unwrap();
+        let mut world = World::new();
+        world.init_resource::<CurrentWeather>();
+
+        for (weather, changed) in [
+            (Weather::Clear, false),
+            (Weather::Snow, true),
+            (Weather::Snow, false),
+        ] {
+            post.weather.kind = weather;
+            world.clear_trackers();
+            sync_weather(&mut world, &post);
+            assert_eq!(world.resource::<CurrentWeather>().weather(), weather);
+            assert_eq!(
+                world.is_resource_changed::<CurrentWeather>(),
+                changed,
+                "{weather:?}"
+            );
+        }
     }
 }

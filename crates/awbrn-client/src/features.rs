@@ -32,6 +32,7 @@ impl Plugin for FeaturesPlugin {
             input::InputPlugin,
             visibility::VisibilityPlugin,
             player_display::PlayerDisplayPlugin,
+            player_roster::PlayerRosterScopePlugin,
             whole_map::WholeMapPlugin,
         ));
     }

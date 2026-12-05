@@ -1,7 +1,8 @@
+use crate::core::board_scope::BoardScopeExt;
 use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::core::{DrawLayer, VisualFootprint};
-use crate::features::camera::{CameraFlight, CameraSystems};
+use crate::features::camera::CameraFlight;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -135,15 +136,19 @@ pub enum PointerGestureKind {
     DragCancel,
 }
 
-/// The order the three halves of pointer handling must run in.
+/// The order pointer handling runs in, and what reads the view it leaves.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerSet {
     /// Turn raw button, cursor, and touch events into gestures.
     Recognize,
     /// Decide what a drag is for, before anything acts on it.
     Claim,
-    /// Act on whatever was not claimed.
+    /// Act on whatever was not claimed. The camera moves and settles here.
     Consume,
+    /// Read the view the frame settled on: the tile under the pointer, and
+    /// what the page and the picture are told of the view. Each system here
+    /// says in which states it runs.
+    Present,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -245,22 +250,6 @@ impl PointerState {
             ..Self::default()
         }
     }
-}
-
-fn reset_pointer_state(
-    mut state: ResMut<PointerState>,
-    mut owner: ResMut<DragOwner>,
-    mut inspected: ResMut<InspectedTile>,
-    mut panning: ResMut<PanningFinger>,
-    mut hovered: ResMut<HoveredTileState>,
-    mut keyboard_cursor: ResMut<KeyboardCursor>,
-) {
-    state.primary = None;
-    *owner = DragOwner::Camera;
-    inspected.0 = None;
-    panning.0 = None;
-    *hovered = HoveredTileState::default();
-    keyboard_cursor.0 = None;
 }
 
 /// Who owns the drag currently in flight.
@@ -1088,13 +1077,15 @@ pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PointerState>();
         app.init_resource::<PointerIsCoarse>();
-        app.init_resource::<KeyboardCursor>();
-        app.init_resource::<DragOwner>();
-        app.init_resource::<HoveredTileState>();
-        app.init_resource::<InspectedTile>();
-        app.init_resource::<PanningFinger>();
+        // A press, its drag and the tile it reads are the board's, as is the
+        // keyboard's cursor: the next board starts with none.
+        app.init_board_resource::<PointerState>()
+            .init_board_resource::<KeyboardCursor>()
+            .init_board_resource::<DragOwner>()
+            .init_board_resource::<HoveredTileState>()
+            .init_board_resource::<InspectedTile>()
+            .init_board_resource::<PanningFinger>();
         app.add_message::<TileClicked>();
         app.add_message::<PointerGesture>();
         app.add_message::<TapPastMap>();
@@ -1111,6 +1102,8 @@ impl Plugin for InputPlugin {
                 .chain()
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
+        // The camera puts it after itself as well; this holds without it.
+        app.configure_sets(Update, PointerSet::Present.after(PointerSet::Consume));
         app.add_systems(
             Update,
             (
@@ -1129,26 +1122,19 @@ impl Plugin for InputPlugin {
                 .before(PointerSet::Consume)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
+        // The tile under a panning finger is read first, as the cursor and
+        // the readout show it.
         app.add_systems(
             Update,
-            read_tile_under_panning_finger
-                .after(CameraSystems::Settle)
-                .run_if(in_state(crate::core::AppState::InGame)),
-        );
-        app.add_systems(
-            Update,
-            update_tile_cursor
-                .after(CameraSystems::Settle)
-                .after(read_tile_under_panning_finger)
-                .run_if(in_state(crate::core::AppState::InGame)),
-        );
-        app.add_systems(
-            Update,
-            emit_tile_hover_changed
-                .after(ClientProjectionSet::DerivePresentation)
-                .after(PointerSet::Recognize)
-                .after(CameraSystems::Settle)
-                .after(read_tile_under_panning_finger)
+            (
+                read_tile_under_panning_finger,
+                (
+                    update_tile_cursor,
+                    emit_tile_hover_changed.after(ClientProjectionSet::DerivePresentation),
+                ),
+            )
+                .chain()
+                .in_set(PointerSet::Present)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -1158,10 +1144,6 @@ impl Plugin for InputPlugin {
                 .in_set(PointerSet::Consume)
                 .run_if(in_state(crate::core::GameMode::Replay)),
         );
-        app.add_systems(OnExit(crate::core::AppState::InGame), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Game), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Replay), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Editor), reset_pointer_state);
     }
 }
 
@@ -1683,6 +1665,42 @@ mod tests {
         app.update();
     }
 
+    /// A press under way, the drag's owner, the tile a finger read and the
+    /// readout told of it, and the keyboard's cursor are the board's: none
+    /// of them outlives it.
+    #[test]
+    fn what_the_pointer_held_is_forgotten_with_the_board() {
+        let (mut app, _) = panning_app();
+        finger(&mut app, TouchPhase::Started, Vec2::new(200.0, 150.0));
+        app.world_mut().resource_mut::<InspectedTile>().0 = Some(Pos::new(2, 2));
+        app.update();
+        let world = app.world_mut();
+        *world.resource_mut::<DragOwner>() = DragOwner::Unit;
+        world.resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 1));
+        world.resource_mut::<PanningFinger>().0 = Some(Vec2::ONE);
+        assert!(world.resource::<PointerState>().pressing());
+        assert_ne!(
+            world.resource::<HoveredTileState>().current,
+            HoverKey::default()
+        );
+
+        world
+            .resource_mut::<NextState<crate::core::AppState>>()
+            .set(crate::core::AppState::Loading);
+        app.update();
+
+        let world = app.world();
+        assert!(!world.resource::<PointerState>().pressing());
+        assert_eq!(*world.resource::<DragOwner>(), DragOwner::Camera);
+        assert_eq!(world.resource::<KeyboardCursor>().0, None);
+        assert_eq!(world.resource::<PanningFinger>().0, None);
+        assert_eq!(world.resource::<InspectedTile>().0, None);
+        assert_eq!(
+            world.resource::<HoveredTileState>().current,
+            HoverKey::default()
+        );
+    }
+
     /// The tile under a point on the canvas, as the board draws it now.
     fn tile_under(app: &mut App, position: Vec2) -> Option<Pos> {
         app.world_mut()
@@ -1742,10 +1760,16 @@ mod tests {
     }
 
     /// Past the map's edge the board stops following the finger all the way,
-    /// and the readout reads the tile the finger has come to.
+    /// and the readout reads the tile the finger has come to, said in the
+    /// frame it comes to it.
     #[test]
     fn a_finger_pulling_the_board_past_its_edge_reads_the_tile_under_it() {
-        let (mut app, _) = panning_app();
+        let (mut app, events) = panning_app();
+        let said = || {
+            let events = events.lock().unwrap();
+            let last = events.last()?.tile.as_ref()?;
+            Some(Pos::new(last.x, last.y))
+        };
         // The map's left edge just out of view.
         let near_edge = {
             let game_map = app.world().resource::<GameMap>();
@@ -1764,6 +1788,7 @@ mod tests {
             let under = tile_under(&mut app, at);
             if under.is_some() {
                 assert_eq!(inspected(&app), under, "finger at {at}");
+                assert_eq!(said(), under, "said with the finger at {at}");
             }
             tiles.extend(inspected(&app));
         }
@@ -1840,7 +1865,7 @@ mod tests {
                 }
             })
             .in_set(PointerSet::Consume)
-            .before(CameraSystems::Input),
+            .before(crate::features::camera::CameraSystems::Input),
         );
         let start = Vec2::new(200.0, 150.0);
         finger(&mut app, TouchPhase::Started, start);

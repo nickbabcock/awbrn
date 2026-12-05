@@ -21,8 +21,8 @@ use awvm::semantic::PlayerId;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::core::GameMode;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::{AppState, GameMode};
 use crate::visuals::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
     spawn_segment,
@@ -875,6 +875,15 @@ impl EmittedInspection {
     }
 }
 
+/// End a reading the page was told of as the board is left, which a board
+/// loaded again for the same match does without leaving its mode.
+fn let_go_of_inspection(
+    mut emitted: ResMut<EmittedInspection>,
+    sink: Option<Res<EventSink<UnitInspectionChanged>>>,
+) {
+    emitted.let_go(sink.as_deref());
+}
+
 /// Send the three numbers to the readout.
 ///
 /// The numbers travel with the paint they describe. A legend that named a value
@@ -968,6 +977,7 @@ impl Plugin for InspectionPlugin {
         app.init_resource::<InspectedUnit>()
             .init_resource::<InspectionFields>()
             .init_resource::<EmittedInspection>()
+            .add_systems(OnExit(AppState::InGame), let_go_of_inspection)
             .init_resource::<InspectionTurn>()
             // Its readout says when a step back ended the reading.
             .add_message::<super::SteppedBack>()
@@ -996,7 +1006,7 @@ impl Plugin for InspectionPlugin {
                     .after(super::apply_pending_live_transition)
                     .after(crate::features::input::handle_tile_clicks)
                     .run_if(a_board_is_on_screen)
-                    .run_if(in_state(crate::core::AppState::InGame)),
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(OnExit(crate::core::GameMode::Game), cleanup_inspection)
             .add_systems(OnExit(crate::core::GameMode::Replay), cleanup_inspection);
@@ -1006,7 +1016,6 @@ impl Plugin for InspectionPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::player_roster::PlayerRosterPlayer;
     use crate::modes::play::inspect;
     use crate::modes::play::test_support::*;
     use crate::modes::play::{AttackTargets, PlayUiPhase};
@@ -1258,29 +1267,10 @@ mod tests {
             .resource_mut::<FriendlyFactions>()
             .0
             .insert(PlayerFaction::OrangeStar);
-        let seat = |player_id: &str, faction: PlayerFaction| PlayerRosterPlayer {
-            player_id: PlayerId::from(player_id),
-            user_id: None,
-            turn_order: 0,
-            team: None,
-            eliminated: false,
-            faction,
-            faction_code: String::new(),
-            faction_name: String::new(),
-            co_key: None,
-            co_name: None,
-            tag_co_key: None,
-            tag_co_name: None,
-        };
-        app.insert_resource(PlayerRosterConfig {
-            match_id: 1,
-            map_id: 1,
-            funds_per_property: 1000,
-            players: vec![
-                seat("0", PlayerFaction::OrangeStar),
-                seat("1", PlayerFaction::BlueMoon),
-            ],
-        });
+        app.insert_resource(crate::features::player_roster::seated_roster(&[
+            ("0", PlayerFaction::OrangeStar),
+            ("1", PlayerFaction::BlueMoon),
+        ]));
         let readings = capture::<UnitInspectionChanged>(&mut app);
         let last = |readings: &std::sync::Mutex<Vec<UnitInspectionChanged>>| {
             let readings = readings.lock().unwrap();

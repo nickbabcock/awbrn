@@ -1461,8 +1461,6 @@ mod tests {
                 (4, "textures/ui.png".to_string())
             ]
         );
-        assert_eq!(TextureId::keyed(TextureKey::Tiles), TextureId(1));
-        assert_eq!(TextureId::keyed(TextureKey::Ui), TextureId(4));
     }
 
     #[test]

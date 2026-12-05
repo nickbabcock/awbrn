@@ -815,12 +815,37 @@ mod tests {
     }
 
     #[test]
-    fn a_watcher_follows_every_seat() {
+    fn a_watcher_follows_every_seat_and_has_the_camera_back_each_turn() {
         let mut board = next_move("1362397.zip", 0, false, watched_walk);
         board.app.insert_resource(ReplayViewpoint::Spectator);
         play(&mut board.app, board.seen.clone());
-
         assert_eq!(follows(&mut board.app).len(), 1);
+
+        // A watcher who took the camera has it back as the next seat's turn
+        // begins.
+        board
+            .app
+            .world_mut()
+            .run_system_once(watch_while_others_play)
+            .unwrap();
+        board.app.world_mut().resource_mut::<CameraTaken>().take();
+        let mut next_turn = awvm::semantic::ObservedTransition {
+            post: board.seen.post.clone(),
+            events: Vec::new(),
+        };
+        next_turn.post.turn.active_player = next_turn
+            .post
+            .players
+            .iter()
+            .map(|player| player.id().clone())
+            .find(|seat| *seat != board.mover)
+            .unwrap();
+        board
+            .app
+            .world_mut()
+            .insert_resource(ReplayAdvanceLock::default());
+        play(&mut board.app, next_turn);
+        assert!(!board.app.world().resource::<CameraTaken>().is_taken());
     }
 
     #[test]
@@ -833,22 +858,6 @@ mod tests {
             .unwrap();
         assert!(board.app.world().resource::<CameraTaken>().is_watching());
         board.app.world_mut().resource_mut::<CameraTaken>().take();
-        play(&mut board.app, board.seen.clone());
-
-        assert_eq!(follows(&mut board.app), []);
-    }
-
-    #[test]
-    fn a_move_with_the_whole_map_open_is_not_followed() {
-        let mut board = next_move("1362397.zip", 0, false, watched_walk);
-        board
-            .app
-            .world_mut()
-            .run_system_once(watch_while_others_play)
-            .unwrap();
-        let mut whole_map = crate::features::whole_map::WholeMap::default();
-        whole_map.open(Rect::new(0.0, 0.0, 16.0, 16.0));
-        board.app.insert_resource(whole_map);
         play(&mut board.app, board.seen.clone());
 
         assert_eq!(follows(&mut board.app), []);
@@ -886,86 +895,83 @@ mod tests {
         assert_eq!(follows(&mut mover_seat.app).len(), 1);
     }
 
-    #[test]
-    fn a_backlog_found_on_coming_back_is_caught_up_on_without_the_camera() {
-        let mut board = next_move("1362397.zip", 0, false, watched_walk);
+    /// The board comes back to a frame `gap` after its last, with
+    /// `transitions` queued, and notices whether it was away.
+    fn come_back_after(
+        app: &mut App,
+        gap: Duration,
+        transitions: impl IntoIterator<Item = awvm::semantic::ObservedTransition>,
+    ) {
+        let mut pending = app.world_mut().resource_mut::<PendingLiveTransitions>();
+        for transition in transitions {
+            pending.push(transition);
+        }
+        let mut time = Time::<bevy::time::Real>::default();
+        let start = time.startup();
+        time.update_with_instant(start);
+        time.update_with_instant(start + gap);
+        app.insert_resource(time);
+        app.world_mut().run_system_once(notice_backlog).unwrap();
+    }
+
+    /// A move with the moves queued behind it, `queued` in all.
+    fn move_and_after(board: &NextMove, queued: usize) -> Vec<awvm::semantic::ObservedTransition> {
         let filler = awvm::semantic::ObservedTransition {
             post: board.seen.post.clone(),
             events: Vec::new(),
         };
-        {
-            let mut pending = board
+        std::iter::once(board.seen.clone())
+            .chain(std::iter::repeat_n(filler, queued - 1))
+            .collect()
+    }
+
+    /// More than [`BACKLOG`] moves found by a board back from being away are
+    /// caught up on without the camera; as many found by a board that never
+    /// went away, as a server's seat sends its whole turn, or no more than
+    /// that found on coming back, are followed.
+    #[test]
+    fn a_backlog_found_on_coming_back_is_caught_up_on_without_the_camera() {
+        let frame = Duration::from_millis(16);
+        for (gap, queued, followed) in [
+            (AWAY, BACKLOG + 1, false),
+            (frame, BACKLOG + 1, true),
+            (AWAY, BACKLOG, true),
+        ] {
+            let mut board = next_move("1362397.zip", 0, false, watched_walk);
+            if !followed {
+                // A move skimmed just before the page was hidden.
+                let world = board.app.world_mut();
+                crate::modes::replay::beats::follow_watched_step(vec![Pos::new(0, 0)], world);
+                crate::modes::replay::beats::follow_watched_step(vec![Pos::new(1, 1)], world);
+                follows(&mut board.app);
+            }
+            let transitions = move_and_after(&board, queued);
+            come_back_after(&mut board.app, gap, transitions);
+            if !followed {
+                assert!(
+                    !board
+                        .app
+                        .world()
+                        .resource::<crate::modes::replay::beats::ReplayFollow>()
+                        .is_pending(),
+                    "the skimmed move is not gone to during the catch-up"
+                );
+            }
+            board
                 .app
                 .world_mut()
-                .resource_mut::<PendingLiveTransitions>();
-            pending.push(board.seen.clone());
-            for _ in 0..BACKLOG {
-                pending.push(filler.clone());
-            }
+                .run_system_once(apply_pending_live_transition)
+                .unwrap();
+            assert_eq!(
+                follows(&mut board.app).len(),
+                usize::from(followed),
+                "{queued} queued after {gap:?}"
+            );
+            assert_eq!(
+                board.app.world().resource::<LiveFollow>().playing.is_some(),
+                followed
+            );
         }
-        // A frame a second and more after the last, as a page shown again.
-        let mut time = Time::<bevy::time::Real>::default();
-        let start = time.startup();
-        time.update_with_instant(start);
-        time.update_with_instant(start + AWAY);
-        board.app.insert_resource(time);
-        // A move skimmed just before the page was hidden.
-        let world = board.app.world_mut();
-        crate::modes::replay::beats::follow_watched_step(vec![Pos::new(0, 0)], world);
-        crate::modes::replay::beats::follow_watched_step(vec![Pos::new(1, 1)], world);
-        follows(&mut board.app);
-        board
-            .app
-            .world_mut()
-            .run_system_once(notice_backlog)
-            .unwrap();
-        assert!(board.app.world().resource::<LiveFollow>().is_catching_up());
-        assert!(
-            !board
-                .app
-                .world()
-                .resource::<crate::modes::replay::beats::ReplayFollow>()
-                .is_pending(),
-            "the skimmed move is not gone to during the catch-up"
-        );
-
-        board
-            .app
-            .world_mut()
-            .run_system_once(apply_pending_live_transition)
-            .unwrap();
-        assert_eq!(follows(&mut board.app), []);
-        assert_eq!(board.app.world().resource::<LiveFollow>().playing, None);
-
-        // A queue as long, found by a board that never went away, as a
-        // server's seat sends its whole turn, is followed.
-        let mut watched = next_move("1362397.zip", 0, false, watched_walk);
-        {
-            let mut pending = watched
-                .app
-                .world_mut()
-                .resource_mut::<PendingLiveTransitions>();
-            pending.push(watched.seen.clone());
-            for _ in 0..BACKLOG {
-                pending.push(filler.clone());
-            }
-        }
-        let mut time = Time::<bevy::time::Real>::default();
-        let start = time.startup();
-        time.update_with_instant(start);
-        time.update_with_instant(start + Duration::from_millis(16));
-        watched.app.insert_resource(time);
-        watched
-            .app
-            .world_mut()
-            .run_system_once(notice_backlog)
-            .unwrap();
-        watched
-            .app
-            .world_mut()
-            .run_system_once(apply_pending_live_transition)
-            .unwrap();
-        assert_eq!(follows(&mut watched.app).len(), 1);
     }
 
     /// The catch-up ends with the backlog found: the move after it is
@@ -977,25 +983,11 @@ mod tests {
             post: board.seen.post.clone(),
             events: Vec::new(),
         };
-        {
-            let mut pending = board
-                .app
-                .world_mut()
-                .resource_mut::<PendingLiveTransitions>();
-            for _ in 0..=BACKLOG {
-                pending.push(filler.clone());
-            }
-        }
-        let mut time = Time::<bevy::time::Real>::default();
-        let start = time.startup();
-        time.update_with_instant(start);
-        time.update_with_instant(start + AWAY);
-        board.app.insert_resource(time);
-        board
-            .app
-            .world_mut()
-            .run_system_once(notice_backlog)
-            .unwrap();
+        come_back_after(
+            &mut board.app,
+            AWAY,
+            std::iter::repeat_n(filler, BACKLOG + 1),
+        );
         for _ in 0..=BACKLOG {
             assert!(board.app.world().resource::<LiveFollow>().is_catching_up());
             board
@@ -1053,13 +1045,14 @@ mod tests {
         );
         // Steps this close together are skimmed: the camera goes to the
         // last once they stop.
-        let gone_to = follows(&mut board.app).len() == 1
-            || board
+        assert_eq!(follows(&mut board.app), []);
+        assert!(
+            board
                 .app
                 .world()
                 .resource::<crate::modes::replay::beats::ReplayFollow>()
-                .is_pending();
-        assert!(gone_to);
+                .is_pending()
+        );
     }
 
     /// A seat that leaves off another's turn made that move: the viewer's own
@@ -1134,11 +1127,19 @@ mod tests {
         });
         world.init_resource::<ReloadedLiveMatch>();
         world.run_system_cached(forget_live_follow).unwrap();
+        assert_eq!(world.resource::<LiveFollow>().stopped, None);
+        // The turn goes with the board too, whichever is handed over first.
+        let mut turn_view = super::super::turn_view::TurnView::default();
+        turn_view.open();
+        world.insert_resource(turn_view);
+        world.init_resource::<crate::features::camera::CameraTaken>();
+        world
+            .run_system_cached(super::super::turn_view::hand_turn_to_reload)
+            .unwrap();
         assert_eq!(
             world.resource::<ReloadedLiveMatch>().follow_stopped,
             Some(board.mover.clone())
         );
-        assert_eq!(world.resource::<LiveFollow>().stopped, None);
 
         // Back on the same turn, it is stopped again.
         let mut on_turn = board.seen.post.clone();

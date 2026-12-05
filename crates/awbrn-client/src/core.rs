@@ -1,6 +1,8 @@
+pub(crate) mod board_scope;
 pub mod coords;
 pub mod view;
 
+use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
 use bevy::prelude::*;
@@ -112,7 +114,11 @@ impl Plugin for CorePlugin {
             .init_state::<GameMode>()
             .add_sub_state::<LoadingState>()
             .init_resource::<view::Viewport>()
-            .init_resource::<view::ViewTransform>()
+            // The next match opens at the view a first board opens at, its
+            // scale as well as its place, rather than where, and as near, the
+            // last was looked at: from the whole map, say, a board the page
+            // opens at no scale of its own would stay at the whole map.
+            .init_match_resource::<view::ViewTransform>()
             .init_resource::<view::PointerPosition>()
             .add_message::<view::PointerMoved>()
             .add_message::<view::PointerInput>()

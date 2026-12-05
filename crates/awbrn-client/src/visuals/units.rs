@@ -798,29 +798,13 @@ mod tests {
     #[test]
     fn a_spent_unit_takes_its_display_faction() {
         use crate::features::player_display::PlayerDisplayFactionOverrides;
-        use crate::features::player_roster::{PlayerRosterConfig, PlayerRosterPlayer};
         use awvm::semantic::PlayerId;
 
         let mut app = unit_render_test_app();
-        app.insert_resource(PlayerRosterConfig {
-            match_id: 1,
-            map_id: 1,
-            funds_per_property: 1000,
-            players: vec![PlayerRosterPlayer {
-                player_id: PlayerId::from("1"),
-                user_id: None,
-                turn_order: 1,
-                team: None,
-                eliminated: false,
-                faction: PlayerFaction::GreenEarth,
-                faction_code: "ge".to_string(),
-                faction_name: "Green Earth".to_string(),
-                co_key: None,
-                co_name: None,
-                tag_co_key: None,
-                tag_co_name: None,
-            }],
-        });
+        app.insert_resource(crate::features::player_roster::seated_roster(&[(
+            "1",
+            PlayerFaction::GreenEarth,
+        )]));
         let mut overrides = PlayerDisplayFactionOverrides::default();
         overrides.set(PlayerId::from("1"), Some(PlayerFaction::BlueMoon));
         app.insert_resource(overrides);
