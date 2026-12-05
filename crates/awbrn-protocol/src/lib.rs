@@ -1,6 +1,6 @@
 //! Types shared by both ends of the browser/server wire contract.
 
-use awbrn_map::Pos;
+use awbrn_map::Tile;
 use serde::{Deserialize, Serialize};
 
 /// An action to perform after a unit moves.
@@ -12,11 +12,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PostMoveAction {
     /// Attack a target at the given position.
-    Attack {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        target: Pos,
-    },
+    Attack { target: Tile },
     /// Begin or continue capturing the building at the destination.
     Capture,
     /// Load into a transport at the destination.
@@ -25,12 +21,7 @@ pub enum PostMoveAction {
     ///
     /// New clients use the standalone unload command. This variant remains so
     /// the server can replay stored matches from before that command existed.
-    Unload {
-        cargo_id: u64,
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
-    },
+    Unload { cargo_id: u64, position: Tile },
     /// Supply adjacent friendly units.
     Supply,
     /// Repair and resupply one adjacent friendly unit.
@@ -42,11 +33,7 @@ pub enum PostMoveAction {
     /// Join with a friendly unit of the same type at the destination.
     Join { target_id: u64 },
     /// Launch the missile silo at the destination at a target tile.
-    Launch {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        target: Pos,
-    },
+    Launch { target: Tile },
     /// Self-destruct after moving.
     Explode,
     /// End the unit's turn without a further action.

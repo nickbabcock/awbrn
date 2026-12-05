@@ -7,7 +7,7 @@
 //! a commander hides stay with the team that owns them, and a watcher reads
 //! the match the same way whichever seat they would favor.
 
-use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos, Tile};
 use awbrn_server::{
     Co, GameCommand, GameServer, GameSetup, MatchReview, ObservedStep, PlayerId, PlayerSetup,
     PostMoveAction, ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
@@ -144,17 +144,17 @@ fn conceal_army(
     let commands = [
         GameCommand::MoveUnit {
             unit_id: army.sub,
-            path: vec![at(SUB)],
+            path: vec![at(SUB).into()],
             action: Some(PostMoveAction::Hide),
         },
         GameCommand::MoveUnit {
             unit_id: army.stealth,
-            path: vec![at(STEALTH)],
+            path: vec![at(STEALTH).into()],
             action: Some(PostMoveAction::Hide),
         },
         GameCommand::MoveUnit {
             unit_id: army.cargo,
-            path: vec![at(CARGO), at(APC)],
+            path: vec![at(CARGO).into(), at(APC).into()],
             action: Some(PostMoveAction::Load {
                 transport_id: army.apc.0,
             }),
@@ -394,12 +394,12 @@ fn move_hidden_units(
         let moves = [
             GameCommand::MoveUnit {
                 unit_id: army.sub,
-                path: vec![side(army, SUB), sub_dive_route(army)],
+                path: vec![side(army, SUB).into(), sub_dive_route(army).into()],
                 action: None,
             },
             GameCommand::MoveUnit {
                 unit_id: army.stealth,
-                path: vec![side(army, STEALTH), stealth_route(army)],
+                path: vec![side(army, STEALTH).into(), stealth_route(army).into()],
                 action: None,
             },
             GameCommand::EndTurn,
@@ -668,7 +668,7 @@ fn a_watcher_sees_a_trapped_move_as_a_short_one() {
         orange.player,
         GameCommand::MoveUnit {
             unit_id: orange.apc,
-            path,
+            path: path.into_iter().map(Tile::from).collect(),
             action: None,
         },
     );
@@ -728,8 +728,10 @@ fn a_watcher_is_not_shown_a_hidden_attacker() {
         orange.player,
         GameCommand::MoveUnit {
             unit_id: orange.stealth,
-            path,
-            action: Some(PostMoveAction::Attack { target }),
+            path: path.into_iter().map(Tile::from).collect(),
+            action: Some(PostMoveAction::Attack {
+                target: target.into(),
+            }),
         },
     );
 
@@ -789,7 +791,7 @@ fn a_watcher_is_not_shown_what_a_seat_detects() {
         orange.player,
         GameCommand::MoveUnit {
             unit_id: orange.sub,
-            path: (from.x..=beside.x).map(|x| Pos::new(x, 0)).collect(),
+            path: (from.x..=beside.x).map(|x| Tile::new(x, 0)).collect(),
             action: None,
         },
     );
@@ -847,7 +849,7 @@ fn every_watcher_path_answers_by_the_one_rule() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: army.cargo,
-                path: vec![CARGO, Pos::new(3, 1)],
+                path: vec![CARGO.into(), Tile::new(3, 1)],
                 action: Some(PostMoveAction::Wait),
             },
         );

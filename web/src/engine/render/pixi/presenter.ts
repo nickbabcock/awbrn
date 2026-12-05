@@ -7,7 +7,7 @@
  * WebGL, so a last pass lays the scene over the clear color and encodes it
  * to the canvas, opaque, as Bevy's canvas is.
  *
- * A prescaled scene (the draw list view's `prescale`) is drawn into a
+ * A prescaled scene (the draw list view's `prescaled`) is drawn into a
  * target of its own instead, a texel a pixel, which the last pass filters
  * onto the canvas in linear light, as Bevy's sharp view
  * (crates/awbrn-client/src/sharp_view.rs and sharp_view/filter.wgsl) does.

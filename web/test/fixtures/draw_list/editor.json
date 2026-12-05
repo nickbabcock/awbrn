@@ -6,7 +6,7 @@
         {"type":"reset"},
         {"filter":"nearest","id":1,"key":"textures/tiles.png","type":"textureKey"},
         {"filter":"nearest","id":4,"key":"textures/ui.png","type":"textureKey"},
-        {"origin":[640.0,360.0],"prescale":0,"scale":4.0,"scaleFactor":1.0,"type":"view"},
+        {"origin":[640,360],"scale":4.0,"type":"view"},
         {"clearColor":[0.03921568766236305,0.06666667014360428,0.1568627506494522,1.0],"type":"globals"}
       ],
       "nodes": [
@@ -158,6 +158,6 @@
       "4": {"filter":"nearest","key":"textures/ui.png"},
       "5": {"filter":"linear","hash":"98fe904b96e0c007","height":2,"width":2}
     },
-    "view": {"origin":[640.0,360.0],"prescale":0,"scale":4.0,"scaleFactor":1.0}
+    "view": {"origin":[640,360],"scale":4.0}
   }
 }

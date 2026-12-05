@@ -302,10 +302,12 @@ pub fn check(app: &mut App) {
     }
     let viewport = world.resource::<Viewport>();
     let sent = model.view.expect("a view is sent");
-    assert_eq!(sent.scale, 1.0 / projection.scale);
-    let origin = viewport.center() + Vec2::new(-camera.x, camera.y) * sent.scale;
-    assert!((Vec2::from_array(sent.origin) - origin).length() < 1e-3);
-    assert_eq!(sent.scale_factor, viewport.scale_factor);
+    // The draw list speaks in device pixels.
+    let scale = 1.0 / projection.scale;
+    assert_eq!(sent.scale, scale * viewport.scale_factor);
+    let origin =
+        (viewport.center() + Vec2::new(-camera.x, camera.y) * scale) * viewport.scale_factor;
+    assert_eq!(sent.origin, origin.round().as_ivec2().to_array());
     let clear = world.resource::<ClearColor>().0.to_srgba().to_f32_array();
     assert_eq!(model.globals.map(|g| g.clear_color), Some(clear));
 }
@@ -624,7 +626,7 @@ fn the_draw_list_keeps_up_frame_by_frame() {
     edit(
         &mut app,
         [EditorCommand::Paint {
-            position: Pos::new(3, 4),
+            position: Tile::new(3, 4),
         }],
     );
     hover(&mut app, Some(Pos::new(5, 5)));
@@ -982,7 +984,7 @@ fn the_web_applier_fixture_is_up_to_date() {
     edit(
         &mut app,
         [EditorCommand::Paint {
-            position: Pos::new(1, 1),
+            position: Tile::new(1, 1),
         }],
     );
     app.world_mut().write_message(CameraCommand::CenterOn {
@@ -1004,7 +1006,7 @@ fn the_web_applier_fixture_is_up_to_date() {
                 brush: Brush::EraseUnit,
             },
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
         ],
     );

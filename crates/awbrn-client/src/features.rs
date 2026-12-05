@@ -14,8 +14,8 @@ pub use event_bus::{
     InspectedSight, InspectedUnitReadout, MapDimensions, MoveCommandRequested, NewDay,
     PlayerRosterEntry, PlayerRosterSnapshot, PlayerRosterStats, PostMoveAction, ProductionOption,
     ProductionOptionsChanged, ProductionSite, ReplayLoaded, ReplayLoadedPlayer, TileHoverChanged,
-    TileSelected, UnitActionOption, UnitActionsChanged, UnitBuilt, UnitInspectionChanged,
-    UnitMoved, UnitOrder, UnloadCommandRequested,
+    TileSelected, UnitActionOption, UnitActionsChanged, UnitInspectionChanged, UnitOrder,
+    UnloadCommandRequested,
 };
 pub use input::{SelectedTile, TileCursor};
 

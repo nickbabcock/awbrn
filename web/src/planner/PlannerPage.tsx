@@ -726,7 +726,7 @@ export function PlannerPage() {
           site={productionSite}
         />
       )}
-      {unitActions === null || unitActions.destination === undefined ? null : (
+      {unitActions === null ? null : (
         <UnitActionMenu
           aim={unitActions.aim ?? undefined}
           anchor={unitActions.anchor ?? press}

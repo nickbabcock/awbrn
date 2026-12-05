@@ -16,7 +16,7 @@ import {
 import type { Renderer } from "pixi.js";
 import type { DrawBackend } from "../draw_list/applier.ts";
 import { linearTint } from "../draw_list/color.ts";
-import { nodeMatrix, prescaledTarget, tiledNode } from "../draw_list/geometry.ts";
+import { nodeMatrix, tiledNode } from "../draw_list/geometry.ts";
 import type { TiledPlacement } from "../draw_list/geometry.ts";
 import { DrawFlags, WHITE_TEXTURE } from "../draw_list/protocol.ts";
 import type {
@@ -390,29 +390,18 @@ export class PixiBackend implements DrawBackend {
   #placeWorld(): void {
     const view = this.#view;
     if (!view) return;
-    const { origin, scale, scaleFactor, prescale } = view;
-    // Whole device pixels from the canvas's corner, as the draw list
-    // promises, so texels land on pixels as they do in Bevy. The camera
-    // snaps to them in f32, so the product is rounded to the pixel it means,
-    // as the prescaled target's origin is.
-    const canvasOrigin: [number, number] = [
-      Math.round(origin[0] * scaleFactor),
-      Math.round(origin[1] * scaleFactor),
-    ];
-    const { width, height } = this.renderer;
-    const target =
-      prescale > 0
-        ? prescaledTarget(width, height, canvasOrigin, scale * scaleFactor, prescale)
-        : undefined;
+    // Device pixels, whole where the draw list promises them, so texels land
+    // on pixels as they do in Bevy, which draws into the same target.
+    const { origin, scale, prescaled } = view;
     // WebGL2 promises only 2048 pixels a side, where Bevy's WebGPU promises
     // 8192: a target past this renderer's own limit is drawn straight.
-    if (target && Math.max(target.width, target.height) <= this.#maxTextureSize) {
-      this.#world.position.set(target.origin[0], target.origin[1]);
-      this.#world.scale.set(prescale);
-      this.#presenter.setSharp(target);
+    if (prescaled && Math.max(prescaled.width, prescaled.height) <= this.#maxTextureSize) {
+      this.#world.position.set(prescaled.origin[0], prescaled.origin[1]);
+      this.#world.scale.set(prescaled.scale);
+      this.#presenter.setSharp(prescaled);
     } else {
-      this.#world.position.set(canvasOrigin[0], canvasOrigin[1]);
-      this.#world.scale.set(scale * scaleFactor);
+      this.#world.position.set(origin[0], origin[1]);
+      this.#world.scale.set(scale);
       this.#presenter.setSharp(null);
     }
   }

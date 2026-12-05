@@ -25,7 +25,7 @@
 //! case therefore rebuilds its server in setup, which both harnesses exclude
 //! from the measurement.
 
-use awbrn_map::{AwbrnMap, AwbwMap, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, AwbwMap, Dimensions, Pos, Tile};
 use awbrn_server::{
     GameCommand, GameServer, GameSetup, PlayerId, PlayerSetup, PostMoveAction, state_from_setup,
 };
@@ -266,7 +266,7 @@ pub enum Kind {
 pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
     let mut server = server(players, fog);
     let player = PlayerId(0);
-    let path: Vec<Pos> = MOVER_PATH.iter().map(|(x, y)| Pos::new(*x, *y)).collect();
+    let path: Vec<Tile> = MOVER_PATH.iter().map(|&(x, y)| Tile::new(x, y)).collect();
 
     let command = match kind {
         Kind::Move => GameCommand::MoveUnit {
@@ -280,7 +280,9 @@ pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
             GameCommand::MoveUnit {
                 unit_id: awbrn_server::ServerUnitId(1),
                 path,
-                action: Some(PostMoveAction::Attack { target }),
+                action: Some(PostMoveAction::Attack {
+                    target: target.into(),
+                }),
             }
         }
         Kind::EndTurn => GameCommand::EndTurn,

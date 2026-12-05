@@ -1766,7 +1766,6 @@ fn compute_board_view(
         max_scale: limits.max,
         touch_floor_scale: touch_floor_scale(),
         whole_map: false,
-        whole_map_asks: 0,
         view: TileRect {
             x: origin.x,
             y: origin.y,
@@ -2459,9 +2458,7 @@ fn apply_camera_commands(
             }
             CameraCommand::FitBoard | CameraCommand::FitNewBoard => {
                 *gesture = ZoomGesture::default();
-                if request == CameraCommand::FitBoard {
-                    whole_map.count_ask();
-                } else {
+                if request == CameraCommand::FitNewBoard {
                     // A board of a new shape has no view to go back to: the
                     // one left, and its outline, were on the old board.
                     view_to_restore.0 = None;
@@ -3200,7 +3197,6 @@ fn emit_board_view(
         return;
     };
     view.whole_map = whole_map.is_open();
-    view.whole_map_asks = whole_map.asks();
     if sent.0 == Some(view) {
         return;
     }
@@ -4165,9 +4161,8 @@ mod tests {
         send(&mut app, CameraCommand::FitBoard);
         assert!(app.world().resource::<WholeMap>().is_open());
         send(&mut app, CameraCommand::FitBoard);
-        // Both asks were taken; Back still goes to the view left first.
-        assert_eq!(app.world().resource::<WholeMap>().asks(), 2);
 
+        // Back still goes to the view left first.
         send(&mut app, CameraCommand::RestoreView);
         assert_eq!(camera_pose(&mut app), left);
         assert!(!app.world().resource::<WholeMap>().is_open());
@@ -5233,10 +5228,9 @@ mod tests {
     }
 
     /// Whole map and a zoom handled in one frame: the whole map closes in
-    /// the frame it opened, so the view never says it is open, and the ask
-    /// it took is what tells the page its press was answered.
+    /// the frame it opened, so the view never says it is open.
     #[test]
-    fn whole_map_and_a_zoom_in_one_frame_count_the_ask() {
+    fn whole_map_and_a_zoom_in_one_frame_never_say_it_is_open() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sink_sent = Arc::clone(&sent);
         let mut app = in_game_camera_app(test_viewport(400, 300));
@@ -5258,7 +5252,6 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert!(sent.iter().all(|view| !view.whole_map), "{sent:?}");
         let last = sent.last().unwrap();
-        assert_eq!(last.whole_map_asks, before.whole_map_asks + 1);
         assert!(last.scale > last.fit_scale);
         assert!(!app.world().resource::<WholeMap>().is_open());
     }
@@ -6512,7 +6505,6 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
 
         let mut expected = WholeMap::default();
-        expected.count_ask();
         expected.open(Rect::from_center_size(
             looking.center,
             Vec2::new(800.0, 600.0) / 2.0,

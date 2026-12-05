@@ -386,7 +386,7 @@ pub(super) fn offered_unloads(app: &App) -> Vec<(u32, Vec<Pos>)> {
         .iter()
         .filter_map(|option| match &option.action {
             UnitOrder::Unload { cargo_id, tiles } => {
-                let mut tiles = tiles.clone();
+                let mut tiles: Vec<_> = tiles.iter().copied().map(Pos::from).collect();
                 tiles.sort();
                 Some((*cargo_id, tiles))
             }

@@ -1,4 +1,4 @@
-use awbrn_map::Pos;
+use awbrn_map::{Pos, Tile};
 pub use awbrn_protocol::PostMoveAction;
 pub use awvm::commander::PowerLevel;
 use awvm::event::AttackTarget;
@@ -18,9 +18,7 @@ pub enum GameCommand {
         unit_id: ServerUnitId,
         /// Full path from current position to destination (inclusive of both endpoints).
         /// Used for fuel consumption and client animation.
-        #[cfg_attr(feature = "typescript", tsify(type = "{ x: number; y: number }[]"))]
-        #[serde(with = "awbrn_map::xy::vec")]
-        path: Vec<Pos>,
+        path: Vec<Tile>,
         /// Action to perform after arriving at the destination. Left out
         /// when there is none, as the host has always written it to a
         /// match's log.
@@ -30,9 +28,7 @@ pub enum GameCommand {
     },
     /// Build a new unit at a production facility.
     Build {
-        #[cfg_attr(feature = "typescript", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
         unit_type: awvm::ruleset::UnitKind,
     },
     /// Unload one carried unit without moving or spending its transport.
@@ -41,9 +37,7 @@ pub enum GameCommand {
         transport_id: ServerUnitId,
         #[cfg_attr(feature = "typescript", tsify(type = "number"))]
         cargo_id: ServerUnitId,
-        #[cfg_attr(feature = "typescript", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
     },
     /// Remove one owned unit from the board without compensation.
     DeleteUnit {
@@ -104,7 +98,7 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
     let unmapped = |command: &'static str| Err(UnmappedCommand { command });
     let moved = |unit: &UnitId, path: &[Pos], action: PostMoveAction| GameCommand::MoveUnit {
         unit_id: ServerUnitId(u64::from(unit.get())),
-        path: path.to_vec(),
+        path: path.iter().copied().map(Tile::from).collect(),
         action: Some(action),
     };
 
@@ -117,7 +111,13 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
         Command::MoveExplode { unit, path, .. } => moved(unit, path, PostMoveAction::Explode),
         Command::MoveLaunch {
             unit, path, target, ..
-        } => moved(unit, path, PostMoveAction::Launch { target: *target }),
+        } => moved(
+            unit,
+            path,
+            PostMoveAction::Launch {
+                target: (*target).into(),
+            },
+        ),
         Command::MoveJoin {
             unit, path, target, ..
         } => moved(
@@ -162,7 +162,13 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
                     _ => return unmapped("an attack on a unit that is not on the board"),
                 },
             };
-            moved(unit, path, PostMoveAction::Attack { target: position })
+            moved(
+                unit,
+                path,
+                PostMoveAction::Attack {
+                    target: position.into(),
+                },
+            )
         }
         Command::Unload {
             transport,
@@ -172,13 +178,13 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
         } => GameCommand::Unload {
             transport_id: ServerUnitId(u64::from(transport.get())),
             cargo_id: ServerUnitId(u64::from(cargo.get())),
-            position: *destination,
+            position: (*destination).into(),
         },
         Command::DeleteUnit { unit, .. } => GameCommand::DeleteUnit {
             unit_id: ServerUnitId(u64::from(unit.get())),
         },
         Command::ProduceUnit { position, kind, .. } => GameCommand::Build {
-            position: *position,
+            position: (*position).into(),
             unit_type: *kind,
         },
         Command::ActivatePower { level, .. } => GameCommand::ActivatePower { level: *level },
@@ -207,9 +213,9 @@ mod tests {
             } => {
                 assert_eq!(unit_id, ServerUnitId(3));
                 assert_eq!(path.len(), 2);
-                assert_eq!(path[1], Pos::new(2, 2));
+                assert_eq!(path[1], Tile::new(2, 2));
                 match action.unwrap() {
-                    PostMoveAction::Attack { target } => assert_eq!(target, Pos::new(3, 2)),
+                    PostMoveAction::Attack { target } => assert_eq!(target, Tile::new(3, 2)),
                     other => panic!("expected Attack, got {other:?}"),
                 }
             }
@@ -247,7 +253,7 @@ mod tests {
             GameCommand::Unload {
                 transport_id: ServerUnitId(4),
                 cargo_id: ServerUnitId(7),
-                position: Pos::new(2, 3),
+                position: Tile::new(2, 3),
             }
         );
     }
@@ -284,10 +290,10 @@ mod tests {
             command,
             GameCommand::MoveUnit {
                 unit_id: ServerUnitId(4),
-                path: vec![Pos::new(1, 2)],
+                path: vec![Tile::new(1, 2)],
                 action: Some(PostMoveAction::Unload {
                     cargo_id: 7,
-                    position: Pos::new(2, 2),
+                    position: Tile::new(2, 2),
                 }),
             }
         );
@@ -302,7 +308,7 @@ mod tests {
                 position,
                 unit_type,
             } => {
-                assert_eq!(position, Pos::new(0, 0));
+                assert_eq!(position, Tile::new(0, 0));
                 assert_eq!(unit_type, awbrn_types::Unit::Infantry);
             }
             other => panic!("expected Build, got {other:?}"),
@@ -327,7 +333,7 @@ mod tests {
         assert_eq!(
             launch,
             PostMoveAction::Launch {
-                target: Pos::new(3, 4)
+                target: Tile::new(3, 4)
             }
         );
 
@@ -341,7 +347,7 @@ mod tests {
     fn a_move_without_an_action_leaves_it_out() {
         let command = GameCommand::MoveUnit {
             unit_id: ServerUnitId(1),
-            path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+            path: vec![Tile::new(0, 0), Tile::new(1, 0)],
             action: None,
         };
         let json = serde_json::to_string(&command).unwrap();

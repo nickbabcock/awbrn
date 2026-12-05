@@ -161,8 +161,9 @@ export class ModelBackend implements DrawBackend {
     this.nodes.set(id, node.words());
   }
 
-  setView({ origin, scale, scaleFactor, prescale }: DrawView): void {
-    this.view = { origin: [origin[0], origin[1]], scale, scaleFactor, prescale };
+  setView({ origin, scale, prescaled }: DrawView): void {
+    this.view = { origin: [origin[0], origin[1]], scale };
+    if (prescaled) this.view.prescaled = structuredClone(prescaled);
   }
 
   setGlobals({ clearColor }: DrawGlobals): void {

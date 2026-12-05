@@ -17,12 +17,32 @@ use crate::modes::replay::controls::{ReplayAdvanceResult, advance_replay_action}
 use crate::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
 
 /// How fast an archive's moves go, as a multiple of a unit's own pace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// The page sends and reads it as that multiple: `1 | 2 | 4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[cfg_attr(target_family = "wasm", tsify(type = "1 | 2 | 4"))]
+#[serde(into = "u8", try_from = "u8")]
 pub enum ReplaySpeed {
     One,
     #[default]
     Two,
     Four,
+}
+
+impl From<ReplaySpeed> for u8 {
+    fn from(speed: ReplaySpeed) -> Self {
+        speed.multiple()
+    }
+}
+
+impl TryFrom<u8> for ReplaySpeed {
+    type Error = String;
+
+    fn try_from(multiple: u8) -> Result<Self, Self::Error> {
+        Self::from_multiple(multiple)
+            .ok_or_else(|| format!("{multiple} is not a replay speed: 1, 2 or 4"))
+    }
 }
 
 impl ReplaySpeed {
@@ -253,6 +273,23 @@ mod tests {
         }
         assert_eq!(ReplaySpeed::from_multiple(3), None);
         assert_eq!(ReplaySpeed::default(), ReplaySpeed::Two);
+    }
+
+    /// The page sends and reads a speed as its multiple, and no other
+    /// number is one.
+    #[test]
+    fn a_speed_crosses_to_the_page_as_its_multiple() {
+        assert_eq!(serde_json::to_string(&ReplaySpeed::Four).unwrap(), "4");
+        assert_eq!(
+            serde_json::from_str::<ReplaySpeed>("1").unwrap(),
+            ReplaySpeed::One
+        );
+        for refused in ["0", "3", "8", "\"2\""] {
+            assert!(
+                serde_json::from_str::<ReplaySpeed>(refused).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

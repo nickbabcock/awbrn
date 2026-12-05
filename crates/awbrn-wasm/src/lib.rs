@@ -1,16 +1,16 @@
 use awbrn_client::features::event_bus::player_id_from_js;
+use awbrn_client::modes::replay::playback::ReplaySpeed;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardMoment,
     BoardView, DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
-    EditorSession, EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer,
-    MapAssetPathResolver, MapDimensions, MatchMapUnseen, MoveCommandRequested, MovePlannerToLoad,
-    NewDay, PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions,
-    PendingMatchMap, PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged,
-    PlayerRosterSnapshot, ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged,
-    ReplayToLoad, ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TileSelected,
-    TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
-    UnloadCommandRequested,
+    EditorSession, EditorStateChanged, EndTurnRequested, EventSink, MapAssetPathResolver,
+    MatchMapUnseen, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
+    PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
+    PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
+    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayToLoad,
+    ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TurnReadinessChanged,
+    UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
     core::coords::LogicalPx,
     core::view::PointerInput,
     editor_document, editor_is_open,
@@ -50,14 +50,31 @@ const ASSET_ROOT: &str = "../../assets";
 #[cfg(target_arch = "wasm32")]
 use bevy::asset::io::{AssetSourceBuilder, wasm::HttpWasmAssetReader};
 
-/// Discriminated union of all game events sent to JavaScript.
-#[derive(Debug, Serialize, tsify::Tsify)]
-#[serde(tag = "type")]
-pub enum GameEvent {
+/// Declares every event the page is sent, once: the [`GameEvent`] union and
+/// the sink that sends each, so an event cannot be declared and never sent.
+macro_rules! game_events {
+    ($($variant:ident($payload:ty)),* $(,)?) => {
+        /// Discriminated union of all game events sent to JavaScript.
+        #[derive(Debug, Serialize, tsify::Tsify)]
+        #[serde(tag = "type")]
+        pub enum GameEvent {
+            $($variant($payload),)*
+        }
+
+        /// Sends every event the engine reports to `callback`.
+        fn install_event_sinks(app: &mut App, callback: &Arc<WasmCallback>) {
+            $({
+                let callback = Arc::clone(callback);
+                app.insert_resource(EventSink::<$payload>::new(move |payload| {
+                    callback.call(GameEvent::$variant(payload));
+                }));
+            })*
+        }
+    };
+}
+
+game_events! {
     NewDay(NewDay),
-    UnitMoved(UnitMoved),
-    UnitBuilt(UnitBuilt),
-    TileSelected(TileSelected),
     TileHoverChanged(TileHoverChanged),
     ProductionOptionsChanged(ProductionOptionsChanged),
     MoveCommandRequested(MoveCommandRequested),
@@ -70,7 +87,6 @@ pub enum GameEvent {
     EndTurnRequested(EndTurnRequested),
     UnitInspectionChanged(UnitInspectionChanged),
     AttackPreviewChanged(AttackPreviewChanged),
-    MapDimensions(MapDimensions),
     BoardView(BoardView),
     ReplayLoaded(ReplayLoaded),
     ReplayPositionChanged(ReplayPositionChanged),
@@ -431,43 +447,8 @@ impl BevyApp {
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
-            let js_function: js_sys::Function = js_value.into();
-            let cb = Arc::new(WasmCallback(js_function));
-
-            macro_rules! wasm_sink {
-                ($variant:ident, $payload:ty) => {{
-                    let cb = cb.clone();
-                    app.insert_resource(EventSink::<$payload>::new(move |p| {
-                        cb.call(GameEvent::$variant(p));
-                    }));
-                }};
-            }
-
-            wasm_sink!(NewDay, NewDay);
-            wasm_sink!(UnitMoved, UnitMoved);
-            wasm_sink!(UnitBuilt, UnitBuilt);
-            wasm_sink!(TileSelected, TileSelected);
-            wasm_sink!(TileHoverChanged, TileHoverChanged);
-            wasm_sink!(ProductionOptionsChanged, ProductionOptionsChanged);
-            wasm_sink!(MoveCommandRequested, MoveCommandRequested);
-            wasm_sink!(UnloadCommandRequested, UnloadCommandRequested);
-            wasm_sink!(DeleteUnitCommandRequested, DeleteUnitCommandRequested);
-            wasm_sink!(UnitActionsChanged, UnitActionsChanged);
-            wasm_sink!(DestinationRefused, DestinationRefused);
-            wasm_sink!(BoardMoment, BoardMoment);
-            wasm_sink!(TurnReadinessChanged, TurnReadinessChanged);
-            wasm_sink!(EndTurnRequested, EndTurnRequested);
-            wasm_sink!(UnitInspectionChanged, UnitInspectionChanged);
-            wasm_sink!(AttackPreviewChanged, AttackPreviewChanged);
-            wasm_sink!(MapDimensions, MapDimensions);
-            wasm_sink!(BoardView, BoardView);
-            wasm_sink!(ReplayLoaded, ReplayLoaded);
-            wasm_sink!(ReplayPositionChanged, ReplayPositionChanged);
-            wasm_sink!(ReplayViewpointChanged, ReplayViewpointChanged);
-            wasm_sink!(PlayerRosterUpdated, PlayerRosterSnapshot);
-            wasm_sink!(AreaStrikesPreviewed, AreaStrikesPreviewed);
-            wasm_sink!(PlannerSelectionChanged, PlannerSelectionChanged);
-            wasm_sink!(EditorStateChanged, EditorStateChanged);
+            let callback = Arc::new(WasmCallback(js_value.into()));
+            install_event_sinks(&mut app, &callback);
         }
 
         if let Some(canvas) = canvas {
@@ -917,12 +898,12 @@ impl BevyApp {
     pub fn load_match_map(
         &mut self,
         map_data: JsValue,
-        players: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         unseen: bool,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn match map: {error}")))?;
-        let players = serde_wasm_bindgen::from_value::<Vec<LiveMatchPlayer>>(players)
+        let MatchPlayers(players) = serde_wasm_bindgen::from_value(players)
             .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
 
         let world = self.app.world_mut();
@@ -1001,14 +982,14 @@ impl BevyApp {
     pub fn load_live_match(
         &mut self,
         map_data: JsValue,
-        players: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         observation: JsValue,
         keep_view: bool,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn live match map: {error}")))?;
-        let players = serde_wasm_bindgen::from_value::<Vec<LiveMatchPlayer>>(players)
-            .map_err(|error| JsError::new(&format!("Invalid live match players: {error}")))?;
+        let MatchPlayers(players) = serde_wasm_bindgen::from_value(players)
+            .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
         let observation =
             serde_wasm_bindgen::from_value::<awvm::semantic::Observation>(observation)
                 .map_err(|error| JsError::new(&format!("Invalid live observation: {error}")))?;
@@ -1071,6 +1052,12 @@ impl BevyApp {
         );
 
         Ok(())
+    }
+
+    /// Whether the page was last told the orders are open.
+    #[wasm_bindgen]
+    pub fn unit_actions_open(&self) -> bool {
+        awbrn_client::modes::play::unit_actions_open(self.app.world())
     }
 
     /// Send the order at this index on the menu the engine last offered.
@@ -1182,14 +1169,16 @@ impl BevyApp {
     }
 
     /// Set how fast the archive's moves go: 1, 2 or 4 times a unit's own
-    /// pace. Any other multiple is ignored.
+    /// pace. Any other number is refused.
     #[wasm_bindgen]
-    pub fn replay_set_speed(&mut self, multiple: u8) {
-        if let Some(speed) =
-            awbrn_client::modes::replay::playback::ReplaySpeed::from_multiple(multiple)
-        {
-            awbrn_client::modes::replay::playback::set_replay_speed(self.app.world_mut(), speed);
-        }
+    pub fn replay_set_speed(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "ReplaySpeed")] speed: JsValue,
+    ) -> Result<(), JsError> {
+        let speed: ReplaySpeed = serde_wasm_bindgen::from_value(speed)
+            .map_err(|error| JsError::new(&format!("Invalid replay speed: {error}")))?;
+        awbrn_client::modes::replay::playback::set_replay_speed(self.app.world_mut(), speed);
+        Ok(())
     }
 
     /// Watch the archive through one seat's eyes, or through none.
@@ -1396,7 +1385,7 @@ mod renderless_tests {
             },
         });
         queue.push(EditorCommand::Paint {
-            position: Pos::new(1, 1),
+            position: awbrn_map::Tile::new(1, 1),
         });
         // A frame to apply the edit, one to draw what it spawned.
         for _ in 0..2 {

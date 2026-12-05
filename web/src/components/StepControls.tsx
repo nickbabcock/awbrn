@@ -19,7 +19,8 @@ import {
   IconTurnBack,
   IconTurnNext,
 } from "#/ui/icons.tsx";
-import { REPLAY_SPEEDS, type ReplaySpeed } from "#/engine/game_runner.ts";
+import { REPLAY_SPEEDS } from "#/engine/game_runner.ts";
+import type { ReplaySpeed } from "#/wasm/awbrn_wasm.js";
 
 /** An archive playing itself, and how fast. */
 export interface PlaybackModel {

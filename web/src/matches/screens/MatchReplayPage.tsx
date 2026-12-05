@@ -11,7 +11,7 @@ import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
-import { seatArmyIds } from "#/matches/seat_armies.ts";
+import { matchPlayers } from "#/matches/seat_armies.ts";
 import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
 import { fetchMatchReplayBytes, matchReplayDownloadPath } from "#/matches/replay_archive.ts";
 import { readArchiveOutline } from "#/replay/archive_outline.ts";
@@ -43,7 +43,7 @@ export function MatchReplayPage({
     runner,
     `${match.mapId}@${match.mapRevision}`,
     mapDocument ?? null,
-    seatArmyIds(match.participants),
+    matchPlayers(match.participants),
   );
   const session = useAppSession();
   const playerRoster = useGameStore((state) => state.playerRoster);

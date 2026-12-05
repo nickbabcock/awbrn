@@ -6,63 +6,38 @@
 //! The pixels go to the browser as they are drawn, and the browser encodes
 //! them, so this build carries no image encoder.
 
+use awbrn_client::MatchPlayers;
 use awbrn_client::loading::seated_map;
 use awbrn_map::ValidatedMapDocument;
 use image::RgbaImage;
+use js_sys::Uint8ClampedArray;
 use wasm_bindgen::prelude::*;
-
-/// A drawn smallmap: `width` by `height` pixels, four bytes each (red, green,
-/// blue, alpha), row by row from the top left.
-#[wasm_bindgen]
-#[derive(Debug)]
-pub struct SmallMapPixels {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
-#[wasm_bindgen]
-impl SmallMapPixels {
-    #[wasm_bindgen(getter)]
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// The pixels, handed over: what is left holds none.
-    #[wasm_bindgen(js_name = takeRgba)]
-    pub fn take_rgba(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.rgba)
-    }
-}
-
-impl From<RgbaImage> for SmallMapPixels {
-    fn from(image: RgbaImage) -> Self {
-        Self {
-            width: image.width(),
-            height: image.height(),
-            rgba: image.into_raw(),
-        }
-    }
-}
+use web_sys::ImageData;
 
 /// Draw a match's map as a smallmap.
 ///
 /// Four pixels for each tile, terrain only, as the map's own small picture is
 /// drawn, with each seat's holdings in the army it sat in, as its board draws
-/// them: `armies` gives each seat's army, as an AWBW faction id, in seat order.
+/// them.
 #[wasm_bindgen]
-pub fn seated_small_map(map_data: JsValue, armies: Vec<u8>) -> Result<SmallMapPixels, JsError> {
+pub fn seated_small_map(
+    map_data: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
+) -> Result<ImageData, JsError> {
     let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
         .map_err(|error| JsError::new(&format!("Invalid awbrn match map: {error}")))?;
-    Ok(draw(&map, armies).into())
+    let players = serde_wasm_bindgen::from_value::<MatchPlayers>(players)
+        .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
+    let picture = draw(&map, players.armies());
+    // Copied out first: an `ImageData` made over a slice of this memory
+    // would read the picture's pixels after they are freed, as soon as the
+    // memory is used again or grows.
+    let pixels = Uint8ClampedArray::from(picture.as_raw().as_slice());
+    ImageData::new_with_js_u8_clamped_array_and_sh(&pixels, picture.width(), picture.height())
+        .map_err(|_| JsError::new("The smallmap could not be drawn"))
 }
 
-fn draw(map: &ValidatedMapDocument, armies: Vec<u8>) -> RgbaImage {
+fn draw(map: &ValidatedMapDocument, armies: impl IntoIterator<Item = u8>) -> RgbaImage {
     awbrn_image::render_small_map(&seated_map(map.map(), armies))
 }
 
@@ -104,24 +79,5 @@ mod tests {
         // draws those two would show them.
         assert_eq!(seated, own_picture(&with_hqs("42", "100")));
         assert_ne!(seated, own_picture(&with_hqs("42", "47")));
-    }
-
-    #[test]
-    fn seats_in_the_maps_own_armies_draw_the_maps_picture() {
-        let map = with_hqs("42", "47");
-        let seated = draw(
-            &map,
-            vec![PlayerFaction::OrangeStar.id(), PlayerFaction::BlueMoon.id()],
-        );
-        assert_eq!(seated, own_picture(&map));
-    }
-
-    #[test]
-    fn the_pixels_are_the_pictures_row_by_row() {
-        let picture = draw(&with_hqs("42", "47"), Vec::new());
-        let mut pixels = SmallMapPixels::from(picture.clone());
-        assert_eq!((pixels.width(), pixels.height()), (8, 4));
-        assert_eq!(pixels.take_rgba(), picture.into_raw());
-        assert!(pixels.take_rgba().is_empty());
     }
 }

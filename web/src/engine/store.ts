@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type {
   AreaStrikesPreviewed,
-  AttackPreviewChanged,
+  AttackAim,
   BoardMoment,
   BoardView,
   PlannerSelectedUnit,
@@ -13,19 +13,20 @@ import type {
   HoveredTile,
   InspectedUnitReadout,
   TurnReadinessChanged,
-  UnitActionsChanged,
+  UnitActionsMenu,
 } from "#/wasm/awbrn_wasm.js";
 
-interface GameState {
+/** What the store holds of one board, as it stands before the board says anything. */
+interface BoardState {
   currentDay: number;
   playerRoster: PlayerRosterSnapshot | null;
   productionOptions: ProductionOptionsChanged | null;
   hoveredTile: HoveredTile | null;
-  /** The orders offered at a proposed destination, or null when none is. */
   turnReadiness: TurnReadinessChanged | undefined;
-  unitActions: UnitActionsChanged | null;
+  /** The orders offered at a proposed destination, or null when none is. */
+  unitActions: UnitActionsMenu | null;
   /** What the pointer is aimed at costs both sides, or null when it aims at nothing. */
-  attackPreview: AttackPreviewChanged | null;
+  attackPreview: AttackAim | null;
   /** What the unit being read reaches, or null when none is being read. */
   inspectedUnit: InspectedUnitReadout | null;
   /** Where the viewer is standing in a loaded archive, or null without one. */
@@ -46,12 +47,11 @@ interface GameState {
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
   /**
-   * A press of Whole map the engine has not answered yet: the engine's count
-   * of asks when it was pressed (`BoardView.wholeMapAsks`), or null. It is
-   * the board's, and goes with it: the next match's board opens as a fresh
-   * load would, not still asking for the whole map.
+   * Whether a press of Whole map waits for the engine to take it. It is the
+   * board's, and goes with it: the next match's board opens as a fresh load
+   * would, not still asking for the whole map.
    */
-  wholeMapAsked: number | null;
+  wholeMapAsked: boolean;
   /** The last tile the board would not send a unit to, and why, or null. */
   refusal: BoardRefusal | null;
   /**
@@ -59,6 +59,10 @@ interface GameState {
    * or null. `count` tells two alike apart.
    */
   moment: (BoardMoment & { count: number }) | null;
+}
+
+/** Each board's state, with the counts that go on across boards. */
+interface GameState extends BoardState {
   /** How many moments every board so far has marked. */
   momentCount: number;
   /** What the player's step backs have put away, every board so far. */
@@ -96,8 +100,8 @@ interface GameActions {
   setProductionOptions: (productionOptions: ProductionOptionsChanged | null) => void;
   setHoveredTile: (hoveredTile: HoveredTile | null) => void;
   setTurnReadiness: (turnReadiness: TurnReadinessChanged | undefined) => void;
-  setUnitActions: (unitActions: UnitActionsChanged | null) => void;
-  setAttackPreview: (attackPreview: AttackPreviewChanged | null) => void;
+  setUnitActions: (unitActions: UnitActionsMenu | null) => void;
+  setAttackPreview: (attackPreview: AttackAim | null) => void;
   setInspectedUnit: (inspectedUnit: InspectedUnitReadout | null) => void;
   setReplayPosition: (replayPosition: ReplayPositionChanged | null) => void;
   setReplayViewpoint: (replayViewpoint: ReplayViewpointChanged | null) => void;
@@ -105,16 +109,28 @@ interface GameActions {
   setAreaStrikes: (areaStrikes: AreaStrikesPreviewed | null) => void;
   setPlannerSelection: (plannerSelection: PlannerSelectedUnit | null) => void;
   setBoardView: (boardView: BoardView | null) => void;
-  setWholeMapAsked: (wholeMapAsked: number | null) => void;
+  setWholeMapAsked: (wholeMapAsked: boolean) => void;
+  /**
+   * A press of Whole map, waiting for the engine to take it. Returns what
+   * lets it go once the engine has: it lets go only while no later press was
+   * made, so an older press settling late leaves a newer one waiting.
+   */
+  askWholeMap: () => () => void;
   refuse: (refusal: Omit<BoardRefusal, "count">) => void;
   markMoment: (moment: BoardMoment) => void;
+  /**
+   * Another board is loading: forget what the last one left that the next
+   * does not say again, its strikes, its planner selection and its moment.
+   */
+  newBoard: () => void;
   /** Forget the last moment: the board it was marked on is gone. */
   clearMoment: () => void;
   stepBack: (letGo: InspectedUnitReadout | null) => void;
+  /** Forget the board altogether, as for another match's. */
   reset: () => void;
 }
 
-export const useGameStore = create<GameState & { actions: GameActions }>((set) => ({
+const BOARD_STATE = {
   currentDay: 1,
   playerRoster: null,
   productionOptions: null,
@@ -129,9 +145,16 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
-  wholeMapAsked: null,
+  wholeMapAsked: false,
   refusal: null,
   moment: null,
+} satisfies BoardState;
+
+/** Presses of Whole map, counted so each knows whether a later one came. */
+let wholeMapAsks = 0;
+
+export const useGameStore = create<GameState & { actions: GameActions }>((set) => ({
+  ...BOARD_STATE,
   momentCount: 0,
   stepBacks: { orders: 0, units: 0, letGo: null },
   actions: {
@@ -150,6 +173,13 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setPlannerSelection: (plannerSelection) => set({ plannerSelection }),
     setBoardView: (boardView) => set({ boardView }),
     setWholeMapAsked: (wholeMapAsked) => set({ wholeMapAsked }),
+    askWholeMap: () => {
+      const ask = ++wholeMapAsks;
+      set({ wholeMapAsked: true });
+      return () => {
+        if (ask === wholeMapAsks) set({ wholeMapAsked: false });
+      };
+    },
     refuse: (refusal) =>
       set((state) => ({ refusal: { ...refusal, count: (state.refusal?.count ?? 0) + 1 } })),
     markMoment: (moment) =>
@@ -159,6 +189,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
       }),
     // The count goes on, so a moment on the next board is told apart from
     // one a page saw on the last.
+    newBoard: () => set({ areaStrikes: null, plannerSelection: null, moment: null }),
     clearMoment: () => set((state) => (state.moment === null ? state : { moment: null })),
     // The counts go on across boards, as the moments' does.
     stepBack: (letGo) =>
@@ -168,26 +199,7 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
             ? { ...stepBacks, orders: stepBacks.orders + 1 }
             : { ...stepBacks, units: stepBacks.units + 1, letGo },
       })),
-    reset: () =>
-      set({
-        currentDay: 1,
-        playerRoster: null,
-        productionOptions: null,
-        hoveredTile: null,
-        turnReadiness: undefined,
-        unitActions: null,
-        attackPreview: null,
-        inspectedUnit: null,
-        replayPosition: null,
-        replayViewpoint: null,
-        replayFog: false,
-        areaStrikes: null,
-        plannerSelection: null,
-        boardView: null,
-        wholeMapAsked: null,
-        refusal: null,
-        moment: null,
-      }),
+    reset: () => set(BOARD_STATE),
   },
 }));
 

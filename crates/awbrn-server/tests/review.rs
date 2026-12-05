@@ -7,7 +7,7 @@
 //! compare what a recipient is shown.
 
 use awbrn_ai::{HARD_V2, profile};
-use awbrn_map::{AwbrnMap, AwbwMapData, Deployment, Dimensions, Pos, ValidatedMapDocument};
+use awbrn_map::{AwbrnMap, AwbwMapData, Deployment, Dimensions, Pos, Tile, ValidatedMapDocument};
 use awbrn_server::{
     Co, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, PostMoveAction,
     ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
@@ -577,7 +577,7 @@ fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
             })
             .expect("Blue Moon has a unit there")
     };
-    let path = |tiles: &[(u8, u8)]| tiles.iter().map(|&(x, y)| Pos::new(x, y)).collect();
+    let path = |tiles: &[(u8, u8)]| tiles.iter().map(|&(x, y)| Tile::new(x, y)).collect();
     let mut events = Vec::new();
     let mut play = |server: &mut GameServer, player, command: GameCommand| {
         server
@@ -608,7 +608,7 @@ fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
             unit_id: artillery,
             path: path(&[(6, 2)]),
             action: Some(PostMoveAction::Attack {
-                target: Pos::new(3, 2),
+                target: Tile::new(3, 2),
             }),
         },
     );

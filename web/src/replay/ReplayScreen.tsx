@@ -18,7 +18,7 @@ import { useLatestSeek } from "#/components/latest_seek.ts";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
-import type { GameRunner, ReplaySpeed } from "#/engine/game_runner.ts";
+import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import {
@@ -66,11 +66,6 @@ import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
-
-/** The speed the engine reports, as one a viewer can choose. */
-function replaySpeed(multiple: number | undefined): ReplaySpeed {
-  return multiple === 1 || multiple === 4 ? multiple : 2;
-}
 
 /**
  * A replay, read back: a finished match at its own address, or an archive
@@ -256,7 +251,8 @@ export function ReplayScreen({
           hasLastKey: true,
           playback: {
             isPlaying: replayPosition?.playing ?? false,
-            speed: replaySpeed(replayPosition?.speed),
+            // The engine's own until it reports one.
+            speed: replayPosition?.speed ?? 2,
             canPlay: position.index < position.total,
             onTogglePlay: () =>
               void pressPlayKey(runner, replayPosition?.playing ?? false).catch((error: unknown) =>

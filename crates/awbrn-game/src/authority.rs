@@ -406,7 +406,7 @@ pub fn awvm_commands(
             unit_type,
         } => one(Command::ProduceUnit {
             player,
-            position: *position,
+            position: (*position).into(),
             kind: *unit_type,
         }),
         GameCommand::ActivatePower { level } => one(Command::ActivatePower {
@@ -431,7 +431,7 @@ pub fn awvm_commands(
             player,
             transport: command_unit_id(transport_id.0)?,
             cargo: command_unit_id(cargo_id.0)?,
-            destination: *position,
+            destination: (*position).into(),
         }),
         GameCommand::MoveUnit {
             unit_id: server_unit_id,
@@ -439,10 +439,10 @@ pub fn awvm_commands(
             action,
         } => {
             let unit = command_unit_id(server_unit_id.0)?;
-            let path = path.to_vec();
+            let path = path.iter().copied().map(Pos::from).collect();
             match action {
                 Some(PostMoveAction::Attack { target }) => {
-                    let target_position = *target;
+                    let target_position = Pos::from(*target);
                     let target = state
                         .units
                         .iter()
@@ -482,7 +482,7 @@ pub fn awvm_commands(
                         player,
                         transport: unit,
                         cargo: command_unit_id(*cargo_id)?,
-                        destination: *position,
+                        destination: (*position).into(),
                     },
                 ]),
                 Some(PostMoveAction::Supply) => one(Command::MoveSupply { player, unit, path }),
@@ -504,7 +504,7 @@ pub fn awvm_commands(
                     player,
                     unit,
                     path,
-                    target: *target,
+                    target: (*target).into(),
                 }),
                 Some(PostMoveAction::Explode) => one(Command::MoveExplode { player, unit, path }),
                 Some(PostMoveAction::Wait) | None => one(Command::MoveWait { player, unit, path }),
@@ -606,7 +606,7 @@ mod tests {
     use super::*;
     use crate::command::{PowerLevel, game_command};
     use crate::setup::PlayerSetup;
-    use awbrn_map::Dimensions;
+    use awbrn_map::{Dimensions, Tile};
     use awbrn_types::{Co, GraphicalTerrain};
 
     fn state() -> State {
@@ -637,7 +637,7 @@ mod tests {
     fn moved(action: PostMoveAction) -> GameCommand {
         GameCommand::MoveUnit {
             unit_id: ServerUnitId(3),
-            path: vec![Pos::new(1, 1), Pos::new(2, 1)],
+            path: vec![Tile::new(1, 1), Tile::new(2, 1)],
             action: Some(action),
         }
     }
@@ -662,23 +662,23 @@ mod tests {
             moved(PostMoveAction::Repair { target_id: 9 }),
             moved(PostMoveAction::Load { transport_id: 9 }),
             moved(PostMoveAction::Launch {
-                target: Pos::new(4, 2),
+                target: Tile::new(4, 2),
             }),
             // No unit stands there, so this is the tile reading, which is the
             // one the authority itself builds from an empty tile.
             moved(PostMoveAction::Attack {
-                target: Pos::new(4, 2),
+                target: Tile::new(4, 2),
             }),
             GameCommand::Unload {
                 transport_id: ServerUnitId(3),
                 cargo_id: ServerUnitId(4),
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
             },
             GameCommand::DeleteUnit {
                 unit_id: ServerUnitId(3),
             },
             GameCommand::Build {
-                position: Pos::new(0, 0),
+                position: Tile::new(0, 0),
                 unit_type: awbrn_types::Unit::Infantry,
             },
             GameCommand::ActivatePower {
@@ -710,10 +710,10 @@ mod tests {
             ServerPlayerId(0),
             &GameCommand::MoveUnit {
                 unit_id: ServerUnitId(3),
-                path: vec![Pos::new(1, 1)],
+                path: vec![Tile::new(1, 1)],
                 action: Some(PostMoveAction::Unload {
                     cargo_id: 7,
-                    position: Pos::new(2, 1),
+                    position: Tile::new(2, 1),
                 }),
             },
             &state,
@@ -730,13 +730,13 @@ mod tests {
             vec![
                 GameCommand::MoveUnit {
                     unit_id: ServerUnitId(3),
-                    path: vec![Pos::new(1, 1)],
+                    path: vec![Tile::new(1, 1)],
                     action: Some(PostMoveAction::Wait),
                 },
                 GameCommand::Unload {
                     transport_id: ServerUnitId(3),
                     cargo_id: ServerUnitId(7),
-                    position: Pos::new(2, 1),
+                    position: Tile::new(2, 1),
                 },
             ]
         );

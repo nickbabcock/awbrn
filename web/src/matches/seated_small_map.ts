@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
+import type { MatchPlayers } from "#/wasm/awbrn_wasm.js";
 
 /**
  * A match's minimap, as an address for an image: the map's small picture
  * with each seat's holdings in the army it sat in, as the board draws them.
- * `mapKey` names the map's revision, which `map` is the document of, and
- * `armies` gives each seat's army, as an AWBW faction id, in seat order.
+ * `mapKey` names the map's revision, which `map` is the document of.
  *
  * The engine draws it in the browser from the map and the seats, so nothing
  * is stored for it. Until it is drawn, and while another map's or other
@@ -18,10 +18,10 @@ export function useSeatedSmallMap(
   runner: GameRunner,
   mapKey: string,
   map: AwbrnMapDocument | null,
-  armies: readonly number[],
+  players: MatchPlayers,
 ): string | null {
   // By value, so the same seats in a new list draw nothing again.
-  const seats = armies.join(",");
+  const seats = JSON.stringify(players);
   const [drawn, setDrawn] = useState<{ mapKey: string; seats: string; url: string } | null>(null);
   const hasMap = map !== null;
   const currentMap = useEffectEvent(() => map);
@@ -31,9 +31,8 @@ export function useSeatedSmallMap(
     if (current === null) return;
     let isCanceled = false;
     let url: string | null = null;
-    const ids = seats === "" ? [] : seats.split(",").map(Number);
     runner
-      .drawSeatedSmallMap(current, ids)
+      .drawSeatedSmallMap(current, JSON.parse(seats) as MatchPlayers)
       .then((png) => {
         if (isCanceled) return;
         url = URL.createObjectURL(png);

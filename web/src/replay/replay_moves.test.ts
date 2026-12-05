@@ -88,21 +88,34 @@ describe("replay moves pressed faster than the board answers", () => {
     expect(calls).toEqual(["seek 9"]);
   });
 
-  it("leaves what is left of a move from the part that failed, for a retry", async () => {
-    const { runner } = recordingRunner("turn 2");
-    let left: ReplayMove | null = null;
-    const move = {
-      jump: null,
-      steps: [
-        { by: "action", delta: 3 },
-        { by: "turn", delta: 2 },
-      ],
-    } as const;
-    await expect(
-      runMove(runner, move, (rest) => {
-        left = rest;
-      }),
-    ).rejects.toThrow("turn 2");
-    expect(left).toEqual({ jump: null, steps: [{ by: "turn", delta: 2 }] });
+  it("steps on from the place a dragged thumb left the board, not from where it was", async () => {
+    const sent = sentFor([1, 7, stepMove("action", 1), stepMove("action", 1)]);
+    const { runner, calls } = recordingRunner();
+    await runMove(runner, sent[1] as Exclude<ReplayMove, number>, () => {});
+    expect(calls).toEqual(["jump 7", "step 2"]);
   });
+
+  const move = {
+    jump: null,
+    steps: [
+      { by: "action", delta: 3 },
+      { by: "turn", delta: 2 },
+    ],
+  } as const;
+  it.each([
+    ["step 3", move],
+    ["turn 2", { jump: null, steps: [{ by: "turn", delta: 2 }] }],
+  ])(
+    "leaves what is left of a move from a part that failed (%s), for a retry",
+    async (failOn, rest) => {
+      const { runner } = recordingRunner(failOn);
+      let left: ReplayMove | null = null;
+      await expect(
+        runMove(runner, move, (rest) => {
+          left = rest;
+        }),
+      ).rejects.toThrow(failOn);
+      expect(left).toEqual(rest);
+    },
+  );
 });

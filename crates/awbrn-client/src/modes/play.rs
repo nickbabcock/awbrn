@@ -2,10 +2,10 @@ use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackForecast, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
     MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
-    TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitBadge, UnitInspectionChanged,
-    UnloadCommandRequested,
+    TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
+    UnitInspectionChanged, UnloadCommandRequested,
 };
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
 use crate::modes::replay::presentation::ReplayAdvanceLock;
@@ -172,7 +172,14 @@ impl DropTargets {
 /// The menu last sent, so a change of aim can be sent without asking the
 /// rules again.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct EmittedUnitActions(Option<UnitActionsChanged>);
+pub(crate) struct EmittedUnitActions(Option<UnitActionsMenu>);
+
+/// Whether the page was last told the orders are open.
+pub fn unit_actions_open(world: &World) -> bool {
+    world
+        .get_resource::<EmittedUnitActions>()
+        .is_some_and(|emitted| emitted.0.is_some())
+}
 
 /// A transport whose drop was accepted, to be picked up again once the board
 /// shows the cargo standing beside it.
@@ -192,24 +199,15 @@ pub struct CanUnload;
 /// The firing unit is kept beside the forecast because the two can move apart:
 /// a different unit can offer the same exchange, and the readout names the unit.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct EmittedAttackPreview {
-    forecast: Option<AttackForecast>,
-    attacker: Option<UnitBadge>,
-    target_tile: Option<Pos>,
-}
+pub(crate) struct EmittedAttackPreview(Option<AttackAim>);
 
 impl EmittedAttackPreview {
     /// Take back an exchange the page was told of, telling it so.
     fn withdraw(&mut self, sink: Option<&EventSink<AttackPreviewChanged>>) {
-        let told = std::mem::take(self);
-        if (told.forecast.is_some() || told.attacker.is_some())
+        if self.0.take().is_some()
             && let Some(sink) = sink
         {
-            sink.emit(AttackPreviewChanged {
-                forecast: None,
-                target_tile: None,
-                attacker: None,
-            });
+            sink.emit(AttackPreviewChanged { aim: None });
         }
     }
 }

@@ -1,3 +1,5 @@
+import type { MatchPlayers } from "#/wasm/awbrn_wasm.js";
+
 /**
  * Each seat's army, given the armies the map draws and the seats already held.
  *
@@ -27,11 +29,11 @@ export function seatArmies(
   });
 }
 
-/** Each seat's army in seat order, as a match's seats sat. */
-export function seatArmyIds(
+/** A match's seats as the engine reads them: in seat order, each in the army it sat in. */
+export function matchPlayers(
   participants: readonly { slotIndex: number; factionId: number }[],
-): number[] {
+): MatchPlayers {
   return [...participants]
     .sort((a, b) => a.slotIndex - b.slotIndex)
-    .map((participant) => participant.factionId);
+    .map(({ slotIndex, factionId }) => ({ playerId: slotIndex, factionId }));
 }

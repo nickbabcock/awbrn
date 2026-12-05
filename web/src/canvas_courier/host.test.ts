@@ -84,6 +84,13 @@ class TestResizeObserver {
 }
 
 let testDocument: TestDocument;
+/** Every media query the page watches, until its change is fired. */
+let mediaQueries: EventTarget[];
+
+/** Fires a change on each of `queries`, as a new pixel ratio does. */
+function changeEach(queries: EventTarget[]) {
+  for (const query of queries) query.dispatchEvent(new Event("change"));
+}
 
 function containerElement(container: TestContainer): HTMLElement {
   return container as unknown as HTMLElement;
@@ -97,13 +104,18 @@ function drain(reader: SharedCanvasInputReader): SharedCanvasDecodedEvent[] {
 
 beforeEach(() => {
   testDocument = new TestDocument();
+  mediaQueries = [];
   vi.stubGlobal("crossOriginIsolated", true);
   vi.stubGlobal("document", testDocument);
   vi.stubGlobal(
     "window",
     Object.assign(new EventTarget(), {
       devicePixelRatio: 2,
-      matchMedia: () => new EventTarget(),
+      matchMedia: () => {
+        const query = new EventTarget();
+        mediaQueries.push(query);
+        return query;
+      },
     }),
   );
   vi.stubGlobal("ResizeObserver", TestResizeObserver);
@@ -283,7 +295,6 @@ describe("CanvasCourierHost", () => {
   });
 });
 
-/** What a companion layout puts in the container: both canvases. */
 describe("CanvasCourierTransport pointer placement", () => {
   /**
    * A pointer event at a client position. While `offsetOf` is null its offset
@@ -357,6 +368,46 @@ describe("CanvasCourierTransport pointer placement", () => {
     host.dispose();
   });
 
+  it.each([
+    ["the window resizes", () => window.dispatchEvent(new Event("resize"))],
+    [
+      "full screen opens or closes",
+      () => testDocument.dispatchEvent(new Event("fullscreenchange")),
+    ],
+    ["the pixel ratio changes", () => changeEach(mediaQueries.splice(0))],
+    ["the canvas changes size", () => TestResizeObserver.latest.resize(480, 320)],
+  ])("measures a held press again each time %s", (_, moveCanvas) => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Twice, so a listener that fires once must have listened again.
+    for (const top of [80.25, 40.25]) {
+      canvas.top = top;
+      moveCanvas();
+      canvas.dispatchEvent(pointer("pointermove", 111.5, 221.25, null));
+    }
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Move, 100, 140],
+      [SharedCanvasEventAction.Move, 100, 180],
+    ]);
+    host.dispose();
+  });
+
+  it("measures again for a cancelled press, then lets go of it", () => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Layout moved the canvas in this frame, and nothing has said so yet.
+    canvas.left = 50.5;
+    canvas.dispatchEvent(pointer("pointercancel", 111.5, 221.25, null));
+    canvas.dispatchEvent(pointer("pointermove", 21.5, 131.25, { x: 0, y: 0 }));
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Leave, 60, 100],
+      [SharedCanvasEventAction.Move, 21.5, 131.25],
+    ]);
+    host.dispose();
+  });
+
   it("measures again for a release and leaves hover to the offset", () => {
     const { host, canvas, reader } = attached();
     canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
@@ -402,6 +453,7 @@ describe("CanvasCourierTransport pointer placement", () => {
   });
 });
 
+/** What a companion layout puts in the container: both canvases. */
 class TestFrame extends TestCanvas {
   constructor(
     readonly primary: TestCanvas,

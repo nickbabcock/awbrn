@@ -198,20 +198,24 @@ impl Prescale {
             return None;
         }
         let ratio = self.0 as f32 / device;
-        let canvas_origin =
-            (view.world_to_viewport(viewport, Vec2::ZERO) * viewport.scale_factor).round();
         Some(prescaled_target(
             viewport.physical_size(),
-            canvas_origin,
+            canvas_origin(view, viewport),
             ratio,
         ))
     }
 }
 
+/// Device pixels from the canvas's top left to world (0, 0), rounded to the
+/// whole pixel the camera snaps to, so texels land on device pixels.
+pub fn canvas_origin(view: &ViewTransform, viewport: &Viewport) -> Vec2 {
+    (view.world_to_viewport(viewport, Vec2::ZERO) * viewport.scale_factor).round()
+}
+
 /// The target that covers a canvas `canvas` device pixels across, with
 /// world (0, 0) `canvas_origin` device pixels from its top left, at `ratio`
-/// target pixels per device pixel. The web's Pixi backend works it out the
-/// same way.
+/// target pixels per device pixel. Bevy draws into it, and the draw list
+/// hands it to a renderer outside Bevy, so the two never work it out apart.
 pub fn prescaled_target(canvas: Vec2, canvas_origin: Vec2, ratio: f32) -> PrescaledTarget {
     let origin = (canvas_origin * ratio).ceil();
     // The canvas's top left, in target pixels: in [0, 1).

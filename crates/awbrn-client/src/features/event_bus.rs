@@ -1,7 +1,8 @@
 use crate::core::view::ViewTransform;
 use crate::features::camera::compute_map_dimensions;
+use crate::modes::replay::playback::ReplaySpeed;
 use awbrn_bevy::world::GameMap;
-use awbrn_map::Pos;
+use awbrn_map::Tile;
 pub use awbrn_protocol::PostMoveAction;
 use awvm::semantic::PlayerId;
 use bevy::prelude::*;
@@ -106,7 +107,7 @@ pub struct ReplayPositionChanged {
     /// Whether the archive is playing itself.
     pub playing: bool,
     /// How fast its moves go: 1, 2 or 4 times a unit's own pace.
-    pub speed: u8,
+    pub speed: ReplaySpeed,
 }
 
 /// Whose eyes the archive is being watched through.
@@ -125,28 +126,6 @@ pub struct ReplayViewpointChanged {
     pub player_id: Option<u32>,
     /// Whether the seat moves with the turn instead of staying where it was put.
     pub follows_active_player: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct UnitMoved {
-    pub unit_id: u32,
-    pub from_x: usize,
-    pub from_y: usize,
-    pub to_x: usize,
-    pub to_y: usize,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct UnitBuilt {
-    pub unit_id: u32,
-    pub unit_type: String,
-    pub x: u8,
-    pub y: u8,
-    pub player_id: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -561,24 +540,26 @@ pub struct AttackForecast {
 /// It is the same arithmetic the destination menu prints, shown one step
 /// earlier: a player choosing a target is choosing between exchanges, and the
 /// choice is made while the crosshair is on the target rather than after the
-/// unit has been committed to a firing tile. `forecast: None` tells
-/// presentation clients that nothing is aimed at and the readout has nothing
-/// to say.
+/// unit has been committed to a firing tile.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct AttackPreviewChanged {
-    #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub forecast: Option<AttackForecast>,
+    /// What is aimed at, or `None` when nothing is and the readout has
+    /// nothing to say.
+    pub aim: Option<AttackAim>,
+}
+
+/// An exchange being aimed at: its forecast, where it stands, and who fires.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct AttackAim {
+    pub forecast: AttackForecast,
     /// The tile aimed at, which the forecast stands beside. It is not the
     /// readout's tile: a finger panning the board moves that, and leaves the
     /// aim where it was.
-    #[cfg_attr(
-        target_family = "wasm",
-        tsify(optional, type = "{ x: number; y: number }")
-    )]
-    #[serde(default, with = "awbrn_map::xy::option")]
-    pub target_tile: Option<Pos>,
+    pub target: Tile,
     /// The unit that would fire, so the readout can name the exchange from the
     /// seat the player is sitting in.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
@@ -632,25 +613,49 @@ pub enum UnitOrder {
     /// one row stands for every tile it may land on.
     Unload {
         cargo_id: u32,
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
-        #[serde(with = "awbrn_map::xy::vec")]
-        tiles: Vec<Pos>,
+        tiles: Vec<Tile>,
     },
     Delete,
 }
 
-/// The destination menu implied by the current proposal.
-/// `destination: None` tells presentation clients to close any open menu.
+/// The destination menu implied by the current proposal, or its closing.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct UnitActionsChanged {
-    #[cfg_attr(
-        target_family = "wasm",
-        tsify(optional, type = "{ x: number; y: number }")
-    )]
-    #[serde(default, with = "awbrn_map::xy::option")]
-    pub destination: Option<Pos>,
+    /// The orders on offer, or `None` once they close.
+    pub menu: Option<UnitActionsMenu>,
+    /// Whether these orders closed because the player stepped back from them
+    /// with Escape, Back or the close key. An order chosen, a refusal put
+    /// back and a board that moved on close them too: each of those says
+    /// itself, so only this one is the page's to say.
+    pub stepped_back: bool,
+}
+
+impl UnitActionsChanged {
+    /// The orders closed, stepped back from or not.
+    pub fn closed(stepped_back: bool) -> Self {
+        Self {
+            menu: None,
+            stepped_back,
+        }
+    }
+
+    /// The orders open, or changed in place.
+    pub fn open(menu: UnitActionsMenu) -> Self {
+        Self {
+            menu: Some(menu),
+            stepped_back: false,
+        }
+    }
+}
+
+/// The orders a unit may be given where it is going.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct UnitActionsMenu {
+    pub destination: Tile,
     pub options: Vec<UnitActionOption>,
     /// Which order to highlight first. A drag released on an enemy is explicit
     /// attack intent, and the menu opens saying so.
@@ -673,11 +678,6 @@ pub struct UnitActionsChanged {
     /// Where a cargo would land, once a tile is aimed at.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub aim: Option<DropAim>,
-    /// Whether these orders closed because the player stepped back from them
-    /// with Escape, Back or the close key. An order chosen, a refusal put
-    /// back and a board that moved on close them too: each of those says
-    /// itself, so only this one is the page's to say.
-    pub stepped_back: bool,
 }
 
 /// How the page let go of the orders.
@@ -702,9 +702,7 @@ pub enum Dismissal {
 #[serde(rename_all = "camelCase")]
 pub struct MoveCommandRequested {
     pub unit_id: u32,
-    #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
-    #[serde(with = "awbrn_map::xy::vec")]
-    pub path: Vec<Pos>,
+    pub path: Vec<Tile>,
     pub action: PostMoveAction,
 }
 
@@ -715,9 +713,7 @@ pub struct MoveCommandRequested {
 pub struct UnloadCommandRequested {
     pub transport_id: u32,
     pub cargo_id: u32,
-    #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-    #[serde(with = "awbrn_map::xy")]
-    pub position: Pos,
+    pub position: Tile,
 }
 
 /// A voluntary unit-removal intent chosen on the live board.
@@ -756,11 +752,6 @@ pub struct BoardView {
     /// Whether the player has the whole map open: the view Back returns to is
     /// outlined on it, and any zoom away from it closes it.
     pub whole_map: bool,
-    /// How many times the player has asked for the whole map, counting each
-    /// ask the camera has taken, open or not. A page waiting on its press
-    /// knows the camera took it once this passes the count it pressed at,
-    /// even when the whole map closed again in the same frame.
-    pub whole_map_asks: u32,
     /// The canvas, in tiles from the top-left corner of tile (0, 0), y down.
     ///
     /// It is not bounded by the map. The row of terrain overhang above the
@@ -897,89 +888,88 @@ pub(crate) fn emit_map_dimensions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use awbrn_map::Pos;
     use serde_json::json;
 
-    /// The aimed tile goes to the page as the `{x, y}` its declaration
-    /// promises, not as the `[x, y]` pair the rules' own coordinate is
-    /// written as: the forecast stands beside it.
-    #[test]
-    fn the_aimed_tile_goes_to_the_page_as_a_point() {
-        let aimed = AttackPreviewChanged {
-            forecast: None,
-            target_tile: Some(Pos::new(3, 4)),
-            attacker: None,
-        };
-        let sent = serde_json::to_value(&aimed).unwrap();
-        assert_eq!(sent["targetTile"], json!({ "x": 3, "y": 4 }));
-        assert_eq!(
-            serde_json::from_value::<AttackPreviewChanged>(sent).unwrap(),
-            aimed
-        );
-        // Nothing aimed at: the page's type lets the key go unsent.
-        let cleared = AttackPreviewChanged {
-            target_tile: None,
-            ..aimed
-        };
-        let mut unsent = serde_json::to_value(&cleared).unwrap();
-        unsent.as_object_mut().unwrap().remove("targetTile");
-        assert_eq!(
-            serde_json::from_value::<AttackPreviewChanged>(unsent).unwrap(),
-            cleared
-        );
+    fn badge() -> UnitBadge {
+        UnitBadge {
+            unit: awvm::ruleset::UnitKind::Tank,
+            name: "Tank".to_string(),
+            faction_code: "os".to_string(),
+            health: Some(10),
+        }
     }
 
-    /// A tile goes to the page as the `{x, y}` its declarations promise, as
-    /// every other tile the board sends does, not as the `[x, y]` pair the
-    /// rules' own coordinate is written as.
+    /// Every tile the page is sent arrives as the `{x, y}` its declarations
+    /// promise, not as the `[x, y]` pair the rules' own coordinate is
+    /// written as. Each is built from the rules' coordinate, as the board
+    /// builds it.
     #[test]
     fn tiles_go_to_the_page_as_points() {
-        let menu = UnitActionsChanged {
-            destination: Some(Pos::new(2, 5)),
-            options: vec![UnitActionOption::plain(
-                "Unload",
-                UnitOrder::Unload {
-                    cargo_id: 7,
-                    tiles: vec![Pos::new(1, 5), Pos::new(2, 6)],
+        let aim = AttackPreviewChanged {
+            aim: Some(AttackAim {
+                forecast: AttackForecast {
+                    target: ForecastTarget::Tile {
+                        name: "Pipe Seam".to_string(),
+                    },
+                    damage: DamageBracket { low: 10, high: 10 },
+                    counter: None,
+                    counter_first: false,
+                    destroys: false,
+                    may_destroy: false,
+                    counter_destroys: false,
+                    counter_may_destroy: false,
+                    assumes_full_health: false,
                 },
-            )],
+                target: Pos::new(4, 1).into(),
+                attacker: Some(badge()),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&aim).unwrap()["aim"]["target"],
+            json!({ "x": 4, "y": 1 })
+        );
+
+        let menu = UnitActionsChanged::open(UnitActionsMenu {
+            destination: Pos::new(2, 5).into(),
+            options: vec![
+                UnitActionOption::plain(
+                    "Unload",
+                    UnitOrder::Unload {
+                        cargo_id: 7,
+                        tiles: vec![Pos::new(1, 5).into(), Pos::new(2, 6).into()],
+                    },
+                ),
+                UnitActionOption::plain(
+                    "Fire",
+                    UnitOrder::Move {
+                        action: PostMoveAction::Attack {
+                            target: Pos::new(3, 5).into(),
+                        },
+                    },
+                ),
+            ],
             preselected: None,
-            attacker: None,
+            attacker: Some(badge()),
             anchor: None,
             opens_with_caret: true,
             armed: None,
             aim: None,
-            stepped_back: false,
-        };
+        });
         let sent = serde_json::to_value(&menu).unwrap();
-        assert_eq!(sent["destination"], json!({ "x": 2, "y": 5 }));
+        assert_eq!(sent["menu"]["destination"], json!({ "x": 2, "y": 5 }));
         assert_eq!(
-            sent["options"][0]["action"]["tiles"],
+            sent["menu"]["options"][0]["action"]["tiles"],
             json!([{ "x": 1, "y": 5 }, { "x": 2, "y": 6 }])
         );
-        let closed = UnitActionsChanged {
-            destination: None,
-            ..menu
-        };
         assert_eq!(
-            serde_json::to_value(&closed).unwrap()["destination"],
-            json!(null)
-        );
-        assert_eq!(
-            serde_json::from_value::<UnitActionsChanged>(serde_json::to_value(&closed).unwrap())
-                .unwrap(),
-            closed
-        );
-        // The page's type lets the key go unsent, which reads as no menu.
-        let mut unsent = serde_json::to_value(&closed).unwrap();
-        unsent.as_object_mut().unwrap().remove("destination");
-        assert_eq!(
-            serde_json::from_value::<UnitActionsChanged>(unsent).unwrap(),
-            closed
+            sent["menu"]["options"][1]["action"]["action"]["target"],
+            json!({ "x": 3, "y": 5 })
         );
 
         let order = MoveCommandRequested {
             unit_id: 3,
-            path: vec![Pos::new(0, 1), Pos::new(1, 1)],
+            path: vec![Pos::new(0, 1).into(), Pos::new(1, 1).into()],
             action: PostMoveAction::Capture,
         };
         assert_eq!(
@@ -989,11 +979,40 @@ mod tests {
         let unload = UnloadCommandRequested {
             transport_id: 4,
             cargo_id: 7,
-            position: Pos::new(3, 2),
+            position: Pos::new(3, 2).into(),
         };
         assert_eq!(
             serde_json::to_value(&unload).unwrap()["position"],
             json!({ "x": 3, "y": 2 })
+        );
+    }
+
+    /// Orders that close, and an aim taken away, carry nothing else: the
+    /// page reads the one field for whether there is anything at all.
+    #[test]
+    fn a_closed_menu_and_a_lost_aim_send_nothing_but_saying_so() {
+        assert_eq!(
+            serde_json::to_value(UnitActionsChanged::closed(true)).unwrap(),
+            json!({ "menu": null, "steppedBack": true })
+        );
+        // Orders that open are no step back.
+        let opened = UnitActionsChanged::open(UnitActionsMenu {
+            destination: Tile::new(2, 5),
+            options: Vec::new(),
+            preselected: None,
+            attacker: None,
+            anchor: None,
+            opens_with_caret: false,
+            armed: None,
+            aim: None,
+        });
+        assert_eq!(
+            serde_json::to_value(opened).unwrap()["steppedBack"],
+            json!(false)
+        );
+        assert_eq!(
+            serde_json::to_value(AttackPreviewChanged { aim: None }).unwrap(),
+            json!({ "aim": null })
         );
     }
 }

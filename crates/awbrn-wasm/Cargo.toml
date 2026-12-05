@@ -52,7 +52,7 @@ serde.workspace = true
 serde-wasm-bindgen.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["ImageData"] }
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

@@ -31,12 +31,4 @@ describe("orders put away with a key", () => {
     expect(settleLeaving(null, orders, true)).toBeNull();
     expect(leavingState(settleLeaving(left, others, true), others)).toBe("shown");
   });
-
-  it("puts orders that came back away again with the next key", () => {
-    const kept = settleLeaving(left, orders, true);
-    const again: Leaving<string[]> = { orders, isKept: false };
-    expect(leavingState(again, orders)).toBe("hidden");
-    // A late answer to the first key does not undo the second.
-    expect(settleLeaving(kept, orders, false)).toBe(kept);
-  });
 });

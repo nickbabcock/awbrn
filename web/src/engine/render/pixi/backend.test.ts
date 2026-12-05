@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { Renderer } from "pixi.js";
 import { Ticker, TilingSprite } from "pixi.js";
 import { nodeView } from "../../../../test/draw_list_fixture.ts";
-import { prescaledTarget } from "../draw_list/geometry.ts";
 import { DrawFlags, NODE_STRIDE, NodeWord } from "../draw_list/protocol.ts";
+import type { DrawTarget } from "../draw_list/protocol.ts";
 import { PixiBackend } from "./backend.ts";
 
 // The encode pass compiles a WebGL program, which needs a browser; the
@@ -262,7 +262,7 @@ describe("PixiBackend", () => {
     pixi.render(0);
     pixi.render(16);
     expect([drawn(), shown()]).toEqual([1, 1]);
-    pixi.setView({ origin: [3, 4], scale: 2, scaleFactor: 1.5, prescale: 0 });
+    pixi.setView({ origin: [5, 6], scale: 3 });
     pixi.render(33);
     pixi.resize(64, 32);
     pixi.render(50);
@@ -278,22 +278,26 @@ describe("PixiBackend", () => {
     expect([drawn(), shown()]).toEqual([3, 3]);
   });
 
-  it("draws a prescaled board into a target of its own, until it is drawn straight", () => {
+  it("draws a prescaled board into the target it is sent, until it is drawn straight", () => {
     const { pixi } = backend();
     const world = () => pixi.nodeView(0)!.parent!.parent!;
     pixi.upsertNode(0, node({ texture: [1], flags: [VISIBLE] }));
     sharp.placements.length = 0;
     // 1.53 device pixels per world unit, a target pixel a texel, on the
-    // 64×32 canvas.
-    pixi.setView({ origin: [20, 10], scale: 1.53, scaleFactor: 1, prescale: 1 });
-    const target = prescaledTarget(64, 32, [20, 10], 1.53, 1);
+    // 64×32 canvas, as the engine works it out.
+    const target: DrawTarget = {
+      width: 43,
+      height: 22,
+      scale: 1,
+      origin: [14, 7],
+      ratio: 1 / 1.53,
+      offset: [-1.42, -0.71],
+    };
+    pixi.setView({ origin: [20, 10], scale: 1.53, prescaled: target });
     expect(sharp.placements).toEqual([target]);
     expect([world().position.x, world().position.y]).toEqual(target.origin);
     expect(world().scale.x).toBe(1);
-    // A new canvas size places it again.
-    pixi.resize(128, 32);
-    expect(sharp.placements.at(-1)).toEqual(prescaledTarget(128, 32, [20, 10], 1.53, 1));
-    pixi.setView({ origin: [20, 10], scale: 2, scaleFactor: 1, prescale: 0 });
+    pixi.setView({ origin: [20, 10], scale: 2 });
     expect(sharp.placements.at(-1)).toBeNull();
     expect([world().position.x, world().position.y, world().scale.x]).toEqual([20, 10, 2]);
   });
@@ -301,16 +305,22 @@ describe("PixiBackend", () => {
   it("draws a board straight whose target would be past the renderer's largest texture", () => {
     const world = (pixi: PixiBackend) => pixi.nodeView(0)!.parent!.parent!;
     for (const [max, drawn] of [
-      [128, true],
-      [96, false],
+      [108, true],
+      [107, false],
     ] as const) {
       const { pixi } = backend(max);
       pixi.upsertNode(0, node({ texture: [1], flags: [VISIBLE] }));
       sharp.placements.length = 0;
-      // 0.6 device pixels per world unit: a target 107 pixels across.
-      pixi.setView({ origin: [20, 10], scale: 0.6, scaleFactor: 1, prescale: 1 });
-      const target = prescaledTarget(64, 32, [20, 10], 0.6, 1);
-      expect(target.width).toBe(108);
+      // 0.6 device pixels per world unit: a target 108 pixels across.
+      const target: DrawTarget = {
+        width: 108,
+        height: 55,
+        scale: 1,
+        origin: [34, 17],
+        ratio: 1 / 0.6,
+        offset: [-0.4, -0.2],
+      };
+      pixi.setView({ origin: [20, 10], scale: 0.6, prescaled: target });
       expect(sharp.placements).toEqual([drawn ? target : null]);
       expect(world(pixi).scale.x).toBe(drawn ? 1 : 0.6);
     }

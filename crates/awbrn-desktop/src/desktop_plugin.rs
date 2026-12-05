@@ -2,7 +2,7 @@ use crate::web_asset_plugin::WebMapAssetPathResolver;
 use awbrn_client::sharp_view::{SharpViewCamera, SharpViewPlugin};
 use awbrn_client::{
     AwbrnPlugin, BoardCamera, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
+    ProductionOptionsChanged, ReplayLoaded, TileSelected,
 };
 use bevy::{asset::AssetMetaCheck, prelude::*};
 use std::{fs, sync::Arc};
@@ -26,18 +26,6 @@ impl Plugin for AwbrnDesktopPlugin {
         .add_plugins(SharpViewPlugin)
         .insert_resource(EventSink::<NewDay>::new(|e| {
             info!("New Day: Day {}", e.day);
-        }))
-        .insert_resource(EventSink::<UnitMoved>::new(|e| {
-            info!(
-                "Unit {} moved from ({}, {}) to ({}, {})",
-                e.unit_id, e.from_x, e.from_y, e.to_x, e.to_y
-            );
-        }))
-        .insert_resource(EventSink::<UnitBuilt>::new(|e| {
-            info!(
-                "Unit {} ({}) built at ({}, {}) by player {}",
-                e.unit_id, e.unit_type, e.x, e.y, e.player_id
-            );
         }))
         .insert_resource(EventSink::<TileSelected>::new(|e| {
             info!(
