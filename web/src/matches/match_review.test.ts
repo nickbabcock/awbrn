@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import {
+  afterReviewFailed,
   handBoardBack,
   liveActiveSlot,
   movesOutline,
   nextTurnStart,
   previousTurnStart,
+  REVIEW_FAILED_WORDS,
+  REVIEW_REFUSED_WORDS,
   stepTarget,
   turnStart,
+  type ReviewFailedState,
 } from "./match_review";
 import {
   initialMatchConnectionMessages,
@@ -164,12 +168,10 @@ describe("asking for the outline again", () => {
 
   it("asks after a move made live, and not on what makes none", () => {
     expect(movesOutline({ type: "playerUpdate" } as MatchWebSocketMessage)).toBe(true);
+    // Somebody watching is sent a state only as an action lands.
     expect(
       movesOutline({ type: "spectatorState", transition: {} } as unknown as MatchWebSocketMessage),
     ).toBe(true);
-    expect(movesOutline({ type: "spectatorState" } as unknown as MatchWebSocketMessage)).toBe(
-      false,
-    );
     expect(movesOutline({ type: "connected", slotIndex: 0 })).toBe(false);
   });
 });
@@ -191,17 +193,10 @@ describe("whose turn a live message says it is", () => {
     expect(
       liveActiveSlot({
         type: "spectatorState",
-        gameState: gameState(1),
+        activePlayerSlot: 1,
         transition: {},
       } as unknown as MatchWebSocketMessage),
     ).toBe(1);
-    // The state a watcher opens on, before any action, says it too.
-    expect(
-      liveActiveSlot({
-        type: "spectatorState",
-        gameState: gameState(0),
-      } as unknown as MatchWebSocketMessage),
-    ).toBe(0);
   });
 
   it("opens on the board's turn, and leaves it to what follows", () => {
@@ -222,5 +217,85 @@ describe("whose turn a live message says it is", () => {
     expect(
       liveActiveSlot({ type: "clock", activeSlot: 1 } as unknown as MatchWebSocketMessage),
     ).toBeUndefined();
+  });
+});
+
+describe("a question about the past that went unanswered", () => {
+  const at = (state: Partial<ReviewFailedState>): ReviewFailedState => ({
+    isReviewing: true,
+    hasHeldStep: false,
+    wasReturning: false,
+    isReviewShown: true,
+    isAnswerComing: false,
+    ...state,
+  });
+  const plan = (
+    dropHeldStep: boolean,
+    releaseKeys: boolean,
+    putBack: boolean,
+    words = REVIEW_FAILED_WORDS,
+  ) => ({ dropHeldStep, releaseKeys, putBack, words });
+
+  it.each([
+    // The outline the page asked for on its own: nothing waits on it.
+    ["an outline nobody waits on, live", "reviewOutline", at({ isReviewing: false }), null],
+    ["an outline nobody waits on, reading", "reviewOutline", at({}), null],
+    [
+      "an outline a step waits on, outside a reading",
+      "reviewOutline",
+      at({ isReviewing: false, hasHeldStep: true }),
+      null,
+    ],
+    // A step held for the outline: the reading that could not begin ends.
+    [
+      "an outline a step waits on, before any moment",
+      "reviewOutline",
+      at({ hasHeldStep: true, isReviewShown: false }),
+      plan(true, true, true),
+    ],
+    [
+      "an outline a step waits on, with a moment shown",
+      "reviewOutline",
+      at({ hasHeldStep: true }),
+      plan(true, true, false),
+    ],
+    [
+      "an outline a step waits on, with a seek still out",
+      "reviewOutline",
+      at({ hasHeldStep: true, isReviewShown: false, isAnswerComing: true }),
+      plan(true, false, false),
+    ],
+    // A seek: the keys come back once nothing more is coming.
+    ["a seek with a moment shown", "reviewSeek", at({}), plan(false, true, false)],
+    [
+      "a seek before any moment",
+      "reviewSeek",
+      at({ isReviewShown: false }),
+      plan(false, true, true),
+    ],
+    [
+      "a seek back to the live board",
+      "reviewSeek",
+      at({ wasReturning: true }),
+      plan(false, true, true),
+    ],
+    [
+      "a seek with another still out",
+      "reviewSeek",
+      at({ wasReturning: true, isReviewShown: false, isAnswerComing: true }),
+      plan(false, false, false),
+    ],
+  ] as const)("%s", (_, request, state, expected) => {
+    expect(afterReviewFailed({ request, reason: "failed" }, state)).toEqual(expected);
+  });
+
+  it("says a match that will not be read back apart from a moment it could not show", () => {
+    expect(afterReviewFailed({ request: "reviewSeek", reason: "refused" }, at({}))?.words).toBe(
+      REVIEW_REFUSED_WORDS,
+    );
+    expect(afterReviewFailed({ request: "reviewSeek", reason: "failed" }, at({}))?.words).toBe(
+      REVIEW_FAILED_WORDS,
+    );
+    expect(REVIEW_REFUSED_WORDS).not.toBe(REVIEW_FAILED_WORDS);
   });
 });

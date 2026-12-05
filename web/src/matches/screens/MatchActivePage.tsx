@@ -28,13 +28,14 @@ import type {
   MatchWebSocketMessage,
   ReviewBoundary,
 } from "#/matches/match_protocol.ts";
-import { REVIEW_REFUSED, reviewedObservation } from "#/matches/match_protocol.ts";
 import {
+  afterReviewFailed,
   handBoardBack,
   liveActiveSlot,
   movesOutline,
   nextTurnStart,
   previousTurnStart,
+  REVIEW_FAILED_WORDS,
   stepTarget,
 } from "#/matches/match_review.ts";
 import {
@@ -540,39 +541,29 @@ export function MatchActivePage({
         }
         case "reviewFailed": {
           // A question about the past that was not answered leaves every
-          // order as it stands.
+          // order as it stands. The answer to the oldest seek out is this
+          // one; the others are still answered.
           if (message.request === "reviewOutline") {
-            // The outline the page asks for on its own is a convenience; a
-            // match that cannot be read back says so only when somebody
-            // reaches back, with a step held for the outline. Seeks already
-            // out are still answered.
             outlineAskedRef.current = null;
-            if (!isReviewingRef.current || pendingStepRef.current === null) return;
-            pendingStepRef.current = null;
           } else {
-            // The answer to the oldest seek out; the others are still
-            // answered.
             seeks.fail();
           }
-          const wasReturning = returningToLiveRef.current;
-          const isAnswerComing = seeks.flying !== null;
+          const plan = afterReviewFailed(message, {
+            isReviewing: isReviewingRef.current,
+            hasHeldStep: pendingStepRef.current !== null,
+            wasReturning: returningToLiveRef.current,
+            isReviewShown: isReviewShownRef.current,
+            isAnswerComing: seeks.flying !== null,
+          });
+          if (plan === null) return;
+          if (plan.dropHeldStep) pendingStepRef.current = null;
           // The way back, still out behind a refused outline, is read by its
           // own answer: the mark goes only once no seek is out.
-          if (!isAnswerComing) returningToLiveRef.current = false;
+          if (plan.releaseKeys) returningToLiveRef.current = false;
           // The keys come back rather than staying pressed.
-          if (!isAnswerComing) setIsReviewBusy(false);
-          // A reading that could not leave, or never showed a moment, would
-          // hold the board out of play with nothing on its way to it. The
-          // seat can always play: the board goes back to the match as the
-          // page was last shown it.
-          if (!isAnswerComing && (wasReturning || !isReviewShownRef.current)) {
-            putBoardBackInPlay();
-          }
-          setReviewError(
-            message.message === REVIEW_REFUSED
-              ? "This match cannot be read back."
-              : "That moment of the match could not be shown.",
-          );
+          if (plan.releaseKeys) setIsReviewBusy(false);
+          if (plan.putBack) putBoardBackInPlay();
+          setReviewError(plan.words);
           return;
         }
         case "spectatorNotice": {
@@ -618,10 +609,11 @@ export function MatchActivePage({
           // Lines said to another seat, or to a seat when this page watches,
           // are not this page's.
           if (message.slotIndex !== actionContextRef.current.viewerSlot) return;
-          // A run the host could not say is answered all the same: its lines
-          // go on saying who acted, and are not asked about again.
+          // A run the host could not say, or would not say to somebody
+          // watching, is answered all the same: its lines go on saying who
+          // acted, and are not asked about again.
           setToldAnswers((count) => count + 1);
-          if (message.lines.length === 0) return;
+          if (message.outcome !== "said" || message.lines.length === 0) return;
           // The host names no player: the page names the owners it left.
           const { viewer } = actionContextRef.current;
           const nameOf = viewer.nameOf ?? (() => null);
@@ -648,7 +640,7 @@ export function MatchActivePage({
           // A dragged scrubber passes over moments rather than watching them,
           // so even the one action after the last is shown as a position.
           const isScrubbed = seeks.flying?.target.isScrub ?? false;
-          const observation = reviewedObservation(message);
+          const { observation } = message;
           if (observation === null) {
             // A fogged match has no public board, so somebody holding no seat
             // in it has no earlier board to be shown either.
@@ -687,15 +679,14 @@ export function MatchActivePage({
             )
             .catch((error) => {
               console.error("Error showing a reviewed position:", error);
-              setReviewError("That moment of the match could not be shown.");
+              setReviewError(REVIEW_FAILED_WORDS);
             });
           seeks.settle();
           return;
         }
         case "spectatorState": {
-          if (!message.transition) return;
           const post = message.transition.post;
-          seeLiveAction(message.transition, message.gameState.activePlayerSlot);
+          seeLiveAction(message.transition, message.activePlayerSlot);
           setFalls((known) => recordFalls(known, post, false));
           void runner.applyLiveTransition(boardKey, message.transition).catch((error) => {
             console.error("Error applying live spectator transition:", error);

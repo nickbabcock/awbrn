@@ -1,6 +1,6 @@
 import type { MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
-import type { MatchWebSocketMessage, ReviewBoundary } from "./match_protocol";
+import type { MatchWebSocketMessage, ReviewBoundary, ReviewFailedMessage } from "./match_protocol";
 
 /** What giving a board back to play asks of the engine. */
 export interface BoardHandBack {
@@ -41,7 +41,7 @@ export function movesOutline(message: MatchWebSocketMessage): boolean {
     case "playerUpdate":
       return true;
     case "spectatorState":
-      return Boolean(message.transition);
+      return true;
     default:
       return false;
   }
@@ -62,10 +62,73 @@ export function liveActiveSlot(message: MatchWebSocketMessage): number | null | 
     case "playerUpdate":
       return message.activePlayerSlot;
     case "spectatorState":
-      return message.gameState.activePlayerSlot;
+      return message.activePlayerSlot;
     default:
       return undefined;
   }
+}
+
+/** What the page says of a match that will not be read back. */
+export const REVIEW_REFUSED_WORDS = "This match cannot be read back.";
+/** What the page says of a moment it could not show. */
+export const REVIEW_FAILED_WORDS = "That moment of the match could not be shown.";
+
+/** Where a reading stood as a question about the past came back unanswered. */
+export interface ReviewFailedState {
+  /** Whether the board is out of play, being read. */
+  isReviewing: boolean;
+  /** Whether a step waits on the outline before it can go out. */
+  hasHeldStep: boolean;
+  /** Whether the reading was on its way back to the live board. */
+  wasReturning: boolean;
+  /** Whether the reading has put a moment on the board yet. */
+  isReviewShown: boolean;
+  /**
+   * Whether an answer to another question is still on its way, with this
+   * one counted as answered.
+   */
+  isAnswerComing: boolean;
+}
+
+/** What the page does about a question of the past that went unanswered. */
+export interface ReviewFailedPlan {
+  /** Let go of the step that waited on the outline. */
+  dropHeldStep: boolean;
+  /** Give the keys back, as nothing more is coming. */
+  releaseKeys: boolean;
+  /**
+   * End the reading and give the board back to play: a reading that could
+   * not leave, or never showed a moment, would otherwise hold the board out
+   * of play with nothing on its way to it.
+   */
+  putBack: boolean;
+  /** What to tell the viewer. */
+  words: string;
+}
+
+/**
+ * Decide what an unanswered question about the past does to the page, or
+ * null where it does nothing.
+ *
+ * The outline the page asks for on its own is a convenience: a match that
+ * cannot be read back says so only when somebody reaches back, with a step
+ * held for the outline. A seek is always the viewer's own. Whatever it was,
+ * every order stands, and the seat can always play: the board goes back to
+ * the match as the page was last shown it when nothing else would bring it.
+ */
+export function afterReviewFailed(
+  message: Pick<ReviewFailedMessage, "request" | "reason">,
+  state: ReviewFailedState,
+): ReviewFailedPlan | null {
+  const isOutline = message.request === "reviewOutline";
+  if (isOutline && (!state.isReviewing || !state.hasHeldStep)) return null;
+  const releaseKeys = !state.isAnswerComing;
+  return {
+    dropHeldStep: isOutline,
+    releaseKeys,
+    putBack: releaseKeys && (state.wasReturning || !state.isReviewShown),
+    words: message.reason === "refused" ? REVIEW_REFUSED_WORDS : REVIEW_FAILED_WORDS,
+  };
 }
 
 /**

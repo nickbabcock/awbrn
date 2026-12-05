@@ -21,7 +21,11 @@ pub enum GameCommand {
         #[cfg_attr(feature = "typescript", tsify(type = "{ x: number; y: number }[]"))]
         #[serde(with = "awbrn_map::xy::vec")]
         path: Vec<Pos>,
-        /// Action to perform after arriving at the destination.
+        /// Action to perform after arriving at the destination. Left out
+        /// when there is none, as the host has always written it to a
+        /// match's log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", tsify(optional))]
         action: Option<PostMoveAction>,
     },
     /// Build a new unit at a production facility.
@@ -329,6 +333,29 @@ mod tests {
 
         let explode: PostMoveAction = serde_json::from_str(r#"{"type":"explode"}"#).unwrap();
         assert_eq!(explode, PostMoveAction::Explode);
+    }
+
+    /// A move with no action is written with no `action`, as a match's log
+    /// has always held it, and is read back from that or from a `null`.
+    #[test]
+    fn a_move_without_an_action_leaves_it_out() {
+        let command = GameCommand::MoveUnit {
+            unit_id: ServerUnitId(1),
+            path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+            action: None,
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"moveUnit","unit_id":1,"path":[{"x":0,"y":0},{"x":1,"y":0}]}"#
+        );
+        assert_eq!(serde_json::from_str::<GameCommand>(&json).unwrap(), command);
+        let with_null =
+            r#"{"type":"moveUnit","unit_id":1,"path":[{"x":0,"y":0},{"x":1,"y":0}],"action":null}"#;
+        assert_eq!(
+            serde_json::from_str::<GameCommand>(with_null).unwrap(),
+            command
+        );
     }
 
     #[test]

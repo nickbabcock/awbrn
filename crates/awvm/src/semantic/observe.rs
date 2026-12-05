@@ -6,9 +6,9 @@
 //! this module is authoritative: it only decides what one recipient is
 //! entitled to know about values that live in [`super`].
 //!
-//! [`observe_public`] and [`observe_transition_public`] answer the same
-//! question for somebody who holds no seat: a recipient on no team, who is
-//! told only what every team is told.
+//! Each takes an [`Audience`]: a seat, or the public, which is somebody who
+//! holds no seat: a recipient on no team, who is told only what every team is
+//! told.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -657,26 +657,39 @@ pub enum ObserveError {
     UnknownUnit(UnitId),
 }
 
-/// Project a state as one recipient is entitled to see it.
-pub fn observe(
-    rules: &impl Visibility,
-    state: &State,
-    recipient: &PlayerId,
-) -> Result<Observation, ObserveError> {
-    let audience = Audience::seat(state, recipient)?;
-    project_state(&audience.view(rules, state), state, audience)
+/// Who a projection is for.
+///
+/// A seat sees what its whole team sees. The public audience holds no seat:
+/// it is on no team, so the projection is the same whichever seat is asked
+/// about. No unit is friendly to it: every unit is referred to by position, a
+/// hidden Sub or Stealth is never shown, cargo is never shown, and a
+/// commander that hides HP hides it here whoever's it is. Every player entry
+/// is public, and the observation names no recipient.
+///
+/// A `&PlayerId` converts into a seat, so every projection is asked for the
+/// same way whoever it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience<'a> {
+    /// One player, who sees what their whole team sees.
+    Seat(&'a PlayerId),
+    /// Somebody who holds no seat.
+    Public,
 }
 
-/// Project a state as somebody who holds no seat is entitled to see it.
-///
-/// The recipient is on no team, so the projection is the same for every
-/// seat. No unit is friendly: every unit is referred to by position, a hidden
-/// Sub or Stealth is never shown, cargo is never shown, and a commander that
-/// hides HP hides it here whoever's it is. Every player entry is public. The
-/// observation names no recipient.
-pub fn observe_public(rules: &impl Visibility, state: &State) -> Result<Observation, ObserveError> {
-    let audience = Audience::Public;
-    project_state(&audience.view(rules, state), state, audience)
+impl<'a> From<&'a PlayerId> for Audience<'a> {
+    fn from(recipient: &'a PlayerId) -> Self {
+        Self::Seat(recipient)
+    }
+}
+
+/// Project a state as one audience is entitled to see it.
+pub fn observe<'a>(
+    rules: &impl Visibility,
+    state: &State,
+    to: impl Into<Audience<'a>>,
+) -> Result<Observation, ObserveError> {
+    let reader = Reader::of(state, to.into())?;
+    project_state(&reader.view(rules, state), state, reader)
 }
 
 /// The same projection as [`observe`], written into an observation the caller
@@ -692,14 +705,14 @@ pub fn observe_public(rules: &impl Visibility, state: &State) -> Result<Observat
 /// On an error the buffer is left empty rather than half written, so a caller
 /// that ignores the error reads nothing instead of reading a mixture of two
 /// positions.
-pub fn observe_into(
+pub fn observe_into<'a>(
     rules: &impl Visibility,
     state: &State,
-    recipient: &PlayerId,
+    to: impl Into<Audience<'a>>,
     out: &mut Observation,
 ) -> Result<(), ObserveError> {
-    let audience = match Audience::seat(state, recipient) {
-        Ok(audience) => audience,
+    let reader = match Reader::of(state, to.into()) {
+        Ok(reader) => reader,
         Err(error) => {
             out.board = ObservedBoard::empty();
             out.players.clear();
@@ -707,16 +720,16 @@ pub fn observe_into(
             return Err(error);
         }
     };
-    let view = audience.view(rules, state);
+    let view = reader.view(rules, state);
     let mut tiles = out.board.lend();
     let mut players = core::mem::take(&mut out.players);
     let mut units = core::mem::take(&mut out.units);
-    match project_into(&view, state, audience, &mut tiles, &mut players, &mut units) {
+    match project_into(&view, state, reader, &mut tiles, &mut players, &mut units) {
         Ok(match_state) => {
             out.ruleset.clone_from(&state.ruleset);
-            match &mut out.recipient {
-                Some(previous) => previous.clone_from(recipient),
-                absent => *absent = Some(recipient.clone()),
+            match (&mut out.recipient, reader.recipient()) {
+                (Some(previous), Some(recipient)) => previous.clone_from(recipient),
+                (slot, recipient) => *slot = recipient.cloned(),
             }
             out.settings.clone_from(&state.settings);
             out.board
@@ -738,7 +751,7 @@ pub fn observe_into(
     }
 }
 
-/// Project one command for one recipient: the post-state as that recipient sees
+/// Project one command for one audience: the post-state as that audience sees
 /// it, and the events it is entitled to.
 ///
 /// Both halves are needed together. A `public-event` carries no payload, so
@@ -747,36 +760,15 @@ pub fn observe_into(
 /// observation and reuses its tile and player snapshots while projecting
 /// events; [`observe_events`] instead constructs only the snapshots named by
 /// events.
-pub fn observe_transition(
+pub fn observe_transition<'a>(
     rules: &impl Visibility,
     state: &State,
     next_state: &State,
     events: &[Event],
-    recipient: &PlayerId,
+    to: impl Into<Audience<'a>>,
 ) -> Result<ObservedTransition, ObserveError> {
-    let audience = Audience::seat(state, recipient)?;
-    full_transition(rules, state, next_state, events, audience)
-}
-
-/// Project one command for somebody who holds no seat: the post-state as
-/// [`observe_public`] sees it, and the events it is entitled to.
-pub fn observe_transition_public(
-    rules: &impl Visibility,
-    state: &State,
-    next_state: &State,
-    events: &[Event],
-) -> Result<ObservedTransition, ObserveError> {
-    full_transition(rules, state, next_state, events, Audience::Public)
-}
-
-fn full_transition(
-    rules: &impl Visibility,
-    state: &State,
-    next_state: &State,
-    events: &[Event],
-    audience: Audience<'_>,
-) -> Result<ObservedTransition, ObserveError> {
-    let mut projection = transition_projection(rules, state, next_state, audience, true)?;
+    let reader = Reader::of(state, to.into())?;
+    let mut projection = transition_projection(rules, state, next_state, reader, true)?;
     projection.project(events)?;
     Ok(ObservedTransition {
         post: projection
@@ -786,21 +778,21 @@ fn full_transition(
     })
 }
 
-/// Project authoritative transition events for one recipient.
+/// Project authoritative transition events for one audience.
 ///
-/// A caller that needs the recipient-safe post-state referenced by a
+/// A caller that needs the audience-safe post-state referenced by a
 /// `public-event` should use [`observe_transition`]. Event-only callers use
 /// this path so tile and player changes project just their snapshots, without
 /// allocating an otherwise-unused full board observation.
-pub fn observe_events(
+pub fn observe_events<'a>(
     rules: &impl Visibility,
     state: &State,
     next_state: &State,
     events: &[Event],
-    recipient: &PlayerId,
+    to: impl Into<Audience<'a>>,
 ) -> Result<Vec<ObservedEvent>, ObserveError> {
-    let audience = Audience::seat(state, recipient)?;
-    let mut projection = transition_projection(rules, state, next_state, audience, false)?;
+    let reader = Reader::of(state, to.into())?;
+    let mut projection = transition_projection(rules, state, next_state, reader, false)?;
     projection.project(events)?;
     Ok(projection.output)
 }
@@ -809,7 +801,7 @@ fn transition_projection<'a, R: Visibility>(
     rules: &'a R,
     state: &'a State,
     next_state: &'a State,
-    audience: Audience<'a>,
+    audience: Reader<'a>,
     include_post: bool,
 ) -> Result<Projection<'a, R::View<'a>>, ObserveError> {
     // The inputs are supplied independently over the protocol. Validate both
@@ -826,7 +818,7 @@ fn transition_projection<'a, R: Visibility>(
     // changed teams is not a transition the specification admits; this still
     // rejects one who is absent from `next_state` altogether.
     if let Some(recipient) = audience.recipient() {
-        Audience::seat(next_state, recipient)?;
+        Reader::seat(next_state, recipient)?;
     }
 
     let pre_view = audience.view(rules, state);
@@ -861,9 +853,9 @@ fn transition_projection<'a, R: Visibility>(
     })
 }
 
-/// Who a projection is addressed to.
+/// An [`Audience`] resolved against the roster: a seat with its team.
 #[derive(Clone, Copy, Debug)]
-enum Audience<'a> {
+enum Reader<'a> {
     /// One player, who sees what their whole team sees.
     Seat {
         recipient: &'a PlayerId,
@@ -874,8 +866,16 @@ enum Audience<'a> {
     Public,
 }
 
-impl<'a> Audience<'a> {
-    /// The audience of one player's projection, read from `state`'s roster.
+impl<'a> Reader<'a> {
+    /// Resolve an audience against `state`'s roster.
+    fn of(state: &'a State, audience: Audience<'a>) -> Result<Self, ObserveError> {
+        match audience {
+            Audience::Seat(recipient) => Self::seat(state, recipient),
+            Audience::Public => Ok(Self::Public),
+        }
+    }
+
+    /// The reader of one player's projection, read from `state`'s roster.
     fn seat(state: &'a State, recipient: &'a PlayerId) -> Result<Self, ObserveError> {
         let player = state
             .find_player(recipient)
@@ -917,7 +917,7 @@ impl<'a> Audience<'a> {
 fn project_state(
     view: &impl Viewpoint,
     state: &State,
-    audience: Audience<'_>,
+    audience: Reader<'_>,
 ) -> Result<Observation, ObserveError> {
     let mut tiles = Vec::new();
     let mut players = Vec::new();
@@ -945,7 +945,7 @@ fn project_state(
 fn project_into(
     view: &impl Viewpoint,
     state: &State,
-    audience: Audience<'_>,
+    audience: Reader<'_>,
     tiles: &mut Vec<ObservedTile>,
     players: &mut Vec<ObservedPlayer>,
     units: &mut Vec<ObservedUnit>,
@@ -1114,7 +1114,7 @@ fn projected_tile(
 fn project_player_into(
     out: &mut ObservedPlayer,
     player: &super::Player,
-    audience: Audience<'_>,
+    audience: Reader<'_>,
     fog: bool,
 ) {
     match (out, audience.includes(&player.team)) {
@@ -1172,7 +1172,7 @@ fn project_player_into(
     }
 }
 
-fn projected_player(player: &super::Player, audience: Audience<'_>, fog: bool) -> ObservedPlayer {
+fn projected_player(player: &super::Player, audience: Reader<'_>, fog: bool) -> ObservedPlayer {
     if audience.includes(&player.team) {
         ObservedPlayer::Private {
             id: player.id.clone(),
@@ -1224,7 +1224,7 @@ struct Projection<'a, V: Viewpoint> {
     /// [`ObservedTransition`]. Event-only projection leaves this absent and
     /// constructs `tile-changed` and `player-changed` snapshots directly.
     post: Option<Observation>,
-    audience: Audience<'a>,
+    audience: Reader<'a>,
     /// The recipient's own team, empty for the public projection. Short
     /// enough that a scan beats hashing.
     teammates: Vec<&'a PlayerId>,
@@ -1719,6 +1719,11 @@ fn observed_unit_snapshot_owned(
 /// Whether a strike at `target` was a counter, by the cause of the damage it
 /// did: every strike reports the damage it did to its target before the next
 /// strike resolves, and a counter's is caused by `combat-counter`.
+///
+/// The striker cannot say it: under a counter-first commander the defender
+/// strikes first. The transition's `apply_hit` keeps the order this reads,
+/// and `every_strike_on_a_unit_is_followed_by_the_damage_it_did` in
+/// `tests/invariants.rs` holds it to that over the corpus.
 fn strike_is_counter(after: &[Event], target: UnitId) -> bool {
     after
         .iter()
@@ -1954,5 +1959,43 @@ mod tests {
     #[test]
     fn relation_self_serializes_as_schema_value() {
         assert_eq!(serde_json::to_value(Relation::Self_).unwrap(), "self");
+    }
+
+    /// A strike is a counter only if the damage it did to its own target, the
+    /// first before the next strike, was caused by a counter.
+    #[test]
+    fn a_strike_is_a_counter_by_the_damage_it_did_to_its_target() {
+        let target = UnitId::new(1);
+        let other = UnitId::new(2);
+        let damaged = |unit, reason: KnownReason| Event::UnitDamaged {
+            unit,
+            from_hp: 100,
+            to_hp: 50,
+            reason: reason.into(),
+        };
+        let next_strike = Event::AttackResolved {
+            attacker: target,
+            weapon: crate::combat::Weapon::Ammo,
+            target: AttackTarget::Unit { unit: other },
+        };
+        let cases = [
+            (vec![damaged(target, KnownReason::CombatCounter)], true),
+            (vec![damaged(target, KnownReason::Combat)], false),
+            (
+                vec![
+                    damaged(other, KnownReason::CombatCounter),
+                    damaged(target, KnownReason::Combat),
+                ],
+                false,
+            ),
+            (
+                vec![next_strike, damaged(target, KnownReason::CombatCounter)],
+                false,
+            ),
+            (Vec::new(), false),
+        ];
+        for (after, counter) in cases {
+            assert_eq!(strike_is_counter(&after, target), counter, "{after:?}");
+        }
     }
 }

@@ -1,16 +1,16 @@
 //! What somebody watching a match without a seat is shown.
 //!
 //! A watcher is sent the public projection on every path: the board they open
-//! on, each action as it is played, the legacy arrays beside them, and any
-//! moment of the match they go back to read. Fog off does not make everything
+//! on, each action as it is played, and any moment of the match they go back
+//! to read. Fog off does not make everything
 //! public. A dived Sub, a hidden Stealth, the cargo of a transport, and the HP
 //! a commander hides stay with the team that owns them, and a watcher reads
 //! the match the same way whichever seat they would favor.
 
 use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos};
 use awbrn_server::{
-    Co, CommandResult, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup,
-    PostMoveAction, ServerUnitId, StoredActionEvent, reconstruct_from_events,
+    Co, GameCommand, GameServer, GameSetup, MatchReview, ObservedStep, PlayerId, PlayerSetup,
+    PostMoveAction, ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
 };
 use awbrn_types::{GraphicalTerrain, PlayerFaction, SeaDirection, Unit, VisualHp};
 use awvm::semantic::{
@@ -139,7 +139,7 @@ fn conceal_army(
     server: &mut GameServer,
     events: &mut Vec<StoredActionEvent>,
     army: &Army,
-) -> Vec<CommandResult> {
+) -> Vec<ObservedStep> {
     let at = |position| side(army, position);
     let commands = [
         GameCommand::MoveUnit {
@@ -172,7 +172,7 @@ fn submit(
     events: &mut Vec<StoredActionEvent>,
     player: PlayerId,
     command: GameCommand,
-) -> CommandResult {
+) -> ObservedStep {
     let result = server
         .submit_command(player, command.clone())
         .expect("the command is legal");
@@ -191,7 +191,7 @@ fn concealed_match() -> (
     GameServer,
     [Army; 2],
     Vec<StoredActionEvent>,
-    Vec<CommandResult>,
+    Vec<ObservedStep>,
 ) {
     let setup = mirrored_setup();
     let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
@@ -200,6 +200,25 @@ fn concealed_match() -> (
     let mut results = Vec::new();
     for army in &armies {
         results.extend(conceal_army(&mut server, &mut events, army));
+    }
+    // Each seat still sees what it concealed, so the watcher tests below
+    // cannot pass on a board with nothing hidden.
+    for army in &armies {
+        let own = server
+            .player_observation(army.player)
+            .expect("a seat has a view");
+        let hidden = own
+            .units
+            .iter()
+            .filter(|unit| unit.concealment == Concealment::Hidden)
+            .count();
+        let carried = own
+            .units
+            .iter()
+            .filter(|unit| matches!(unit.location, Location::Cargo { .. }))
+            .count();
+        assert_eq!(hidden, 2, "the setup dives the Sub and hides the Stealth");
+        assert_eq!(carried, 1, "the setup loads the APC");
     }
     (setup, server, armies, events, results)
 }
@@ -369,7 +388,7 @@ fn move_hidden_units(
     server: &mut GameServer,
     events: &mut Vec<StoredActionEvent>,
     armies: &[Army],
-) -> Vec<CommandResult> {
+) -> Vec<ObservedStep> {
     let mut results = Vec::new();
     for army in armies {
         let moves = [
@@ -390,28 +409,6 @@ fn move_hidden_units(
         }
     }
     results
-}
-
-#[test]
-fn a_seat_still_sees_its_own_hidden_units() {
-    let (_, server, armies, _, _) = concealed_match();
-    for army in &armies {
-        let own = server
-            .player_observation(army.player)
-            .expect("a seat has a view");
-        let hidden = own
-            .units
-            .iter()
-            .filter(|unit| unit.concealment == Concealment::Hidden)
-            .count();
-        let carried = own
-            .units
-            .iter()
-            .filter(|unit| matches!(unit.location, Location::Cargo { .. }))
-            .count();
-        assert_eq!(hidden, 2, "the setup dives the Sub and hides the Stealth");
-        assert_eq!(carried, 1, "the setup loads the APC");
-    }
 }
 
 #[test]
@@ -443,28 +440,6 @@ fn a_watcher_never_sees_a_hidden_unit_cargo_or_hidden_hp() {
         "a watcher sees each side's APC and its infantry in the open, and nothing else"
     );
 
-    // The legacy arrays beside it say the same, with no fuel, ammo, or HP.
-    let legacy = server
-        .spectator_view()
-        .expect("a match without fog has a public board");
-    let mut legacy_positions = legacy
-        .units
-        .iter()
-        .map(|unit| unit.position)
-        .collect::<Vec<_>>();
-    legacy_positions.sort();
-    assert_eq!(legacy_positions, expected);
-    for unit in &legacy.units {
-        assert!(!unit.hiding, "{unit:?}");
-        assert_eq!(unit.hp, None, "Sonja hides HP from a watcher: {unit:?}");
-        assert_eq!(unit.fuel, None, "{unit:?}");
-        assert_eq!(unit.ammo, None, "{unit:?}");
-    }
-    assert!(
-        legacy.players.iter().all(|player| player.funds.is_some()),
-        "funds are public without fog"
-    );
-
     // Each hidden unit moves while it stays hidden, and a watcher is told
     // nothing of it. No transition a watcher is sent names a tile only a
     // hidden unit stood on.
@@ -472,7 +447,7 @@ fn a_watcher_never_sees_a_hidden_unit_cargo_or_hidden_hp() {
     assert_eq!(results.len(), 14);
     for (index, result) in results.iter().enumerate() {
         let transition = result
-            .public_transition
+            .public
             .as_ref()
             .expect("a match without fog has a public transition");
         assert_public_transition(
@@ -495,9 +470,11 @@ fn a_watcher_reviewing_the_match_is_shown_the_public_board() {
 
     // Jumps, from the end back to the opening.
     for index in (0..=events.len()).rev() {
-        review.seek(index).expect("the boundary is reachable");
+        review
+            .seek(index, Viewer::Watcher)
+            .expect("the boundary is reachable");
         let seen = review
-            .observation(None)
+            .observation(Viewer::Watcher)
             .expect("a match without fog has a public board");
         assert_public_observation(&seen, &format!("boundary {index}"));
         let truth = reconstruct_from_events(setup.clone(), &events[..index])
@@ -508,24 +485,27 @@ fn a_watcher_reviewing_the_match_is_shown_the_public_board() {
 
     // Steps, which carry the action a watcher may see played.
     for index in 1..=events.len() {
-        let step = review
-            .seek(index)
+        let transition = review
+            .seek(index, Viewer::Watcher)
             .expect("the boundary is reachable")
-            .expect("a single step reports the action it took");
-        let transition = step
-            .for_viewer(None)
-            .expect("a match without fog has a public transition");
+            .expect("a match without fog shows a watcher each action");
         assert_public_transition(
-            transition,
+            &transition,
             &hidden_by(&armies, index - 1),
             &format!("step {index}"),
         );
-        assert!(
-            step.for_viewer(Some(p1())).is_some(),
-            "a seat is still shown its own projection"
-        );
+        // The board after the step, too, is checked against the tiles the
+        // hidden units stood on, not only against the projector that drew it.
+        let hidden = hidden_by(&armies, index);
+        for unit in &transition.post.units {
+            if let ObservedUnitRef::Enemy { position } = unit.reference {
+                assert!(!hidden.contains(&position), "step {index}: {unit:?}");
+            }
+        }
     }
-    let last = review.observation(None).expect("a public board");
+    let last = review
+        .observation(Viewer::Watcher)
+        .expect("a match without fog has a public board");
     let hidden = hidden_by(&armies, events.len());
     for unit in &last.units {
         let ObservedUnitRef::Enemy { position } = unit.reference else {
@@ -593,12 +573,12 @@ fn a_watcher_sees_both_seats_alike() {
 
     // Each army concealed itself with the same four commands, and a watcher
     // was told the same about each.
-    let shape = |results: &[CommandResult]| {
+    let shape = |results: &[ObservedStep]| {
         results
             .iter()
             .map(|result| {
                 result
-                    .public_transition
+                    .public
                     .as_ref()
                     .expect("a public transition")
                     .events
@@ -644,18 +624,18 @@ fn third_day() -> (GameServer, [Army; 2], Vec<StoredActionEvent>) {
     (server, armies, events)
 }
 
-fn seat_transition(result: &CommandResult, player: PlayerId) -> &ObservedTransition {
+fn seat_transition(result: &ObservedStep, player: PlayerId) -> &ObservedTransition {
     result
-        .observed_transitions
+        .seats
         .iter()
         .find(|(seat, _)| *seat == player)
         .map(|(_, transition)| transition)
         .expect("every seat has a share")
 }
 
-fn public_transition(result: &CommandResult) -> &ObservedTransition {
+fn public_transition(result: &ObservedStep) -> &ObservedTransition {
     result
-        .public_transition
+        .public
         .as_ref()
         .expect("a match without fog has a public transition")
 }
@@ -832,4 +812,130 @@ fn a_watcher_is_not_shown_what_a_seat_detects() {
     assert_public_observation(&board, "the board after the detection");
     assert!(!sees_hidden_enemy_at(&board, hidden));
     assert!(!sees_hidden_enemy_at(&board, beside));
+}
+
+/// Every path a watcher reads through answers by the one rule a match shows
+/// watchers its board under: the board they open on, each action as it is
+/// played, a moment read back, a step onto it, and a run of the log. Under
+/// fog every one of them is empty, and without it every one has the board.
+#[test]
+fn every_watcher_path_answers_by_the_one_rule() {
+    for fog in [false, true] {
+        let setup = GameSetup {
+            fog_enabled: fog,
+            ..mirrored_setup()
+        };
+        let mut server = GameServer::new(setup.clone()).expect("the setup is valid");
+        let shows = !fog;
+        assert_eq!(server.shows_watchers(), shows, "fog {fog}");
+        assert_eq!(
+            server.spectator_observation().is_some(),
+            shows,
+            "fog {fog}: the board a watcher opens on"
+        );
+        assert_eq!(
+            server.observation_for(Viewer::Watcher),
+            server.spectator_observation(),
+            "fog {fog}: a watcher's board is the spectator board"
+        );
+
+        let army = find_army(&server, p1());
+        let mut events = Vec::new();
+        let step = submit(
+            &mut server,
+            &mut events,
+            p1(),
+            GameCommand::MoveUnit {
+                unit_id: army.cargo,
+                path: vec![CARGO, Pos::new(3, 1)],
+                action: Some(PostMoveAction::Wait),
+            },
+        );
+        assert_eq!(step.public.is_some(), shows, "fog {fog}: a live action");
+        assert!(
+            step.for_viewer(Viewer::Seat(p1())).is_some(),
+            "fog {fog}: the seat that acted is shown it either way"
+        );
+        submit(&mut server, &mut events, p1(), GameCommand::EndTurn);
+
+        let mut replayed = GameServer::new(setup.clone()).expect("the setup is valid");
+        let replay = replayed
+            .replay_stored_action_event_observations(&events[0])
+            .expect("the log replays");
+        assert_eq!(
+            replay.public.is_some(),
+            shows,
+            "fog {fog}: a replayed action"
+        );
+
+        let mut review = MatchReview::new(setup, events.clone()).expect("the log replays");
+        assert_eq!(review.shows_watchers(), shows, "fog {fog}");
+        assert_eq!(
+            review.observation(Viewer::Watcher).is_some(),
+            shows,
+            "fog {fog}: a moment read back"
+        );
+        assert_eq!(
+            review.outline(Viewer::Watcher).is_some(),
+            shows,
+            "fog {fog}: who acted when"
+        );
+        review
+            .seek(0, Viewer::Seat(p1()))
+            .expect("the opening is reachable");
+        let stepped = review.seek(1, Viewer::Watcher);
+        if shows {
+            assert!(
+                stepped.expect("the boundary is reachable").is_some(),
+                "fog {fog}: a step onto a moment"
+            );
+        } else {
+            assert!(
+                matches!(stepped, Err(ReviewError::Refused)),
+                "fog {fog}: a step onto a moment"
+            );
+            assert_eq!(review.index(), 0, "fog {fog}: a refused step moves nothing");
+        }
+        assert_eq!(
+            review
+                .seat_steps(Viewer::Watcher, 1, events.len())
+                .expect("the run replays")
+                .is_some(),
+            shows,
+            "fog {fog}: a run of the log"
+        );
+        assert!(
+            review
+                .seat_steps(Viewer::Seat(p2()), 1, events.len())
+                .expect("the run replays")
+                .is_some(),
+            "fog {fog}: a seat reads its own run either way"
+        );
+    }
+}
+
+/// Under fog a watcher is sent nothing: no board, and no action as it is
+/// played, while each seat is still sent its share.
+#[test]
+fn a_fogged_match_has_no_public_board_or_transition() {
+    let setup = GameSetup {
+        fog_enabled: true,
+        ..mirrored_setup()
+    };
+    let mut server = GameServer::new(setup).expect("the setup is valid");
+    let army = find_army(&server, p1());
+    let results = conceal_army(&mut server, &mut Vec::new(), &army);
+    for (index, result) in results.iter().enumerate() {
+        assert!(
+            result.public.is_none(),
+            "command {index} gives a watcher of a fogged match nothing"
+        );
+        assert_eq!(
+            result.seats.len(),
+            2,
+            "command {index} still gives each seat its share"
+        );
+    }
+    assert!(server.spectator_observation().is_none());
+    assert!(server.observation_for(Viewer::Watcher).is_none());
 }

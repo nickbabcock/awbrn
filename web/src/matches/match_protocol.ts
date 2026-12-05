@@ -1,6 +1,6 @@
+import { z } from "zod";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type {
-  CombatEventMessage,
   GameCommand as WasmGameCommand,
   MatchReviewBoundary,
   MatchReviewOutline,
@@ -11,11 +11,7 @@ import type {
   PlayerUpdateMessage as WasmPlayerUpdateMessage,
   PublicPlayerState as WasmPublicPlayerState,
   SpectatorMessage,
-  TurnChangeMessage,
-  UnitMovedMessage,
   WasmActionResponse as GeneratedWasmActionResponse,
-  WireVisibleTerrain,
-  WireVisibleUnit,
 } from "#/wasm/awbrn_server.js";
 import type { MatchClockState } from "./match_clock.ts";
 import type { MatchSetup } from "./schemas.ts";
@@ -41,8 +37,6 @@ export interface MatchFailure {
 export type MatchResult<T> = MatchSuccess<T> | MatchFailure;
 
 export type PublicPlayerState = WasmPublicPlayerState;
-export type VisibleUnit = WireVisibleUnit;
-export type VisibleTerrain = WireVisibleTerrain;
 export type MatchGameState = WasmMatchGameState;
 export type LiveTransition = ObservedTransition;
 /** What the engine decided for every seat, once a match is over. */
@@ -127,130 +121,93 @@ export interface ReviewStateMessage extends MatchReviewState {
 }
 
 /**
- * The refusal of a question about the past that this match will not answer:
- * one with no log to read, or one somebody watching a fogged match asks.
+ * Why a question about the past went unanswered: `refused` where the match
+ * will not answer it, as one with no log to read, or a watcher's question
+ * about a match that shows them nothing; `failed` where it could not.
  */
-export const REVIEW_REFUSED = "this match cannot be reviewed";
+export type ReviewFailureReason = "refused" | "failed";
 
 /**
- * The board a review answer shows its viewer, or null where they may see
- * none: somebody watching a fogged match. The host sends that as null; an
- * engine leaves an empty field out, so an answer without one says the same.
+ * A question about the past that was not answered: the outline, or a moment
+ * of the match. It names the question, so the page never reads it as its own
+ * order refused, as it reads an `error`.
  */
-export function reviewedObservation(
-  message: Pick<ReviewStateMessage, "observation">,
-): ReviewStateMessage["observation"] {
-  return message.observation ?? null;
+export interface ReviewFailedMessage {
+  type: "reviewFailed";
+  request: ReviewOutlineRequest["type"] | ReviewSeekRequest["type"];
+  reason: ReviewFailureReason;
+  /** What failed, for a log. Never shown as it is. */
+  detail?: string;
 }
 
 /**
  * What a seat's log says of a run of actions. `slotIndex` is the seat the
  * host answered for, so a page that has since been handed another seat drops
- * it; null, with no lines, for somebody holding no seat.
+ * it. The run is `said`, with its lines; `withheld` where the match will not
+ * say it, as to somebody watching a match that shows them nothing, or from a
+ * match with no log to read; or `failed`, where the host could not say it.
+ * Lines that are not said go on saying who acted, and the page does not ask
+ * about them again.
  */
-export interface ReviewSummariesMessage extends SeatSummaryAnswer {
-  type: "reviewSummaries";
-  slotIndex: number | null;
-  /**
-   * The host could not say the run. Its lines go on saying who acted, and
-   * the page does not ask about them again.
-   */
-  failed: boolean;
-}
+export type ReviewSummariesMessage = { type: "reviewSummaries"; slotIndex: number | null } & (
+  | ({ outcome: "said" } & SeatSummaryAnswer)
+  | { outcome: "withheld" }
+  | { outcome: "failed" }
+);
 
 /**
- * A question about the past that was not answered: the outline, or a moment
- * of the match. It names the question, so the page never reads it as its own
- * order refused, as it reads an `error`. `message` is {@link REVIEW_REFUSED}
- * where the match will not answer the question, and says what failed where it
- * could not.
- */
-export interface ReviewFailedMessage {
-  type: "reviewFailed";
-  request: ReviewOutlineRequest["type"] | ReviewSeekRequest["type"];
-  message: string;
-}
-
-/**
- * An answer about a run of a log that says nothing of it: no run at all.
- * `failed` where the host could not say the run, and not where it may tell
- * the viewer nothing, as it tells somebody watching a fogged match.
- */
-export function emptySummaries(slotIndex: number | null, failed: boolean): ReviewSummariesMessage {
-  return { type: "reviewSummaries", slotIndex, first: 0, last: -1, lines: [], failed };
-}
-
-/**
- * The answer to a question about the past that cannot be answered, typed as
- * the question asked: a run of the log comes back as a run that failed, and
- * anything else as a {@link ReviewFailedMessage}.
+ * The answer to a question about the past that goes unanswered, typed as
+ * the question asked: a run of the log comes back withheld where it was
+ * refused and failed where it failed, and anything else as a
+ * {@link ReviewFailedMessage}.
  */
 export function reviewRefusal(
   question: ReviewRequest["type"],
   slotIndex: number | null,
-  message: string,
+  reason: ReviewFailureReason,
+  detail?: string,
 ): ReviewFailedMessage | ReviewSummariesMessage {
-  return question === "reviewSummaries"
-    ? emptySummaries(slotIndex, true)
-    : { type: "reviewFailed", request: question, message };
+  if (question === "reviewSummaries") {
+    return {
+      type: "reviewSummaries",
+      slotIndex,
+      outcome: reason === "refused" ? "withheld" : "failed",
+    };
+  }
+  return detail === undefined
+    ? { type: "reviewFailed", request: question, reason }
+    : { type: "reviewFailed", request: question, reason, detail };
 }
 
-const REVIEW_TYPES: ReadonlySet<string> = new Set<ReviewRequest["type"]>([
-  "reviewOutline",
-  "reviewSeek",
-  "reviewSummaries",
-]);
+const reviewTypeSchema = z.enum(["reviewOutline", "reviewSeek", "reviewSummaries"]);
+
+/** A count of actions taken, which reaches the engine as an index into the log. */
+const actionCount = z.number().int().nonnegative();
+
+const reviewRequestSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("reviewOutline") }),
+  z.object({ type: z.literal("reviewSeek"), index: actionCount.nullable() }),
+  z
+    .object({ type: z.literal("reviewSummaries"), first: actionCount, last: actionCount })
+    .refine(({ first, last }) => last >= first),
+]) satisfies z.ZodType<ReviewRequest>;
 
 /**
- * Whether a websocket message from a viewer is meant as a question about the
- * past, well formed or not: one that is not is refused as such, and never read
- * as an order.
+ * A websocket message from a viewer read as a question about the past.
+ *
+ * Null for anything that is not one, which is read as an order. A message
+ * meant as one, by its type, that is not well formed comes back with no
+ * `request`: it is refused as the question it was, and never read as an
+ * order. A well-formed one keeps only the fields the question has, so a seat
+ * a viewer writes into it never reaches the host.
  */
-export function isReviewMessage(message: unknown): message is { type: ReviewRequest["type"] } {
-  return (
-    typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    typeof message.type === "string" &&
-    REVIEW_TYPES.has(message.type)
-  );
-}
-
-/** Whether a websocket message from a viewer is a question about the past. */
-export function asReviewRequest(message: unknown): ReviewRequest | null {
-  if (typeof message !== "object" || message === null || !("type" in message)) {
-    return null;
-  }
-  if (message.type === "reviewOutline") {
-    return { type: "reviewOutline" };
-  }
-  if (message.type === "reviewSummaries" && "first" in message && "last" in message) {
-    const { first, last } = message;
-    if (
-      typeof first === "number" &&
-      typeof last === "number" &&
-      Number.isInteger(first) &&
-      Number.isInteger(last) &&
-      first >= 0 &&
-      last >= first
-    ) {
-      return { type: "reviewSummaries", first, last };
-    }
-    return null;
-  }
-  if (message.type === "reviewSeek" && "index" in message) {
-    if (message.index === null) {
-      return { type: "reviewSeek", index: null };
-    }
-    if (
-      typeof message.index === "number" &&
-      Number.isInteger(message.index) &&
-      message.index >= 0
-    ) {
-      return { type: "reviewSeek", index: message.index };
-    }
-  }
-  return null;
+export function parseReviewRequest(
+  message: unknown,
+): { type: ReviewRequest["type"]; request: ReviewRequest | null } | null {
+  const question = z.object({ type: reviewTypeSchema }).safeParse(message);
+  if (!question.success) return null;
+  const request = reviewRequestSchema.safeParse(message);
+  return { type: question.data.type, request: request.success ? request.data : null };
 }
 
 export interface ErrorMessage {
@@ -292,9 +249,6 @@ export type ActivatePowerCommand = Extract<PlayerCommand, { type: "activatePower
 export type EndTurnCommand = Extract<PlayerCommand, { type: "endTurn" }>;
 export type ResignCommand = Extract<PlayerCommand, { type: "resign" }>;
 
-export type UnitMoved = UnitMovedMessage;
-export type TurnChange = TurnChangeMessage;
-export type CombatEvent = CombatEventMessage;
 export type PlayerUpdateMessage = WasmPlayerUpdateMessage;
 export type SpectatorNoticeMessage = Extract<SpectatorMessage, { type: "spectatorNotice" }>;
 export type SpectatorStateMessage = Extract<SpectatorMessage, { type: "spectatorState" }>;

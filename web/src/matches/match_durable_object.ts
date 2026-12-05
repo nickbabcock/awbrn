@@ -6,15 +6,12 @@ import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
-  asReviewRequest,
-  emptySummaries,
-  isReviewMessage,
   initialMatchConnectionMessages,
   MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
   normalizeCaughtError,
   ok,
-  REVIEW_REFUSED,
+  parseReviewRequest,
   reviewRefusal,
   type MatchGameState,
   type MatchResult,
@@ -271,35 +268,30 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
 
+    // A question about the match's past is not an order, so it is open to
+    // somebody watching as well as to somebody playing. It is refused as the
+    // question it was, never as a failed order: the page reads an untied
+    // error as its own move refused, and undoes it.
+    const question = parseReviewRequest(command);
     const game = this.loadGame();
     if (game === null) {
-      // A question about the past is refused as one, so the page never takes
-      // the refusal for its own order's.
       sendJson(
         ws,
-        isReviewMessage(command)
-          ? reviewRefusal(command.type, slotIndex, REVIEW_REFUSED)
+        question
+          ? reviewRefusal(question.type, slotIndex, "refused")
           : { type: "error", message: "match not initialized" },
       );
       return;
     }
-
-    // A question about the match's past is not an order, so it is open to
-    // somebody watching as well as to somebody playing.
-    const reviewRequest = asReviewRequest(command);
-    if (reviewRequest === null && isReviewMessage(command)) {
-      // Refused as the question it was, not as a failed order: the page reads
-      // an untied error as its own move refused, and undoes it.
-      sendJson(ws, reviewRefusal(command.type, slotIndex, "invalid review request"));
-      return;
-    }
-    if (reviewRequest) {
+    if (question) {
       const reviewSetup = this.readSetupEvent();
-      if (!reviewSetup) {
-        sendJson(ws, reviewRefusal(reviewRequest.type, slotIndex, REVIEW_REFUSED));
-        return;
+      if (question.request === null) {
+        sendJson(ws, reviewRefusal(question.type, slotIndex, "failed", "invalid review request"));
+      } else if (!reviewSetup) {
+        sendJson(ws, reviewRefusal(question.type, slotIndex, "refused"));
+      } else {
+        this.handleReviewRequest(ws, question.request, reviewSetup, game, slotIndex);
       }
-      this.handleReviewRequest(ws, reviewRequest, reviewSetup, slotIndex);
       return;
     }
 
@@ -434,10 +426,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       playerSlotIndex = this.resolveConnectionSlot(game, ownedSlots);
       if (playerSlotIndex !== null) {
         gameState = game.playerGameState(playerSlotIndex);
+      } else if (game.showsWatchers()) {
+        gameState = game.spectatorGameState().gameState;
       } else {
-        // Absent, not null, when the match shows a watcher nothing: the
-        // engine leaves an empty field out, and the notice below asks for null.
-        gameState = game.spectatorGameState().gameState ?? null;
+        // A match that shows a watcher nothing sends them the map alone, and
+        // says why once, rather than with every action.
+        spectatorNotice = { type: "spectatorNotice", fogActive: true };
       }
     } catch (error) {
       const failure = normalizeCaughtError(error);
@@ -449,10 +443,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         cause: error,
       });
       return new Response(failure.error.message, { status: failure.error.httpStatus });
-    }
-
-    if (playerSlotIndex === null && gameState === null && setup.fogEnabled) {
-      spectatorNotice = { type: "spectatorNotice", fogActive: true };
     }
 
     this.ctx.acceptWebSocket(server);
@@ -551,29 +541,37 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     ws: WebSocket,
     request: ReviewRequest,
     setup: MatchSetup,
+    game: WasmMatch,
     slotIndex: number | null,
   ): void {
-    if (setup.fogEnabled && slotIndex === null) {
-      // Somebody holding no seat in a fogged match was shown no board, so
-      // there is no earlier one to show them, nor anything their log could
-      // say; nor who acted when. The match is not rebuilt to tell them so.
-      sendJson(
-        ws,
-        request.type === "reviewSummaries"
-          ? emptySummaries(slotIndex, false)
-          : reviewRefusal(request.type, slotIndex, REVIEW_REFUSED),
-      );
+    if (slotIndex === null && !game.showsWatchers()) {
+      // Somebody holding no seat in a match that shows watchers nothing was
+      // shown no board, so there is no earlier one to show them, nor anything
+      // their log could say; nor who acted when. The review refuses them by
+      // the same rule, outline, seek and log alike; this answers first, so
+      // the match is not rebuilt to say so.
+      sendJson(ws, reviewRefusal(request.type, null, "refused"));
       return;
     }
     const review = this.loadReview(setup);
     if (review === null) {
-      sendJson(ws, reviewRefusal(request.type, slotIndex, REVIEW_REFUSED));
+      sendJson(ws, reviewRefusal(request.type, slotIndex, "refused"));
       return;
     }
 
     try {
+      if (!review.mayRead(slotIndex)) {
+        sendJson(ws, reviewRefusal(request.type, slotIndex, "refused"));
+        return;
+      }
       if (request.type === "reviewOutline") {
-        sendJson(ws, { type: "reviewOutline", ...review.outline() });
+        const outline = review.outline(slotIndex);
+        sendJson(
+          ws,
+          outline
+            ? { type: "reviewOutline", ...outline }
+            : reviewRefusal(request.type, slotIndex, "refused"),
+        );
         return;
       }
       if (request.type === "reviewSummaries") {
@@ -583,14 +581,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       const latest = review.latestIndex();
       const index = request.index === null ? latest : Math.min(request.index, latest);
       const state = review.seek(index, slotIndex);
-      // A board the viewer may not see is sent as null, as its type says; the
-      // engine leaves it out, and JSON would drop it.
-      sendJson(ws, {
-        type: "reviewState",
-        ...state,
-        observation: state.observation ?? null,
-        transition: state.transition ?? null,
-      });
+      sendJson(
+        ws,
+        state
+          ? { type: "reviewState", ...state }
+          : reviewRefusal(request.type, slotIndex, "refused"),
+      );
     } catch (error) {
       // A cursor that could not answer is a cursor that may have stopped
       // part-way through a rebuild. Drop it rather than answering the next
@@ -602,7 +598,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         request,
         error: failure.error,
       });
-      sendJson(ws, reviewRefusal(request.type, slotIndex, failure.error.message));
+      sendJson(ws, reviewRefusal(request.type, slotIndex, "failed", failure.error.message));
     }
   }
 
@@ -624,18 +620,16 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       this.seatSummaries = new SeatSummaries(review);
     }
     try {
-      return {
-        type: "reviewSummaries",
-        slotIndex,
-        ...this.seatSummaries.read(slotIndex, first, last),
-        failed: false,
-      };
+      const said = this.seatSummaries.read(slotIndex, first, last);
+      return said === null
+        ? { type: "reviewSummaries", slotIndex, outcome: "withheld" }
+        : { type: "reviewSummaries", slotIndex, outcome: "said", ...said };
     } catch (error) {
       // The run is replayed on a copy, so the review a viewer reads from is
       // untouched and stays. The page is told the run failed, which it does
       // not ask again, rather than an error it would take for its own move.
       console.error("Failed to say a seat's log lines:", { slotIndex, first, last, error });
-      return emptySummaries(slotIndex, true);
+      return { type: "reviewSummaries", slotIndex, outcome: "failed" };
     }
   }
 
@@ -711,20 +705,40 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
   }
 
+  /**
+   * Send everyone connected what they are shown of one action: a seat its
+   * own update, and somebody holding no seat the spectator state, which a
+   * match that shows watchers nothing does not have.
+   *
+   * Each message is written out once, however many sockets it goes to.
+   */
   private broadcastActionResponse(
     response: WasmActionResponse,
     setup: MatchSetup,
     game: WasmMatch,
   ): void {
     const activePlayerSlot = Object.values(response.playerMessagesBySlot)[0]?.activePlayerSlot;
+    const spectatorText = response.spectatorMessage
+      ? JSON.stringify(response.spectatorMessage)
+      : null;
+    const seatTexts = new Map<number, string | null>();
+    const seatText = (slotIndex: number): string | null => {
+      let text = seatTexts.get(slotIndex);
+      if (text === undefined) {
+        const message = response.playerMessagesBySlot[String(slotIndex)];
+        text = message ? JSON.stringify(message) : null;
+        seatTexts.set(slotIndex, text);
+      }
+      return text;
+    };
 
     for (const target of this.ctx.getWebSockets()) {
       try {
         const attachment = deserializeAttachment(target);
         const { userId, slotIndex } = attachment;
         if (slotIndex === null) {
-          if (response.spectatorMessage) {
-            sendJson(target, response.spectatorMessage);
+          if (spectatorText !== null) {
+            target.send(spectatorText);
           }
           continue;
         }
@@ -749,9 +763,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           continue;
         }
 
-        const message = response.playerMessagesBySlot[String(slotIndex)];
-        if (message) {
-          sendJson(target, message);
+        const text = seatText(slotIndex);
+        if (text !== null) {
+          target.send(text);
         }
       } catch {
         // Ignore closed connections.
@@ -1037,22 +1051,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * tell somebody watching a fogged match each time a seat acted, which is
    * what the match keeps from them.
    */
-  private broadcastClock(
-    setup: MatchSetup,
-    game: WasmMatch,
-    before: MatchClockState | null = null,
-  ): void {
+  private broadcastClock(setup: MatchSetup, game: WasmMatch, before: MatchClockState | null): void {
     const clock = this.clockState(setup, game);
     if (clock === null || (before !== null && isSameClock(before, clock))) {
       return;
     }
-    for (const target of this.ctx.getWebSockets()) {
-      try {
-        sendJson(target, matchClockMessage(clock));
-      } catch {
-        // Ignore closed connections.
-      }
-    }
+    sendToAll(this.ctx.getWebSockets(), JSON.stringify(matchClockMessage(clock)));
   }
 
   /** When the setup event was written, which is when the first turn opened. */
@@ -1283,13 +1287,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
   /** Tell every open socket the match is over and how it ended. */
   private broadcastMatchOver(results: MatchResults): void {
-    for (const target of this.ctx.getWebSockets()) {
-      try {
-        sendJson(target, { type: "matchOver", results });
-      } catch {
-        // Ignore closed connections.
-      }
-    }
+    sendToAll(this.ctx.getWebSockets(), JSON.stringify({ type: "matchOver", results }));
   }
 
   /** Persist a result without reporting database errors to the player. */
@@ -1400,4 +1398,15 @@ function isTimeoutCommand(command: unknown): boolean {
 
 function sendJson(ws: WebSocket, message: unknown): void {
   ws.send(JSON.stringify(message));
+}
+
+/** Send every socket the same text, skipping one that has closed. */
+function sendToAll(targets: Iterable<WebSocket>, text: string): void {
+  for (const target of targets) {
+    try {
+      target.send(text);
+    } catch {
+      // Ignore closed connections.
+    }
+  }
 }

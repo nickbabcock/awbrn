@@ -10,7 +10,6 @@ pub mod server;
 mod state;
 #[cfg(any(target_family = "wasm", test))]
 mod subscriber;
-mod view;
 #[cfg(target_family = "wasm")]
 mod wasm;
 
@@ -24,9 +23,8 @@ pub use awbrn_types::Co;
 pub use player::PlayerRegistry;
 pub use replay::{ReplayError, reconstruct_from_events};
 pub use results::{MatchResults, SeatOutcome, SeatResult, SeatResultReason};
-pub use review::{Boundary, MatchReview, SeatSteps};
-pub use server::{GameServer, ObservedStep};
+pub use review::{Boundary, MatchReview, ReviewError, SeatSteps};
+pub use server::{GameServer, ObservedStep, Viewer};
 pub use state::ServerGameState;
-pub use view::{CaptureEvent, CommandResult, PlayerUpdate, PlayerView, SpectatorView};
 #[cfg(target_family = "wasm")]
 pub use wasm::{LogLevel, LoggingOptions, WasmMatch, WasmMatchReview, init_logging};
