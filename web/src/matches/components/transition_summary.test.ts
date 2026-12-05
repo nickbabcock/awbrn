@@ -1040,3 +1040,189 @@ describe("what an action came to, as a seat was shown it", () => {
     });
   });
 });
+
+describe("an attack whose defender's commander fired first", () => {
+  // The seat's Mech at (5, 5) attacked a Tank at (6, 5) under a power that
+  // fires its counter first. The engagement names the Mech, which attacked,
+  // and says the Tank fired first; the Tank's ammo and the Mech's damage come
+  // before the Mech's shot, caused by the counter.
+  const fire: ObservedEvent = {
+    type: "combat-engaged",
+    attacker: { type: "friendly", unit: 7 },
+    defender: { type: "enemy", position: [6, 5] },
+    counter_first: true,
+  };
+  const tankFired = {
+    type: "unit-changed",
+    unit: { type: "enemy", position: [6, 5] },
+    state: enemy("tank", [6, 5], "hidden"),
+    reason: "combat-counter",
+  } as unknown as ObservedEvent;
+  const pre = board([{ ...unit(7, "mech", [5, 5]), hp: 100 }, enemy("tank", [6, 5], "hidden")]);
+
+  it("names the attacker, not the first to fire", () => {
+    const post = board([{ ...unit(7, "mech", [5, 5]), hp: 40 }, enemy("tank", [6, 5], "hidden")]);
+    const hit = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 7 },
+      state: { ...unit(7, "mech", [5, 5]), hp: 40 },
+      reason: "combat-counter",
+    } as unknown as ObservedEvent;
+    const action = { post, events: [tankFired, fire, hit] };
+    expect(seenActionSummary(action, pre)).toEqual({
+      unit: "mech",
+      verb: "Attacked",
+      object: "Tank",
+      tile: { x: 6, y: 5 },
+    });
+    expect(seenActionOutcome(action, pre)).toEqual({
+      type: "attack",
+      tile: { x: 6, y: 5 },
+      attacker: { kind: "mech", isOwn: true, before: 10, after: 4, isDestroyed: false },
+      defender: {
+        kind: "tank",
+        isOwn: false,
+        owner: "p2",
+        before: null,
+        after: null,
+        isDestroyed: false,
+      },
+    });
+  });
+
+  it("says an attacker the counter fired first destroyed lost to its target", () => {
+    const post = board([enemy("tank", [6, 5], "hidden")]);
+    const fell: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "friendly", unit: 7 },
+      reason: "combat-counter",
+    };
+    const action = { post, events: [tankFired, fire, fell] };
+    expect(seenActionSummary(action, pre)).toEqual({
+      unit: "mech",
+      verb: "Lost to",
+      object: "Tank",
+      tile: { x: 6, y: 5 },
+    });
+    const outcome = seenActionOutcome(action, pre);
+    expect(outcome?.type === "attack" && outcome.attacker).toEqual({
+      kind: "mech",
+      isOwn: true,
+      before: 10,
+      after: 0,
+      isDestroyed: true,
+    });
+    expect(outcome?.type === "attack" && outcome.defender.isDestroyed).toBe(false);
+  });
+
+  it("names the attacker to the seat that was attacked, as normal fire does", () => {
+    // The same exchange, to the Tank's seat: the Mech is the enemy.
+    const attacked: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [5, 5] },
+      defender: { type: "friendly", unit: 3 },
+      counter_first: true,
+    };
+    const ownFired = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 3 },
+      state: unit(3, "tank", [6, 5]),
+      reason: "combat-counter",
+    } as unknown as ObservedEvent;
+    const seatPre = board([enemy("mech", [5, 5], 100), unit(3, "tank", [6, 5])]);
+    const hurt = board([enemy("mech", [5, 5], 40), { ...unit(3, "tank", [6, 5]), hp: 90 }]);
+    expect(seenActionSummary({ post: hurt, events: [ownFired, attacked] }, seatPre)).toEqual({
+      unit: "mech",
+      verb: "Attacked",
+      object: "your Tank",
+      tile: { x: 6, y: 5 },
+    });
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "enemy", position: [5, 5] },
+      reason: "combat-counter",
+    };
+    const kept = board([unit(3, "tank", [6, 5])]);
+    const action = { post: kept, events: [ownFired, attacked, removed] };
+    expect(seenActionSummary(action, seatPre)).toEqual({
+      unit: "mech",
+      verb: "Lost to",
+      object: "your Tank",
+      tile: { x: 6, y: 5 },
+    });
+    const outcome = seenActionOutcome(action, seatPre);
+    expect(outcome?.type === "attack" && outcome.attacker.isDestroyed).toBe(true);
+    expect(outcome?.type === "attack" && outcome.defender).toEqual({
+      kind: "tank",
+      isOwn: true,
+      before: 10,
+      after: 10,
+      isDestroyed: false,
+    });
+  });
+
+  describe("under fog, an enemy that moved to attack and fell to the counter", () => {
+    // An enemy Recon left (1, 3) for (3, 3) to attack the seat's Tank at
+    // (4, 3), which fired first and destroyed it. The seat saw it leave its
+    // first tile and be removed there, and the engagement names it where it
+    // attacked from.
+    const left: ObservedEvent = {
+      type: "unit-disappeared",
+      unit: { type: "enemy", position: [1, 3] },
+      position: [1, 3],
+    };
+    const ownFired = {
+      type: "unit-changed",
+      unit: { type: "friendly", unit: 2 },
+      state: unit(2, "tank", [4, 3]),
+      reason: "combat-counter",
+    } as unknown as ObservedEvent;
+    const attacked: ObservedEvent = {
+      type: "combat-engaged",
+      attacker: { type: "enemy", position: [3, 3] },
+      defender: { type: "friendly", unit: 2 },
+      counter_first: true,
+    };
+    const removed: ObservedEvent = {
+      type: "unit-removed",
+      unit: { type: "enemy", position: [1, 3] },
+      reason: "combat-counter",
+    };
+    const fogPre = board([enemy("recon", [1, 3], 30), unit(2, "tank", [4, 3])]);
+    const fogPost = board([unit(2, "tank", [4, 3])]);
+
+    it("says the attacker lost to the seat's unit", () => {
+      const action = { post: fogPost, events: [left, ownFired, attacked, removed] };
+      expect(seenActionSummary(action, fogPre)).toEqual({
+        unit: "recon",
+        verb: "Lost to",
+        object: "your Tank",
+        tile: { x: 4, y: 3 },
+      });
+      const outcome = seenActionOutcome(action, fogPre);
+      expect(outcome?.type === "attack" && outcome.attacker).toEqual({
+        kind: "recon",
+        isOwn: false,
+        owner: "p2",
+        before: 3,
+        after: 0,
+        isDestroyed: true,
+      });
+      expect(outcome?.type === "attack" && outcome.defender.isDestroyed).toBe(false);
+    });
+
+    it("says nothing to a seat that saw only the defender fire", () => {
+      // A third seat sees the Tank spend its ammo and nothing of the Recon,
+      // so it is not told of the engagement.
+      const spent = {
+        type: "unit-changed",
+        unit: { type: "enemy", position: [4, 3] },
+        state: enemy("tank", [4, 3], "hidden"),
+        reason: "combat-counter",
+      } as unknown as ObservedEvent;
+      const action = { post: board([enemy("tank", [4, 3], "hidden")]), events: [spent] };
+      expect(seenActionSummary(action, board([enemy("tank", [4, 3], "hidden")]))).toBeNull();
+      expect(seenActionOutcome(action, null)).toBeNull();
+    });
+  });
+});

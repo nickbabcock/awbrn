@@ -207,7 +207,121 @@
             "reason": "attack"
           }
         ],
-        "random_consumed": 4
+        "random_consumed": 4,
+        "observed_events": {
+          "red": [
+            {
+              "type": "combat-engaged",
+              "attacker": { "type": "friendly", "unit": 0 },
+              "defender": { "type": "enemy", "position": [1, 0] },
+              "counter_first": true
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "friendly", "unit": 0 },
+              "state": {
+                "ref": { "type": "friendly", "unit": 0 },
+                "kind": "infantry",
+                "owner": "red",
+                "hp": 22,
+                "fuel": 99,
+                "ammo": 0,
+                "action": "spent",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [0, 0] }
+              },
+              "reason": "combat-counter"
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "enemy", "position": [1, 0] },
+              "state": {
+                "ref": { "type": "enemy", "position": [1, 0] },
+                "kind": "infantry",
+                "owner": "blue",
+                "hp": "hidden",
+                "fuel": 99,
+                "ammo": 0,
+                "action": "ready",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [1, 0] }
+              },
+              "reason": "combat"
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "friendly", "unit": 0 },
+              "state": {
+                "ref": { "type": "friendly", "unit": 0 },
+                "kind": "infantry",
+                "owner": "red",
+                "hp": 22,
+                "fuel": 99,
+                "ammo": 0,
+                "action": "spent",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [0, 0] }
+              },
+              "reason": "attack"
+            }
+          ],
+          "blue": [
+            {
+              "type": "combat-engaged",
+              "attacker": { "type": "enemy", "position": [0, 0] },
+              "defender": { "type": "friendly", "unit": 1 },
+              "counter_first": true
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "enemy", "position": [0, 0] },
+              "state": {
+                "ref": { "type": "enemy", "position": [0, 0] },
+                "kind": "infantry",
+                "owner": "red",
+                "hp": 22,
+                "fuel": 99,
+                "ammo": 0,
+                "action": "spent",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [0, 0] }
+              },
+              "reason": "combat-counter"
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "friendly", "unit": 1 },
+              "state": {
+                "ref": { "type": "friendly", "unit": 1 },
+                "kind": "infantry",
+                "owner": "blue",
+                "hp": 85,
+                "fuel": 99,
+                "ammo": 0,
+                "action": "ready",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [1, 0] }
+              },
+              "reason": "combat"
+            },
+            {
+              "type": "unit-changed",
+              "unit": { "type": "enemy", "position": [0, 0] },
+              "state": {
+                "ref": { "type": "enemy", "position": [0, 0] },
+                "kind": "infantry",
+                "owner": "red",
+                "hp": 22,
+                "fuel": 99,
+                "ammo": 0,
+                "action": "spent",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [0, 0] }
+              },
+              "reason": "attack"
+            }
+          ]
+        }
       }
     }
   ]

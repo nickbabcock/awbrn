@@ -212,7 +212,67 @@
           },
           { "type": "unit-removed", "unit": 0, "reason": "combat-counter" }
         ],
-        "random_consumed": 2
+        "random_consumed": 2,
+        "observed_events": {
+          "red": [
+            {
+              "type": "unit-changed",
+              "unit": { "type": "enemy", "position": [1, 0] },
+              "state": {
+                "ref": { "type": "enemy", "position": [1, 0] },
+                "kind": "tank",
+                "owner": "blue",
+                "hp": "hidden",
+                "fuel": 70,
+                "ammo": 8,
+                "action": "ready",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [1, 0] }
+              },
+              "reason": "combat-counter"
+            },
+            {
+              "type": "combat-engaged",
+              "attacker": { "type": "friendly", "unit": 0 },
+              "defender": { "type": "enemy", "position": [1, 0] },
+              "counter_first": true
+            },
+            {
+              "type": "unit-removed",
+              "unit": { "type": "friendly", "unit": 0 },
+              "reason": "combat-counter"
+            }
+          ],
+          "blue": [
+            {
+              "type": "unit-changed",
+              "unit": { "type": "friendly", "unit": 1 },
+              "state": {
+                "ref": { "type": "friendly", "unit": 1 },
+                "kind": "tank",
+                "owner": "blue",
+                "hp": 100,
+                "fuel": 70,
+                "ammo": 8,
+                "action": "ready",
+                "concealment": "exposed",
+                "location": { "type": "board", "position": [1, 0] }
+              },
+              "reason": "combat-counter"
+            },
+            {
+              "type": "combat-engaged",
+              "attacker": { "type": "enemy", "position": [0, 0] },
+              "defender": { "type": "friendly", "unit": 1 },
+              "counter_first": true
+            },
+            {
+              "type": "unit-removed",
+              "unit": { "type": "enemy", "position": [0, 0] },
+              "reason": "combat-counter"
+            }
+          ]
+        }
       }
     }
   ]

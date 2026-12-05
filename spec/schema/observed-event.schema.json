@@ -67,7 +67,8 @@
       "properties": {
         "type": { "const": "combat-engaged" },
         "attacker": { "$ref": "#/$defs/unit-ref" },
-        "defender": { "$ref": "#/$defs/unit-ref" }
+        "defender": { "$ref": "#/$defs/unit-ref" },
+        "counter_first": { "type": "boolean" }
       }
     },
     "unit-changed": {

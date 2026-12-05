@@ -218,9 +218,9 @@ a906b67444c3c73e  obs=4 ev=8  commander/sonja-cop.json
 c0958bbe6a5b91e3  obs=4 ev=12  commander/sonja-day-to-day-counter.json
 63a0b48e10324cfa  obs=4 ev=10  commander/sonja-day-to-day.json
 9da39dd5ce4a65f4  obs=4 ev=2  commander/sonja-scop-activation.json
-487159d1d5ef56cd  obs=4 ev=8  commander/sonja-scop-combat.json
-b4df1641bc9522bc  obs=4 ev=6  commander/sonja-scop-counter-first-lethal.json
-487159d1d5ef56cd  obs=4 ev=8  commander/sonja-scop-counter-first.json
+e4da16663adfd6c7  obs=4 ev=8  commander/sonja-scop-combat.json
+8c86de7b0e1634fc  obs=4 ev=6  commander/sonja-scop-counter-first-lethal.json
+e4da16663adfd6c7  obs=4 ev=8  commander/sonja-scop-counter-first.json
 d382296cf6dccea1  obs=4 ev=8  commander/sonja-scop.json
 659b443bdd4da854  obs=4 ev=12  commander/sturm-cop-combat.json
 c924500a6a0a4a9f  obs=4 ev=6  commander/sturm-cop.json
@@ -252,6 +252,7 @@ eb64d56ee9d81fd3  obs=4 ev=0  elimination/resign-non-active-rejected.json
 e992e0aa17fd7550  obs=4 ev=10  explode/move-explode-effects.json
 87c57c6f66e85b35  obs=4 ev=3  explode/move-explode-hidden-blocker.json
 eafa549148ad1c7b  obs=4 ev=0  explode/move-explode-validation.json
+3d408b3a96aa921e  obs=6 ev=9  fog/combat-engagement-counter-first.json
 4a642d7aa5ca21ab  obs=4 ev=5  fog/combat-engagement-disclosure.json
 fee3312eb9e72684  obs=4 ev=3  fog/dive-out-of-detection.json
 698f6c813301b675  obs=4 ev=4  fog/dive-within-detection.json

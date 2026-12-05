@@ -226,9 +226,9 @@ fn event_positions(event: &ObservedEvent) -> Vec<Pos> {
         ObservedEvent::MovementStopped { unit } | ObservedEvent::UnitRemoved { unit, .. } => {
             reference(unit)
         }
-        ObservedEvent::CombatEngaged { attacker, defender } => {
-            [reference(attacker), reference(defender)].concat()
-        }
+        ObservedEvent::CombatEngaged {
+            attacker, defender, ..
+        } => [reference(attacker), reference(defender)].concat(),
         ObservedEvent::UnitChanged { unit, state, .. } => {
             [reference(unit), reference(&state.reference)].concat()
         }
@@ -254,7 +254,9 @@ fn event_refs(event: &ObservedEvent) -> Vec<ObservedUnitRef> {
         | ObservedEvent::UnitRemoved { unit, .. } => vec![*unit],
         ObservedEvent::UnitAppeared { unit, .. } => vec![unit.reference],
         ObservedEvent::UnitChanged { unit, state, .. } => vec![*unit, state.reference],
-        ObservedEvent::CombatEngaged { attacker, defender } => vec![*attacker, *defender],
+        ObservedEvent::CombatEngaged {
+            attacker, defender, ..
+        } => vec![*attacker, *defender],
         _ => Vec::new(),
     }
 }
