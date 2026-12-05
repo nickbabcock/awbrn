@@ -1194,6 +1194,7 @@ impl Plugin for PlayPlugin {
             // selection goes on the frame the reading starts, cleared by the
             // play systems' own cleanup before those systems stop running: a
             // unit left lit up would be lit up on a board it is no longer on.
+            // A skimmed move is not gone to in the frame the reading starts.
             .add_systems(
                 Update,
                 (
@@ -1203,6 +1204,7 @@ impl Plugin for PlayPlugin {
                 )
                     .chain()
                     .before(PointerSet::Claim)
+                    .before(crate::modes::replay::beats::follow_after_skimming)
                     .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
             )
             .add_systems(
@@ -1268,7 +1270,8 @@ impl Plugin for PlayPlugin {
                         .before(CameraSystems::Focus),
                     handle_unit_action_chosen,
                     handle_pending_command_rejected,
-                    clear_selection_on_escape,
+                    // Before Escape steps back, so it reads what was in hand.
+                    (live::stop_follow_on_press, clear_selection_on_escape).chain(),
                     // A move carrying an unload is finished before the pass
                     // that retires a moved unit's selection reads it.
                     send_chained_unload,
@@ -1306,7 +1309,16 @@ impl Plugin for PlayPlugin {
                             .run_if(resource_exists::<Time>),
                     )
                         .chain(),
-                    (emit_turn_readiness, apply_pending_live_transition).chain(),
+                    (
+                        emit_turn_readiness,
+                        // A backlog found forgets a skimmed move before the
+                        // camera can go to it in the same frame.
+                        live::notice_backlog
+                            .before(crate::modes::replay::beats::follow_after_skimming),
+                        apply_pending_live_transition,
+                        live::watch_while_others_play,
+                    )
+                        .chain(),
                 )
                     .chain()
                     .in_set(PointerSet::Consume)
@@ -1330,6 +1342,8 @@ impl Plugin for PlayPlugin {
             // turn begins, before the camera reads this frame's requests. A
             // planner board is everybody's, so it opens as it is.
             .init_resource::<turn_view::TurnView>()
+            .init_resource::<live::LiveFollow>()
+            .init_resource::<crate::features::camera::CameraTaken>()
             .add_systems(
                 Update,
                 turn_view::frame_army_on_turn
@@ -1351,6 +1365,7 @@ impl Plugin for PlayPlugin {
                 OnExit(AppState::InGame),
                 (
                     turn_view::hand_turn_to_reload,
+                    live::forget_live_follow,
                     forget_what_the_page_was_told,
                 ),
             );

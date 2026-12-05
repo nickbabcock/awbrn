@@ -70,6 +70,7 @@ pub(crate) fn handle_board_review_entered(
     mut entered: MessageReader<BoardReviewEntered>,
     mut review: ResMut<BoardReview>,
     turn_view: Option<ResMut<super::turn_view::TurnView>>,
+    mut commands: Commands,
 ) {
     if entered.read().last().is_none() {
         return;
@@ -78,10 +79,12 @@ pub(crate) fn handle_board_review_entered(
         return;
     }
     review.active = true;
-    // The viewer has taken the view: a turn waiting to be framed is not.
+    // The viewer has taken the view: a turn waiting to be framed is not, nor
+    // is a skimmed move of the live match the camera was still to go to.
     if let Some(mut turn_view) = turn_view {
         turn_view.review_began();
     }
+    commands.queue(crate::modes::replay::beats::forget_pending_follow);
 }
 
 /// Give the board back.
@@ -97,6 +100,7 @@ pub(crate) fn handle_board_review_exited(
     mut review: ResMut<BoardReview>,
     mut pending: Option<ResMut<PendingLiveTransitions>>,
     mut pending_review: ResMut<PendingReviewTransition>,
+    mut follow: Option<ResMut<super::live::LiveFollow>>,
 ) {
     if exited.read().last().is_none() {
         return;
@@ -108,6 +112,10 @@ pub(crate) fn handle_board_review_exited(
     pending_review.0 = None;
     if let Some(pending) = pending.as_deref_mut() {
         pending.0.clear();
+    }
+    // A backlog being caught up on went with the queue.
+    if let Some(follow) = follow.as_deref_mut() {
+        follow.forget_queue();
     }
 }
 
@@ -127,7 +135,11 @@ pub(crate) fn apply_pending_review_transition(
     let Some(transition) = pending.0.take() else {
         return;
     };
-    commands.queue(LiveTransitionCommand { transition });
+    // A moment read is arrived at, not watched played.
+    commands.queue(LiveTransitionCommand {
+        transition,
+        follow: false,
+    });
 }
 
 #[cfg(test)]
@@ -193,6 +205,27 @@ mod tests {
         );
     }
 
+    /// A move of the live match skimmed just before the reading starts is
+    /// not gone to on the board being read.
+    #[test]
+    fn reading_forgets_a_skimmed_move_the_camera_was_still_to_go_to() {
+        use crate::modes::replay::beats::{ReplayFollow, follow_watched_step};
+        use awbrn_map::Pos;
+
+        let mut app = app();
+        app.init_resource::<ReplayFollow>();
+        // Two moves at once: the second is skimmed, to be gone to later.
+        follow_watched_step(vec![Pos::new(1, 1)], app.world_mut());
+        follow_watched_step(vec![Pos::new(30, 30)], app.world_mut());
+        assert!(app.world().resource::<ReplayFollow>().is_pending());
+
+        app.world_mut().write_message(BoardReviewEntered);
+        app.world_mut()
+            .run_system_once(handle_board_review_entered)
+            .unwrap();
+        assert!(!app.world().resource::<ReplayFollow>().is_pending());
+    }
+
     #[test]
     fn coming_back_drops_what_the_match_did_while_the_viewer_was_reading() {
         let mut app = app();
@@ -223,6 +256,28 @@ mod tests {
                 .resource::<PendingReviewTransition>()
                 .0
                 .is_none()
+        );
+    }
+
+    /// A backlog the board was catching up on goes with the queue it was in:
+    /// the moves after review are followed again.
+    #[test]
+    fn coming_back_forgets_a_backlog_being_caught_up_on() {
+        let mut app = app();
+        app.insert_resource(crate::modes::play::live::LiveFollow::catching_up(5));
+        app.world_mut().write_message(BoardReviewEntered);
+        app.world_mut()
+            .run_system_once(handle_board_review_entered)
+            .unwrap();
+        app.world_mut().write_message(BoardReviewExited);
+        app.world_mut()
+            .run_system_once(handle_board_review_exited)
+            .unwrap();
+
+        assert!(
+            !app.world()
+                .resource::<crate::modes::play::live::LiveFollow>()
+                .is_catching_up()
         );
     }
 
