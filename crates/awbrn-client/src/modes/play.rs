@@ -2,9 +2,10 @@ use crate::core::coords::tile_center_world_position;
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
-    ProductionOptionsChanged, RefusalReason, ScreenPoint, TurnReadinessChanged, UnitActionOption,
-    UnitActionsChanged, UnitBadge, UnloadCommandRequested,
+    AttackForecast, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
+    TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitBadge, UnitInspectionChanged,
+    UnloadCommandRequested,
 };
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
 use crate::modes::replay::presentation::ReplayAdvanceLock;
@@ -195,6 +196,22 @@ pub(crate) struct EmittedAttackPreview {
     forecast: Option<AttackForecast>,
     attacker: Option<UnitBadge>,
     target_tile: Option<Pos>,
+}
+
+impl EmittedAttackPreview {
+    /// Take back an exchange the page was told of, telling it so.
+    fn withdraw(&mut self, sink: Option<&EventSink<AttackPreviewChanged>>) {
+        let told = std::mem::take(self);
+        if (told.forecast.is_some() || told.attacker.is_some())
+            && let Some(sink) = sink
+        {
+            sink.emit(AttackPreviewChanged {
+                forecast: None,
+                target_tile: None,
+                attacker: None,
+            });
+        }
+    }
 }
 
 /// The readiness the page was last told about, so an unchanged turn is not
@@ -988,10 +1005,19 @@ pub(crate) fn clear_invalid_selection(
 pub(crate) fn cleanup_play_selection(
     mut commands: Commands,
     mut selection: PlaySelectionState<'_>,
+    mut committed: ResMut<CommittedCommand>,
+    mut returning: ResMut<ReturningTransport>,
+    mut walk: ResMut<CommittedWalk>,
     marks: Query<Entity, SelectionMarks>,
     droppable: Query<Entity, With<CanUnload>>,
 ) {
     clear_selection_state(&mut selection);
+    // An order on its way, the transport it is to pick up again and the walk
+    // it set out on name units of the board being left, or of the moment
+    // before the one now being read.
+    *committed = default();
+    *returning = default();
+    *walk = default();
     // A refusal not yet shown belongs to the board being left.
     selection.refusals.0.clear();
     for entity in &marks {
@@ -1321,8 +1347,43 @@ impl Plugin for PlayPlugin {
                             .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
                     ),
             )
-            .add_systems(OnExit(AppState::InGame), turn_view::hand_turn_to_reload);
+            .add_systems(
+                OnExit(AppState::InGame),
+                (
+                    turn_view::hand_turn_to_reload,
+                    forget_what_the_page_was_told,
+                ),
+            );
     }
+}
+
+/// Forget what the page was last told of the board being left.
+///
+/// A page taking up another match's board forgets it as well, and waits to
+/// be told again. Were the engine still to hold it, a board telling the
+/// same, such as a turn with every unit moved in both matches, would tell the
+/// page nothing, and End Turn waits on the readiness. So it is forgotten as
+/// the game is left, and as a page leaves the board, which it may do with
+/// the game left already (see [`crate::loading::leave_match_board`]). A
+/// board loaded again for the same match is told it once more, which does
+/// no harm.
+pub(crate) fn forget_what_the_page_was_told(world: &mut World) {
+    fn reset<R: Resource + Default>(world: &mut World) {
+        if world.contains_resource::<R>() {
+            world.insert_resource(R::default());
+        }
+    }
+    reset::<EmittedUnitActions>(world);
+    reset::<EmittedTurnReadiness>(world);
+    // An exchange or a reading the page was told of is ended by telling it
+    // so, as "none" is a message of its own: a board loaded again for the
+    // same match keeps the page's, and would show the last seat's aim.
+    world.try_resource_scope(|world, mut preview: Mut<EmittedAttackPreview>| {
+        preview.withdraw(world.get_resource::<EventSink<AttackPreviewChanged>>());
+    });
+    world.try_resource_scope(|world, mut inspection: Mut<inspect::EmittedInspection>| {
+        inspection.let_go(world.get_resource::<EventSink<UnitInspectionChanged>>());
+    });
 }
 
 /// Where a menu about this tile belongs on the canvas.

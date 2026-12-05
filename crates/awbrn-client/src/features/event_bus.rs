@@ -291,6 +291,14 @@ pub struct InspectedUnitReadout {
     /// the field arrive and leave together, which is what lets the line be
     /// read as the field's legend rather than as a second opinion.
     pub sight: Option<InspectedSight>,
+    /// Whether the unit is in hand, picked up to be given orders now, rather
+    /// than only read: another army's, or one of the player's own that cannot
+    /// act, as off their turn or once it has moved.
+    pub commanded: bool,
+    /// The seat the unit belongs to, absent where the board has no roster.
+    /// Its army's colors are not enough to say whose it is, since a player can
+    /// show any army in any colors.
+    pub player_id: Option<u32>,
 }
 
 /// How far a unit sees, against how far its kind sees before anything moves it.

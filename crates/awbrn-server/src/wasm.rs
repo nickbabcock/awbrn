@@ -820,8 +820,6 @@ pub enum MatchReviewSeatStep {
         /// The tiles that differ from the board the seat was last shown.
         changed_tiles: Vec<MatchReviewTileChange>,
     },
-    /// The action reaching boundary `index`, which the seat was shown nothing of.
-    Unseen { index: usize },
 }
 
 /// One tile an action changed, as the seat now sees it.
@@ -946,9 +944,10 @@ impl WasmMatchReview {
     /// not play in the match, or the match shows a watcher nothing. The cursor
     /// does not move.
     ///
-    /// `visit` runs while the review is borrowed for the run, so calling back
-    /// into this review from inside it throws. If `visit` throws, the replay
-    /// stops at that step and the error is thrown from here.
+    /// `visit` runs while the review is borrowed for the run: it may read the
+    /// review, as `latestIndex` does, but a call that changes it, as `seek` or
+    /// `append` does, throws. If `visit` throws, the replay stops at that step
+    /// and the error is thrown from here.
     #[wasm_bindgen(js_name = seatSteps)]
     pub fn seat_steps(
         &self,
@@ -986,14 +985,7 @@ impl WasmMatchReview {
                             observation: Box::new(observation),
                         })
                     }
-                    crate::review::SeatStep::Action {
-                        index,
-                        transition: None,
-                    } => send(MatchReviewSeatStep::Unseen { index }),
-                    crate::review::SeatStep::Action {
-                        index,
-                        transition: Some(transition),
-                    } => {
+                    crate::review::SeatStep::Action { index, transition } => {
                         let mut post = transition.post;
                         let last_shown = board.as_ref().expect("a run opens on its board");
                         let changed_tiles = crate::review::changed_tiles(last_shown, &post.board)

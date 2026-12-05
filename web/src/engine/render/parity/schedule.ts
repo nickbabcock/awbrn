@@ -51,6 +51,14 @@ export class ParitySchedule {
     this.#inFlight++;
   }
 
+  /**
+   * A frame due unasked was not compared, as nobody saw it. The interval
+   * counts from it; what changed is still to be compared.
+   */
+  skip(frame: number): void {
+    this.#last = frame;
+  }
+
   /** A comparison finished, or failed. */
   end(): void {
     this.#inFlight = Math.max(0, this.#inFlight - 1);
@@ -79,6 +87,11 @@ export interface ParityReport extends FrameDiff {
 export interface ParityStats {
   /** Frames compared. */
   checked: number;
+  /**
+   * Frames due unasked that were not compared, as the page hid them: drawn
+   * while a board loaded, before it had a view of its own.
+   */
+  skipped: number;
   /** Frames with any pixel over the tolerance. */
   over: number;
   /** The largest channel difference of any frame. */
@@ -88,7 +101,7 @@ export interface ParityStats {
 }
 
 export function emptyParityStats(): ParityStats {
-  return { checked: 0, over: 0, maxDelta: 0, worst: null };
+  return { checked: 0, skipped: 0, over: 0, maxDelta: 0, worst: null };
 }
 
 /** A report shaped from a frame's diff, without images. */
@@ -124,6 +137,7 @@ export function countReport(stats: ParityStats, report: ParityReport): ParitySta
   const over = report.differing > 0;
   const worse = over && (stats.worst === null || report.differing > stats.worst.differing);
   return {
+    ...stats,
     checked: stats.checked + 1,
     over: stats.over + (over ? 1 : 0),
     maxDelta: Math.max(stats.maxDelta, report.maxDelta),

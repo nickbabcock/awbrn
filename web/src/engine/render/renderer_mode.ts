@@ -1,4 +1,4 @@
-/** Which renderer draws the board: chosen by the page, kept by the browser. */
+/** Which renderer draws the board: chosen by the page's address, or by hand. */
 
 /** Pixi over WebGL2, Bevy over WebGPU, or both side by side to compare. */
 export type RendererMode = "pixi" | "bevy" | "compare";
@@ -8,8 +8,13 @@ export interface RendererCapabilities {
   webgpu: boolean;
 }
 
-/** The query parameter, and the local storage key, that pick a mode. */
+/** The query parameter that picks a mode. */
 export const RENDERER_PARAM = "renderer";
+/**
+ * The local storage key that picks a mode when the address does not. Nothing
+ * in the app writes it: it is a developer's override, set by hand in the
+ * browser's console, that lasts across pages and reloads.
+ */
 export const RENDERER_STORAGE_KEY = "awbrn.renderer";
 
 export function parseRendererMode(value: string | null | undefined): RendererMode | undefined {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildArmies, callName, callNameOf, holdsSeveralSeats } from "#/matches/match_armies.ts";
+import {
+  buildArmies,
+  callName,
+  callNameOf,
+  holdsSeveralSeats,
+  yourSeat,
+} from "#/matches/match_armies.ts";
 import type { MatchParticipantSnapshot } from "#/matches/schemas.ts";
 
 function seat(slotIndex: number, userId: string | null, userName: string, factionId: number) {
@@ -23,5 +29,15 @@ describe("what an army is called", () => {
       armies.map((army) => army.entry.displayFactionName),
     );
     expect(callNameOf(armies, 0)).not.toBe(callNameOf(armies, 1));
+  });
+
+  it("says whose units are the viewer's own, for a seat but not a watcher or a hotseat", () => {
+    const armies = buildArmies([seat(0, "a", "Ash", 1), seat(1, "m", "Misty", 2)], null);
+    const [ash, misty] = armies;
+    expect(yourSeat(misty, armies)).toBe(misty!.entry.playerId);
+    expect(yourSeat(misty, armies)).not.toBe(ash!.entry.playerId);
+    expect(yourSeat(undefined, armies)).toBeNull();
+    const hotseat = buildArmies([seat(0, "a", "Ash", 1), seat(1, "a", "Ash", 2)], null);
+    expect(yourSeat(hotseat[0], hotseat)).toBeNull();
   });
 });

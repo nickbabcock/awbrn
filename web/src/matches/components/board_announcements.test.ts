@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  backToLiveWords,
   cursorWords,
+  isSaidByBoard,
   letGoWords,
   passesTurn,
   playbackWords,
@@ -9,6 +11,7 @@ import {
   rowWords,
   scaleWords,
   seenActionWords,
+  readerName,
   selectionWords,
   summaryWords,
   touchAimWords,
@@ -141,6 +144,7 @@ describe("board announcements", () => {
       moved: false,
       rangeMinimum: 1,
       rangeMaximum: 1,
+      commanded: true,
     };
     expect(selectionWords(recon)).toBe("Recon selected: move 8, range 1.");
     expect(
@@ -161,12 +165,31 @@ describe("board announcements", () => {
         rangeMaximum: undefined,
       }),
     ).toBe("APC selected: move 6.");
-    expect(selectionWords({ ...recon, moved: true })).toBe(
-      "Recon selected: already moved, range 1.",
+    // A unit only read is not said to be selected, and is named by its owner.
+    const read = { ...recon, unit: "infantry" as const, movement: 3, commanded: false };
+    expect(selectionWords(read, "Blue Moon")).toBe("Blue Moon Infantry: move 3, range 1.");
+    expect(selectionWords({ ...read, moved: true }, "Your")).toBe(
+      "Your Infantry: already moved, range 1.",
     );
-    // Another army's cannot be selected: Enter reads it, named by its army.
-    expect(selectionWords({ ...recon, unit: "infantry", movement: 3 }, "Blue Moon")).toBe(
-      "Blue Moon Infantry: move 3, range 1.",
+  });
+
+  it("names a unit by whose it is to whoever reads it", () => {
+    const os = { factionCode: "os", commanded: false, playerId: 0 };
+    const bm = { factionCode: "bm", commanded: false, playerId: 1 };
+    // A seat on its turn: its unit in hand is selected, the enemy's is read.
+    expect(readerName({ ...os, commanded: true }, 0)).toBeNull();
+    expect(readerName(bm, 0)).toBe("Blue Moon");
+    // A seat off its turn reads its own units as its own, and the mover's by army.
+    expect(readerName(os, 0)).toBe("Your");
+    expect(readerName(bm, 0)).toBe("Blue Moon");
+    // Whose a unit is goes by its seat: another seat shown in the viewer's
+    // colors is still named by its army.
+    expect(readerName({ ...bm, factionCode: "os" }, 0)).toBe("Orange Star");
+    // A watcher holds no seat; nor does a hotseat, whose "your" names none.
+    expect(readerName(os, null)).toBe("Orange Star");
+    expect(readerName(bm, null)).toBe("Blue Moon");
+    expect(letGoWords(false, { unit: "infantry", army: readerName(os, 0) })).toBe(
+      "Your Infantry let go.",
     );
   });
 
@@ -488,5 +511,24 @@ describe("board announcements", () => {
     // A unit nobody named: an archive's says the act alone; a live one, that a unit did it.
     expect(say({ unit: null, verb: "Moved", tile })).toBe("Moved to 14, 19");
     expect(say({ unit: null, verb: "Moved", tile }, "Misty")).toBe("Misty: A unit moved to 14, 19");
+  });
+
+  it("says the way back to the live match, and whose turn it is there", () => {
+    expect(backToLiveWords({ day: 4, name: "Misty", isViewer: false })).toBe(
+      "Back to live. Misty's turn, day 4.",
+    );
+    expect(backToLiveWords({ day: 4, name: "Ash", isViewer: true })).toBe(
+      "Back to live. Your turn, day 4.",
+    );
+    expect(backToLiveWords(null)).toBe("Back to live.");
+  });
+
+  it("leaves a power to the board's moment only while the board plays it", () => {
+    const power = { unit: null, verb: "Used", object: "a CO power", tile: null } as const;
+    const wait = { unit: "infantry", verb: "Waited", tile: { x: 2, y: 6 } } as const;
+    expect(isSaidByBoard(power, true)).toBe(true);
+    // Under review the board holds the action, and says nothing of it.
+    expect(isSaidByBoard(power, false)).toBe(false);
+    expect(isSaidByBoard(wait, true)).toBe(false);
   });
 });

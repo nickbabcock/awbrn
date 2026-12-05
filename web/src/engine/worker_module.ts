@@ -37,8 +37,6 @@ import type { ParityReport, ParityStats } from "./render/parity/schedule.ts";
 import { PixiBackend } from "./render/pixi/backend.ts";
 import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 
-export type GameDisplay = CanvasDisplay;
-
 /** Where each luck roll of a planner attack lands in its range. */
 export type PlannerLuck = "low" | "average" | "high";
 
@@ -57,14 +55,6 @@ export interface CanvasPoint {
 export interface BoardTile {
   x: number;
   y: number;
-}
-
-/** An sRGB color as CSS `rgba()` reads it: channels 0 to 255, alpha 0 to 1. */
-export interface BoardColor {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
 }
 
 export interface GameInstance {
@@ -116,14 +106,12 @@ export interface GameInstance {
   replaySetSpeed: (multiple: number) => Promise<void>;
   zoomStep: (steps: number, anchor?: CanvasPoint) => Promise<void>;
   fitBoard: () => Promise<void>;
-  zoomTo: (scale: number, tile?: BoardTile) => Promise<void>;
   restoreView: () => Promise<void>;
   openView: (scale: number) => Promise<void>;
   centerOn: (tile: BoardTile, ease: boolean) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;
-  setClearColor: (color: BoardColor) => Promise<void>;
   openEditor: (map: AwbrnMapDocument) => Promise<void>;
   openBlankEditor: (width: number, height: number) => Promise<void>;
   editorCommand: (command: EditorCommand) => Promise<void>;
@@ -328,13 +316,6 @@ export const forecastBattle = async (
   return (await engine()).glue.battle_forecast(request);
 };
 
-/**
- * Everything the calculator's pickers may offer, read off the ruleset.
- *
- * Fetched once and held by the caller. Units, terrain and commanders come from
- * the same tables that resolve a shot, so a picker cannot offer a unit the
- * rules lack or disagree with them about what it costs.
- */
 /** The name, game and players of a move planner file. */
 export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSummary> => {
   return (await engine()).glue.move_planner_players(data);
@@ -369,6 +350,13 @@ export const drawSeatedSmallMap = async (
   }
 };
 
+/**
+ * Everything the calculator's pickers may offer, read off the ruleset.
+ *
+ * Fetched once and held by the caller. Units, terrain and commanders come from
+ * the same tables that resolve a shot, so a picker cannot offer a unit the
+ * rules lack or disagree with them about what it costs.
+ */
 export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
   return (await engine()).glue.battle_catalog();
 };
@@ -442,6 +430,19 @@ export const createGame = async (
   const drawList = backend !== undefined;
   if (drawList) assertNodeLayout(glue.drawNodeLayout());
 
+  // With both renderers drawing, their frames can be compared, while the
+  // page shows the board: from its first view until it is put away.
+  const monitor =
+    surfaces.bevy && surfaces.pixi
+      ? new ParityMonitor(canvasParitySource(surfaces.bevy, surfaces.pixi))
+      : undefined;
+  /**
+   * A board is put away, or another starts loading: the page hides it. Called
+   * once the engine has taken the board asked for: one it refuses leaves the
+   * last board where it was, shown.
+   */
+  const boardHidden = () => monitor?.hide();
+
   // One update reports its position, roster and day separately. Sent as one
   // message, the page redraws once for them rather than once for each, which
   // is what keeps it free to read a drag while the board follows it.
@@ -466,6 +467,7 @@ export const createGame = async (
         isOrdersOpen = event.destination !== undefined;
       }
       if (event.type === "BoardView") {
+        monitor?.show();
         onEvents([event]);
         return;
       }
@@ -495,11 +497,6 @@ export const createGame = async (
   // for now, so it is shown first and the move goes from where it landed.
   const showWaitingJumps = () => loop.flushAwaiting();
 
-  // With both renderers drawing, their frames can be compared.
-  const monitor =
-    surfaces.bevy && surfaces.pixi
-      ? new ParityMonitor(canvasParitySource(surfaces.bevy, surfaces.pixi))
-      : undefined;
   if (monitor) {
     monitor.schedule.interval = PARITY_INTERVAL;
     loop.onFrame((frame, { changed }) => monitor.onFrame(frame, changed));
@@ -512,10 +509,13 @@ export const createGame = async (
 
   return proxy<GameInstance>({
     newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
-      app.new_replay(await replayBytes(source));
+      const bytes = await replayBytes(source);
+      app.new_replay(bytes);
+      boardHidden();
     },
     loadMovePlanner: async (data: Uint8Array, setup: MovePlannerSetup) => {
       app.load_move_planner(data, setup);
+      boardHidden();
     },
     plannerOrder: async (command: PlayerCommand) => {
       app.planner_order(command);
@@ -549,12 +549,15 @@ export const createGame = async (
     },
     loadMapPreview: async (mapId: number) => {
       app.preview_map(mapId);
+      boardHidden();
     },
     leaveMatchBoard: async () => {
+      boardHidden();
       app.leave_match_board();
     },
     loadMatchMap: async (map: AwbrnMapDocument, players: LiveMatchPlayer[], isUnseen: boolean) => {
       app.load_match_map(map, players, isUnseen);
+      boardHidden();
     },
     loadLiveMatch: async (
       map: AwbrnMapDocument,
@@ -562,7 +565,10 @@ export const createGame = async (
       observation: unknown,
       keepView: boolean,
     ) => {
+      // The board sent again for the same match stays on the page as it
+      // reloads, at the view it had.
       app.load_live_match(map, players, observation, keepView);
+      if (!keepView) boardHidden();
     },
     applyLiveTransition: async (transition: ObservedTransition) => {
       app.apply_live_transition(transition);
@@ -634,9 +640,6 @@ export const createGame = async (
     fitBoard: async () => {
       app.fit_board();
     },
-    zoomTo: async (scale: number, tile?: BoardTile) => {
-      app.zoom_to(scale, tile?.x, tile?.y);
-    },
     restoreView: async () => {
       app.restore_view();
     },
@@ -655,14 +658,13 @@ export const createGame = async (
     setBoardCover: async (bottom: number) => {
       app.set_board_cover(bottom);
     },
-    setClearColor: async ({ r, g, b, a }: BoardColor) => {
-      app.set_clear_color(r, g, b, a);
-    },
     openEditor: async (map: AwbrnMapDocument) => {
       app.open_editor(map);
+      boardHidden();
     },
     openBlankEditor: async (width: number, height: number) => {
       app.open_blank_editor(width, height);
+      boardHidden();
     },
     editorCommand: async (command: EditorCommand) => {
       app.editor_command(command);
