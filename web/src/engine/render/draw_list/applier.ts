@@ -57,12 +57,14 @@ export interface DrawMemory {
  * growth before the call nor a backend calling into wasm for a change leaves
  * the nodes on a detached buffer. Call it right after the drain: the nodes
  * hold only until the next call into the app.
+ *
+ * True when the frame held anything new: a change, or a node to upsert.
  */
 export function applyDrawFrame(
   frame: DrawListFrame,
   memory: DrawMemory,
   backend: DrawBackend,
-): void {
+): boolean {
   for (const change of frame.changes) {
     switch (change.type) {
       case "reset":
@@ -101,6 +103,7 @@ export function applyDrawFrame(
     backend.upsertNode(id, node.at(id));
   }
   backend.endFrame();
+  return frame.changes.length > 0 || changed.length > 0;
 }
 
 export type ModelTexture =

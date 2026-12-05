@@ -35,6 +35,12 @@ export default defineConfig(() => ({
     tanstackStart(),
     react(),
   ],
+  // The game worker is a module worker (spawn_worker.ts), built as one, so
+  // what it imports only when needed, such as the Bevy build's glue or the
+  // renderers' comparison, is a chunk of its own rather than in every page's.
+  worker: {
+    format: "es" as const,
+  },
   server: {
     fs: {
       allow: [".."],

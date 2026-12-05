@@ -3,8 +3,15 @@ import type { EngineBuild } from "./engine_loader.ts";
 import { RENDERER_STORAGE_KEY, resolveRendererMode } from "./renderer_mode.ts";
 import type { RendererCapabilities, RendererMode } from "./renderer_mode.ts";
 
-/** Whether this browser can give a canvas WebGL2, and has WebGPU. */
+/** What this page's browser can draw with, once probed. */
+let probed: RendererCapabilities | undefined;
+
+/**
+ * Whether this browser can give a canvas WebGL2, and has WebGPU. Probed
+ * once a page: the probe makes a WebGL2 context, and the answer holds.
+ */
 export function probeRendererCapabilities(): RendererCapabilities {
+  if (probed) return probed;
   const webgpu = typeof navigator !== "undefined" && "gpu" in navigator && !!navigator.gpu;
   let webgl2 = false;
   try {
@@ -14,7 +21,8 @@ export function probeRendererCapabilities(): RendererCapabilities {
   } catch {
     // No OffscreenCanvas, or no WebGL2: Pixi cannot draw here.
   }
-  return { webgl2, webgpu };
+  probed = { webgl2, webgpu };
+  return probed;
 }
 
 /**

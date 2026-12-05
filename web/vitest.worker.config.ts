@@ -50,6 +50,7 @@ export default defineProject(async () => {
         "src/canvas_courier/host.test.ts",
         "src/engine/render/**/*.test.ts",
         "src/engine/seated_small_map_image.test.ts",
+        "src/engine/worker_module.test.ts",
       ],
       include: ["src/**/*.test.ts"],
       setupFiles: ["./test/apply-migrations.ts"],

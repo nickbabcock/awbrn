@@ -72,11 +72,6 @@ impl CourseArrowDepth {
         casing: DrawLayer::MOVE_RANGE_OVERLAY as f32 + 0.3,
     };
 
-    #[cfg(test)]
-    pub(crate) fn fill(self) -> f32 {
-        self.fill
-    }
-
     fn casing(self, copy: usize) -> f32 {
         self.casing + copy as f32 * 0.01
     }

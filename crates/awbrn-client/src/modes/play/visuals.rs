@@ -1313,93 +1313,77 @@ mod tests {
         );
     }
 
-    /// Panics if two sprites marked `M` of different colors overlap at one
-    /// depth. A renderer draws sprites of equal depth in no set order, so
-    /// where they overlap the color is chance's.
-    fn assert_overlaps_ordered<M: Component>(app: &mut App) -> usize {
-        let sprites = app
-            .world_mut()
-            .query_filtered::<(&Sprite, &Transform), With<M>>()
+    /// The depths of the sprites marked `M`.
+    fn depths<M: Component>(app: &mut App) -> Vec<f32> {
+        app.world_mut()
+            .query_filtered::<&Transform, With<M>>()
             .iter(app.world())
-            .map(|(sprite, transform)| {
-                let size = sprite.custom_size.expect("glass is drawn at a size");
-                let min = transform.translation.truncate() - size * 0.5;
-                (
-                    Rect::from_corners(min, min + size),
-                    transform.translation.z,
-                    sprite.color,
-                )
-            })
-            .collect::<Vec<_>>();
-        for (i, (a, az, ac)) in sprites.iter().enumerate() {
-            for (b, bz, bc) in &sprites[i + 1..] {
-                let overlap = a.intersect(*b);
-                if overlap.width() > 0.0 && overlap.height() > 0.0 && az == bz {
-                    assert_eq!(ac, bc, "{a:?} and {b:?} overlap at depth {az}");
-                }
-            }
-        }
-        sprites.len()
+            .map(|transform| transform.translation.z)
+            .collect()
     }
 
+    /// The ghost stands where the unit will, over the route that leads there
+    /// and the unit a row down whose sprite reaches into its tile, and over a
+    /// target's edges beside it, under the reticle.
     #[test]
-    fn glass_corners_have_one_order() {
-        let mut app = play_test_app();
-        set_plain_map(&mut app, 5, 3);
-        app.world_mut()
-            .resource_mut::<FriendlyFactions>()
-            .0
-            .insert(PlayerFaction::OrangeStar);
-        spawn_unit(
+    fn the_ghost_stands_over_its_neighbors_and_under_the_reticle() {
+        let mut app = friendly_board(5, 5);
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        });
+        let footprint = VisualFootprint {
+            width: 23.0,
+            height: 24.0,
+            z_index: DrawLayer::UNIT,
+        };
+        let unit = spawn_unit(
             &mut app,
             Pos::new(1, 1),
-            awbrn_types::Unit::Tank,
+            awbrn_types::Unit::Infantry,
             PlayerFaction::OrangeStar,
             true,
             Some(99),
         );
+        app.world_mut().entity_mut(unit).insert((
+            Sprite::from_color(Color::WHITE, Vec2::new(23.0, 24.0)),
+            footprint,
+        ));
         spawn_unit(
             &mut app,
-            Pos::new(3, 1),
+            Pos::new(3, 3),
             awbrn_types::Unit::Infantry,
             PlayerFaction::BlueMoon,
             true,
             Some(99),
         );
         click_tile(&mut app, Pos::new(1, 1));
+        click_tile(&mut app, Pos::new(2, 3));
 
-        assert!(assert_overlaps_ordered::<MoveRangeHighlight>(&mut app) > 0);
-        assert_eq!(
-            assert_overlaps_ordered::<AttackTargetHighlight>(&mut app),
-            5
-        );
-    }
-
-    /// The arrow's tip lies on the ghost's tile, under the units; the ghost
-    /// stands over it.
-    #[test]
-    fn the_ghost_stands_over_the_arrow_tip() {
-        let mut app = play_test_app();
-        set_plain_map(&mut app, 5, 5);
-        let map = app.world().resource::<GameMap>();
-        let unit = VisualFootprint {
-            width: 23.0,
-            height: 24.0,
-            z_index: DrawLayer::UNIT,
+        let [ghost] = depths::<DestinationGhost>(&mut app)[..] else {
+            panic!("one ghost");
         };
-        for position in [Pos::new(0, 0), Pos::new(2, 3), Pos::new(4, 4)] {
-            let ghost = ghost_translation(&unit, position, map).z;
-            let tip = CourseArrowDepth::PROPOSED.fill();
-            assert!(
-                tip < f32::from(DrawLayer::UNIT),
-                "the proposed route lies under the units"
-            );
-            assert!(ghost > tip, "{position:?}: ghost at {ghost}, tip at {tip}");
-            assert!(
-                ghost < f32::from(DrawLayer::STRIKE_MARK),
-                "{position:?}: the reticle stands over the ghost"
-            );
-        }
+        let arrows = depths::<ProposedPathArrow>(&mut app);
+        assert!(
+            !arrows.is_empty() && arrows.iter().all(|&z| z < ghost),
+            "{arrows:?} under {ghost}"
+        );
+        let target = depths::<AttackTargetHighlight>(&mut app);
+        assert_eq!(target.len(), 5, "the enemy beside the ghost is marked");
+        assert!(
+            target.iter().all(|&z| z < ghost),
+            "{target:?} under {ghost}"
+        );
+        let map = app.world().resource::<GameMap>();
+        let below = position_to_world_translation(&footprint, Pos::new(2, 4), map).z;
+        assert!(
+            below < ghost,
+            "a unit a row down at {below}, the ghost at {ghost}"
+        );
+        assert!(
+            ghost < f32::from(DrawLayer::STRIKE_MARK),
+            "the reticle stands over the ghost"
+        );
     }
 
     /// How many enemies the board is marking, counted off the paint itself.

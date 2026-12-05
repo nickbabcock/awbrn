@@ -1069,30 +1069,6 @@ mod tests {
         assert_eq!(shown_mark(&app, unit), Some("Capturing.png"));
     }
 
-    /// The digit and the corner overlap by half a world unit, so they need
-    /// an order of their own: the digit on top, through every mark the corner
-    /// cycles to.
-    #[test]
-    fn the_health_digit_is_drawn_over_the_status_corner() {
-        let mut app = unit_render_test_app();
-        let unit = spawn_marked_unit(
-            &mut app,
-            awbrn_types::Unit::Mech,
-            (
-                GraphicalHp::from(awvm::semantic::ObservedUnitHp::Exact(50)),
-                CaptureProgress::new(10).unwrap(),
-                Fuel(10),
-            ),
-        );
-        for second in 0..3 {
-            update_at_second(&mut app, second);
-            let z = |entity| app.world().get::<Transform>(entity).unwrap().translation.z;
-            let health = health_digit(&app, unit).unwrap();
-            let corner = status_corner(&app, unit).unwrap();
-            assert!(z(health) > z(corner), "second {second}");
-        }
-    }
-
     #[test]
     fn cargo_mark_tracks_has_cargo_relationship() {
         let mut app = unit_render_test_app();

@@ -116,31 +116,86 @@ describe("GameRunner surface lifecycle", () => {
   });
 });
 
-describe("GameRunner comparing renderers", () => {
-  it("gives Pixi the first canvas and Bevy the companion, the same size", async () => {
+describe("GameRunner renderer surfaces", () => {
+  // Bevy draws on the page's canvas alone, Pixi likewise, and comparing them
+  // gives Pixi the page's canvas and Bevy the companion, the same size.
+  it.each([
+    ["bevy", false, ["bevy"]],
+    ["pixi", false, ["pixi"]],
+    ["compare", true, ["pixi", "bevy"]],
+  ] as const)("gives %s its canvases", async (mode, hasCompanion, drawn) => {
     const { runner, internals, createGame, surface, transport } = surfaceFixture();
-    (internals as unknown as { mode: string }).mode = "compare";
-    // The worker sets the comparisons' interval itself: one that has no Bevy
-    // build compares nothing, and asking it would fail the board.
-    const game = {
-      ...bareGame(),
-      setParityInterval: vi.fn().mockRejectedValue(new Error("no monitor")),
-    };
+    (internals as unknown as { mode: string }).mode = mode;
+    // The worker sets the comparisons up itself: the runner asks nothing of
+    // them until a tool does.
+    const game = { ...bareGame(), parity: vi.fn() };
     createGame.mockResolvedValue(game as unknown as GameInstance);
     const companion = {
       canvas: {} as HTMLCanvasElement,
       offscreen: { width: 300, height: 150 } as OffscreenCanvas,
     };
-    internals.startSurface({ ...surface, companion }, transport);
+    internals.startSurface(hasCompanion ? { ...surface, companion } : surface, transport);
     await internals.createGamePromise;
 
-    expect(createGame.mock.calls[0]![0]).toEqual({
-      pixi: surface.offscreen,
-      bevy: companion.offscreen,
-    });
-    expect(companion.offscreen).toMatchObject({ width: 960, height: 640 });
-    expect(game.setParityInterval).not.toHaveBeenCalled();
+    // By identity: both canvases are the same size once laid out.
+    const { mode: given, ...canvases } = createGame.mock.calls[0]![0] as Record<string, unknown>;
+    expect(given).toBe(mode);
+    expect(Object.keys(canvases)).toEqual(drawn);
+    expect(canvases[drawn[0]]).toBe(surface.offscreen);
+    if (hasCompanion) {
+      expect(canvases[drawn[1]!]).toBe(companion.offscreen);
+      expect(companion.offscreen).toMatchObject({ width: 960, height: 640 });
+    }
+    expect(game.parity).not.toHaveBeenCalled();
     expect(internals.game).toBe(game);
+    runner.dispose();
+  });
+
+  it("asks each game for its tools once", async () => {
+    const { runner, internals, createGame, surface, transport } = surfaceFixture();
+    const tools = () => ({
+      ...bareGame(),
+      debug: vi.fn(async () => ({ label: "debug" })),
+      parity: vi.fn(async () => null),
+    });
+    const first = tools();
+    const second = tools();
+    createGame.mockResolvedValueOnce(first as unknown as GameInstance);
+    createGame.mockResolvedValueOnce(second as unknown as GameInstance);
+    internals.startSurface(surface, transport);
+    await internals.createGamePromise;
+    const debug = await runner.debug();
+    expect(await runner.debug()).toBe(debug);
+    await expect(runner.parityControl()).resolves.toBeNull();
+    await runner.parityControl();
+    expect([first.debug, first.parity].map((asked) => asked.mock.calls.length)).toEqual([1, 1]);
+
+    // A renewed canvas makes a new game, which is asked again.
+    internals.startSurface({ ...surface, offscreen: {} as OffscreenCanvas }, transport);
+    await internals.createGamePromise;
+    await runner.debug();
+    expect(second.debug).toHaveBeenCalledOnce();
+    runner.dispose();
+  });
+
+  it("asks a game again for tools it failed to give", async () => {
+    const { runner, internals, createGame, surface, transport } = surfaceFixture();
+    const game = {
+      ...bareGame(),
+      debug: vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue({ label: "debug" }),
+      parity: vi.fn().mockRejectedValueOnce(new Error("busy")).mockResolvedValue(null),
+    };
+    createGame.mockResolvedValueOnce(game as unknown as GameInstance);
+    internals.startSurface(surface, transport);
+    await internals.createGamePromise;
+    await expect(runner.debug()).rejects.toThrow("busy");
+    await expect(runner.parityControl()).rejects.toThrow("busy");
+    const debug = await runner.debug();
+    expect(debug).toEqual({ label: "debug" });
+    await expect(runner.parityControl()).resolves.toBeNull();
+    // Kept once given.
+    expect(await runner.debug()).toBe(debug);
+    expect([game.debug, game.parity].map((asked) => asked.mock.calls.length)).toEqual([2, 2]);
     runner.dispose();
   });
 });

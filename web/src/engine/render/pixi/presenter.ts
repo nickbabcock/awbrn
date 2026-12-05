@@ -11,9 +11,14 @@
  * target of its own instead, a texel a pixel, which the last pass filters
  * onto the canvas in linear light, as Bevy's sharp view
  * (crates/awbrn-client/src/sharp_view.rs and sharp_view/filter.wgsl) does.
+ *
+ * Only one of the two targets is drawn into at a time, and the other is
+ * shrunk to a texel meanwhile: a canvas-sized target left idle is 12 to 15 MB
+ * at a phone's or a desktop's size. Each keeps its pass, so going back and
+ * forth compiles nothing and makes no new bindings.
  */
 import { Container, Mesh, MeshGeometry, RenderTexture, Shader, UniformGroup } from "pixi.js";
-import type { Renderer } from "pixi.js";
+import type { WebGLRenderer } from "pixi.js";
 import { srgbToLinear } from "../draw_list/color.ts";
 
 const vertex = `#version 300 es
@@ -111,6 +116,30 @@ function fullScreenGeometry(): MeshGeometry {
   });
 }
 
+/** An sRGB render target, `width` by `height`, read texel for texel. */
+function sceneTarget(width: number, height: number, label: string): RenderTexture {
+  return RenderTexture.create({
+    width,
+    height,
+    format: "rgba8unorm-srgb",
+    antialias: false,
+    autoGenerateMipmaps: false,
+    scaleMode: "nearest",
+    resolution: 1,
+    dynamic: true,
+    label,
+  });
+}
+
+/**
+ * Lets go of the pixels of a target nothing draws into for now. It keeps the
+ * texture, and the bind group that holds it, so drawing into it again only
+ * sizes it.
+ */
+function release(target: RenderTexture): void {
+  target.resize(1, 1, 1);
+}
+
 /** `shader` drawn over the whole canvas, as `geometry` covers it. */
 function fullScreenQuad(geometry: MeshGeometry, shader: Shader): Container {
   const quad = new Mesh({ geometry, shader });
@@ -131,17 +160,7 @@ class SharpPass {
   readonly #shader: Shader;
 
   constructor(width: number, height: number, geometry: MeshGeometry) {
-    this.target = RenderTexture.create({
-      width,
-      height,
-      format: "rgba8unorm-srgb",
-      antialias: false,
-      autoGenerateMipmaps: false,
-      scaleMode: "nearest",
-      resolution: 1,
-      dynamic: true,
-      label: "prescaled scene",
-    });
+    this.target = sceneTarget(width, height, "prescaled scene");
     this.#shader = Shader.from({
       gl: { vertex, fragment: sharpFragment },
       resources: { uScene: this.target.source, sharpUniforms: this.uniforms },
@@ -172,8 +191,11 @@ class SharpPass {
 }
 
 export class LinearPresenter {
-  /** What the scene is drawn into: linear light in, sRGB texels stored. */
-  readonly target: RenderTexture;
+  /**
+   * What the scene is drawn into straight: linear light in, sRGB texels
+   * stored. Released while the scene is drawn prescaled.
+   */
+  readonly #target: RenderTexture;
   readonly #stage = new Container();
   /** The one full-screen triangle every pass draws. */
   readonly #geometry = fullScreenGeometry();
@@ -181,28 +203,25 @@ export class LinearPresenter {
     uClear: { value: new Float32Array(3), type: "vec3<f32>" },
   });
   readonly #shader: Shader;
+  /** Made for the first prescaled scene and kept, released while unused. */
   #sharp: SharpPass | undefined;
+  /** Where the scene is drawn prescaled, or null while it is drawn straight. */
   #placement: SharpPlacement | null = null;
+  /** The canvas's size in device pixels. */
+  #width: number;
+  #height: number;
 
   constructor(
-    private readonly renderer: Renderer,
+    private readonly renderer: WebGLRenderer,
     width: number,
     height: number,
   ) {
-    this.target = RenderTexture.create({
-      width,
-      height,
-      format: "rgba8unorm-srgb",
-      antialias: false,
-      autoGenerateMipmaps: false,
-      scaleMode: "nearest",
-      resolution: 1,
-      dynamic: true,
-      label: "linear scene",
-    });
+    this.#width = width;
+    this.#height = height;
+    this.#target = sceneTarget(width, height, "linear scene");
     this.#shader = Shader.from({
       gl: { vertex, fragment },
-      resources: { uScene: this.target.source, presentUniforms: this.#uniforms },
+      resources: { uScene: this.#target.source, presentUniforms: this.#uniforms },
     });
     this.#stage.addChild(fullScreenQuad(this.#geometry, this.#shader));
   }
@@ -214,41 +233,45 @@ export class LinearPresenter {
     clear[1] = srgbToLinear(g);
     clear[2] = srgbToLinear(b);
     this.#uniforms.update();
-    if (this.#sharp && this.#placement) {
-      this.#sharp.place(this.#placement, this.target.height, clear);
-    }
+    this.#placeSharp();
   }
 
   /**
    * Draws the scene prescaled, into a target `placement` describes, or
-   * straight onto the canvas again when `null`, which frees that target.
+   * straight onto the canvas again when `null`. The target not drawn into is
+   * released.
    */
   setSharp(placement: SharpPlacement | null): void {
+    const was = this.#placement;
     this.#placement = placement;
-    if (!placement) {
-      this.#sharp?.destroy();
-      this.#sharp = undefined;
-      return;
+    if (placement) {
+      this.#sharp ??= new SharpPass(placement.width, placement.height, this.#geometry);
+      this.#placeSharp();
+      if (!was) release(this.#target);
+    } else if (was) {
+      release(this.#sharp!.target);
+      this.#target.resize(this.#width, this.#height, 1);
     }
-    this.#sharp ??= new SharpPass(placement.width, placement.height, this.#geometry);
-    const clear = this.#uniforms.uniforms.uClear as Float32Array;
-    this.#sharp.place(placement, this.target.height, clear);
   }
 
+  /** The canvas's new size in device pixels. */
   resize(width: number, height: number): void {
-    this.target.resize(width, height, 1);
+    this.#width = width;
+    this.#height = height;
+    if (this.#placement) this.#placeSharp();
+    else this.#target.resize(width, height, 1);
   }
 
   /** Draws `scene` and shows it on the canvas. */
   present(scene: Container): void {
-    const target = this.#sharp?.target ?? this.target;
+    const target = this.#placement ? this.#sharp!.target : this.#target;
     this.renderer.render({ container: scene, target, clearColor: [0, 0, 0, 0] });
     this.show();
   }
 
   /** Shows the scene last drawn on the canvas again. */
   show(): void {
-    this.renderer.render({ container: this.#sharp?.stage ?? this.#stage });
+    this.renderer.render({ container: this.#placement ? this.#sharp!.stage : this.#stage });
   }
 
   destroy(): void {
@@ -258,6 +281,12 @@ export class LinearPresenter {
     // target its bind group holds, as in the sharp pass.
     this.#shader.destroy();
     this.#geometry.destroy();
-    this.target.destroy(true);
+    this.#target.destroy(true);
+  }
+
+  #placeSharp(): void {
+    if (!this.#placement) return;
+    const clear = this.#uniforms.uniforms.uClear as Float32Array;
+    this.#sharp!.place(this.#placement, this.#height, clear);
   }
 }

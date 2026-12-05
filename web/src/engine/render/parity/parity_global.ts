@@ -3,13 +3,15 @@
  * frame stepping, for a script driving the page (or a developer at the
  * console). Installed in development and whenever `?renderer=compare`.
  */
-import type { GameRunner } from "../../game_runner.ts";
-import type { StepFramesOptions } from "../../worker_module.ts";
+import type { GameParity, GameRunner } from "../../game_runner.ts";
+import type { FrameTimingSummary } from "../frame_timings.ts";
 import type { ParityCaptureOptions } from "./capture.ts";
-import type { ParityReport } from "./schedule.ts";
+import type { ParityStatus } from "./control.ts";
+import { captureImages } from "./schedule.ts";
+import type { ParityCapture, ParityReport } from "./schedule.ts";
 
 /** A report with its images as PNG data URLs, which survive being sent out of the page. */
-export interface PortableParityReport extends Omit<ParityReport, "heatmap" | "bevy" | "pixi"> {
+export interface PortableParityReport extends ParityReport {
   images?: {
     heatmap?: string;
     bevy?: string;
@@ -19,17 +21,24 @@ export interface PortableParityReport extends Omit<ParityReport, "heatmap" | "be
   };
 }
 
+export interface StepFramesOptions {
+  /** Seconds each frame advances the clock by; a 60th by default. */
+  frameTime?: number;
+  /** Compares each frame, keeping the images these options ask for. */
+  capture?: ParityCaptureOptions | boolean;
+}
+
 export interface ParityGlobal {
   readonly runner: GameRunner;
   readonly renderer: GameRunner["renderer"];
   help(): string;
-  parity: GameRunner["parity"];
+  parity(): Promise<ParityStatus | null>;
   capture(options?: ParityCaptureOptions): Promise<PortableParityReport>;
   stepFrames(count: number, options?: StepFramesOptions): Promise<PortableParityReport[]>;
   resume(): Promise<void>;
   setInterval(frames: number, tolerance?: number): Promise<void>;
   resetStats(): Promise<void>;
-  timings: GameRunner["frameTimings"];
+  timings(): Promise<FrameTimingSummary>;
 }
 
 const HELP = `__awbrnParity — Bevy vs Pixi, frame by frame (?renderer=compare)
@@ -58,20 +67,36 @@ declare global {
  */
 export function installParityGlobal(runner: GameRunner): () => void {
   if (typeof window === "undefined") return () => {};
+  /** The comparisons, which only a game drawing with both renderers makes. */
+  const comparing = async (): Promise<GameParity> => {
+    const parity = await runner.parityControl();
+    if (!parity) throw new Error("Comparing frames needs both renderers: ?renderer=compare");
+    return parity;
+  };
   const api: ParityGlobal = {
     runner,
     get renderer() {
       return runner.renderer;
     },
     help: () => HELP,
-    parity: () => runner.parity(),
-    capture: async (options) => portable(await runner.captureParity(options)),
-    stepFrames: async (count, options) =>
-      Promise.all((await runner.stepFrames(count, options)).map(portable)),
-    resume: () => runner.resumeFrames(),
-    setInterval: (frames, tolerance) => runner.setParityInterval(frames, tolerance),
-    resetStats: () => runner.resetParityStats(),
-    timings: () => runner.frameTimings(),
+    parity: async () => (await runner.parityControl())?.status() ?? null,
+    capture: async (options) => portable(await (await comparing()).capture(options)),
+    stepFrames: async (count, { capture, ...options } = {}) => {
+      if (!capture) {
+        await (await runner.debug()).stepFrames(count, options);
+        return [];
+      }
+      const parity = await comparing();
+      const captures = await parity.stepAndCapture(count, {
+        ...options,
+        ...(capture === true ? {} : capture),
+      });
+      return Promise.all(captures.map(portable));
+    },
+    resume: async () => (await runner.debug()).resume(),
+    setInterval: async (frames, tolerance) => (await comparing()).setInterval(frames, tolerance),
+    resetStats: async () => (await comparing()).resetStats(),
+    timings: async () => (await runner.debug()).timings(),
   };
   // The runner is reachable, but not walked by a console preview.
   Object.defineProperty(api, "runner", { enumerable: false, value: runner });
@@ -81,21 +106,21 @@ export function installParityGlobal(runner: GameRunner): () => void {
   };
 }
 
-async function portable(report: ParityReport): Promise<PortableParityReport> {
-  const { heatmap, bevy, pixi, ...rest } = report;
-  if (!heatmap && !bevy && !pixi) return rest;
+async function portable(capture: ParityCapture): Promise<PortableParityReport> {
+  const { report, images: { heatmap, bevy, pixi } = {} } = capture;
+  if (!heatmap && !bevy && !pixi) return report;
   // The images are this call's to close, whether or not they convert.
   try {
     const images: NonNullable<PortableParityReport["images"]> = {};
     if (heatmap) images.heatmap = await png(heatmap);
     if (bevy) images.bevy = await png(bevy);
     if (pixi) images.pixi = await png(pixi);
-    if (bevy && pixi && rest.bounds) {
-      images.crop = await png(crop(bevy, pixi, heatmap, rest.bounds));
+    if (bevy && pixi && report.bounds) {
+      images.crop = await png(crop(bevy, pixi, heatmap, report.bounds));
     }
-    return { ...rest, images };
+    return { ...report, images };
   } finally {
-    for (const image of [heatmap, bevy, pixi]) image?.close();
+    for (const image of captureImages(capture)) image.close();
   }
 }
 
