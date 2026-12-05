@@ -61,6 +61,9 @@ use awbw_replay::AwbwGamePlayerId;
 use awbw_replay::game_models::CoPower;
 use awbw_replay::move_planner::{MovePlanner, PlannerSeat, PlannerSetup};
 use awbw_types::{AwbwCoId, AwbwMapId};
+use bevy::app::MainScheduleOrder;
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -141,10 +144,59 @@ fn scene_app() -> App {
     );
     app.finish();
     app.cleanup();
+    hold_sprites_after_their_update(&mut app);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .insert_resource(ReducedMotion(true))
         .insert_resource(Viewport::from_physical(1280, 720, 1.0));
     app
+}
+
+/// Runs right after [`SpriteUpdate`], noting when the frame's sprites were
+/// settled.
+///
+/// [`SpriteUpdate`]: awbrn_client::core::SpriteUpdate
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct SpritesSettled;
+
+/// When this frame's sprites were settled.
+#[derive(Resource, Default)]
+struct SettledAt(Option<Tick>);
+
+/// Fail any frame that spawns or changes a sprite, or its anchor, after
+/// [`SpriteUpdate`]: Bevy's renderer makes the sprite's material anew from
+/// both, and would draw it a frame after the draw list does.
+///
+/// [`SpriteUpdate`]: awbrn_client::core::SpriteUpdate
+fn hold_sprites_after_their_update(app: &mut App) {
+    app.init_resource::<SettledAt>()
+        .add_systems(SpritesSettled, |world: &mut World| {
+            let at = world.change_tick();
+            world.resource_mut::<SettledAt>().0 = Some(at);
+        })
+        .add_systems(Last, |world: &mut World| {
+            let Some(at) = world.resource_mut::<SettledAt>().0.take() else {
+                return;
+            };
+            let now = world.change_tick();
+            let late: Vec<Entity> = world
+                .query::<(Entity, Ref<Sprite>, Option<Ref<Anchor>>)>()
+                .iter(world)
+                .filter(|(_, sprite, anchor)| {
+                    sprite.last_changed().is_newer_than(at, now)
+                        || anchor
+                            .as_ref()
+                            .is_some_and(|anchor| anchor.last_changed().is_newer_than(at, now))
+                })
+                .map(|(entity, ..)| entity)
+                .collect();
+            let late: Vec<String> = late.into_iter().map(|e| path(world, e)).collect();
+            assert!(
+                late.is_empty(),
+                "sprites spawned or changed, or their anchors, after SpriteUpdate: {late:?}"
+            );
+        });
+    let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+    order.insert_before(PostUpdate, SpritesSettled);
 }
 
 /// Loading waits on the map asset, so it is pumped with the clock stopped:
@@ -1179,7 +1231,7 @@ fn a_unit_with_its_orders_open_is_drawn_moved() {
         .count();
     assert_eq!(ghosts, 0, "the orders are put away");
     let back = draw_list::node(&app, copter).tint;
-    assert_eq!(back[..3], left.tint[..3], "its own colours");
+    assert_eq!(back[..3], left.tint[..3], "its own colors");
     assert_eq!(back[3], 1.0, "solid where it stands");
 }
 
@@ -1447,6 +1499,21 @@ fn a_second_board_draws_as_if_it_were_the_first() {
 /// D-Day's opening, live and under fog, as its first player sees it.
 #[test]
 fn a_fogged_live_board_opens_fogged() {
+    let mut app = scene_app();
+    app.insert_resource(d_day_live(0, false));
+    update_until_in_game(&mut app);
+
+    let world = app.world_mut();
+    let fogged = world
+        .query_filtered::<&Sprite, With<FogOverlayTile>>()
+        .iter(world)
+        .filter(|sprite| sprite.color.alpha() > 0.0)
+        .count();
+    assert_eq!(fogged, 352);
+}
+
+/// D-Day's opening as a live board, as seat `seat` is shown it.
+fn d_day_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
     let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
     let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
     let game = &replay.games[0];
@@ -1454,7 +1521,7 @@ fn a_fogged_live_board_opens_fogged() {
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap();
     let state = awvm_awbw::initial_state(&replay, &map).unwrap();
-    let viewer = state.players[0].id();
+    let viewer = state.players[seat].id();
     let observation =
         awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, viewer).unwrap();
     let players = game
@@ -1475,23 +1542,87 @@ fn a_fogged_live_board_opens_fogged() {
     )
     .validate()
     .unwrap();
-    let mut app = scene_app();
-    app.insert_resource(PendingLiveMatch {
+    PendingLiveMatch {
         map: document,
         players,
         observation,
-        keep_view: false,
-    });
-    update_until_in_game(&mut app);
-
-    let world = app.world_mut();
-    let fogged = world
-        .query_filtered::<&Sprite, With<FogOverlayTile>>()
-        .iter(world)
-        .filter(|sprite| sprite.color.alpha() > 0.0)
-        .count();
-    assert_eq!(fogged, 352);
+        keep_view,
+    }
 }
+
+/// Loads `board` into `app`, which is showing one, and checks each frame on
+/// the way shows the board before or the board after.
+fn load_without_bare_ground<R: Resource>(app: &mut App, board: R, case: &str, changes: bool) {
+    if !app.world().contains_resource::<GameEntered>() {
+        app.init_resource::<GameEntered>();
+        app.add_systems(
+            OnEnter(AppState::InGame),
+            |mut entered: ResMut<GameEntered>| {
+                entered.0 += 1;
+            },
+        );
+    }
+    frames(app, 3);
+    let before = draw_list::shown(app);
+    let entered = app.world().resource::<GameEntered>().0;
+    app.insert_resource(board);
+    let mut on_the_way = Vec::new();
+    for _ in 0..6 {
+        app.update();
+        on_the_way.push(draw_list::shown(app));
+    }
+    let after = draw_list::shown(app);
+    // The board was loaded, and the game entered again, within the frames
+    // looked at: none of them was left out.
+    assert!(
+        !app.world().contains_resource::<R>(),
+        "{case}: the board was never taken up"
+    );
+    assert_eq!(
+        app.world().resource::<GameEntered>().0,
+        entered + 1,
+        "{case}: the game was not entered again"
+    );
+    assert_eq!(
+        *app.world().resource::<State<AppState>>().get(),
+        AppState::InGame,
+        "{case}: the game was left"
+    );
+    if changes {
+        assert_ne!(after, before, "{case}: the board shown did not change");
+    }
+    for (frame, shown) in on_the_way.iter().enumerate() {
+        assert!(
+            *shown == before || *shown == after,
+            "{case}: frame {frame} shows {} nodes, between {} before and {} after",
+            shown.len(),
+            before.len(),
+            after.len(),
+        );
+    }
+}
+
+/// A hotseat handoff loads the board again as the next seat sees it, a
+/// reconnect loads it again as the same seat does, and leaving a review
+/// loads it over the replay. None shows a frame of bare ground.
+#[test]
+fn a_board_loaded_again_never_shows_bare_ground() {
+    let mut app = scene_app();
+    app.insert_resource(d_day_live(0, false));
+    update_until_in_game(&mut app);
+    // The seat seeing the board changes on a handoff, and with it the fog;
+    // a reconnect shows the same board again.
+    load_without_bare_ground(&mut app, d_day_live(1, false), "handoff", true);
+    load_without_bare_ground(&mut app, d_day_live(1, true), "reconnect", false);
+    load_without_bare_ground(&mut app, d_day_live(0, false), "handoff back", true);
+
+    let mut app = replay_app(D_DAY);
+    load_without_bare_ground(&mut app, d_day_live(0, true), "review left", true);
+}
+
+/// How many times the game has been entered.
+#[derive(Resource, Default)]
+struct GameEntered(usize);
 
 /// An editor opened over a replay of another shape whose last frame fogged
 /// every tile, a change the fog overlay has not read yet.

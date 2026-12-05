@@ -15,7 +15,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { create } from "zustand";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
@@ -106,27 +105,17 @@ function viewHoldsMap(bv: BoardView): boolean {
 }
 
 /**
- * A press of Whole map the engine has not answered yet: the engine's count of
- * asks when it was pressed. It is shared by the desktop keys and the phone
- * view key, so the two never disagree about which way the toggle goes.
- */
-const useWholeMapAsk = create<{
-  asked: number | null;
-  setAsked: (asked: number | null) => void;
-}>((set) => ({
-  asked: null,
-  setAsked: (asked) => set({ asked }),
-}));
-
-/**
  * Whole map, and back. The engine keeps whether the whole map is open, and
  * the view it left, which it outlines on the board and which `restoreView`
  * goes back to; it closes the whole map however the camera leaves it (see
  * `isWholeMapShowing`).
  */
 export function useWholeMap(runner: GameRunner) {
-  const asked = useWholeMapAsk((state) => state.asked);
-  const setAsked = useWholeMapAsk((state) => state.setAsked);
+  // A press not yet answered is kept with the board, shared by the desktop
+  // keys and the phone view key, so the two never disagree about which way
+  // the toggle goes; it goes when another match's board is claimed.
+  const asked = useGameStore((state) => state.wholeMapAsked);
+  const setAsked = useGameStore((state) => state.actions.setWholeMapAsked);
   // Only what the keys read, each held by value: the page that holds these
   // keys does not draw again on every frame the camera moves.
   const hasView = useGameStore((state) => state.boardView !== null);

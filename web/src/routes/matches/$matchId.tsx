@@ -65,7 +65,9 @@ function MatchRouteComponent() {
   if (match.phase === "active") {
     // The slug travels with the viewer: a private match stays unreadable to a
     // non-participant without it, and the invite link is the only way in.
-    return <MatchActivePage joinSlug={joinSlug} matchId={matchId} />;
+    // A page for each match: one left for another keeps nothing of it, and
+    // what its connection is still sent goes nowhere.
+    return <MatchActivePage joinSlug={joinSlug} key={matchId} matchId={matchId} />;
   }
 
   if (match.phase === "completed") {

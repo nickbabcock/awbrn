@@ -867,7 +867,12 @@ pub(crate) fn emit_inspection_readout(
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     sink: Option<Res<EventSink<UnitInspectionChanged>>>,
     mut emitted: ResMut<EmittedInspection>,
+    mut stepped_back: MessageReader<super::SteppedBack>,
 ) {
+    // Read every frame, so a step back is never taken for a later let-go.
+    let let_go = stepped_back
+        .read()
+        .any(|step| *step == super::SteppedBack::Unit);
     if !fields.is_changed() {
         return;
     }
@@ -896,7 +901,10 @@ pub(crate) fn emit_inspection_readout(
         return;
     }
     emitted.0 = readout.clone();
-    sink.emit(UnitInspectionChanged { unit: readout });
+    sink.emit(UnitInspectionChanged {
+        stepped_back: let_go && readout.is_none(),
+        unit: readout,
+    });
 }
 
 /// Reading a unit, wherever a board is on screen.
@@ -931,6 +939,8 @@ impl Plugin for InspectionPlugin {
             .init_resource::<InspectionFields>()
             .init_resource::<EmittedInspection>()
             .init_resource::<InspectionTurn>()
+            // Its readout says when a step back ended the reading.
+            .add_message::<super::SteppedBack>()
             .add_systems(
                 Update,
                 (

@@ -262,6 +262,12 @@ const GHOST_ALPHA: f32 = 0.95;
 /// tile it came from. Drawn as solid as its ghost, it read as two units.
 const LEFT_BEHIND_ALPHA: f32 = 0.35;
 
+/// How solid the unit looks walking from the tile it left to its ghost:
+/// fainter than the ghost, which stays the unit, moved, but solid enough to
+/// be followed over a road or a base of its own color, where it was lost
+/// at [`LEFT_BEHIND_ALPHA`].
+const WALKER_ALPHA: f32 = 0.55;
+
 /// A unit drawn faint on the tile it is leaving, and how it was drawn
 /// before.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
@@ -594,8 +600,8 @@ pub(crate) struct RefusalFlashes<'w, 's> {
 /// its way until the unit sets out along it.
 ///
 /// The walk lays down its own course in this one's place, piece for piece the
-/// same, so the arrow the player chose is the arrow the unit follows: nothing
-/// goes out between the press and the first step, and nothing new comes in.
+/// same, and keeps it out of sight unless the walk is cut for less motion
+/// (see [`hide_the_walked_route`]): the route goes as the unit sets out.
 ///
 /// While the unit's ghost stands on the last tile, the arrow stops at that
 /// tile's edge: the ghost is where the route leads, and the head drawn
@@ -687,26 +693,31 @@ pub(crate) fn sync_proposed_path_arrows(
     }
 }
 
-/// Keep the head of the course a sent move walks hidden under its ghost, as
-/// the route it takes over from left it: the walk's course is the same arrow,
-/// and nothing new comes in as the unit sets out. The walker takes the head
-/// up as it reaches the tile, with the ghost.
-pub(crate) fn hide_walked_head_under_ghost(
+/// Keep the course a sent move walks out of sight: the player chose the
+/// route and saw it to the press, and the unit walking it shows the way. Left
+/// up, it lay under the walker as it set out.
+///
+/// A cut walk, for less motion, stands a moment at its start with its route
+/// shown in place of the walk. That route is the one the player chose, its
+/// head still under the ghost as the route left it, and the walker takes the
+/// head up as it reaches the tile, with the ghost.
+pub(crate) fn hide_the_walked_route(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     ghosts: Query<(), With<DestinationGhost>>,
     walkers: Query<&UnitPathAnimation>,
     mut pieces: Query<(&CourseArrowPiece, &CourseArrowOf, &mut Visibility)>,
 ) {
-    let ghosted = committed_move(&committed, &phase)
-        .filter(|_| !ghosts.is_empty())
-        .map(|snapshot| (snapshot.unit, snapshot.destination));
+    let ghosted =
+        committed_move(&committed, &phase).map(|snapshot| (snapshot.unit, snapshot.destination));
     for (piece, owner, mut visibility) in &mut pieces {
         let under = ghosted.is_some_and(|(unit, destination)| {
             owner.0 == unit
                 && walkers.get(unit).is_ok_and(|walk| {
-                    walk.path.len() == piece.path_index + 1
-                        && walk.path.last() == Some(&destination)
+                    !walk.cut
+                        || (!ghosts.is_empty()
+                            && walk.path.len() == piece.path_index + 1
+                            && walk.path.last() == Some(&destination))
                 })
         });
         visibility.set_if_neq(if under {
@@ -819,9 +830,13 @@ pub(super) type SelectionMarks = Or<(
 ///
 /// `DestinationSelected` used to look almost exactly like `UnitSelected`, which
 /// is what made an accidental commit so cheap to make and so expensive to
-/// discover. Once the unit sets out the ghost is where it is going, and it
-/// fades over the last tile of the walk, so the unit arrives into it rather
-/// than through it.
+/// discover. Once the unit sets out the ghost stays where it is going, and
+/// the walker, faint (see [`WALKER_ALPHA`]), walks under it into it; as it
+/// arrives the ghost hands the unit over to it, drawn solid. The board shows
+/// the one unit near solid all the way rather than two.
+///
+/// Only the walker is faint where the two overlap: two copies faint over each
+/// other blend in steps that each renderer rounds its own way.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_destination_ghost(
     mut commands: Commands,
@@ -830,26 +845,16 @@ pub(crate) fn sync_destination_ghost(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     walk: Res<CommittedWalk>,
-    units: Query<
-        (&Sprite, &VisualFootprint, Option<&UnitPathAnimation>),
-        Without<DestinationGhost>,
-    >,
+    units: Query<(&Sprite, &VisualFootprint, Has<UnitPathAnimation>), Without<DestinationGhost>>,
     mut ghosts: Query<(Entity, &mut Sprite), With<DestinationGhost>>,
     mut shown: Local<Option<(Entity, Pos)>>,
 ) {
     let held = ghosted_destination(&pending, committed_move(&committed, &phase));
     let ghost = held.and_then(|(unit, destination)| {
         let (sprite, sprite_size, walking) = units.get(unit).ok()?;
-        let alpha = match walking {
-            Some(walking) if walking.path.len() >= 2 => {
-                let left =
-                    (walking.path.len() - 1) as f32 - walking.motion.distance_at(walking.elapsed);
-                GHOST_ALPHA * left.clamp(0.0, 1.0)
-            }
-            // Arrived: the unit is standing where the ghost stood.
-            _ if walk.set_out && walk.unit == Some(unit) => 0.0,
-            _ => GHOST_ALPHA,
-        };
+        // Arrived: the unit is standing where the ghost stood.
+        let arrived = !walking && walk.set_out && walk.unit == Some(unit);
+        let alpha = if arrived { 0.0 } else { GHOST_ALPHA };
         Some((unit, destination, sprite, sprite_size, alpha))
     });
     let Some((unit, destination, sprite, sprite_size, alpha)) =
@@ -898,8 +903,9 @@ type UnitLeftBehind = (
 );
 
 /// Draw the unit faint where it stands while its ghost stands where it is
-/// going: with the orders open, and with the order on its way until the unit
-/// sets out, when it walks solid into its ghost.
+/// going: with the orders open, and with the order on its way. As it sets
+/// out it walks, a little less faint, into its ghost, and is drawn solid as
+/// it arrives and the ghost goes (see [`sync_destination_ghost`]).
 ///
 /// It runs after the frame's poses are set, which draw a unit solid.
 pub(crate) fn fade_the_unit_left_behind(
@@ -911,10 +917,14 @@ pub(crate) fn fade_the_unit_left_behind(
     mut units: Query<UnitLeftBehind, Without<DestinationGhost>>,
     faded: Query<Entity, With<LeftBehind>>,
 ) {
+    // Arrived, the unit stands solid where its ghost stood.
     let left = ghosted_destination(&pending, committed_move(&committed, &phase))
         .map(|(unit, _)| unit)
-        .filter(|unit| !(walk.set_out && walk.unit == Some(*unit)))
-        .filter(|unit| units.get(*unit).is_ok_and(|(_, _, walking)| !walking));
+        .filter(|unit| {
+            units
+                .get(*unit)
+                .is_ok_and(|(_, _, walking)| walking || !(walk.set_out && walk.unit == Some(*unit)))
+        });
     for entity in &faded {
         if Some(entity) == left {
             continue;
@@ -927,15 +937,20 @@ pub(crate) fn fade_the_unit_left_behind(
     let Some(unit) = left else {
         return;
     };
-    let Ok((mut sprite, was, _)) = units.get_mut(unit) else {
+    let Ok((mut sprite, was, walking)) = units.get_mut(unit) else {
         return;
     };
     if was.is_none() {
         let color = sprite.color;
         commands.entity(unit).insert(LeftBehind { color });
     }
-    if sprite.color.alpha() != LEFT_BEHIND_ALPHA {
-        sprite.color = sprite.color.with_alpha(LEFT_BEHIND_ALPHA);
+    let alpha = if walking {
+        WALKER_ALPHA
+    } else {
+        LEFT_BEHIND_ALPHA
+    };
+    if sprite.color.alpha() != alpha {
+        sprite.color = sprite.color.with_alpha(alpha);
     }
 }
 
@@ -2295,11 +2310,18 @@ mod tests {
             .insert(UnitPathAnimation::new(path).unwrap());
         app.update();
         assert!(arrows(&mut app).is_empty(), "the walk draws its own course");
+        // The walker carries on from the unit it was, a little less faint so
+        // it can be followed, and the ghost waits for it.
         assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
-        assert_eq!(unit_alpha(&app, unit), 1.0, "it walks solid into its ghost");
+        assert_eq!(
+            unit_alpha(&app, unit),
+            WALKER_ALPHA,
+            "it walks less faint than it stood"
+        );
 
-        // The walk's course leaves its head under the ghost, as the route
-        // did.
+        // The walk's course is kept out of sight, the route having gone as
+        // the unit set out. A cut walk shows its route a moment instead, the
+        // head under the ghost as the route left it.
         let course: Vec<Entity> = [1, 2]
             .map(|path_index| {
                 app.world_mut()
@@ -2315,13 +2337,23 @@ mod tests {
         let shown = |app: &App, piece: Entity| {
             *app.world().get::<Visibility>(piece).unwrap() != Visibility::Hidden
         };
-        assert!(shown(&app, course[0]), "the body shows");
-        assert!(!shown(&app, course[1]), "the head is under the ghost");
+        assert!(!shown(&app, course[0]), "the body is out of sight");
+        assert!(!shown(&app, course[1]), "the head is out of sight");
+        let cut = |app: &mut App, cut: bool| {
+            let mut walk = app.world_mut().get_mut::<UnitPathAnimation>(unit).unwrap();
+            walk.cut = cut;
+        };
+        cut(&mut app, true);
+        app.update();
+        assert!(shown(&app, course[0]), "a cut walk's body shows");
+        assert!(!shown(&app, course[1]), "its head is under the ghost");
+        cut(&mut app, false);
         for piece in course {
             app.world_mut().entity_mut(piece).despawn();
         }
 
-        // Half a tile out, the ghost is half gone.
+        // Three quarters of the way, the walker goes under the ghost,
+        // which holds until it arrives.
         let mut walk = app.world_mut().get_mut::<UnitPathAnimation>(unit).unwrap();
         let end = walk.total_duration;
         walk.elapsed = (0..=1000)
@@ -2329,8 +2361,8 @@ mod tests {
             .find(|at| walk.motion.distance_at(*at) >= 1.5)
             .unwrap();
         app.update();
-        let alpha = ghost_alpha(&mut app).unwrap();
-        assert!((alpha - GHOST_ALPHA * 0.5).abs() < 0.02, "{alpha}");
+        assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
+        assert_eq!(unit_alpha(&app, unit), WALKER_ALPHA);
 
         // Arrived, and still waiting on the beat: nothing of the order shows.
         app.world_mut()
@@ -2343,6 +2375,7 @@ mod tests {
         );
         assert_eq!(ghost_alpha(&mut app), None);
         assert!(arrows(&mut app).is_empty());
+        assert_eq!(unit_alpha(&app, unit), 1.0, "solid where it stands");
     }
 
     /// A target's glass lies under the unit and its frame over it.

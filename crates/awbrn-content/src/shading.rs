@@ -34,9 +34,9 @@ pub const FOG_TINT_LINEAR: f32 = 1.0 - FOG_OVERLAY_ALPHA;
 pub fn spent_unit_texel([r, g, b, a]: [u8; 4]) -> [u8; 4] {
     let darken = srgb_to_linear(SPENT_UNIT_DARKEN_SRGB);
     let [r, g, b] = [r, g, b].map(|channel| srgb_to_linear(f32::from(channel) / 255.0) * darken);
-    let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let [r, g, b] =
-        [r, g, b].map(|channel| encode_srgb8(channel + (grey - channel) * SPENT_UNIT_GRAYSCALE));
+        [r, g, b].map(|channel| encode_srgb8(channel + (gray - channel) * SPENT_UNIT_GRAYSCALE));
     [r, g, b, a]
 }
 

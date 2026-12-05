@@ -4,8 +4,12 @@ import * as stylex from "@stylexjs/stylex";
 export const boardMenuLayout = stylex.defineConsts({
   actionInlineSize: "148px",
   // A menu of engagements is wider than a menu of words, but only by what a
-  // sprite and a percentage need. The header's own unit sets the floor.
+  // sprite and a percentage need. The header's own unit sets the floor; past
+  // it the menu is as wide as its widest row, so the figures keep the margin
+  // the words do, up to the docked menu's width, where a long line wraps.
   actionForecastInlineSize: "192px",
+  actionForecastFitInlineSize: "max-content",
+  actionForecastMaxInlineSize: "min(296px, calc(100% - var(--spacing-4)))",
   actionRowSpaciousMinBlockSize: "48px",
   buildInlineSize: "232px",
   // On the board, eight and a half 48px rows: the menu covers less of the

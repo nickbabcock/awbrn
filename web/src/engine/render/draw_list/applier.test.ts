@@ -51,10 +51,16 @@ describe("applyDrawFrame", () => {
       nodes: [at(2), at(10)],
     });
     applyDrawFrame(drain, memory, backend);
+    // The sheets the snapshot registers, in the order it gives them.
+    const sheets = snapshot.changes.flatMap((change) =>
+      change.type === "textureKey"
+        ? [`textureKey ${change.id} ${change.key} ${change.filter}`]
+        : [],
+    );
+    expect(sheets).not.toHaveLength(0);
     expect(calls).toEqual([
       "reset ",
-      "textureKey 1 textures/ui.png nearest",
-      "textureKey 2 textures/tiles.png nearest",
+      ...sheets,
       "view {}",
       "globals {}",
       "upsert 1 z=2",

@@ -4,11 +4,11 @@ use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardMoment,
     BoardView, DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
     EditorSession, EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer,
-    MapAssetPathResolver, MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay,
-    PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
-    PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayToLoad,
-    ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TileSelected,
+    MapAssetPathResolver, MapDimensions, MatchMapUnseen, MoveCommandRequested, MovePlannerToLoad,
+    NewDay, PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions,
+    PendingMatchMap, PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged,
+    PlayerRosterSnapshot, ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged,
+    ReplayToLoad, ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TileSelected,
     TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
     UnloadCommandRequested,
     core::coords::LogicalPx,
@@ -40,6 +40,7 @@ pub mod calculator;
 mod keyboard;
 pub mod move_planner;
 mod offscreen_window_handle;
+pub mod small_map;
 mod web_key_code_generated;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
@@ -939,12 +940,38 @@ impl BevyApp {
         Ok(())
     }
 
+    /// Put the board away while a page for another match waits for its own:
+    /// nothing of the last match is drawn or reported until the next loads.
     #[wasm_bindgen]
-    pub fn load_match_map(&mut self, map_data: JsValue) -> Result<(), JsError> {
+    pub fn leave_match_board(&mut self) {
+        awbrn_client::leave_match_board(self.app.world_mut());
+    }
+
+    /// Load a match's map with no observation behind it, its holdings drawn
+    /// in the armies `players` sat in, as a live board draws them. `unseen`
+    /// draws it wholly in fog, as somebody watching a fogged match sees it:
+    /// they hold no seat, so no tile is in their sight.
+    #[wasm_bindgen]
+    pub fn load_match_map(
+        &mut self,
+        map_data: JsValue,
+        players: JsValue,
+        unseen: bool,
+    ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn match map: {error}")))?;
+        let players = serde_wasm_bindgen::from_value::<Vec<LiveMatchPlayer>>(players)
+            .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
 
-        self.app.world_mut().insert_resource(PendingMatchMap(map));
+        let world = self.app.world_mut();
+        if unseen {
+            world.insert_resource(MatchMapUnseen);
+        } else {
+            world.remove_resource::<MatchMapUnseen>();
+        }
+        // What was queued for the board before is no part of this one.
+        world.remove_resource::<PendingLiveTransitions>();
+        world.insert_resource(PendingMatchMap { map, players });
 
         Ok(())
     }

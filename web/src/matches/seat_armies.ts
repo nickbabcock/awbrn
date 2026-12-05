@@ -26,3 +26,12 @@ export function seatArmies(
     return next;
   });
 }
+
+/** Each seat's army in seat order, as a match's seats sat. */
+export function seatArmyIds(
+  participants: readonly { slotIndex: number; factionId: number }[],
+): number[] {
+  return [...participants]
+    .sort((a, b) => a.slotIndex - b.slotIndex)
+    .map((participant) => participant.factionId);
+}

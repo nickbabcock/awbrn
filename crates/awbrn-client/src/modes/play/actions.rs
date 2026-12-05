@@ -4,9 +4,10 @@ use super::{
     EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
     PendingCommandRejected, PendingMoveDestination, PendingMoveDestinationSelection,
     PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, ProposedMovePath, SelectedUnit,
-    SelectedUnitSelection, UnitActionChosen, UnitActionDismissed, UnitActionHighlighted,
-    UnitActionParams, UnitCommandSinks, clear_selection_state, frame_selection, pick_up,
-    return_to_unit_selected, screen_anchor, selectable_unit_at, unit_session,
+    SelectedUnitSelection, SteppedBack, UnitActionChosen, UnitActionDismissed,
+    UnitActionHighlighted, UnitActionParams, UnitCommandSinks, clear_selection_state,
+    frame_selection, pick_up, return_to_unit_selected, screen_anchor, selectable_unit_at,
+    unit_session,
 };
 use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
@@ -167,7 +168,7 @@ fn aimed_forecast(
     describe_forecast(estimate, target, unit_selection)
 }
 
-fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
+fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>, stepped_back: bool) {
     if let Some(sink) = sink {
         sink.emit(UnitActionsChanged {
             destination: None,
@@ -178,6 +179,7 @@ fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
             opens_with_caret: true,
             armed: None,
             aim: None,
+            stepped_back,
         });
     }
 }
@@ -197,7 +199,10 @@ pub(crate) fn emit_unit_actions(
     mut offered: ResMut<OfferedActions>,
     mut drop: ResMut<DropTargets>,
     mut refusals: ResMut<DestinationRefusals>,
+    mut stepped_back: MessageReader<SteppedBack>,
 ) {
+    // Read every frame, so a step back is never taken for a later close.
+    let stepped_back = stepped_back.read().any(|step| *step == SteppedBack::Orders);
     if !pending.is_changed() {
         return;
     }
@@ -206,11 +211,11 @@ pub(crate) fn emit_unit_actions(
     // attack on it cannot fire the next one.
     let confirmed_target = confirmation.0.take();
     drop.forget_menu();
-    actions.emitted.0 = None;
+    let was_open = actions.emitted.0.take().is_some();
 
     let Some(pending) = pending.0.as_ref() else {
         offered.0.clear();
-        close_unit_actions(actions.sink.as_deref());
+        close_unit_actions(actions.sink.as_deref(), stepped_back && was_open);
         return;
     };
     let (Some(observations), Some(viewpoint), Some(sink)) = (
@@ -221,21 +226,21 @@ pub(crate) fn emit_unit_actions(
         return;
     };
     let awbrn_bevy::replay::ReplayViewpoint::Player(player) = viewpoint else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let (Some(observation), Ok(unit_id)) = (
         observations.for_player(player),
         unit_selection.unit_ids.get(pending.unit),
     ) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let semantic_unit_id = unit_id.0;
     // One session answers the whole menu: what may be done here, what may be
     // put down, whether the unit may go, and what each strike would do.
     let Ok(mut session) = awvm::session::Session::from_observation(observation) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let destination = pending.destination;
@@ -244,7 +249,7 @@ pub(crate) fn emit_unit_actions(
         session.index_of(semantic_unit_id),
         dimensions.cell_index(destination),
     ) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let legal = session.legal();
@@ -324,7 +329,7 @@ pub(crate) fn emit_unit_actions(
         // Nothing can be done from here, so the destination is turned down
         // rather than left proposed behind a menu that never opens.
         offered.0.clear();
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         let reason = super::refusal_reason(pending.unit, destination, &unit_selection);
         refusals.0.push((destination, reason));
         return;
@@ -368,6 +373,7 @@ pub(crate) fn emit_unit_actions(
         opens_with_caret: !drop.returned,
         armed: None,
         aim: None,
+        stepped_back: false,
     };
     sink.emit(menu.clone());
     actions.emitted.0 = Some(menu);
@@ -624,7 +630,28 @@ fn describe_forecast(
         destroys: forecast.attack.low >= u16::from(forecast.target_hp),
         may_destroy: forecast.attack.low < u16::from(forecast.target_hp)
             && forecast.attack.high >= u16::from(forecast.target_hp),
+        counter_destroys: counter_destroys(&forecast),
+        counter_may_destroy: counter_may_destroy(&forecast),
         assumes_full_health,
+    })
+}
+
+/// Whether the reply finishes the unit that fires even at its weakest roll:
+/// the reply against the attacker's own health, read as the strike is read
+/// against the target's. A reply that comes first is read the same way, as it
+/// lands on the whole of the attacker.
+fn counter_destroys(forecast: &awvm::combat::Forecast) -> bool {
+    forecast
+        .counter
+        .is_some_and(|counter| counter.low >= u16::from(forecast.attacker_hp))
+}
+
+/// Whether the reply finishes the unit that fires at its strongest roll and
+/// not at its weakest.
+fn counter_may_destroy(forecast: &awvm::combat::Forecast) -> bool {
+    forecast.counter.is_some_and(|counter| {
+        counter.low < u16::from(forecast.attacker_hp)
+            && counter.high >= u16::from(forecast.attacker_hp)
     })
 }
 
@@ -782,7 +809,7 @@ pub(crate) fn handle_unit_action_chosen(
     // The order is on its way. The board stops offering anything until the
     // server has spoken, but the unit stays selected so the ordinary
     // invalidation pass can retire the selection once it actually moves.
-    close_unit_actions(actions.sink.as_deref());
+    close_unit_actions(actions.sink.as_deref(), false);
     actions.emitted.0 = None;
     *selection.drop = DropTargets::default();
     selection.pending_destination.0 = None;
@@ -840,6 +867,7 @@ pub(crate) fn handle_unit_action_dismissed(
     mut dismissed: MessageReader<UnitActionDismissed>,
     cursor: BoardCursor<'_>,
     mut selection: PlaySelectionState<'_>,
+    mut stepped_back: MessageWriter<SteppedBack>,
 ) {
     let Some(UnitActionDismissed(how)) = dismissed.read().last().copied() else {
         return;
@@ -863,7 +891,12 @@ pub(crate) fn handle_unit_action_dismissed(
         Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
             selection.drop.disarm();
         }
-        _ => return_to_unit_selected(&mut selection),
+        // The press that dismissed them is answered by the board.
+        Dismissal::PressOutside => return_to_unit_selected(&mut selection),
+        Dismissal::Back | Dismissal::Close => {
+            return_to_unit_selected(&mut selection);
+            stepped_back.write(SteppedBack::Orders);
+        }
     }
 }
 
@@ -917,6 +950,58 @@ pub(crate) fn emit_drop_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An exchange whose reply is `counter`, against an attacker at
+    /// `attacker_hp` on the 0-100 scale.
+    fn exchange(
+        counter: Option<(u16, u16)>,
+        counter_first: bool,
+        attacker_hp: u8,
+    ) -> awvm::combat::Forecast {
+        awvm::combat::Forecast {
+            attack: awvm::combat::DamageRange { low: 40, high: 48 },
+            counter: counter.map(|(low, high)| awvm::combat::DamageRange { low, high }),
+            counter_steps: Vec::new(),
+            counter_first,
+            attacker_hp,
+            target_hp: 100,
+        }
+    }
+
+    /// The reply is read against the attacker's own health: lethal when its
+    /// weakest roll finishes the unit, a risk when only its strongest does,
+    /// and neither when nothing answers. A reply that comes first is read the
+    /// same way.
+    #[test]
+    fn a_reply_that_finishes_the_unit_firing_is_flagged() {
+        let lethal = exchange(Some((72, 81)), false, 70);
+        assert!(counter_destroys(&lethal));
+        assert!(!counter_may_destroy(&lethal));
+
+        // Exactly the attacker's health is lethal.
+        let exact = exchange(Some((70, 78)), false, 70);
+        assert!(counter_destroys(&exact));
+
+        let straddling = exchange(Some((64, 73)), false, 70);
+        assert!(!counter_destroys(&straddling));
+        assert!(counter_may_destroy(&straddling));
+
+        let survived = exchange(Some((24, 30)), false, 70);
+        assert!(!counter_destroys(&survived));
+        assert!(!counter_may_destroy(&survived));
+
+        let no_reply = exchange(None, false, 10);
+        assert!(!counter_destroys(&no_reply));
+        assert!(!counter_may_destroy(&no_reply));
+
+        let first_lethal = exchange(Some((55, 61)), true, 50);
+        assert!(counter_destroys(&first_lethal));
+        assert!(!counter_may_destroy(&first_lethal));
+
+        let first_straddling = exchange(Some((45, 52)), true, 50);
+        assert!(!counter_destroys(&first_straddling));
+        assert!(counter_may_destroy(&first_straddling));
+    }
     use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
     use crate::modes::play::SelectedMoveField;
     use crate::modes::play::test_support::*;
@@ -2067,5 +2152,110 @@ mod tests {
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::DestinationSelected
         );
+    }
+
+    /// Only a step back says it is one. Escape closes the orders, then lets
+    /// the unit go, and each report says the player stepped back. An order
+    /// chosen closes them and its unit is let go once it has acted, an
+    /// Escape pressed while it is out included, and neither report says so:
+    /// the order says itself.
+    #[test]
+    fn only_a_step_back_closes_the_orders_or_lets_the_unit_go_as_one() {
+        let mut app = friendly_board(5, 5);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let menus = capture::<UnitActionsChanged>(&mut app);
+        let readings = capture::<crate::features::event_bus::UnitInspectionChanged>(&mut app);
+        capture::<MoveCommandRequested>(&mut app);
+        let escape = |app: &mut App| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Escape);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Escape);
+            keys.clear();
+        };
+        let last_close = |menus: &Mutex<Vec<UnitActionsChanged>>| {
+            let menus = menus.lock().unwrap();
+            let close = menus.last().filter(|menu| menu.destination.is_none());
+            close.expect("the orders closed").stepped_back
+        };
+        let last_let_go =
+            |readings: &Mutex<Vec<crate::features::event_bus::UnitInspectionChanged>>| {
+                let readings = readings.lock().unwrap();
+                let end = readings.last().filter(|reading| reading.unit.is_none());
+                end.expect("the reading ended").stepped_back
+            };
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+        escape(&mut app);
+        assert!(last_close(&menus), "Escape closed the orders");
+        escape(&mut app);
+        assert!(last_let_go(&readings), "Escape let the unit go");
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionDismissed>>()
+            .write(UnitActionDismissed(Dismissal::Back));
+        app.update();
+        assert!(last_close(&menus), "Back closed the orders");
+
+        click_tile(&mut app, Pos::new(2, 1));
+        let wait = app
+            .world()
+            .resource::<OfferedActions>()
+            .0
+            .iter()
+            .position(|option| {
+                option.action
+                    == UnitOrder::Move {
+                        action: PostMoveAction::Wait,
+                    }
+            })
+            .expect("the unit may wait there");
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: wait });
+        app.update();
+        assert!(!last_close(&menus), "an order closed the orders");
+
+        escape(&mut app);
+        app.world_mut().entity_mut(unit).remove::<UnitActive>();
+        app.update();
+        assert!(!last_let_go(&readings), "the order's unit was let go");
+
+        // A unit only read, the enemy's or one of ours that has moved, is let
+        // go by Escape as one in hand is.
+        for (at, faction, active) in [
+            (Pos::new(0, 0), PlayerFaction::BlueMoon, true),
+            (Pos::new(4, 4), PlayerFaction::OrangeStar, false),
+        ] {
+            spawn_unit(
+                &mut app,
+                at,
+                awbrn_types::Unit::Infantry,
+                faction,
+                active,
+                Some(99),
+            );
+            click_tile(&mut app, at);
+            assert!(
+                app.world()
+                    .resource::<crate::modes::play::inspect::InspectedUnit>()
+                    .0
+                    .is_some(),
+                "{faction:?} is read"
+            );
+            escape(&mut app);
+            assert!(last_let_go(&readings), "Escape let {faction:?}'s unit go");
+        }
     }
 }
