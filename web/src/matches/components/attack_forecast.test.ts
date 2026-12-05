@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { engagementLabel, formatBracket } from "#/matches/components/attack_forecast.ts";
+import {
+  counterLoss,
+  engagementLabel,
+  formatBracket,
+  shownBound,
+} from "#/matches/components/attack_forecast.ts";
 import type { AttackForecast } from "#/wasm/awbrn_wasm.js";
 
 function forecast(overrides: Partial<AttackForecast> = {}): AttackForecast {
@@ -10,6 +15,8 @@ function forecast(overrides: Partial<AttackForecast> = {}): AttackForecast {
     counterFirst: false,
     destroys: false,
     mayDestroy: false,
+    counterDestroys: false,
+    counterMayDestroy: false,
     assumesFullHealth: false,
     ...overrides,
   };
@@ -28,7 +35,21 @@ describe("formatBracket", () => {
 });
 
 describe("engagementLabel", () => {
-  it("names the army in full rather than by the code the sprite colors", () => {
+  // An order is an action: its target is named as an action line names
+  // another's unit, by its player, and never by the army the board shows.
+  it("names the target by its player, as the key's face does", () => {
+    const ownerOf = (code: string) => (code === "bm" ? "Misty" : null);
+    expect(engagementLabel("Fire", forecast(), undefined, ownerOf)).toBe(
+      "Fire Misty's Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back",
+    );
+    // Where no player is known, the target is the enemy's.
+    expect(engagementLabel("Fire", forecast(), undefined, () => null)).toBe(
+      "Fire enemy Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back",
+    );
+  });
+
+  // A planner's board has armies and no players: as the board does.
+  it("names the target by its army where the board has no players", () => {
     expect(engagementLabel("Fire", forecast())).toBe(
       "Fire Blue Moon Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back",
     );
@@ -93,6 +114,22 @@ describe("engagementLabel", () => {
     );
   });
 
+  // A bound past the whole unit says no more than the whole unit.
+  it("holds a bound against hidden health to the whole unit", () => {
+    expect(shownBound(122)).toBe(100);
+    expect(shownBound(73)).toBe(73);
+    expect(
+      engagementLabel(
+        "Fire",
+        forecast({
+          damage: { low: 160, high: 175 },
+          counter: { low: 110, high: 122 },
+          assumesFullHealth: true,
+        }),
+      ),
+    ).toBe("Fire Blue Moon Tank, health hidden, dealing at least 100%, taking at most 100% back");
+  });
+
   it("claims no kill against hidden health", () => {
     expect(
       engagementLabel(
@@ -112,5 +149,30 @@ describe("engagementLabel", () => {
         forecast({ target: { type: "tile", name: "Pipe Seam" }, counter: undefined }),
       ),
     ).toBe("Fire Pipe Seam, dealing 65 – 75%, with no reply");
+  });
+});
+
+describe("counterLoss", () => {
+  it("flags a reply that finishes the unit even at its weakest", () => {
+    expect(counterLoss(forecast({ counterDestroys: true }))).toBe("lost");
+    expect(engagementLabel("Fire", forecast({ counterDestroys: true }))).toBe(
+      "Fire Blue Moon Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back, losing your unit",
+    );
+  });
+
+  it("flags a reply that may finish it", () => {
+    expect(counterLoss(forecast({ counterMayDestroy: true }))).toBe("risk");
+    expect(engagementLabel("Fire", forecast({ counterMayDestroy: true }))).toBe(
+      "Fire Blue Moon Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back, possibly losing your unit",
+    );
+  });
+
+  // Against hidden health the reply is the most it could be.
+  it("reads a loss against hidden health as only a risk", () => {
+    expect(counterLoss(forecast({ counterDestroys: true, assumesFullHealth: true }))).toBe("risk");
+  });
+
+  it("says nothing of a reply the unit survives", () => {
+    expect(counterLoss(forecast())).toBeNull();
   });
 });

@@ -42,7 +42,9 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { AttackEngagement, Attacker, UnitSprite } from "#/matches/components/AttackEngagement.tsx";
 import { engagementLabel } from "#/matches/components/attack_forecast.ts";
+import { getFactionByCode } from "#/factions.ts";
 import { tileWords } from "#/matches/components/board_announcements.ts";
+import { leavingState, settleLeaving, type Leaving } from "#/matches/components/order_leaving.ts";
 import {
   aimAnnouncement,
   dockRows,
@@ -57,6 +59,7 @@ import type {
   DropAim,
   UnitActionOption,
   UnitBadge,
+  UnitKind,
 } from "#/wasm/awbrn_wasm.js";
 
 interface UnitActionMenuProps {
@@ -79,7 +82,11 @@ interface UnitActionMenuProps {
   disabledReason?: string;
   isEnabled: boolean;
   onChoose: (index: number) => void;
-  onDismiss: (how: Dismissal) => void;
+  /**
+   * Let go of the orders. Settles true when the engine kept them open, which
+   * brings back orders a key put away at once.
+   */
+  onDismiss: (how: Dismissal) => Promise<boolean>;
   /** The board menu's caret moved onto this order, or off every order. */
   onHighlight?: (index: number | null) => void;
   onRestoreFocus: () => void;
@@ -92,6 +99,12 @@ interface UnitActionMenuProps {
   /** False when the board menu opens without lighting an order. */
   opensWithCaret?: boolean;
   options: UnitActionOption[];
+  /**
+   * Who holds the army a target is of, by its faction code, named as an
+   * action names them ("Misty"), or null where nobody is named. The phone's
+   * Fire keys say whose unit each target is with it.
+   */
+  ownerOf?: (factionCode: string) => string | null;
   /**
    * Which order the menu opens on. A drag released on an enemy has already said
    * what the player meant, so the menu says it back.
@@ -130,6 +143,7 @@ export function UnitActionMenu({
   onCover,
   opensWithCaret,
   options,
+  ownerOf,
   preselected,
   presentation,
 }: UnitActionMenuProps) {
@@ -172,9 +186,35 @@ export function UnitActionMenu({
   // chosen one, as the aimed commit is once armed.
   const aimedRow = unloading ? undefined : aim?.row;
 
-  const stepBack = useCallback(() => onDismiss("back"), [onDismiss]);
-  const pressOutside = useCallback(() => onDismiss("pressOutside"), [onDismiss]);
-  const close = useCallback(() => onDismiss("close"), [onDismiss]);
+  // Orders that are certainly closing leave the page with the key that closed
+  // them, in the frame the board drops their ghost, rather than frames later
+  // when the engine's word that they closed comes back. Back closes them
+  // unless a cargo is armed, when it disarms; Close always does. A press
+  // outside may be the aim or the second press that fires, so it waits for
+  // the engine. They come back only if the engine says it kept them, however
+  // long it takes to say anything, and then without taking the keyboard.
+  // Held for these orders alone: the engine offering others shows those.
+  const [leaving, setLeaving] = useState<Leaving<readonly UnitActionOption[]> | null>(null);
+  const shown = leavingState(leaving, options);
+  const leave = useCallback(
+    (how: Dismissal) => {
+      setLeaving({ orders: options, isKept: false });
+      // A question asked goes with the orders: kept, they come back as the
+      // list, not as the question, whose safe key would take the keyboard.
+      setPendingKey(null);
+      void onDismiss(how).then((isKept) =>
+        setLeaving((current) => settleLeaving(current, options, isKept)),
+      );
+    },
+    [onDismiss, options],
+  );
+  const isArmedToUnload = unloading !== undefined;
+  const stepBack = useCallback(() => {
+    if (isArmedToUnload) void onDismiss("back");
+    else leave("back");
+  }, [isArmedToUnload, leave, onDismiss]);
+  const pressOutside = useCallback(() => void onDismiss("pressOutside"), [onDismiss]);
+  const close = useCallback(() => leave("close"), [leave]);
 
   // The caret means one thing: the engine lights the drop tiles of the
   // Unload row under it, and the reach again once it leaves the orders.
@@ -211,6 +251,10 @@ export function UnitActionMenu({
     </VisuallyHidden>
   );
 
+  if (shown === "hidden") return null;
+  const isBack = shown === "back";
+  const hasForecast = options.some((option) => option.forecast);
+
   // A finger's orders stand at the foot of the screen, as the phone's dock
   // does, rather than in a modal sheet over the board: drop tiles are picked
   // on the board, a Fire key is told apart by its target, and the board
@@ -233,9 +277,11 @@ export function UnitActionMenu({
         onCover={onCover}
         onRestoreFocus={onRestoreFocus}
         options={options}
+        ownerOf={ownerOf}
         pending={pending}
         preselected={preselected}
         ref={bodyRef}
+        takesFocus={!isBack}
         unloading={unloading}
       />
     );
@@ -249,15 +295,17 @@ export function UnitActionMenu({
       label={ordersLabel(attacker)}
       onDismiss={stepBack}
       onPressOutside={pressOutside}
-      // A menu with an engagement on it needs the width to hold one. Orders
-      // that are only words keep the narrow menu they have always had.
+      // A menu with an engagement on it is as wide as its widest engagement
+      // needs, never narrower than the floor set for one, so its figures keep
+      // the same margin from its edge as its words. Orders that are only words
+      // keep the narrow menu they have always had.
       inlineSize={
-        options.some((option) => option.forecast)
-          ? boardMenuLayout.actionForecastInlineSize
-          : boardMenuLayout.actionInlineSize
+        hasForecast ? boardMenuLayout.actionForecastFitInlineSize : boardMenuLayout.actionInlineSize
       }
+      maxInlineSize={hasForecast ? boardMenuLayout.actionForecastMaxInlineSize : undefined}
+      minInlineSize={hasForecast ? boardMenuLayout.actionForecastInlineSize : undefined}
       onRestoreFocus={onRestoreFocus}
-      opensWithCaret={opensWithCaret}
+      opensWithCaret={opensWithCaret && !isBack}
       presentation="board"
     >
       {() => (
@@ -328,6 +376,7 @@ export function UnitActionMenu({
                   onChoose={handleChoose}
                   onHighlight={highlight}
                   option={option}
+                  ownerOf={ownerOf}
                   spriteScale={1}
                   title={disabledReason}
                 />
@@ -429,30 +478,45 @@ function ConfirmOrder({
  * look, and the tile is the least of what they need to know about it.
  */
 function OrderRow({
+  attackerUnit,
   index,
   isChosen = false,
   isCompact = false,
   isEnabled,
+  isOverClose = false,
   isPreselected,
+  isTileNamed = false,
   isWide = false,
   onChoose,
   onHighlight,
   option,
+  ownerOf,
   spriteScale,
   title,
 }: {
+  /** The kind of unit the orders are for, which a Fire key's target may share. */
+  attackerUnit?: UnitKind;
   index: number;
   /** The board has chosen this row: a lone cargo aimed before it was armed. */
   isChosen?: boolean;
   /** A dock key sharing its row: the caret's slot goes to the name. */
   isCompact?: boolean;
   isEnabled: boolean;
+  /**
+   * A dock key over the last row: only the last row shares its width with
+   * the close key, so a Fire key above it reaches over the close key's
+   * column, and its target's kind has the room.
+   */
+  isOverClose?: boolean;
   isPreselected: boolean;
+  /** A dock Fire key that reads as another does: its tile tells the two apart. */
+  isTileNamed?: boolean;
   /** The phone order dock: the forecast sits at the end of the row. */
   isWide?: boolean;
   onChoose: (index: number) => void;
   onHighlight?: (index: number | null) => void;
   option: UnitActionOption;
+  ownerOf?: (factionCode: string) => string | null;
   spriteScale: 1 | 2;
   title?: string;
 }) {
@@ -468,7 +532,7 @@ function OrderRow({
     <button
       aria-label={
         forecast
-          ? engagementLabel(option.name, forecast, target ?? undefined)
+          ? engagementLabel(option.name, forecast, target ?? undefined, ownerOf)
           : unload
             ? unloadLabel(unload)
             : undefined
@@ -497,6 +561,7 @@ function OrderRow({
         // Only a Fire row's forecast needs more than the dock's 52px, so the
         // dock holds one height from the orders to an armed Unload.
         isWide && forecast && styles.dockOrder,
+        isWide && forecast && isOverClose && styles.dockOverClose,
         isCompact && styles.dockKeyCompact,
         needsConfirmation(option) && styles.rowDestructive,
         needsConfirmation(option) && styles.rowSeparated,
@@ -509,7 +574,13 @@ function OrderRow({
       {isCompact || (isWide && forecast) ? null : <MenuCaret isShown={isChosen} />}
       <HStack as="span" xstyle={[styles.orderBody, isWide && styles.orderBodyWide]}>
         {isWide && forecast ? (
-          <DockTarget forecast={forecast} order={option.name} tile={target} />
+          <DockTarget
+            attackerUnit={attackerUnit}
+            forecast={forecast}
+            order={option.name}
+            ownerOf={ownerOf}
+            tile={isTileNamed ? target : null}
+          />
         ) : (
           <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
             {/* The sprite names the cargo, as Fire's names its target. */}
@@ -538,24 +609,45 @@ function OrderRow({
 }
 
 /**
- * What a Fire key on the phone dock is aimed at, said first and largest.
+ * What a Fire key on the phone dock is aimed at: the order, as every other
+ * key in the dock names its own, beside the target's art, and the target's
+ * kind and the health it stands at on one line beneath. The key is no taller
+ * for it.
  *
- * Every key in the dock says Fire, so the order's name tells two of them
- * apart no better than a thumbnail did. The target does: its art and its
- * name, with the order, the health it stands at and its tile beneath them,
- * the tile telling two of one kind and health apart.
+ * Every key in the dock says Fire, so its target tells two of them apart.
+ * Where the target is of the firing unit's own kind, its art differs from
+ * the firing unit's by color alone, so its owner is named after its kind
+ * ("Recon · Misty"); otherwise its kind is enough. The tile is left to the
+ * board, which draws the target where it stands, and to the key's label,
+ * unless two keys would read the same: then the tile names it too, ahead
+ * of a unit's kind (the art says that) and after any other target's.
  */
 function DockTarget({
+  attackerUnit,
   forecast,
   order,
-  tile,
+  ownerOf,
+  tile = null,
 }: {
+  attackerUnit?: UnitKind;
   forecast: AttackForecast;
   order: string;
-  tile: { x: number; y: number } | null;
+  ownerOf?: (factionCode: string) => string | null;
+  /**
+   * The target's tile, for a key that would read the same as another. Ahead
+   * of a unit's kind: shorter than the longest kind, it always has the room,
+   * and the kind after it, the same on both keys and drawn by the art, is
+   * what gives way. A target with no art keeps its name first.
+   */
+  tile?: { x: number; y: number } | null;
 }) {
   const target = forecast.target;
   const isBound = forecast.assumesFullHealth;
+  const isTileFirst = tile !== null && target.type === "unit";
+  const owner =
+    target.type === "unit" && target.unit === attackerUnit
+      ? ownerWord(target.factionCode, ownerOf)
+      : null;
   const health =
     target.type !== "unit"
       ? null
@@ -569,23 +661,74 @@ function DockTarget({
       ) : null}
       <VStack as="span" gap={0} xstyle={styles.dockTargetText}>
         <Text color="inherit" type="inherit" xstyle={styles.dockTargetName}>
-          {target.name}
+          {order}
         </Text>
-        {/* The forecast beside it already says this is a shot, so Fire is not
-            said again; the tile, which tells two alike apart, is. The parts
-            stand apart by a gap, not a glyph, so a narrow card that breaks
-            the line between them leaves nothing at either edge. */}
+        {/* One line: the kind first, whole, and then whose it is and the
+            health it stands at where there is room, the line hiding each
+            where there is not (the sprite's color and digit say them too).
+            Each part after the kind brings its own separator, so a part
+            dropped leaves nothing at the edge. A key that would read as
+            another's names its tile too, ahead of a unit's kind. */}
         <HStack as="span" wrap="wrap" xstyle={styles.dockTargetOrder}>
-          {[order === "Fire" ? null : order, health, tile ? tileWords(tile) : null]
-            .filter((part) => part !== null)
-            .map((part) => (
-              <Text color="inherit" key={part} type="inherit" xstyle={styles.dockTargetPart}>
-                {part}
-              </Text>
-            ))}
+          {isTileFirst ? (
+            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
+              {tileWords(tile)}
+            </Text>
+          ) : null}
+          <Text color="inherit" type="inherit" xstyle={styles.dockTargetKind}>
+            {isTileFirst ? `· ${target.name}` : target.name}
+          </Text>
+          {tile === null || isTileFirst ? null : (
+            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
+              · {tileWords(tile)}
+            </Text>
+          )}
+          {owner === null ? null : (
+            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
+              · {owner}
+            </Text>
+          )}
+          {health === null ? null : (
+            <Text color="inherit" type="inherit" xstyle={styles.dockTargetPart}>
+              · {health}
+            </Text>
+          )}
         </HStack>
       </VStack>
     </HStack>
+  );
+}
+
+/**
+ * Whose a unit is, as an order names it: its player, or its army where no
+ * player is named, as on the planner's board. A part of its own after the
+ * kind, so a bare name: a possessive would hang off the line.
+ */
+function ownerWord(
+  factionCode: string,
+  ownerOf?: (factionCode: string) => string | null,
+): string | null {
+  return ownerOf?.(factionCode) || getFactionByCode(factionCode)?.displayName || null;
+}
+
+/**
+ * The orders whose dock keys would read the same but for the tile: one
+ * order on targets of one kind, army and health as shown.
+ */
+function lookAlikes(options: readonly UnitActionOption[]): Set<number> {
+  const looks = options.map((option) => {
+    const forecast = option.forecast;
+    if (!forecast) return null;
+    const target = forecast.target;
+    if (target.type !== "unit") return `${option.name}|${target.name}`;
+    // Health hidden reads the same however it came to be hidden.
+    const health = forecast.assumesFullHealth || target.health === undefined ? null : target.health;
+    return `${option.name}|${target.unit}|${target.factionCode}|${health}`;
+  });
+  return new Set(
+    looks.flatMap((look, index) =>
+      look !== null && looks.indexOf(look) !== looks.lastIndexOf(look) ? [index] : [],
+    ),
   );
 }
 
@@ -701,9 +844,11 @@ function OrderDock({
   onCover,
   onRestoreFocus,
   options,
+  ownerOf,
   pending,
   preselected,
   ref,
+  takesFocus,
   unloading,
 }: {
   aimedRow: number | undefined;
@@ -722,10 +867,13 @@ function OrderDock({
   onCover?: (ordersTop: number | null) => void;
   onRestoreFocus: () => void;
   options: UnitActionOption[];
+  ownerOf?: (factionCode: string) => string | null;
   pending: UnitActionOption | undefined;
   /** The order the board chose for the dock to open on, if any. */
   preselected?: number;
   ref: RefObject<HTMLElement | null>;
+  /** False for orders that came back, which leave the keyboard where it is. */
+  takesFocus: boolean;
   unloading: Unloading | undefined;
 }) {
   // The dock takes the keyboard when it opens, as the board's menu does: a
@@ -737,11 +885,13 @@ function OrderDock({
   // than the page. The arrows walk the orders alone: Close is a Tab away,
   // and Escape does what it does.
   const rowsRef = useRef<HTMLElement>(null);
+  const alike = lookAlikes(options);
   const restoreFocus = useEffectEvent(onRestoreFocus);
   useEffect(() => {
-    if (inputModality() === "touch" && preselected === undefined) {
+    // Orders that came back take nothing.
+    if (takesFocus && inputModality() === "touch" && preselected === undefined) {
       ref.current?.focus(scriptFocusOptions());
-    } else {
+    } else if (takesFocus) {
       focusPreferredOrder(rowsRef.current);
     }
     return () => {
@@ -859,20 +1009,24 @@ function OrderDock({
             </button>
           </>
         ) : (
-          dockRows(options).map((row) => {
+          dockRows(options).map((row, rowIndex, rows) => {
             const keys = row.map((index) => (
               <OrderRow
+                attackerUnit={attacker?.unit}
                 index={index}
                 isChosen={index === aimedRow}
                 isCompact={row.length > 1}
                 isEnabled={isEnabled}
+                isOverClose={row.length === 1 && rowIndex < rows.length - 1}
                 // The order a drag released on a target chose, as the
                 // board's menu lights it.
                 isPreselected={index === preselected}
+                isTileNamed={alike.has(index)}
                 isWide
                 key={rowKey(options[index]!)}
                 onChoose={onChoose}
                 option={options[index]!}
+                ownerOf={ownerOf}
                 spriteScale={2}
                 title={disabledReason}
               />
@@ -899,6 +1053,9 @@ function OrderDock({
     </section>
   );
 }
+
+/** The close key at the dock's foot, as wide as it is tall. */
+const DOCK_CLOSE_SIZE = "52px";
 
 /** Two visible frames: halfway, then there. */
 const land = stylex.keyframes({
@@ -948,7 +1105,7 @@ const styles = stylex.create({
   // under it only when that cannot fit beside them, and never break into it.
   dockTarget: {
     flex: "1 1 0",
-    minInlineSize: "min-content",
+    minInlineSize: 0,
     gap: {
       default: spacingVars["--spacing-3"],
       [pageLayout.narrowestPhoneMedia]: spacingVars["--spacing-2"],
@@ -957,9 +1114,8 @@ const styles = stylex.create({
   dockTargetText: {
     minInlineSize: 0,
   },
-  // The target's name is never cut, and breaks only between its words. The
-  // narrowest card sets it a step smaller, to keep it beside the figures more
-  // often.
+  // The order, at the size every other key in the dock names its own. The
+  // narrowest card sets it a step smaller.
   dockTargetName: {
     fontSize: {
       default: awbrnVars.text17,
@@ -968,20 +1124,35 @@ const styles = stylex.create({
     fontWeight: 750,
     lineHeight: 1.15,
   },
-  // The order, under the target it is aimed at. It recedes by opacity, as the
+  // The target, under the order aimed at it, held to one line: a part that
+  // wraps falls below it, out of sight. It recedes by opacity, as the
   // forecast's labels do, so it stays legible under the cursor's wash.
   dockTargetOrder: {
-    columnGap: spacingVars["--spacing-2"],
+    // About a space, so a separator sits midway between its two parts.
+    columnGap: spacingVars["--spacing-1"],
+    maxBlockSize: "1.15em",
+    overflow: "hidden",
     lineHeight: 1.15,
     fontSize: awbrnVars.text13,
     fontWeight: 650,
     opacity: 0.8,
   },
-  dockTargetPart: {
+  // The kind is never cut: a Fire key above the foot has the width for the
+  // longest whole at the narrowest phone, and only the parts after the kind
+  // give way. The ellipsis is a last resort, never reached by a unit's kind.
+  // A key whose tile leads is the exception: there the kind, the same on each
+  // such key and drawn by the art, wraps out of sight first.
+  dockTargetKind: {
+    minInlineSize: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  // The figures keep their width; the target beside them gives way, its tile
-  // breaking onto a line of its own, until it would have to break a word.
+  dockTargetPart: {
+    flexShrink: 0,
+    whiteSpace: "nowrap",
+  },
+  // The figures keep their width; the target beside them gives way.
   forecastWide: {
     flexShrink: 0,
     marginInlineStart: "auto",
@@ -1025,8 +1196,10 @@ const styles = stylex.create({
     // The dock takes the keyboard without a ring when a finger opened it.
     outline: "none",
   },
-  // One track no wider than the space beside the close key: a Fire card's
-  // target line gives way (`dockTargetOrder`) rather than run under it.
+  // One track no wider than the space beside the close key, which stands at
+  // the foot. A Fire key above the foot reaches over the close key's column
+  // (`dockOverClose`); past that, a Fire card's target line gives way
+  // (`dockTargetOrder`) rather than run under it.
   dockRows: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr)",
@@ -1047,10 +1220,13 @@ const styles = stylex.create({
   },
   dockCancel: {
     flexShrink: 0,
-    inlineSize: "52px",
-    minInlineSize: "52px",
-    blockSize: "52px",
+    inlineSize: DOCK_CLOSE_SIZE,
+    minInlineSize: DOCK_CLOSE_SIZE,
+    blockSize: DOCK_CLOSE_SIZE,
     paddingInline: 0,
+  },
+  dockOverClose: {
+    inlineSize: `calc(100% + ${DOCK_CLOSE_SIZE} + ${spacingVars["--spacing-2"]})`,
   },
   dockNotice: {
     flexBasis: "100%",

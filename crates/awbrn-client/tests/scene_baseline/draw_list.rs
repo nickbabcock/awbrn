@@ -179,6 +179,17 @@ fn assert_fresh(world: &mut World, model: &Model) {
     assert_eq!(model.globals, fresh.globals);
 }
 
+/// What the model shows, node by node in no particular order, as words.
+pub fn shown(app: &App) -> Vec<Vec<u32>> {
+    let model = app.world().resource::<Model>();
+    let mut shown: Vec<_> = (model.nodes.values())
+        .filter(|node| node.flags.contains(DrawFlags::VISIBLE))
+        .map(words)
+        .collect();
+    shown.sort_unstable();
+    shown
+}
+
 /// The node the model was told `entity` draws as.
 pub fn node(app: &App, entity: Entity) -> DrawNode {
     let world = app.world();

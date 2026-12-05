@@ -9,20 +9,29 @@ path = "src/lib.rs"
 [[bin]]
 name = "awbrn-image"
 path = "src/main.rs"
+required-features = ["png"]
+
+[features]
+default = ["png"]
+# Read the sprite atlases and write PNG bytes. Without it the crate only draws,
+# as the browser's engine does: the browser encodes what it draws.
+png = ["image/png", "dep:anyhow", "dep:png", "dep:serde_json"]
 
 [lints]
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 awbrn-content = { path = "../awbrn-content" }
 awbrn-map = { path = "../awbrn-map" }
 awbrn-types = { path = "../awbrn-types" }
 awvm = { path = "../awvm" }
 image.workspace = true
-png.workspace = true
-serde_json.workspace = true
+png = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
 highway.workspace = true
+# The tests read their state fixture as JSON, with or without `png`.
+serde_json.workspace = true

@@ -13,6 +13,7 @@ import {
   matchClockMessage,
   normalizeCaughtError,
   ok,
+  REVIEW_REFUSED,
   type MatchGameState,
   type MatchResult,
   type WasmActionResponse,
@@ -24,7 +25,7 @@ import type {
   ReviewSummariesMessage,
   ReviewSummariesRequest,
 } from "./match_protocol";
-import { armyNames, SeatSummaries } from "./seat_summaries.ts";
+import { SeatSummaries } from "./seat_summaries.ts";
 import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { matchResults, matches } from "#/db/global.ts";
@@ -431,9 +432,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       if (playerSlotIndex !== null) {
         gameState = game.playerGameState(playerSlotIndex);
       } else {
-        // A fogged match has no public board. The binding hands that over as
-        // `undefined`, and the page is sent it as `null`, which is what tells
-        // the notice below to go out.
+        // Absent, not null, when the match shows a watcher nothing: the
+        // engine leaves an empty field out, and the notice below asks for null.
         gameState = game.spectatorGameState().gameState ?? null;
       }
     } catch (error) {
@@ -565,13 +565,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           failed: false,
         } satisfies ReviewSummariesMessage);
       } else {
-        sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+        sendJson(ws, { type: "error", message: REVIEW_REFUSED });
       }
       return;
     }
     const review = this.loadReview(setup);
     if (review === null) {
-      sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+      sendJson(ws, { type: "error", message: REVIEW_REFUSED });
       return;
     }
 
@@ -581,12 +581,20 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return;
       }
       if (request.type === "reviewSummaries") {
-        sendJson(ws, this.reviewSummaries(review, setup, request, slotIndex));
+        sendJson(ws, this.reviewSummaries(review, request, slotIndex));
         return;
       }
       const latest = review.latestIndex();
       const index = request.index === null ? latest : Math.min(request.index, latest);
-      sendJson(ws, { type: "reviewState", ...review.seek(index, slotIndex) });
+      const state = review.seek(index, slotIndex);
+      // A board the viewer may not see is sent as null, as its type says; the
+      // engine leaves it out, and JSON would drop it.
+      sendJson(ws, {
+        type: "reviewState",
+        ...state,
+        observation: state.observation ?? null,
+        transition: state.transition ?? null,
+      });
     } catch (error) {
       // A cursor that could not answer is a cursor that may have stopped
       // part-way through a rebuild. Drop it rather than answering the next
@@ -606,20 +614,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * What the asking seat's log says of a run of actions, read from that
    * seat's own projection alone. `slotIndex` is the seat the connection was
    * given when it signed in; the request names none. Somebody holding no seat
-   * is answered from the board an open match shows everyone, each unit named
-   * by its army; a fogged match shows them none, and they are told nothing.
+   * is answered from the board an open match shows everyone, each unit's
+   * owner left for the page to name; a fogged match shows them none, and they
+   * are told nothing.
    */
   private reviewSummaries(
     review: WasmMatchReview,
-    setup: MatchSetup,
     request: ReviewSummariesRequest,
     slotIndex: number | null,
   ): ReviewSummariesMessage {
     const { first, last } = request;
     if (this.seatSummaries?.review !== review) {
-      // The roster's place is the seat a unit's owner names.
-      const seats = setup.players.map(({ factionId }, slotIndex) => ({ slotIndex, factionId }));
-      this.seatSummaries = new SeatSummaries(review, armyNames(seats));
+      this.seatSummaries = new SeatSummaries(review);
     }
     try {
       return {

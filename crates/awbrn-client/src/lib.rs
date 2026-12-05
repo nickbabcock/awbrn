@@ -28,9 +28,9 @@ pub use features::event_bus::{
 };
 pub use json_plugin::*;
 pub use loading::{
-    LiveMatchPlayer, MapAssetPathResolver, MovePlannerToLoad, PendingEditorMap, PendingGameStart,
-    PendingLiveMatch, PendingLiveTransitions, PendingMatchMap, ReplayToLoad,
-    StaticAssetPathResolver,
+    LiveMatchPlayer, MapAssetPathResolver, MatchMapUnseen, MovePlannerToLoad, PendingEditorMap,
+    PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap, ReplayToLoad,
+    StaticAssetPathResolver, leave_match_board,
 };
 pub use modes::editor::{
     EditorArmy, EditorCommand, EditorCommandQueue, EditorSession, EditorStateChanged,

@@ -1,8 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
+import type { Observation } from "#/wasm/awbrn_server.js";
 import {
   asReviewRequest,
   initialMatchConnectionMessages,
+  reviewedObservation,
   type ActivatePowerCommand,
   type EndTurnCommand,
   type ResignCommand,
@@ -309,5 +311,18 @@ describe("the end of a match", () => {
     // on, so it has to be one of the messages that socket carries.
     expectTypeOf(message).toMatchTypeOf<MatchWebSocketMessage>();
     expect(message.results.seats.map((seat) => seat.outcome)).toEqual(["win", "loss"]);
+  });
+});
+
+describe("the board a review answer shows", () => {
+  const board = { units: [] } as unknown as Observation;
+
+  it("is the observation sent, where there is one", () => {
+    expect(reviewedObservation({ observation: board })).toBe(board);
+  });
+
+  it("is none for a watcher of a fogged match, sent as null or left out", () => {
+    expect(reviewedObservation({ observation: null })).toBeNull();
+    expect(reviewedObservation({} as { observation: Observation | null })).toBeNull();
   });
 });

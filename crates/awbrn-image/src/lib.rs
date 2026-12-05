@@ -4,9 +4,15 @@
 //! terrain, property, unit, and unit-status sprites from the same atlases that
 //! the client uses. Smallmaps use a fixed 4-by-4 pixel terrain palette and do
 //! not need those assets.
+//!
+//! Reading the atlases and writing PNG bytes take the `png` feature, which is
+//! on by default. The browser's engine turns it off: it draws only smallmaps,
+//! and hands their pixels to the browser to encode.
 
+#[cfg(feature = "png")]
 use std::path::Path;
 
+#[cfg(feature = "png")]
 use anyhow::Context;
 use awbrn_content::{
     PixelSize, TILE_SIZE, UNIT_SPRITE_HEIGHT, UNIT_SPRITE_WIDTH, UiAtlasManifest, UnitOverlay,
@@ -21,8 +27,11 @@ use awbrn_types::{
 use awvm::semantic::{
     CAPTURE_REQUIRED_POINTS, Concealment, Location, Pos, State, TileOwner, UnitAction, UnitId,
 };
+#[cfg(feature = "png")]
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, RgbaImage, imageops};
+#[cfg(feature = "png")]
+use image::{ExtendedColorType, ImageEncoder, ImageFormat};
+use image::{GenericImageView, RgbaImage, imageops};
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
@@ -56,6 +65,7 @@ pub struct Tilesets {
     pub ui_atlas: UiAtlasManifest,
 }
 
+#[cfg(feature = "png")]
 impl Tilesets {
     /// Load `tiles.png`, `units.png`, and `ui.png` from a directory (e.g.
     /// `assets/textures`).
@@ -97,6 +107,7 @@ impl Tilesets {
     }
 }
 
+#[cfg(feature = "png")]
 fn decode_png(bytes: &[u8], name: &str) -> anyhow::Result<RgbaImage> {
     Ok(image::load_from_memory_with_format(bytes, ImageFormat::Png)
         .with_context(|| format!("decoding {name}"))?
@@ -104,6 +115,7 @@ fn decode_png(bytes: &[u8], name: &str) -> anyhow::Result<RgbaImage> {
 }
 
 /// The most colours a PNG palette can hold.
+#[cfg(feature = "png")]
 const PALETTE_LIMIT: usize = 256;
 
 /// Encode a rendered image as PNG bytes.
@@ -119,6 +131,7 @@ const PALETTE_LIMIT: usize = 256;
 /// palette can hold — a map with several armies on it reaches five or six
 /// hundred colours — and is written as it was drawn. Whichever is smaller
 /// wins, so the palette can never cost anything.
+#[cfg(feature = "png")]
 pub fn encode_png(image: &RgbaImage) -> anyhow::Result<Vec<u8>> {
     let truecolor = encode_truecolor(image)?;
     match encode_indexed(image)? {
@@ -127,6 +140,7 @@ pub fn encode_png(image: &RgbaImage) -> anyhow::Result<Vec<u8>> {
     }
 }
 
+#[cfg(feature = "png")]
 fn encode_truecolor(image: &RgbaImage) -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     PngEncoder::new_with_quality(&mut bytes, CompressionType::Best, FilterType::NoFilter)
@@ -141,6 +155,7 @@ fn encode_truecolor(image: &RgbaImage) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Write the image with a palette, or `None` when it holds too many colours.
+#[cfg(feature = "png")]
 fn encode_indexed(image: &RgbaImage) -> anyhow::Result<Option<Vec<u8>>> {
     let Some(palette) = Palette::of(image) else {
         return Ok(None);
@@ -181,12 +196,14 @@ fn encode_indexed(image: &RgbaImage) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 /// The distinct colours of an image, in the order they were first seen.
+#[cfg(feature = "png")]
 struct Palette {
     colors: Vec<[u8; 4]>,
     /// Where each colour sits in `colors`, keyed by the colour itself.
     index: std::collections::HashMap<[u8; 4], u8>,
 }
 
+#[cfg(feature = "png")]
 impl Palette {
     /// `None` when the image holds more colours than a palette can name.
     fn of(image: &RgbaImage) -> Option<Self> {
@@ -819,6 +836,7 @@ mod tests {
     }
 
     /// Decode a PNG back to its pixels, and say how it was written.
+    #[cfg(feature = "png")]
     fn decode(png: &[u8]) -> (RgbaImage, png::ColorType, png::BitDepth) {
         let reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
@@ -832,6 +850,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "png")]
     fn few_colors_are_written_with_a_palette_and_read_back_the_same() {
         // Sixteen colours: four bits for each pixel.
         let image = RgbaImage::from_fn(64, 64, |x, y| {
@@ -846,6 +865,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "png")]
     fn a_palette_keeps_the_transparent_pixels_transparent() {
         // Big enough that the palette pays for the chunks it adds; on a tiny
         // image the pixels as drawn can still be the smaller of the two.
@@ -866,6 +886,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "png")]
     fn too_many_colors_fall_back_to_the_pixels_as_drawn() {
         // 257 colours, one past what a palette can name.
         let image = RgbaImage::from_fn(257, 1, |x, _| {

@@ -8,7 +8,9 @@
 use awbrn_map::{Dimensions, Pos};
 use bevy::prelude::*;
 
-use crate::core::{AppState, DrawLayer, GameMode, VisualFootprint};
+use crate::core::{
+    AppState, DrawLayer, GameMode, SpriteUpdate, VisualFootprint, run_sprite_update,
+};
 use crate::features::visibility::ViewerVisibility;
 use crate::projection::ClientProjectionSet;
 use awbrn_bevy::MapPosition;
@@ -120,7 +122,8 @@ pub struct FogOverlayPlugin;
 impl Plugin for FogOverlayPlugin {
     fn build(&self, app: &mut App) {
         // After the mode's bootstrap has set the board.
-        app.add_systems(OnEnter(AppState::InGame), respawn_fog_overlay_tiles)
+        run_sprite_update(app)
+            .add_systems(OnEnter(AppState::InGame), respawn_fog_overlay_tiles)
             .add_systems(
                 Update,
                 // Short-circuited, so a board that sets its fog while loading
@@ -143,12 +146,11 @@ impl Plugin for FogOverlayPlugin {
                     ),
             )
             // After every Update write to the board, so several resizes in one
-            // frame lay the overlay out once.
+            // frame lay the overlay out once, and Bevy draws it that frame.
             .add_systems(
-                PostUpdate,
+                SpriteUpdate,
                 respawn_fog_overlay_tiles
-                    .run_if(in_state(AppState::InGame).and_then(fog_grid_stale))
-                    .before(TransformSystems::Propagate),
+                    .run_if(in_state(AppState::InGame).and_then(fog_grid_stale)),
             );
     }
 }

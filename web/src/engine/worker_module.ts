@@ -81,7 +81,12 @@ export interface GameInstance {
   plannerSetLuck: (luck: PlannerLuck) => Promise<void>;
   setReplayViewpoint: (playerId: number | null, followsActivePlayer: boolean) => Promise<void>;
   loadMapPreview: (mapId: number) => Promise<void>;
-  loadMatchMap: (map: AwbrnMapDocument) => Promise<void>;
+  leaveMatchBoard: () => Promise<void>;
+  loadMatchMap: (
+    map: AwbrnMapDocument,
+    players: LiveMatchPlayer[],
+    isUnseen: boolean,
+  ) => Promise<void>;
   loadLiveMatch: (
     map: AwbrnMapDocument,
     players: LiveMatchPlayer[],
@@ -91,7 +96,12 @@ export interface GameInstance {
   applyLiveTransition: (transition: ObservedTransition) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
-  dismissUnitAction: (how: Dismissal) => Promise<void>;
+  /**
+   * Let go of the orders. Settles true when the engine kept them, having
+   * said nothing of them in the frames that took the dismissal: the page may
+   * show again orders it put away at once.
+   */
+  dismissUnitAction: (how: Dismissal) => Promise<boolean>;
   highlightUnitAction: (index: number | null) => Promise<void>;
   rejectPendingCommand: () => Promise<void>;
   enterBoardReview: () => Promise<void>;
@@ -330,6 +340,35 @@ export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSumm
   return (await engine()).glue.move_planner_players(data);
 };
 
+/**
+ * A match's map as a smallmap, as a PNG, with each seat's holdings in the
+ * army it sat in: `armies` gives each seat's army, as an AWBW faction id, in
+ * seat order. A top-level export: the picture needs the match, not a board.
+ *
+ * The engine draws the pixels and the browser encodes them, so the engine
+ * carries no image encoder.
+ */
+export const drawSeatedSmallMap = async (
+  map: AwbrnMapDocument,
+  armies: Uint8Array,
+): Promise<Blob> => {
+  const pixels = (await engine()).glue.seated_small_map(map, armies);
+  try {
+    const { width, height } = pixels;
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("No 2D canvas to draw the minimap on.");
+    context.putImageData(
+      new ImageData(new Uint8ClampedArray(pixels.takeRgba()), width, height),
+      0,
+      0,
+    );
+    return await canvas.convertToBlob({ type: "image/png" });
+  } finally {
+    pixels.free();
+  }
+};
+
 export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
   return (await engine()).glue.battle_catalog();
 };
@@ -406,13 +445,30 @@ export const createGame = async (
   // One update reports its position, roster and day separately. Sent as one
   // message, the page redraws once for them rather than once for each, which
   // is what keeps it free to read a drag while the board follows it.
+  //
+  // The view alone goes at once, as the engine settles it, rather than after
+  // the frame is drawn. The page and the worker still present on frames of
+  // their own, so what the page sets beside the board (a menu on its tile,
+  // the frame round the map) may land a frame after the canvas either way.
   let pending: GameEvent[] | null = null;
+  // What the engine last said of the orders: how many times it has, and
+  // whether they were open.
+  let ordersSaid = 0;
+  let isOrdersOpen = false;
   const app: BevyApp = new glue.BevyApp(
     surfaces.bevy ?? null,
     display,
     assetConfig,
     { drawList },
     (event) => {
+      if (event.type === "UnitActionsChanged") {
+        ordersSaid++;
+        isOrdersOpen = event.destination !== undefined;
+      }
+      if (event.type === "BoardView") {
+        onEvents([event]);
+        return;
+      }
       if (pending === null) {
         pending = [];
         queueMicrotask(() => {
@@ -494,8 +550,11 @@ export const createGame = async (
     loadMapPreview: async (mapId: number) => {
       app.preview_map(mapId);
     },
-    loadMatchMap: async (map: AwbrnMapDocument) => {
-      app.load_match_map(map);
+    leaveMatchBoard: async () => {
+      app.leave_match_board();
+    },
+    loadMatchMap: async (map: AwbrnMapDocument, players: LiveMatchPlayer[], isUnseen: boolean) => {
+      app.load_match_map(map, players, isUnseen);
     },
     loadLiveMatch: async (
       map: AwbrnMapDocument,
@@ -516,8 +575,13 @@ export const createGame = async (
       loop.drawFrame();
     },
     dismissUnitAction: async (how: Dismissal) => {
+      const said = ordersSaid;
       app.dismiss_unit_action(how);
       loop.drawFrame();
+      // Orders that close may say so a frame on; open orders the engine says
+      // nothing of over two frames are kept.
+      if (isOrdersOpen && ordersSaid === said) await loop.nextFrame();
+      return isOrdersOpen && ordersSaid === said;
     },
     highlightUnitAction: async (index: number | null) => {
       app.highlight_unit_action(index ?? undefined);

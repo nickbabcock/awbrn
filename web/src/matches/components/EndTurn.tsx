@@ -4,7 +4,7 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { infantrySpriteStyle } from "#/components/game_sprites.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -193,6 +193,13 @@ export function EndTurnDialog({
   /** What ending the turn leaves, said in words (`describeTurnResidue`), or null for nothing. */
   residue: string | null;
 }) {
+  // What the dialog says is held from the moment it is answered: the turn it
+  // ends passes on while it leaves, and the next army's residue would show in
+  // it as it goes.
+  const live: Shown = { factionCode, isPowerReady, readiness, residue };
+  const [held, setHeld] = useState(live);
+  if (isOpen && !sameShown(held, live)) setHeld(live);
+  const shown = isOpen ? live : held;
   return (
     <PaperDialog
       footer={
@@ -210,18 +217,35 @@ export function EndTurnDialog({
       onOpenChange={onOpenChange}
       title="End your turn?"
     >
-      {readiness ? (
+      {shown.readiness ? (
         <TurnResidue
-          factionCode={factionCode}
-          isPowerReady={isPowerReady}
-          readiness={readiness}
+          factionCode={shown.factionCode}
+          isPowerReady={shown.isPowerReady}
+          readiness={shown.readiness}
           size="lg"
         />
       ) : null}
       <p {...stylex.props(styles.undone)}>
-        {residue ?? "Nothing is left to do this turn. Ending the turn cannot be undone."}
+        {shown.residue ?? "Nothing is left to do this turn. Ending the turn cannot be undone."}
       </p>
     </PaperDialog>
+  );
+}
+
+/** What the dialog shows of the turn it would end. */
+interface Shown {
+  factionCode: string;
+  isPowerReady: boolean;
+  readiness?: TurnReadinessChanged;
+  residue: string | null;
+}
+
+function sameShown(a: Shown, b: Shown): boolean {
+  return (
+    a.factionCode === b.factionCode &&
+    a.isPowerReady === b.isPowerReady &&
+    a.readiness === b.readiness &&
+    a.residue === b.residue
   );
 }
 

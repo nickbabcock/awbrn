@@ -30,6 +30,11 @@ export interface ActionSummary {
   /** What the action was done to, as words: `Infantry`, `your Tank`, `City`. */
   object?: string;
   /**
+   * Whose `object` is, where the line names its player but the host that
+   * said it knows no player's name: the page names them (`Misty's Tank`).
+   */
+  objectOwner?: string;
+  /**
    * What the action befell, as words, where the seat did not see what took
    * it: `your APC`. The line is then said of it: `Your APC hit`.
    */

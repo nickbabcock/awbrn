@@ -12,10 +12,14 @@ import {
   type StoredActionEvent,
 } from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
-import type { ReviewSummariesMessage } from "./match_protocol.ts";
+import {
+  nameSummaryOwner,
+  seenActionSummary,
+  type Viewer,
+} from "./components/transition_summary.ts";
+import { REVIEW_REFUSED, type ReviewSummariesMessage } from "./match_protocol.ts";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
 import {
-  armyNames,
   logLines,
   MAX_SUMMARY_SPAN,
   SeatSummaries,
@@ -31,33 +35,36 @@ const PLAIN = 1;
 const OS_HQ = 42;
 const BM_HQ = 47;
 
+const unit = (x: number, y: number, kind: string, faction: string) => ({
+  position: [x, y] as [number, number],
+  unit: kind,
+  faction,
+  hp: 10,
+});
+
+const FOG_STRIP_UNITS = [
+  unit(3, 2, "infantry", "os"),
+  unit(6, 2, "artillery", "bm"),
+  unit(6, 4, "apc", "bm"),
+  unit(12, 0, "tank", "bm"),
+  unit(5, 2, "infantry", "bm"),
+];
+
 /**
  * A plain under fog. Orange Star holds one Infantry at 3, 2, which sees two
  * tiles round it. Blue Moon stands just outside that: an Artillery three tiles
  * off, an APC in the fog behind it, a Tank far away, and one Infantry in sight.
  */
-function fogSetup(fogEnabled = true): MatchSetup {
+function fogSetup(fogEnabled = true, units = FOG_STRIP_UNITS): MatchSetup {
   const terrain = Array.from({ length: WIDTH * HEIGHT }, () => PLAIN);
   terrain[2 * WIDTH + 0] = OS_HQ;
   terrain[2 * WIDTH + 15] = BM_HQ;
-  const unit = (x: number, y: number, kind: string, faction: string) => ({
-    position: [x, y] as [number, number],
-    unit: kind,
-    faction,
-    hp: 10,
-  });
   const map: AwbrnMapDocument = awbrnMapDocumentSchema.parse({
     map_format: 1,
     width: WIDTH,
     height: HEIGHT,
     terrain,
-    units: [
-      unit(3, 2, "infantry", "os"),
-      unit(6, 2, "artillery", "bm"),
-      unit(6, 4, "apc", "bm"),
-      unit(12, 0, "tank", "bm"),
-      unit(5, 2, "infantry", "bm"),
-    ],
+    units,
     metadata: { name: "Fog strip", author: "test", player_count: 2 },
   });
   return {
@@ -90,12 +97,23 @@ function blueUnitAt(game: WasmMatch, x: number, y: number): number {
  * fires the Artillery from the fog at the Infantry, walks its Infantry out of
  * sight into the APC, and ends its turn.
  */
-function playFogTurn(fogEnabled = true): { setup: MatchSetup; events: StoredActionEvent[] } {
+function playFogTurn(fogEnabled = true): {
+  setup: MatchSetup;
+  events: StoredActionEvent[];
+  /** What the host sends somebody watching, after each action. */
+  watched: unknown[];
+  /** What the host sends a watcher who opens the match after the turn. */
+  opening: unknown;
+} {
   const setup = fogSetup(fogEnabled);
   const game = new WasmMatch(setup);
   const events: StoredActionEvent[] = [];
-  const play = (slot: number, command: GameCommand) =>
-    events.push(game.process_action(slot, command).storedActionEvent);
+  const watched: unknown[] = [];
+  const play = (slot: number, command: GameCommand) => {
+    const response = game.process_action(slot, command);
+    events.push(response.storedActionEvent);
+    watched.push(response.spectatorMessage);
+  };
 
   play(0, { type: "endTurn" });
   play(1, {
@@ -128,8 +146,55 @@ function playFogTurn(fogEnabled = true): { setup: MatchSetup; events: StoredActi
     action: { type: "load", transport_id: blueUnitAt(game, 6, 4) },
   });
   play(1, { type: "endTurn" });
+  const opening = game.spectatorGameState();
   game.free();
-  return { setup, events };
+  return { setup, events, watched, opening };
+}
+
+/**
+ * Two Infantry a tile apart in an open match: Orange Star ends its turn, and
+ * Blue Moon's steps up and fires on Orange Star's. Each seat's line, live and
+ * read back, is what the page says of it as it lands, against the board
+ * before it.
+ */
+function playSameKindFight(): {
+  setup: MatchSetup;
+  events: StoredActionEvent[];
+  live: Map<number, ActionSummary | null>[];
+} {
+  const setup = fogSetup(false, [unit(3, 2, "infantry", "os"), unit(5, 2, "infantry", "bm")]);
+  const seat: Viewer = { type: "seat", nameOf: playerNames };
+  const game = new WasmMatch(setup);
+  const events: StoredActionEvent[] = [];
+  const live = [0, 1].map(() => new Map<number, ActionSummary | null>());
+  const pre = [0, 1].map((slot) => game.playerGameState(slot).observation);
+  const play = (slot: number, command: GameCommand) => {
+    const response = game.process_action(slot, command);
+    events.push(response.storedActionEvent);
+    for (const viewer of [0, 1]) {
+      const { transition } = response.playerMessagesBySlot[String(viewer)]!;
+      live[viewer]!.set(events.length, seenActionSummary(transition, pre[viewer]!, seat));
+      pre[viewer] = transition.post;
+    }
+  };
+  play(0, { type: "endTurn" });
+  play(1, {
+    type: "moveUnit",
+    unit_id: blueUnitAt(game, 5, 2),
+    path: [
+      { x: 5, y: 2 },
+      { x: 4, y: 2 },
+    ],
+    action: { type: "attack", target: { x: 3, y: 2 } },
+  });
+  play(1, { type: "endTurn" });
+  game.free();
+  return { setup, events, live };
+}
+
+/** The players' names, by the owner a unit names, as the page knows them. */
+function playerNames(owner: string): string | null {
+  return ({ "0": "Ash", "1": "Misty" } as Record<string, string>)[owner] ?? null;
 }
 
 const TANK_MOVE = 2;
@@ -179,6 +244,8 @@ describe("a seat's log, said by the host", () => {
     expect(line).toMatchObject({ unit: null, subject: "your Infantry", tile: { x: 3, y: 2 } });
     expect(line?.verb).toMatch(/^(Hit|Destroyed)$/);
     expect(JSON.stringify(line)).not.toMatch(/artillery/i);
+    // Nor whose it was.
+    expect(line).not.toHaveProperty("objectOwner");
   });
 
   it("does not name a transport the seat never saw an enemy board", () => {
@@ -388,7 +455,8 @@ describe("asking the match host for a seat's log", () => {
     expect(answer.lines.find((line) => line.index === ARTILLERY_FIRE)?.summary).toEqual({
       unit: "artillery",
       verb: "Attacked",
-      object: "Orange Star Infantry",
+      object: "Infantry",
+      objectOwner: "0",
       tile: { x: 3, y: 2 },
     });
     expect(answer.lines.find((line) => line.index === TANK_MOVE)?.summary).toMatchObject({
@@ -437,8 +505,7 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     const { setup, events } = playFogTurn(false);
     const review = new WasmMatchReview(setup, events);
     try {
-      const seats = setup.players.map(({ factionId }, slotIndex) => ({ slotIndex, factionId }));
-      return new SeatSummaries(review, armyNames(seats)).read(slot, 1, events.length).lines;
+      return new SeatSummaries(review).read(slot, 1, events.length).lines;
     } finally {
       review.free();
     }
@@ -451,8 +518,155 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     expect(fire(1)).toMatchObject({ unit: "artillery", object: "Infantry" });
   });
 
-  it("names a unit to somebody watching by its army, though the board is a seat's", () => {
-    expect(fire(null)).toMatchObject({ unit: "artillery", object: "Orange Star Infantry" });
+  it("reads back each seat's line as the page said it live, players named alike", () => {
+    const { setup, events, live } = playSameKindFight();
+    const review = new WasmMatchReview(setup, events);
+    try {
+      const summaries = new SeatSummaries(review);
+      for (const slot of [0, 1]) {
+        // The host names no player: the page names the owner it left, as it
+        // does with the lines it is told.
+        const readBack = new Map(
+          summaries
+            .read(slot, 1, events.length)
+            .lines.map((line) => [
+              line.index,
+              line.summary && nameSummaryOwner(line.summary, playerNames, "seat"),
+            ]),
+        );
+        const said = new Map([...live[slot]!].filter(([, line]) => line !== null));
+        expect(readBack).toEqual(said);
+      }
+      // Misty's Infantry fired on one of the same kind, named by its player.
+      expect(live[1]!.get(2)).toMatchObject({ unit: "infantry", object: "Ash's Infantry" });
+      expect(summaries.read(1, 2, 2).lines[0]?.summary).toMatchObject({
+        object: "Infantry",
+        objectOwner: "0",
+      });
+    } finally {
+      review.free();
+    }
+  });
+
+  it("names a unit's owner to somebody watching, though the board is a seat's", () => {
+    expect(fire(null)).toMatchObject({ unit: "artillery", object: "Infantry", objectOwner: "0" });
+    expect(nameSummaryOwner(fire(null)!, playerNames, "watcher").object).toBe("Ash's Infantry");
     expect(JSON.stringify(lines(null))).not.toMatch(/your/i);
+  });
+});
+
+/**
+ * Every unit a message names, at any depth, but the map's: the units a map
+ * opens with are the map's own, published with it.
+ */
+function unitsIn(message: unknown): unknown[] {
+  if (Array.isArray(message)) return message.flatMap(unitsIn);
+  if (typeof message !== "object" || message === null) return [];
+  return Object.entries(message).flatMap(([key, value]) =>
+    key === "map"
+      ? []
+      : key === "units" && Array.isArray(value)
+        ? [...value, ...unitsIn(value)]
+        : unitsIn(value),
+  );
+}
+
+describe("somebody watching a fogged match", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is sent no board and no unit, live or on opening the match", () => {
+    const { watched, opening } = playFogTurn();
+    // Nothing at all as the seats act: the notice is sent once, as they connect.
+    expect(watched.length).toBeGreaterThan(0);
+    for (const message of watched) {
+      expect(message).toBeUndefined();
+    }
+    expect(opening).not.toHaveProperty("gameState.observation");
+    expect(unitsIn([watched, opening])).toEqual([]);
+  });
+
+  it("opens on the map alone, told the match is fogged, with null for the board", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      // Read what the host sent without silencing every socket, which would
+      // silence the test runner's own report too, and close the host's
+      // sockets however the test ends, so the run can end.
+      const send = vi.spyOn(WebSocket.prototype, "send");
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        // The match lets this watcher in; who may watch is tested apart.
+        instance["mayWatch"] = async () => true;
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "watcher",
+          setup,
+        );
+        const host = new Set(instance["ctx"].getWebSockets());
+        const sent = send.mock.calls.flatMap(([text], index) =>
+          host.has(send.mock.contexts[index] as WebSocket) ? [JSON.parse(String(text))] : [],
+        );
+        const opening = sent.find((message) => message.type === "initialBoard");
+        expect(opening).toMatchObject({ type: "initialBoard", gameState: null });
+        expect(sent).toContainEqual({ type: "spectatorNotice", fogActive: true });
+        expect(sent).toContainEqual(
+          expect.objectContaining({ type: "connected", slotIndex: null }),
+        );
+        expect(unitsIn(sent)).toEqual([]);
+      } finally {
+        for (const ws of instance["ctx"].getWebSockets()) ws.close(1000, "the test is over");
+        await instance["ctx"].storage.deleteAlarm();
+        send.mockRestore();
+      }
+    });
+  });
+
+  it("is refused every reading of the past, and the match is not rebuilt to say so", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const rebuild = vi.spyOn(instance as unknown as { loadReview(): unknown }, "loadReview");
+      const { ws, sent } = socket(null, "watcher");
+      for (const question of [
+        { type: "reviewOutline" },
+        { type: "reviewSeek", index: 2 },
+        { type: "reviewSeek", index: null },
+        { type: "reviewSummaries", first: 1, last: 5 },
+      ]) {
+        await instance.webSocketMessage(ws, JSON.stringify(question));
+      }
+      const refused = { type: "error", message: REVIEW_REFUSED };
+      expect(sent).toEqual([
+        refused,
+        refused,
+        refused,
+        { type: "reviewSummaries", slotIndex: null, first: 1, last: 5, lines: [], failed: false },
+      ]);
+      expect(rebuild).not.toHaveBeenCalled();
+
+      // A seat of the same match is answered as before.
+      const seat = socket(0, "user_os");
+      await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      expect(seat.sent[0]).toMatchObject({ type: "reviewState", index: 2 });
+      expect((seat.sent[0] as { observation: unknown }).observation).not.toBeNull();
+    });
+  });
+
+  it("is still shown an open match's board on reading it back", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const { ws, sent } = socket(null, "watcher");
+      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      const [state] = sent as { observation: { units: unknown[] } | null }[];
+      expect(state?.observation?.units.length).toBeGreaterThan(0);
+    });
   });
 });

@@ -5,6 +5,7 @@ import {
   ParityMonitor,
   ParityNotDrawn,
   canvasParitySource,
+  isBlank,
 } from "./capture.ts";
 import type { ParitySource } from "./capture.ts";
 
@@ -179,6 +180,36 @@ describe("ParityMonitor", () => {
     await expect(report).resolves.toMatchObject({ frame: 3, differing: 0 });
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("waits for a renderer whose canvas is still blank, until both have drawn once", async () => {
+    const { monitor, source } = harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const blank = () => new Uint8ClampedArray(8);
+    const blankBevy = async () => ({
+      bevy: bitmap(blank()),
+      pixi: bitmap(frames(0).pixi),
+    });
+    vi.mocked(source.snapshot).mockImplementationOnce(blankBevy);
+    const report = monitor.capture();
+    monitor.onFrame(1, true);
+    await settle();
+    monitor.onFrame(2, true);
+    await expect(report).resolves.toMatchObject({ frame: 2, differing: 0 });
+    expect(monitor.stats).toMatchObject({ checked: 1, over: 0 });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+
+    // Once both have drawn, a blank frame is compared like any other.
+    vi.mocked(source.snapshot).mockImplementationOnce(blankBevy);
+    const later = monitor.capture();
+    monitor.onFrame(3, true);
+    await expect(later).resolves.toMatchObject({ frame: 3, differing: 2 });
+  });
+
+  it("calls a frame blank only when no pixel has any color, whatever its alpha", () => {
+    expect(isBlank(new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 0]))).toBe(true);
+    expect(isBlank(new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 1, 255]))).toBe(false);
   });
 
   it("gives up on a renderer that never draws", async () => {

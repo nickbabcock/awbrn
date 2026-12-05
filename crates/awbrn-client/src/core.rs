@@ -29,6 +29,34 @@ impl DrawLayer {
     pub const CURSOR: i8 = 10;
 }
 
+/// Where a frame's sprites are last spawned and changed: after every
+/// [`Update`] write to the board, and before [`PostUpdate`]. Bevy's renderer
+/// gives each new or changed sprite its mesh and material early in
+/// PostUpdate, so a sprite spawned or changed later in the frame is drawn a
+/// frame late, a frame after the draw list shows it.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SpriteUpdate;
+
+/// Run [`SpriteUpdate`] each frame between [`Update`] and [`PostUpdate`],
+/// once however many plugins ask for it.
+pub(crate) fn run_sprite_update(app: &mut App) -> &mut App {
+    use bevy::ecs::schedule::ScheduleLabel;
+    let order = app
+        .world_mut()
+        .get_resource_mut::<bevy::app::MainScheduleOrder>();
+    // Without the main schedule, nothing would run the sprites' systems.
+    debug_assert!(
+        order.is_some(),
+        "SpriteUpdate needs the main schedule's MainScheduleOrder"
+    );
+    if let Some(mut order) = order
+        && !order.labels.contains(&SpriteUpdate.intern())
+    {
+        order.insert_after(Update, SpriteUpdate);
+    }
+    app.init_schedule(SpriteUpdate)
+}
+
 #[derive(Component, Copy, Clone, Debug)]
 pub struct VisualFootprint {
     pub width: f32,

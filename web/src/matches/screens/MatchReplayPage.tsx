@@ -4,13 +4,15 @@ import { useAppSession } from "#/auth/useAppSession.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
-import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
+import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
+import { seatArmyIds } from "#/matches/seat_armies.ts";
+import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
 import { fetchMatchReplayBytes, matchReplayDownloadPath } from "#/matches/replay_archive.ts";
 import { readArchiveOutline } from "#/replay/archive_outline.ts";
 import { ReplayScreen } from "#/replay/ReplayScreen.tsx";
@@ -34,7 +36,15 @@ export function MatchReplayPage({
 }) {
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
   const { data: mapEntry } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
+  // The minimap is drawn from the map itself, in the armies the seats sat in.
+  const { data: mapDocument } = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
   const runner = useActiveMatchRunner();
+  const minimap = useSeatedSmallMap(
+    runner,
+    `${match.mapId}@${match.mapRevision}`,
+    mapDocument ?? null,
+    seatArmyIds(match.participants),
+  );
   const session = useAppSession();
   const playerRoster = useGameStore((state) => state.playerRoster);
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
@@ -120,7 +130,7 @@ export function MatchReplayPage({
         )
       }
       error={loadError}
-      locatorSrc={mapEntry?.screenshot.small ?? null}
+      locatorSrc={minimap}
       map={mapEntry ? { width: mapEntry.width, height: mapEntry.height } : null}
       onRetry={() => setAttempt((count) => count + 1)}
       outline={outline}
