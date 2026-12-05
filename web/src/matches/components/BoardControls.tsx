@@ -38,6 +38,7 @@ import {
 } from "#/matches/components/table_layout.ts";
 import { isStillAsking, isWholeMapShowing } from "#/matches/components/whole_map.ts";
 import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
+import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
 
 export { OPENING_SCALE, TILE_PX };
 /** The furthest a desktop board opens: the engine's own zoom limit. */
@@ -649,37 +650,25 @@ export function useTableLayout(
 
 /**
  * Open each desktop board at the layout's scale, on what the engine opens it
- * on: the player's army in a match, else the middle of the table. Returns the
- * way back to that scale, which the page takes when the viewer's turn ends;
- * it keeps the view where the viewer left it. A phone keeps the engine's own
- * opening and its touch floor.
+ * on: the player's army in a match, else the middle of the table, once (see
+ * `opensView`). A phone keeps the engine's own opening and its touch floor.
  */
-export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown) {
+export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): void {
   const hasView = useGameStore((state) => state.boardView !== null);
   const scale = layout.mode === "phone" || layout.mode === "pending" ? null : layout.scale;
-  const open = useCallback(() => {
-    if (scale === null) return;
-    void runner.openView(scale).catch((error: unknown) => {
-      console.error("Error opening the board view:", error);
-    });
-  }, [runner, scale]);
 
-  // Each board opens once. A new scale for the same board, such as a window
-  // moved to a screen of another pixel ratio, leaves the view where the
-  // viewer has it, the whole map included: the engine keeps that view on the
-  // new canvas.
-  const opened = useRef<{ board: unknown } | null>(null);
+  const opened = useRef<OpenedBoard | null>(null);
   useEffect(() => {
     if (!hasView) {
       opened.current = null;
       return;
     }
-    if (scale === null || (opened.current !== null && opened.current.board === board)) return;
+    if (scale === null || !opensView(opened.current, board)) return;
     opened.current = { board };
-    open();
-  }, [board, hasView, open, scale]);
-
-  return open;
+    void runner.openView(scale).catch((error: unknown) => {
+      console.error("Error opening the board view:", error);
+    });
+  }, [board, hasView, runner, scale]);
 }
 
 const styles = stylex.create({

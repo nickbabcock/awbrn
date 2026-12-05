@@ -540,23 +540,6 @@ impl CameraFlight {
     }
 }
 
-/// Where the camera is heading, for a system outside the camera: the end of
-/// its flight, or where it stands when it is not moving.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct CameraHeading<'w> {
-    view: Res<'w, ViewTransform>,
-    flight: Option<Res<'w, CameraFlight>>,
-}
-
-impl CameraHeading<'_> {
-    /// Where the camera will be.
-    pub(crate) fn destination(&self) -> ViewTransform {
-        self.flight
-            .as_ref()
-            .map_or(*self.view, |flight| flight.destination(&self.view))
-    }
-}
-
 /// A wheel or pinch in progress, which settles on a resting scale when it ends.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ZoomGesture {
@@ -588,6 +571,90 @@ impl ZoomGesture {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReducedMotion(pub bool);
 
+/// How long after the last finger leaves the board the board waits before
+/// it moves the camera to show another seat's move.
+pub(crate) const TOUCH_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether the player has the camera while another seat plays.
+///
+/// While it is not the player's turn on a live board, the board follows the
+/// other seats' moves and turns to the player's army as their turn begins. A
+/// player who moves the camera in the meantime, by a pan, the wheel, a
+/// pinch, a zoom key, the locator or the whole map, has taken it, and the
+/// board moves it for neither until their next turn has begun.
+///
+/// A finger on the board holds the follow while it is down and for
+/// [`TOUCH_GRACE`] after it lifts, whatever it does: a tap that reads a unit
+/// is not swept away from under it, and the view does not slide under a
+/// finger about to pan. A finger that pans or pinches takes the camera, as a
+/// mouse does.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct CameraTaken {
+    /// Another seat is playing, so a move of the player's takes the camera.
+    watching: bool,
+    /// The player has moved the camera since.
+    taken: bool,
+    /// A finger is on the board.
+    touching: bool,
+    /// When the last finger left the board, on the board's clock.
+    lifted_at: Option<std::time::Duration>,
+}
+
+impl CameraTaken {
+    /// Whether another seat is playing.
+    pub(crate) fn is_watching(&self) -> bool {
+        self.watching
+    }
+
+    /// Say whether another seat is playing.
+    pub(crate) fn watch(&mut self, watching: bool) {
+        self.watching = watching;
+    }
+
+    /// The player moved the camera: it is theirs while another seat plays.
+    pub(crate) fn take(&mut self) {
+        if self.watching {
+            self.taken = true;
+        }
+    }
+
+    /// Whether the player has taken the camera.
+    pub(crate) fn is_taken(&self) -> bool {
+        self.taken
+    }
+
+    /// The player's turn has begun: the board may move the camera again once
+    /// another seat plays. Whether they had taken it.
+    pub(crate) fn give_back(&mut self) -> bool {
+        std::mem::take(&mut self.taken)
+    }
+
+    /// Take the camera again for the player who had it on the board this one
+    /// replaces.
+    pub(crate) fn keep_taken(&mut self, taken: bool) {
+        self.taken |= taken;
+    }
+
+    /// Whether the board leaves the camera alone at `now`: the player has
+    /// taken it, or a finger is on the board or only just left it.
+    pub(crate) fn holds_follow(&self, now: std::time::Duration) -> bool {
+        self.watching
+            && (self.taken
+                || self.touching
+                || self
+                    .lifted_at
+                    .is_some_and(|lifted| now < lifted + TOUCH_GRACE))
+    }
+
+    /// Whether a finger is on the board at `now`.
+    fn touch(&mut self, touching: bool, now: std::time::Duration) {
+        if self.touching && !touching {
+            self.lifted_at = Some(now);
+        }
+        self.touching = touching;
+    }
+}
+
 /// Send the camera to `to` over `duration`, or at once when `duration` is
 /// zero.
 fn fly_to(to: ViewTransform, duration: f32, flight: &mut CameraFlight, view: &mut ViewTransform) {
@@ -614,6 +681,38 @@ pub(crate) fn camera_destination(world: &World) -> Option<ViewTransform> {
             .get_resource::<CameraFlight>()
             .map_or(*view, |flight| flight.destination(view)),
     )
+}
+
+/// Where the camera is heading, for a system: the end of its flight, or
+/// where it stands. See [`camera_destination`].
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct CameraHeading<'w> {
+    view: Res<'w, ViewTransform>,
+    flight: Option<Res<'w, CameraFlight>>,
+}
+
+impl CameraHeading<'_> {
+    /// Where the camera will be.
+    pub(crate) fn destination(&self) -> ViewTransform {
+        self.flight
+            .as_ref()
+            .map_or(*self.view, |flight| flight.destination(&self.view))
+    }
+}
+
+/// Whether a view `heading` takes, on `viewport`, shows any of the tiles
+/// centered at `places` whole: the whole of the tile, not only its middle.
+pub(crate) fn shows_a_place_whole(
+    places: &[Vec2],
+    heading: &ViewTransform,
+    viewport: &Viewport,
+) -> bool {
+    if viewport.is_empty() || heading.scale <= 0.0 {
+        return false;
+    }
+    let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale)
+        .inflate(-TILE_SIZE / 2.0);
+    places.iter().any(|place| shown.contains(*place))
 }
 
 /// Send the camera to `target` at the scale it is heading for, sliding there
@@ -672,6 +771,18 @@ pub enum CameraCommand {
     /// mode named one, else the middle of the map; after that it keeps its
     /// center.
     OpenView { scale: f32 },
+}
+
+impl CameraCommand {
+    /// Whether the player asked for this move, with a key, the locator or
+    /// the whole map, rather than the board making it on its own: framing
+    /// the army, following a move, opening the view.
+    fn is_players(&self) -> bool {
+        !matches!(
+            self,
+            Self::Frame { .. } | Self::Follow { .. } | Self::OpenView { .. } | Self::FitNewBoard
+        )
+    }
 }
 
 /// What a board opens on, when the mode has something better than where the
@@ -1326,6 +1437,7 @@ fn handle_camera_scaling(
     mut gesture: ResMut<ZoomGesture>,
     mut view: ResMut<ViewTransform>,
     mut wheel_reader: MessageReader<MouseWheel>,
+    mut taken: Option<ResMut<CameraTaken>>,
 ) {
     let viewport = board.viewport.as_ref();
     let game_map = board.game_map.as_ref();
@@ -1334,6 +1446,9 @@ fn handle_camera_scaling(
     let steps = i32::from(keyboard_input.just_pressed(KeyCode::Equal))
         - i32::from(keyboard_input.just_pressed(KeyCode::Minus));
     if steps != 0 {
+        if let Some(taken) = taken.as_deref_mut() {
+            taken.take();
+        }
         step_zoom(
             steps,
             viewport.center(),
@@ -1457,6 +1572,20 @@ fn handle_touch_camera(
     for contact in touch_state.contacts.values_mut() {
         contact.previous_position = contact.position;
     }
+}
+
+/// Keep [`CameraTaken`] told whether a finger is on the board.
+fn hold_follow_under_fingers(
+    touches: Res<TouchCameraState>,
+    time: Option<Res<Time>>,
+    mut taken: ResMut<CameraTaken>,
+) {
+    let touching = !touches.contacts.is_empty();
+    if touching == taken.touching {
+        return;
+    }
+    let now = time.map_or(std::time::Duration::ZERO, |time| time.elapsed());
+    taken.touch(touching, now);
 }
 
 /// Pan on any drag the play machine did not claim for a unit.
@@ -1647,6 +1776,7 @@ fn apply_camera_commands(
     drag: Option<Res<CameraDrag>>,
     coarse: Option<Res<PointerIsCoarse>>,
     load: crate::loading::BoardLoad,
+    mut taken: Option<ResMut<CameraTaken>>,
 ) {
     let CameraMotion {
         mut view,
@@ -1681,6 +1811,9 @@ fn apply_camera_commands(
     let steering = drag.is_some_and(|drag| drag.active) || gesture.start.is_some();
     if steering {
         home.settle();
+        if let Some(taken) = taken.as_deref_mut() {
+            taken.take();
+        }
     }
     let viewport = board.viewport.as_ref();
     let game_map = board.game_map.as_ref();
@@ -1692,6 +1825,11 @@ fn apply_camera_commands(
         let current = flight.destination(&view);
         if !matches!(request, CameraCommand::OpenView { .. }) {
             home.settle();
+        }
+        if request.is_players()
+            && let Some(taken) = taken.as_deref_mut()
+        {
+            taken.take();
         }
         match request {
             CameraCommand::ZoomStep { steps, anchor } => {
@@ -1812,8 +1950,8 @@ fn apply_camera_commands(
                     Some(open_on_places(framed, &places, game_map, viewport, scale))
                 });
                 home.settle();
-                // Once the board has opened only the scale changes: a turn
-                // that ends leaves the view where the player was looking.
+                // Once the board has opened only the scale changes: the view
+                // stays where the player was looking.
                 let center = match framed {
                     Some(framed) => framed,
                     None if opening => MAP_CENTER_WORLD,
@@ -1943,6 +2081,7 @@ fn accept_focus_requests(
     mut flight: ResMut<CameraFlight>,
     mut home: ResMut<BoardHome>,
     mut view: ResMut<ViewTransform>,
+    mut taken: Option<ResMut<CameraTaken>>,
 ) {
     // A selection frames after any focus the same frame, which is the
     // later word.
@@ -1957,6 +2096,11 @@ fn accept_focus_requests(
     if let Some(request) = framed.or(asked) {
         held.focus = Some(request);
         home.settle();
+        // The keyboard's cursor, or a unit the player picked up, taking the
+        // view with it.
+        if let Some(taken) = taken.as_deref_mut() {
+            taken.take();
+        }
     }
     if viewport.is_empty() {
         return;
@@ -2491,6 +2635,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<SnappedCenter>()
             .init_resource::<CameraDrag>()
             .init_resource::<BoardHome>()
+            .init_resource::<CameraTaken>()
             .init_resource::<ReducedMotion>()
             .init_resource::<Prescale>()
             .init_resource::<ViewToRestore>()
@@ -2528,6 +2673,7 @@ impl Plugin for CameraPlugin {
                             in_state(crate::core::AppState::InGame).and_then(viewport_has_area),
                         ),
                         handle_touch_camera,
+                        hold_follow_under_fingers,
                         // Before the zoom, so the board grabbed stays under
                         // the pointer the zoom is anchored on.
                         pan_camera_on_unclaimed_drag,
@@ -2775,6 +2921,29 @@ mod tests {
         assert!((zoom(&mut app, wheel(-1.0)) - 2.2550).abs() < 1e-4);
     }
 
+    #[test]
+    fn a_zoom_key_takes_the_camera_while_another_seat_plays() {
+        let mut app = App::new();
+        let mut taken = CameraTaken::default();
+        taken.watch(true);
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(test_map(40, 40))
+            .init_resource::<FitCeiling>()
+            .init_resource::<CameraFlight>()
+            .init_resource::<ZoomGesture>()
+            .insert_resource(ReducedMotion(true))
+            .init_resource::<PointerPosition>()
+            .insert_resource(test_viewport(400, 300))
+            .insert_resource(test_view(DEFAULT_CAMERA_SCALE))
+            .insert_resource(taken)
+            .add_message::<MouseWheel>()
+            .add_systems(Update, handle_camera_scaling);
+        app.update();
+        assert!(!app.world().resource::<CameraTaken>().is_taken());
+        zoom(&mut app, press(KeyCode::Equal));
+        assert!(app.world().resource::<CameraTaken>().is_taken());
+    }
+
     fn camera_command_app(viewport: Viewport, game_map: GameMap) -> App {
         let mut app = App::new();
         app.insert_resource(game_map)
@@ -2854,6 +3023,124 @@ mod tests {
                 assert!(goal(&app).is_some(), "a turn is framed with no drag");
             }
         }
+    }
+
+    /// Whether the player has the camera after `command`, sent while another
+    /// seat plays.
+    fn takes(command: CameraCommand) -> bool {
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        let mut taken = CameraTaken::default();
+        taken.watch(true);
+        app.insert_resource(taken);
+        send(&mut app, command);
+        app.world().resource::<CameraTaken>().is_taken()
+    }
+
+    #[test]
+    fn the_player_takes_the_camera_with_the_keys_the_locator_and_the_whole_map() {
+        let tile = Pos::new(30, 30);
+        for command in [
+            CameraCommand::ZoomStep {
+                steps: 1,
+                anchor: None,
+            },
+            CameraCommand::FitBoard,
+            CameraCommand::RestoreView,
+            CameraCommand::CenterOn { tile, ease: true },
+            CameraCommand::ZoomTo {
+                scale: 2.0,
+                tile: Some(tile),
+            },
+        ] {
+            assert!(takes(command), "{command:?}");
+        }
+        // What the board does on its own takes nothing.
+        let world = Vec2::new(100.0, 100.0);
+        for command in [
+            CameraCommand::Follow { world, secs: 0.25 },
+            CameraCommand::Frame {
+                center: world,
+                ease: true,
+            },
+            CameraCommand::OpenView { scale: 2.0 },
+            CameraCommand::FitNewBoard,
+        ] {
+            assert!(!takes(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_pan_or_a_wheel_takes_the_camera_only_while_another_seat_plays() {
+        for watching in [true, false] {
+            let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+            let mut taken = CameraTaken::default();
+            taken.watch(watching);
+            app.insert_resource(taken)
+                .insert_resource(CameraDrag::held());
+            app.update();
+            assert_eq!(
+                app.world().resource::<CameraTaken>().is_taken(),
+                watching,
+                "a drag, watching: {watching}"
+            );
+
+            let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+            app.insert_resource(taken);
+            app.world_mut()
+                .resource_mut::<ZoomGesture>()
+                .zoomed(2.0, Vec2::ZERO);
+            app.update();
+            assert_eq!(
+                app.world().resource::<CameraTaken>().is_taken(),
+                watching,
+                "a wheel, watching: {watching}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finger_holds_the_follow_while_down_and_for_a_moment_after() {
+        let at = std::time::Duration::from_secs;
+        let mut taken = CameraTaken::default();
+        taken.watch(true);
+        assert!(!taken.holds_follow(at(0)));
+        taken.touch(true, at(1));
+        assert!(taken.holds_follow(at(5)), "down");
+        taken.touch(false, at(5));
+        assert!(taken.holds_follow(at(5) + TOUCH_GRACE / 2), "just lifted");
+        assert!(!taken.holds_follow(at(5) + TOUCH_GRACE), "after the grace");
+        assert!(
+            !taken.is_taken(),
+            "a finger that only touched takes nothing"
+        );
+
+        // Nothing is held while the player's own turn is played, nor on a
+        // board that follows no seat, such as a replay's.
+        let mut own_turn = taken;
+        own_turn.watch(false);
+        own_turn.touch(true, at(6));
+        assert!(!own_turn.holds_follow(at(6)));
+
+        taken.take();
+        assert!(taken.holds_follow(at(100)), "taken until given back");
+        assert!(taken.give_back());
+        assert!(!taken.holds_follow(at(100)));
+    }
+
+    #[test]
+    fn a_view_shows_a_place_whole_only_with_the_whole_of_its_tile() {
+        let viewport = test_viewport(160, 160);
+        let view = ViewTransform {
+            center: Vec2::ZERO,
+            scale: 1.0,
+        };
+        // The view is 160 world units a side, so its edge is 80 out.
+        let inside = Vec2::new(80.0 - TILE_SIZE / 2.0, 0.0);
+        let cut = Vec2::new(80.0 - TILE_SIZE / 4.0, 0.0);
+        assert!(shows_a_place_whole(&[inside], &view, &viewport));
+        assert!(!shows_a_place_whole(&[cut], &view, &viewport));
+        assert!(shows_a_place_whole(&[cut, inside], &view, &viewport));
+        assert!(!shows_a_place_whole(&[], &view, &viewport));
     }
 
     fn camera_pose(app: &mut App) -> ViewTransform {
