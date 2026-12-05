@@ -392,7 +392,7 @@ fn seed_presentation(world: &mut World, replay: &AwbwReplay, state: &State) -> R
     let transitions = observed(None, state, &[])?;
     let active = transitions
         .iter()
-        .find(|transition| transition.post.recipient == state.turn.active_player)
+        .find(|transition| transition.post.recipient.as_ref() == Some(&state.turn.active_player))
         .ok_or_else(|| "the active player is not on the board".to_string())?;
     crate::modes::play::seed_live_presentation(world, &players, &active.post);
     CompleteTransitionCommand { transitions }.apply(world);

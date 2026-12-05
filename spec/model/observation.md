@@ -23,11 +23,30 @@ normative.
 Throughout, `t` is `p`'s team, `pre` is `observe(R,S,p)`, and `post` is
 `observe(R,S',p)`.
 
+### Public projection
+
+`observe-public(R,S)` is the same projection for a recipient who holds no seat,
+such as somebody watching a match, and a command's events are filtered for that
+recipient the same way. Both are defined by taking `t` to be a team with no
+members, and the observation omits `recipient`: it is the only observation that
+may. So:
+
+- no unit is friendly. Every unit is an enemy reference, all cargo is omitted,
+  and `hp` is `hidden` wherever the owner's active commander hides HP;
+- no team has a vision source, so a submerged Sub or hidden Stealth is never
+  included, and under fog only `always-visible` tiles are visible;
+- every player entry is `opponent`, carrying `funds` exactly when fog is
+  disabled, and `match.own_team_offers` is empty.
+
+The result is the same whichever seat's opponents are asking, so it favors
+neither side. A host that shows a match to somebody without a seat MUST answer
+them with this projection rather than with any seat's own.
+
 ## Canonical state projection
 
 The observation contains:
 
-- the ruleset reference and recipient;
+- the ruleset reference and recipient (absent from the public projection);
 - settings, complete immutable terrain layout, board dimensions, public teams,
   public turn and weather, and the public match result;
 - every tile, row-major. `visibility` says whether its mutable fields are

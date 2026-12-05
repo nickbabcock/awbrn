@@ -16,10 +16,10 @@
 use std::collections::BTreeMap;
 
 use awbrn_game::{GameSetup, PlayerId, StoredActionEvent};
-use awvm::semantic::{Observation, ObservedTransition};
+use awvm::semantic::Observation;
 
 use crate::replay::ReplayError;
-use crate::server::GameServer;
+use crate::server::{GameServer, ObservedStep};
 
 /// How many actions separate the positions a seek may start from.
 ///
@@ -125,14 +125,11 @@ impl MatchReview {
 
     /// Move to a boundary.
     ///
-    /// Returns the recipient projections of the action just taken when the
-    /// move was a single step forward, so the caller can present that action
-    /// as it happened. Every other move is a jump, and a jump reports only
-    /// the position it arrived at.
-    pub fn seek(
-        &mut self,
-        index: usize,
-    ) -> Result<Option<Vec<(PlayerId, ObservedTransition)>>, ReplayError> {
+    /// Returns the projections of the action just taken when the move was a
+    /// single step forward, so the caller can present that action as it
+    /// happened. Every other move is a jump, and a jump reports only the
+    /// position it arrived at.
+    pub fn seek(&mut self, index: usize) -> Result<Option<ObservedStep>, ReplayError> {
         let index = index.min(self.events.len());
         if index == self.cursor_index {
             return Ok(None);
@@ -183,29 +180,14 @@ impl MatchReview {
         }
     }
 
-    /// The recipient this viewer's projections are addressed to, or `None`
-    /// when the match shows them nothing.
-    pub fn recipient(&self, viewer: Option<PlayerId>) -> Option<PlayerId> {
-        match viewer {
-            Some(player) => self.cursor.has_player(player).then_some(player),
-            None => self.cursor.spectator_player(),
-        }
+    /// Whether `player` holds a seat in this match.
+    pub fn has_player(&self, player: PlayerId) -> bool {
+        self.cursor.has_player(player)
     }
 
     pub fn fog_enabled(&self) -> bool {
         self.fog_enabled
     }
-}
-
-/// Pick one recipient's projection out of a step's answer.
-pub fn transition_for(
-    observed: &[(PlayerId, ObservedTransition)],
-    recipient: PlayerId,
-) -> Option<&ObservedTransition> {
-    observed
-        .iter()
-        .find(|(player, _)| *player == recipient)
-        .map(|(_, transition)| transition)
 }
 
 fn boundary(server: &GameServer, acting_slot: Option<u8>) -> Boundary {

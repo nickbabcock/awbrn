@@ -277,6 +277,13 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
   });
 }
 
+/**
+ * The close code of a match socket closed because the same person opened
+ * too many others on the match. The page does not reconnect on its own after
+ * it, or two of their tabs would take turns closing each other.
+ */
+export const MATCH_SOCKET_SUPERSEDED = 4008;
+
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,
   slotIndex: number | null,

@@ -8,6 +8,7 @@ import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_
 import {
   asReviewRequest,
   initialMatchConnectionMessages,
+  MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
   normalizeCaughtError,
   ok,
@@ -22,10 +23,12 @@ import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { matchResults, matches } from "#/db/global.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
+import { resolveActor } from "#/auth/actor.server.ts";
+import { matchViewAnyGrant } from "./match_authz.ts";
+import { canViewMatch } from "./match_visibility.ts";
 import { ownedSlotIndices, selectOwnedPerspectiveSlot } from "./hotseat.ts";
 import { matchResultRows } from "./match_completion.ts";
 import { uploadMatchReplay } from "./replay_archive.ts";
-import { requireRateLimit } from "#/rate_limit.ts";
 import { getMatchmakerStub } from "#/matchmaking/matchmaker_service.ts";
 import { getRatingsStub } from "#/matchmaking/ratings_service.ts";
 import {
@@ -33,6 +36,7 @@ import {
   commandEndsTurn,
   commandLeavesMatch,
   readClockProgress,
+  sameClock,
   startClockProgress,
 } from "./match_clock.ts";
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
@@ -42,6 +46,8 @@ import { getPlayerStubFrom } from "#/players/player_service.ts";
 interface WebSocketAttachment {
   userId: string;
   slotIndex: number | null;
+  /** When the socket was opened, so a person's oldest can be told apart. */
+  openedAt: number;
 }
 
 type MatchEvent =
@@ -90,6 +96,13 @@ function clockActionFromPayload(payload: unknown, at: number): ClockAction | nul
  * next wake, which `nextWakeAt` asks for.
  */
 const MAX_AI_TURNS_PER_WAKE = 16;
+
+/**
+ * The most sockets one person keeps open on one match: enough for a few tabs.
+ * Every socket is answered on each broadcast and hibernates with the match,
+ * so a person who keeps opening more has their oldest closed.
+ */
+const MAX_SOCKETS_PER_USER = 4;
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -206,23 +219,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") === "websocket") {
+      // The worker has already limited this user's upgrades, before it
+      // looked the match up, so a limit reached here cannot say whether a
+      // match somebody may not watch exists.
       const session = await getRequestSession(request);
       if (!session) {
         return new Response("Unauthorized", { status: 401 });
-      }
-
-      try {
-        await Promise.all([
-          requireRateLimit(this.env.WS_UPGRADE_RATE_LIMITER, `user:${session.user.id}`, 10),
-          requireRateLimit(
-            this.env.WS_UPGRADE_RATE_LIMITER,
-            `match:${this.ctx.id.toString()}:user:${session.user.id}`,
-            10,
-          ),
-        ]);
-      } catch (response) {
-        if (response instanceof Response) return response;
-        throw response;
       }
 
       const setup = this.readSetupEvent();
@@ -230,7 +232,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return new Response("Match not initialized", { status: 503 });
       }
 
-      const response = this.handleWebSocketUpgrade(session.user.id, setup);
+      const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
+      if (response.status !== 101) {
+        // A refused upgrade costs the match nothing more.
+        return response;
+      }
       // Settle in the background because the event log is durable: an
       // unwritten result is retried, and a clock that ran out while the match
       // was asleep is enforced before anyone plays on.
@@ -296,6 +302,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return;
       }
 
+      const clockBefore = this.clockState(setup, game);
       // The engine validates the command it is given; the cast marks the edge
       // where a websocket message stops being untrusted text.
       const response = game.process_action(slotIndex, command as GameCommand);
@@ -306,7 +313,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         throw error;
       }
       this.broadcastActionResponse(response, setup, game);
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clockBefore);
       this.playPendingAiTurns(setup, game);
       // The badge that counts a player's waiting matches reads the global
       // database, and nothing here waits on that read, so the publish stays
@@ -371,7 +378,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
   }
 
-  private handleWebSocketUpgrade(userId: string, setup: MatchSetup): Response {
+  private async handleWebSocketUpgrade(
+    request: Request,
+    userId: string,
+    setup: MatchSetup,
+  ): Promise<Response> {
+    const ownedSlots = ownedSlotIndices(setup, userId);
+    // The same answer the match's page gives somebody who may not read it,
+    // so a refusal does not say that the match exists.
+    if (ownedSlots.length === 0 && !(await this.mayWatch(request, userId, setup))) {
+      return new Response("match not found", { status: 404 });
+    }
+
     const game = this.loadGame();
     if (game === null) {
       return new Response("Match not initialized", { status: 503 });
@@ -379,7 +397,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-    const ownedSlots = ownedSlotIndices(setup, userId);
     let playerSlotIndex: number | null = null;
     let gameState: MatchGameState | null = null;
     let spectatorNotice: Parameters<typeof initialMatchConnectionMessages>[3] = null;
@@ -389,7 +406,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       if (playerSlotIndex !== null) {
         gameState = game.playerGameState(playerSlotIndex);
       } else {
-        gameState = game.spectatorGameState().gameState;
+        // A fogged match has no public board. The binding hands that over as
+        // `undefined`, and the page is sent it as `null`, which is what tells
+        // the notice below to go out.
+        gameState = game.spectatorGameState().gameState ?? null;
       }
     } catch (error) {
       const failure = normalizeCaughtError(error);
@@ -408,7 +428,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
 
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId, slotIndex: playerSlotIndex });
+    server.serializeAttachment({
+      userId,
+      slotIndex: playerSlotIndex,
+      openedAt: Date.now(),
+    } satisfies WebSocketAttachment);
     for (const message of initialMatchConnectionMessages(
       setup,
       playerSlotIndex,
@@ -421,7 +445,63 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (clock) {
       sendJson(server, matchClockMessage(clock));
     }
+    this.closeExcessSockets(userId, server);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Close a person's oldest sockets on the match beyond
+   * {@link MAX_SOCKETS_PER_USER}, keeping `newest`, the one they just opened.
+   */
+  private closeExcessSockets(userId: string, newest: WebSocket): void {
+    const older = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws !== newest)
+      .map((ws) => ({ ws, attachment: deserializeAttachment(ws) }))
+      .filter(({ attachment }) => attachment.userId === userId)
+      .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
+    for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS_PER_USER - 1)))) {
+      try {
+        ws.close(MATCH_SOCKET_SUPERSEDED, "opened in too many places");
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  /**
+   * Whether somebody who holds no seat may watch, under the rule the match's
+   * page is read by: an open match, the invite link's join slug, the match's
+   * creator, or a moderator.
+   */
+  private async mayWatch(request: Request, userId: string, setup: MatchSetup): Promise<boolean> {
+    const row = await drizzleD1(this.env.DB)
+      .select({
+        isPrivate: matches.isPrivate,
+        joinSlug: matches.joinSlug,
+        phase: matches.phase,
+        pool: matches.pool,
+        creatorUserId: matches.creatorUserId,
+      })
+      .from(matches)
+      .where(eq(matches.id, setup.matchId))
+      .get();
+    if (!row) {
+      return false;
+    }
+    const match = {
+      ...row,
+      pool: row.pool ?? null,
+      joinSlug: row.joinSlug ?? null,
+      participants: setup.players.map((player) => ({ userId: player.userId ?? null })),
+    };
+    const joinSlug = new URL(request.url).searchParams.get("join");
+    if (canViewMatch(match, userId, joinSlug, null)) {
+      return true;
+    }
+    // Only a moderator's grant is left, and it is read from the database
+    // rather than from a session cookie that may have outlived the role.
+    return matchViewAnyGrant(await resolveActor(request)) !== null;
   }
 
   private resolveConnectionSlot(game: WasmMatch, ownedSlots: number[]): number | null {
@@ -445,6 +525,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     setup: MatchSetup,
     slotIndex: number | null,
   ): void {
+    if (setup.fogEnabled && slotIndex === null) {
+      // Somebody holding no seat in a fogged match was shown no board, so
+      // there is no earlier one to show them, and the outline would tell
+      // them who acted when. The match is not rebuilt to say so.
+      sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+      return;
+    }
     const review = this.loadReview(setup);
     if (review === null) {
       sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
@@ -538,7 +625,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
     for (const target of this.ctx.getWebSockets()) {
       try {
-        const { userId, slotIndex } = deserializeAttachment(target);
+        const attachment = deserializeAttachment(target);
+        const { userId, slotIndex } = attachment;
         if (slotIndex === null) {
           if (response.spectatorMessage) {
             sendJson(target, response.spectatorMessage);
@@ -552,7 +640,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           ownedSlots.includes(activePlayerSlot) &&
           activePlayerSlot !== slotIndex
         ) {
-          target.serializeAttachment({ userId, slotIndex: activePlayerSlot });
+          target.serializeAttachment({
+            ...attachment,
+            slotIndex: activePlayerSlot,
+          } satisfies WebSocketAttachment);
           for (const message of initialMatchConnectionMessages(
             setup,
             activePlayerSlot,
@@ -680,7 +771,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
       timedOut.push(clock.activeSlot);
       this.broadcastActionResponse(response, setup, game);
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clock);
     }
 
     return timedOut;
@@ -704,6 +795,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return true;
       }
 
+      const clockBefore = this.clockState(setup, game);
       let actions;
       try {
         actions = game.runAiTurn(slot).actions;
@@ -734,7 +826,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         }
         this.broadcastActionResponse(action, setup, game);
       }
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clockBefore);
     }
 
     return true;
@@ -841,10 +933,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     return progress;
   }
 
-  /** Tell everyone watching how much time the seats have left. */
-  private broadcastClock(setup: MatchSetup, game: WasmMatch): void {
+  /**
+   * Tell everyone connected how much time the seats have left, if the
+   * actions since `before` changed it.
+   *
+   * The clock moves only when a turn changes hands, and one sent after every
+   * action would tell somebody watching a fogged match each time a seat
+   * acted, which is all the board keeps from them.
+   */
+  private broadcastClock(setup: MatchSetup, game: WasmMatch, before: MatchClockState | null): void {
     const clock = this.clockState(setup, game);
-    if (clock === null) {
+    if (clock === null || (before !== null && sameClock(before, clock))) {
       return;
     }
     for (const target of this.ctx.getWebSockets()) {
@@ -1186,6 +1285,7 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
   return {
     userId: typeof value?.userId === "string" ? value.userId : "unknown",
     slotIndex: typeof value?.slotIndex === "number" ? value.slotIndex : null,
+    openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
   };
 }
 

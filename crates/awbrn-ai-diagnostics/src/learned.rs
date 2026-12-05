@@ -135,7 +135,11 @@ impl Agent for LearnedAgent {
             {
                 continue;
             }
-            let Some(perspective) = simulated.state().players.seat(&view.recipient) else {
+            let Some(perspective) = view
+                .recipient
+                .as_ref()
+                .and_then(|recipient| simulated.state().players.seat(recipient))
+            else {
                 continue;
             };
             let Some(features) = observable_features(

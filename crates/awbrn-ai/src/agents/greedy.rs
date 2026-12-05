@@ -1496,7 +1496,11 @@ impl GreedyAgent {
             }
             None => Session::from_observation(view).ok()?,
         };
-        self.set_viewer(session.state().players.seat(&view.recipient));
+        self.set_viewer(
+            view.recipient
+                .as_ref()
+                .and_then(|recipient| session.state().players.seat(recipient)),
+        );
         let result = read(self, &session);
         self.session = Some(session);
         Some(result)

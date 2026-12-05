@@ -17,7 +17,7 @@ use awvm::semantic::{
     AwbwVisibility, CAPTURE_REQUIRED_POINTS, Concealment, Location, Match, Observation,
     ObservedEvent, ObservedTransition, ObservedUnit, ObservedUnitHp, ObservedUnitRef, Outcome,
     Phase, PlayerId as VmPlayerId, Pos, State, TileVisibility, UnitId, Viewpoint, Visibility,
-    observe, observe_transition,
+    observe, observe_transition, observe_transition_public,
 };
 
 use crate::state::TurnPhase;
@@ -71,6 +71,8 @@ pub struct PublicPlayerState {
     pub funds: Option<u32>,
 }
 
+/// The public board in the compatibility vocabulary, for somebody who holds no
+/// seat. It is read from the public observation, so it shows what that shows.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SpectatorView {
     pub state: GameStateHeader,
@@ -134,6 +136,9 @@ pub struct PlayerUpdate {
 pub struct CommandResult {
     pub updates: Vec<(PlayerId, PlayerUpdate)>,
     pub observed_transitions: Vec<(PlayerId, ObservedTransition)>,
+    /// The command as somebody who holds no seat sees it. A fogged match
+    /// shows them nothing, so it has none.
+    pub public_transition: Option<ObservedTransition>,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -274,60 +279,106 @@ pub(crate) fn build_player_view(
                 Some(visible_observed_unit(authority, &observation, unit, ids))
             })
             .collect(),
-        terrain: observation
-            .board
-            .iter()
-            .filter(|(_, tile)| tile.visibility == TileVisibility::Visible)
-            .map(|(position, tile)| VisibleTerrain {
-                position,
-                terrain: graphical_terrain_at(
-                    authority,
-                    position,
-                    tile.terrain,
-                    tile.owner.player(),
-                    tile.silo,
-                ),
-            })
-            .collect(),
+        terrain: visible_terrain(authority, &observation),
     })
 }
 
-pub(crate) fn build_spectator_view(authority: &Authority) -> SpectatorView {
-    let state = authority.state();
+/// Translate the public observation, which is everything a watcher is sent.
+pub(crate) fn build_spectator_view(
+    authority: &Authority,
+    observation: &Observation,
+) -> SpectatorView {
+    // Every unit here is referred to by position. A watcher is never sent an
+    // update keyed by these ids, so they are allocated afresh for each view
+    // and only tell its units apart.
+    let mut ids = EnemyUnitIds::default();
+    SpectatorView {
+        state: game_state_header(authority.state()),
+        players: observed_player_states(observation),
+        units: observation
+            .units
+            .iter()
+            .filter_map(|unit| {
+                let unit = BoardObservedUnit::try_from(unit).ok()?;
+                Some(visible_observed_unit(
+                    authority,
+                    observation,
+                    unit,
+                    &mut ids,
+                ))
+            })
+            .collect(),
+        terrain: visible_terrain(authority, observation),
+    }
+}
 
-    // A spectator sees the whole board, so the tile count is known before the
-    // walk starts and the vector is sized once rather than grown.
-    let mut terrain = Vec::with_capacity(state.board.dimensions().len());
-    for (position, tile) in state.board.iter() {
-        terrain.push(VisibleTerrain {
+fn visible_terrain(authority: &Authority, observation: &Observation) -> Vec<VisibleTerrain> {
+    observation
+        .board
+        .iter()
+        .filter(|(_, tile)| tile.visibility == TileVisibility::Visible)
+        .map(|(position, tile)| VisibleTerrain {
             position,
             terrain: graphical_terrain_at(
                 authority,
                 position,
                 tile.terrain,
-                state.tile_owner_id(&tile.owner),
+                tile.owner.player(),
                 tile.silo,
             ),
-        });
-    }
-
-    SpectatorView {
-        state: game_state_header(state),
-        players: public_player_states(state),
-        units: state
-            .units
-            .iter()
-            .filter_map(|unit| visible_unit(authority, state, unit, None))
-            .collect(),
-        terrain,
-    }
+        })
+        .collect()
 }
 
+/// Everything a command sends on: each seat's share, and the public one.
 pub(crate) fn build_command_result(
     authority: &Authority,
     transition: &AcceptedTransition,
     ids: &mut RecipientUnitIds,
 ) -> CommandResult {
+    let SeatResults {
+        updates,
+        observed_transitions,
+    } = build_seat_results(authority, transition, ids);
+    CommandResult {
+        updates,
+        observed_transitions,
+        public_transition: build_public_transition(authority, transition),
+    }
+}
+
+/// The command as somebody who holds no seat sees it, or `None` for a fogged
+/// match, which shows them nothing.
+fn build_public_transition(
+    authority: &Authority,
+    transition: &AcceptedTransition,
+) -> Option<ObservedTransition> {
+    (!authority.state().settings.fog).then(|| {
+        observe_transition_public(
+            &AwbwVisibility,
+            &transition.prior,
+            authority.state(),
+            &transition.events,
+        )
+        .expect("an authoritative transition projects for the public")
+    })
+}
+
+/// Each seat's update and typed projection of a command, in slot order.
+pub(crate) struct SeatResults {
+    pub updates: Vec<(PlayerId, PlayerUpdate)>,
+    pub observed_transitions: Vec<(PlayerId, ObservedTransition)>,
+}
+
+/// Build [`SeatResults`] for a command.
+///
+/// Building them advances the recipient ID allocators, so a replay that
+/// answers nobody still calls this to keep its IDs equal to a live server's.
+pub(crate) fn build_seat_results(
+    authority: &Authority,
+    transition: &AcceptedTransition,
+    ids: &mut RecipientUnitIds,
+) -> SeatResults {
     let players = authority.players().collect::<Vec<_>>();
     let projections = players
         .iter()
@@ -410,7 +461,7 @@ pub(crate) fn build_command_result(
         .map(|(player, projection)| (player, projection.observed_transition))
         .collect::<Vec<_>>();
     observed_transitions.sort_by_key(|(player, _)| player.0);
-    CommandResult {
+    SeatResults {
         updates,
         observed_transitions,
     }
@@ -770,38 +821,6 @@ fn visible_observed_unit(
     }
 }
 
-fn visible_unit(
-    authority: &Authority,
-    state: &State,
-    unit: &awvm::semantic::Unit,
-    friendly: Option<bool>,
-) -> Option<VisibleUnit> {
-    let Location::Board { position } = unit.location else {
-        return None;
-    };
-    let tile = state.board.tile(position);
-    let capture_progress = tile
-        .capture_points
-        .filter(|points| *points < CAPTURE_REQUIRED_POINTS)
-        .map(|remaining| CAPTURE_REQUIRED_POINTS - remaining);
-    Some(VisibleUnit {
-        id: server_unit_id(unit.id),
-        unit_type: unit.kind,
-        faction: authority
-            .player_faction(state.player_id(unit.owner))
-            .expect("every unit owner has a faction"),
-        position,
-        hp: awbrn_types::GraphicalHp::from(awbrn_types::ExactHp::new(unit.hp))
-            .visible()
-            .map(awbrn_types::VisualHp::get),
-        fuel: friendly.unwrap_or(true).then(|| narrow_u32(unit.fuel)),
-        ammo: friendly.unwrap_or(true).then(|| narrow_u32(unit.ammo)),
-        capturing: capture_progress.is_some(),
-        capture_progress,
-        hiding: unit.concealment == Concealment::Hidden,
-    })
-}
-
 /// The graphical terrain the view reports for one tile.
 ///
 /// The map's own tile is the template: the board says what kind of terrain is
@@ -866,7 +885,7 @@ fn fallback_terrain(terrain: Terrain, silo: Option<awvm::semantic::Silo>) -> Gra
     }
 }
 
-fn game_state_header(state: &State) -> GameStateHeader {
+pub(crate) fn game_state_header(state: &State) -> GameStateHeader {
     GameStateHeader {
         day: narrow_u32(state.turn.day),
         active_player: server_player_id(&state.turn.active_player),
@@ -894,21 +913,8 @@ fn winner(state: &State) -> Option<PlayerId> {
         .map(|player| server_player_id(player.id()))
 }
 
-/// Every player's funds, for a spectator. Spectators only watch matches
-/// without fog, where funds are public.
-fn public_player_states(state: &State) -> Vec<PublicPlayerState> {
-    state
-        .players
-        .iter()
-        .map(|player| PublicPlayerState {
-            slot_index: server_player_id(player.id()).0,
-            funds: Some(narrow_u32(player.funds)),
-        })
-        .collect()
-}
-
 /// The funds a player may know, read from their own observation.
-fn observed_player_states(observation: &Observation) -> Vec<PublicPlayerState> {
+pub(crate) fn observed_player_states(observation: &Observation) -> Vec<PublicPlayerState> {
     observation
         .players
         .iter()

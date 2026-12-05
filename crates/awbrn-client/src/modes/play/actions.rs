@@ -263,7 +263,7 @@ pub(crate) fn emit_unit_actions(
         // would leave. Nothing is sent: the copy is this menu's alone.
         let moved = session.apply_command(
             awvm::transition::Command::MoveWait {
-                player: observation.recipient.clone(),
+                player: player.clone(),
                 unit: semantic_unit_id,
                 path: pending.path.clone(),
             },

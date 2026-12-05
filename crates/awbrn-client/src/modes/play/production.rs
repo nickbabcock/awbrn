@@ -67,7 +67,7 @@ fn scan_buildable_sites(
     };
     // The same gate the build order itself opens behind. Asking after every
     // property out of turn would be work with one answer.
-    if observation.turn.active_player != observation.recipient
+    if observation.turn.active_player != *player
         || observation.turn.phase != awvm::semantic::Phase::UnitAction
     {
         return Vec::new();
@@ -85,7 +85,7 @@ fn scan_buildable_sites(
         let Some(tile) = observation.board.get(position) else {
             continue;
         };
-        if !tile.owner.is_owned_by(&observation.recipient) {
+        if !tile.owner.is_owned_by(player) {
             continue;
         }
         let Some(cell) = dimensions.cell_index(position) else {
@@ -136,9 +136,9 @@ pub(super) fn emit_production_options(
         close_production_options(Some(sink));
         return;
     };
-    let is_selectable_site = observation.turn.active_player == observation.recipient
+    let is_selectable_site = observation.turn.active_player == *player
         && observation.turn.phase == awvm::semantic::Phase::UnitAction
-        && tile.owner.is_owned_by(&observation.recipient);
+        && tile.owner.is_owned_by(player);
     if !is_selectable_site {
         close_production_options(Some(sink));
         return;
@@ -168,10 +168,10 @@ pub(super) fn emit_production_options(
     // asking it again with the Lab rule lifted finds what a Lab of their own
     // would add, priced and sited by the same rules.
     let lab_units = &observation.settings.lab_units;
-    let owns_lab = observation.board.tiles().any(|tile| {
-        tile.terrain == awvm::ruleset::Terrain::Lab
-            && tile.owner.is_owned_by(&observation.recipient)
-    });
+    let owns_lab = observation
+        .board
+        .tiles()
+        .any(|tile| tile.terrain == awvm::ruleset::Terrain::Lab && tile.owner.is_owned_by(player));
     if !lab_units.is_empty() && !owns_lab {
         let mut unlocked = observation.clone();
         unlocked.settings.lab_units.clear();

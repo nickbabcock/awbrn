@@ -36,7 +36,7 @@ pub use observe::{
     HiddenUnitHp, Observation, ObserveError, ObservedBoard, ObservedEvent, ObservedMatch,
     ObservedPlayer, ObservedTile, ObservedTileOwner, ObservedTransition, ObservedUnit,
     ObservedUnitHp, ObservedUnitRef, PublicCommander, Relation, TileVisibility, observe,
-    observe_events, observe_into, observe_transition,
+    observe_events, observe_into, observe_public, observe_transition, observe_transition_public,
 };
 pub use visibility::{
     AwbwView, AwbwVisibility, UnitSight, Viewpoint, Visibility, VisionLevel, sight_of, unit_sight,

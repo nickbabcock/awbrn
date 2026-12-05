@@ -4,7 +4,7 @@ import { AwbwGatewayDurableObject } from "#/awbw/awbw_gateway.ts";
 import { MatchmakerDurableObject } from "#/matchmaking/matchmaker_durable_object.ts";
 import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
-import { getMatchStub } from "#/matches/match_service.ts";
+import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { getPlayerStub } from "#/players/player_service.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 
@@ -57,11 +57,7 @@ export default createServerEntry({
 
     const websocketMatch = MATCH_WEBSOCKET_PATTERN.exec(request.url);
     if (websocketMatch && request.headers.get("Upgrade") === "websocket") {
-      const { matchId } = websocketMatch.pathname.groups;
-      if (matchId) {
-        return getMatchStub(matchId).fetch(request);
-      }
-      return new Response("Invalid match ID", { status: 400 });
+      return forwardMatchSocket(request, websocketMatch.pathname.groups.matchId);
     }
 
     return handler.fetch(request);

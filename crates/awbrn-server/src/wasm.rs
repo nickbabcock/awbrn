@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::subscriber::LoggingConfig;
 use crate::view::{VisibleTerrain, VisibleUnit};
-use crate::{CaptureEvent, PlayerUpdate, PlayerView, SpectatorView};
+use crate::{CaptureEvent, PlayerUpdate, PlayerView};
 use crate::{GameServer, GameSetup, PlayerSetup, StoredActionEvent};
 use awbrn_ai::{AiProfile, AiTier};
 use awbrn_types::{Co, CoExt};
@@ -476,7 +476,6 @@ impl TryFrom<AwbrnMapUnitWire> for AwbrnMapUnit {
 #[derive(Debug)]
 pub struct WasmMatch {
     server: GameServer,
-    fog_enabled: bool,
     /// The opponent seated in each slot, by slot index. `None` is a person.
     seats: Vec<Option<&'static AiProfile>>,
     /// What the match is seeded with, which is where a seat's own seed comes
@@ -508,7 +507,6 @@ impl WasmMatch {
     #[wasm_bindgen(constructor)]
     pub fn new(setup: Ts<MatchSetupInput>) -> Result<Self, JsError> {
         let setup = read_input("setup", setup)?;
-        let fog_enabled = setup.fog_enabled;
         let seats = seated_opponents(&setup)?;
         let setup: GameSetup = setup
             .try_into()
@@ -517,7 +515,6 @@ impl WasmMatch {
         let server = GameServer::new(setup).map_err(setup_error)?;
         Ok(Self {
             server,
-            fog_enabled,
             seats,
             rng_seed,
         })
@@ -529,7 +526,6 @@ impl WasmMatch {
         events: Vec<Ts<StoredActionEvent>>,
     ) -> Result<Self, JsError> {
         let setup = read_input("setup", setup)?;
-        let fog_enabled = setup.fog_enabled;
         let seats = seated_opponents(&setup)?;
         let setup: GameSetup = setup
             .try_into()
@@ -542,7 +538,6 @@ impl WasmMatch {
         let server = crate::reconstruct_from_events(setup, &events).map_err(replay_error)?;
         Ok(Self {
             server,
-            fog_enabled,
             seats,
             rng_seed,
         })
@@ -645,33 +640,22 @@ impl WasmMatch {
             .map(|(player, transition)| (player.0.to_string(), transition))
             .collect::<BTreeMap<_, _>>();
 
-        let spectator_view = if self.fog_enabled {
-            None
-        } else {
-            Some(self.server.spectator_view())
-        };
-        let public_players = spectator_view
-            .as_ref()
-            .map(public_player_states)
-            .unwrap_or_default();
-        let spectator_message = if self.fog_enabled {
-            SpectatorMessage::SpectatorNotice { fog_active: true }
-        } else {
-            SpectatorMessage::SpectatorState {
-                game_state: Box::new(spectator_game_state(
-                    spectator_view
-                        .as_ref()
-                        .expect("non-fog matches should build spectator state"),
-                    self.server
-                        .spectator_observation()
-                        .expect("a live match has a spectator observation"),
-                )),
-                transition: self
-                    .server
-                    .spectator_player()
-                    .and_then(|player| typed_transitions.get(&player.0.to_string()))
-                    .cloned()
-                    .map(Box::new),
+        // A watcher is sent the public projection, whose post-state is the
+        // public board. A fogged match has neither, and sends a watcher nothing:
+        // they were told so once, as they connected, and a notice for each
+        // action would tell them how many actions each seat takes, and when.
+        let (spectator_message, public_players) = match result.public_transition {
+            None => (None, Vec::new()),
+            Some(transition) => {
+                let game_state = spectator_game_state(&self.server, transition.post.clone());
+                let public_players = game_state.players.clone();
+                (
+                    Some(SpectatorMessage::SpectatorState {
+                        game_state: Box::new(game_state),
+                        transition: Some(Box::new(transition)),
+                    }),
+                    public_players,
+                )
             }
         };
 
@@ -737,16 +721,10 @@ impl WasmMatch {
 
     #[wasm_bindgen(js_name = spectatorGameState)]
     pub fn spectator_game_state(&mut self) -> Result<Ts<SpectatorGameStateResponse>, JsError> {
-        let game_state = if self.fog_enabled {
-            None
-        } else {
-            Some(spectator_game_state(
-                &self.server.spectator_view(),
-                self.server
-                    .spectator_observation()
-                    .expect("a live match has a spectator observation"),
-            ))
-        };
+        let game_state = self
+            .server
+            .spectator_observation()
+            .map(|observation| spectator_game_state(&self.server, observation));
         SpectatorGameStateResponse { game_state }
             .into_ts()
             .map_err(write_error)
@@ -765,11 +743,6 @@ impl WasmMatch {
             invalid_input("player_slot", format!("unknown player slot {player_slot}"))
         })?)
         .map_err(|error| JsError::new(&error.to_string()))
-    }
-
-    pub fn spectator_view(&mut self) -> Result<JsValue, JsError> {
-        serde_wasm_bindgen::to_value(&self.server.spectator_view())
-            .map_err(|error| JsError::new(&error.to_string()))
     }
 }
 
@@ -889,7 +862,7 @@ impl WasmMatchReview {
     ) -> Result<Ts<MatchReviewState>, JsError> {
         let viewer = viewer_slot.map(crate::PlayerId);
         if let Some(player) = viewer
-            && self.review.recipient(Some(player)).is_none()
+            && !self.review.has_player(player)
         {
             return Err(invalid_input(
                 "viewer_slot",
@@ -899,11 +872,9 @@ impl WasmMatchReview {
 
         let observed = self.review.seek(index).map_err(replay_error)?;
         let transition = observed
-            .as_deref()
-            .zip(self.review.recipient(viewer))
-            .and_then(|(observed, recipient)| {
-                crate::review::transition_for(observed, recipient).cloned()
-            });
+            .as_ref()
+            .and_then(|step| step.for_viewer(viewer))
+            .cloned();
 
         MatchReviewState {
             index: self.review.index(),
@@ -936,7 +907,11 @@ where
 pub struct WasmActionResponse {
     pub player_messages_by_slot: BTreeMap<String, PlayerUpdateMessage>,
     pub stored_action_event: StoredActionEvent,
-    pub spectator_message: SpectatorMessage,
+    /// What somebody holding no seat is sent of the action: the board an open
+    /// match shows everyone, and nothing for a fogged match.
+    #[tsify(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spectator_message: Option<SpectatorMessage>,
 }
 
 #[derive(Debug, Tsify, Serialize)]
@@ -959,8 +934,14 @@ pub struct MatchGameState {
     #[tsify(type = "number | null")]
     pub my_funds: Option<u32>,
     pub players: Vec<PublicPlayerState>,
-    pub units: Vec<WireVisibleUnit>,
-    pub terrain: Vec<WireVisibleTerrain>,
+    /// The board in the legacy vocabulary, for a seat. A watcher is sent the
+    /// observation alone.
+    #[tsify(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<Vec<WireVisibleUnit>>,
+    #[tsify(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<Vec<WireVisibleTerrain>>,
     #[tsify(type = "Observation")]
     pub observation: awvm::semantic::Observation,
 }
@@ -1116,37 +1097,38 @@ fn player_game_state(
                 funds: player.funds,
             })
             .collect(),
-        units: visible_units(&view.units),
-        terrain: visible_terrain(&view.terrain),
+        units: Some(visible_units(&view.units)),
+        terrain: Some(visible_terrain(&view.terrain)),
         observation,
     }
 }
 
+/// A watcher's board: a public observation, such as the post-state of a
+/// public transition, with whose turn it is and the funds each seat shows
+/// everyone.
 fn spectator_game_state(
-    view: &SpectatorView,
+    server: &GameServer,
     observation: awvm::semantic::Observation,
 ) -> MatchGameState {
+    let state = crate::view::game_state_header(server.state());
+    let players = crate::view::observed_player_states(&observation);
     MatchGameState {
         viewer_slot_index: None,
-        day: view.state.day,
-        active_player_slot: view.state.active_player.0,
-        phase: serialized_value(&view.state.phase),
+        day: state.day,
+        active_player_slot: state.active_player.0,
+        phase: serialized_value(&state.phase),
         my_funds: None,
-        players: public_player_states(view),
-        units: visible_units(&view.units),
-        terrain: visible_terrain(&view.terrain),
+        players: players
+            .iter()
+            .map(|player| PublicPlayerState {
+                slot_index: player.slot_index,
+                funds: player.funds,
+            })
+            .collect(),
+        units: None,
+        terrain: None,
         observation,
     }
-}
-
-fn public_player_states(view: &SpectatorView) -> Vec<PublicPlayerState> {
-    view.players
-        .iter()
-        .map(|player| PublicPlayerState {
-            slot_index: player.slot_index,
-            funds: player.funds,
-        })
-        .collect()
 }
 
 fn player_update_message(

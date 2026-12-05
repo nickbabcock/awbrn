@@ -5,6 +5,10 @@
 //! halves at once — along with every `Observed*` value they return. Nothing in
 //! this module is authoritative: it only decides what one recipient is
 //! entitled to know about values that live in [`super`].
+//!
+//! [`observe_public`] and [`observe_transition_public`] answer the same
+//! question for somebody who holds no seat: a recipient on no team, who is
+//! told only what every team is told.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -25,7 +29,11 @@ use super::{
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct Observation {
     pub ruleset: RulesetRef,
-    pub recipient: PlayerId,
+    /// The player this projection is addressed to, or `None` for the public
+    /// projection, which is addressed to nobody in particular.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", tsify(optional))]
+    pub recipient: Option<PlayerId>,
     pub settings: Settings,
     #[cfg_attr(feature = "typescript", tsify(type = "ObservedBoardWire"))]
     pub board: ObservedBoard,
@@ -647,8 +655,20 @@ pub fn observe(
     state: &State,
     recipient: &PlayerId,
 ) -> Result<Observation, ObserveError> {
-    let team = recipient_team(state, recipient)?;
-    project_state(&rules.view(state, team), state, recipient, team)
+    let audience = Audience::seat(state, recipient)?;
+    project_state(&audience.view(rules, state), state, audience)
+}
+
+/// Project a state as somebody who holds no seat is entitled to see it.
+///
+/// The recipient is on no team, so the projection is the same for every
+/// seat. No unit is friendly: every unit is referred to by position, a hidden
+/// Sub or Stealth is never shown, cargo is never shown, and a commander that
+/// hides HP hides it here whoever's it is. Every player entry is public. The
+/// observation names no recipient.
+pub fn observe_public(rules: &impl Visibility, state: &State) -> Result<Observation, ObserveError> {
+    let audience = Audience::Public;
+    project_state(&audience.view(rules, state), state, audience)
 }
 
 /// The same projection as [`observe`], written into an observation the caller
@@ -670,8 +690,8 @@ pub fn observe_into(
     recipient: &PlayerId,
     out: &mut Observation,
 ) -> Result<(), ObserveError> {
-    let team = match recipient_team(state, recipient) {
-        Ok(team) => team,
+    let audience = match Audience::seat(state, recipient) {
+        Ok(audience) => audience,
         Err(error) => {
             out.board = ObservedBoard::empty();
             out.players.clear();
@@ -679,22 +699,17 @@ pub fn observe_into(
             return Err(error);
         }
     };
-    let view = rules.view(state, team);
+    let view = audience.view(rules, state);
     let mut tiles = out.board.lend();
     let mut players = core::mem::take(&mut out.players);
     let mut units = core::mem::take(&mut out.units);
-    match project_into(
-        &view,
-        state,
-        recipient,
-        team,
-        &mut tiles,
-        &mut players,
-        &mut units,
-    ) {
+    match project_into(&view, state, audience, &mut tiles, &mut players, &mut units) {
         Ok(match_state) => {
             out.ruleset.clone_from(&state.ruleset);
-            out.recipient.clone_from(recipient);
+            match &mut out.recipient {
+                Some(previous) => previous.clone_from(recipient),
+                absent => *absent = Some(recipient.clone()),
+            }
             out.settings.clone_from(&state.settings);
             out.board
                 .restore(state.board.width(), state.board.height(), tiles);
@@ -731,12 +746,34 @@ pub fn observe_transition(
     events: &[Event],
     recipient: &PlayerId,
 ) -> Result<ObservedTransition, ObserveError> {
-    let mut projection = transition_projection(rules, state, next_state, recipient, true)?;
+    let audience = Audience::seat(state, recipient)?;
+    full_transition(rules, state, next_state, events, audience)
+}
+
+/// Project one command for somebody who holds no seat: the post-state as
+/// [`observe_public`] sees it, and the events it is entitled to.
+pub fn observe_transition_public(
+    rules: &impl Visibility,
+    state: &State,
+    next_state: &State,
+    events: &[Event],
+) -> Result<ObservedTransition, ObserveError> {
+    full_transition(rules, state, next_state, events, Audience::Public)
+}
+
+fn full_transition(
+    rules: &impl Visibility,
+    state: &State,
+    next_state: &State,
+    events: &[Event],
+    audience: Audience<'_>,
+) -> Result<ObservedTransition, ObserveError> {
+    let mut projection = transition_projection(rules, state, next_state, audience, true)?;
     projection.project(events)?;
     Ok(ObservedTransition {
         post: projection
             .post
-            .expect("observe_transition always projects the post-state"),
+            .expect("a full transition always projects the post-state"),
         events: projection.output,
     })
 }
@@ -754,7 +791,8 @@ pub fn observe_events(
     events: &[Event],
     recipient: &PlayerId,
 ) -> Result<Vec<ObservedEvent>, ObserveError> {
-    let mut projection = transition_projection(rules, state, next_state, recipient, false)?;
+    let audience = Audience::seat(state, recipient)?;
+    let mut projection = transition_projection(rules, state, next_state, audience, false)?;
     projection.project(events)?;
     Ok(projection.output)
 }
@@ -763,10 +801,9 @@ fn transition_projection<'a, R: Visibility>(
     rules: &'a R,
     state: &'a State,
     next_state: &'a State,
-    recipient: &'a PlayerId,
+    audience: Audience<'a>,
     include_post: bool,
 ) -> Result<Projection<'a, R::View<'a>>, ObserveError> {
-    let team = recipient_team(state, recipient)?;
     // The inputs are supplied independently over the protocol. Validate both
     // stores even on the event-only path so it has the same error contract as
     // a full post-observation.
@@ -780,27 +817,33 @@ fn transition_projection<'a, R: Visibility>(
     // The recipient's team is taken from `state` throughout. A recipient who
     // changed teams is not a transition the specification admits; this still
     // rejects one who is absent from `next_state` altogether.
-    recipient_team(next_state, recipient)?;
+    if let Some(recipient) = audience.recipient() {
+        Audience::seat(next_state, recipient)?;
+    }
 
-    let pre_view = rules.view(state, team);
-    let post_view = rules.view(next_state, team);
+    let pre_view = audience.view(rules, state);
+    let post_view = audience.view(rules, next_state);
     let post = include_post
-        .then(|| project_state(&post_view, next_state, recipient, team))
+        .then(|| project_state(&post_view, next_state, audience))
         .transpose()?;
-    let teammates: Vec<&PlayerId> = state
-        .players
-        .on_team(team)
-        .map(|(_, player)| &player.id)
-        .collect();
-    let teammate_seats: Vec<PlayerIdx> = state.players.seats_on_team(team).collect();
+    let (teammates, teammate_seats) = match audience.team() {
+        Some(team) => (
+            state
+                .players
+                .on_team(team)
+                .map(|(_, player)| &player.id)
+                .collect(),
+            state.players.seats_on_team(team).collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
     Ok(Projection {
         pre_view,
         post_view,
         state,
         next_state,
         post,
-        recipient,
-        team,
+        audience,
         teammates,
         teammate_seats,
         appeared: HashSet::new(),
@@ -810,34 +853,71 @@ fn transition_projection<'a, R: Visibility>(
     })
 }
 
-fn recipient_team<'a>(state: &'a State, recipient: &PlayerId) -> Result<&'a TeamId, ObserveError> {
-    state
-        .find_player(recipient)
-        .map(|player| &player.team)
-        .ok_or_else(|| ObserveError::UnknownRecipient(recipient.clone()))
+/// Who a projection is addressed to.
+#[derive(Clone, Copy, Debug)]
+enum Audience<'a> {
+    /// One player, who sees what their whole team sees.
+    Seat {
+        recipient: &'a PlayerId,
+        team: &'a TeamId,
+    },
+    /// Somebody who holds no seat. They are on no team, so nothing is
+    /// friendly to them and nothing only a team may know reaches them.
+    Public,
+}
+
+impl<'a> Audience<'a> {
+    /// The audience of one player's projection, read from `state`'s roster.
+    fn seat(state: &'a State, recipient: &'a PlayerId) -> Result<Self, ObserveError> {
+        let player = state
+            .find_player(recipient)
+            .ok_or_else(|| ObserveError::UnknownRecipient(recipient.clone()))?;
+        Ok(Self::Seat {
+            recipient,
+            team: &player.team,
+        })
+    }
+
+    fn recipient(self) -> Option<&'a PlayerId> {
+        match self {
+            Self::Seat { recipient, .. } => Some(recipient),
+            Self::Public => None,
+        }
+    }
+
+    fn team(self) -> Option<&'a TeamId> {
+        match self {
+            Self::Seat { team, .. } => Some(team),
+            Self::Public => None,
+        }
+    }
+
+    /// Whether `team` is the audience's own, which is what makes a unit
+    /// friendly and a player private.
+    fn includes(self, team: &TeamId) -> bool {
+        self.team() == Some(team)
+    }
+
+    fn view<R: Visibility>(self, rules: &'a R, state: &'a State) -> R::View<'a> {
+        match self.team() {
+            Some(team) => rules.view(state, team),
+            None => rules.public_view(state),
+        }
+    }
 }
 
 fn project_state(
     view: &impl Viewpoint,
     state: &State,
-    recipient: &PlayerId,
-    team: &TeamId,
+    audience: Audience<'_>,
 ) -> Result<Observation, ObserveError> {
     let mut tiles = Vec::new();
     let mut players = Vec::new();
     let mut units = Vec::new();
-    let match_state = project_into(
-        view,
-        state,
-        recipient,
-        team,
-        &mut tiles,
-        &mut players,
-        &mut units,
-    )?;
+    let match_state = project_into(view, state, audience, &mut tiles, &mut players, &mut units)?;
     Ok(Observation {
         ruleset: state.ruleset.clone(),
-        recipient: recipient.clone(),
+        recipient: audience.recipient().cloned(),
         settings: state.settings.clone(),
         board: ObservedBoard::new(state.board.width(), state.board.height(), tiles)
             .expect("the projection keeps the authoritative board's rectangle"),
@@ -857,8 +937,7 @@ fn project_state(
 fn project_into(
     view: &impl Viewpoint,
     state: &State,
-    recipient: &PlayerId,
-    team: &TeamId,
+    audience: Audience<'_>,
     tiles: &mut Vec<ObservedTile>,
     players: &mut Vec<ObservedPlayer>,
     units: &mut Vec<ObservedUnit>,
@@ -903,14 +982,9 @@ fn project_into(
 
     for (index, player) in state.players.iter().enumerate() {
         if let Some(out) = players.get_mut(index) {
-            project_player_into(out, player, recipient, team, state.settings.fog);
+            project_player_into(out, player, audience, state.settings.fog);
         } else {
-            players.push(projected_player(
-                player,
-                recipient,
-                team,
-                state.settings.fog,
-            ));
+            players.push(projected_player(player, audience, state.settings.fog));
         }
     }
     players.truncate(state.players.len());
@@ -921,11 +995,10 @@ fn project_into(
             .players
             .get(u.owner.get())
             .ok_or(ObserveError::UnitOwnerOffTheRoster(u.owner))?;
-        let owner_team = &owner.team;
         // A viewpoint already reports a teammate's unit as visible wherever it
         // is, including inside a transport, and an opponent's cargo as hidden.
         if view.unit(u) {
-            let friendly = owner_team == team;
+            let friendly = audience.includes(&owner.team);
             let name = if let Some(previous) = units.get_mut(count) {
                 let mut name = core::mem::replace(&mut previous.owner, PlayerId::from(""));
                 name.clone_from(&owner.id);
@@ -957,7 +1030,7 @@ fn project_into(
                 .filter(|id| {
                     state
                         .find_player(id)
-                        .is_some_and(|player| player.team == team)
+                        .is_some_and(|player| audience.includes(&player.team))
                 })
                 .cloned()
                 .collect();
@@ -1033,11 +1106,10 @@ fn projected_tile(
 fn project_player_into(
     out: &mut ObservedPlayer,
     player: &super::Player,
-    recipient: &PlayerId,
-    team: &TeamId,
+    audience: Audience<'_>,
     fog: bool,
 ) {
-    match (out, player.team == *team) {
+    match (out, audience.includes(&player.team)) {
         (
             ObservedPlayer::Private {
                 id,
@@ -1052,7 +1124,7 @@ fn project_player_into(
         ) => {
             id.clone_from(&player.id);
             team.clone_from(&player.team);
-            *relation = if player.id == *recipient {
+            *relation = if audience.recipient() == Some(&player.id) {
                 Relation::Self_
             } else {
                 Relation::Ally
@@ -1088,21 +1160,16 @@ fn project_player_into(
             }));
             power_state.clone_from(&player.power_state);
         }
-        (out, _) => *out = projected_player(player, recipient, team, fog),
+        (out, _) => *out = projected_player(player, audience, fog),
     }
 }
 
-fn projected_player(
-    player: &super::Player,
-    recipient: &PlayerId,
-    team: &TeamId,
-    fog: bool,
-) -> ObservedPlayer {
-    if player.team == *team {
+fn projected_player(player: &super::Player, audience: Audience<'_>, fog: bool) -> ObservedPlayer {
+    if audience.includes(&player.team) {
         ObservedPlayer::Private {
             id: player.id.clone(),
             team: player.team.clone(),
-            relation: if player.id == *recipient {
+            relation: if audience.recipient() == Some(&player.id) {
                 Relation::Self_
             } else {
                 Relation::Ally
@@ -1149,9 +1216,9 @@ struct Projection<'a, V: Viewpoint> {
     /// [`ObservedTransition`]. Event-only projection leaves this absent and
     /// constructs `tile-changed` and `player-changed` snapshots directly.
     post: Option<Observation>,
-    recipient: &'a PlayerId,
-    team: &'a TeamId,
-    /// The recipient's own team. Short enough that a scan beats hashing.
+    audience: Audience<'a>,
+    /// The recipient's own team, empty for the public projection. Short
+    /// enough that a scan beats hashing.
     teammates: Vec<&'a PlayerId>,
     /// The same team, by seat, for the units that name their owner that way.
     teammate_seats: Vec<PlayerIdx>,
@@ -1316,8 +1383,7 @@ impl<V: Viewpoint> Projection<'_, V> {
                             .unwrap_or_else(|| {
                                 projected_player(
                                     player_state,
-                                    self.recipient,
-                                    self.team,
+                                    self.audience,
                                     self.next_state.settings.fog,
                                 )
                             });

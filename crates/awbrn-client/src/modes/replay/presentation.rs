@@ -619,7 +619,7 @@ fn transition_for_player<'a>(
 ) -> Option<&'a ObservedTransition> {
     transitions
         .iter()
-        .find(|transition| transition.post.recipient == *player)
+        .find(|transition| transition.post.recipient.as_ref() == Some(player))
 }
 
 fn entity_for_observed_unit(

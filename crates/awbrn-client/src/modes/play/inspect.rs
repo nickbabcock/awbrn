@@ -423,7 +423,11 @@ fn session_reading(
             continue;
         };
         let (id, owner) = (unit.id, unit.owner);
-        if state.players.seat(&observation.recipient) == Some(owner) {
+        if observation
+            .recipient
+            .as_ref()
+            .is_some_and(|recipient| state.players.seat(recipient) == Some(owner))
+        {
             return Some((session, id));
         }
         seen_by_another.get_or_insert((session, id));

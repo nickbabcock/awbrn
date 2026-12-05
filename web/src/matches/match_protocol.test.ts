@@ -211,10 +211,6 @@ describe("wasm action responses", () => {
           transition: { post: observation, events: [] },
         },
       },
-      spectatorMessage: {
-        type: "spectatorNotice",
-        fogActive: true,
-      },
     };
 
     expect(response.playerMessagesBySlot["0"]).toMatchObject({
@@ -227,10 +223,8 @@ describe("wasm action responses", () => {
       turnChange: { newActivePlayerSlot: 1, newDay: null },
       fundsChanged: 900,
     });
-    expect(response.spectatorMessage).toEqual({
-      type: "spectatorNotice",
-      fogActive: true,
-    });
+    // A fogged match sends somebody watching nothing of an action.
+    expect(response.spectatorMessage).toBeUndefined();
   });
 });
 
