@@ -189,12 +189,24 @@ impl DeferredTransitions {
 #[derive(Debug)]
 pub struct LiveTransitionCommand {
     pub transition: ObservedTransition,
+    /// Whether the camera follows the move, as a replay's watched step: a
+    /// move by a seat other than the viewer's, played as it comes. The
+    /// player holding the camera, or the whole map being open, still keeps
+    /// it where it is (see [`crate::modes::replay::beats::board_may_follow`]).
+    pub follow: bool,
 }
 
 impl Command for LiveTransitionCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
+        if self.follow && crate::modes::replay::beats::board_may_follow(world) {
+            crate::modes::replay::beats::follow_action(
+                std::slice::from_ref(&self.transition),
+                None,
+                world,
+            );
+        }
         if start_typed_movement_animation(
             std::slice::from_ref(&self.transition),
             DeferredTransitions::Recipient(Box::new(self.transition.clone())),
@@ -372,18 +384,7 @@ impl ReplayTurnCommand {
         }
         // The step is watched, so the camera goes to it when it is off
         // screen, before the walk sets out.
-        let facts = crate::modes::replay::beats::gather_facts(&observed, hint, world);
-        let mut watched = facts.tiles();
-        // A power whose army is all out of view frames it first, so its
-        // rings are seen.
-        if watched.is_empty() && !facts.power.is_empty() {
-            watched = crate::modes::replay::beats::army_to_frame(&facts.power, world);
-        }
-        if !watched.is_empty() || crate::modes::replay::beats::touches_seen_tile(&observed, world) {
-            // Something the viewer sees changed, held or not.
-            crate::modes::replay::beats::note_step_shown(world, std::time::Duration::ZERO);
-        }
-        crate::modes::replay::beats::follow_watched_step(watched, world);
+        crate::modes::replay::beats::follow_action(&observed, hint, world);
 
         if start_typed_movement_animation(
             &observed,

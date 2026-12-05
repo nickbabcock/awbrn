@@ -195,6 +195,11 @@ impl ReplayPlayerRegistry {
     pub fn player_id_at_index(&self, index: usize) -> Option<&PlayerId> {
         self.players.get(index).map(|p| &p.player_id)
     }
+
+    /// Get the turn-order index (0-based) of the given player ID.
+    pub fn player_index(&self, player_id: &PlayerId) -> Option<usize> {
+        self.players.iter().position(|p| p.player_id == *player_id)
+    }
 }
 
 /// Restate the selected recipient projection as presentation state.

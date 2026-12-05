@@ -1657,7 +1657,7 @@ function ActiveMatchScreen({
   // it loads. A reconnect sends the same board again, which keeps the view
   // the player had, zoom and all. A turn or a return from review loads none.
   const [openings, setOpenings] = useState(0);
-  const openView = useOpeningView(runner, layout, openings);
+  useOpeningView(runner, layout, openings);
   /**
    * The board the engine holds, live or the map only, by match and map, until
    * a load fails.
@@ -1765,14 +1765,11 @@ function ActiveMatchScreen({
     initialBoard?.map ?? null,
     seatArmyIds(match.participants),
   );
+  // The viewer's turn ending leaves the view where they had it, its zoom and
+  // the whole map included: the engine follows the other side's moves from
+  // there, and frames the army when the turn comes back only if it is out of
+  // view.
   const isViewerTurn = isPlayer && viewerSlotIndex === activePlayerSlot;
-  // The viewer's turn ends with the board back as it opened, wherever the turn
-  // left the view.
-  const wasViewerTurnRef = useRef(isViewerTurn);
-  useEffect(() => {
-    if (wasViewerTurnRef.current && !isViewerTurn) openView();
-    wasViewerTurnRef.current = isViewerTurn;
-  }, [isViewerTurn, openView]);
   const isOwed = isViewerTurn && !isReviewing && !isViewerOut;
   const isConnected = status === "connected";
   const mover = armies.find((army) => army.entry.playerId === activePlayerSlot) ?? null;
