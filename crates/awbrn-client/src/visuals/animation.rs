@@ -123,6 +123,16 @@ pub(crate) fn set_unit_animation_state(
     commands.entity(entity).remove::<DrawnSpent>();
 
     if let Some(mut animation) = animation {
+        if animation.start_index == new_animation.start_index
+            && animation.frame_durations == new_animation.frame_durations
+        {
+            // The same loop goes on where it was: a step that refreshes the
+            // unit without changing its pose must not restart it.
+            if let Some(atlas) = &mut sprite.texture_atlas {
+                atlas.index = animation.start_index as usize + animation.current_frame as usize;
+            }
+            return;
+        }
         animation.start_index = new_animation.start_index;
         animation.frame_durations = new_animation.frame_durations;
         animation.current_frame = 0;
@@ -295,6 +305,84 @@ mod tests {
     fn advance(app: &mut App, ms: u64) {
         (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(ms));
         app.update();
+    }
+
+    fn refresh_unit(app: &mut App, movement: Option<GraphicalMovement>) {
+        use bevy::ecs::system::RunSystemOnce;
+        let unit = Unit(awbrn_types::Unit::Infantry);
+        let faction = Faction(awbrn_types::PlayerFaction::OrangeStar);
+        app.world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut units: Query<(Entity, &mut Sprite, Option<&mut Animation>)>| {
+                    for (entity, mut sprite, animation) in &mut units {
+                        match movement {
+                            None => restore_unit_visual_state(
+                                &mut commands,
+                                entity,
+                                &mut sprite,
+                                animation,
+                                unit,
+                                faction,
+                                true,
+                            ),
+                            Some(movement) => set_unit_animation_state(
+                                &mut commands,
+                                entity,
+                                &mut sprite,
+                                animation,
+                                UnitVisualState {
+                                    unit,
+                                    faction,
+                                    flip_x: false,
+                                },
+                                movement,
+                            ),
+                        }
+                    }
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_refresh_in_the_same_pose_keeps_the_loop_going() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, animate_units);
+        let (frames, animation) = unit_animation_for(
+            Unit(awbrn_types::Unit::Infantry),
+            Faction(awbrn_types::PlayerFaction::OrangeStar),
+            GraphicalMovement::Idle,
+        );
+        let first = frames.start_index() as usize;
+        let first_lasts = u64::from(animation.frame_durations[0]);
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: first,
+            }),
+            ..default()
+        };
+        let unit = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, first_lasts + 1);
+        let playing = shown_frame(&app, unit);
+        assert_ne!(playing, first, "the loop moved on");
+
+        // A step re-projects the unit, still idle and still ready.
+        refresh_unit(&mut app, None);
+        assert_eq!(shown_frame(&app, unit), playing, "the loop goes on");
+        assert_eq!(
+            app.world().get::<Animation>(unit).unwrap().current_frame as usize,
+            playing - first
+        );
+
+        // A new pose is a new loop, which starts from its first frame.
+        refresh_unit(&mut app, Some(GraphicalMovement::Lateral));
+        let animation = app.world().get::<Animation>(unit).unwrap();
+        assert_eq!(animation.current_frame, 0);
+        assert_eq!(shown_frame(&app, unit), animation.start_index as usize);
     }
 
     #[test]

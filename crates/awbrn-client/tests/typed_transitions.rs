@@ -6,10 +6,10 @@ use awbrn_bevy::replay::{
     refresh_viewer_visibility,
 };
 use awbrn_bevy::snapshot::{canonicalize_replay_semantic_snapshot, capture_game_snapshot};
-use awbrn_bevy::world::{GameMap, GraphicalHp, UnitId, ViewerVisibility};
+use awbrn_bevy::world::{CurrentWeather, GameMap, GraphicalHp, UnitId, ViewerVisibility};
 use awbrn_client::modes::replay::bootstrap::initialize_replay_semantic_world;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData};
-use awbrn_types::VisualHp;
+use awbrn_types::{VisualHp, Weather};
 use awbw_replay::ReplayParser;
 use awvm::semantic::{
     AwbwVisibility, ObservedTransition, PlayerId, State, observe, observe_transition,
@@ -360,6 +360,58 @@ fn terrain_memory_follows_the_projections_visibility() {
         remembered_before, repainted,
         "the fixture must actually change the fogged tile, or this proves nothing"
     );
+}
+
+/// A step marks the weather changed only when the weather changes.
+///
+/// A change redraws every tile, which restarts every building's animation, so
+/// a step in the same weather must leave the resource untouched.
+#[test]
+fn a_step_marks_the_weather_changed_only_when_it_changes() {
+    let replay = ReplayParser::new()
+        .parse(&std::fs::read(asset("replays/1391406.zip")).unwrap())
+        .unwrap();
+    let map_data: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(asset("maps/146471.json")).unwrap()).unwrap();
+
+    let mut recorded = RecordedAdapter::new(&replay, &map_data).unwrap();
+    let players = recorded
+        .state()
+        .players
+        .iter()
+        .map(|player| player.id().clone())
+        .collect::<Vec<_>>();
+    let mut app = presentation_app(&replay, &map_data);
+    app.world_mut().init_resource::<CurrentWeather>();
+
+    for (index, action) in replay.turns.iter().take(3).enumerate() {
+        let transition = recorded.advance(action).unwrap();
+        let projections = players
+            .iter()
+            .map(|player| transition.observe(player))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let weather = projections[0].post.weather.kind;
+
+        // The first step lands from other weather; the rest stay in it.
+        if index == 0 {
+            let other = if weather == Weather::Rain {
+                Weather::Snow
+            } else {
+                Weather::Rain
+            };
+            app.world_mut().resource_mut::<CurrentWeather>().set(other);
+        }
+        app.world_mut().clear_trackers();
+        apply_observed_transitions(app.world_mut(), &projections).unwrap();
+
+        assert_eq!(app.world().resource::<CurrentWeather>().weather(), weather);
+        assert_eq!(
+            app.world().is_resource_changed::<CurrentWeather>(),
+            index == 0,
+            "step {index} marks the weather changed only if it changed"
+        );
+    }
 }
 
 fn presentation_app(replay: &awbw_replay::AwbwReplay, map_data: &AwbwMapData) -> App {
