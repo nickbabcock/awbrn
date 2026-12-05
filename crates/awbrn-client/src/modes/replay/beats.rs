@@ -2170,6 +2170,14 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     if viewport.is_empty() || heading.scale <= 0.0 {
         return;
     }
+    // The player's fling has the camera, and the camera drops a follow
+    // while it glides: there is no slide to ask for, nor to wait for.
+    if world
+        .get_resource::<crate::features::camera::CameraFlight>()
+        .is_some_and(crate::features::camera::CameraFlight::is_gliding)
+    {
+        return;
+    }
     let Some(action) = tiles_rect(tiles, game_map) else {
         return;
     };
@@ -3261,6 +3269,21 @@ mod tests {
 
         // An action across the map still slides there, and waits.
         follow_tiles(&[Pos::new(30, 30)], true, &mut world);
+        assert!(world.resource::<ReplayFollow>().slid_at.is_some());
+    }
+
+    #[test]
+    fn an_action_under_a_glide_waits_for_no_slide() {
+        let mut world = follow_world();
+        let view = *world.resource::<ViewTransform>();
+        world.insert_resource(crate::features::camera::CameraFlight::gliding_from(view));
+        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
+        assert_eq!(world.resource::<ReplayFollow>().slid_at, None);
+        assert!(world.resource::<Messages<CameraCommand>>().is_empty());
+
+        // Once the glide is over, the same action slides there and waits.
+        world.insert_resource(crate::features::camera::CameraFlight::default());
+        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
         assert!(world.resource::<ReplayFollow>().slid_at.is_some());
     }
 
