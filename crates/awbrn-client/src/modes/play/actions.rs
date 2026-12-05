@@ -1,3 +1,4 @@
+use super::visuals::DestinationRefusals;
 use super::{
     CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, EmittedAttackPreview,
     EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
@@ -123,12 +124,22 @@ pub(crate) fn emit_attack_preview(
         .0
         .filter(|_| forecast.is_some())
         .and_then(|selected| unit_badge(selected.entity, &unit_selection));
-    if emitted.forecast == forecast && emitted.attacker == attacker {
+    // Two targets can price the same: the tile still moves the panel.
+    let target_tile = forecast.as_ref().and(proposed.attack_intent);
+    if emitted.forecast == forecast
+        && emitted.attacker == attacker
+        && emitted.target_tile == target_tile
+    {
         return;
     }
     emitted.forecast = forecast.clone();
     emitted.attacker = attacker.clone();
-    sink.emit(AttackPreviewChanged { forecast, attacker });
+    emitted.target_tile = target_tile;
+    sink.emit(AttackPreviewChanged {
+        forecast,
+        target_tile,
+        attacker,
+    });
 }
 
 /// The exchange the current aim would open, if it is aimed at anything.
@@ -176,6 +187,7 @@ fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
 /// Nothing here decides whether an order is legal. The reducer answers against
 /// the recipient's own observation, and this only names and orders what came
 /// back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_unit_actions(
     pending: Res<PendingMoveDestination>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
@@ -184,6 +196,7 @@ pub(crate) fn emit_unit_actions(
     mut chosen: MessageWriter<UnitActionChosen>,
     mut offered: ResMut<OfferedActions>,
     mut drop: ResMut<DropTargets>,
+    mut refusals: ResMut<DestinationRefusals>,
 ) {
     if !pending.is_changed() {
         return;
@@ -308,8 +321,11 @@ pub(crate) fn emit_unit_actions(
         });
     }
     if options.is_empty() {
+        // Nothing can be done from here, so the destination is turned down
+        // rather than left proposed behind a menu that never opens.
         offered.0.clear();
         close_unit_actions(Some(sink));
+        refusals.0.push(destination);
         return;
     }
 
@@ -754,7 +770,7 @@ pub(crate) fn handle_unit_action_chosen(
     command_sinks.committed.0 = Some(CommittedSnapshot {
         unit: pending.unit,
         origin: pending.origin,
-        range: selection.move_range.tiles.clone(),
+        range: selection.move_range.clone(),
         attack_targets: selection.attack_targets.approaches.clone(),
         path: pending.path.clone(),
         destination: pending.destination,
@@ -769,7 +785,7 @@ pub(crate) fn handle_unit_action_chosen(
     actions.emitted.0 = None;
     *selection.drop = DropTargets::default();
     selection.pending_destination.0 = None;
-    selection.move_range.tiles.clear();
+    *selection.move_range = MoveRange::default();
     selection.attack_targets.approaches.clear();
     selection.proposed_path.path.clear();
     selection.proposed_path.drawn_path.clear();
@@ -807,7 +823,7 @@ pub(crate) fn handle_pending_command_rejected(
         entity: snapshot.unit,
         origin: snapshot.origin,
     });
-    selection.move_range.tiles = snapshot.range;
+    *selection.move_range = snapshot.range;
     selection.attack_targets.approaches = snapshot.attack_targets;
     selection.proposed_path.path = snapshot.path;
     selection.proposed_path.drawn_path.clear();
@@ -1046,6 +1062,62 @@ mod tests {
         assert!(!forecast.assumes_full_health, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
+        assert_eq!(previews.last().unwrap().target_tile, Some(target));
+    }
+
+    /// The forecast names the tile it is aimed at, and moves with the aim
+    /// even to a target that prices the same.
+    #[test]
+    fn a_new_aim_that_prices_the_same_still_moves_the_forecast() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let previews_by_sink = Arc::clone(&previews);
+        app.world_mut()
+            .insert_resource(EventSink::<AttackPreviewChanged>::new(move |event| {
+                previews_by_sink.lock().unwrap().push(event);
+            }));
+
+        let origin = Pos::new(0, 1);
+        let targets = [Pos::new(3, 1), Pos::new(2, 2)];
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        for target in targets {
+            spawn_unit(
+                &mut app,
+                target,
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::BlueMoon,
+                true,
+                Some(99),
+            );
+        }
+        click_tile(&mut app, origin);
+
+        for target in targets {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            proposed.attack_intent = Some(target);
+            app.update();
+        }
+
+        let previews = previews.lock().unwrap();
+        let [.., first, second] = previews.as_slice() else {
+            panic!("each aim is told: {previews:?}");
+        };
+        assert!(first.forecast.is_some());
+        assert_eq!(first.forecast, second.forecast);
+        assert_eq!([first.target_tile, second.target_tile], targets.map(Some));
     }
 
     #[test]

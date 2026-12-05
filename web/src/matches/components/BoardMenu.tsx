@@ -29,8 +29,10 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconClose } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { boardMenuLayout, menuRowMarker } from "./boardMenuLayout.stylex.ts";
+import { placeBesideTile, type BoardTileBox } from "./tile_placement.ts";
 
 export { menuRowMarker };
+export type { BoardTileBox };
 
 /**
  * How a menu the board opened is drawn, which follows the input that opened it
@@ -171,6 +173,11 @@ function BoardAnchoredMenu({
 export interface BoardAnchoredPanelProps {
   /** Where on the board the panel belongs, in surface pixels. */
   anchor: { x: number; y: number } | null;
+  /**
+   * The tile the panel reports on. When given, the panel stands a tile clear
+   * of it, on the side with more board, and `anchor` is not used.
+   */
+  target?: BoardTileBox | null;
   /** How far the panel stays from the anchor on the side it opens. */
   anchorClearance?: number;
   children: ReactNode;
@@ -204,6 +211,7 @@ export function BoardAnchoredPanel({
   label,
   ref,
   role,
+  target,
   xstyle,
 }: BoardAnchoredPanelProps) {
   const fallbackRef = useRef<HTMLElement>(null);
@@ -212,6 +220,8 @@ export function BoardAnchoredPanel({
   // While the anchor holds, so does the top edge: rows that change under the
   // pointer (orders to an armed Unload and back) must not move the menu.
   const held = useRef<{ x: number; y: number; top: number } | null>(null);
+  // Held by value, so a target that is the same tile does not place again.
+  const tile = useStableTile(target ?? null);
 
   // Placement runs before paint, so the panel is never seen at the raw press
   // point and then moved.
@@ -231,8 +241,10 @@ export function BoardAnchoredPanel({
         anchor && held.current?.x === anchor.x && held.current.y === anchor.y
           ? held.current.top
           : undefined;
-      const next = placeOnBoard(anchor, bounds, panelBounds, anchorClearance, heldTop);
-      held.current = anchor ? { x: anchor.x, y: anchor.y, top: next.top } : null;
+      const next = tile
+        ? placeBesideTile(tile, bounds, panelBounds, BOARD_MENU_INSET)
+        : placeOnBoard(anchor, bounds, panelBounds, anchorClearance, heldTop);
+      held.current = anchor && !tile ? { x: anchor.x, y: anchor.y, top: next.top } : null;
       // The observer watches the panel, and the frame decides the panel's size,
       // so a placement that lands where the last one did must return the same
       // object or the two feed each other a re-render per tick.
@@ -252,7 +264,7 @@ export function BoardAnchoredPanel({
     observer.observe(panel);
 
     return () => observer.disconnect();
-  }, [anchor, anchorClearance, panelRef]);
+  }, [anchor, anchorClearance, panelRef, tile]);
 
   return (
     <VStack
@@ -376,7 +388,13 @@ function MenuKeyboardScope({
         return;
       }
 
-      const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+      // Every arrow walks the orders: right and down onward, left and up back.
+      const step =
+        event.key === "ArrowDown" || event.key === "ArrowRight"
+          ? 1
+          : event.key === "ArrowUp" || event.key === "ArrowLeft"
+            ? -1
+            : 0;
       if (step === 0 && event.key !== "Home" && event.key !== "End") return;
 
       const buttons = Array.from(
@@ -407,6 +425,7 @@ function MenuKeyboardScope({
         data-autofocus
         gap={0}
         onKeyDown={handleKeyDown}
+        onKeyDownCapture={ignoreHeldCommit}
         tabIndex={-1}
         xstyle={styles.sheetBody}
       >
@@ -419,10 +438,27 @@ function MenuKeyboardScope({
   }
 
   return (
-    <VStack gap={0} onKeyDown={handleKeyDown} ref={listRef} xstyle={styles.scope}>
+    <VStack
+      gap={0}
+      onKeyDown={handleKeyDown}
+      onKeyDownCapture={ignoreHeldCommit}
+      ref={listRef}
+      xstyle={styles.scope}
+    >
       {children}
     </VStack>
   );
+}
+
+/**
+ * Commit only on a fresh press. A key held down on the board repeats into the
+ * menu it opened, and Enter held to pick a destination would otherwise go on
+ * to give whatever order the menu opened on.
+ */
+export function ignoreHeldCommit(event: KeyboardEvent<HTMLElement>) {
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+  }
 }
 
 /**
@@ -476,6 +512,20 @@ function placeOnBoard(
     maxHeight,
     top: Math.min(Math.max(preferredTop, BOARD_MENU_INSET), limitTop),
   };
+}
+
+/** The same tile, as the same object, for as long as it stays put. */
+function useStableTile(tile: BoardTileBox | null): BoardTileBox | null {
+  const ref = useRef<BoardTileBox | null>(tile);
+  const last = ref.current;
+  if (
+    tile === null
+      ? last !== null
+      : last === null || last.left !== tile.left || last.top !== tile.top || last.size !== tile.size
+  ) {
+    ref.current = tile;
+  }
+  return ref.current;
 }
 
 /**

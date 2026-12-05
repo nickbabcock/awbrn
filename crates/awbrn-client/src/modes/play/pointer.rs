@@ -550,6 +550,10 @@ pub(crate) fn update_proposed_move_path(
             }
         }
 
+        // Crossing the drawn route again closes a loop; the route is cut back
+        // to the earlier visit, as AW does. A route over one tile twice would
+        // also lay two pieces of arrow on it at one depth.
+        let candidate = without_loops(candidate);
         if candidate.last() == Some(&destination) && field_route_cost(field, &candidate).is_some() {
             proposed.drawn_path = candidate.iter().copied().skip(1).collect();
             proposed.path = candidate;
@@ -573,6 +577,19 @@ pub(crate) fn update_proposed_move_path(
         field,
         &mut proposed,
     );
+}
+
+/// `route` with every loop taken out: a tile met again cuts the route back to
+/// where it was first met.
+fn without_loops(route: Vec<Pos>) -> Vec<Pos> {
+    let mut kept: Vec<Pos> = Vec::with_capacity(route.len());
+    for tile in route {
+        match kept.iter().position(|seen| *seen == tile) {
+            Some(first) => kept.truncate(first + 1),
+            None => kept.push(tile),
+        }
+    }
+    kept
 }
 
 /// Aim the lit cargo at the tile the cursor is on.
@@ -628,19 +645,33 @@ fn update_automatic_move_path(
     let mut prefix = Vec::with_capacity(proposed.drawn_path.len() + 1);
     prefix.push(origin);
     prefix.extend(proposed.drawn_path.iter().copied());
-    proposed.path = field_path(field, destination)
-        .and_then(|route| {
-            let endpoint = *prefix.last().unwrap_or(&origin);
-            let endpoint_index = route.iter().position(|position| *position == endpoint)?;
-            let candidate: Vec<_> = prefix
+    let extended = field_path(field, destination).and_then(|route| {
+        let endpoint = *prefix.last().unwrap_or(&origin);
+        let endpoint_index = route.iter().position(|position| *position == endpoint)?;
+        // The way on can come back over the drawn part; that loop is cut, as
+        // it is while drawing.
+        let candidate = without_loops(
+            prefix
                 .iter()
                 .copied()
                 .chain(route.into_iter().skip(endpoint_index + 1))
-                .collect();
-            field_route_cost(field, &candidate).map(|_| candidate)
-        })
-        .or_else(|| field_path(field, destination))
-        .unwrap_or_default();
+                .collect(),
+        );
+        field_route_cost(field, &candidate).map(|_| candidate)
+    });
+    if let Some(route) = extended {
+        // A cut into the drawn part shortens it too, so drawing again goes
+        // on from the route shown.
+        let kept = route[1..]
+            .iter()
+            .zip(&proposed.drawn_path)
+            .take_while(|(shown, drawn)| shown == drawn)
+            .count();
+        proposed.drawn_path.truncate(kept);
+        proposed.path = route;
+    } else {
+        proposed.path = field_path(field, destination).unwrap_or_default();
+    }
 }
 
 #[cfg(test)]
@@ -656,6 +687,129 @@ mod tests {
     use awbrn_map::Dimensions;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_loop_is_cut_back_to_the_first_visit() {
+        let at = |x, y| Pos::new(x, y);
+        assert_eq!(
+            without_loops(vec![
+                at(2, 2),
+                at(3, 2),
+                at(4, 2),
+                at(4, 3),
+                at(3, 3),
+                at(3, 2)
+            ]),
+            [at(2, 2), at(3, 2)]
+        );
+        assert_eq!(
+            without_loops(vec![
+                at(2, 2),
+                at(3, 2),
+                at(3, 3),
+                at(2, 3),
+                at(2, 2),
+                at(1, 2)
+            ]),
+            [at(2, 2), at(1, 2)],
+            "through the start too"
+        );
+        assert_eq!(
+            without_loops(vec![at(0, 0), at(1, 0)]),
+            [at(0, 0), at(1, 0)]
+        );
+    }
+
+    /// Going on from a drawn route without Shift can come back over it too;
+    /// that loop is cut, and the drawn part with it.
+    #[test]
+    fn a_route_on_from_the_drawn_part_drops_the_loop() {
+        let mut app = keyboard_board(8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        press_key(&mut app, KeyCode::Tab);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        for key in [KeyCode::ArrowRight, KeyCode::ArrowDown, KeyCode::ArrowLeft] {
+            press_key(&mut app, key);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .clear_just_pressed(KeyCode::ShiftLeft);
+        }
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            [
+                Pos::new(2, 2),
+                Pos::new(3, 2),
+                Pos::new(3, 3),
+                Pos::new(2, 3)
+            ]
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
+
+        press_key(&mut app, KeyCode::ArrowRight);
+        let proposed = app.world().resource::<ProposedMovePath>();
+        assert_eq!(
+            proposed.path,
+            [Pos::new(2, 2), Pos::new(3, 2), Pos::new(3, 3)]
+        );
+        assert_eq!(proposed.drawn_path, [Pos::new(3, 2), Pos::new(3, 3)]);
+    }
+
+    /// A drawn route that crosses itself is cut back to the earlier visit,
+    /// so no tile of it holds two pieces of arrow.
+    #[test]
+    fn a_drawn_route_crossing_itself_drops_the_loop() {
+        let mut app = keyboard_board(8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        press_key(&mut app, KeyCode::Tab);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        for key in [
+            KeyCode::ArrowRight,
+            KeyCode::ArrowRight,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+        ] {
+            press_key(&mut app, key);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .clear_just_pressed(KeyCode::ShiftLeft);
+        }
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            [
+                Pos::new(2, 2),
+                Pos::new(3, 2),
+                Pos::new(4, 2),
+                Pos::new(4, 3),
+                Pos::new(3, 3)
+            ],
+            "drawn by hand, not the shortest way"
+        );
+
+        press_key(&mut app, KeyCode::ArrowUp);
+        let proposed = app.world().resource::<ProposedMovePath>();
+        assert_eq!(proposed.path, [Pos::new(2, 2), Pos::new(3, 2)]);
+        assert_eq!(proposed.drawn_path, [Pos::new(3, 2)]);
+    }
 
     #[test]
     fn shared_attack_position_survives_invalid_hover_between_targets() {
@@ -799,15 +953,16 @@ mod tests {
         spawn_unit(
             &mut app,
             Pos::new(0, 0),
-            awbrn_types::Unit::Recon,
+            awbrn_types::Unit::Infantry,
             PlayerFaction::OrangeStar,
             true,
             Some(99),
         );
+        // An APC the infantry can board, so the tile has an order on it.
         spawn_unit(
             &mut app,
             Pos::new(1, 0),
-            awbrn_types::Unit::Recon,
+            awbrn_types::Unit::Apc,
             PlayerFaction::OrangeStar,
             true,
             Some(99),
@@ -865,7 +1020,7 @@ mod tests {
         click_tile(&mut app, Pos::new(10, 10));
 
         // Two units into (10, 14), just past the reach of three, and pulled
-        // back onto (10, 13). The zoom out leaves (10, 15) under the pointer.
+        // back onto (10, 13). The zoom out leaves (10, 17) under the pointer.
         app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
             200.0, 266.0,
         ))));
@@ -885,7 +1040,7 @@ mod tests {
             app.world()
                 .resource::<crate::core::view::ViewTransform>()
                 .scale,
-            1.6
+            1.0
         );
         assert_eq!(
             app.world()

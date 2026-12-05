@@ -17,7 +17,7 @@ use awbrn_bevy::world::{
 use awbrn_map::Pos;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod actions;
 pub mod inspect;
@@ -39,10 +39,11 @@ use live::{apply_pending_live_transition, return_to_transport, send_chained_unlo
 use pointer::{aim_drop_at_cursor, claim_unit_drag, update_proposed_move_path};
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
-    SelectionMarks, animate_attack_target_reticle, sync_attack_target_highlights,
-    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
-    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
-    sync_proposed_path_arrows,
+    CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
+    animate_refusal_marks, follow_committed_walk, show_refused_destinations,
+    sync_attack_target_highlights, sync_attack_target_reticle, sync_buildable_site_highlight,
+    sync_destination_ghost, sync_drop_aim_ghost, sync_drop_target_highlights,
+    sync_move_range_highlights, sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -52,7 +53,7 @@ pub(crate) use pointer::handle_play_pointer_gestures;
 pub use production::BuildableSites;
 pub use visuals::{
     AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
+    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +68,9 @@ pub struct SelectedUnit(pub Option<SelectedUnitSelection>);
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct MoveRange {
     pub tiles: HashMap<Pos, u8>,
+    /// Tiles of `tiles` the unit can cross but not stop on: a unit of its own
+    /// army stands there that it can neither join nor board.
+    pub pass_through: HashSet<Pos>,
 }
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -188,6 +192,7 @@ pub struct CanUnload;
 pub(crate) struct EmittedAttackPreview {
     forecast: Option<AttackForecast>,
     attacker: Option<UnitBadge>,
+    target_tile: Option<Pos>,
 }
 
 /// The readiness the page was last told about, so an unchanged turn is not
@@ -247,6 +252,7 @@ pub(crate) struct PlaySelectionState<'w> {
     phase: ResMut<'w, PlayUiPhase>,
     inspected: ResMut<'w, inspect::InspectedUnit>,
     drop: ResMut<'w, DropTargets>,
+    refusals: ResMut<'w, DestinationRefusals>,
 }
 
 type UnitSelectionQueryItem<'a> = (
@@ -407,15 +413,51 @@ fn friendly_unit_at(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, 
 
 fn move_range(
     field: &awvm::query::MoveField,
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
-) -> HashMap<Pos, u8> {
-    field
+) -> MoveRange {
+    let tiles: HashMap<Pos, u8> = field
         .reach()
         .filter(|(position, _)| *position != field.origin())
         .filter(|(position, _)| {
             field.can_stop_at(*position) || friendly_unit_at(*position, unit_selection)
         })
         .filter_map(|(position, cost)| Some((position, u8::try_from(cost).ok()?)))
+        .collect();
+    let pass_through = pass_through_tiles(field, session, index, tiles.keys().copied());
+    MoveRange {
+        tiles,
+        pass_through,
+    }
+}
+
+/// The tiles of a reach the unit can only cross: it cannot stop there, and
+/// no order would end its move there, so the menu a press would open is
+/// empty.
+///
+/// Asked once a selection, of the few tiles in reach that a unit of the same
+/// army stands on, through the session the selection already opened.
+fn pass_through_tiles(
+    field: &awvm::query::MoveField,
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
+    tiles: impl Iterator<Item = Pos>,
+) -> HashSet<Pos> {
+    let legal = session.legal();
+    let dimensions = session.state().board.dimensions();
+    let mut orders = Vec::new();
+    tiles
+        .filter(|tile| !field.can_stop_at(*tile))
+        .filter(|tile| {
+            // Off the board: no tile there to hatch.
+            let Some(cell) = dimensions.cell_index(*tile) else {
+                return false;
+            };
+            orders.clear();
+            legal.orders_at(index, cell, &mut orders);
+            orders.is_empty()
+        })
         .collect()
 }
 
@@ -530,7 +572,7 @@ fn unit_can_delete(session: &awvm::session::Session, index: awvm::session::UnitI
 
 fn clear_selection_state(selection: &mut PlaySelectionState<'_>) {
     selection.selected.0 = None;
-    selection.move_range.tiles.clear();
+    *selection.move_range = MoveRange::default();
     selection.move_field.0 = None;
     selection.attack_targets.approaches.clear();
     selection.pending_destination.0 = None;
@@ -568,11 +610,11 @@ fn select_unit(
     } = selectable;
     let range = field
         .as_ref()
-        .map(|field| move_range(field, unit_selection))
+        .map(|field| move_range(field, &session, index, unit_selection))
         .unwrap_or_default();
     let attack_targets = unit_attack_targets(&session, index, field.as_ref());
     selection.selected.0 = Some(SelectedUnitSelection { entity, origin });
-    selection.move_range.tiles = range;
+    *selection.move_range = range;
     selection.move_field.0 = field;
     selection.attack_targets.approaches = attack_targets;
     selection.pending_destination.0 = None;
@@ -611,14 +653,15 @@ fn confirm_selected_destination(
     *selection.drop = DropTargets::default();
     if destination == selected_unit.origin {
         // A unit that cannot stay here has no orders to offer. Keep it in hand
-        // instead of moving to a menu that would come up empty.
+        // instead of moving to a menu that would come up empty, and say so, as
+        // for any tile it can only pass.
         if !can_act_in_place(
             selected_unit.entity,
             selected_unit.origin,
             selection.move_field.0.as_ref(),
             unit_selection,
         ) {
-            return_to_unit_selected(selection);
+            refuse_destination(destination, selection);
             return;
         }
 
@@ -632,6 +675,16 @@ fn confirm_selected_destination(
     };
     if field.step(destination).is_none() {
         clear_selection_state(selection);
+        return;
+    }
+    // A tile the unit can only pass has no orders to offer. The press was
+    // heard, so it is answered, and the unit stays in hand. The range was
+    // read when the unit was picked up; a blocker that has left since (a move
+    // from another session) leaves the orders to judge the tile.
+    if selection.move_range.pass_through.contains(&destination)
+        && friendly_unit_at(destination, unit_selection)
+    {
+        refuse_destination(destination, selection);
         return;
     }
     let path = if proposed_path.first() == Some(&selected_unit.origin)
@@ -649,6 +702,9 @@ fn confirm_selected_destination(
         return;
     };
 
+    // A press that proposes a destination answers for itself: a refusal an
+    // earlier press left this frame is not this proposal's.
+    selection.refusals.0.clear();
     selection.proposed_path.path = path.clone();
     selection.proposed_path.hovered = Some(destination);
     selection.pending_destination.0 = Some(PendingMoveDestinationSelection {
@@ -663,6 +719,7 @@ fn confirm_selected_destination(
 
 /// Open the orders the unit can give where it stands.
 fn propose_in_place(selected: SelectedUnitSelection, selection: &mut PlaySelectionState<'_>) {
+    selection.refusals.0.clear();
     let path = vec![selected.origin];
     selection.proposed_path.path = path.clone();
     selection.proposed_path.hovered = Some(selected.origin);
@@ -730,6 +787,13 @@ fn selectable_unit_at(
         session,
         index,
     })
+}
+
+/// Turn a destination down: the unit stays in hand with its range, and the
+/// board marks the tile.
+fn refuse_destination(destination: Pos, selection: &mut PlaySelectionState<'_>) {
+    return_to_unit_selected(selection);
+    selection.refusals.0.push(destination);
 }
 
 /// Step back to the unit with its range still shown.
@@ -825,6 +889,8 @@ pub(crate) fn cleanup_play_selection(
     droppable: Query<Entity, With<CanUnload>>,
 ) {
     clear_selection_state(&mut selection);
+    // A refusal not yet shown belongs to the board being left.
+    selection.refusals.0.clear();
     for entity in &marks {
         commands.entity(entity).try_despawn();
     }
@@ -862,7 +928,7 @@ pub struct OfferedActions(pub Vec<UnitActionOption>);
 pub struct CommittedSnapshot {
     pub unit: Entity,
     pub origin: Pos,
-    pub range: HashMap<Pos, u8>,
+    pub range: MoveRange,
     pub attack_targets: HashMap<Pos, Vec<Pos>>,
     pub path: Vec<Pos>,
     pub destination: Pos,
@@ -962,6 +1028,8 @@ impl Plugin for PlayPlugin {
             .init_resource::<EmittedUnitActions>()
             .init_resource::<ReturningTransport>()
             .init_resource::<CommittedCommand>()
+            .init_resource::<CommittedWalk>()
+            .init_resource::<DestinationRefusals>()
             .init_resource::<ReplayAdvanceLock>()
             .init_resource::<review::BoardReview>()
             .init_resource::<review::PendingReviewTransition>()
@@ -1037,7 +1105,12 @@ impl Plugin for PlayPlugin {
                     send_chained_unload,
                     clear_invalid_selection,
                     return_to_transport,
-                    emit_unit_actions.after(CameraSystems::Settle),
+                    // Orders that come back empty turn the destination down.
+                    (
+                        emit_unit_actions.after(CameraSystems::Settle),
+                        show_refused_destinations,
+                    )
+                        .chain(),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     emit_attack_preview,
                     (
@@ -1047,16 +1120,21 @@ impl Plugin for PlayPlugin {
                         sync_drop_target_highlights,
                     ),
                     (
-                        sync_destination_ghost,
-                        sync_drop_aim_ghost
-                            .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
-                    ),
+                        follow_committed_walk,
+                        (
+                            sync_destination_ghost,
+                            sync_drop_aim_ghost
+                                .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                        ),
+                    )
+                        .chain(),
                     sync_proposed_path_arrows
                         .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
                     (
                         sync_attack_target_reticle
                             .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
-                        animate_attack_target_reticle.run_if(resource_exists::<Time>),
+                        (animate_attack_target_reticle, animate_refusal_marks)
+                            .run_if(resource_exists::<Time>),
                     )
                         .chain(),
                     (emit_turn_readiness, apply_pending_live_transition).chain(),
@@ -1326,7 +1404,7 @@ mod tests {
         );
         click_tile(&mut app, Pos::new(2, 2));
         *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
-        let range = app.world().resource::<MoveRange>().tiles.clone();
+        let range = app.world().resource::<MoveRange>().clone();
         app.world_mut().resource_mut::<CommittedCommand>().0 = Some(CommittedSnapshot {
             unit,
             origin: Pos::new(2, 2),
@@ -1366,7 +1444,7 @@ mod tests {
         );
         click_tile(&mut app, Pos::new(2, 2));
         *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
-        let range = app.world().resource::<MoveRange>().tiles.clone();
+        let range = app.world().resource::<MoveRange>().clone();
         let snapshot = CommittedSnapshot {
             unit,
             origin: Pos::new(2, 2),

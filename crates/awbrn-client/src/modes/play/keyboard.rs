@@ -40,8 +40,8 @@ use super::{
     turn_readiness, unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
-use crate::core::view::{ViewTransform, Viewport};
-use crate::features::camera::FocusBoardOn;
+use crate::core::view::Viewport;
+use crate::features::camera::{CameraHeading, FocusBoardOn};
 use crate::features::event_bus::{EndTurnRequested, EventSink};
 use crate::features::input::{BoardProjection, KeyboardCursor};
 use awbrn_bevy::world::GameMap;
@@ -357,7 +357,7 @@ pub(crate) fn follow_keyboard_cursor(
     cursor: Res<KeyboardCursor>,
     game_map: Res<GameMap>,
     viewport: Res<Viewport>,
-    view: Res<ViewTransform>,
+    heading: CameraHeading,
     mut focus: MessageWriter<FocusBoardOn>,
 ) {
     if !cursor.is_changed() {
@@ -367,6 +367,10 @@ pub(crate) fn follow_keyboard_cursor(
         return;
     };
 
+    // Measured from where the camera is heading: a zoom key pressed with the
+    // step starts its flight this frame, and the cursor must be in the view
+    // that flight lands on.
+    let view = heading.destination();
     let target = tile_center_world_position(tile, game_map.as_ref()).to_vec2();
     let half_view = viewport.size * 0.5 * view.world_units_per_pixel().max(f32::EPSILON);
     let margin = Vec2::splat(TILE_SIZE * CURSOR_KEEP_IN_VIEW_TILES);
@@ -381,6 +385,7 @@ pub(crate) fn follow_keyboard_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::view::ViewTransform;
     use crate::features::event_bus::{
         Dismissal, ProductionOptionsChanged, UnitActionsChanged, UnloadCommandRequested,
     };
@@ -484,7 +489,11 @@ mod tests {
         use bevy::input::keyboard::{Key, NativeKey};
 
         let mut app = camera_board();
-        // Over (10, 14) at 2x, and over (10, 15) once zoomed out to 1.6x.
+        // Over (10, 13) at 3x, and over (10, 14) once zoomed out to 2x.
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 3.0,
+        });
         app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
             200.0, 266.0,
         ))));
@@ -502,14 +511,67 @@ mod tests {
             .press(KeyCode::Minus);
         app.update();
 
-        assert_eq!(keyboard_cursor(&app), Some(Pos::new(11, 15)));
-        // Toward (11, 15) at (24, -96), held inside the map and snapped to
-        // device pixels.
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(11, 14)));
+        // Toward (11, 14) at (24, -80), close enough to the edge to follow.
         let view = *app.world().resource::<ViewTransform>();
-        assert_eq!(view.scale, 1.6);
+        assert_eq!(view.scale, 2.0);
         assert!(
-            view.center.abs_diff_eq(Vec2::new(23.75, -74.375), 1e-4),
+            view.center.abs_diff_eq(Vec2::new(24.0, -80.0), 1e-4),
             "{view:?}"
+        );
+    }
+
+    /// A key pressed with a zoom that eases in is followed into the view the
+    /// zoom lands on, not the one it leaves.
+    #[test]
+    fn a_key_with_an_eased_zoom_is_followed_into_the_view_it_lands_on() {
+        use bevy::input::keyboard::{Key, NativeKey};
+
+        let mut app = camera_board();
+        app.insert_resource(crate::features::ReducedMotion(false));
+        let view = ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 1.0,
+        };
+        app.insert_resource(view);
+        let viewport = *app.world().resource::<Viewport>();
+        let over = |tile| {
+            let world = tile_center_world_position(tile, app.world().resource::<GameMap>());
+            view.world_to_viewport(&viewport, world.to_vec2())
+        };
+        let pointer = over(Pos::new(18, 10));
+        app.insert_resource(crate::core::view::PointerPosition(Some(pointer)));
+        sync_test_observation(&mut app);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::ArrowRight,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Equal);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(1));
+        app.update();
+
+        let tile = Pos::new(19, 10);
+        assert_eq!(keyboard_cursor(&app), Some(tile));
+        let landed = *app.world().resource::<ViewTransform>();
+        assert_eq!(landed.scale, 2.0);
+        let target = tile_center_world_position(tile, app.world().resource::<GameMap>()).to_vec2();
+        let half_view = viewport.size * 0.5 / landed.scale;
+        let offset = (target - landed.center).abs();
+        assert!(
+            offset.x < half_view.x && offset.y < half_view.y,
+            "{landed:?} leaves {target} out"
         );
     }
 

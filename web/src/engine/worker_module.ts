@@ -101,7 +101,7 @@ export interface GameInstance {
   replaySeek: (index: number) => Promise<void>;
   replayJump: (index: number) => Promise<void>;
   replaySeekEnd: () => Promise<void>;
-  zoomBy: (factor: number, anchor?: CanvasPoint) => Promise<void>;
+  zoomStep: (steps: number, anchor?: CanvasPoint) => Promise<void>;
   fitBoard: () => Promise<void>;
   zoomTo: (scale: number, tile?: BoardTile) => Promise<void>;
   restoreView: () => Promise<void>;
@@ -552,8 +552,8 @@ export const createGame = async (
       showWaitingJumps();
       app.replay_seek_end();
     },
-    zoomBy: async (factor: number, anchor?: CanvasPoint) => {
-      app.zoom_by(factor, anchor?.x, anchor?.y);
+    zoomStep: async (steps: number, anchor?: CanvasPoint) => {
+      app.zoom_step(steps, anchor?.x, anchor?.y);
     },
     fitBoard: async () => {
       app.fit_board();

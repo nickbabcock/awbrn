@@ -321,6 +321,20 @@ pub struct TurnReadinessChanged {
     pub free_sites: u32,
 }
 
+/// The board turned down a destination the player picked.
+///
+/// No order can end the move on that tile: the unit can cross it but not stop
+/// there, most often because another unit stands on it that it can neither
+/// join nor board. The unit stays in hand and the board marks the tile; this
+/// is for the page to say so in words, to a screen reader as much as anyone.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationRefused {
+    pub x: u8,
+    pub y: u8,
+}
+
 /// The player asked, from the board, to end the turn.
 ///
 /// The board never ends one itself. It reports the key and what was still in
@@ -484,6 +498,15 @@ pub struct AttackForecast {
 pub struct AttackPreviewChanged {
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub forecast: Option<AttackForecast>,
+    /// The tile aimed at, which the forecast stands beside. It is not the
+    /// readout's tile: a finger panning the board moves that, and leaves the
+    /// aim where it was.
+    #[cfg_attr(
+        target_family = "wasm",
+        tsify(optional, type = "{ x: number; y: number }")
+    )]
+    #[serde(default, with = "awbrn_map::xy::option")]
+    pub target_tile: Option<Pos>,
     /// The unit that would fire, so the readout can name the exchange from the
     /// seat the player is sitting in.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
@@ -695,6 +718,10 @@ pub struct ReplayLoadedPlayer {
     pub tag_co_name: Option<String>,
 }
 
+/// A new archive is on the board, and whether it was played in fog.
+///
+/// A native AWBRN archive has no AWBW game or map id, and its roster comes
+/// with the board: it sends zero ids and no players.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -776,4 +803,39 @@ pub(crate) fn emit_map_dimensions(
     sink: Res<EventSink<MapDimensions>>,
 ) {
     sink.emit(compute_map_dimensions(&game_map, view.scale));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The aimed tile goes to the page as the `{x, y}` its declaration
+    /// promises, not as the `[x, y]` pair the rules' own coordinate is
+    /// written as: the forecast stands beside it.
+    #[test]
+    fn the_aimed_tile_goes_to_the_page_as_a_point() {
+        let aimed = AttackPreviewChanged {
+            forecast: None,
+            target_tile: Some(Pos::new(3, 4)),
+            attacker: None,
+        };
+        let sent = serde_json::to_value(&aimed).unwrap();
+        assert_eq!(sent["targetTile"], json!({ "x": 3, "y": 4 }));
+        assert_eq!(
+            serde_json::from_value::<AttackPreviewChanged>(sent).unwrap(),
+            aimed
+        );
+        // Nothing aimed at: the page's type lets the key go unsent.
+        let cleared = AttackPreviewChanged {
+            target_tile: None,
+            ..aimed
+        };
+        let mut unsent = serde_json::to_value(&cleared).unwrap();
+        unsent.as_object_mut().unwrap().remove("targetTile");
+        assert_eq!(
+            serde_json::from_value::<AttackPreviewChanged>(unsent).unwrap(),
+            cleared
+        );
+    }
 }

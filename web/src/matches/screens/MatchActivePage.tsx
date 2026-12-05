@@ -77,7 +77,8 @@ import {
   ViewKey,
   WholeMapOutline,
   formatScale,
-  useBoardView,
+  useBoardFitScale,
+  useBoardScale,
   FirstTouchHint,
   OPENING_SCALE,
   TILE_PX,
@@ -120,9 +121,7 @@ import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconClose, IconMore, IconRefresh, IconReplay } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-
-/** A phone: the board full-bleed, the dock under the thumb. */
-const PHONE_MEDIA = "(max-width: 720px)";
+import { PHONE_QUERY } from "#/ui/layout.ts";
 
 /** Said when a question about the past could not be put to the host at all. */
 const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
@@ -1234,7 +1233,7 @@ function ActiveMatchScreen({
   const inspectedUnit = useGameStore((state) => state.inspectedUnit);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameActions().setProductionOptions;
-  const isPhone = useMediaQuery(PHONE_MEDIA);
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
   const isFullscreenEnabled = useFullscreenEnabled();
   const tableRef = useRef<HTMLDivElement>(null);
@@ -1258,7 +1257,8 @@ function ActiveMatchScreen({
   // Keyed on the map, not the message: a reconnect sends the board again.
   const openView = useOpeningView(runner, layout, `${match.mapId}@${match.mapRevision}`);
   const whole = useWholeMap(runner);
-  const boardView = useBoardView();
+  const boardScale = useBoardScale();
+  const fitScale = useBoardFitScale();
   const { data: catalogEntry } = useQuery(
     mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
   );
@@ -1463,7 +1463,7 @@ function ActiveMatchScreen({
     reviewError !== null;
   const columnNotices = hasNotice ? <VStack xstyle={styles.columnNotice}>{notices}</VStack> : null;
 
-  const tilePx = TILE_PX * (boardView.bv?.scale ?? OPENING_SCALE);
+  const tilePx = TILE_PX * (boardScale ?? OPENING_SCALE);
   const tileClearance = menuClearance(tilePx);
   const ordersClearance = menuClearance(tilePx, unitActions?.options);
   // A new selection is a new menu: it lands (90ms, stepped) and takes the
@@ -1694,7 +1694,7 @@ function ActiveMatchScreen({
         <ImmersiveNoticeLine xstyle={styles.wholeLine} />
       ) : alertsOffer.isOffering ? (
         <TurnAlertsOffer onDismiss={alertsOffer.dismiss} />
-      ) : boardView.bv === null ? (
+      ) : fitScale === null ? (
         <>
           {waiting === null ? (
             <HStack as="span" xstyle={[styles.wholeLine, styles.idleLine]} />
@@ -1716,7 +1716,7 @@ function ActiveMatchScreen({
       ) : whole.isWhole ? (
         <>
           <HStack as="span" xstyle={styles.wholeLine}>
-            <b {...stylex.props(styles.wholeScale)}>{formatScale(boardView.bv?.fitScale ?? 1)}</b>
+            <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale ?? 1)}</b>
             Tap to jump
           </HStack>
           <ViewKey runner={runner} />
@@ -1963,10 +1963,15 @@ function withOpeningFunds(
 }
 
 const styles = stylex.create({
+  // While a resize waits for the engine's next frame, the last frame keeps
+  // its shape, cropped about the middle, rather than being squashed to the
+  // new box. (`none` would draw it a device pixel per CSS pixel.)
   gameCanvas: {
     display: "block",
     width: "100%",
     height: "100%",
+    objectFit: "cover",
+    objectPosition: "center",
     imageRendering: "pixelated",
     outline: "none",
     touchAction: "none",

@@ -297,6 +297,18 @@ fn begin_replay(
                     return;
                 }
             };
+            // The page is told of a new archive, and whether it was played in
+            // fog, however the archive was written. AWBW's game and map ids
+            // and its roster have no native counterpart; the roster comes
+            // with the board.
+            commands.insert_resource(PendingReplayLoadedEvent(ReplayLoaded {
+                game_id: 0,
+                map_id: 0,
+                day: 1,
+                fog: setup.fog_enabled,
+                team_game: setup.players.iter().any(|player| player.team.is_some()),
+                players: Vec::new(),
+            }));
             let map = setup.map.clone();
             commands.insert_resource(
                 crate::modes::replay::presentation::ReplayTransitionSource::new(

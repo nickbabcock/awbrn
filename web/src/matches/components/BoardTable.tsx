@@ -1,20 +1,32 @@
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import type { ReactNode, RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
-import { TILE_PX, useBoardView, type TableLayout } from "#/matches/components/BoardControls.tsx";
+import {
+  boardCanvasMarker,
+  matchLayout,
+  matchType,
+} from "#/matches/components/matchLayout.stylex.ts";
+import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
+import {
+  TILE_PX,
+  useBoardView,
+  useHasBoardView,
+  type TableLayout,
+} from "#/matches/components/BoardControls.tsx";
 
 /**
  * The ink table the board sits on, and the canvas box on it.
  *
  * The DOM sizes the box (`useTableLayout`): `min(table, map at the opening
- * scale)` per axis.
- * The engine fills the box and centers the map in it. On an axis the map fits,
- * a frame sits on the map edge from the first tile row; on a cropped axis the
- * box fades into the table while more map lies that way.
+ * scale)` per axis, in whole device pixels and on the device pixel grid.
+ * The engine fills the box and centers the map in it. Each edge of the map
+ * in the box wears a frame just outside it, with the overhang row above the
+ * first tile row inside it; on each side where more map lies past the box,
+ * the box fades into the table instead. While the board has the keyboard, the
+ * box wears a focus ring.
  *
  * Desktop modes place the docked columns: `dock` puts `side` left of the board
  * and `locator` right of it; `gather` puts both in one column against the rail;
@@ -44,6 +56,7 @@ export function BoardTable({
   side,
   tableRef,
   waiting = null,
+  xstyle,
 }: {
   canvasContainerRef: RefObject<HTMLDivElement | null>;
   /** A panel the player opened over the whole table (the calculator). */
@@ -56,9 +69,16 @@ export function BoardTable({
   side?: ReactNode;
   tableRef: RefObject<HTMLDivElement | null>;
   waiting?: string | null;
+  /** Where the table sits, when it is not a match frame's own table. */
+  xstyle?: stylex.StyleXStyles;
 }) {
   const { box, mode } = layout;
-  const { bv } = useBoardView();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const nudge = useDeviceGridNudge(boxRef);
+  // A phone opens where the engine puts it, so nothing is framed before the
+  // engine reports its view.
+  const framedMap = mode === "phone" ? null : map;
+  const hasBoardView = useHasBoardView();
   const hasColumns = mode === "dock" || mode === "gather";
 
   return (
@@ -69,6 +89,7 @@ export function BoardTable({
         mode === "dock" && styles.dock,
         mode === "gather" && box && styles.gather(box.width, layout.columnWidth),
         mode === "dock" && box && styles.dockColumns(box.width),
+        xstyle,
       ]}
     >
       {hasColumns ? (
@@ -85,19 +106,22 @@ export function BoardTable({
         </aside>
       ) : null}
       <Stack
+        ref={boxRef}
         xstyle={[
           styles.boxWrap,
           box ? styles.boxSize(box.width, box.height) : styles.boxFill,
           mode === "gather" && styles.boxGather,
           mode === "dock" && styles.boxDock,
+          (nudge.x !== 0 || nudge.y !== 0) && styles.nudge(nudge.x, nudge.y),
         ]}
       >
-        <Stack xstyle={styles.box}>
+        <Stack xstyle={[boardCanvasMarker, styles.box]}>
           <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
-          <BoardFades box={box} map={map} scale={layout.scale} />
+          <BoardFades box={box} map={framedMap} scale={layout.scale} />
           {overlay}
         </Stack>
-        <BoardRing box={box} map={map} scale={layout.scale} />
+        <BoardRing box={box} map={framedMap} scale={layout.scale} />
+        <Stack as="span" aria-hidden="true" xstyle={styles.focusRing} />
       </Stack>
       {mode === "dock" ? (
         <aside
@@ -109,7 +133,7 @@ export function BoardTable({
       ) : null}
       {mode === "pending" && notice !== null ? (
         <Stack xstyle={styles.notice}>{notice}</Stack>
-      ) : waiting !== null && bv === null ? (
+      ) : waiting !== null && !hasBoardView ? (
         <Waiting label={waiting} xstyle={styles.waiting} />
       ) : null}
       {floating}
@@ -118,13 +142,53 @@ export function BoardTable({
 }
 
 /**
+ * How far to move the box so its edges land on device pixels, read from where
+ * layout put it.
+ *
+ * Layout centers the box in the table in 64ths of a CSS pixel, which at most
+ * pixel ratios falls between device pixels, and a canvas between them is
+ * resampled. The box's own size is already a whole number of device pixels
+ * (`tableLayout`), so moving its corner onto the grid puts every edge there.
+ * Read after every render: anything that moves the table (a resize, a
+ * scrollbar, a column) renders it again.
+ */
+function useDeviceGridNudge(ref: RefObject<HTMLElement | null>) {
+  const [nudge, setNudge] = useState<Nudge>({ x: 0, y: 0 });
+  const applied = useRef(nudge);
+  applied.current = nudge;
+  const [budget] = useState(() => new MoveBudget());
+  // Read again when a move the budget refused is owed. A frame does not run in
+  // a hidden tab, so the read waits until the tab is shown.
+  const [, setRead] = useState(0);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const bounds = element.getBoundingClientRect();
+    const next = nextNudge(
+      { left: bounds.left + window.scrollX, top: bounds.top + window.scrollY },
+      applied.current,
+      window.devicePixelRatio || 1,
+    );
+    if (next === null || !budget.take()) return;
+    if (budget.isFresh) {
+      requestAnimationFrame(() => {
+        if (budget.refill()) setRead((count) => count + 1);
+      });
+    }
+    setNudge(next);
+  });
+
+  return nudge;
+}
+
+/**
  * What the table is waiting on, as the phone's tile row says it: nothing is
  * drawn over a tile the player may tap. Shown until the engine reports its
  * first view of the board.
  */
 export function WaitingLine({ label }: { label: string }) {
-  const { bv } = useBoardView();
-  if (bv !== null) return null;
+  if (useHasBoardView()) return null;
   return <Waiting label={label} xstyle={styles.waitingLine} />;
 }
 
@@ -140,8 +204,8 @@ function Waiting({ label, xstyle }: { label: string; xstyle: stylex.StyleXStyles
 /**
  * Where the map is drawn in the box, in box pixels, and the box itself.
  *
- * A phone's box fills the table and is never sized by the page (`box` is
- * null), so its size is read from the engine's report of the view instead.
+ * Until the page has sized the box (`box` is null), its size is read from the
+ * engine's report of the view.
  */
 function useMapRect(
   measured: { width: number; height: number } | null,
@@ -192,28 +256,45 @@ function BoardRing({
 }) {
   const rect = useMapRect(measured, map, scale);
   if (rect === null) return null;
-  const { box } = rect;
-  const fitsX = rect.left >= -0.5 && rect.left + rect.width <= box.width + 0.5;
-  const fitsY = rect.top >= -0.5 && rect.top + rect.height <= box.height + 0.5;
-  if (!fitsX && !fitsY) return null;
+  // The overhang row above the first tile row is drawn, tall terrain reaching
+  // into it, so the frame goes round it rather than through it.
+  const overhang = rect.height / rect.map.height;
 
+  const left = rect.left;
+  const top = rect.top - overhang;
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+
+  // The frame is the whole map's, wherever the camera has it, but the box
+  // sits on the table at its opening size, so a zoomed map runs past it. Each
+  // side past the box is cut at the box's edge, where the box fades into the
+  // table; a side in the box keeps its frame and the shadow outside it.
+  const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
   return (
     <Stack
       as="span"
       aria-hidden="true"
       xstyle={[
         styles.ring,
-        fitsX && fitsY ? styles.ringWhole : fitsX ? styles.ringSides : styles.ringEnds,
-        styles.ringAt(
-          fitsX ? rect.left : 0,
-          fitsY ? rect.top : 0,
-          fitsX ? rect.width : box.width,
-          fitsY ? rect.height : box.height,
+        styles.ringAt(left, top, right - left, bottom - top),
+        styles.ringClip(
+          cut(-top),
+          cut(right - rect.box.width),
+          cut(bottom - rect.box.height),
+          cut(-left),
         ),
       ]}
     />
   );
 }
+
+/** How far a map edge may stray past the box and still be in it. */
+const EDGE_SLACK = 0.5;
+/** A side of the frame in the box: nothing of it or its shadow is cut. */
+const OPEN_SIDE = "-100vmax";
+
+/** The width of the focus ring. */
+const RING = spacingVars["--spacing-0-5"];
 
 function BoardFades({
   box,
@@ -226,12 +307,15 @@ function BoardFades({
 }) {
   const rect = useMapRect(box, map, scale);
   if (rect === null) return null;
-  const { view } = rect;
+  const { view, map: tiles } = rect;
+  const tile = rect.width / tiles.width;
+  // A side fades where the frame is cut (`BoardRing`): where more map, or the
+  // overhang row above the first tile row, lies past the box.
   const more = {
-    left: view.x > 0.05,
-    right: view.x + view.width < rect.map.width - 0.05,
-    top: view.y > 0.05,
-    bottom: view.y + view.height < rect.map.height - 0.05,
+    left: view.x * tile > EDGE_SLACK,
+    right: (tiles.width - view.x - view.width) * tile > EDGE_SLACK,
+    top: (view.y + 1) * tile > EDGE_SLACK,
+    bottom: (tiles.height - view.y - view.height) * tile > EDGE_SLACK,
   };
 
   return (["left", "right", "top", "bottom"] as const).map((side) =>
@@ -333,26 +417,35 @@ const styles = stylex.create({
     position: "absolute",
     inset: 0,
   },
+  nudge: (x: number, y: number) => ({
+    transform: `translate(${x}px, ${y}px)`,
+  }),
+  // The ring stands on the map's edge and its shadow is drawn outside it, so
+  // the frame never covers a tile.
   ring: {
     position: "absolute",
     pointerEvents: "none",
     zIndex: 1,
-  },
-  ringWhole: {
     boxShadow: awbrnVars.shadowBoard,
   },
-  ringSides: {
-    borderInlineColor: awbrnVars.ink700,
-    borderInlineStyle: "solid",
-    borderInlineWidth: spacingVars["--spacing-0-5"],
-    marginInline: `calc(-1 * ${spacingVars["--spacing-0-5"]})`,
+  // The board has the keyboard. The box may fill the table, which clips
+  // anything outside it, so the ring is drawn just inside its edge.
+  focusRing: {
+    position: "absolute",
+    inset: 0,
+    zIndex: 2,
+    pointerEvents: "none",
+    outlineColor: awbrnVars.blueOnInk,
+    outlineOffset: `calc(-1 * ${RING})`,
+    outlineStyle: {
+      default: "none",
+      [stylex.when.siblingBefore(":has(canvas:focus-visible)", boardCanvasMarker)]: "solid",
+    },
+    outlineWidth: RING,
   },
-  ringEnds: {
-    borderBlockColor: awbrnVars.ink700,
-    borderBlockStyle: "solid",
-    borderBlockWidth: spacingVars["--spacing-0-5"],
-    marginBlock: `calc(-1 * ${spacingVars["--spacing-0-5"]})`,
-  },
+  ringClip: (top: string, right: string, bottom: string, left: string) => ({
+    clipPath: `inset(${top} ${right} ${bottom} ${left})`,
+  }),
   ringAt: (left: number, top: number, width: number, height: number) => ({
     insetInlineStart: `${left}px`,
     insetBlockStart: `${top}px`,

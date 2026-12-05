@@ -54,6 +54,13 @@ export const matchLayout = stylex.defineConsts({
   locatorDim: "color-mix(in srgb, var(--color-ink-950) 45%, transparent)",
 });
 
+/**
+ * Marks the box a board's canvas is drawn in, so a ring over the box can show
+ * that the canvas has the keyboard: the canvas is drawn edge to edge and has
+ * no room for a ring of its own.
+ */
+export const boardCanvasMarker = stylex.defineMarker();
+
 /** The match screen's type sizes. */
 export const matchType = stylex.defineConsts({
   /** YOU and OUT on a turn-order stamp. */

@@ -2,10 +2,10 @@ use awbrn_client::features::event_bus::player_id_from_js;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
-    DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
-    EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer, MapAssetPathResolver,
-    MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay, PendingEditorMap,
-    PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
+    DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
+    EditorSession, EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer,
+    MapAssetPathResolver, MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay,
+    PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
     PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
     ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayToLoad,
     ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TileSelected,
@@ -63,6 +63,7 @@ pub enum GameEvent {
     UnloadCommandRequested(UnloadCommandRequested),
     DeleteUnitCommandRequested(DeleteUnitCommandRequested),
     UnitActionsChanged(UnitActionsChanged),
+    DestinationRefused(DestinationRefused),
     TurnReadinessChanged(TurnReadinessChanged),
     EndTurnRequested(EndTurnRequested),
     UnitInspectionChanged(UnitInspectionChanged),
@@ -450,6 +451,7 @@ impl BevyApp {
             wasm_sink!(UnloadCommandRequested, UnloadCommandRequested);
             wasm_sink!(DeleteUnitCommandRequested, DeleteUnitCommandRequested);
             wasm_sink!(UnitActionsChanged, UnitActionsChanged);
+            wasm_sink!(DestinationRefused, DestinationRefused);
             wasm_sink!(TurnReadinessChanged, TurnReadinessChanged);
             wasm_sink!(EndTurnRequested, EndTurnRequested);
             wasm_sink!(UnitInspectionChanged, UnitInspectionChanged);
@@ -654,15 +656,17 @@ impl BevyApp {
         });
     }
 
-    /// Zoom by `factor`, keeping the board under the anchor still.
+    /// Step `steps` zoom stops in (positive) or out (negative), keeping the
+    /// board under the anchor still.
     ///
-    /// The anchor is in canvas CSS pixels, and the middle of the canvas when
-    /// either coordinate is absent. The scale stays between the fit scale and
-    /// the maximum that [`BoardView`] reports.
+    /// The stops are the scales that draw each map pixel on a whole number of
+    /// device pixels, from the fit scale to the maximum that [`BoardView`]
+    /// reports. The anchor is in canvas CSS pixels, and the middle of the
+    /// canvas when either coordinate is absent.
     #[wasm_bindgen]
-    pub fn zoom_by(&mut self, factor: f32, anchor_x: Option<f32>, anchor_y: Option<f32>) {
-        self.app.world_mut().write_message(CameraCommand::ZoomBy {
-            factor,
+    pub fn zoom_step(&mut self, steps: i32, anchor_x: Option<f32>, anchor_y: Option<f32>) {
+        self.app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps,
             anchor: anchor_x
                 .zip(anchor_y)
                 .map(|(x, y)| LogicalPx::new(x, y).to_vec2()),
