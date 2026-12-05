@@ -1,14 +1,14 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Text } from "@astryxdesign/core/Text";
-import { HStack } from "@astryxdesign/core/Stack";
-import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack, Stack } from "@astryxdesign/core/Stack";
+import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { momentWords } from "#/matches/components/board_moment.ts";
+import { freshMoment, momentWords } from "#/matches/components/board_moment.ts";
 
 /**
  * The board's one authored moment: a turn beginning, or a power going up,
@@ -24,16 +24,25 @@ export function BoardMoment({ nameOf }: { nameOf?: (playerId: number) => string 
   const moment = useGameStore((state) => state.moment);
   const roster = useGameStore((state) => state.playerRoster);
   const announce = useAnnounce({ hasReplace: true });
+  // A moment marked before this board was put up is not news: it belongs to
+  // the board that was here, or was already seen.
+  const [seenBefore] = useState(() => useGameStore.getState().momentCount);
   const [shown, setShown] = useState<number | null>(null);
-  const count = moment?.count ?? null;
+  const fresh = freshMoment(moment, seenBefore);
+  const words = moment === null ? null : momentWords(moment, roster, nameOf);
+  const latest = useRef(words);
+  latest.current = words;
 
-  // A new moment is shown from the start, over any still showing.
+  // A new moment is shown from the start, over any still showing, and said
+  // once.
   useEffect(() => {
-    if (count === null) return;
-    setShown(count);
-  }, [count]);
+    if (fresh === null) return;
+    setShown(fresh);
+    const said = latest.current?.announcement ?? null;
+    if (said !== null) announce(said);
+  }, [announce, fresh]);
 
-  const isShown = moment !== null && shown === moment.count;
+  const isShown = fresh !== null && shown === fresh;
   useEffect(() => {
     if (!isShown) return;
     const putAway = () => setShown(null);
@@ -45,13 +54,7 @@ export function BoardMoment({ nameOf }: { nameOf?: (playerId: number) => string 
     };
   }, [isShown]);
 
-  const words = moment === null ? null : momentWords(moment, roster, nameOf);
-  const said = words?.announcement ?? null;
-  useEffect(() => {
-    if (said !== null && count !== null) announce(said);
-  }, [announce, count, said]);
-
-  if (!isShown || words === null) return null;
+  if (!isShown || moment === null || words === null) return null;
   const accent = words.factionCode
     ? factionColorVar(words.factionCode, "accent")
     : awbrnVars.textOnInkStrong;
@@ -59,10 +62,15 @@ export function BoardMoment({ nameOf }: { nameOf?: (playerId: number) => string 
     <>
       {moment.kind === "turn" ? (
         <>
-          <i aria-hidden="true" {...stylex.props(styles.sweep, styles.top, styles.army(accent))} />
-          <i
+          <Stack
             aria-hidden="true"
-            {...stylex.props(styles.sweep, styles.bottom, styles.army(accent))}
+            as="span"
+            xstyle={[styles.sweep, styles.top, styles.army(accent)]}
+          />
+          <Stack
+            aria-hidden="true"
+            as="span"
+            xstyle={[styles.sweep, styles.bottom, styles.army(accent)]}
           />
         </>
       ) : null}
@@ -74,7 +82,7 @@ export function BoardMoment({ nameOf }: { nameOf?: (playerId: number) => string 
         onAnimationEnd={() => setShown(null)}
         xstyle={styles.pill}
       >
-        <i {...stylex.props(styles.chip, styles.army(accent))} />
+        <Stack as="span" xstyle={[styles.chip, styles.army(accent)]} />
         <Text color="inherit" type="inherit" xstyle={styles.words}>
           {words.text}
         </Text>
@@ -92,10 +100,10 @@ const sweep = stylex.keyframes({
 
 /** In, held, out: 600 ms in all. */
 const pillMotion = stylex.keyframes({
-  "0%": { opacity: 0, transform: "translateY(-4px)" },
-  "20%": { opacity: 1, transform: "translateY(0)" },
-  "80%": { opacity: 1, transform: "translateY(0)" },
-  "100%": { opacity: 0, transform: "translateY(0)" },
+  "0%": { opacity: 0 },
+  "20%": { opacity: 1 },
+  "80%": { opacity: 1 },
+  "100%": { opacity: 0 },
 });
 
 /** Shown, then not: with less motion nothing moves or fades. */
@@ -108,7 +116,7 @@ const styles = stylex.create({
   sweep: {
     position: "absolute",
     insetInline: 0,
-    blockSize: "4px",
+    blockSize: spacingVars["--spacing-1"],
     pointerEvents: "none",
     transformOrigin: "left center",
     // Over the board's focus ring, which a press on the board just drew.
@@ -143,13 +151,16 @@ const styles = stylex.create({
     paddingInlineEnd: spacingVars["--spacing-3"],
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: awbrnVars.ink900,
-    boxShadow: `0 0 0 1px ${awbrnVars.ink700}`,
+    boxShadow: `0 0 0 ${borderVars["--border-width"]} ${awbrnVars.ink700}`,
     color: awbrnVars.textOnInkStrong,
     pointerEvents: "none",
     animationName: {
       default: pillMotion,
       [pageLayout.reducedMotionMedia]: pillStill,
     },
+    // With less motion the pill is the whole moment, so it stands long
+    // enough to be read. It is still and lets every press through, so the
+    // longer stand delays nothing.
     animationDuration: {
       default: "600ms",
       [pageLayout.reducedMotionMedia]: "1200ms",

@@ -1293,6 +1293,7 @@ mod tests {
             replay: AwbwReplay {
                 games: Vec::new(),
                 turns: Vec::new(),
+                turn_starts: Vec::new(),
             },
             previewed_player: Some(PlayerId::from("7")),
             power_uses: Vec::new(),

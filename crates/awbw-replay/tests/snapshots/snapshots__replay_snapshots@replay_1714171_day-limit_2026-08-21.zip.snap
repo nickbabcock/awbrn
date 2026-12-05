@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1714171_day-limit_2026-08-21.zip
 ---
 {
-  "checksum": "0x7ddc8a2f95cd6394b5b190beb11371ce76ede79495786db58ab5434b4a23fdb8",
+  "checksum": "0x4a1c7a541e5985f7b259dea6833eff79478a73951d248bbb8253c84afd2b850b",
   "file_entries": [
     {
       "data": {

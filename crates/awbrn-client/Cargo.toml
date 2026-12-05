@@ -6,6 +6,11 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+# Bevy's renderer draws the board: brings the material of the sharp view's
+# quad (see sharp_view).
+render = ["bevy/bevy_render", "bevy/bevy_sprite_render"]
+
 [dependencies]
 awbrn-content = { path = "../awbrn-content", features = ["bevy"] }
 awbrn-bevy = { path = "../awbrn-bevy" }

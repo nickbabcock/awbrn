@@ -743,24 +743,25 @@ fn record_frame(frame: &DrawFrame) -> Value {
 /// says nothing of what is drawn: the list draws by z and then id. Each
 /// frame's new nodes, ordered by their words, take the lowest ids free, as
 /// the slots of removed nodes are freed for them; every id the fixture
-/// names is then renumbered, and each frame lists its nodes by id.
-fn canonical(fixture: &Value) -> Value {
+/// names is then renumbered, and each frame lists its nodes by id. Nothing
+/// comes of what is not a fixture, such as a file missing or malformed.
+fn canonical(fixture: &Value) -> Option<Value> {
     let mut fixture = fixture.clone();
-    let id = |value: &Value| value.as_u64().unwrap();
+    let id = |value: &Value| value.as_u64();
     let mut ids: HashMap<u64, u64> = HashMap::new();
     let mut free = BTreeSet::new();
     let mut next = 0;
-    for frame in fixture["frames"].as_array_mut().unwrap() {
-        let changed: Vec<u64> = frame["changed"]
-            .as_array()
-            .unwrap()
-            .iter()
+    for frame in fixture.get_mut("frames")?.as_array_mut()? {
+        let changed: Vec<u64> = (frame.get("changed")?.as_array()?.iter())
             .map(id)
-            .collect();
-        let nodes = frame["nodes"].as_array().unwrap().clone();
-        for change in frame["changes"].as_array_mut().unwrap() {
-            if change["type"] == "remove" {
-                let canonical = ids.remove(&id(&change["id"])).unwrap();
+            .collect::<Option<_>>()?;
+        let nodes = frame.get("nodes")?.as_array()?.clone();
+        if nodes.len() != changed.len() {
+            return None;
+        }
+        for change in frame.get_mut("changes")?.as_array_mut()? {
+            if change.get("type")? == "remove" {
+                let canonical = ids.remove(&id(change.get("id")?)?)?;
                 free.insert(canonical);
                 change["id"] = json!(canonical);
             }
@@ -789,16 +790,17 @@ fn canonical(fixture: &Value) -> Value {
                 .collect::<Vec<_>>()
         );
         // A run of removals is listed by id, as the nodes are.
-        let changes = frame["changes"].as_array_mut().unwrap();
+        let changes = frame.get_mut("changes")?.as_array_mut()?;
         for run in changes.chunk_by_mut(|a, b| a["type"] == "remove" && b["type"] == "remove") {
             run.sort_by_key(|change| change["id"].as_u64());
         }
     }
-    let nodes: BTreeMap<u64, Value> = (fixture["model"]["nodes"].as_object().unwrap().iter())
-        .map(|(raw, words)| (ids[&raw.parse::<u64>().unwrap()], words.clone()))
-        .collect();
-    fixture["model"]["nodes"] = json!(nodes);
-    fixture
+    let model = fixture.get_mut("model")?;
+    let nodes: BTreeMap<u64, Value> = (model.get("nodes")?.as_object()?.iter())
+        .map(|(raw, words)| Some((*ids.get(&raw.parse::<u64>().ok()?)?, words.clone())))
+        .collect::<Option<_>>()?;
+    model["nodes"] = json!(nodes);
+    Some(fixture)
 }
 
 /// What the model holds, keyed by id, for the web applier to end on.
@@ -1008,7 +1010,8 @@ fn the_web_applier_fixture_is_up_to_date() {
         "layout": DrawNode::layout(),
         "frames": frames,
         "model": record_model(app.world().resource::<Model>()),
-    }));
+    }))
+    .expect("the fixture as recorded");
     let mut text = String::new();
     print_json(&fixture, 0, &mut text);
     text.push('\n');
@@ -1026,7 +1029,7 @@ fn the_web_applier_fixture_is_up_to_date() {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     assert!(
-        close(&canonical(&current), &fixture),
+        canonical(&current).is_some_and(|current| close(&current, &fixture)),
         "{} is stale: rerun with AWBRN_UPDATE_FIXTURES=1 and commit it",
         path.display()
     );

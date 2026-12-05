@@ -23,7 +23,7 @@ function bitmap(pixels: Uint8ClampedArray, width = 2, height = 1) {
   };
 }
 
-function harness(delta = 0) {
+function harness(delta = 0, now?: () => number) {
   const made: ImageBitmap[] = [];
   let next = frames(delta);
   const source: ParitySource = {
@@ -36,7 +36,7 @@ function harness(delta = 0) {
     }),
   };
   let clock = 0;
-  const monitor = new ParityMonitor(source, () => (clock += 5));
+  const monitor = new ParityMonitor(source, now ?? (() => (clock += 5)));
   return {
     monitor,
     source,
@@ -191,15 +191,37 @@ describe("ParityMonitor", () => {
     await expect(report).rejects.toThrow("has not drawn");
   });
 
-  it("gives up on a renderer that never draws while no frames come", async () => {
+  it("gives each call waiting on a renderer that never draws its own time", async () => {
     vi.useFakeTimers();
     try {
-      const { monitor, source } = harness();
+      const { monitor, source } = harness(0, () => Date.now());
       vi.mocked(source.snapshot).mockRejectedValue(new ParityNotDrawn());
-      const report = monitor.capture();
-      const refused = expect(report).rejects.toThrow("has not drawn");
-      monitor.onFrame(1, true);
+      // A failure with no call waiting starts no clock.
+      monitor.onFrame(1, false);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS - 100);
+      const first = monitor.capture();
+      let isFirstRefused = false;
+      first.catch(() => (isFirstRefused = true));
+      monitor.onFrame(2, true);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2);
+      const second = monitor.capture();
+      let isSecondRefused = false;
+      second.catch(() => (isSecondRefused = true));
+      monitor.onFrame(3, true);
       // A paused loop draws nothing more.
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2 - 1);
+      expect(isFirstRefused).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(isFirstRefused).toBe(true);
+      await expect(first).rejects.toThrow("has not drawn");
+      expect(isSecondRefused).toBe(false);
+      await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS / 2);
+      await expect(second).rejects.toThrow("has not drawn");
+
+      // A call made once all those are refused is timed again.
+      const third = monitor.capture();
+      monitor.onFrame(4, true);
+      const refused = expect(third).rejects.toThrow("has not drawn");
       await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
       await refused;
     } finally {

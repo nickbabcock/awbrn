@@ -5,8 +5,9 @@
 //! at a pixel ratio of 2 makes 2.5x a resting scale and at 1 makes it not one.
 //! A wheel or a pinch zooms freely while it lasts and settles on the nearest
 //! such scale when it ends; the zoom keys step between them; the whole map is
-//! the largest that fits. Only below one device pixel per texel, where no
-//! whole step is left, does the fit stay fractional.
+//! the largest that fits. The whole map alone may rest between them, at the
+//! exact fit, when the whole step would leave much of the canvas empty or no
+//! whole step is left: it is then drawn resampled (see [`Prescale`]).
 //!
 //! With the scale whole, the world origin snapped to a device pixel puts
 //! every texel edge on one, so a pan moves the board rigidly.
@@ -15,7 +16,7 @@ use crate::core::coords::{
     TILE_SIZE, WorldPos, map_visual_world_size, tile_center_world_position, world_to_tile_grid,
 };
 use crate::core::view::{
-    DEFAULT_CAMERA_SCALE, PointerPosition, ViewTransform, Viewport, viewport_has_area,
+    DEFAULT_CAMERA_SCALE, PointerPosition, Prescale, ViewTransform, Viewport, viewport_has_area,
 };
 use crate::features::event_bus::{BoardView, EventSink, MapDimensions, TileRect, TileSize};
 use crate::features::input::{
@@ -81,7 +82,7 @@ const ZOOM_KEY_MIN_RATIO: f32 = 1.2;
 /// How long a zoom key, the whole map, Back and a settling gesture take.
 const ZOOM_EASE_SECS: f32 = 0.15;
 /// How long a slide to a place on the board takes.
-const PAN_EASE_SECS: f32 = 0.25;
+pub(crate) const PAN_EASE_SECS: f32 = 0.25;
 /// A wheel gesture ends when no wheel event has come for this long.
 const WHEEL_IDLE_SECS: f32 = 0.12;
 /// A gesture that zoomed by more than this (as a log ratio, about 6%; a wheel
@@ -110,6 +111,10 @@ const OVERVIEW_CROP: f32 = TILE_SIZE;
 /// The most of a map's width or height the whole-map view may leave out at
 /// each edge, so a small map is not cropped by a tile.
 const OVERVIEW_CROP_SHARE: f32 = 0.05;
+/// How much larger than the whole-step fit the exact fit must be for the
+/// whole-map view to take it: a tenth, below which the whole step already
+/// fills most of the canvas and keeps every texel exact.
+const OVERVIEW_SHARP_GAIN: f32 = 1.1;
 
 #[derive(Debug, Clone, Copy)]
 struct TouchCameraContact {
@@ -157,7 +162,7 @@ impl FitCeiling {
 ///
 /// Scales are in logical pixels per map pixel; `ratio` device pixels make a
 /// logical one. A resting scale puts a whole number of device pixels under
-/// each map pixel, or is the fit itself when that is below one.
+/// each map pixel, or is the fit itself, which may not.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ZoomLimits {
     /// Device pixels per logical pixel.
@@ -225,6 +230,19 @@ impl ZoomLimits {
             (fits_at(map_size - 2.0 * crop).max(MIN_CAMERA_SCALE) * ratio + REST_TOLERANCE).floor();
         let fit_device = if ceiling == FitCeiling::Opening && cropped_device >= 1.0 {
             fit_device.max(cropped_device)
+        } else {
+            fit_device
+        };
+        // Short of that, a whole step that leaves much of the canvas empty
+        // gives way to the exact fit, drawn resampled (see
+        // `Prescale`): softer by up to a device pixel at each texel edge,
+        // which a map that fills the canvas is worth. A map being drawn
+        // stays whole, where every texel must read.
+        let fit_device = if ceiling == FitCeiling::Opening
+            && raw_device >= 1.0
+            && raw_device >= fit_device * OVERVIEW_SHARP_GAIN
+        {
+            raw_device
         } else {
             fit_device
         };
@@ -500,6 +518,18 @@ fn fly_to(to: ViewTransform, duration: f32, flight: &mut CameraFlight, view: &mu
     }
 }
 
+/// Where the camera is heading: the end of its flight, or where it stands
+/// when it is not moving. A focus is measured from here, so whether one
+/// would move the view is too.
+pub(crate) fn camera_destination(world: &World) -> Option<ViewTransform> {
+    let view = world.get_resource::<ViewTransform>()?;
+    Some(
+        world
+            .get_resource::<CameraFlight>()
+            .map_or(*view, |flight| flight.destination(view)),
+    )
+}
+
 /// Send the camera to `target` at the scale it is heading for, sliding there
 /// when `ease` and landing this frame otherwise.
 fn head_for(target: Vec2, ease: bool, flight: &mut CameraFlight, view: &mut ViewTransform) {
@@ -536,6 +566,10 @@ pub enum CameraCommand {
     /// past the map the same way, landing this frame unless `ease`. Reduced
     /// motion lands it either way.
     Focus { world: Vec2, ease: bool },
+    /// Bring `world` into view as [`Self::Focus`] does, sliding there over
+    /// `secs`, as a replay played faster follows its actions faster. Zero
+    /// lands it this frame, and so does reduced motion.
+    Follow { world: Vec2, secs: f32 },
     /// Go back to the view the last [`Self::FitBoard`] or [`Self::ZoomTo`]
     /// left. Nothing happens when there is none.
     RestoreView,
@@ -547,22 +581,40 @@ pub enum CameraCommand {
 }
 
 /// What a board opens on, when the mode has something better than where the
-/// camera stands, such as the player's own army: the places to frame, which
-/// the first [`CameraCommand::OpenView`] frames at the scale it opens at.
-/// Dropped with the board.
+/// camera stands, such as the player's own army.
+///
+/// The places are framed at once at the scale the camera has, and again by
+/// a [`CameraCommand::OpenView`] at the scale it opens at, unless anything
+/// else has moved the camera first: once the player has looked somewhere,
+/// that is where an opening leaves the view. Dropped with the board.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub(crate) struct BoardHome {
     places: Option<Vec<Vec2>>,
-    /// The board has opened, so a home named now is too late to open on.
+    /// The places are named and not yet framed.
+    fresh: bool,
+    /// The board has been opened or moved, so an opening keeps its center.
     opened: bool,
 }
 
 impl BoardHome {
-    /// Open on `places`, unless the board has already opened.
+    /// Frame `places` now, and as the board opens.
     pub(crate) fn open_on(&mut self, places: Vec<Vec2>) {
-        if !self.opened {
-            self.places = Some(places);
-        }
+        self.places = Some(places);
+        self.fresh = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn places(&self) -> Option<&[Vec2]> {
+        self.places.as_deref()
+    }
+
+    /// The view has been taken somewhere else, by the player or the board:
+    /// forget the places, and leave the view where it is when it opens.
+    pub(crate) fn settle(&mut self) {
+        *self = BoardHome {
+            opened: true,
+            ..BoardHome::default()
+        };
     }
 }
 
@@ -628,6 +680,9 @@ struct ViewToRestore(Option<ViewTransform>);
 struct HeldCameraRequests {
     commands: Vec<CameraCommand>,
     focus: Option<FocusBoardOn>,
+    /// The last opening asked for, with the board it was asked for, which
+    /// waits for that board and is dropped with it.
+    opening: Option<(u32, f32)>,
 }
 
 /// The last [`BoardView`] sent, so an unchanged view is not sent again.
@@ -1122,11 +1177,32 @@ fn apply_camera_commands(
     mut gesture: ResMut<ZoomGesture>,
     mut view_to_restore: ResMut<ViewToRestore>,
     mut home: ResMut<BoardHome>,
+    drag: Option<Res<CameraDrag>>,
+    load: crate::loading::BoardLoad,
     mut view: ResMut<ViewTransform>,
 ) {
-    held.commands.extend(requests.read().copied());
-    if held.commands.is_empty() || viewport.is_empty() {
+    for request in requests.read().copied() {
+        match request {
+            CameraCommand::OpenView { scale } => {
+                held.opening = Some((load.board_asked_for(), scale));
+            }
+            request => held.commands.push(request),
+        }
+    }
+    if viewport.is_empty() {
         return;
+    }
+    // An opening asked for as a board loads is that board's, and waits for
+    // it: shown on the board being left, it would open nothing. One whose
+    // board was itself replaced before it arrived has nothing to open.
+    if !load.is_pending()
+        && let Some((board, scale)) = held.opening.take()
+        && board == load.board()
+    {
+        held.commands.insert(0, CameraCommand::OpenView { scale });
+    }
+    if drag.is_some_and(|drag| drag.active) || gesture.start.is_some() {
+        home.settle();
     }
     let viewport = viewport.as_ref();
     let game_map = game_map.as_ref();
@@ -1136,6 +1212,9 @@ fn apply_camera_commands(
     for request in std::mem::take(&mut held.commands) {
         // What a jump leaves is where the camera was heading.
         let current = flight.destination(&view);
+        if !matches!(request, CameraCommand::OpenView { .. }) {
+            home.settle();
+        }
         match request {
             CameraCommand::ZoomStep { steps, anchor } => {
                 step_zoom(
@@ -1189,6 +1268,19 @@ fn apply_camera_commands(
                 let target = focus_from(current.center, world, game_map, viewport, current.scale);
                 head_for(target, ease && !reduced_motion.0, &mut flight, &mut view);
             }
+            CameraCommand::Follow { world, secs } => {
+                let center = focus_from(current.center, world, game_map, viewport, current.scale);
+                let secs = if reduced_motion.0 || !secs.is_finite() {
+                    0.0
+                } else {
+                    secs.max(0.0)
+                };
+                let to = ViewTransform {
+                    center,
+                    scale: current.scale,
+                };
+                fly_to(to, secs, &mut flight, &mut view);
+            }
             CameraCommand::RestoreView => {
                 let Some(pose) = view_to_restore.0.take() else {
                     continue;
@@ -1207,11 +1299,10 @@ fn apply_camera_commands(
                 flight.0 = None;
                 *gesture = ZoomGesture::default();
                 let scale = limits.nearest_rest(scale);
-                let opening = !std::mem::replace(&mut home.opened, true);
-                let framed = home
-                    .places
-                    .take()
+                let opening = !home.opened;
+                let framed = std::mem::take(&mut home.places)
                     .and_then(|places| frame_places(&places, viewport.size / scale));
+                home.settle();
                 // Once the board has opened only the scale changes: a turn
                 // that ends leaves the view where the player was looking.
                 let center = match framed {
@@ -1221,6 +1312,23 @@ fn apply_camera_commands(
                 };
                 *view = ViewTransform { scale, center };
             }
+        }
+    }
+
+    // A home named since is framed now at the scale the camera has, cut
+    // rather than flown: the board is only now in place to look at.
+    if std::mem::take(&mut home.fresh) {
+        flight.0 = None;
+        let framed = home
+            .places
+            .as_deref()
+            .and_then(|places| frame_places(places, viewport.size / view.scale));
+        if let Some(framed) = framed {
+            view.center = focus_within_map(framed, game_map, viewport, view.scale);
+        }
+        // A board that has already opened has no opening left to frame it.
+        if home.opened {
+            home.places = None;
         }
     }
 }
@@ -1244,6 +1352,7 @@ fn keep_scale_at_or_above_fit(
 }
 
 /// The last focus request, kept until the viewport has area to frame it in.
+#[allow(clippy::too_many_arguments)]
 fn accept_focus_requests(
     mut requests: MessageReader<FocusBoardOn>,
     mut held: ResMut<HeldCameraRequests>,
@@ -1251,10 +1360,12 @@ fn accept_focus_requests(
     game_map: Option<Res<GameMap>>,
     viewport: Res<Viewport>,
     mut flight: ResMut<CameraFlight>,
+    mut home: ResMut<BoardHome>,
     mut view: ResMut<ViewTransform>,
 ) {
     if let Some(request) = requests.read().last() {
         held.focus = Some(*request);
+        home.settle();
     }
     if viewport.is_empty() {
         return;
@@ -1509,6 +1620,29 @@ fn snap_camera_to_device_pixels(
     }
 }
 
+/// Draw the board resampled while it rests at a scale between whole
+/// device pixels, which only the whole map does. On the way there and away
+/// the board is drawn straight, as every zoom passes such scales.
+fn choose_prescale(
+    viewport: Res<Viewport>,
+    view: Res<ViewTransform>,
+    flight: Res<CameraFlight>,
+    gesture: Res<ZoomGesture>,
+    mut prescale: ResMut<Prescale>,
+) {
+    let resting = flight.0.is_none_or(|flight| !flight.changes_scale()) && gesture.start.is_none();
+    let next = if resting {
+        Prescale::for_scale(view.scale, &viewport)
+    } else {
+        Prescale(0)
+    };
+    prescale.set_if_neq(next);
+}
+
+fn draw_straight(mut prescale: ResMut<Prescale>) {
+    prescale.set_if_neq(Prescale(0));
+}
+
 /// Tell the page what the camera shows, once a frame at most and only on change.
 fn emit_board_view(
     viewport: Res<Viewport>,
@@ -1551,7 +1685,9 @@ fn forget_board_views(
     *home = BoardHome::default();
     *drag = CameraDrag::default();
     sent.0 = None;
-    *held = HeldCameraRequests::default();
+    // Only an opening is kept, which was asked for the board to come.
+    held.focus = None;
+    held.commands.clear();
     // A move or a gesture on the board being left would carry on, or settle,
     // on the next.
     flight.0 = None;
@@ -1622,6 +1758,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<CameraDrag>()
             .init_resource::<BoardHome>()
             .init_resource::<ReducedMotion>()
+            .init_resource::<Prescale>()
             .init_resource::<ViewToRestore>()
             .init_resource::<SentBoardView>()
             .init_resource::<HeldCameraRequests>()
@@ -1678,6 +1815,14 @@ impl Plugin for CameraPlugin {
                 ),
             )
             .add_systems(OnExit(crate::core::AppState::InGame), forget_board_views)
+            .add_systems(OnExit(crate::core::AppState::InGame), draw_straight)
+            .add_systems(
+                Update,
+                choose_prescale
+                    .run_if(in_state(crate::core::AppState::InGame))
+                    .after(PointerSet::Consume)
+                    .after(CameraSystems::Settle),
+            )
             .add_systems(
                 Update,
                 emit_board_view
@@ -2162,16 +2307,12 @@ mod tests {
             }
         );
 
-        // Opening again, as a turn ends, changes only the scale; a home named
-        // once the board has opened is too late.
+        // Opening again, as a turn ends, changes only the scale.
         let looking = Vec2::new(100.0, -50.0);
         app.insert_resource(ViewTransform {
             center: looking,
             scale: 2.0,
         });
-        app.world_mut()
-            .resource_mut::<BoardHome>()
-            .open_on(vec![Vec2::new(-300.0, 300.0)]);
         send(&mut app, CameraCommand::OpenView { scale: 3.0 });
         assert_eq!(
             camera_pose(&mut app),
@@ -2179,6 +2320,119 @@ mod tests {
                 center: looking,
                 scale: 3.0,
             }
+        );
+    }
+
+    #[test]
+    fn an_opening_asked_for_as_a_board_loads_waits_for_that_board() {
+        use crate::loading::{BoardLoading, PendingGameStart};
+        let opened_on = |loads: usize| {
+            let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+            app.init_resource::<SentBoardView>()
+                .init_resource::<SnappedCenter>()
+                .init_resource::<TouchCameraState>()
+                .init_resource::<CameraDrag>()
+                .init_resource::<BoardLoading>();
+            let looking = ViewTransform {
+                center: Vec2::new(100.0, -50.0),
+                scale: 2.0,
+            };
+            app.insert_resource(looking);
+            // The page has handed a board over, which has not been noticed
+            // yet, and asked for its opening.
+            app.insert_resource(PendingGameStart(1));
+            send(&mut app, CameraCommand::OpenView { scale: 3.0 });
+            assert_eq!(camera_pose(&mut app), looking);
+
+            // The board starts loading, as many times as it is asked for,
+            // the board being left is let go of, and the last one arrives.
+            app.world_mut().remove_resource::<PendingGameStart>();
+            for _ in 0..loads {
+                app.world_mut().resource_mut::<BoardLoading>().begin();
+            }
+            app.update();
+            assert_eq!(camera_pose(&mut app), looking);
+            app.world_mut()
+                .run_system_cached(forget_board_views)
+                .unwrap();
+            app.world_mut().resource_mut::<BoardLoading>().finish();
+            app.insert_resource(test_view(1.0));
+            app.update();
+            camera_pose(&mut app)
+        };
+        // A match sent again before its board arrives is loaded again as
+        // that same board, and starts once.
+        assert_eq!(opened_on(1), test_view(3.0));
+        // A different board asked for before the first arrived: the opening
+        // was the first's, and opens nothing.
+        assert_eq!(opened_on(2), test_view(1.0));
+    }
+
+    #[test]
+    fn a_home_is_framed_at_once_and_again_by_an_opening_unless_the_view_moved_first() {
+        let corner = vec![Vec2::new(-300.0, 300.0), Vec2::new(-200.0, 200.0)];
+        let new_board = || {
+            let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+            app.world_mut()
+                .resource_mut::<BoardHome>()
+                .open_on(corner.clone());
+            app.update();
+            app
+        };
+        // Named before the page opens the board, the home is framed at the
+        // scale the camera has, and again at the opening's.
+        let mut app = new_board();
+        assert_eq!(camera_pose(&mut app).center, Vec2::new(-220.0, 250.0));
+        send(&mut app, CameraCommand::OpenView { scale: 1.0 });
+        assert_eq!(
+            camera_pose(&mut app),
+            ViewTransform {
+                center: Vec2::new(-120.0, 178.0),
+                scale: 1.0,
+            }
+        );
+
+        // A board loaded again, as after a reconnect, that the player looks
+        // around before the page opens it: the opening, as a turn ends, keeps
+        // where they looked.
+        let mut app = new_board();
+        send(
+            &mut app,
+            CameraCommand::CenterOn {
+                tile: Pos::new(30, 20),
+                ease: false,
+            },
+        );
+        let looking = camera_pose(&mut app).center;
+        assert_ne!(looking, Vec2::new(-220.0, 250.0));
+        send(&mut app, CameraCommand::OpenView { scale: 3.0 });
+        assert_eq!(
+            camera_pose(&mut app),
+            ViewTransform {
+                center: keep_center_on_map(
+                    looking,
+                    &test_map(40, 40),
+                    &test_viewport(400, 300),
+                    3.0
+                ),
+                scale: 3.0,
+            }
+        );
+
+        // And so for a drag.
+        let mut app = new_board();
+        app.insert_resource(CameraDrag::held());
+        app.update();
+        app.insert_resource(CameraDrag::default());
+        send(&mut app, CameraCommand::OpenView { scale: 3.0 });
+        assert_eq!(
+            camera_pose(&mut app).center,
+            keep_center_on_map(
+                Vec2::new(-220.0, 250.0),
+                &test_map(40, 40),
+                &test_viewport(400, 300),
+                3.0
+            )
         );
     }
 
@@ -2236,6 +2490,78 @@ mod tests {
         app.update();
         assert_eq!(goal(&app), Some(eased));
         assert_eq!(camera_pose(&mut app).center, framed);
+    }
+
+    #[test]
+    fn a_replay_follow_measures_from_where_the_camera_is_heading() {
+        let game_map = test_map(40, 40);
+        let far = Pos::new(30, 30);
+        let far_world = tile_center_world_position(far, &game_map).to_vec2();
+        let mut app = camera_command_app(test_viewport(320, 320), game_map);
+        app.insert_resource(ReducedMotion(false));
+        let follows = |app: &mut App, tile: Pos| {
+            let before = app.world().resource::<Messages<CameraCommand>>().len();
+            crate::modes::replay::beats::follow_tiles(&[tile], true, app.world_mut());
+            app.world().resource::<Messages<CameraCommand>>().len() > before
+        };
+
+        assert!(follows(&mut app, far), "the far corner is off screen");
+        app.update();
+        assert!(goal(&app).is_some(), "the camera is on its way");
+        // Still far from the view, but where the camera is going: no second
+        // slide for the next action there to wait for.
+        assert!(camera_pose(&mut app).center.distance(far_world) > 160.0);
+        assert!(!follows(&mut app, far));
+        // An action away from where it is going is followed.
+        assert!(follows(&mut app, Pos::new(2, 2)));
+    }
+
+    #[test]
+    fn a_follow_slides_for_as_long_as_it_is_asked_to() {
+        let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
+        let to = Vec2::new(64.0, -32.0);
+        send(
+            &mut app,
+            CameraCommand::Follow {
+                world: to,
+                secs: PAN_EASE_SECS * 0.5,
+            },
+        );
+        assert_eq!(goal(&app), Some(to));
+        let flight = app.world().resource::<CameraFlight>().0.unwrap();
+        assert_eq!(flight.duration, PAN_EASE_SECS * 0.5);
+        // Where the camera is heading is where it will be.
+        assert_eq!(
+            camera_destination(app.world()).map(|pose| pose.center),
+            Some(to)
+        );
+        assert_ne!(camera_pose(&mut app).center, to);
+
+        // At no length, or with less motion, it lands at once.
+        let back = Vec2::new(-16.0, 16.0);
+        send(
+            &mut app,
+            CameraCommand::Follow {
+                world: back,
+                secs: 0.0,
+            },
+        );
+        assert_eq!(goal(&app), None);
+        assert_eq!(camera_pose(&mut app).center, back);
+        app.insert_resource(ReducedMotion(true));
+        send(
+            &mut app,
+            CameraCommand::Follow {
+                world: to,
+                secs: PAN_EASE_SECS,
+            },
+        );
+        assert_eq!(goal(&app), None);
+        assert_eq!(camera_pose(&mut app).center, to);
+        assert_eq!(
+            camera_destination(app.world()).map(|pose| pose.center),
+            Some(to)
+        );
     }
 
     #[test]
@@ -3005,17 +3331,35 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_map_rests_at_the_largest_whole_device_scale_that_fits() {
+    fn the_whole_map_rests_at_a_whole_device_scale_or_the_exact_fit() {
         // 27×21 tiles draw 432×352; 663×600 fits them at about 1.53x.
         let canvas = Vec2::new(663.0, 600.0);
+        let exact = 663.0 / 432.0;
         let fit = |ratio, ceiling| limits_at(canvas, ratio, (27, 21), ceiling).fit;
-        assert_eq!(fit(1.0, FitCeiling::Opening), 1.0);
+        // One device pixel would leave a third of the canvas empty: the
+        // exact fit it is, drawn resampled.
+        assert_eq!(fit(1.0, FitCeiling::Opening), exact);
         // At 1.25 it fits at one device pixel, 0.8x, and two, 1.6x, leave
         // out 14 logical pixels at each side, under a tile: 1.6x it is.
         assert_eq!(fit(1.25, FitCeiling::Opening), 1.6);
-        assert_eq!(fit(1.5, FitCeiling::Opening), 2.0 / 1.5);
+        assert_eq!(fit(1.5, FitCeiling::Opening), exact);
+        // Three device pixels, 1.5x, fill all but 2% of it.
         assert_eq!(fit(2.0, FitCeiling::Opening), 1.5);
-        assert_eq!(fit(3.0, FitCeiling::Opening), 4.0 / 3.0);
+        assert_eq!(fit(3.0, FitCeiling::Opening), exact);
+        // A map being drawn keeps every texel whole.
+        assert_eq!(fit(1.0, FitCeiling::Maximum), 1.0);
+        assert_eq!(fit(1.5, FitCeiling::Maximum), 2.0 / 1.5);
+        let limits = limits_at(canvas, 1.0, (27, 21), FitCeiling::Opening);
+        assert!(limits.is_at_rest(exact));
+        // The exact fit is the bottom of the ladder: the keys, a wheel and a
+        // pinch leave it for the whole stops above it and come back to it.
+        assert_eq!(limits.key_stops()[..3], [exact, 2.0, 3.0]);
+        assert_eq!(limits.step(exact, 1), 2.0);
+        assert_eq!(limits.step(2.0, -1), exact);
+        assert_eq!(limits.settle(exact, exact * 1.1), 2.0);
+        assert_eq!(limits.settle(2.0, 1.8), exact);
+        assert_eq!(limits.nearest_rest(1.2), exact);
+        assert_eq!(limits.nearest_rest(1.9), 2.0);
 
         // Below one device pixel per map pixel no whole step is left, and
         // the fit is exact.
@@ -3366,6 +3710,53 @@ mod tests {
         assert_eq!(goal(&app), None);
         let landed = end.world_to_viewport(&viewport, held);
         assert!(landed.abs_diff_eq(anchor, 0.5), "{landed} != {anchor}");
+    }
+
+    #[test]
+    fn the_whole_map_is_drawn_resampled_only_while_it_rests_between_whole_scales() {
+        // 40×41 tiles in 1000×800 fit at about 1.22 device pixels a map
+        // pixel, which one would leave a fifth of the canvas empty at.
+        let viewport = test_viewport(1000, 800);
+        let mut app = in_game_camera_app(viewport);
+        let prescale = |app: &App| app.world().resource::<Prescale>().0;
+        assert_eq!(prescale(&app), 0);
+
+        send(&mut app, CameraCommand::FitBoard);
+        assert_eq!(prescale(&app), 0, "on its way there it is drawn straight");
+        advance(&mut app, ZOOM_EASE_SECS);
+        let fit = camera_pose(&mut app).scale;
+        assert!((fit - 800.0 / 656.0).abs() < 1e-4, "{fit}");
+        assert_eq!(prescale(&app), 1);
+
+        send(
+            &mut app,
+            CameraCommand::ZoomStep {
+                steps: 1,
+                anchor: None,
+            },
+        );
+        assert_eq!(prescale(&app), 0);
+        advance(&mut app, ZOOM_EASE_SECS);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+        assert_eq!(prescale(&app), 0);
+
+        send(
+            &mut app,
+            CameraCommand::ZoomStep {
+                steps: -1,
+                anchor: None,
+            },
+        );
+        advance(&mut app, ZOOM_EASE_SECS);
+        assert_eq!(camera_pose(&mut app).scale, fit);
+        assert_eq!(prescale(&app), 1);
+
+        // Leaving the game draws the next board straight until it rests.
+        app.world_mut()
+            .resource_mut::<NextState<crate::core::AppState>>()
+            .set(crate::core::AppState::Menu);
+        app.update();
+        assert_eq!(prescale(&app), 0);
     }
 
     #[test]

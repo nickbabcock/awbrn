@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1699315_missle-bomb_2026-07-28.zip
 ---
 {
-  "checksum": "0xc1c229a0a56580d294c4d4e108ce359e7d17cb8de059eca16455dc6c94da9d6c",
+  "checksum": "0x6ba8be7dffd7c82651dd596fd34bdcd072b0da716e71dd8ecb3734c486e16ac0",
   "file_entries": [
     {
       "data": {

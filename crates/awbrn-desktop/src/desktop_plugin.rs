@@ -1,4 +1,5 @@
 use crate::web_asset_plugin::WebMapAssetPathResolver;
+use awbrn_client::sharp_view::{SharpViewCamera, SharpViewPlugin};
 use awbrn_client::{
     AwbrnPlugin, BoardCamera, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot,
     ProductionOptionsChanged, ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
@@ -21,6 +22,8 @@ impl Plugin for AwbrnDesktopPlugin {
         )
         .add_plugins(AwbrnPlugin::new(Arc::new(WebMapAssetPathResolver)))
         .register_required_components_with::<BoardCamera, Msaa>(|| Msaa::Off)
+        .register_required_components_with::<SharpViewCamera, Msaa>(|| Msaa::Off)
+        .add_plugins(SharpViewPlugin)
         .insert_resource(EventSink::<NewDay>::new(|e| {
             info!("New Day: Day {}", e.day);
         }))

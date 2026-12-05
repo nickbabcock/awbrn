@@ -118,6 +118,13 @@ pub fn power_ring_length() -> Duration {
     POWER_RING_FRAME * POWER_RING.len() as u32
 }
 
+/// How long a flipbook that plays for `length` at [`EFFECT_FRAME`] a frame
+/// plays quickened `pace` times: each frame it still shows, whole.
+pub fn quickened_length(length: Duration, pace: u32) -> Duration {
+    let frames = u32::try_from(length.as_nanos() / EFFECT_FRAME.as_nanos()).unwrap_or(u32::MAX);
+    EFFECT_FRAME * frames.div_ceil(pace.max(1))
+}
+
 pub fn spark_length() -> Duration {
     EFFECT_FRAME * SPARK.len() as u32
 }
@@ -214,6 +221,10 @@ pub struct BoardEffect {
     elapsed: Duration,
     /// The board clock when the effect began, which its age is read from.
     born: Duration,
+    /// How many of its frames a flipbook steps each frame time: more than
+    /// one plays it that much faster by leaving frames out, each frame it
+    /// does show as long as ever.
+    stride: u32,
 }
 
 impl BoardEffect {
@@ -228,6 +239,7 @@ impl BoardEffect {
             travel: Duration::ZERO,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
+            stride: 1,
         }
     }
 
@@ -251,6 +263,7 @@ impl BoardEffect {
             travel: Duration::ZERO,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
+            stride: 1,
         }
     }
 
@@ -266,7 +279,22 @@ impl BoardEffect {
             travel,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
+            stride: 1,
         }
+    }
+
+    /// The flipbook played `pace` times as fast, by showing every `pace`th
+    /// frame for the usual frame time: no frame is drawn between two, and
+    /// the last one shown gets its whole time.
+    pub fn quickened(mut self, pace: u32) -> Self {
+        let pace = pace.max(1);
+        let shown = u32::try_from(self.frames.len())
+            .unwrap_or(u32::MAX)
+            .div_ceil(pace);
+        self.stride = pace;
+        self.lifetime = self.frame_time * shown;
+        self.travel /= pace;
+        self
     }
 
     /// Start part-way in, for an effect that was due before the frame that
@@ -288,7 +316,8 @@ impl BoardEffect {
     }
 
     pub fn frame(&self) -> UiFrame {
-        let index = (self.elapsed.as_nanos() / self.frame_time.as_nanos().max(1)) as usize;
+        let step = self.elapsed.as_nanos() / self.frame_time.as_nanos().max(1);
+        let index = (step as usize).saturating_mul(self.stride as usize);
         self.frames[index.min(self.frames.len() - 1)]
     }
 
@@ -520,6 +549,39 @@ mod tests {
         assert_eq!(at(149).frame(), UiFrame::EffectsHit2);
         assert!(!at(149).is_over());
         assert!(at(150).is_over());
+    }
+
+    #[test]
+    fn a_quickened_flipbook_leaves_frames_out_rather_than_blending_them() {
+        let effect = BoardEffect::flipbook(explosion_frames(UnitDomain::Ground), Vec2::ZERO);
+        let quick = effect.clone().quickened(2);
+        let at = |ms| quick.clone().started(Duration::from_millis(ms));
+        let frames = explosion_frames(UnitDomain::Ground);
+        assert_eq!(at(0).frame(), frames[0]);
+        assert_eq!(at(49).frame(), frames[0]);
+        assert_eq!(
+            at(50).frame(),
+            frames[2],
+            "a frame shows for 50 ms, as ever"
+        );
+        assert_eq!(
+            at(50).frame(),
+            effect.started(EFFECT_FRAME * EXPLOSION_PEAK_FRAME).frame(),
+            "the peak shows where the halved beat commits"
+        );
+        assert!(!at(249).is_over());
+        assert!(at(250).is_over(), "half the explosion's length");
+
+        // A spark of three frames shows its first and its last, each whole.
+        let spark = BoardEffect::flipbook(&SPARK, Vec2::ZERO).quickened(2);
+        let at = |ms| spark.clone().started(Duration::from_millis(ms));
+        assert_eq!(at(50).frame(), UiFrame::EffectsHit2);
+        assert!(!at(99).is_over());
+        assert!(at(100).is_over());
+        assert_eq!(
+            quickened_length(spark_length(), 2),
+            Duration::from_millis(100)
+        );
     }
 
     #[test]

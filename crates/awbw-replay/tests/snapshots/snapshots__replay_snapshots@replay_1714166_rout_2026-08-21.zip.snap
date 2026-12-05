@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1714166_rout_2026-08-21.zip
 ---
 {
-  "checksum": "0x0728706516a585d31b01dbf7764e90e028db2f9154bdac5bada01402c6578d66",
+  "checksum": "0x789f9e56b065e33b71875d2ed0df121a97575c933bbf9da275aa4c306c324b9f",
   "file_entries": [
     {
       "data": {

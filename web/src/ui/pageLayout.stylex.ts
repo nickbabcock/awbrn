@@ -27,6 +27,18 @@ export const pageLayout = stylex.defineConsts({
   belowRailMedia: "@media (max-width: 1180px)",
   tabletMedia: "@media (min-width: 721px) and (max-width: 1180px)",
   phoneMedia: "@media (max-width: 720px)",
+  /**
+   * A phone, split three ways that never overlap and leave no gap, for a
+   * style that differs between them (StyleX does not keep overlapping
+   * queries in the order they are written): on its side, shorter than
+   * 500px, as narrow as a phone, with the tab bar, or wider, without it; and
+   * upright, which is any other phone width.
+   */
+  uprightPhoneMedia:
+    "@media (width <= 720px) and (orientation: portrait), (width <= 720px) and (height >= 500px)",
+  sidewaysPhoneMedia: "@media (orientation: landscape) and (height < 500px) and (width <= 720px)",
+  sidewaysWidePhoneMedia:
+    "@media (orientation: landscape) and (height < 500px) and (width > 720px)",
   coarseMedia: "@media (pointer: coarse)",
   /** A laptop's height, where the map editor's rail tightens. */
   shortMedia: "@media (max-height: 820px)",

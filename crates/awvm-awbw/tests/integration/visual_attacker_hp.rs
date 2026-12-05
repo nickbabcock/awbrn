@@ -56,6 +56,7 @@ fn around(replay: &AwbwReplay, map: &AwbwMapData, index: usize) -> (State, State
     let snapshot = AwbwReplay {
         games: vec![replay.games[turn].clone()],
         turns: Vec::new(),
+        turn_starts: Vec::new(),
     };
     let mut adapter = RecordedAdapter::new(&snapshot, map).unwrap();
     for action in &replay.turns[turn_start..index] {
