@@ -11,13 +11,16 @@ type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
 
 /** A game that accepts the motion preference every new game is given. */
 function bareGame(): GameInstance {
-  return { setReducedMotion: vi.fn().mockResolvedValue(undefined) } as unknown as GameInstance;
+  return {
+    setReducedMotion: vi.fn().mockResolvedValue(undefined),
+    setCoarsePointer: vi.fn().mockResolvedValue(undefined),
+  } as unknown as GameInstance;
 }
 
-/** A page whose motion preference the test controls. */
-function stubMotionPreference(reduced: boolean) {
+/** A page whose `media` query answers `matches`, and changes when told. */
+function stubMediaQuery(media: string, matches: boolean) {
   const query = {
-    matches: reduced,
+    matches,
     listeners: new Set<(event: MediaQueryListEvent) => void>(),
     addEventListener(_type: "change", listener: (event: MediaQueryListEvent) => void) {
       this.listeners.add(listener);
@@ -31,10 +34,14 @@ function stubMotionPreference(reduced: boolean) {
     },
   };
   vi.stubGlobal("window", {
-    matchMedia: (media: string) =>
-      media === "(prefers-reduced-motion: reduce)" ? query : { matches: false },
+    matchMedia: (asked: string) => (asked === media ? query : { matches: false }),
   });
   return query;
+}
+
+/** A page whose motion preference the test controls. */
+function stubMotionPreference(reduced: boolean) {
+  return stubMediaQuery("(prefers-reduced-motion: reduce)", reduced);
 }
 
 function surfaceFixture() {
@@ -226,6 +233,30 @@ describe("GameRunner camera", () => {
     }
   });
 
+  it("tells the engine a finger is the pointer before it touches", async () => {
+    const query = stubMediaQuery("(pointer: coarse)", true);
+    try {
+      const { runner, internals, createGame, surface, transport } = surfaceFixture();
+      const game = bareGame();
+      createGame.mockResolvedValue(game);
+      internals.startSurface(surface, transport);
+      await internals.createGamePromise;
+
+      expect(game.setCoarsePointer).toHaveBeenCalledWith(true);
+
+      // A finger once seen stays: a mouse taking over says nothing.
+      query.change(false);
+      expect(game.setCoarsePointer).toHaveBeenCalledTimes(1);
+      query.change(true);
+      expect(game.setCoarsePointer).toHaveBeenCalledTimes(2);
+
+      runner.dispose();
+      expect(query.listeners.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the latest board view for the page to read", () => {
     const { runner, internals } = cameraFixture();
     useGameStore.getState().actions.reset();
@@ -234,6 +265,8 @@ describe("GameRunner camera", () => {
       fitScale: 0.71,
       maxScale: 4,
       touchFloorScale: 2.5,
+      wholeMap: false,
+      wholeMapAsks: 0,
       view: { x: 4.5, y: -1, width: 12, height: 20 },
       map: { width: 20, height: 20 },
     };

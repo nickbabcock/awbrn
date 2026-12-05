@@ -80,7 +80,7 @@ export function BoardMoment({ nameOf }: { nameOf?: (playerId: number) => string 
         as="span"
         gap={2}
         onAnimationEnd={() => setShown(null)}
-        xstyle={styles.pill}
+        xstyle={[styles.pill, styles.lasts(moment.stillMs)]}
       >
         <Stack as="span" xstyle={[styles.chip, styles.army(accent)]} />
         <Text color="inherit" type="inherit" xstyle={styles.words}>
@@ -158,19 +158,22 @@ const styles = stylex.create({
       default: pillMotion,
       [pageLayout.reducedMotionMedia]: pillStill,
     },
-    // With less motion the pill is the whole moment, so it stands long
-    // enough to be read. It is still and lets every press through, so the
-    // longer stand delays nothing.
-    animationDuration: {
-      default: "600ms",
-      [pageLayout.reducedMotionMedia]: "1200ms",
-    },
     animationTimingFunction: {
       default: "ease-out",
       [pageLayout.reducedMotionMedia]: "step-end",
     },
     animationFillMode: "forwards",
   },
+  // With less motion the pill is the whole moment, so it stands as long as
+  // the board holds the moment, which is longer the slower an archive
+  // plays. It is still and lets every press through, so the stand delays
+  // nothing.
+  lasts: (stillMs: number) => ({
+    animationDuration: {
+      default: "600ms",
+      [pageLayout.reducedMotionMedia]: `${stillMs}ms`,
+    },
+  }),
   chip: {
     flexShrink: 0,
     inlineSize: spacingVars["--spacing-2"],

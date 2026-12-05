@@ -1,46 +1,32 @@
-import type { TileRect } from "#/wasm/awbrn_wasm.js";
-
 /** A scale this close to another is the same scale. */
 export const SCALE_EPSILON = 0.01;
 
+/** What of the engine's view the whole map's keys read. */
+interface WholeMapView {
+  wholeMap: boolean;
+  wholeMapAsks: number;
+}
+
 /**
- * The whole map a player opened, and the view they left to open it.
+ * Whether the whole map shows, as the keys that open it and go Back read it.
  *
- * Opening asks the engine to fit the board, and the engine answers with a
- * `BoardView` at the fit scale some frames later. Until it does, every view
- * the page holds is still the one the player left, so a zoom read off it is
- * not a zoom away from the whole map: `awaitingFit` holds the saved view until
- * the fit has arrived.
+ * The engine says whether the whole map is open (`BoardView.wholeMap`), and
+ * closes it however the camera leaves it: Back, a zoom key, a wheel, a pinch
+ * or a tap that jumps. A press waits some frames for that answer, and the key
+ * reads as pressed from the press on: `asked` is the engine's count of asks
+ * when it was pressed, held until the engine has taken the ask (see
+ * `isStillAsking`), or the player goes Back.
  */
-export interface WholeMapState {
-  /** The view the player left, while the whole map is showing. */
-  left: TileRect | null;
-  /** True from the open until the board first reaches the fit scale. */
-  awaitingFit: boolean;
-}
-
-export const WHOLE_MAP_CLOSED: WholeMapState = { left: null, awaitingFit: false };
-
-export function openWholeMap(left: TileRect): WholeMapState {
-  return { left, awaitingFit: true };
+export function isWholeMapShowing(bv: WholeMapView | null, asked: number | null): boolean {
+  return asked !== null || (bv?.wholeMap ?? false);
 }
 
 /**
- * Follow the board's view: the fit arriving settles the open, and a zoom past
- * the fit afterwards (a wheel, a pinch, a tap below the touch floor) leaves
- * the whole map without a way back. A board that is gone takes its way back
- * with it. The state comes back unchanged when nothing moved, so a caller can
- * skip the update.
+ * Whether a press of Whole map, made when the engine had counted `asked`
+ * asks, still waits for the engine. The engine counts each ask it takes, so
+ * the wait ends once its count passes `asked`, even when a zoom in the same
+ * frame closed the whole map again; and it ends when the board goes.
  */
-export function followBoardView(
-  state: WholeMapState,
-  bv: { scale: number; fitScale: number } | null,
-): WholeMapState {
-  if (state.left === null) return state;
-  if (bv === null) return WHOLE_MAP_CLOSED;
-  const isAtFit = bv.scale <= bv.fitScale + SCALE_EPSILON;
-  if (state.awaitingFit) {
-    return isAtFit ? { left: state.left, awaitingFit: false } : state;
-  }
-  return isAtFit ? state : WHOLE_MAP_CLOSED;
+export function isStillAsking(asked: number | null, bv: WholeMapView | null): boolean {
+  return asked !== null && bv !== null && bv.wholeMapAsks <= asked;
 }

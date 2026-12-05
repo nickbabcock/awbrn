@@ -49,24 +49,47 @@ impl ReplaySpeed {
         f32::from(self.multiple())
     }
 
+    /// A length `at_two` long at 2×, at this speed: twice as long at 1×
+    /// and half as long at 4×, so each step of the speed doubles the pace.
+    pub fn scaled(self, at_two: Duration) -> Duration {
+        at_two * 2 / u32::from(self.multiple())
+    }
+
     /// How long a playing archive holds between one action shown and the
-    /// next, so each reads apart: shorter as the speed goes up.
+    /// next, so each reads apart: halved at 4×, as everything else is. Below
+    /// 2× it grows by less than the speed slows, as at 1× the walks and beats
+    /// are slower already and a hold twice as long only leaves the board
+    /// still.
     pub fn hold(self) -> Duration {
         Duration::from_millis(match self {
             Self::One => 400,
-            Self::Two => 300,
-            Self::Four => 150,
+            Self::Two => 200,
+            Self::Four => 100,
         })
     }
 
-    /// How many times as fast as at 2× a beat plays, and the camera follows
-    /// and settles: a beat's flipbooks are authored for 2× and below, so
-    /// only 4× quickens them, by leaving whole frames out.
+    /// A length `at_two` long at 2×, at this speed, but never longer than
+    /// at 2×: the camera's travel is not time to read anything in, so 1×
+    /// spends no more of it than 2× does.
+    pub fn scaled_at_most_two(self, at_two: Duration) -> Duration {
+        self.scaled(at_two).min(at_two)
+    }
+
+    /// How many times as fast as at 2× a beat plays: a beat's flipbooks are
+    /// authored for 2× and below, so only 4× quickens them, by leaving
+    /// whole frames out.
     pub fn pace(self) -> u32 {
         match self {
             Self::One | Self::Two => 1,
             Self::Four => 2,
         }
+    }
+
+    /// Whether the camera cuts to an action off screen rather than sliding
+    /// there. At 4× a slide and its settling would take most of a step, and
+    /// the steps come too fast for one to be followed by eye.
+    pub fn follow_cuts(self) -> bool {
+        self == Self::Four
     }
 }
 
@@ -161,9 +184,12 @@ pub(crate) fn autoplay(
         step.shown = true;
     }
     // Without motion nothing plays out an action, so whatever it changed
-    // stands at least as long as a still mark does.
+    // stands at least as long as a still mark does at this speed.
     let hold = if reduced_motion.is_some_and(|reduced| reduced.0) {
-        playback.speed.hold().max(MARK_LENGTH)
+        playback
+            .speed
+            .hold()
+            .max(playback.speed.scaled(MARK_LENGTH))
     } else {
         playback.speed.hold()
     };
@@ -232,9 +258,22 @@ mod tests {
     #[test]
     fn the_hold_between_actions_shortens_as_the_speed_goes_up() {
         assert!(ReplaySpeed::One.hold() > ReplaySpeed::Two.hold());
-        assert!(ReplaySpeed::Two.hold() > ReplaySpeed::Four.hold());
-        assert!(ReplaySpeed::Four.hold() >= Duration::from_millis(150));
+        assert_eq!(ReplaySpeed::Two.hold(), ReplaySpeed::Four.hold() * 2);
         assert!(ReplaySpeed::One.hold() <= Duration::from_millis(400));
+        assert!(ReplaySpeed::Four.hold() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_length_at_two_times_doubles_at_one_and_halves_at_four() {
+        let mark = Duration::from_millis(400);
+        assert_eq!(ReplaySpeed::One.scaled(mark), Duration::from_millis(800));
+        assert_eq!(ReplaySpeed::Two.scaled(mark), mark);
+        assert_eq!(ReplaySpeed::Four.scaled(mark), Duration::from_millis(200));
+        assert_eq!(ReplaySpeed::One.scaled_at_most_two(mark), mark);
+        assert_eq!(
+            ReplaySpeed::Four.scaled_at_most_two(mark),
+            Duration::from_millis(200)
+        );
     }
 
     #[test]

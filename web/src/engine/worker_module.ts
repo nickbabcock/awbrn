@@ -111,6 +111,7 @@ export interface GameInstance {
   openView: (scale: number) => Promise<void>;
   centerOn: (tile: BoardTile, ease: boolean) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
+  setCoarsePointer: (coarse: boolean) => Promise<void>;
   setClearColor: (color: BoardColor) => Promise<void>;
   openEditor: (map: AwbrnMapDocument) => Promise<void>;
   openBlankEditor: (width: number, height: number) => Promise<void>;
@@ -582,6 +583,9 @@ export const createGame = async (
     },
     setReducedMotion: async (reduced: boolean) => {
       app.set_reduced_motion(reduced);
+    },
+    setCoarsePointer: async (coarse: boolean) => {
+      app.set_coarse_pointer(coarse);
     },
     setClearColor: async ({ r, g, b, a }: BoardColor) => {
       app.set_clear_color(r, g, b, a);

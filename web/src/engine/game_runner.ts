@@ -65,6 +65,16 @@ function reducedMotionQuery(): MediaQueryList | undefined {
     : undefined;
 }
 
+/**
+ * Whether the page's primary pointer is a finger, when this page can say.
+ * A touch laptop's mouse is its primary pointer, and it keeps its hover.
+ */
+function coarsePointerQuery(): MediaQueryList | undefined {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(pointer: coarse)")
+    : undefined;
+}
+
 export interface GameRunnerOptions {
   /**
    * Loads the layout of Bevy's canvas beside Pixi's under `?renderer=compare`.
@@ -122,6 +132,11 @@ export class GameRunner {
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
   };
+  private readonly pointerQuery = coarsePointerQuery();
+  /** A screen that becomes a finger's, such as a tablet folding its keyboard away. */
+  private readonly forwardCoarsePointer = (event: MediaQueryListEvent) => {
+    if (event.matches) void this.game?.setCoarsePointer(true);
+  };
 
   constructor(private readonly options: GameRunnerOptions = {}) {
     // The engine's remotes are kept out of anything that walks a runner's
@@ -132,6 +147,7 @@ export class GameRunner {
       Object.defineProperty(this, key, { enumerable: false, writable: true, value: undefined });
     }
     this.motionQuery?.addEventListener?.("change", this.forwardMotionPreference);
+    this.pointerQuery?.addEventListener?.("change", this.forwardCoarsePointer);
   }
 
   private startSurface(surface: GameSurface, transport: CanvasCourierTransport): void {
@@ -452,6 +468,7 @@ export class GameRunner {
     this.endTurnRequestHandler = undefined;
     this.host.dispose();
     this.motionQuery?.removeEventListener?.("change", this.forwardMotionPreference);
+    this.pointerQuery?.removeEventListener?.("change", this.forwardCoarsePointer);
     this.game = undefined;
     this.pendingLiveTransitions = [];
     this.liveBaselinePending = true;
@@ -490,6 +507,9 @@ export class GameRunner {
           // The engine eases the camera itself when it frames a selection, so
           // it holds the preference rather than each call that moves it.
           await game.setReducedMotion(this.motionQuery?.matches ?? false);
+          // A finger is known before it touches, so a board opens at a size
+          // it can work at and its first touch acts rather than zooming.
+          await game.setCoarsePointer(this.pointerQuery?.matches ?? false);
           if (version === this.surfaceVersion) this.game = game;
           return game;
         })

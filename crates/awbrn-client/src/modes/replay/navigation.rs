@@ -1,5 +1,6 @@
 use crate::core::VisualFootprint;
 use crate::core::coords::position_to_world_translation;
+use crate::core::view::{Prescale, ViewTransform, Viewport, device_pixel_offset};
 use crate::visuals::UiAtlas;
 use crate::visuals::animation::{
     Animation, UnitPathAnimation, UnitVisualState, flip_x_for_movement, restore_unit_visual_state,
@@ -30,9 +31,12 @@ pub const UNIT_PATH_ACCEL_MS: u64 = 300;
 /// so that the unit settles softly on the destination tile.
 pub const UNIT_PATH_DECEL_MS: u64 = 540;
 /// With less motion, how long a move's route shows with the unit still at
-/// its start, before the unit stands at the end of it.
+/// its start, before the unit stands at the end of it: on an archive, at 2×,
+/// and as much longer or shorter as its speed is slower or faster.
 pub const STILL_ROUTE_SHOWN: Duration = Duration::from_millis(200);
-/// With less motion, how long the route then takes to fade.
+/// With less motion, how long the route then takes to fade: at 2×, and as
+/// much longer or shorter as the archive plays slower or faster, so the fade
+/// is never longer than the route was shown.
 pub const STILL_ROUTE_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,21 +355,29 @@ pub(crate) struct CourseFade {
     drawn: Option<f32>,
 }
 
-/// Fade each fading piece of a course over [`STILL_ROUTE_FADE`], then take
-/// it up.
+/// Fade each fading piece of a course over [`STILL_ROUTE_FADE`], at the
+/// archive's pace, then take it up.
 pub(crate) fn fade_course_arrows(
     mut commands: Commands,
     time: Res<Time>,
     mut pieces: Query<(Entity, &mut CourseFade, &mut Sprite)>,
+    pace: (
+        Option<Res<State<crate::core::GameMode>>>,
+        Option<Res<crate::modes::replay::playback::ReplayPlayback>>,
+    ),
 ) {
+    let (mode, playback) = pace;
+    let replay = mode.is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay);
+    let length = crate::modes::replay::beats::paced_speed_of(replay, playback.as_deref())
+        .map_or(STILL_ROUTE_FADE, |speed| speed.scaled(STILL_ROUTE_FADE));
     for (entity, mut fade, mut sprite) in &mut pieces {
         let drawn = *fade.drawn.get_or_insert(sprite.color.alpha());
         fade.faded += time.delta();
-        if fade.faded >= STILL_ROUTE_FADE {
+        if fade.faded >= length {
             commands.entity(entity).despawn();
             continue;
         }
-        let left = 1.0 - fade.faded.as_secs_f32() / STILL_ROUTE_FADE.as_secs_f32();
+        let left = 1.0 - fade.faded.as_secs_f32() / length.as_secs_f32();
         sprite.color.set_alpha(drawn * left);
     }
 }
@@ -382,6 +394,14 @@ pub(crate) fn fade_course_arrows(
 /// over its status corner, so the walker's corner stays under a standing
 /// neighbor's digit, and its digit under the corners of the row below.
 pub(crate) const WALKING_UNIT_Z: f32 = 0.0002;
+
+/// What a walker's travel is rounded to whole pixels of: the view, the
+/// canvas, and the prescale the board may be drawn at.
+type PixelGrid<'w> = (
+    Option<Res<'w, ViewTransform>>,
+    Option<Res<'w, Viewport>>,
+    Option<Res<'w, Prescale>>,
+);
 
 type UnitPathAnimationQuery<'w, 's> = Query<
     'w,
@@ -408,6 +428,7 @@ pub(crate) fn animate_unit_paths(
     mut replay_lock: ResMut<ReplayAdvanceLock>,
     viewer: Res<crate::features::visibility::ViewerVisibility>,
     mut query: UnitPathAnimationQuery,
+    (view, viewport, prescale): PixelGrid,
 ) {
     for (
         entity,
@@ -511,7 +532,15 @@ pub(crate) fn animate_unit_paths(
             path_animation.path[segment_index + 1],
             game_map.as_ref(),
         );
-        let mut translation = start_world.lerp(end_world, segment_t);
+        // Whole device pixels from the tile it set out from, as a unit at
+        // rest is drawn, so no renderer has to round its edges.
+        let walked = device_pixel_offset(
+            (end_world - start_world).truncate() * segment_t,
+            view.as_deref(),
+            viewport.as_deref(),
+            prescale.as_deref(),
+        );
+        let mut translation = start_world + walked.extend(0.0);
         translation.z = start_world.z.max(end_world.z) + WALKING_UNIT_Z;
         transform.translation = translation;
 

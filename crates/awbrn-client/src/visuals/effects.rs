@@ -12,6 +12,7 @@
 
 use crate::core::DrawLayer;
 use crate::core::coords::{TILE_SIZE, map_visual_world_size, tile_center_world_position};
+use crate::core::view::{Prescale, ViewTransform, Viewport, device_pixel_offset};
 use crate::visuals::{UiAtlas, UiAtlasResource};
 use awbrn_bevy::world::{GameMap, GraphicalHp};
 use awbrn_content::UiFrame;
@@ -323,13 +324,18 @@ impl BoardEffect {
 
     /// Where the sprite's middle is.
     pub fn position(&self) -> Vec2 {
+        self.from + self.travelled()
+    }
+
+    /// How far from where it set out the sprite's middle is, in world
+    /// units: drawn, it is rounded to whole device pixels, so the sprite
+    /// keeps the phase it has at both ends and never lands between them.
+    fn travelled(&self) -> Vec2 {
         if self.travel.is_zero() {
-            return self.to;
+            return self.to - self.from;
         }
         let t = (self.elapsed.as_secs_f32() / self.travel.as_secs_f32()).clamp(0.0, 1.0);
-        // Whole texels along the way, so the sprite keeps the phase it has
-        // at both ends and never lands between screen pixels.
-        self.from + ((self.to - self.from) * t * t * t).round()
+        (self.to - self.from) * t * t * t
     }
 }
 
@@ -475,6 +481,9 @@ pub(crate) fn animate_board_effects(
     time: Res<Time>,
     ui_atlas: UiAtlas,
     mut effects: Query<(Entity, &mut BoardEffect, &mut Sprite, &mut Transform)>,
+    view: Option<Res<ViewTransform>>,
+    viewport: Option<Res<Viewport>>,
+    prescale: Option<Res<Prescale>>,
 ) {
     for (entity, mut effect, mut sprite, mut transform) in &mut effects {
         effect.elapsed = time.elapsed().saturating_sub(effect.born);
@@ -490,7 +499,13 @@ pub(crate) fn animate_board_effects(
         {
             sprite.set_if_neq(ui_atlas.sprite(frame));
         }
-        let position = effect.position();
+        let position = effect.from
+            + device_pixel_offset(
+                effect.travelled(),
+                view.as_deref(),
+                viewport.as_deref(),
+                prescale.as_deref(),
+            );
         if transform.translation.truncate() != position {
             transform.translation = position.extend(transform.translation.z);
         }

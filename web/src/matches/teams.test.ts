@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { moveSeat, splitTeams, teamChoices, teamFromId, teamShape, teamsProblem } from "./teams.ts";
+import {
+  moveSeat,
+  splitTeams,
+  teamChoices,
+  teamFromId,
+  teamLabel,
+  teamShape,
+  teamsProblem,
+} from "./teams.ts";
 
 describe("teams", () => {
   it("accepts a free-for-all or a packed team match of two sides or more", () => {
@@ -49,5 +57,15 @@ describe("teams", () => {
     expect(teamFromId("K")).toBe(11);
     expect(teamFromId("team-9")).toBeNull();
     expect(teamFromId("player-3")).toBeNull();
+    expect(teamFromId("team:A")).toBe(1);
+  });
+
+  it("names a team as a player reads it", () => {
+    expect(teamLabel("team:A")).toBe("Team A");
+    expect(teamLabel("team-2")).toBe("Team B");
+    expect(teamLabel("C")).toBe("Team C");
+    expect(teamLabel("team:Wolves")).toBe("Team Wolves");
+    expect(teamLabel(undefined)).toBeNull();
+    expect(teamLabel("player-0")).toBeNull();
   });
 });

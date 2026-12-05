@@ -77,6 +77,9 @@ pub struct BoardMoment {
     pub day: u32,
     /// The seat whose turn begins, or whose commander's power goes up.
     pub player_id: u32,
+    /// How long, in ms, the page's pill stands with less motion, when it
+    /// alone is the moment: as long as the moment holds a playing archive.
+    pub still_ms: u32,
 }
 
 /// Where the viewer is standing in an archive, and what is beside them.
@@ -706,8 +709,8 @@ pub struct MapDimensions {
 /// What the camera shows of the board, and how far it may zoom.
 ///
 /// Emitted at most once a frame, and only when one of these values moved, so
-/// the page can draw the scale readout, the zoom limits, the edge fades, the
-/// locator and the whole-map outline from it without polling.
+/// the page can draw the scale readout, the zoom limits, the edge fades and
+/// the locator from it without polling.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -720,6 +723,14 @@ pub struct BoardView {
     pub max_scale: f32,
     /// The scale below which a tap is too small to commit an order.
     pub touch_floor_scale: f32,
+    /// Whether the player has the whole map open: the view Back returns to is
+    /// outlined on it, and any zoom away from it closes it.
+    pub whole_map: bool,
+    /// How many times the player has asked for the whole map, counting each
+    /// ask the camera has taken, open or not. A page waiting on its press
+    /// knows the camera took it once this passes the count it pressed at,
+    /// even when the whole map closed again in the same frame.
+    pub whole_map_asks: u32,
     /// The canvas, in tiles from the top-left corner of tile (0, 0), y down.
     ///
     /// It is not bounded by the map. The row of terrain overhang above the

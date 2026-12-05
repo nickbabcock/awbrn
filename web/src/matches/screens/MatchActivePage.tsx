@@ -75,7 +75,6 @@ import {
   useTableLayout,
   useWholeMap,
   ViewKey,
-  WholeMapOutline,
   formatScale,
   useBoardFitScale,
   useBoardScale,
@@ -91,6 +90,8 @@ import {
   dayStarts,
   reviewHeading,
   turnLogBoundaries,
+  withSeenActions,
+  type ActionSummary,
   type LogBoundary,
 } from "#/matches/components/turn_log.ts";
 import { fallDayFromOutline, recordFalls, type ArmyFall } from "#/matches/components/army_falls.ts";
@@ -129,7 +130,12 @@ import { IconCalculator, IconClose, IconMore, IconRefresh, IconReplay } from "#/
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
-import { useTurnAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
+import {
+  useMomentAnnouncer,
+  useSeenActionAnnouncer,
+  useTurnAnnouncer,
+} from "#/matches/components/BoardAnnouncer.tsx";
+import { seenActionSummary, type SeenAction } from "#/matches/components/transition_summary.ts";
 
 /** Said when a question about the past could not be put to the host at all. */
 const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
@@ -188,9 +194,27 @@ export function MatchActivePage({
   // the log an earlier board is rebuilt from — and only the host can rebuild
   // it without showing the viewer more than the fog allows.
   const [reviewOutline, setReviewOutline] = useState<ReviewBoundary[] | null>(null);
+  /**
+   * What each action was, where this page was shown it: as it landed, or as
+   * a step of a reading played it. The outline says only who acted, so the
+   * log says what for these and who for the rest.
+   */
+  const [seenActions, setSeenActions] = useState<ReadonlyMap<number, ActionSummary>>(
+    () => new Map(),
+  );
+  /**
+   * The boundary the match stands at, counted on from the last outline as
+   * each action lands; null until an outline has said. Actions counted this
+   * way wait in `uncountedRef` until the next outline agrees with the count.
+   */
+  const liveTipRef = useRef<number | null>(null);
+  const uncountedRef = useRef<number[]>([]);
   const turnLog = useMemo(
-    () => (reviewOutline === null ? null : turnLogBoundaries(reviewOutline)),
-    [reviewOutline],
+    () =>
+      reviewOutline === null
+        ? null
+        : withSeenActions(turnLogBoundaries(reviewOutline), seenActions),
+    [reviewOutline, seenActions],
   );
   const [reviewPosition, setReviewPosition] = useState<{ index: number; total: number } | null>(
     null,
@@ -257,6 +281,63 @@ export function MatchActivePage({
   const [matchResults, setMatchResults] = useState<MatchResults | null>(null);
   const [isResultOpen, setIsResultOpen] = useState(false);
   const [activePlayerSlot, setActivePlayerSlot] = useState<number | null>(null);
+  /** Who the viewer is, and who each seat is, read when an action lands. */
+  const actionContextRef = useRef<{
+    viewerSlot: number | null | undefined;
+    nameOf: (slot: number) => string | null;
+  }>({ viewerSlot: undefined, nameOf: () => null });
+  const sayAction = useSeenActionAnnouncer();
+  /** Note what an action was, and say it if it just landed. */
+  // `actorSlot` is the seat that acted, for an action that just landed: the
+  // seat holding the turn once it has, read from the message that brought it.
+  // An action that ends a turn says nothing here, so the turn after it does
+  // not lend it the wrong army's name.
+  const seeAction = useCallback(
+    (
+      transition: SeenAction,
+      index: number | null,
+      isCounted: boolean,
+      actorSlot: number | null | undefined,
+    ) => {
+      const summary = seenActionSummary(transition);
+      if (actorSlot !== undefined) {
+        const { viewerSlot, nameOf } = actionContextRef.current;
+        sayAction(
+          summary,
+          actorSlot === null || actorSlot === viewerSlot ? null : nameOf(actorSlot),
+        );
+      }
+      if (summary === null || index === null) return;
+      if (!isCounted) uncountedRef.current.push(index);
+      setSeenActions((known) => {
+        const next = new Map(known);
+        next.set(index, summary);
+        return next;
+      });
+    },
+    [sayAction],
+  );
+  /** An action landed: the match stands one boundary further on. */
+  const seeLiveAction = useCallback(
+    (transition: SeenAction, activeSlot: number | null) => {
+      const tip = liveTipRef.current === null ? null : liveTipRef.current + 1;
+      liveTipRef.current = tip;
+      seeAction(transition, tip, false, activeSlot);
+    },
+    [seeAction],
+  );
+  /** A count that may have gone wrong: forget what it placed, until an outline says. */
+  const forgetUncounted = useCallback(() => {
+    const uncounted = uncountedRef.current;
+    uncountedRef.current = [];
+    liveTipRef.current = null;
+    if (uncounted.length === 0) return;
+    setSeenActions((known) => {
+      const next = new Map(known);
+      for (const index of uncounted) next.delete(index);
+      return next;
+    });
+  }, []);
   // Null until the server sends the first clock message.
   const [clock, setClock] = useState<MatchClockMessage | null>(null);
   // The nav badge counts the matches waiting on this player, and the server
@@ -304,6 +385,7 @@ export function MatchActivePage({
       switch (message.type) {
         case "initialBoard": {
           setBoardError(null);
+          forgetUncounted();
           setInitialBoard(message);
           setActivePlayerSlot(message.gameState?.activePlayerSlot ?? null);
           const opening = message.gameState?.observation;
@@ -370,6 +452,7 @@ export function MatchActivePage({
         }
         case "playerUpdate": {
           setOutlineRevision((revision) => revision + 1);
+          seeLiveAction(message.transition, message.activePlayerSlot);
           setActivePlayerSlot(message.activePlayerSlot);
           setFalls((known) => recordFalls(known, message.transition.post, false));
           finishEndingTurn();
@@ -379,6 +462,12 @@ export function MatchActivePage({
           return;
         }
         case "reviewOutline": {
+          // Actions counted on from the last outline stand where this one
+          // says only if the count agrees with it.
+          const tip = message.boundaries.length - 1;
+          if (liveTipRef.current !== null && liveTipRef.current !== tip) forgetUncounted();
+          uncountedRef.current = [];
+          liveTipRef.current = tip;
           setReviewOutline(message.boundaries);
           setOutlineAnswered(outlineAskedRef.current);
           return;
@@ -423,6 +512,9 @@ export function MatchActivePage({
           }
 
           setReviewPosition({ index: message.index, total: message.latestIndex });
+          if (!isScrubbed && message.transition) {
+            seeAction(message.transition, message.index, true, undefined);
+          }
           void runner
             .applyReviewState(
               (isScrubbed ? null : message.transition) ?? {
@@ -441,6 +533,7 @@ export function MatchActivePage({
           if (!message.transition) return;
           const post = message.transition.post;
           setOutlineRevision((revision) => revision + 1);
+          seeLiveAction(message.transition, message.gameState.activePlayerSlot);
           setFalls((known) => recordFalls(known, post, false));
           void runner.applyLiveTransition(message.transition).catch((error) => {
             console.error("Error applying live spectator transition:", error);
@@ -452,7 +545,17 @@ export function MatchActivePage({
         }
       }
     },
-    [finishActivatingPower, finishEndingTurn, finishResigning, restoreAfterRefusal, runner, seeks],
+    [
+      finishActivatingPower,
+      finishEndingTurn,
+      finishResigning,
+      forgetUncounted,
+      restoreAfterRefusal,
+      runner,
+      seeAction,
+      seeLiveAction,
+      seeks,
+    ],
   );
   // The server lets only a signed-in viewer onto the match, so a signed-out
   // one is asked to sign in rather than shown a connection that cannot open.
@@ -786,9 +889,17 @@ export function MatchActivePage({
         return;
       }
 
-      const target = stepTarget(boundaries, currentReviewIndex, kind, delta);
+      // A step pressed before the last one was answered counts from where
+      // that one is going, so quick presses are each a step.
+      const going = seeks.newest?.target;
+      const from =
+        going !== undefined && going.index !== null && !going.isScrub
+          ? going.index
+          : currentReviewIndex;
+      const target = stepTarget(boundaries, from, kind, delta);
       if (target === null) {
-        setIsReviewBusy(false);
+        // Nothing further that way: a step still going keeps its busy key.
+        if (seeks.flying === null) setIsReviewBusy(false);
         return;
       }
       seeks.request({ index: target, isScrub: false });
@@ -977,6 +1088,28 @@ export function MatchActivePage({
           hasLastKey: false,
         };
 
+  useEffect(() => {
+    actionContextRef.current = {
+      viewerSlot: viewerSlotIndex,
+      nameOf: (slot) => armies.find((army) => army.entry.playerId === slot)?.name ?? null,
+    };
+  });
+  // A reading of the past says each step as the replay does. Out of a
+  // reading it follows the match quietly, so the first step back is a step.
+  const momentIndex = isReviewing ? currentReviewIndex : (turnLog?.length ?? 0) - 1;
+  useMomentAnnouncer(
+    turnLog === null || momentIndex === null || momentIndex < 0
+      ? null
+      : {
+          index: momentIndex,
+          total: turnLog.length - 1,
+          day: turnLog[momentIndex]?.day ?? 1,
+          activePlayerId: reviewOutline?.[momentIndex]?.activeSlot ?? null,
+        },
+    turnLog,
+    (playerId) => armies.find((army) => army.entry.playerId === playerId)?.name ?? null,
+    !isReviewing,
+  );
   return (
     <>
       <ActiveMatchScreen
@@ -1805,7 +1938,7 @@ function ActiveMatchScreen({
         <>
           <HStack as="span" xstyle={styles.wholeLine}>
             <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale ?? 1)}</b>
-            Tap to jump
+            Tap to jump, Back to the outline
           </HStack>
           <ViewKey runner={runner} />
         </>
@@ -1950,7 +2083,6 @@ function ActiveMatchScreen({
             notice={columnNotices}
             overlay={
               <>
-                <WholeMapOutline runner={runner} />
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
                 {/* A phone has no column to dock the forecast in, so it stands
