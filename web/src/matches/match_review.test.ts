@@ -5,8 +5,6 @@ import {
   afterReviewFailed,
   boardArrived,
   handBoardBack,
-  liveActiveSlot,
-  movesOutline,
   nextTurnStart,
   previousTurnStart,
   REVIEW_FAILED_WORDS,
@@ -15,11 +13,7 @@ import {
   turnStart,
   type ReviewFailedState,
 } from "./match_review";
-import {
-  initialMatchConnectionMessages,
-  type MatchWebSocketMessage,
-  type ReviewBoundary,
-} from "./match_protocol";
+import type { ReviewBoundary } from "./match_protocol";
 
 /** Two seats, three actions each, over two days. */
 function outline(): ReviewBoundary[] {
@@ -162,80 +156,6 @@ describe("giving a read board back to play", () => {
       applyLiveTransition: async () => {},
     };
     await expect(handBoardBack(engine, board, () => null)).rejects.toThrow();
-  });
-});
-
-describe("asking for the outline again", () => {
-  const setup = { mapId: 1, revision: 1, map: {} } as unknown as Parameters<
-    typeof initialMatchConnectionMessages
-  >[0];
-  const asks = (messages: MatchWebSocketMessage[]) => messages.filter(movesOutline).length;
-
-  it("asks once for each connection, whose board is sent again", () => {
-    // A reconnect, or a hotseat handoff to the next seat, opens with the board.
-    expect(asks(initialMatchConnectionMessages(setup, 0, null))).toBe(1);
-    expect(asks(initialMatchConnectionMessages(setup, 1, null))).toBe(1);
-    expect(
-      asks(
-        initialMatchConnectionMessages(setup, null, null, {
-          type: "spectatorNotice",
-          fogActive: true,
-        }),
-      ),
-    ).toBe(1);
-  });
-
-  it("asks after a move made live, and not on what makes none", () => {
-    expect(movesOutline({ type: "playerUpdate" } as MatchWebSocketMessage)).toBe(true);
-    // Somebody watching is sent a state only as an action lands.
-    expect(
-      movesOutline({ type: "spectatorState", transition: {} } as unknown as MatchWebSocketMessage),
-    ).toBe(true);
-    expect(movesOutline({ type: "connected", slotIndex: 0 })).toBe(false);
-  });
-});
-
-describe("whose turn a live message says it is", () => {
-  const gameState = (activePlayerSlot: number) =>
-    ({ day: 2, activePlayerSlot, phase: "PlayerTurn", players: [] }) as unknown as NonNullable<
-      Extract<MatchWebSocketMessage, { type: "initialBoard" }>["gameState"]
-    >;
-
-  it("moves a seat on with its own update", () => {
-    expect(
-      liveActiveSlot({ type: "playerUpdate", activePlayerSlot: 1 } as MatchWebSocketMessage),
-    ).toBe(1);
-  });
-
-  it("moves somebody watching an open match on with the spectator state", () => {
-    // The turn ended: the state that carries the action names the next seat.
-    expect(
-      liveActiveSlot({
-        type: "spectatorState",
-        activePlayerSlot: 1,
-        transition: {},
-      } as unknown as MatchWebSocketMessage),
-    ).toBe(1);
-  });
-
-  it("opens on the board's turn, and leaves it to what follows", () => {
-    const [board, ...rest] = initialMatchConnectionMessages(
-      { mapId: 1, revision: 1, map: {} } as unknown as Parameters<
-        typeof initialMatchConnectionMessages
-      >[0],
-      null,
-      gameState(1),
-    );
-    expect(liveActiveSlot(board!)).toBe(1);
-    expect(rest.map(liveActiveSlot)).toEqual([undefined]);
-  });
-
-  it("says nothing to somebody watching in fog", () => {
-    // Fog sends a watcher the notice alone: the turn it opened on stands.
-    expect(liveActiveSlot({ type: "spectatorNotice", fogActive: true })).toBeUndefined();
-    expect(
-      liveActiveSlot({ type: "clock", activeSlot: 1 } as unknown as MatchWebSocketMessage),
-    ).toBeUndefined();
   });
 });
 

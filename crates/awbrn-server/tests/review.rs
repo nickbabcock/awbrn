@@ -184,6 +184,49 @@ fn the_outline_names_a_day_and_a_seat_for_every_boundary() {
 }
 
 #[test]
+fn a_live_action_names_the_boundary_its_outline_reads() {
+    // What a page is told of each action as it lands, by the server that
+    // takes it, has to be what the outline a review grows by `append` says
+    // of the same boundary, or a log built from the one and read back from
+    // the other would disagree.
+    let (setup, events) = played_days(true, 3);
+    let mut live = GameServer::new(setup.clone()).expect("the setup is valid");
+    let mut review = MatchReview::new(setup.clone(), Vec::new()).expect("the setup is valid");
+    let mut told = vec![(live.action_count(), live.boundary())];
+    for event in &events {
+        live.submit_command(event.player, event.command.clone())
+            .expect("the match takes the command again");
+        told.push((live.action_count(), live.boundary()));
+        review
+            .append(event.clone())
+            .expect("the action extends the log");
+
+        // A refused command, from a seat whose turn it is not, reaches no
+        // boundary.
+        let before = (live.action_count(), live.boundary());
+        let idle = if before.1.active_slot == Some(p1().0) {
+            p2()
+        } else {
+            p1()
+        };
+        let refused = live.submit_command(idle, GameCommand::EndTurn);
+        assert!(refused.is_err(), "it is not that seat's turn");
+        assert_eq!((live.action_count(), live.boundary()), before);
+    }
+
+    let outline = review
+        .outline(Viewer::Seat(p1()))
+        .expect("a seat reads its match's past");
+    assert_eq!(outline.len(), events.len() + 1);
+    for (index, boundary) in told {
+        assert_eq!(outline[index], boundary, "boundary {index}");
+    }
+    // A review built from the whole log reads the same outline.
+    let whole = MatchReview::new(setup, events).expect("the log replays");
+    assert_eq!(whole.outline(Viewer::Seat(p1())), Some(outline));
+}
+
+#[test]
 fn a_single_step_forward_reports_the_action_it_took() {
     let (setup, events) = played_match(false);
     let mut review = MatchReview::new(setup.clone(), events.clone()).expect("the log replays");

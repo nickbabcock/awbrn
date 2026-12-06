@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILD_ID, isSameBuild } from "#/build_id.ts";
 import { MATCH_SOCKET_STALE, MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
-import { matchConnection, matchSocketUrl, stopForClose, takeFrame } from "./match_websocket.ts";
+import {
+  matchConnection,
+  matchSocketUrl,
+  socketStatusKeeper,
+  stopForClose,
+  takeFrame,
+  type SocketStatus,
+} from "./match_websocket.ts";
 
 describe("the match socket's build", () => {
   it("is named on the upgrade", () => {
@@ -90,5 +97,31 @@ describe("a frame from the match", () => {
     );
     expect(takeFrame("{", vi.fn())).toBe(false);
     expect(logged).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the socket's status", () => {
+  it("is heard as each change is made, whole, and shown alike", () => {
+    const shown: SocketStatus[] = [];
+    const heard: [string, string | null][] = [];
+    let listener: ((status: string, stopped: string | null) => void) | undefined;
+    const report = socketStatusKeeper(
+      (now) => shown.push(now),
+      () => listener,
+    );
+    // Nobody listening yet: the change is still kept, and shown.
+    report({ status: "connecting" });
+    listener = (status, stopped) => heard.push([status, stopped]);
+    report({ status: "connected" });
+    report({ status: "disconnected", stopped: "failed" });
+    // A notice cleared keeps the status it came with.
+    report({ stopped: null });
+    expect(heard).toEqual([
+      ["connected", null],
+      ["disconnected", "failed"],
+      ["disconnected", null],
+    ]);
+    expect(shown.at(-1)).toEqual({ status: "disconnected", stopped: null });
+    expect(shown).toHaveLength(4);
   });
 });

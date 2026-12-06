@@ -7,26 +7,18 @@ import type {
   Terrain,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
-import { propertyName, type ActionSummary } from "#/matches/components/turn_log.ts";
-import { unitName } from "#/matches/unit_rules.ts";
+import type { LogLine, UnitRef } from "#/matches/log_line.ts";
 
 /**
  * Who a line is said to. A seat calls its own units "your". Somebody watching
- * holds none, though the board they are shown is addressed to a seat, so they
- * are told whose each unit in a fight is by its player's name instead: a
- * seat, too, of another's unit beside one of its own of the same kind.
+ * holds none, though the board they are shown is addressed to a seat, so the
+ * page tells them whose each unit in a fight is by its player's name instead:
+ * a seat, too, of another's unit beside one of its own of the same kind.
  *
- * `nameOf` names the player who owns a unit. Without it, as on the host, which
- * knows no player's name, a line that names an owner carries the owner for
- * the page to name (`ActionSummary.objectOwner`).
+ * Nothing here names a player. A line names the owner of a unit it would name
+ * by its player, and the page names them as it says the line.
  */
-export type Viewer = {
-  type: "seat" | "watcher";
-  nameOf?: (owner: PlayerId) => string | null;
-};
-
-/** A line said to the seat the board was addressed to. */
-export const SEAT: Viewer = { type: "seat" };
+export type Viewer = "seat" | "watcher";
 
 /** One action as a seat was shown it: the board after it, and what it saw happen. */
 export interface SeenAction {
@@ -35,18 +27,18 @@ export interface SeenAction {
 }
 
 /**
- * The action a seat was shown, as a log line says it: the unit, what it did,
- * to what, and the tile. Only what the seat saw is read, so an army's move
- * under fog says nothing it did not show. `pre` is the board the seat was
- * shown before the action, which names a unit the action took off the board;
+ * The action a seat was shown, as its log line: the unit, what it did, to
+ * what, and the tile. Only what the seat saw is read, so an army's move under
+ * fog says nothing it did not show. `pre` is the board the seat was shown
+ * before the action, which names a unit the action took off the board;
  * without it such a unit goes unnamed. Null when the events do not say what
  * the action was (a turn's end says itself elsewhere).
  */
-export function seenActionSummary(
+export function seenLogLine(
   action: SeenAction,
   pre: Observation | null = null,
-  viewer: Viewer = SEAT,
-): ActionSummary | null {
+  viewer: Viewer = "seat",
+): LogLine | null {
   const { events, post } = action;
   // A turn's end carries the next turn's start: its repairs and supplies are
   // the new turn's, not an action of the army that ended it.
@@ -54,7 +46,7 @@ export function seenActionSummary(
     return null;
   }
   if (events.some((event) => event.type === "public-event" && event.kind === "power-activated")) {
-    return { unit: null, verb: "Used", object: "a CO power", tile: null };
+    return { kind: "usedPower", name: null, level: null };
   }
 
   const movedAt = events.findIndex((event) => event.type === "unit-moved");
@@ -64,70 +56,63 @@ export function seenActionSummary(
       ? { kind: moverKind(post, moved, events.slice(movedAt + 1)), from: moved.from, to: moved.to }
       : null;
   const hasMoved = mover !== null && !samePosition(mover.from, mover.to);
-  const at = (
-    kind: UnitKind | null,
-    verb: string,
-    position: readonly [number, number] | null,
-    object: string | null = null,
-  ): ActionSummary => ({
-    unit: kind,
-    verb,
-    ...(object === null ? {} : { object }),
-    tile: position === null ? null : { x: position[0], y: position[1] },
-  });
+  const tileAt = (position: readonly [number, number] | null) =>
+    position === null ? null : { x: position[0], y: position[1] };
 
   // A unit hidden on its path stopped it short: whatever it was sent to do,
   // it stood where it was stopped, and did nothing else.
   if (mover !== null && events.some((event) => event.type === "movement-stopped")) {
-    return at(mover.kind, "Stopped", mover.to);
+    return { kind: "stopped", unit: mover.kind, tile: tileAt(mover.to) };
   }
 
   const outcome = seenActionOutcome(action, pre, viewer);
   if (outcome?.type === "attack") {
     const { attacker, defender } = outcome;
-    const verb = defender.isDestroyed ? "Destroyed" : attacker.isDestroyed ? "Lost to" : "Attacked";
-    const tile = outcome.tile && ([outcome.tile.x, outcome.tile.y] as const);
     const shooter = attacker.kind ?? mover?.kind ?? null;
-    // A seat names whose another's unit is only beside one of its own of the
-    // same kind; somebody watching, always.
-    const isOwnerNamed = viewer.type === "watcher" || defender.kind === shooter;
-    const target = sideName(defender, viewer, isOwnerNamed);
     return {
-      ...at(shooter, verb, tile, target.words),
-      ...(target.owner === undefined ? {} : { objectOwner: target.owner }),
+      kind: "attacked",
+      unit: shooter,
+      result: defender.isDestroyed ? "destroyed" : attacker.isDestroyed ? "lost" : "damaged",
+      target: sideRef(defender),
+      tile: outcome.tile,
     };
   }
   // Fire from a unit the seat cannot see lands on one of its own, which is
   // all it is shown: what was hit, and what is left of it.
   if (outcome?.type === "hit") {
-    const tile = outcome.tile && ([outcome.tile.x, outcome.tile.y] as const);
     return {
-      ...at(null, outcome.unit.isDestroyed ? "Destroyed" : "Hit", tile),
-      subject: sideName(outcome.unit, viewer, false).words,
+      kind: "struck",
+      victim: sideRef(outcome.unit),
+      isDestroyed: outcome.unit.isDestroyed,
+      tile: outcome.tile,
     };
   }
 
   // A pipe seam has no unit to fight back: the shot only wears the seam down.
   const seam = events.find(isSeamStruck);
   if (seam?.type === "tile-changed") {
-    const isBroken = seam.tile.terrain !== "pipe-seam" || seam.tile.destructible_hp === 0;
     // A shooter that fired where it stood did not move: the order it spent
     // names it.
     const fired = events.find(
       (event) => event.type === "unit-changed" && event.reason === "attack",
     );
-    const shooter = mover?.kind ?? (fired?.type === "unit-changed" ? fired.state.kind : null);
-    return at(shooter, isBroken ? "Destroyed" : "Attacked", seam.position, "Pipe Seam");
+    return {
+      kind: "struckSeam",
+      unit: mover?.kind ?? (fired?.type === "unit-changed" ? fired.state.kind : null),
+      isBroken: seam.tile.terrain !== "pipe-seam" || seam.tile.destructible_hp === 0,
+      tile: tileAt(seam.position),
+    };
   }
 
   if (outcome?.type === "capture") {
     const position = [outcome.tile.x, outcome.tile.y] as const;
-    return at(
-      mover?.kind ?? unitAt(post, position),
-      outcome.left === null ? "Captured" : outcome.isFirst ? "Began capturing" : "Kept capturing",
-      position,
-      propertyName(outcome.terrain),
-    );
+    return {
+      kind: "captured",
+      stage: outcome.left === null ? "done" : outcome.isFirst ? "began" : "kept",
+      unit: mover?.kind ?? unitAt(post, position),
+      property: outcome.terrain,
+      tile: outcome.tile,
+    };
   }
 
   const launch = events.find(
@@ -135,12 +120,13 @@ export function seenActionSummary(
   );
   if (launch?.type === "tile-changed") {
     const strike = events.find((event) => event.type === "area-strike-resolved");
-    return at(
-      mover?.kind ?? null,
-      "Launched",
-      strike?.type === "area-strike-resolved" ? strike.center : (mover?.to ?? launch.position),
-      "a missile",
-    );
+    return {
+      kind: "launched",
+      unit: mover?.kind ?? null,
+      tile: tileAt(
+        strike?.type === "area-strike-resolved" ? strike.center : (mover?.to ?? launch.position),
+      ),
+    };
   }
 
   // A unit is built where a seat paid for it: under fog an enemy's unit
@@ -150,7 +136,7 @@ export function seenActionSummary(
   );
   const appeared = events.find((event) => event.type === "unit-appeared");
   if (moved === undefined && isPaid && appeared?.type === "unit-appeared") {
-    return at(appeared.unit.kind, "Built", appeared.position);
+    return { kind: "built", unit: appeared.unit.kind, tile: tileAt(appeared.position) };
   }
 
   for (const event of events) {
@@ -163,33 +149,35 @@ export function seenActionSummary(
           (other) => other.type === "unit-changed" && other.reason === "units-joined",
         );
         return joined?.type === "unit-changed"
-          ? at(kind, "Joined", refPosition(post, joined.unit) ?? place, unitName(joined.state.kind))
-          : at(kind, "Joined", place);
+          ? {
+              kind: "joined",
+              unit: kind,
+              into: joined.state.kind,
+              tile: tileAt(refPosition(post, joined.unit) ?? place),
+            }
+          : { kind: "joined", unit: kind, into: null, tile: tileAt(place) };
       }
-      if (event.reason === "explode") return at(kind, "Exploded", place);
+      if (event.reason === "explode") return { kind: "exploded", unit: kind, tile: tileAt(place) };
       if (event.reason === "delete") {
-        return at(null, "Deleted", place, gone ? unitName(gone.kind) : "a unit");
+        return { kind: "deleted", target: gone?.kind ?? null, tile: tileAt(place) };
       }
     }
     if (event.type === "unit-changed") {
       const kind = mover?.kind ?? event.state.kind;
-      const place = mover?.to ?? refPosition(post, event.unit);
+      const place = tileAt(mover?.to ?? refPosition(post, event.unit));
       switch (event.reason) {
         case "concealment-changed": {
           const isSub = event.state.kind === "sub";
-          const verb =
-            event.state.concealment === "hidden"
-              ? isSub
-                ? "Dived"
-                : "Hid"
-              : isSub
-                ? "Surfaced"
-                : "Came out of hiding";
-          return at(kind, verb, place);
+          const isHidden = event.state.concealment === "hidden";
+          return {
+            kind: isHidden ? (isSub ? "dived" : "hid") : isSub ? "surfaced" : "unhid",
+            unit: kind,
+            tile: place,
+          };
         }
         case "unit-loaded": {
           const transport = mover ? unitAt(post, mover.to) : null;
-          return at(kind, "Loaded into", place, transport ? unitName(transport) : "a transport");
+          return { kind: "loaded", unit: kind, into: transport, tile: place };
         }
         case "unit-unloaded": {
           const landed = event.state.location;
@@ -197,22 +185,22 @@ export function seenActionSummary(
           // own, with no move before it, the transport is known from where
           // the cargo rode on the board before; without that board it is not
           // named at all.
-          return at(
-            mover?.kind ?? (pre ? carrierKind(pre, post, event.unit) : null),
-            "Unloaded",
-            landed.type === "board" ? landed.position : place,
-            unitName(event.state.kind),
-          );
+          return {
+            kind: "unloaded",
+            unit: mover?.kind ?? (pre ? carrierKind(pre, post, event.unit) : null),
+            cargo: event.state.kind,
+            tile: landed.type === "board" ? tileAt(landed.position) : place,
+          };
         }
         case "unit-supply":
-          return at(kind, "Resupplied units", place);
+          return { kind: "resupplied", unit: kind, tile: place };
         case "unit-repair":
-          return at(
-            kind,
-            "Repaired",
-            refPosition(post, event.unit) ?? place,
-            unitName(event.state.kind),
-          );
+          return {
+            kind: "repaired",
+            unit: kind,
+            target: event.state.kind,
+            tile: tileAt(refPosition(post, event.unit)) ?? place,
+          };
       }
     }
   }
@@ -229,9 +217,14 @@ export function seenActionSummary(
         isBeside(event.position, mover.to),
     );
     if (cargo?.type === "unit-appeared") {
-      return at(mover.kind, "Unloaded", cargo.position, unitName(cargo.unit.kind));
+      return {
+        kind: "unloaded",
+        unit: mover.kind,
+        cargo: cargo.unit.kind,
+        tile: tileAt(cargo.position),
+      };
     }
-    return hasMoved ? at(mover.kind, "Moved", mover.to) : at(mover.kind, "Waited", mover.to);
+    return { kind: hasMoved ? "moved" : "waited", unit: mover.kind, tile: tileAt(mover.to) };
   }
 
   // A transport that came into sight and put its cargo down in the same
@@ -240,7 +233,12 @@ export function seenActionSummary(
   const unloadedInSight = transportUnloadingInSight(events);
   if (unloadedInSight !== null) {
     const { transport, cargo } = unloadedInSight;
-    return at(transport.unit.kind, "Unloaded", cargo.position, unitName(cargo.unit.kind));
+    return {
+      kind: "unloaded",
+      unit: transport.unit.kind,
+      cargo: cargo.unit.kind,
+      tile: tileAt(cargo.position),
+    };
   }
 
   // An enemy that comes into sight beside its own transport, where it could
@@ -249,14 +247,19 @@ export function seenActionSummary(
   if (appeared?.type === "unit-appeared" && appeared.unit.ref.type === "enemy") {
     const transport = unloadedBesideInSight(post, appeared.unit, appeared.position);
     if (transport !== null) {
-      return at(transport, "Unloaded", appeared.position, unitName(appeared.unit.kind));
+      return {
+        kind: "unloaded",
+        unit: transport,
+        cargo: appeared.unit.kind,
+        tile: tileAt(appeared.position),
+      };
     }
   }
 
   // Under fog, an enemy moving between the fog and the seat's sight is seen
   // only arriving, or only leaving, and is said as that alone.
   if (appeared?.type === "unit-appeared" && appeared.unit.ref.type === "enemy") {
-    return at(appeared.unit.kind, "Came into sight", appeared.position);
+    return { kind: "appeared", unit: appeared.unit.kind, tile: tileAt(appeared.position) };
   }
   const left = events.find((event) => event.type === "unit-disappeared");
   if (left?.type === "unit-disappeared" && left.unit.type === "enemy") {
@@ -271,34 +274,25 @@ export function seenActionSummary(
     const boarded =
       inSight ??
       (post.settings?.fog === false && gone !== undefined && !mayHide
-        ? { name: "a transport", at: null }
+        ? { into: null, at: null }
         : null);
     return boarded === null
-      ? at(gone?.kind ?? null, "Went out of sight", left.position)
-      : at(gone?.kind ?? null, "Loaded into", boarded.at, boarded.name);
+      ? { kind: "vanished", unit: gone?.kind ?? null, tile: tileAt(left.position) }
+      : { kind: "loaded", unit: gone?.kind ?? null, into: boarded.into, tile: tileAt(boarded.at) };
   }
   return null;
 }
 
 /**
- * How a viewer names a unit on one side of a fight: its kind, and whose it
- * is. A seat always names one of its own; another it did not see is "a unit".
- * Where `isOwnerNamed`, another's is named by its player, or left for the
- * page to name where the viewer has no names (`owner`).
+ * A unit on one side of a fight, as the facts the viewer was shown of it:
+ * whether it is theirs, its kind where they saw it, and its player where they
+ * saw whose it is. The page decides how to name it (`lineWords`).
  */
-function sideName(
-  side: CombatSide,
-  viewer: Viewer,
-  isOwnerNamed: boolean,
-): { words: string; owner?: PlayerId } {
-  const kind = side.kind === null ? "unit" : unitName(side.kind);
-  if (side.isOwn) return { words: `your ${kind}` };
-  if (side.kind === null) return { words: "a unit" };
-  if (!isOwnerNamed) return { words: kind };
-  if (side.ownerName === undefined && viewer.nameOf === undefined && side.owner !== undefined) {
-    return { words: kind, owner: side.owner };
-  }
-  return { words: othersUnitName(kind, side.ownerName, viewer.type) };
+function sideRef(side: CombatSide): UnitRef {
+  if (side.isOwn) return { isOwn: true, unit: side.kind, owner: null };
+  // A unit the viewer did not see is no one's they could tell.
+  if (side.kind === null) return { isOwn: false, unit: null, owner: null };
+  return { isOwn: false, unit: side.kind, owner: side.owner ?? null };
 }
 
 /**
@@ -315,39 +309,24 @@ function sideName(
 export function othersUnitName(
   kind: string,
   ownerName: string | null | undefined,
-  viewer: Viewer["type"],
+  viewer: Viewer,
 ): string {
   if (ownerName) return `${ownerName}'s ${kind}`;
   return viewer === "seat" ? `enemy ${kind}` : kind;
 }
 
 /**
- * A line from the host, which names no player, with the owner it left for
- * the page named: `Recon` of player 1 becomes `Misty's Recon`.
- */
-export function nameSummaryOwner(
-  summary: ActionSummary,
-  nameOf: (owner: PlayerId) => string | null,
-  viewer: Viewer["type"],
-): ActionSummary {
-  const { objectOwner, ...rest } = summary;
-  if (objectOwner === undefined || rest.object === undefined) return rest;
-  return { ...rest, object: othersUnitName(rest.object, nameOf(objectOwner), viewer) };
-}
-
-/**
  * The transport an enemy that left a tile in sight boarded, where it can only
  * have done that: no tile it could have walked to is out of sight, and a
  * transport of its army that carries its kind stands in its reach. The
- * transport's name, if one kind alone could have taken it, or `a transport`,
- * and its tile where it is the only one; null where it may have gone into the
- * fog.
+ * transport's kind, if one kind alone could have taken it, or null, and its
+ * tile where it is the only one; null where it may have gone into the fog.
  */
 function boardedInSight(
   post: Observation,
   unit: ObservedUnit,
   from: readonly [number, number],
-): { name: string; at: [number, number] | null } | null {
+): { into: UnitKind | null; at: [number, number] | null } | null {
   const reached = reachInSight(post, unit.kind, unit.owner, from);
   if (reached === null) return null;
   const transports = post.units.filter((candidate) => {
@@ -364,7 +343,7 @@ function boardedInSight(
   // only one could have taken it.
   const kinds = new Set(transports.map((transport) => transport.kind));
   return {
-    name: kinds.size === 1 ? unitName(transports[0]!.kind) : "a transport",
+    into: kinds.size === 1 ? transports[0]!.kind : null,
     at: transports.length === 1 ? boardPosition(transports[0]!) : null,
   };
 }
@@ -609,8 +588,6 @@ export interface CombatSide {
   isOwn: boolean;
   /** The player the unit belongs to, where known and not the seat. */
   owner?: PlayerId;
-  /** That player's name, where the viewer knows names. */
-  ownerName?: string;
   /** Health before and after, 1 to 10, where the seat was shown it. */
   before: number | null;
   after: number | null;
@@ -654,7 +631,7 @@ export type SeenOutcome =
 export function seenActionOutcome(
   action: SeenAction,
   pre: Observation | null,
-  viewer: Viewer = SEAT,
+  viewer: Viewer = "seat",
 ): SeenOutcome | null {
   const { events, post } = action;
   const movedAt = events.findIndex((event) => event.type === "unit-moved");
@@ -819,14 +796,12 @@ function combatSide(
       leftAndGone(events, post, preFrom, ref.position));
   const after = isDestroyed ? undefined : unitOf(post, ref, null);
   const owner = (after ?? before)?.owner;
-  const isOwn = viewer.type === "seat" && ref.type === "friendly";
+  const isOwn = viewer === "seat" && ref.type === "friendly";
   const other = isOwn ? undefined : owner;
-  const ownerName = other === undefined ? null : (viewer.nameOf?.(other) ?? null);
   return {
     kind: after?.kind ?? before?.kind ?? null,
     isOwn,
     ...(other === undefined ? {} : { owner: other }),
-    ...(ownerName === null ? {} : { ownerName }),
     before: before ? shownHealth(before) : null,
     after: isDestroyed ? 0 : after ? shownHealth(after) : null,
     isDestroyed,

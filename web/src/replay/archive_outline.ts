@@ -1,8 +1,9 @@
 import { getCoAbilities } from "#/co_abilities.ts";
 import { getCoPortraitByAwbwId } from "#/components/co_portraits.ts";
-import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
-import { isUnitKind, unitName } from "#/matches/unit_rules.ts";
-import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import type { LogLine } from "#/matches/log_line.ts";
+import { isUnitKind } from "#/matches/unit_rules.ts";
+import type { Terrain, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 /**
  * An archive's outline, read in the page while the engine loads the same file:
@@ -98,20 +99,6 @@ function isAwbrnAction(value: unknown): value is AwbrnAction {
   );
 }
 
-/** What a move's order says the unit did, by the order. */
-const AWBRN_MOVE_VERBS: Record<string, { verb: string; object?: string }> = {
-  attack: { verb: "Attacked" },
-  explode: { verb: "Exploded" },
-  hide: { verb: "Hid" },
-  join: { verb: "Joined" },
-  launch: { verb: "Launched", object: "a missile" },
-  load: { verb: "Loaded" },
-  repair: { verb: "Repaired" },
-  supply: { verb: "Resupplied units" },
-  unhide: { verb: "Came out of hiding" },
-  unload: { verb: "Unloaded" },
-};
-
 /** The full capture count, and the most one unit's step takes off it. */
 const CAPTURE_POINTS = 20;
 const FULL_HEALTH = 10;
@@ -203,18 +190,14 @@ function tileKey(tile: { x: number; y: number }): string {
   return `${tile.x},${tile.y}`;
 }
 
-function awbrnSummary(
-  action: AwbrnAction,
-  coId: number | null,
-  board: AwbrnBoard,
-): ActionSummary | null {
+function awbrnSummary(action: AwbrnAction, coId: number | null, board: AwbrnBoard): LogLine | null {
   const command = action.command;
   switch (command.type) {
     case "build": {
       const kind = isUnitKind(command.unit_type) ? command.unit_type : null;
       const tile = readTile(command.position);
       board.build(tile, kind);
-      return { unit: kind, verb: "Built", tile };
+      return { kind: "built", unit: kind, tile };
     }
     case "moveUnit": {
       const path = Array.isArray(command.path) ? command.path : [];
@@ -227,81 +210,71 @@ function awbrnSummary(
       const aimed = readTile(order.target) ?? readTile(order.position);
       switch (order.type) {
         case "capture": {
-          if (end === null) return { unit: kind, verb: "Began capturing", tile: null };
+          if (end === null) {
+            return { kind: "captured", stage: "began", unit: kind, property: null, tile: null };
+          }
           const step = board.capture(action.player, command.unit_id, end);
-          const verb = step.isDone
-            ? "Captured"
-            : step.isFirst
-              ? "Began capturing"
-              : "Kept capturing";
-          return { unit: kind, verb, tile: end };
+          const stage = step.isDone ? "done" : step.isFirst ? "began" : "kept";
+          return { kind: "captured", stage, unit: kind, property: null, tile: end };
         }
         case "attack": {
           const target = board.kindAt(aimed);
           board.doubt(aimed);
           board.doubt(end);
           return {
+            kind: "attacked",
             unit: kind,
-            verb: "Attacked",
-            ...(target ? { object: unitName(target) } : {}),
+            result: "damaged",
+            target: target ? { isOwn: false, unit: target, owner: null } : null,
             tile: aimed ?? end,
           };
         }
         case "load":
-          return {
-            unit: kind,
-            verb: "Loaded into",
-            object: there ? unitName(there) : "a transport",
-            tile: end,
-          };
+          return { kind: "loaded", unit: kind, into: there, tile: end };
         case "join":
           board.doubt(end, kind);
-          return {
-            unit: kind,
-            verb: "Joined",
-            ...(there ? { object: unitName(there) } : {}),
-            tile: end,
-          };
+          return { kind: "joined", unit: kind, into: there, tile: end };
         case "unload":
           board.doubt(aimed);
-          return { unit: kind, verb: "Unloaded", tile: aimed ?? end };
+          return { kind: "unloaded", unit: kind, cargo: null, tile: aimed ?? end };
         case "explode":
+          board.doubtAll();
+          return { kind: "exploded", unit: kind, tile: aimed ?? end };
         case "launch":
           board.doubtAll();
-          break;
+          return { kind: "launched", unit: kind, tile: aimed ?? end };
+        case "hide":
+          return { kind: "hid", unit: kind, tile: aimed ?? end };
+        case "unhide":
+          return { kind: "unhid", unit: kind, tile: aimed ?? end };
+        case "repair":
+          return { kind: "repaired", unit: kind, target: null, tile: aimed ?? end };
+        case "supply":
+          return { kind: "resupplied", unit: kind, tile: aimed ?? end };
       }
-      const named = AWBRN_MOVE_VERBS[String(order.type)];
-      if (named === undefined) {
-        return { unit: kind, verb: path.length <= 1 ? "Waited" : "Moved", tile: end };
-      }
-      return { unit: kind, ...named, tile: aimed ?? end };
+      return { kind: path.length <= 1 ? "waited" : "moved", unit: kind, tile: end };
     }
     case "unload": {
       const tile = readTile(command.position);
       board.doubt(tile);
-      return { unit: null, verb: "Unloaded", tile };
+      return { kind: "unloaded", unit: null, cargo: null, tile };
     }
     case "deleteUnit":
-      return { unit: null, verb: "Deleted", object: "a unit", tile: null };
+      return { kind: "deleted", target: null, tile: null };
     case "activatePower": {
       board.doubtAll();
       const coKey = coId === null ? undefined : getCoPortraitByAwbwId(coId)?.key;
       const abilities = coKey ? getCoAbilities(coKey) : null;
       const isSuper = command.level === "scop";
       const power = isSuper ? abilities?.superPower : abilities?.power;
-      return {
-        unit: null,
-        verb: "Used",
-        object: power?.name ?? (isSuper ? "a super power" : "a CO power"),
-        tile: null,
-      };
+      return { kind: "usedPower", name: power?.name ?? null, level: isSuper ? "scop" : "cop" };
     }
     case "endTurn":
-      return { unit: null, verb: "Ended turn", tile: null };
+      return { kind: "endedTurn" };
     case "resign":
-      return { unit: null, verb: "Resigned", tile: null };
+      return { kind: "resigned" };
     case "timeout":
-      return { unit: null, verb: "Ran out of time", tile: null };
+      return { kind: "timedOut" };
     default:
       return null;
   }
@@ -408,13 +381,27 @@ function findStringMarker(line: Uint8Array, from: number): number {
 }
 
 /** What an AWBW action says the army or the unit did, where the action alone says it. */
-const AWBW_VERBS: Record<string, string> = {
-  Build: "Built",
-  End: "Ended turn",
-  Explode: "Exploded",
-  Resign: "Resigned",
-  Tag: "Tagged",
-};
+/** The line of an AWBW action no case of {@link awbwSummary} reads more of. */
+function awbwPlainLine(
+  action: string,
+  unit: UnitKind | null,
+  tile: { x: number; y: number } | null,
+): LogLine {
+  switch (action) {
+    case "Build":
+      return { kind: "built", unit, tile };
+    case "Explode":
+      return { kind: "exploded", unit, tile };
+    case "End":
+      return { kind: "endedTurn" };
+    case "Resign":
+      return { kind: "resigned" };
+    case "Tag":
+      return { kind: "tagged" };
+    default:
+      return { kind: "awbwAction", action, unit, tile };
+  }
+}
 
 /**
  * The units an AWBW log has named so far, by id, and where each was last
@@ -469,12 +456,12 @@ class KnownUnits {
  * what, and the tile it happened on. The log keeps each unit as every viewer
  * saw it; the first viewer shown it is read. Null for what is not an action.
  */
-function awbwSummary(action: unknown, player: number, known: KnownUnits): ActionSummary | null {
+function awbwSummary(action: unknown, player: number, known: KnownUnits): LogLine | null {
   if (!isRecord(action) || typeof action.action !== "string") return null;
   const kind = action.action;
   if (kind === "Power") {
-    const name = typeof action.powerName === "string" ? action.powerName : "a CO power";
-    return { unit: null, verb: "Used", object: name, tile: null };
+    const name = typeof action.powerName === "string" ? action.powerName : null;
+    return { kind: "usedPower", name, level: null };
   }
   const move = isRecord(action.Move) ? action.Move : null;
   const detail = isRecord(action[kind]) ? (action[kind] as Record<string, unknown>) : null;
@@ -484,110 +471,102 @@ function awbwSummary(action: unknown, player: number, known: KnownUnits): Action
     seenUnit(isRecord(action.newUnit) ? action.newUnit : null, known) ??
     seenUnit(move && isRecord(move.unit) ? move.unit : null, known) ??
     seenUnit(isRecord(action.unit) ? action.unit : null, known);
-  const at = (
-    verb: string,
-    tile: { x: number; y: number } | null,
-    object?: string,
-    actor: UnitKind | null = unit?.kind ?? null,
-  ): ActionSummary => ({ unit: actor, verb, ...(object ? { object } : {}), tile });
+  const actor = unit?.kind ?? null;
+  const tile = unit?.tile ?? null;
 
   switch (kind) {
     case "Move":
-      return at(hasMoved(action.paths) ? "Moved" : "Waited", unit?.tile ?? null);
+      return { kind: hasMoved(action.paths) ? "moved" : "waited", unit: actor, tile };
     case "Fire": {
       const combat = fireInfo(detail);
       const attacker = combat ? readCombatant(combat.attacker) : null;
       const defender = combat ? readCombatant(combat.defender) : null;
       const target = defender ? known.get(defender.id) : undefined;
-      const verb = defender?.hp === 0 ? "Destroyed" : attacker?.hp === 0 ? "Lost to" : "Attacked";
-      return at(
-        verb,
-        defender?.tile ?? attacker?.tile ?? unit?.tile ?? null,
-        target ? unitName(target) : "a unit",
-        unit?.kind ?? (attacker ? (known.get(attacker.id) ?? null) : null),
-      );
+      return {
+        kind: "attacked",
+        unit: actor ?? (attacker ? (known.get(attacker.id) ?? null) : null),
+        result: defender?.hp === 0 ? "destroyed" : attacker?.hp === 0 ? "lost" : "damaged",
+        target: { isOwn: false, unit: target ?? null, owner: null },
+        tile: defender?.tile ?? attacker?.tile ?? tile,
+      };
     }
     case "AttackSeam": {
-      const tile = detail ? readTile({ x: detail.seamX, y: detail.seamY }) : null;
-      const isBroken = detail !== null && Number(detail.buildings_hit_points) <= 0;
+      const seam = detail ? readTile({ x: detail.seamX, y: detail.seamY }) : null;
       const shooter = readCombatant(seamShooter(detail));
-      return at(
-        isBroken ? "Destroyed" : "Attacked",
-        tile ?? unit?.tile ?? null,
-        "Pipe Seam",
-        unit?.kind ?? (shooter ? (known.get(shooter.id) ?? null) : null),
-      );
+      return {
+        kind: "struckSeam",
+        unit: actor ?? (shooter ? (known.get(shooter.id) ?? null) : null),
+        isBroken: detail !== null && Number(detail.buildings_hit_points) <= 0,
+        tile: seam ?? tile,
+      };
     }
     case "Capt": {
       const building = detail && isRecord(detail.buildingInfo) ? detail.buildingInfo : null;
-      const tile = building
-        ? readTile({ x: building.buildings_x, y: building.buildings_y })
-        : (unit?.tile ?? null);
+      const at = building ? readTile({ x: building.buildings_x, y: building.buildings_y }) : tile;
       // A capture that is done leaves the count back at full, or at zero
       // where it ends the match.
       const left = building ? Number(building.buildings_capture) : Number.NaN;
       const isDone = left === 0 || left >= CAPTURE_POINTS;
-      const name = building ? awbwPropertyName(building.terrain_name) : undefined;
-      const isKept = Number.isFinite(left) && known.continuesCapture(player, tile, left);
-      return at(
-        isDone ? "Captured" : isKept ? "Kept capturing" : "Began capturing",
-        tile ?? unit?.tile ?? null,
-        name,
-        unit?.kind ?? known.at(tile),
-      );
+      const isKept = Number.isFinite(left) && known.continuesCapture(player, at, left);
+      return {
+        kind: "captured",
+        stage: isDone ? "done" : isKept ? "kept" : "began",
+        unit: actor ?? known.at(at),
+        property: building ? awbwProperty(building.terrain_name) : null,
+        tile: at ?? tile,
+      };
     }
     case "Load": {
       const transport = detail ? known.get(seenValue(detail.transport)) : undefined;
-      return at("Loaded into", unit?.tile ?? null, transport ? unitName(transport) : "a transport");
+      return { kind: "loaded", unit: actor, into: transport ?? null, tile };
     }
-    case "Unload": {
-      const transport = known.get(action.transportID);
-      return at(
-        "Unloaded",
-        unit?.tile ?? null,
-        unit?.kind ? unitName(unit.kind) : undefined,
-        transport ?? null,
-      );
-    }
+    case "Unload":
+      return {
+        kind: "unloaded",
+        unit: known.get(action.transportID) ?? null,
+        cargo: actor,
+        tile,
+      };
     case "Join": {
       const joined = seenUnit(detail && isRecord(detail.unit) ? detail.unit : null, known);
-      return at("Joined", unit?.tile ?? null, joined?.kind ? unitName(joined.kind) : undefined);
+      return { kind: "joined", unit: actor, into: joined?.kind ?? null, tile };
     }
     case "Repair": {
       const repaired = detail && isRecord(detail.repaired) ? seenValue(detail.repaired) : null;
       const target = isRecord(repaired) ? known.get(repaired.units_id) : undefined;
-      return at(
-        "Repaired",
-        unit?.tile ?? null,
-        target ? unitName(target) : undefined,
-        unit?.kind ?? known.get(seenValue(detail?.unit)) ?? null,
-      );
+      return {
+        kind: "repaired",
+        unit: actor ?? known.get(seenValue(detail?.unit)) ?? null,
+        target: target ?? null,
+        tile,
+      };
     }
     case "Supply":
-      return at(
-        "Resupplied units",
-        unit?.tile ?? null,
-        undefined,
-        unit?.kind ?? known.get(seenValue(detail?.unit)) ?? null,
-      );
+      return {
+        kind: "resupplied",
+        unit: actor ?? known.get(seenValue(detail?.unit)) ?? null,
+        tile,
+      };
     case "Hide":
     case "Unhide": {
-      const isSub = unit?.kind === "sub";
-      const verb =
-        kind === "Hide" ? (isSub ? "Dived" : "Hid") : isSub ? "Surfaced" : "Came out of hiding";
-      return at(verb, unit?.tile ?? null);
+      const isSub = actor === "sub";
+      return {
+        kind: kind === "Hide" ? (isSub ? "dived" : "hid") : isSub ? "surfaced" : "unhid",
+        unit: actor,
+        tile,
+      };
     }
     case "Launch": {
       // Placed where the missile lands, as a match places it.
       const target = detail ? readTile({ x: detail.targetX, y: detail.targetY }) : null;
-      return at("Launched", target ?? unit?.tile ?? null, "a missile");
+      return { kind: "launched", unit: actor, tile: target ?? tile };
     }
     case "Delete": {
       const gone = detail ? known.get(seenValue(detail.unitId)) : undefined;
-      return at("Deleted", null, gone ? unitName(gone) : "a unit", null);
+      return { kind: "deleted", target: gone ?? null, tile: null };
     }
     default:
-      return at(AWBW_VERBS[kind] ?? kind, unit?.tile ?? null);
+      return awbwPlainLine(kind, actor, tile);
   }
 }
 
@@ -664,12 +643,22 @@ function readCombatant(
   };
 }
 
-/** `Neutral City` → `City`, `Green Earth Com Tower` → `Com Tower`. */
-function awbwPropertyName(name: unknown): string | undefined {
-  if (typeof name !== "string") return undefined;
+/** The properties an AWBW building's name ends in. */
+const AWBW_PROPERTIES: Record<string, Terrain> = {
+  City: "city",
+  Base: "base",
+  Airport: "airport",
+  Port: "port",
+  HQ: "hq",
+  Lab: "lab",
+};
+
+/** `Neutral City` → `city`, `Green Earth Com Tower` → `com-tower`. */
+function awbwProperty(name: unknown): Terrain | null {
+  if (typeof name !== "string") return null;
   const match = /(City|Base|Airport|Port|HQ|Com+ Tower|Lab)$/.exec(name);
-  if (!match) return undefined;
-  return match[1]!.startsWith("Com") ? "Com Tower" : match[1]!;
+  if (!match) return null;
+  return match[1]!.startsWith("Com") ? "com-tower" : (AWBW_PROPERTIES[match[1]!] ?? null);
 }
 
 /** `Md.Tank` → `md-tank`, `Neotank` → `neo-tank`, `Black Boat` → `black-boat`. */

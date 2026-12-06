@@ -11,7 +11,9 @@ import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
-import { callName, type MatchArmy } from "#/matches/match_armies.ts";
+import { callName, ownerNames, type MatchArmy } from "#/matches/match_armies.ts";
+import { lineUnit, type LineReader } from "#/matches/log_line.ts";
+import type { Viewer } from "./transition_summary.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -19,8 +21,8 @@ import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
-import { rowWords, summaryWords } from "./board_announcements.ts";
-import { actionDay, dayLines, logDays, type LogBoundary, type LogLine } from "./turn_log.ts";
+import { lineWords, rowWords, summaryWords } from "./board_announcements.ts";
+import { actionDay, dayLines, logDays, type DayLine, type LogBoundary } from "./turn_log.ts";
 
 /**
  * The turn log: the day's actions, one line each (number, sprite, verb,
@@ -33,8 +35,11 @@ export function TurnLog({
   currentIndex,
   isDisabled = false,
   onSeek,
+  viewer,
 }: {
   armies: readonly MatchArmy[];
+  /** Who the lines are said to: a seat, or somebody watching. */
+  viewer: Viewer;
   boundaries: readonly LogBoundary[];
   /** The boundary being read; the far end while the game is live. */
   currentIndex: number;
@@ -55,6 +60,7 @@ export function TurnLog({
         lines={lines}
         onSeek={onSeek}
         tone="ink"
+        viewer={viewer}
       />
     </section>
   );
@@ -72,8 +78,10 @@ export function TurnLogSheet({
   isOpen,
   onOpenChange,
   onSeek,
+  viewer,
 }: {
   armies: readonly MatchArmy[];
+  viewer: Viewer;
   boundaries: readonly LogBoundary[];
   currentIndex: number;
   isDisabled?: boolean;
@@ -130,6 +138,7 @@ export function TurnLogSheet({
         lines={lines}
         onSeek={onSeek}
         tone="paper"
+        viewer={viewer}
       />
     </ModalSheet>
   );
@@ -143,8 +152,10 @@ export function LogMoment({
   armies,
   boundaries,
   currentIndex,
+  viewer,
 }: {
   armies: readonly MatchArmy[];
+  viewer: Viewer;
   boundaries: readonly LogBoundary[];
   currentIndex: number;
 }) {
@@ -153,6 +164,7 @@ export function LogMoment({
   const line = dayLines(boundaries, day).find((each) => each.index === currentIndex);
   if (!line) return null;
   const army = armyFor(armies, line.actingSlot);
+  const reader = { viewer, names: ownerNames(armies) };
   return (
     <HStack as="span" xstyle={styles.moment}>
       <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.momentNumber]}>
@@ -160,10 +172,10 @@ export function LogMoment({
       </Text>
       <LineArt
         factionCode={army?.entry.displayFactionCode ?? null}
-        unit={line.summary?.unit ?? null}
+        unit={line.summary ? lineUnit(line.summary) : null}
       />
       <Text color="inherit" type="inherit" xstyle={styles.verb}>
-        {lineVerb(line, army ? callName(army, armies) : null)}
+        {lineVerb(line, army ? callName(army, armies) : null, reader)}
       </Text>
     </HStack>
   );
@@ -176,11 +188,13 @@ function LogList({
   lines,
   onSeek,
   tone,
+  viewer,
 }: {
   armies: readonly MatchArmy[];
+  viewer: Viewer;
   currentIndex: number;
   isDisabled: boolean;
-  lines: LogLine[];
+  lines: DayLine[];
   onSeek: (index: number) => void;
   tone: "ink" | "paper";
 }) {
@@ -263,13 +277,16 @@ function LogList({
   const [seek] = useState(() => (index: number) => onSeekRef.current(index));
 
   const isPaper = tone === "paper";
+  const reader = { viewer, names: ownerNames(armies) };
   return (
     <ol ref={listRef} {...stylex.props(styles.list, isPaper && styles.listPaper)}>
       {lines.map((line) => {
         const army = armyFor(armies, line.actingSlot);
+        const armyName = army ? callName(army, armies) : null;
+        const verb = lineVerb(line, armyName, reader);
+        const words = line.summary ? lineWords(line.summary, reader) : null;
         return (
           <LogRow
-            armyName={army ? callName(army, armies) : null}
             factionCode={army?.entry.displayFactionCode ?? null}
             index={line.index}
             isDisabled={isDisabled}
@@ -278,9 +295,11 @@ function LogList({
             isPaper={isPaper}
             key={line.index}
             number={line.number}
+            label={line.summary ? summaryWords(line.summary, armyName, reader) : verb}
             onSeek={seek}
-            summary={line.summary}
-            verb={lineVerb(line, army ? callName(army, armies) : null)}
+            tile={words?.tile ? `${words.tile.x + 1},${words.tile.y + 1}` : null}
+            unit={words?.unit ?? null}
+            verb={verb}
           />
         );
       })}
@@ -354,38 +373,40 @@ function scrollingAncestor(element: HTMLElement): HTMLElement | null {
 }
 
 const LogRow = memo(function LogRow({
-  armyName,
   factionCode,
   index,
   isDisabled,
   isLater,
   isNow,
   isPaper,
+  label,
   number,
   onSeek,
-  summary,
+  tile,
+  unit,
   verb,
 }: {
-  /** The army that acted, which the row's label names as an announcement would. */
-  armyName: string | null;
   factionCode: string | null;
   index: number;
   isDisabled: boolean;
   isLater: boolean;
   isNow: boolean;
   isPaper: boolean;
+  /** The line as an announcement says it, naming the army that acted. */
+  label: string;
   number: number;
   onSeek: (index: number) => void;
-  summary: LogLine["summary"];
+  /** The tile it happened on, as the row shows it. */
+  tile: string | null;
+  /** The unit that acted, which the row draws. */
+  unit: UnitKind | null;
   verb: string;
 }) {
-  const place = summary?.tile ?? null;
-  const tile = place ? `${place.x + 1},${place.y + 1}` : null;
   return (
     <li>
       <button
         aria-current={isNow ? "step" : undefined}
-        aria-label={`${number}. ${summary ? summaryWords(summary, armyName) : verb}`}
+        aria-label={`${number}. ${label}`}
         disabled={isDisabled}
         onClick={() => onSeek(index)}
         type="button"
@@ -404,7 +425,7 @@ const LogRow = memo(function LogRow({
           {number}
         </Text>
         <HStack as="span" xstyle={[styles.art, isLater && styles.artLater]}>
-          <LineArt factionCode={factionCode} unit={summary?.unit ?? null} />
+          <LineArt factionCode={factionCode} unit={unit} />
         </HStack>
         <Text color="inherit" type="inherit" xstyle={styles.verb}>
           {verb}
@@ -445,8 +466,8 @@ function LineArt({ factionCode, unit }: { factionCode: string | null; unit: Unit
 }
 
 /** What the line says: what the action did, or who acted where it is not named. */
-function lineVerb(line: LogLine, armyName: string | null): string {
-  if (line.summary) return rowWords(line.summary);
+function lineVerb(line: DayLine, armyName: string | null, reader: LineReader): string {
+  if (line.summary) return rowWords(line.summary, reader);
   return armyName ? `${armyName} acted` : "Action";
 }
 

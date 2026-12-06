@@ -14,7 +14,7 @@ import {
   ReviewFoot,
   type ReviewModel,
 } from "#/components/StepControls.tsx";
-import { useLatestSeek } from "#/components/latest_seek.ts";
+import { useLatestSeek } from "#/components/use_latest_seek.ts";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
@@ -331,6 +331,7 @@ export function ReplayScreen({
       ) : null}
       {log ? (
         <TurnLog
+          viewer="watcher"
           armies={armies}
           boundaries={log.boundaries}
           currentIndex={log.currentIndex}
@@ -442,6 +443,7 @@ export function ReplayScreen({
                 said={
                   log ? (
                     <LogMoment
+                      viewer="watcher"
                       armies={armies}
                       boundaries={log.boundaries}
                       currentIndex={log.currentIndex}
@@ -534,6 +536,7 @@ export function ReplayScreen({
       />
       {log ? (
         <TurnLogSheet
+          viewer="watcher"
           armies={armies}
           boundaries={log.boundaries}
           currentIndex={log.currentIndex}

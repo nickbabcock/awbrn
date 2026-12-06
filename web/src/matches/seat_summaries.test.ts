@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { blueUnitAt, fogSetup, playFogTurn, socket, unit } from "../../test/match_host_fixture.ts";
-import type { ActionSummary } from "#/matches/components/turn_log.ts";
+import { shown } from "../../test/log_words.ts";
+import type { LogLine } from "#/matches/log_line.ts";
 import {
   WasmMatch,
   WasmMatchReview,
@@ -10,15 +11,11 @@ import {
   type Observation,
   type StoredActionEvent,
 } from "#/wasm/awbrn_server.js";
-import {
-  nameSummaryOwner,
-  seenActionSummary,
-  type Viewer,
-} from "./components/transition_summary.ts";
+import { seenLogLine } from "./components/transition_summary.ts";
 import type { ReviewSummariesMessage } from "./match_protocol.ts";
 import type { MatchSetup } from "./schemas.ts";
+import { logLines } from "./match_session_machine.ts";
 import {
-  logLines,
   MAX_SUMMARY_SPAN,
   SeatSummaries,
   type SeatStepsSource,
@@ -35,20 +32,19 @@ import {
 function playSameKindFight(): {
   setup: MatchSetup;
   events: StoredActionEvent[];
-  live: Map<number, ActionSummary | null>[];
+  live: Map<number, LogLine | null>[];
 } {
   const setup = fogSetup(false, [unit(3, 2, "infantry", "os"), unit(5, 2, "infantry", "bm")]);
-  const seat: Viewer = { type: "seat", nameOf: playerNames };
   const game = new WasmMatch(setup);
   const events: StoredActionEvent[] = [];
-  const live = [0, 1].map(() => new Map<number, ActionSummary | null>());
+  const live = [0, 1].map(() => new Map<number, LogLine | null>());
   const pre = [0, 1].map((slot) => game.playerGameState(slot).observation);
   const play = (slot: number, command: GameCommand) => {
     const response = game.process_action(slot, command);
     events.push(response.storedActionEvent);
     for (const viewer of [0, 1]) {
       const { transition } = response.playerMessagesBySlot[String(viewer)]!;
-      live[viewer]!.set(events.length, seenActionSummary(transition, pre[viewer]!, seat));
+      live[viewer]!.set(events.length, seenLogLine(transition, pre[viewer]!, "seat"));
       pre[viewer] = transition.post;
     }
   };
@@ -77,7 +73,13 @@ const ARTILLERY_FIRE = 3;
 const LOAD = 4;
 
 /** What a seat's log says of each action of the fog turn, by boundary. */
-function seatLines(slot: number): Map<number, ActionSummary | null> {
+function seatLines(slot: number): Map<number, ReturnType<typeof shown>> {
+  const lines = seatLogLines(slot);
+  return new Map([...lines].map(([index, line]) => [index, shown(line, playerNames)]));
+}
+
+/** {@link seatLines}, as the host sends them: data, which the page says. */
+function seatLogLines(slot: number): Map<number, LogLine | null> {
   const { setup, events } = playFogTurn();
   const review = new WasmMatchReview(setup, events);
   try {
@@ -119,8 +121,8 @@ describe("a seat's log, said by the host", () => {
     expect(line).toMatchObject({ unit: null, subject: "your Infantry", tile: { x: 3, y: 2 } });
     expect(line?.verb).toMatch(/^(Hit|Destroyed)$/);
     expect(JSON.stringify(line)).not.toMatch(/artillery/i);
-    // Nor whose it was.
-    expect(line).not.toHaveProperty("objectOwner");
+    // Nor whose it was: the one unit it names is the seat's own.
+    expect(JSON.stringify(seatLogLines(0).get(ARTILLERY_FIRE))).not.toMatch(/"owner":"/);
   });
 
   it("does not name a transport the seat never saw an enemy board", () => {
@@ -138,7 +140,7 @@ describe("a seat's log, said by the host", () => {
       let walked = 0;
       walkSeatSteps(review, 0, 1, events.length, (index, action, pre) => {
         walked += 1;
-        const line = lines.get(index) ?? null;
+        const line = shown(lines.get(index));
         const { tiles, kinds } = shownTo([pre, action.post]);
         if (line?.tile) expect(tiles).toContain(`${line.tile.x},${line.tile.y}`);
         if (line?.unit) expect(kinds).toContain(line.unit);
@@ -307,7 +309,10 @@ describe("asking the match host for a seat's log", () => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
       const { ws, sent } = socket(0, "someone");
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      await instance.webSocketMessage(
+        ws,
+        JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
+      );
       const review = instance["review"];
       expect(review).not.toBeNull();
       expect(sent.at(-1)).toMatchObject({ type: "reviewState" });
@@ -326,7 +331,10 @@ describe("asking the match host for a seat's log", () => {
 
       // The review still reads, at the boundary the viewer left it on.
       vi.restoreAllMocks();
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      await instance.webSocketMessage(
+        ws,
+        JSON.stringify({ type: "reviewSeek", index: 3, seek: 1 }),
+      );
       expect(sent.at(-1)).toMatchObject({ type: "reviewState" });
       expect(instance["review"]).toBe(review);
     });
@@ -369,19 +377,26 @@ describe("asking the match host for a seat's log", () => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
       const { ws, sent } = socket(0, "someone");
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      await instance.webSocketMessage(
+        ws,
+        JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
+      );
       const review = instance["review"] as WasmMatchReview;
       const freed = vi.spyOn(review, "free");
 
       vi.spyOn(WasmMatchReview.prototype, "seek").mockImplementation(() => {
         throw new Error("the log does not replay");
       });
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      await instance.webSocketMessage(
+        ws,
+        JSON.stringify({ type: "reviewSeek", index: 3, seek: 1 }),
+      );
       expect(sent.at(-1)).toEqual({
         type: "reviewFailed",
         request: "reviewSeek",
         reason: "failed",
         detail: expect.any(String),
+        seek: 1,
       });
       expect(sent.some((message) => (message as { type: string }).type === "error")).toBe(false);
       expect(instance["review"]).toBeNull();
@@ -397,9 +412,24 @@ describe("asking the match host for a seat's log", () => {
     const tankMove = answer.lines.find((line) => line.index === TANK_MOVE);
     expect(tankMove).toBeUndefined();
     expect(JSON.stringify(answer)).not.toMatch(/tank|artillery|apc/i);
-    expect(answer.lines.find((line) => line.index === ARTILLERY_FIRE)?.summary).toMatchObject({
+    expect(
+      shown(answer.lines.find((line) => line.index === ARTILLERY_FIRE)?.summary),
+    ).toMatchObject({
       subject: "your Infantry",
     });
+  });
+
+  it("sends each line as data, and no words", async () => {
+    for (const slot of [0, null]) {
+      const answer = await ask(slot, { type: "reviewSummaries", first: 1, last: 5 }, false);
+      if (answer.outcome !== "said") throw new Error(`the run was ${answer.outcome}`);
+      expect(answer.lines.length).toBeGreaterThan(0);
+      for (const { summary } of answer.lines) expect(typeof summary.kind).toBe("string");
+      // The words the page shows are made on the page: none goes over the wire.
+      const text = JSON.stringify(answer);
+      expect(text).not.toMatch(/"(verb|object|subject|objectOwner)"/);
+      expect(text).not.toMatch(/Moved|Attacked|Destroyed|Hit|Infantry|Artillery|Tank|your /);
+    }
   });
 
   it("tells somebody watching an open match whose each unit was, and never says your", async () => {
@@ -407,17 +437,17 @@ describe("asking the match host for a seat's log", () => {
     expect(answer).toMatchObject({ type: "reviewSummaries", slotIndex: null, outcome: "said" });
     if (answer.outcome !== "said") throw new Error(`the run was ${answer.outcome}`);
     expect(answer.lines.find((line) => line.index === ARTILLERY_FIRE)?.summary).toEqual({
+      kind: "attacked",
       unit: "artillery",
-      verb: "Attacked",
-      object: "Infantry",
-      objectOwner: "0",
+      result: "damaged",
+      target: { isOwn: false, unit: "infantry", owner: "0" },
       tile: { x: 3, y: 2 },
     });
-    expect(answer.lines.find((line) => line.index === TANK_MOVE)?.summary).toMatchObject({
+    expect(shown(answer.lines.find((line) => line.index === TANK_MOVE)?.summary)).toMatchObject({
       unit: "tank",
       verb: "Moved",
     });
-    expect(JSON.stringify(answer)).not.toMatch(/your/i);
+    expect(JSON.stringify(answer)).not.toMatch(/"isOwn":true/);
   });
 
   it("tells somebody watching a fogged match nothing", async () => {
@@ -427,7 +457,7 @@ describe("asking the match host for a seat's log", () => {
 });
 
 describe("choosing between what the page saw and what the host told it", () => {
-  const line = (subject: string) => ({ subject }) as unknown as ActionSummary;
+  const line = (subject: string) => ({ subject }) as unknown as LogLine;
 
   it("keeps what the page saw against the board before, and the host's line otherwise", () => {
     const seen = new Map([
@@ -463,8 +493,8 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     lines(slot).find((line) => line.index === ARTILLERY_FIRE)?.summary;
 
   it("names the seat's own unit as its own, and the other seat's by kind", () => {
-    expect(fire(0)).toMatchObject({ unit: "artillery", object: "your Infantry" });
-    expect(fire(1)).toMatchObject({ unit: "artillery", object: "Infantry" });
+    expect(shown(fire(0))).toMatchObject({ unit: "artillery", object: "your Infantry" });
+    expect(shown(fire(1))).toMatchObject({ unit: "artillery", object: "Infantry" });
   });
 
   it("reads back each seat's line as the page said it live, players named alike", () => {
@@ -473,24 +503,21 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
     try {
       const summaries = new SeatSummaries(review);
       for (const slot of [0, 1]) {
-        // The host names no player: the page names the owner it left, as it
-        // does with the lines it is told.
+        // The host names no player, and nor does the page's own line: the
+        // page names the owner as it says either.
         const readBack = new Map(
-          summaries
-            .read(slot, 1, events.length)!
-            .lines.map((line) => [
-              line.index,
-              line.summary && nameSummaryOwner(line.summary, playerNames, "seat"),
-            ]),
+          summaries.read(slot, 1, events.length)!.lines.map((line) => [line.index, line.summary]),
         );
         const said = new Map([...live[slot]!].filter(([, line]) => line !== null));
         expect(readBack).toEqual(said);
       }
       // Misty's Infantry fired on one of the same kind, named by its player.
-      expect(live[1]!.get(2)).toMatchObject({ unit: "infantry", object: "Ash's Infantry" });
+      expect(shown(live[1]!.get(2), playerNames)).toMatchObject({
+        unit: "infantry",
+        object: "Ash's Infantry",
+      });
       expect(summaries.read(1, 2, 2)!.lines[0]?.summary).toMatchObject({
-        object: "Infantry",
-        objectOwner: "0",
+        target: { isOwn: false, unit: "infantry", owner: "0" },
       });
     } finally {
       review.free();
@@ -498,8 +525,12 @@ describe("an open match's log, said to a seat and to somebody watching", () => {
   });
 
   it("names a unit's owner to somebody watching, though the board is a seat's", () => {
-    expect(fire(null)).toMatchObject({ unit: "artillery", object: "Infantry", objectOwner: "0" });
-    expect(nameSummaryOwner(fire(null)!, playerNames, "watcher").object).toBe("Ash's Infantry");
-    expect(JSON.stringify(lines(null))).not.toMatch(/your/i);
+    expect(fire(null)).toMatchObject({
+      unit: "artillery",
+      target: { isOwn: false, unit: "infantry", owner: "0" },
+    });
+    expect(shown(fire(null), playerNames, "watcher")?.object).toBe("Ash's Infantry");
+    expect(shown(fire(null), undefined, "watcher")?.object).toBe("Infantry");
+    expect(JSON.stringify(lines(null))).not.toMatch(/"isOwn":true/);
   });
 });

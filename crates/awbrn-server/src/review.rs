@@ -92,14 +92,15 @@ impl MatchReview {
     /// Replay a whole log once, keeping the positions a later seek starts from.
     pub fn new(setup: GameSetup, events: Vec<StoredActionEvent>) -> Result<Self, ReplayError> {
         let mut tip = GameServer::new(setup).map_err(ReplayError::Setup)?;
-        let mut outline = vec![boundary(&tip, None)];
+        let mut outline = vec![tip.boundary()];
         let mut checkpoints = BTreeMap::new();
         checkpoints.insert(0, tip.clone());
 
         for (index, event) in events.iter().enumerate() {
             tip.replay_stored_action_event(event)
                 .map_err(|source| ReplayError::Event { index, source })?;
-            outline.push(boundary(&tip, Some(event.player.0)));
+            outline.push(tip.boundary());
+            debug_assert_eq!(outline.len(), tip.action_count() + 1);
             let completed = index + 1;
             if completed.is_multiple_of(CHECKPOINT_INTERVAL) {
                 checkpoints.insert(completed, tip.clone());
@@ -122,12 +123,15 @@ impl MatchReview {
     /// moves, which is what lets a viewer read an earlier turn while the match
     /// plays on around them.
     pub fn append(&mut self, event: StoredActionEvent) -> Result<(), ReplayError> {
-        let index = self.events.len();
+        // The tip counts the actions, and the outline and the log follow it.
+        let index = self.tip.action_count();
         self.tip
             .replay_stored_action_event(&event)
             .map_err(|source| ReplayError::Event { index, source })?;
-        self.outline.push(boundary(&self.tip, Some(event.player.0)));
+        self.outline.push(self.tip.boundary());
         self.events.push(event);
+        debug_assert_eq!(self.outline.len(), self.tip.action_count() + 1);
+        debug_assert_eq!(self.events.len(), self.tip.action_count());
         let completed = index + 1;
         if completed.is_multiple_of(CHECKPOINT_INTERVAL) {
             self.checkpoints.insert(completed, self.tip.clone());
@@ -444,12 +448,4 @@ pub fn changed_tiles<'a>(
         .zip(before.tiles())
         .filter(|((_, now), was)| now != was)
         .map(|((position, now), _)| (position, now))
-}
-
-fn boundary(server: &GameServer, acting_slot: Option<u8>) -> Boundary {
-    Boundary {
-        day: server.state().turn.day,
-        acting_slot,
-        active_slot: server.active_player().map(|player| player.0),
-    }
 }

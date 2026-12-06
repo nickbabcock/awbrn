@@ -1,4 +1,5 @@
-import type { Terrain, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { LogLine } from "#/matches/log_line.ts";
+import type { Terrain } from "#/wasm/awbrn_wasm.js";
 
 /**
  * Reading a game's outline as a log.
@@ -14,32 +15,7 @@ export interface LogBoundary {
   /** The seat whose action reached this boundary; absent at the opening. */
   actingSlot: number | null;
   /** What the action was, where the outline can say. */
-  summary?: ActionSummary | null;
-}
-
-/**
- * One action in a line: the unit that took it, what it did, to what, and the
- * tile it happened on. The verb is in the past tense and reads after the unit
- * (`Recon` `Attacked` `your Infantry`), or after the army where the army
- * acted (`Built`, `Ended turn`). An action that happens nowhere on the board
- * (ending a turn, a power) has no tile.
- */
-export interface ActionSummary {
-  unit: UnitKind | null;
-  verb: string;
-  /** What the action was done to, as words: `Infantry`, `your Tank`, `City`. */
-  object?: string;
-  /**
-   * Whose `object` is, where the line names its player but the host that
-   * said it knows no player's name: the page names them (`Misty's Tank`).
-   */
-  objectOwner?: string;
-  /**
-   * What the action befell, as words, where the seat did not see what took
-   * it: `your APC`. The line is then said of it: `Your APC hit`.
-   */
-  subject?: string;
-  tile: { x: number; y: number } | null;
+  summary?: LogLine | null;
 }
 
 /** A property's name as the tile readout says it. */
@@ -57,14 +33,15 @@ export function propertyName(terrain: Terrain): string {
   return PROPERTY_NAMES[terrain] ?? "property";
 }
 
-export interface LogLine {
+/** One action as the log lists it: a row of its day. */
+export interface DayLine {
   /** The boundary the action reached, which is where reading it lands. */
   index: number;
   /** Its number within its day, from 1. */
   number: number;
   day: number;
   actingSlot: number | null;
-  summary: ActionSummary | null;
+  summary: LogLine | null;
 }
 
 /**
@@ -131,7 +108,7 @@ export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBound
     return {
       day: boundary.day,
       actingSlot: boundary.actingSlot,
-      summary: endsTurn ? { unit: null, verb: "Ended turn", tile: null } : null,
+      summary: endsTurn ? { kind: "endedTurn" } : null,
     };
   });
 }
@@ -143,7 +120,7 @@ export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBound
  */
 export function withSeenActions(
   boundaries: readonly LogBoundary[],
-  seen: ReadonlyMap<number, ActionSummary>,
+  seen: ReadonlyMap<number, LogLine>,
 ): LogBoundary[] {
   if (seen.size === 0) return [...boundaries];
   return boundaries.map((boundary, index) => {
@@ -153,8 +130,8 @@ export function withSeenActions(
 }
 
 /** Every action taken on one day, in order. */
-export function dayLines(boundaries: readonly LogBoundary[], day: number): LogLine[] {
-  const lines: LogLine[] = [];
+export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLine[] {
+  const lines: DayLine[] = [];
   for (let index = 1; index < boundaries.length; index += 1) {
     if (boundaries[index - 1]?.day !== day) continue;
     const boundary = boundaries[index]!;

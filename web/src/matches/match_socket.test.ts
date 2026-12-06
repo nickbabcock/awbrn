@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  blueUnitAt,
   closeHost,
   fogSetup,
   playFogTurn,
@@ -10,7 +11,7 @@ import {
   unitsIn,
 } from "../../test/match_host_fixture.ts";
 import { getAuth } from "#/auth/auth.server.ts";
-import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
+import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
 import { MATCH_SOCKET_STALE, MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import type { MatchSetup } from "./schemas.ts";
@@ -291,6 +292,60 @@ describe("somebody watching a fogged match", () => {
     expect(unitsIn([watched, opening])).toEqual([]);
   });
 
+  it("is told no action's place in the log, while each seat is told only its own outline's", () => {
+    const setup = fogSetup();
+    const game = new WasmMatch(setup);
+    const review = new WasmMatchReview(setup, []);
+    const open = new WasmMatch(fogSetup(false));
+    try {
+      const commands: [number, () => GameCommand][] = [
+        [0, () => ({ type: "endTurn" })],
+        // Blue Moon's Tank moves inside the fog, where Orange Star cannot see it.
+        [
+          1,
+          () => ({
+            type: "moveUnit",
+            unit_id: blueUnitAt(game, 12, 0),
+            path: [
+              { x: 12, y: 0 },
+              { x: 12, y: 1 },
+              { x: 12, y: 2 },
+            ],
+            action: { type: "wait" },
+          }),
+        ],
+        [1, () => ({ type: "endTurn" })],
+        [0, () => ({ type: "endTurn" })],
+      ];
+      for (const [slot, command] of commands) {
+        const response = game.process_action(slot, command());
+        review.append(response.storedActionEvent);
+        // Nothing for a watcher, so no index or boundary either.
+        expect(response.spectatorMessage).toBeUndefined();
+        for (const seat of [0, 1]) {
+          // A seat is told no more than the outline it may read says.
+          const outline = review.outline(seat)!.boundaries;
+          expect(response.playerMessagesBySlot[String(seat)]).toMatchObject({
+            index: outline.length - 1,
+            boundary: outline[outline.length - 1],
+          });
+        }
+      }
+      expect(review.outline(undefined)).toBeUndefined();
+      // A watcher opening the match is given no board, and so not how many
+      // actions it holds, which each seat's board says.
+      expect(game.spectatorGameState()).toEqual({ gameState: null });
+      expect(game.playerGameState(0).latestIndex).toBe(commands.length);
+      // A match that shows watchers its board tells them the same count.
+      open.process_action(0, { type: "endTurn" });
+      expect(open.spectatorGameState().gameState?.latestIndex).toBe(1);
+    } finally {
+      game.free();
+      review.free();
+      open.free();
+    }
+  });
+
   it("opens on the map alone, told the match is fogged, with null for the board", async () => {
     const { setup, events } = playFogTurn();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
@@ -367,8 +422,8 @@ describe("somebody watching a fogged match", () => {
       const { ws, sent } = socket(null, "watcher");
       for (const question of [
         { type: "reviewOutline" },
-        { type: "reviewSeek", index: 2 },
-        { type: "reviewSeek", index: null },
+        { type: "reviewSeek", index: 2, seek: 1 },
+        { type: "reviewSeek", index: null, seek: 1 },
         { type: "reviewSummaries", first: 1, last: 5 },
       ]) {
         await instance.webSocketMessage(ws, JSON.stringify(question));
@@ -376,8 +431,8 @@ describe("somebody watching a fogged match", () => {
       const refused = (request: string) => ({ type: "reviewFailed", request, reason: "refused" });
       expect(sent).toEqual([
         refused("reviewOutline"),
-        refused("reviewSeek"),
-        refused("reviewSeek"),
+        { ...refused("reviewSeek"), seek: 1 },
+        { ...refused("reviewSeek"), seek: 1 },
         // Its log has nothing to say either, and saying so is not a failure.
         { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
       ]);
@@ -385,7 +440,10 @@ describe("somebody watching a fogged match", () => {
 
       // A seat of the same match is answered as before.
       const seat = socket(0, "user_os");
-      await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewSeek", index: 2 }));
+      await instance.webSocketMessage(
+        seat.ws,
+        JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
+      );
       expect(seat.sent[0]).toMatchObject({ type: "reviewState", index: 2 });
       expect((seat.sent[0] as { observation: unknown }).observation).not.toBeNull();
     });
@@ -398,7 +456,10 @@ describe("somebody watching a fogged match", () => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
       const { ws, sent } = socket(null, "watcher");
-      await instance.webSocketMessage(ws, JSON.stringify({ type: "reviewSeek", index: 3 }));
+      await instance.webSocketMessage(
+        ws,
+        JSON.stringify({ type: "reviewSeek", index: 3, seek: 1 }),
+      );
       const [state] = sent as { observation: { units: unknown[] } | null }[];
       expect(state?.observation?.units.length).toBeGreaterThan(0);
       // A jump carries no action, and says so with null rather than leaving
@@ -444,8 +505,8 @@ describe("somebody watching a fogged match", () => {
       const { ws, sent } = socket(null, "watcher");
       for (const question of [
         { type: "reviewOutline" },
-        { type: "reviewSeek", index: 2 },
-        { type: "reviewSeek", index: null },
+        { type: "reviewSeek", index: 2, seek: 1 },
+        { type: "reviewSeek", index: null, seek: 1 },
         { type: "reviewSummaries", first: 1, last: 5 },
       ]) {
         await instance.webSocketMessage(ws, JSON.stringify(question));
@@ -453,8 +514,8 @@ describe("somebody watching a fogged match", () => {
       const refused = (request: string) => ({ type: "reviewFailed", request, reason: "refused" });
       expect(sent).toEqual([
         refused("reviewOutline"),
-        refused("reviewSeek"),
-        refused("reviewSeek"),
+        { ...refused("reviewSeek"), seek: 1 },
+        { ...refused("reviewSeek"), seek: 1 },
         { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
       ]);
     });
@@ -488,14 +549,14 @@ describe("somebody watching a fogged match", () => {
         const { ws, sent: answers } = socket(null, "watcher");
         for (const question of [
           { type: "reviewOutline" },
-          { type: "reviewSeek", index: 2 },
+          { type: "reviewSeek", index: 2, seek: 1 },
           { type: "reviewSummaries", first: 1, last: 5 },
         ]) {
           await instance.webSocketMessage(ws, JSON.stringify(question));
         }
         expect(answers).toEqual([
           { type: "reviewFailed", request: "reviewOutline", reason: "refused" },
-          { type: "reviewFailed", request: "reviewSeek", reason: "refused" },
+          { type: "reviewFailed", request: "reviewSeek", reason: "refused", seek: 1 },
           { type: "reviewSummaries", slotIndex: null, outcome: "withheld" },
         ]);
         expect(rebuild).not.toHaveBeenCalled();
@@ -514,7 +575,7 @@ describe("a match that is not set up yet", () => {
     await runInDurableObject(stub, async (instance) => {
       const { ws, sent } = socket(0, "someone");
       for (const message of [
-        { type: "reviewSeek", index: 1 },
+        { type: "reviewSeek", index: 1, seek: 1 },
         { type: "reviewOutline" },
         { type: "reviewSummaries", first: 1, last: 2 },
         { type: "endTurn" },
@@ -522,7 +583,7 @@ describe("a match that is not set up yet", () => {
         await instance.webSocketMessage(ws, JSON.stringify(message));
       }
       expect(sent).toEqual([
-        { type: "reviewFailed", request: "reviewSeek", reason: "refused" },
+        { type: "reviewFailed", request: "reviewSeek", reason: "refused", seek: 1 },
         { type: "reviewFailed", request: "reviewOutline", reason: "refused" },
         // A match with no log will not say a run of it, which is no failure.
         { type: "reviewSummaries", slotIndex: 0, outcome: "withheld" },
@@ -577,16 +638,21 @@ describe("what everyone connected is sent of one action", () => {
         expect(watched).toHaveLength(3);
         expect(sent.filter((message) => message.type === "playerUpdate")).toHaveLength(2);
         // The public board goes once, as the action's post-state, beside
-        // whose turn it is.
+        // whose turn it is and where the action sits in the log.
         expect(Object.keys(watched[0]!).sort()).toEqual([
           "activePlayerSlot",
-          "day",
+          "boundary",
+          "index",
           "phase",
           "players",
           "transition",
           "type",
         ]);
-        expect(watched[0]).toMatchObject({ activePlayerSlot: 1 });
+        expect(watched[0]).toMatchObject({
+          activePlayerSlot: 1,
+          index: 1,
+          boundary: { day: 1, actingSlot: 0, activeSlot: 1 },
+        });
       } finally {
         await closeHost(instance);
       }
@@ -605,9 +671,22 @@ describe("two people reading the same match back", () => {
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
       const one = socket(0, "user_os");
       const two = socket(1, "user_bm");
+      let asked = 0;
       const seek = async (reader: typeof one, index: number | null) => {
-        await instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewSeek", index }));
-        return reader.sent.at(-1) as { type: string; index: number; transition: unknown };
+        asked += 1;
+        await instance.webSocketMessage(
+          reader.ws,
+          JSON.stringify({ type: "reviewSeek", index, seek: asked }),
+        );
+        const answer = reader.sent.at(-1) as {
+          type: string;
+          index: number;
+          transition: unknown;
+          seek: number;
+        };
+        // Each answer says back the seek it answers.
+        expect(answer.seek).toBe(asked);
+        return answer;
       };
 
       // Each jumps back from the live board to a moment of their own.
@@ -632,6 +711,73 @@ describe("two people reading the same match back", () => {
   });
 });
 
+describe("the number a seek carries", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is said back on its answer and on its refusal, only to the socket that asked", async () => {
+    const { setup, events } = playFogTurn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        // The match lets this watcher in; who may watch is tested apart.
+        instance["mayWatch"] = async () => true;
+        // Each one a connection the host holds, so an answer it sent to every
+        // socket, and not only to the one that asked, is heard.
+        for (const userId of ["user_os", "user_bm", "watcher"]) {
+          await instance["handleWebSocketUpgrade"](
+            new Request("https://awbrn.test/ws"),
+            userId,
+            setup,
+          );
+        }
+        const host = readHostSends(instance);
+        const tab = (userId: string) => {
+          const ws = instance["ctx"]
+            .getWebSockets()
+            .find(
+              (open) => (open.deserializeAttachment() as { userId: string }).userId === userId,
+            )!;
+          return { ws, sent: () => host.sentTo(ws) };
+        };
+        const seat = tab("user_os");
+        const other = tab("user_bm");
+        const watcher = tab("watcher");
+        await instance.webSocketMessage(
+          seat.ws,
+          JSON.stringify({ type: "reviewSeek", index: 2, seek: 41 }),
+        );
+        expect(seat.sent()).toEqual([expect.objectContaining({ type: "reviewState", seek: 41 })]);
+        // A fogged match refuses its watcher, and the refusal names the seek too.
+        await instance.webSocketMessage(
+          watcher.ws,
+          JSON.stringify({ type: "reviewSeek", index: 2, seek: 7 }),
+        );
+        expect(watcher.sent()).toEqual([
+          { type: "reviewFailed", request: "reviewSeek", reason: "refused", seek: 7 },
+        ]);
+        expect(seat.sent()).toEqual([expect.objectContaining({ type: "reviewState", seek: 41 })]);
+        // A question that is not a seek says none.
+        await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewOutline" }));
+        // The outline itself, not a refusal, which carries no seek either.
+        const outline = seat.sent();
+        expect(outline).toEqual([
+          expect.objectContaining({ type: "reviewState", seek: 41 }),
+          { type: "reviewOutline", boundaries: expect.any(Array) },
+        ]);
+        expect(outline[1]).toHaveProperty("boundaries.length", events.length + 1);
+        expect(outline[1]).not.toHaveProperty("seek");
+        expect(other.sent()).toEqual([]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
 describe("a reader's place in the match's past", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -650,7 +796,10 @@ describe("a reader's place in the match's past", () => {
       }
       const reader = socket(0, "user_os");
       const seek = async (index: number | null) => {
-        await instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewSeek", index }));
+        await instance.webSocketMessage(
+          reader.ws,
+          JSON.stringify({ type: "reviewSeek", index, seek: 1 }),
+        );
         return reader.sent.at(-1) as { index: number; transition: unknown };
       };
 
@@ -690,7 +839,10 @@ describe("a reader's place in the match's past", () => {
         const place = () =>
           tab!.deserializeAttachment() as { slotIndex: number; reviewIndex: unknown };
         expect(place().slotIndex).toBe(1);
-        await instance.webSocketMessage(tab!, JSON.stringify({ type: "reviewSeek", index: 2 }));
+        await instance.webSocketMessage(
+          tab!,
+          JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
+        );
         expect(place().reviewIndex).toBe(2);
 
         await instance.webSocketMessage(tab!, JSON.stringify(events[4]!.command));

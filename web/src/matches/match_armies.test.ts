@@ -4,6 +4,7 @@ import {
   callName,
   callNameOf,
   holdsSeveralSeats,
+  ownerNames,
   yourSeat,
 } from "#/matches/match_armies.ts";
 import type { MatchParticipantSnapshot } from "#/matches/schemas.ts";
@@ -19,6 +20,14 @@ describe("what an army is called", () => {
     expect(callNameOf(armies, 1)).toBe("Misty");
     expect(callNameOf(armies, 5)).toBeNull();
     expect(holdsSeveralSeats("a", armies)).toBe(false);
+  });
+
+  it("names the owner a log line leaves, by the seat its player id spells", () => {
+    const armies = buildArmies([seat(0, "a", "Ash", 1), seat(1, "m", "Misty", 2)], null);
+    const names = ownerNames(armies);
+    expect(names("1")).toBe("Misty");
+    expect(names("0")).toBe("Ash");
+    expect(names("5")).toBeNull();
   });
 
   // In hotseat one player holds both seats, and their name tells neither apart.

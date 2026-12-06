@@ -1,0 +1,1063 @@
+import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
+import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
+import { recordFalls, type ArmyFall } from "./components/army_falls.ts";
+import {
+  seenActionOutcome,
+  seenLogLine,
+  type SeenAction,
+  type SeenOutcome,
+  type Viewer,
+} from "./components/transition_summary.ts";
+import {
+  actionDay,
+  dayLines,
+  turnLogBoundaries,
+  withSeenActions,
+  type LogBoundary,
+} from "./components/turn_log.ts";
+import type {
+  InitialBoardMessage,
+  MatchClockMessage,
+  MatchResults,
+  MatchSocketStop,
+  MatchWebSocketMessage,
+  MatchWebSocketStatus,
+  ReviewBoundary,
+  ReviewFailedMessage,
+  ReviewStateMessage,
+} from "./match_protocol.ts";
+import { afterReviewFailed, REVIEW_FAILED_WORDS } from "./match_review.ts";
+import type { LogLine } from "./log_line.ts";
+import { MAX_SUMMARY_SPAN } from "./seat_summaries.ts";
+
+/**
+ * One match as this page holds it, as a pure state machine: what the socket
+ * said, what the page asked of it, and what the viewer is reading.
+ *
+ * Every socket frame and every intent of the page is an event, and
+ * {@link reduceSession} is the whole of what each one does to the state. What
+ * an event does beyond the state (a call to the engine, a line said aloud) it
+ * returns as {@link SessionEffect}s, which the interpreter (`MatchSession`, in
+ * `match_session.ts`) carries out in the order the frames arrived. Nothing
+ * here knows React, the store or the engine: values the page shows are
+ * functions of the state (`sessionTurnLog`, `currentIndex`, ...).
+ *
+ * The state has three regions that move independently. The socket's
+ * (`socket`) is what the connection did. The board's (`boardLoad`) is
+ * whether the engine has a board to read. The review's (`review`) is a union
+ * on its `phase`, so a combination the page never meant, as a moment on the
+ * board while the board is live, cannot be said.
+ */
+
+/** Said when a question about the past could not be put to the host at all. */
+export const REVIEW_UNREACHABLE = "The match could not be read because the connection is not open.";
+/** Said when the board could not be put back after a reading; a reconnect rebuilds it. */
+export const REVIEW_RESTORE_FAILED = "The live board could not be restored. Reconnect to catch up.";
+/** Said when somebody watching a fogged match reaches for its past. */
+export const FOG_REVIEW_WORDS = "A fogged match can only be read back by the seats playing it.";
+
+/** The orders a seat may have out that the page waits on, as a spinner. */
+export interface PendingOrders {
+  endTurn: boolean;
+  resign: boolean;
+  /** The power being activated, until the board shows it. */
+  power: ActivatablePowerLevel | undefined;
+}
+
+const NO_ORDERS: PendingOrders = { endTurn: false, resign: false, power: undefined };
+
+/** A step by actions or turns, held until the outline can say where it lands. */
+export interface HeldStep {
+  kind: "action" | "turn";
+  delta: number;
+}
+
+/** A moment on the board, and the end of the log as the host last said. */
+export interface ReviewPosition {
+  index: number;
+  total: number;
+}
+
+/** What a board out of play is waiting on, in every phase of a reading. */
+interface OutOfPlay {
+  /** True while a question the keys wait on is out. */
+  isBusy: boolean;
+  /**
+   * True while any seek is on its way to the board: a step's, a drag's or the
+   * way back's.
+   */
+  isSeeking: boolean;
+  /**
+   * A step asked for before the outline could say where it lands. Where a
+   * turn begins is a fact about the whole match, so the step is taken when
+   * the outline comes rather than lost under a key that did nothing.
+   */
+  heldStep: HeldStep | null;
+}
+
+/**
+ * Where a reading of the match's past stands. Its phases, in order:
+ *
+ * - `live`: the board is in play. `returnDay` is the day of the live board
+ *   the last reading went back to: until that board reaches the engine, the
+ *   roster it reports is still the moment left.
+ * - `entering`: the board is out of play, and no moment has been put on it
+ *   yet, so it shows what it showed when the reading began.
+ * - `reading`: a moment is on the board.
+ * - `returning`: the question that ends the reading is out; the board still
+ *   shows the moment it was on, if any.
+ */
+export type ReviewState =
+  | { phase: "live"; returnDay: number | null }
+  | ({ phase: "entering" } & OutOfPlay)
+  | ({ phase: "reading"; position: ReviewPosition } & OutOfPlay)
+  | ({ phase: "returning"; position: ReviewPosition | null } & OutOfPlay);
+
+export type ReviewPhase = ReviewState["phase"];
+
+/** A reading in any phase that holds the board out of play. */
+export type ReviewOutOfPlay = Exclude<ReviewState, { phase: "live" }>;
+
+/**
+ * Whether the outline is being kept: not yet asked for on this connection,
+ * asked, kept up to date by the actions that land after it, or refused.
+ */
+export type OutlineStatus = "unasked" | "asked" | "current" | "failed";
+
+/**
+ * The socket as the page has seen it over its life, as `matchConnection`
+ * reads it: its status, whether one ever opened, whether one failed since
+ * the page opened, and why the last one stopped for good, if it did.
+ */
+export interface SocketHistory {
+  status: MatchWebSocketStatus;
+  hasConnected: boolean;
+  isRefused: boolean;
+  stopped: MatchSocketStop | null;
+}
+
+/**
+ * Whether the engine has the page's board to read:
+ * - `ready`: it has one, or the one it is loading is the first.
+ * - `failed`: the last load failed, and nothing is drawn to read.
+ * - `reloading`: a board is loading in place of one that failed. The keys
+ *   wait until it opens, or a step would take a board out of play that the
+ *   new one replaces.
+ */
+export type BoardLoad =
+  | { status: "ready" }
+  | { status: "failed"; words: string }
+  | { status: "reloading" };
+
+const BOARD_READY: BoardLoad = { status: "ready" };
+
+export interface MatchSessionState {
+  socket: SocketHistory;
+  /** The seat this connection holds, null for none; undefined until it says. */
+  viewerSlot: number | null | undefined;
+  /** Whether a watcher was told the match is fogged, and so shown nothing. */
+  spectatorFogActive: boolean | null;
+  /** The board the connection opened on, and the map. */
+  initialBoard: InitialBoardMessage | null;
+  boardLoad: BoardLoad;
+  activeSlot: number | null;
+  clock: MatchClockMessage | null;
+  /**
+   * How the match ended, once it has. Held rather than acted on: the result
+   * is read over the board that produced it.
+   */
+  results: MatchResults | null;
+  isResultOpen: boolean;
+  /** How each fallen army left, as the boards this page was handed say. */
+  falls: ReadonlyMap<number, ArmyFall>;
+  /**
+   * One entry for each boundary, opening included, once the host has said.
+   * It is asked for once on each connection, and then grows by the boundary
+   * each action carries.
+   */
+  outline: ReviewBoundary[] | null;
+  outlineStatus: OutlineStatus;
+  /** What each action was, where this page was shown it. */
+  seen: ReadonlyMap<number, SeenLine>;
+  /** What each action was, as the host says this seat was shown it. */
+  told: ReadonlyMap<number, LogLine>;
+  /** The actions the host has been asked about on this connection. */
+  toldAsked: ReadonlySet<number>;
+  /**
+   * Whether a question about the log's lines is out. One goes at a time, and
+   * the next run is asked as the answer comes back.
+   */
+  isToldAsking: boolean;
+  /**
+   * The live board as this seat was last shown it, which an action landing
+   * on it is measured against, which a reading puts back, and which a board
+   * that failed is loaded from again.
+   */
+  livePost: Observation | null;
+  /**
+   * The boundary that board stands at: the board a connection opened on
+   * says, and each action moves it on. An action at or below it is on the
+   * board already.
+   */
+  liveIndex: number | null;
+  /**
+   * The board a reading last stood on, and where: a step on to the next
+   * moment is measured against it.
+   */
+  readPost: { index: number; post: Observation } | null;
+  pending: PendingOrders;
+  /** An order refused, or one that never left. */
+  matchError: string | null;
+  review: ReviewState;
+  /**
+   * What went wrong reaching into the past, said until dismissed. It outlives
+   * the reading it came from: a reading that could not go on is put back, and
+   * the board says why from the live match.
+   */
+  reviewError: string | null;
+}
+
+const LIVE: ReviewState = { phase: "live", returnDay: null };
+
+/** A session that has heard nothing yet; each is its own, maps and all. */
+export function createInitialSession(): MatchSessionState {
+  return {
+    socket: { status: "connecting", hasConnected: false, isRefused: false, stopped: null },
+    viewerSlot: undefined,
+    spectatorFogActive: null,
+    initialBoard: null,
+    boardLoad: BOARD_READY,
+    activeSlot: null,
+    clock: null,
+    results: null,
+    isResultOpen: false,
+    falls: new Map(),
+    outline: null,
+    outlineStatus: "unasked",
+    seen: new Map(),
+    told: new Map(),
+    toldAsked: new Set(),
+    isToldAsking: false,
+    livePost: null,
+    liveIndex: null,
+    readPost: null,
+    pending: NO_ORDERS,
+    matchError: null,
+    review: LIVE,
+    reviewError: null,
+  };
+}
+
+/** The orders the page tracks, by what the seat asked for. */
+export type TrackedOrder = "endTurn" | "resign" | { power: ActivatablePowerLevel };
+
+/** Something the page did, as the session hears it. */
+export type SessionIntent =
+  /** The socket's status changed, and why it stopped, if it stopped for good. */
+  | { type: "socket"; status: MatchWebSocketStatus; stopped: MatchSocketStop | null }
+  | { type: "orderSent" }
+  | { type: "orderUnsent"; words: string; restore: boolean }
+  | { type: "trackedOrderSent"; order: TrackedOrder }
+  | { type: "trackedOrderUnsent"; order: TrackedOrder; words: string }
+  | { type: "readingBegun" }
+  | { type: "seekAsked"; isSent: boolean }
+  | { type: "returnAsked"; isSent: boolean }
+  | { type: "outlineAsked" }
+  | { type: "stepHeld"; step: HeldStep }
+  | { type: "heldStepDropped" }
+  | { type: "stepsIdle" }
+  | { type: "seeking"; isSeeking: boolean }
+  | { type: "summariesAsked"; first: number; last: number }
+  /** The board could not be loaded, and why. */
+  | { type: "boardFailed"; words: string }
+  /** Try again: a board is loading in place of the one that failed. */
+  | { type: "boardReloading" }
+  /** A board the page loaded has opened. */
+  | { type: "boardLoaded" }
+  | { type: "matchErrorDismissed" }
+  | { type: "reviewErrorDismissed" }
+  | { type: "resultOpened"; isOpen: boolean }
+  | { type: "handBackFailed" }
+  | { type: "readingFailed" };
+
+/**
+ * Every event the state moves on: a socket frame as it arrived, or an intent.
+ * An answer to a seek, and a refusal of one, carry what the session's pacing
+ * knew of the seek they answer.
+ */
+export type SessionEvent =
+  | Exclude<MatchWebSocketMessage, ReviewStateMessage | ReviewFailedMessage>
+  | (ReviewStateMessage & { isScrub: boolean })
+  | (ReviewFailedMessage & { isAnswerComing: boolean })
+  | SessionIntent;
+
+/** An action this page saw land, for the page to say. */
+export interface SeenLiveAction {
+  summary: LogLine | null;
+  /** Who the line was made for, and is said to. */
+  viewer: Viewer;
+  /** The seat that took it, or null for the viewer's own. */
+  actorSlot: number | null;
+  outcome: SeenOutcome | null;
+  /** Whether the board plays the action itself: not while it is being read. */
+  isBoardPlaying: boolean;
+}
+
+/** What an event asks of the world beyond the state, in order. */
+export type SessionEffect =
+  /** A connection's board came: a live one has the actions after it wait for it. */
+  | { type: "boardArrived"; message: InitialBoardMessage }
+  /** Put an action on the live board, which waits at the edge during a reading. */
+  | { type: "applyLive"; transition: ObservedTransition }
+  /** Show a moment of a reading. */
+  | { type: "showMoment"; transition: SeenAction }
+  /** Take the board out of play, and close the menus spelled against it. */
+  | { type: "enterReading" }
+  /**
+   * End the reading and put the newest live board back on it, read once the
+   * engine has left the reading (`handBoardBack`).
+   */
+  | { type: "handBack" }
+  /** Let the engine go from a reading the connection took with it. */
+  | { type: "leaveReading" }
+  /** Put a refused order's unit back where it was picked up. */
+  | { type: "restoreOrder" }
+  | { type: "announce"; seen: SeenLiveAction }
+  /**
+   * The pacing of seeks: settle the one an answer says it answers, or drop
+   * every seek out. An answer to a seek dropped is passed over as it comes,
+   * as it says a seek nothing waits on.
+   */
+  | { type: "settleSeek"; seek: number }
+  | { type: "resetSeeks" };
+
+export interface SessionStep {
+  state: MatchSessionState;
+  effects: SessionEffect[];
+}
+
+/** Whether the socket is open. */
+export function isConnected(state: Pick<MatchSessionState, "socket">): boolean {
+  return state.socket.status === "connected";
+}
+
+/** Whether the engine has a board to read: none while one failed or loads again. */
+export function hasBoard(state: Pick<MatchSessionState, "boardLoad">): boolean {
+  return state.boardLoad.status === "ready";
+}
+
+/** Why the board could not be loaded, while it could not. */
+export function boardFailure(state: Pick<MatchSessionState, "boardLoad">): string | null {
+  return state.boardLoad.status === "failed" ? state.boardLoad.words : null;
+}
+
+/** Whether the outline is there to step against, and up to date. */
+export function isOutlineCurrent(state: MatchSessionState): boolean {
+  return state.outline !== null && state.outlineStatus === "current";
+}
+
+/**
+ * Where the viewer is standing, counted in actions taken: the moment being
+ * read, or the end of the outline. Null until the outline has said.
+ */
+export function currentIndex(state: MatchSessionState): number | null {
+  return (
+    reviewPosition(state.review)?.index ??
+    (state.outline === null ? null : state.outline.length - 1)
+  );
+}
+
+/** Whether the board is out of play, being read. */
+export function isReading(review: ReviewState): review is ReviewOutOfPlay {
+  return review.phase !== "live";
+}
+
+/**
+ * The board to load for the page: the live board as it stands, which a board
+ * that failed is loaded from again. Null before a connection has said one.
+ */
+export function boardToLoad(state: MatchSessionState): Observation | null {
+  return state.livePost;
+}
+
+/**
+ * Whether the review keys wait: a step goes from the board as it stands, so
+ * it waits for every question a drag still has out, and for a connection
+ * and a board to read with.
+ */
+export function isReviewBusy(state: MatchSessionState): boolean {
+  const { review } = state;
+  const isWaiting = isReading(review) && (review.isBusy || review.isSeeking);
+  return isWaiting || !isConnected(state) || !hasBoard(state);
+}
+
+/** The moment a reading has on the board, if it has one. */
+export function reviewPosition(review: ReviewState): ReviewPosition | null {
+  switch (review.phase) {
+    case "live":
+    case "entering":
+      return null;
+    case "reading":
+    case "returning":
+      return review.position;
+    default:
+      return review satisfies never;
+  }
+}
+
+/** Who a line is said to. */
+/** A line the page said of an action, and whether it had the board before. */
+export interface SeenLine {
+  summary: LogLine;
+  isMeasured: boolean;
+}
+
+/**
+ * The line for each action, from what the page saw and what the host told
+ * it. What the page saw comes first, unless it saw the action without the
+ * board before it, which the host always has.
+ */
+export function logLines(
+  seen: ReadonlyMap<number, SeenLine>,
+  told: ReadonlyMap<number, LogLine>,
+): Map<number, LogLine> {
+  const lines = new Map(told);
+  for (const [index, line] of seen) {
+    if (line.isMeasured || !lines.has(index)) lines.set(index, line.summary);
+  }
+  return lines;
+}
+
+/** Who this page's lines are made for: a seat, or somebody watching. */
+export function viewerType(state: Pick<MatchSessionState, "viewerSlot">): Viewer {
+  return state.viewerSlot === null ? "watcher" : "seat";
+}
+
+/** The seat whose turn it is in the viewer's own board, read from a live board. */
+function viewerPlayer(state: MatchSessionState, post: Observation) {
+  const slot = state.viewerSlot;
+  if (slot === null || slot === undefined) return undefined;
+  return post.players.find((player) => Number(player.id) === slot);
+}
+
+/**
+ * The orders a live board settles: an end of turn by any update the seat is
+ * sent, a power once the seat's army shows it running, and a resignation once
+ * its army has left. A seat resigns while any seat holds the turn, so the
+ * updates after the order speak for others as often as for it.
+ */
+function settleOrders(state: MatchSessionState, post: Observation): PendingOrders {
+  const { pending } = state;
+  if (!pending.endTurn && !pending.resign && pending.power === undefined) return pending;
+  const army = viewerPlayer(state, post);
+  const settled = {
+    // Only a seat sends orders, and a seat is sent each action as its own
+    // update, so any live action settles its end of turn.
+    endTurn: false,
+    resign: pending.resign && army?.status === "active",
+    power: army !== undefined && army.power_state.type !== "none" ? undefined : pending.power,
+  };
+  return settled.endTurn === pending.endTurn &&
+    settled.resign === pending.resign &&
+    settled.power === pending.power
+    ? pending
+    : settled;
+}
+
+/** The reading moved on to `review`, the rest of the state as it was. */
+function withReview(state: MatchSessionState, review: ReviewState): MatchSessionState {
+  return { ...state, review };
+}
+
+/** A reading out of play, with what it waits on changed. */
+function waiting(review: ReviewOutOfPlay, change: Partial<OutOfPlay>): ReviewOutOfPlay {
+  return { ...review, ...change };
+}
+
+/**
+ * A way back to live that will not come: the reading stays on the moment it
+ * was on, or, with none shown, on the board as it was taken out of play.
+ */
+function unreturned(review: ReviewOutOfPlay): ReviewOutOfPlay {
+  if (review.phase !== "returning") return review;
+  const { position, ...rest } = review;
+  return position === null
+    ? { ...rest, phase: "entering" }
+    : { ...rest, phase: "reading", position };
+}
+
+/** Nothing for this event to do in this phase. */
+function ignored(state: MatchSessionState): SessionStep {
+  return { state, effects: [] };
+}
+
+/**
+ * The reading ended and the board goes back to play, with the newest live
+ * board the page holds put on it.
+ */
+function putBack(state: MatchSessionState): SessionStep {
+  return {
+    state: withReview(state, { phase: "live", returnDay: state.livePost?.turn.day ?? null }),
+    effects: [{ type: "handBack" }],
+  };
+}
+
+/** One action as it landed, for a seat or somebody watching an open match. */
+function liveAction(
+  state: MatchSessionState,
+  message: Extract<SessionEvent, { type: "playerUpdate" | "spectatorState" }>,
+): SessionStep {
+  const { index, boundary, transition } = message;
+  // An action the board already holds is not put on it twice. One socket
+  // keeps its order, so this is a guard, not a path.
+  if (state.liveIndex !== null && index <= state.liveIndex) return { state, effects: [] };
+  const viewer = viewerType(state);
+  // The board the page holds is the one before this action only when no
+  // action was missed between them.
+  const pre = state.liveIndex === index - 1 ? state.livePost : null;
+  const summary = seenLogLine(transition, pre, viewer);
+  const actor = boundary.actingSlot;
+  const announce: SessionEffect = {
+    type: "announce",
+    seen: {
+      summary,
+      viewer,
+      actorSlot: actor === null || actor === state.viewerSlot ? null : actor,
+      outcome: seenActionOutcome(transition, pre, viewer),
+      // A reading holds the board's moments back, power and all.
+      isBoardPlaying: state.review.phase === "live",
+    },
+  };
+
+  // The action comes with where it sits in the log: the outline grows by it,
+  // and one further on than the outline reaches says an action was missed,
+  // so the outline is asked for again. An outline still on its way already
+  // counts everything sent before it, as the socket keeps its order.
+  let { outline, outlineStatus } = state;
+  if (outline !== null && outlineStatus === "current") {
+    if (index > outline.length) outlineStatus = "unasked";
+    else if (index === outline.length) outline = [...outline, boundary];
+  }
+  // An outline the host could not give is asked for again as the match
+  // moves, once an action, rather than left stale until a reconnect.
+  if (outlineStatus === "failed") outlineStatus = "unasked";
+
+  let seen = state.seen;
+  if (summary !== null) {
+    // A line measured against the board before it can name what the action
+    // took off the board; one seen without that board cannot.
+    const next = new Map(seen);
+    next.set(index, { summary, isMeasured: pre !== null });
+    seen = next;
+  }
+
+  return {
+    state: {
+      ...state,
+      activeSlot: message.activePlayerSlot,
+      outline,
+      outlineStatus,
+      seen,
+      falls: recordFalls(state.falls, transition.post, false),
+      livePost: transition.post,
+      liveIndex: index,
+      pending: settleOrders(state, transition.post),
+    },
+    // A board that failed has nothing to put the action on: the board loaded
+    // in its place is the live board as it stands, the action included. One
+    // loading again takes it: the runner holds it, and drops it as the
+    // reload's baseline, read in the same tick, already has it.
+    effects:
+      state.boardLoad.status === "failed"
+        ? [announce]
+        : [announce, { type: "applyLive", transition }],
+  };
+}
+
+/** An answer to a seek: a moment of the reading, or the way back from it. */
+function reviewAnswered(
+  state: MatchSessionState,
+  message: ReviewStateMessage & { isScrub: boolean },
+): SessionStep {
+  const { review } = state;
+  switch (review.phase) {
+    case "live":
+      // An answer to a reading the page has already ended is never put on a
+      // board that is live again; it only lets the next seek go.
+      return { state, effects: [{ type: "settleSeek", seek: message.seek }] };
+    case "entering":
+    case "reading":
+    case "returning":
+      break;
+    default:
+      return review satisfies never;
+  }
+  const settled = waiting(review, { isBusy: false });
+  const { observation } = message;
+  if (observation === null) {
+    // A fogged match has no public board, so somebody holding no seat in it
+    // has no earlier board to be shown either, nor the way back.
+    return {
+      state: { ...withReview(state, unreturned(settled)), reviewError: FOG_REVIEW_WORDS },
+      effects: [{ type: "resetSeeks" }],
+    };
+  }
+  if (settled.phase === "returning") {
+    // The match as it stands goes on the board. A step pressed during the
+    // trip back waits behind it, and goes out after: it takes the board out
+    // of play again before the live board reaches it.
+    const back = putBack({ ...state, livePost: observation });
+    return {
+      state: back.state,
+      effects: [...back.effects, { type: "settleSeek", seek: message.seek }],
+    };
+  }
+  // A dragged scrubber passes over moments rather than watching them, so even
+  // the one action after the last is shown as a position.
+  const transition = message.isScrub ? null : message.transition;
+  let seen = state.seen;
+  if (transition !== null) {
+    const pre = state.readPost?.index === message.index - 1 ? state.readPost.post : null;
+    const summary = seenLogLine(transition, pre, viewerType(state));
+    // The line the page saw land says at least as much as the same action
+    // read back.
+    if (summary !== null && !seen.get(message.index)?.isMeasured) {
+      const next = new Map(seen);
+      next.set(message.index, { summary, isMeasured: pre !== null });
+      seen = next;
+    }
+  }
+  const { isBusy, isSeeking, heldStep } = settled;
+  return {
+    state: {
+      ...withReview(state, {
+        phase: "reading",
+        position: { index: message.index, total: message.latestIndex },
+        isBusy,
+        isSeeking,
+        heldStep,
+      }),
+      seen,
+      readPost: { index: message.index, post: observation },
+    },
+    effects: [
+      { type: "showMoment", transition: transition ?? { post: observation, events: [] } },
+      { type: "settleSeek", seek: message.seek },
+    ],
+  };
+}
+
+/**
+ * A question about the past that went unanswered. It leaves every order as
+ * it stands, and decides what becomes of the reading (`afterReviewFailed`).
+ */
+function reviewRefused(
+  state: MatchSessionState,
+  event: ReviewFailedMessage & { isAnswerComing: boolean },
+): SessionStep {
+  const base: MatchSessionState =
+    event.request === "reviewOutline" ? { ...state, outlineStatus: "failed" } : state;
+  const { review } = base;
+  switch (review.phase) {
+    case "live":
+      // The reading the question belonged to is over: there is nothing left
+      // to put back or to tell.
+      return ignored(base);
+    case "entering":
+    case "reading":
+    case "returning":
+      break;
+    default:
+      return review satisfies never;
+  }
+  const plan = afterReviewFailed(event, {
+    isReviewing: true,
+    hasHeldStep: review.heldStep !== null,
+    wasReturning: review.phase === "returning",
+    isReviewShown: reviewPosition(review) !== null,
+    isAnswerComing: event.isAnswerComing,
+  });
+  if (plan === null) return ignored(base);
+  const held = waiting(review, {
+    heldStep: plan.dropHeldStep ? null : review.heldStep,
+    isBusy: plan.releaseKeys ? false : review.isBusy,
+  });
+  // A way back still out is read by its own answer; one that will not come
+  // puts the board back here (`afterReviewFailed`).
+  if (!plan.putBack) {
+    return { state: { ...withReview(base, held), reviewError: plan.words }, effects: [] };
+  }
+  const back = putBack(withReview(base, held));
+  return { state: { ...back.state, reviewError: plan.words }, effects: back.effects };
+}
+
+/**
+ * A change to what a reading out of play waits on, for an intent that only
+ * means something while the board is out of play. A live board has no step
+ * held, no key busy and no drag out: the intent is ignored there.
+ */
+function whileOutOfPlay(
+  state: MatchSessionState,
+  change: (review: ReviewOutOfPlay) => Partial<OutOfPlay>,
+): SessionStep {
+  const { review } = state;
+  switch (review.phase) {
+    case "live":
+      return ignored(state);
+    case "entering":
+    case "reading":
+    case "returning":
+      return { state: withReview(state, waiting(review, change(review))), effects: [] };
+    default:
+      return review satisfies never;
+  }
+}
+
+/** The pure step of the session: what one event does to the state. */
+export function reduceSession(state: MatchSessionState, event: SessionEvent): SessionStep {
+  const step = (next: MatchSessionState, effects: SessionEffect[] = []): SessionStep => ({
+    state: next,
+    effects,
+  });
+  switch (event.type) {
+    // ----------------------------------------------------------- frames
+    case "initialBoard": {
+      // A board sent afresh, on a connection or a hotseat handoff: what the
+      // page measures the next action against and counts it on from. The
+      // page loads it, in place of one that failed too.
+      const opening = event.gameState?.observation ?? null;
+      const next: MatchSessionState = {
+        ...state,
+        boardLoad: state.boardLoad.status === "failed" ? { status: "reloading" } : state.boardLoad,
+        initialBoard: event,
+        activeSlot: event.gameState?.activePlayerSlot ?? null,
+        livePost: opening,
+        liveIndex: event.gameState?.latestIndex ?? null,
+        falls: opening ? recordFalls(state.falls, opening, true) : state.falls,
+      };
+      const arrived: SessionEffect = { type: "boardArrived", message: event };
+      const { review } = state;
+      switch (review.phase) {
+        case "live":
+          return step(next, [arrived]);
+        case "entering":
+        case "reading":
+        case "returning":
+          // A connection that opens has ended any reading already, so this is
+          // a hotseat handoff over the same socket. The reading was the last
+          // seat's, and in a fogged match it shows what the next seat may not
+          // see: it ends, with its seeks, and the engine lets it go before
+          // the new board comes.
+          return step(withReview(next, LIVE), [
+            { type: "resetSeeks" },
+            { type: "leaveReading" },
+            arrived,
+          ]);
+        default:
+          return review satisfies never;
+      }
+    }
+    case "connected": {
+      // A connection, or a hotseat handoff to another seat of the same
+      // viewer, which closes the turn with this frame rather than an update.
+      // Another seat's log is not this one's: what the last seat saw or was
+      // told says "your" of that seat's army, and so does the board it last
+      // read back.
+      const isNewSeat = event.slotIndex !== state.viewerSlot;
+      return step({
+        ...state,
+        reviewError: null,
+        matchError: null,
+        pending: NO_ORDERS,
+        viewerSlot: event.slotIndex,
+        // The outline is asked for once on each connection.
+        outlineStatus: state.outlineStatus === "asked" ? "asked" : "unasked",
+        // A question about the lines still out on this socket keeps the next
+        // waiting, whoever it was for: its answer lets the next one go. A
+        // connection that dropped has already let it go.
+        toldAsked: new Set(),
+        ...(isNewSeat ? { seen: new Map(), told: new Map(), readPost: null } : {}),
+        // The notice comes before this frame and only ever to a watcher, so a
+        // seat here means an earlier notice has gone stale.
+        spectatorFogActive: event.slotIndex === null ? state.spectatorFogActive : null,
+      });
+    }
+    case "spectatorNotice":
+      return step({ ...state, spectatorFogActive: event.fogActive });
+    case "clock":
+      return step({ ...state, clock: event });
+    case "error":
+      // An order refused. A question about the past is never answered with an
+      // error, so what the page has asked about it stands.
+      return step({ ...state, pending: NO_ORDERS, matchError: event.message }, [
+        { type: "restoreOrder" },
+      ]);
+    case "matchOver":
+      return step({ ...state, pending: NO_ORDERS, results: event.results, isResultOpen: true });
+    case "playerUpdate":
+    case "spectatorState":
+      return liveAction(state, event);
+    case "reviewOutline":
+      return step({
+        ...state,
+        outline: event.boundaries,
+        outlineStatus: "current",
+      });
+    case "reviewSummaries": {
+      // Every question about the lines is answered, so the next run can go.
+      const answered = { ...state, isToldAsking: false };
+      // Lines said to another seat, or to a seat when this page watches, are
+      // not this page's. A run that was not said goes on saying who acted.
+      if (event.slotIndex !== state.viewerSlot) return step(answered);
+      if (event.outcome !== "said" || event.lines.length === 0) return step(answered);
+      const told = new Map(state.told);
+      for (const { index, summary } of event.lines) told.set(index, summary);
+      return step({ ...answered, told });
+    }
+    case "reviewState":
+      return reviewAnswered(state, event);
+    case "reviewFailed":
+      return reviewRefused(state, event);
+    case "ack":
+      return step(state);
+
+    // ----------------------------------------------------------- intents
+    case "socket": {
+      const isOpen = event.status === "connected";
+      const socket: SocketHistory = {
+        status: event.status,
+        hasConnected: state.socket.hasConnected || isOpen,
+        // A socket that fails before any opened was refused; one that opens
+        // was not.
+        isRefused: isOpen
+          ? false
+          : event.status === "disconnected" || event.status === "error" || state.socket.isRefused,
+        stopped: event.stopped,
+      };
+      if (isOpen || !isConnected(state)) return step({ ...state, socket });
+      // A connection that dropped took the reading with it, and every
+      // question out on it: the board is rebuilt from the snapshot the next
+      // connection opens with, which asks for the outline again.
+      return step(
+        {
+          ...state,
+          socket,
+          pending: NO_ORDERS,
+          outline: null,
+          outlineStatus: "unasked",
+          isToldAsking: false,
+          // A drop is no return to live: nothing is said of the day.
+          review: state.review.phase === "live" ? state.review : LIVE,
+        },
+        [{ type: "resetSeeks" }, { type: "leaveReading" }],
+      );
+    }
+    case "orderSent":
+      return step({ ...state, matchError: null });
+    case "orderUnsent":
+      return step(
+        { ...state, matchError: event.words },
+        event.restore ? [{ type: "restoreOrder" }] : [],
+      );
+    case "trackedOrderSent": {
+      const { order } = event;
+      const pending =
+        order === "endTurn"
+          ? { ...state.pending, endTurn: true }
+          : order === "resign"
+            ? { ...state.pending, resign: true }
+            : { ...state.pending, power: order.power };
+      return step({ ...state, pending, matchError: null });
+    }
+    case "trackedOrderUnsent": {
+      const { order } = event;
+      const pending =
+        order === "endTurn"
+          ? { ...state.pending, endTurn: false }
+          : order === "resign"
+            ? { ...state.pending, resign: false }
+            : { ...state.pending, power: undefined };
+      return step({ ...state, pending, matchError: event.words });
+    }
+    case "readingBegun": {
+      const { review } = state;
+      // No board, no reading of one: a board that failed is loaded again,
+      // and opens, first.
+      if (!hasBoard(state)) return ignored(state);
+      switch (review.phase) {
+        case "live":
+          return step(
+            withReview(state, {
+              phase: "entering",
+              isBusy: false,
+              isSeeking: false,
+              heldStep: null,
+            }),
+            [{ type: "enterReading" }],
+          );
+        case "entering":
+        case "reading":
+        case "returning":
+          // The board is out of play already.
+          return ignored(state);
+        default:
+          return review satisfies never;
+      }
+    }
+    case "seekAsked": {
+      const next = { ...state, reviewError: event.isSent ? null : REVIEW_UNREACHABLE };
+      return event.isSent ? whileOutOfPlay(next, () => ({ isBusy: true })) : step(next);
+    }
+    case "returnAsked": {
+      const { review } = state;
+      // A way back that never left changes nothing.
+      if (!event.isSent) return ignored(state);
+      switch (review.phase) {
+        case "live":
+        case "returning":
+          // Only a reading has a way back to ask for, and only one.
+          return ignored(state);
+        case "entering":
+        case "reading":
+          return step(
+            withReview(state, { ...review, phase: "returning", position: reviewPosition(review) }),
+          );
+        default:
+          return review satisfies never;
+      }
+    }
+    case "outlineAsked":
+      return step({ ...state, outlineStatus: "asked" });
+    case "stepHeld":
+      return whileOutOfPlay(state, () => ({ heldStep: event.step, isBusy: true }));
+    case "heldStepDropped":
+      return whileOutOfPlay(state, () => ({ heldStep: null }));
+    case "stepsIdle": {
+      const { review } = state;
+      // A step that found nowhere to go, or a seek that could not leave, from
+      // a reading with no moment shown and no seek out, as one held for an
+      // outline that ends where the board already stands: the board would
+      // wait out of play with nothing coming to it, so it goes back.
+      if (review.phase === "entering" && !review.isSeeking && review.heldStep === null) {
+        return putBack(state);
+      }
+      return whileOutOfPlay(state, () => ({ isBusy: false }));
+    }
+    case "seeking":
+      return whileOutOfPlay(state, () => ({ isSeeking: event.isSeeking }));
+    case "summariesAsked": {
+      const toldAsked = new Set(state.toldAsked);
+      for (let index = event.first; index <= event.last; index += 1) toldAsked.add(index);
+      return step({ ...state, toldAsked, isToldAsking: true });
+    }
+    case "boardFailed": {
+      const failed: MatchSessionState = {
+        ...state,
+        boardLoad: { status: "failed", words: event.words },
+      };
+      const { review } = state;
+      switch (review.phase) {
+        case "live":
+          return step(failed);
+        case "entering":
+        case "reading":
+        case "returning":
+          // The board the reading was on is gone, and nothing is left to
+          // hand back to: the reading ends, and so does every seek it had out.
+          return step(withReview(failed, LIVE), [{ type: "resetSeeks" }]);
+        default:
+          return review satisfies never;
+      }
+    }
+    case "boardReloading":
+      return state.boardLoad.status === "failed"
+        ? step({ ...state, boardLoad: { status: "reloading" } })
+        : ignored(state);
+    case "boardLoaded":
+      return state.boardLoad.status === "reloading"
+        ? step({ ...state, boardLoad: BOARD_READY })
+        : ignored(state);
+    case "matchErrorDismissed":
+      return step({ ...state, matchError: null });
+    case "reviewErrorDismissed":
+      return step({ ...state, reviewError: null });
+    case "resultOpened":
+      return step({ ...state, isResultOpen: event.isOpen });
+    case "handBackFailed":
+      return step({ ...state, reviewError: REVIEW_RESTORE_FAILED });
+    case "readingFailed":
+      return step({ ...state, reviewError: REVIEW_FAILED_WORDS });
+    default:
+      return event satisfies never;
+  }
+}
+
+const turnLogs = new WeakMap<object, { key: unknown[]; log: LogBoundary[] }>();
+
+/**
+ * The live match's log: the outline, with what this page saw each action do
+ * and what the host told it. Null until the outline has come.
+ */
+export function sessionTurnLog(state: MatchSessionState): LogBoundary[] | null {
+  const { outline, seen, told } = state;
+  if (outline === null) return null;
+  const memo = turnLogs.get(outline);
+  if (memo && memo.key[0] === seen && memo.key[1] === told) return memo.log;
+  const log = withSeenActions(turnLogBoundaries(outline), logLines(seen, told));
+  turnLogs.set(outline, { key: [seen, told], log });
+  return log;
+}
+
+/**
+ * The run of the shown day's log the host has not said and has not been
+ * asked about, or null where there is none to ask. A seat that loads the
+ * page after its opponent's turn reads that turn here, and so does somebody
+ * watching an open match; a fogged one is told nothing.
+ */
+export function summariesQuestion(
+  state: MatchSessionState,
+): { first: number; last: number } | null {
+  if (!isConnected(state) || state.viewerSlot === undefined || state.isToldAsking) return null;
+  // A fogged match's watcher has no outline to ask from (`isOutlineWanted`).
+  const log = sessionTurnLog(state);
+  const at = currentIndex(state);
+  if (log === null || at === null) return null;
+  const day = actionDay(log, at);
+  if (day === null) return null;
+  // A line the page read back without the board before it is shown only
+  // until the host says it, so it is asked as if nothing were shown.
+  const isReadBack = (index: number) =>
+    state.seen.get(index)?.isMeasured === false && !state.told.has(index);
+  const unsaid = dayLines(log, day)
+    .filter(
+      (line) =>
+        (line.summary === null || isReadBack(line.index)) && !state.toldAsked.has(line.index),
+    )
+    .map((line) => line.index);
+  if (unsaid.length === 0) return null;
+  // A day longer than one question takes is asked in turn: one run is out
+  // at a time (`isToldAsking`), and the next goes as its answer comes back.
+  const first = Math.min(...unsaid);
+  return { first, last: Math.min(Math.max(...unsaid), first + MAX_SUMMARY_SPAN - 1) };
+}
+
+/**
+ * Whether the outline is to be asked for now: once the host has said who is
+ * watching, once on each connection, and again after an action was missed. A
+ * watcher of a fogged match is shown no earlier board, so not its outline.
+ */
+export function isOutlineWanted(state: MatchSessionState): boolean {
+  return (
+    isConnected(state) &&
+    state.viewerSlot !== undefined &&
+    state.spectatorFogActive !== true &&
+    state.outlineStatus === "unasked"
+  );
+}
+
+/** One boundary asked of the host, `null` being the match as it stands. */
+export interface ReviewSeek {
+  index: number | null;
+  /** A scrubbed one is passed over rather than watched. */
+  isScrub: boolean;
+}

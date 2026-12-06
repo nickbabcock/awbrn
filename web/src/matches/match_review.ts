@@ -1,11 +1,6 @@
 import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
-import type {
-  InitialBoardMessage,
-  MatchWebSocketMessage,
-  ReviewBoundary,
-  ReviewFailedMessage,
-} from "./match_protocol";
+import type { InitialBoardMessage, ReviewBoundary, ReviewFailedMessage } from "./match_protocol";
 
 /** What giving a board back to play asks of the engine. */
 export interface BoardHandBack {
@@ -48,44 +43,6 @@ export function boardArrived(
   message: InitialBoardMessage,
 ): void {
   if (message.gameState) runner.expectBaseline(board);
-}
-
-/**
- * Whether `message` can leave the match past the outline last read, so the
- * outline is asked for again: a move made live, or a board sent again, as on
- * a reconnect or a hotseat handoff, whose turn just closed.
- */
-export function movesOutline(message: MatchWebSocketMessage): boolean {
-  switch (message.type) {
-    case "initialBoard":
-    case "playerUpdate":
-      return true;
-    case "spectatorState":
-      return true;
-    default:
-      return false;
-  }
-}
-
-/**
- * The seat a live message puts on the move, or undefined where it says
- * nothing of it. A seat hears the turn pass in its own update, and somebody
- * watching an open match in the spectator state that carries the same
- * action, so both see the heading, the clocks and the turn change at once.
- * One watching in fog hears neither, only that there is fog, and stays on
- * the turn the board opened on.
- */
-export function liveActiveSlot(message: MatchWebSocketMessage): number | null | undefined {
-  switch (message.type) {
-    case "initialBoard":
-      return message.gameState?.activePlayerSlot ?? null;
-    case "playerUpdate":
-      return message.activePlayerSlot;
-    case "spectatorState":
-      return message.activePlayerSlot;
-    default:
-      return undefined;
-  }
 }
 
 /** What the page says of a match that will not be read back. */

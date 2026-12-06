@@ -187,3 +187,48 @@ describe("pacing a dragged scrubber's seeks", () => {
     expect(sent.at(-1)).toEqual(3);
   });
 });
+
+describe("seeks numbered for their answers", () => {
+  function numbered() {
+    const ids: number[] = [];
+    const seek = new LatestSeek<number>(
+      (_target, id) => {
+        ids.push(id);
+        return true;
+      },
+      () => {},
+      { window: 3, overlaps: () => true },
+    );
+    return { seek, ids };
+  }
+
+  it("settles the seek an answer names, and the ones before it as lost", () => {
+    const { seek, ids } = numbered();
+    seek.request(1);
+    seek.request(2);
+    seek.request(3);
+    const [first, second, third] = ids;
+    seek.settle(second);
+    expect(seek.target(first!)).toBeUndefined();
+    expect(seek.target(third!)).toBe(3);
+    expect(seek.flying).toEqual({ target: 3 });
+  });
+
+  it("leaves everything out as it was for an answer to no seek out", () => {
+    const { seek, ids } = numbered();
+    seek.request(1);
+    seek.settle(ids[0]! + 10);
+    seek.fail(ids[0]! + 10);
+    expect(seek.flying).toEqual({ target: 1 });
+  });
+
+  it("never gives a number again, so an answer to a seek dropped names none out", () => {
+    const { seek, ids } = numbered();
+    seek.request(1);
+    seek.reset();
+    seek.request(1);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(seek.target(ids[0]!)).toBeUndefined();
+    expect(seek.target(ids[1]!)).toBe(1);
+  });
+});

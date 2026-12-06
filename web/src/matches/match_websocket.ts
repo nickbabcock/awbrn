@@ -4,21 +4,12 @@ import type { MatchConnection } from "./components/MatchFrame.tsx";
 import {
   MATCH_SOCKET_STALE,
   MATCH_SOCKET_SUPERSEDED,
+  type MatchSocketStop,
   type MatchWebSocketMessage,
+  type MatchWebSocketStatus,
   type PlayerCommand,
   type ReviewRequest,
 } from "./match_protocol.ts";
-
-export type MatchWebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
-
-/**
- * Why the socket closed for good, rather than to be retried:
- * - `superseded`: the same person opened too many others on the match.
- * - `stale`: the site has a new version, which this page is not.
- * - `failed`: the page could not take a message the match sent, and stopped
- *   rather than going on from a board it may have left half updated.
- */
-export type MatchSocketStop = "superseded" | "stale" | "failed";
 
 export interface MatchWebSocket {
   status: MatchWebSocketStatus;
@@ -110,21 +101,61 @@ export function takeFrame(data: string, onMessage: (msg: MatchWebSocketMessage) 
   return true;
 }
 
+/** What the socket last said of itself: its status, and why it stopped for good, if it did. */
+export interface SocketStatus {
+  status: MatchWebSocketStatus;
+  stopped: MatchSocketStop | null;
+}
+
+/**
+ * The socket's status as the hook keeps it. Each change merges into what the
+ * socket last said, which goes to `show` for the page to render, and to the
+ * listener `hear` gives, there and then: the listener hears every change in
+ * the order the socket made it, between the frames it came between.
+ */
+export function socketStatusKeeper(
+  show: (now: SocketStatus) => void,
+  hear: () => ((status: MatchWebSocketStatus, stopped: MatchSocketStop | null) => void) | undefined,
+): (next: Partial<SocketStatus>) => void {
+  let now: SocketStatus = { status: "connecting", stopped: null };
+  return (next) => {
+    now = { ...now, ...next };
+    show(now);
+    hear()?.(now.status, now.stopped);
+  };
+}
+
 /**
  * The match's socket. `isEnabled` false opens none: the server refuses a
  * viewer who is signed out, so there is nothing to wait on or retry.
  *
  * `joinSlug` is the invite link's, which is what lets somebody without a seat
  * watch a private match.
+ *
+ * `onStatus` hears each change of status as the socket makes it, in order
+ * with the frames `onMessage` hears: the socket is open before its first
+ * frame, and closed before the next socket's.
  */
 export function useMatchWebSocket(
   matchId: string,
   onMessage: (msg: MatchWebSocketMessage) => void,
   isEnabled = true,
   joinSlug: string | null = null,
+  onStatus?: (status: MatchWebSocketStatus, stopped: MatchSocketStop | null) => void,
 ): MatchWebSocket {
   const [status, setStatus] = useState<MatchWebSocketStatus>("connecting");
   const [stopped, setStopped] = useState<MatchSocketStop | null>(null);
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
+  const [report] = useState(() =>
+    socketStatusKeeper(
+      (now) => {
+        setStatus(now.status);
+        setStopped(now.stopped);
+      },
+      () => onStatusRef.current,
+    ),
+  );
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,12 +169,12 @@ export function useMatchWebSocket(
 
     const ws = new WebSocket(matchSocketUrl(window.location, matchId, joinSlug));
     wsRef.current = ws;
-    setStatus("connecting");
+    report({ status: "connecting" });
 
     ws.addEventListener("open", () => {
       if (unmountedRef.current || wsRef.current !== ws) return;
       reconnectAttemptRef.current = 0;
-      setStatus("connected");
+      report({ status: "connected" });
     });
 
     ws.addEventListener("message", (event: MessageEvent<string>) => {
@@ -153,19 +184,17 @@ export function useMatchWebSocket(
       // connection stops with it, and says so, rather than playing on.
       wsRef.current = null;
       ws.close();
-      setStatus("disconnected");
-      setStopped("failed");
+      report({ status: "disconnected", stopped: "failed" });
     });
 
     ws.addEventListener("close", (event: CloseEvent) => {
       if (unmountedRef.current || wsRef.current !== ws) return;
       wsRef.current = null;
-      setStatus("disconnected");
       const stop = stopForClose(event.code);
-      if (stop !== null) {
-        setStopped(stop);
-        return;
-      }
+      report(
+        stop === null ? { status: "disconnected" } : { status: "disconnected", stopped: stop },
+      );
+      if (stop !== null) return;
       const attempt = reconnectAttemptRef.current;
       const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** attempt, MAX_RECONNECT_DELAY_MS);
       const jitter = delay * 0.2 * Math.random();
@@ -175,17 +204,17 @@ export function useMatchWebSocket(
 
     ws.addEventListener("error", () => {
       if (unmountedRef.current || wsRef.current !== ws) return;
-      setStatus("error");
+      report({ status: "error" });
       // close fires after error, which triggers the reconnect
     });
-  }, [isEnabled, joinSlug, matchId]);
+  }, [isEnabled, joinSlug, matchId, report]);
 
   useEffect(() => {
     unmountedRef.current = false;
     reconnectAttemptRef.current = 0;
     // A notice that another tab took over belongs to the socket this effect
     // last opened; a new match, invite or sign-in starts without it.
-    setStopped(null);
+    report({ stopped: null });
     connect();
 
     return () => {
@@ -197,7 +226,7 @@ export function useMatchWebSocket(
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [connect]);
+  }, [connect, report]);
 
   const sendMessage = useCallback((message: PlayerCommand | ReviewRequest) => {
     const ws = wsRef.current;
@@ -216,12 +245,12 @@ export function useMatchWebSocket(
     // A hand-made attempt restarts the backoff, so a later drop retries
     // quickly again rather than inheriting the previous delay.
     reconnectAttemptRef.current = 0;
-    setStopped(null);
+    report({ stopped: null });
     const ws = wsRef.current;
     wsRef.current = null;
     ws?.close();
     connect();
-  }, [connect]);
+  }, [connect, report]);
 
   return { status, stopped, sendMessage, reconnect };
 }

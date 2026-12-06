@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { dayStarts } from "#/matches/components/turn_log.ts";
-import { awbrnOutline, readArchiveOutline } from "./archive_outline.ts";
+import { dayStarts, type LogBoundary } from "#/matches/components/turn_log.ts";
+import { shown } from "../../test/log_words.ts";
+import * as archive from "./archive_outline.ts";
+
+/**
+ * An outline with each action's line as the log shows it, so these tests pin
+ * the words a viewer reads, made where the page makes them.
+ */
+function inWords(outline: LogBoundary[] | null) {
+  return outline?.map((boundary) => ({ ...boundary, summary: shown(boundary.summary) })) ?? null;
+}
+
+const awbrnOutline = (value: unknown) => inWords(archive.awbrnOutline(value));
+const readArchiveOutline = async (bytes: Uint8Array) =>
+  inWords(await archive.readArchiveOutline(bytes));
 
 const setup = { players: [{ coId: 1 }, { coId: 1 }] };
 const build = (player: number) => ({
