@@ -345,6 +345,31 @@ mod tests {
         }
     }
 
+    /// A play stops once it has stepped to the end of the archive, and a
+    /// board dropped for the next one leaves the next one paused.
+    #[test]
+    fn play_stops_at_the_end_and_as_its_board_is_dropped() {
+        use crate::modes::replay::playback::{ReplayPlayback, autoplay};
+
+        let mut app = replay_controls_test_app(2);
+        app.init_resource::<ReplayPlayback>()
+            .init_resource::<Time>()
+            .add_systems(Update, autoplay.after(handle_replay_controls));
+        app.world_mut()
+            .resource_mut::<ReplayState>()
+            .next_action_index = 1;
+        app.world_mut().resource_mut::<ReplayPlayback>().playing = true;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<ReplayState>().next_action_index, 2);
+        assert!(!app.world().resource::<ReplayPlayback>().playing);
+
+        app.world_mut().resource_mut::<ReplayPlayback>().playing = true;
+        crate::modes::replay::beats::drop_presentation(app.world_mut());
+        assert!(!app.world().resource::<ReplayPlayback>().playing);
+    }
+
     #[test]
     fn replay_press_advances_immediately() {
         let mut app = replay_controls_test_app(2);
@@ -753,45 +778,12 @@ mod tests {
     #[test]
     fn a_log_line_does_not_frame_a_hidden_movers_course() {
         let framed = |mover_seen: bool| {
-            let mut world = World::new();
-            let mut map = GameMap::default();
-            map.set(AwbrnMap::new(
-                awbrn_map::Dimensions::new(30, 30),
-                awbrn_types::GraphicalTerrain::Plain,
-            ));
-            world.insert_resource(map);
-            world.insert_resource(crate::core::view::Viewport::from_physical(64, 64, 1.0));
-            world.insert_resource(crate::core::view::ViewTransform {
-                center: Vec2::new(200.0, -200.0),
-                scale: 1.0,
-            });
-            world.init_resource::<Messages<crate::features::CameraCommand>>();
-            world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
-                AwbwReplay {
-                    games: Vec::new(),
-                    turns: vec![test_move_action()],
-                    turn_starts: Vec::new(),
-                },
-            )));
-            world.init_resource::<StrongIdMap<UnitId>>();
-            world.spawn(UnitId(awvm::semantic::UnitId::new(1)));
-            let mut viewer = crate::features::visibility::ViewerVisibility::default();
-            viewer.reset(true, awbrn_map::Dimensions::new(30, 30));
-            for x in 0..30 {
-                for y in 0..30 {
-                    viewer.set_tile_visible(awbrn_map::Pos::new(x, y));
-                }
-            }
-            if mover_seen {
-                viewer.set_unit_visible(awvm::semantic::UnitId::new(1));
-            }
-            world.insert_resource(viewer);
-
-            crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
-            world
-                .resource_mut::<Messages<crate::features::CameraCommand>>()
-                .drain()
-                .count()
+            let mut world = framing_world(test_move_action());
+            let (seen, unseen): (&[u32], &[u32]) =
+                if mover_seen { (&[1], &[]) } else { (&[], &[1]) };
+            let spectator = awbrn_bevy::replay::ReplayViewpoint::Spectator;
+            give_sight(&mut world, spectator, seen, unseen, &[]);
+            frames_sent(world)
         };
         assert_eq!(framed(true), 1);
         assert_eq!(framed(false), 0);
@@ -843,60 +835,89 @@ mod tests {
                 ),
             ]
             .into();
-            let mut world = World::new();
-            let mut map = GameMap::default();
-            map.set(AwbrnMap::new(
-                awbrn_map::Dimensions::new(30, 30),
-                awbrn_types::GraphicalTerrain::Plain,
-            ));
-            world.insert_resource(map);
-            world.insert_resource(crate::core::view::Viewport::from_physical(64, 64, 1.0));
-            world.insert_resource(crate::core::view::ViewTransform {
-                center: Vec2::new(200.0, -200.0),
-                scale: 1.0,
-            });
-            world.init_resource::<Messages<crate::features::CameraCommand>>();
-            world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
-                AwbwReplay {
-                    games: Vec::new(),
-                    turns: vec![Action::Move(move_action)],
-                    turn_starts: Vec::new(),
-                },
-            )));
+            let mut world = framing_world(Action::Move(move_action));
             // The mover is no longer on the board.
-            world.init_resource::<StrongIdMap<UnitId>>();
             world.insert_resource(viewpoint);
-            crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
-            world
-                .resource_mut::<Messages<crate::features::CameraCommand>>()
-                .drain()
-                .count()
+            frames_sent(world)
         };
         assert_eq!(framed(seat("1")), 1);
         assert_eq!(framed(seat("2")), 0);
         assert_eq!(framed(ReplayViewpoint::Spectator), 1);
     }
 
+    /// A world on a 30 tile square map whose archive is `action` alone, for
+    /// picking its line in the log.
+    fn framing_world(action: Action) -> World {
+        let mut world = World::new();
+        let mut map = GameMap::default();
+        map.set(AwbrnMap::new(
+            awbrn_map::Dimensions::new(30, 30),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        world.insert_resource(map);
+        world.insert_resource(crate::core::view::Viewport::from_physical(64, 64, 1.0));
+        world.insert_resource(crate::core::view::ViewTransform {
+            center: Vec2::new(200.0, -200.0),
+            scale: 1.0,
+        });
+        world.init_resource::<Messages<crate::features::CameraCommand>>();
+        world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
+            AwbwReplay {
+                games: Vec::new(),
+                turns: vec![action],
+                turn_starts: Vec::new(),
+            },
+        )));
+        world.init_resource::<StrongIdMap<UnitId>>();
+        world
+    }
+
+    /// How many camera commands picking the first line of the log sends.
+    fn frames_sent(mut world: World) -> usize {
+        crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
+        world
+            .resource_mut::<Messages<crate::features::CameraCommand>>()
+            .drain()
+            .count()
+    }
+
     /// A world for picking a log line as `viewpoint`, on a map the viewer
     /// sees all of, with `units` on the board and seen there.
     fn log_viewer_world(viewpoint: awbrn_bevy::replay::ReplayViewpoint, units: &[u32]) -> World {
         let mut world = World::new();
-        world.insert_resource(viewpoint);
         world.init_resource::<StrongIdMap<UnitId>>();
+        give_sight(&mut world, viewpoint, units, &[], &[]);
+        world
+    }
+
+    /// Seat the viewer at `viewpoint` on a 30 tile square map they see all
+    /// of but the `fogged` tiles, with the `seen` and `unseen` units on the
+    /// board, as a submerged Sub stands unseen on a tile in sight.
+    fn give_sight(
+        world: &mut World,
+        viewpoint: awbrn_bevy::replay::ReplayViewpoint,
+        seen: &[u32],
+        unseen: &[u32],
+        fogged: &[awbrn_map::Pos],
+    ) {
+        world.insert_resource(viewpoint);
         let mut viewer = crate::features::visibility::ViewerVisibility::default();
         viewer.reset(true, awbrn_map::Dimensions::new(30, 30));
         for x in 0..30 {
             for y in 0..30 {
-                viewer.set_tile_visible(awbrn_map::Pos::new(x, y));
+                let tile = awbrn_map::Pos::new(x, y);
+                if !fogged.contains(&tile) {
+                    viewer.set_tile_visible(tile);
+                }
             }
         }
-        for &unit in units {
-            let id = awvm::semantic::UnitId::new(unit);
-            world.spawn(UnitId(id));
-            viewer.set_unit_visible(id);
+        for &unit in seen.iter().chain(unseen) {
+            world.spawn(UnitId(awvm::semantic::UnitId::new(unit)));
+        }
+        for &unit in seen {
+            viewer.set_unit_visible(awvm::semantic::UnitId::new(unit));
         }
         world.insert_resource(viewer);
-        world
     }
 
     fn seat(id: &str) -> awbrn_bevy::replay::ReplayViewpoint {
@@ -989,58 +1010,83 @@ mod tests {
         );
     }
 
-    /// A shot at a unit hidden from the viewer, in a match of three, frames
-    /// the attacker they saw fire and not the tile of the unit it hit.
-    #[test]
-    fn a_log_line_does_not_frame_a_defender_hidden_from_the_viewer() {
-        use awbw_replay::Masked;
-        use awbw_replay::turn_models::{
-            CombatInfo, CombatInfoVision, CombatUnit, CopValueInfo, CopValues, FireAction,
-            TargetedPlayer,
-        };
+    /// A unit as one side of an archived shot sees it.
+    fn combat_unit(
+        id: u32,
+        x: u32,
+        y: u32,
+    ) -> awbw_replay::Masked<awbw_replay::turn_models::CombatUnit> {
+        awbw_replay::Masked::Visible(awbw_replay::turn_models::CombatUnit {
+            units_ammo: 0,
+            units_hit_points: None,
+            units_id: awbw_replay::AwbwUnitId::new(id),
+            units_x: x,
+            units_y: y,
+        })
+    }
 
-        let unit = |id: u32, x: u32, y: u32| {
-            Masked::Visible(CombatUnit {
-                units_ammo: 0,
-                units_hit_points: None,
-                units_id: awbw_replay::AwbwUnitId::new(id),
-                units_x: x,
-                units_y: y,
-            })
-        };
-        let row = |id: u32, defender: Masked<CombatUnit>| {
-            (
-                TargetedPlayer::Player(AwbwGamePlayerId::new(id)),
-                CombatInfoVision {
-                    has_vision: true,
-                    combat_info: CombatInfo {
-                        attacker: unit(1, 1, 1),
-                        defender,
-                    },
-                },
-            )
+    /// An archived shot, after `course` when the attacker moved first, with
+    /// an attacker and a defender per row of the archive.
+    fn shot(
+        course: Option<awbw_replay::turn_models::MoveAction>,
+        rows: Vec<(
+            awbw_replay::turn_models::TargetedPlayer,
+            awbw_replay::Masked<awbw_replay::turn_models::CombatUnit>,
+            awbw_replay::Masked<awbw_replay::turn_models::CombatUnit>,
+        )>,
+    ) -> Action {
+        use awbw_replay::turn_models::{
+            CombatInfo, CombatInfoVision, CopValueInfo, CopValues, FireAction,
         };
         let cop = |id: u32| CopValueInfo {
             player_id: AwbwGamePlayerId::new(id),
             cop_value: 0,
             tag_value: None,
         };
-        let action = Action::Fire {
-            move_action: None,
+        Action::Fire {
+            move_action: course,
             fire_action: FireAction {
-                combat_info_vision: [
-                    row(1, unit(2, 5, 5)),
-                    row(3, unit(2, 5, 5)),
-                    row(2, Masked::Masked),
-                ]
-                .into(),
+                combat_info_vision: rows
+                    .into_iter()
+                    .map(|(row, attacker, defender)| {
+                        let combat_info = CombatInfo { attacker, defender };
+                        (
+                            row,
+                            CombatInfoVision {
+                                has_vision: true,
+                                combat_info,
+                            },
+                        )
+                    })
+                    .collect(),
                 cop_values: CopValues {
                     attacker: cop(1),
                     defender: cop(3),
                 },
                 eliminated: None,
             },
+        }
+    }
+
+    /// A shot at a unit hidden from the viewer, in a match of three, frames
+    /// the attacker they saw fire and not the tile of the unit it hit.
+    #[test]
+    fn a_log_line_does_not_frame_a_defender_hidden_from_the_viewer() {
+        use awbw_replay::Masked;
+        use awbw_replay::turn_models::TargetedPlayer;
+
+        let row = |id: u32, defender| {
+            let row = TargetedPlayer::Player(AwbwGamePlayerId::new(id));
+            (row, combat_unit(1, 1, 1), defender)
         };
+        let action = shot(
+            None,
+            vec![
+                row(1, combat_unit(2, 5, 5)),
+                row(3, combat_unit(2, 5, 5)),
+                row(2, Masked::Masked),
+            ],
+        );
 
         let tiles = |viewpoint, units: &[u32]| {
             let world = log_viewer_world(viewpoint, units);
@@ -1054,6 +1100,58 @@ mod tests {
             tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator, &[1, 2]),
             [attacker, defender]
         );
+    }
+
+    /// A line picked in the log frames only what the viewer sees now: not a
+    /// firer that stands on the board unseen, as a submerged Sub does, nor
+    /// its course, nor any tile of the action in fog.
+    #[test]
+    fn a_log_line_frames_nothing_the_viewer_does_not_see() {
+        use awbrn_bevy::replay::ReplayViewpoint;
+        use awbrn_map::Pos;
+        use awbw_replay::turn_models::TargetedPlayer;
+
+        let Action::Move(course) = test_move_action() else {
+            unreachable!()
+        };
+        // Unit 1 walks (2,2) to (3,2) and fires on unit 2 at (5,5).
+        let action = shot(
+            Some(course),
+            vec![(
+                TargetedPlayer::Global,
+                combat_unit(1, 3, 2),
+                combat_unit(2, 5, 5),
+            )],
+        );
+        const WALKED: Pos = Pos::new(2, 2);
+        const FIRED: Pos = Pos::new(3, 2);
+        const HIT: Pos = Pos::new(5, 5);
+        // The units seen, those on the board unseen, the tiles in fog, and
+        // the tiles framed.
+        type Case = (
+            &'static [u32],
+            &'static [u32],
+            &'static [Pos],
+            &'static [Pos],
+        );
+        let cases: [Case; 4] = [
+            (&[1, 2], &[], &[], &[WALKED, FIRED, FIRED, HIT]),
+            (&[2], &[1], &[], &[HIT]),
+            (&[1, 2], &[], &[WALKED, HIT], &[FIRED, FIRED]),
+            (&[1, 2], &[], &[FIRED], &[WALKED, HIT]),
+        ];
+        for viewpoint in [seat("2"), ReplayViewpoint::Spectator] {
+            for (seen, unseen, fogged, framed) in cases {
+                let mut world = World::new();
+                world.init_resource::<StrongIdMap<UnitId>>();
+                give_sight(&mut world, viewpoint.clone(), seen, unseen, fogged);
+                assert_eq!(
+                    crate::modes::replay::timeline::viewer_action_tiles(&world, &action),
+                    framed,
+                    "{viewpoint:?} seeing {seen:?} with {fogged:?} in fog"
+                );
+            }
+        }
     }
 
     /// A shot at a pipe seam by a unit hidden from the viewer as it fired, in
@@ -1115,6 +1213,17 @@ mod tests {
             tiles(awbrn_bevy::replay::ReplayViewpoint::Spectator, &[1]),
             [attacker, seam]
         );
+        // A firer the rows show, standing on the board out of the viewer's
+        // sight as a submerged Sub does, is not framed.
+        for viewpoint in [seat("3"), awbrn_bevy::replay::ReplayViewpoint::Spectator] {
+            let mut world = World::new();
+            world.init_resource::<StrongIdMap<UnitId>>();
+            give_sight(&mut world, viewpoint, &[], &[1], &[]);
+            assert_eq!(
+                crate::modes::replay::timeline::viewer_action_tiles(&world, &action),
+                [seam]
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 #![warn(clippy::mod_module_files)]
 
+pub mod match_scope;
 pub mod replay;
 pub mod snapshot;
 pub mod world;
@@ -10,6 +11,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use bevy::reflect::reflect_remote;
 
+use match_scope::MatchScopeExt;
 use world::board_index;
 
 /// Reflection for the VM's coordinate, which the VM itself cannot derive.
@@ -139,12 +141,14 @@ impl Plugin for GameWorldPlugin {
             .init_resource::<world::GameMap>()
             .init_resource::<world::BoardIndex>()
             .init_resource::<world::ViewerVisibility>()
-            .init_resource::<world::FriendlyFactions>()
-            .init_resource::<world::CurrentWeather>()
-            .init_resource::<replay::RecipientObservations>()
-            .init_resource::<replay::ReplayTerrainKnowledge>()
-            .init_resource::<replay::ReplayViewpoint>()
-            .init_resource::<replay::ReplayPlayerRegistry>()
+            .init_match_resource::<world::FriendlyFactions>()
+            .init_match_resource::<world::CurrentWeather>()
+            .init_match_resource::<replay::RecipientObservations>()
+            .init_match_resource::<replay::ReplayTerrainKnowledge>()
+            .init_match_resource::<replay::ReplayViewpoint>()
+            .init_match_resource::<replay::ReplayPlayerRegistry>()
+            // Set up by a match's load.
+            .forget_with_match::<replay::ReplayState>()
             .init_resource::<world::StrongIdMap<world::UnitId>>()
             .register_type::<MapPosition>()
             .register_type::<world::Faction>()

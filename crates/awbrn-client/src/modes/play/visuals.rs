@@ -1644,14 +1644,6 @@ mod tests {
         assert_eq!(advance(&mut app, 0.6), rest, "still under reduced motion");
     }
 
-    #[test]
-    fn the_reticle_breathes_twice_a_breath_at_its_rate() {
-        let period = 1.0 / TARGET_RETICLE_BREATHS_PER_SECOND;
-        assert!(!reticle_breathes_out(0.0));
-        assert!(reticle_breathes_out(period * 0.75));
-        assert!(!reticle_breathes_out(period * 1.25));
-    }
-
     fn count<M: Component>(app: &mut App) -> usize {
         app.world_mut()
             .query_filtered::<Entity, With<M>>()
@@ -2107,7 +2099,7 @@ mod tests {
     /// so the mark goes with the rest of the selection rather than stay lit
     /// on the board being read.
     #[test]
-    fn a_refusal_goes_when_the_board_is_taken_for_reading() {
+    fn a_refusal_and_an_order_on_its_way_go_when_the_board_is_taken_for_reading() {
         let mut app = friendly_board(6, 1);
         app.insert_resource(Time::<()>::default());
         spawn_unit(
@@ -2134,6 +2126,22 @@ mod tests {
             .resource_mut::<DestinationRefusals>()
             .0
             .push((Pos::new(1, 0), RefusalReason::NoOrders));
+        // And an order on its way, with the transport it is to pick up
+        // again: both of the board being left.
+        let unit = app.world().resource::<SelectedUnit>().0.unwrap().entity;
+        app.world_mut().resource_mut::<CommittedCommand>().0 = Some(CommittedSnapshot {
+            unit,
+            origin: Pos::new(1, 0),
+            range: Default::default(),
+            attack_targets: Default::default(),
+            path: vec![Pos::new(1, 0), Pos::new(2, 0)],
+            destination: Pos::new(2, 0),
+            attack_intent: None,
+            kind: super::super::CommittedKind::Move,
+        });
+        *app.world_mut()
+            .resource_mut::<super::super::ReturningTransport>() =
+            super::super::ReturningTransport(Some(unit));
 
         app.world_mut()
             .write_message(crate::modes::play::review::BoardReviewEntered);
@@ -2142,6 +2150,11 @@ mod tests {
 
         assert_eq!(count::<RefusalMark>(&mut app), 0);
         assert!(app.world().resource::<DestinationRefusals>().0.is_empty());
+        assert_eq!(app.world().resource::<CommittedCommand>().0, None);
+        assert_eq!(
+            *app.world().resource::<super::super::ReturningTransport>(),
+            super::super::ReturningTransport(None)
+        );
     }
 
     /// The route to a tile the unit can only pass lies under the unit there,

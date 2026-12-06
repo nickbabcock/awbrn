@@ -828,7 +828,7 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 marks::draw_landings
-                    .after(crate::features::camera::CameraSystems::Settle)
+                    .in_set(PointerSet::Present)
                     .before(crate::projection::ClientProjectionSet::SyncRender)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor))

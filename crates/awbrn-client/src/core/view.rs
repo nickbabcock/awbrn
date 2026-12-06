@@ -206,6 +206,52 @@ impl Prescale {
     }
 }
 
+/// Device pixels per world unit a board drawn straight rests at are a whole
+/// number of these, so that the tile grid, its corners on multiples of eight
+/// world units, has them on the 256ths of a pixel GPUs snap corners to.
+const STRAIGHT_SCALE_GRID: f32 = 1.0 / 4096.0;
+
+/// The scale at or just below `fit` that the whole map, drawn straight
+/// below [`PRESCALE_MIN_DEVICE`], rests at on `viewport`.
+///
+/// Drawn straight, each device pixel takes the texel its center falls in. A
+/// center on a texel edge, or a hair from one, takes whichever texel the
+/// renderer's rounding favors, and two renderers favor different ones:
+/// GPUs snap each corner they draw to a 256th of a pixel, which moves an
+/// edge up to a 512th of one, and the renderers draw from corners of their
+/// own. So the scale is a whole number `k` of 4096ths of a device pixel per
+/// world unit, with `k / 2` odd.
+///
+/// Terrain, and whatever else is drawn on the tile grid with its corners on
+/// multiples of eight world units, then has its corners on the snapping grid,
+/// and they are not moved. Sprites drawn off it, as units and their digits
+/// are at half texels, may still be moved by up to a 512th of a pixel.
+///
+/// A center is `(2m + 1) * 1024 / (k / 2)` texels from world (0, 0), so
+/// within 1024 texels of the map's middle, all of a map under 128 columns
+/// and 126 rows, no center is a whole number of texels away, and each keeps
+/// at least a 2048th of a device pixel from any edge. No scale does better
+/// further out, on maps of up to 255 tiles: corners on the snapping grid
+/// make the scale a whole number `b` of 2048ths. With `b` odd, as here, the
+/// center `b / 2` pixels out is 1024 texels out, on an edge; with `b` even,
+/// some centers lie on edges nearer in.
+///
+/// The nudge is under four 4096ths of a device pixel per texel: under a
+/// device pixel across a map of 64 tiles, and four across one of 255. At or
+/// above that floor the board is prescaled, and `fit` is kept.
+pub(crate) fn straight_fit(fit: f32, viewport: &Viewport) -> f32 {
+    let device = fit * viewport.scale_factor;
+    if viewport.is_empty() || !device.is_finite() || device <= 0.0 || device >= PRESCALE_MIN_DEVICE
+    {
+        return fit;
+    }
+    let steps = ((device / STRAIGHT_SCALE_GRID - 2.0) / 4.0).floor() * 4.0 + 2.0;
+    if steps < 2.0 {
+        return fit;
+    }
+    (steps * STRAIGHT_SCALE_GRID / viewport.scale_factor).min(fit)
+}
+
 /// Device pixels from the canvas's top left to world (0, 0), rounded to the
 /// whole pixel the camera snaps to, so texels land on device pixels.
 pub fn canvas_origin(view: &ViewTransform, viewport: &Viewport) -> Vec2 {
@@ -296,6 +342,37 @@ pub fn track_pointer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Below half a device pixel per texel the fit drops to the snapping
+    /// grid, by under four steps of it; at or above it, on a canvas with no
+    /// size, or too small for a step, the fit is kept.
+    #[test]
+    fn a_straight_fit_lands_on_the_snapping_grid() {
+        let viewport = Viewport::from_physical(315, 600, 1.25);
+        let fit = 0.43 / 1.25;
+        let steps = straight_fit(fit, &viewport) * 1.25 * 4096.0;
+        assert!((steps - steps.round()).abs() < 1e-3, "{steps}");
+        assert_eq!(steps.round() as u32 % 4, 2, "{steps}");
+        assert!(
+            steps <= 0.43 * 4096.0 && steps > 0.43 * 4096.0 - 4.0,
+            "{steps}"
+        );
+
+        let sharp = 0.5 / 1.25;
+        assert_eq!(straight_fit(sharp, &viewport), sharp);
+        let empty = Viewport::from_physical(0, 0, 1.25);
+        assert_eq!(straight_fit(fit, &empty), fit);
+        let tiny = 1.0 / 4096.0 / 1.25;
+        assert_eq!(straight_fit(tiny, &viewport), tiny);
+
+        // A fit a hair under a step, where the step taken back to logical
+        // pixels rounds up past it, is kept to.
+        let viewport = Viewport::from_physical(315, 600, 1.1);
+        for steps in (1002..2048).step_by(4) {
+            let fit = f32::from_bits((steps as f32 / 4096.0 / 1.1).to_bits() - 1);
+            assert!(straight_fit(fit, &viewport) <= fit, "{steps}");
+        }
+    }
 
     #[test]
     fn physical_size_round_trips_through_logical_pixels() {

@@ -68,8 +68,14 @@ mod tests {
 
     #[test]
     fn a_spent_gray_only_darkens() {
-        // 0.7 of 200, near enough: the darken is a multiply in linear light.
-        assert_eq!(spent_unit_texel([200, 200, 200, 255]), [139, 139, 139, 255]);
+        // The darken is a multiply in linear light: about 0.7 of a gray, not
+        // 0.7 of its value.
+        for (gray, darkened) in [(200, 139), (255, 179)] {
+            assert_eq!(
+                spent_unit_texel([gray, gray, gray, 255]),
+                [darkened, darkened, darkened, 255]
+            );
+        }
     }
 
     #[test]
@@ -80,11 +86,6 @@ mod tests {
         assert_eq!(a, 200);
         assert!(r > g && g > b, "{r} {g} {b}");
         assert!(r < 248 && g > 56 && b > 0, "{r} {g} {b}");
-    }
-
-    #[test]
-    fn the_spent_white_is_the_darken() {
-        assert_eq!(spent_unit_texel([255; 4]), [179, 179, 179, 255]);
     }
 
     #[test]

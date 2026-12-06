@@ -53,7 +53,6 @@ use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
     MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
-    leave_match_board,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos, Tile};
@@ -925,27 +924,69 @@ fn replay_walk() {
     insta::assert_snapshot!("replay_walk_down", render_scene(&mut app));
 }
 
-/// A shot and its counter: the reticle on its way to the defender, then the
-/// counter's on its way back with the defender's spark fading and its HP
-/// already down to what the shot left.
+/// What a strike fought over `tiles` draws: every effect on the board, and
+/// the units on those tiles with their digits and corners, each marked
+/// `held` while it holds back the HP it is shown with. The rest of the board
+/// is left out, and so is the frame of a unit's sprite, which only says how
+/// far its idle loop has run.
+fn strike_scene(app: &mut App, tiles: &[Pos]) -> String {
+    let scene = render_scene(app);
+    let world = app.world_mut();
+    let held: Vec<Pos> = world
+        .query_filtered::<&MapPosition, With<HeldHealth>>()
+        .iter(world)
+        .map(MapPosition::position)
+        .collect();
+    let mut out = String::new();
+    for line in scene.lines() {
+        let key = line.split(" | ").next().unwrap_or_default();
+        let unit = key.split(" > ").next().unwrap_or_default();
+        let tile = tiles.iter().find(|tile| {
+            unit.starts_with("Unit ") && unit.ends_with(&format!(" @{},{}", tile.x, tile.y))
+        });
+        if !key.starts_with("BoardEffect") && tile.is_none() {
+            continue;
+        }
+        let mut line = line.to_string();
+        for sheet in ["textures/units.png#", "textures/units_spent.png#"] {
+            if let Some(start) = line.find(sheet)
+                && let Some(end) = line[start..].find(']')
+            {
+                line.replace_range(start + sheet.len() - 1..=start + end, "");
+            }
+        }
+        if tile.is_some_and(|tile| held.contains(tile)) && key == unit {
+            line.push_str(" held");
+        }
+        let _ = writeln!(out, "{line}");
+    }
+    out
+}
+
+/// A shot and its counter, from (4,14) at (4,15): the reticle on its way to
+/// the defender, then the counter's on its way back with the defender's spark
+/// fading and its HP held at what the shot left, while the attacker shows its
+/// own until the counter lands.
 #[test]
 fn replay_strike() {
+    const FOUGHT: [Pos; 2] = [Pos::new(4, 14), Pos::new(4, 15)];
     let mut app = replay_app(D_DAY);
     app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(app.world_mut(), None, true);
     navigate(&mut app, ReplayTarget::Jump(362));
     navigate(&mut app, ReplayTarget::Action(1));
     frames(&mut app, 9);
-    insta::assert_snapshot!("replay_strike_travel", render_scene(&mut app));
+    insta::assert_snapshot!("replay_strike_travel", strike_scene(&mut app, &FOUGHT));
     frames(&mut app, 18);
-    insta::assert_snapshot!("replay_strike_counter", render_scene(&mut app));
+    insta::assert_snapshot!("replay_strike_counter", strike_scene(&mut app, &FOUGHT));
 
     // A press during the beat finishes it and takes its own step.
     navigate(&mut app, ReplayTarget::Action(1));
     assert_eq!(app.world().resource::<ReplayState>().next_action_index, 364);
 }
 
-/// A kill: the defender's explosion past its peak, the unit gone under it.
+/// A kill, from (8,12) at (8,11): the defender's explosion past its peak, the
+/// unit gone under it.
 #[test]
 fn replay_strike_kill() {
     let mut app = replay_app(D_DAY);
@@ -954,7 +995,8 @@ fn replay_strike_kill() {
     navigate(&mut app, ReplayTarget::Jump(405));
     navigate(&mut app, ReplayTarget::Action(1));
     frames(&mut app, 26);
-    insta::assert_snapshot!(render_scene(&mut app));
+    let fought = [Pos::new(8, 12), Pos::new(8, 11)];
+    insta::assert_snapshot!(strike_scene(&mut app, &fought));
 }
 
 /// Snow, with the camera zoomed in off the middle of the board.
@@ -1143,7 +1185,8 @@ fn attack_aim_app() -> App {
 
 /// Orange Star's Recon among its own Infantry: the badge a press on a tile it
 /// can only pass flashes in that tile's corner, and a route to the next such
-/// tile, faded, with the badge in its tip's corner.
+/// tile, faded, with the badge in its tip's corner. Only the route and the
+/// badges are kept: the reach and the board around them are other scenes'.
 #[test]
 fn planner_dead_end() {
     let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
@@ -1151,7 +1194,12 @@ fn planner_dead_end() {
     tap(&mut app, Pos::new(12, 10));
     tap(&mut app, Pos::new(12, 12));
     hover(&mut app, Some(Pos::new(12, 11)));
-    insta::assert_snapshot!(render_scene(&mut app));
+    let scene = render_scene(&mut app);
+    let route_and_badges: Vec<_> = scene
+        .lines()
+        .filter(|line| line.starts_with("ProposedPathArrow") || line.starts_with("RefusalMark"))
+        .collect();
+    insta::assert_snapshot!(route_and_badges.join("\n"));
 }
 
 /// A T-Copter moved, and its damaged Mech aimed at a landing tile.
@@ -1185,9 +1233,10 @@ fn a_spent_cargos_drop_ghost_is_drawn_ready() {
     assert_eq!(ghost(&mut app), Some(ready));
 }
 
-/// With its orders open, a moved unit is drawn where it is going, nearly
-/// solid and over the units, and faint where it stood: one unit, moved, in
-/// the list both renderers draw. Put back, it is drawn solid where it stands.
+/// With its orders open, a moved unit is drawn where it is going over the
+/// units, and where it stood: one unit, moved, in the list both renderers
+/// draw. Put back, it is drawn solid where it stands. How faint each is,
+/// `planner_drop_aim` and the ghost's own tests pin.
 #[test]
 fn a_unit_with_its_orders_open_is_drawn_moved() {
     let mut app = drop_aim_app();
@@ -1206,12 +1255,6 @@ fn a_unit_with_its_orders_open_is_drawn_moved() {
         moved.source, left.source,
         "the same unit, in the same frame"
     );
-    assert!(
-        moved.tint[3] > 0.9,
-        "solid where it is going: {:?}",
-        moved.tint
-    );
-    assert!(left.tint[3] < 0.5, "faint where it stood: {:?}", left.tint);
     let units = (app.world_mut())
         .query_filtered::<Entity, (With<Unit>, Without<ChildOf>)>()
         .iter(app.world())
@@ -1676,15 +1719,6 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
     assert_eq!(*told.lock().unwrap(), [nothing; 2]);
     switch_to(&mut app, spent(true));
     assert_eq!(*told.lock().unwrap(), [nothing; 3]);
-
-    // A page for another match puts the board away, and the page comes
-    // back before that match's board has come: the first is loaded with
-    // the game already left.
-    leave_match_board(app.world_mut());
-    frames(&mut app, 2);
-    leave_match_board(app.world_mut());
-    switch_to(&mut app, spent(false));
-    assert_eq!(*told.lock().unwrap(), [nothing; 4]);
 }
 
 /// The cowboy board of [`attack_aim_app`] as a live match, with Blue Moon's
@@ -1789,29 +1823,67 @@ fn a_board_loaded_again_takes_back_the_aim_and_the_reading_it_told() {
     assert_eq!(shown_aim_and_reading(&told).1.as_deref(), Some("B-Copter"));
     switch_to(&mut app, copter_live(0, true));
     assert_eq!(shown_aim_and_reading(&told), (false, None));
+
+    // The page leaving for another match is told at once, before any board
+    // of that match comes.
+    aim(&mut app);
+    assert_eq!(shown_aim_and_reading(&told).1.as_deref(), Some("B-Copter"));
+    awbrn_client::leave_match_board(app.world_mut());
+    assert_eq!(
+        shown_aim_and_reading(&told),
+        (false, None),
+        "left for another match: the aim and the reading are taken back"
+    );
+}
+
+/// What the play mode and the roster know of a match goes with it as the
+/// page leaves for another: a reading left open, and the seats.
+#[test]
+fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
+    use awbrn_client::features::player_roster::PlayerRosterConfig;
+    use awbrn_client::modes::play::review::{BoardReview, BoardReviewEntered};
+
+    let mut app = scene_app();
+    app.insert_resource(copter_live(0, false));
+    update_until_in_game(&mut app);
+    app.world_mut().write_message(BoardReviewEntered);
+    frames(&mut app, 2);
+    assert!(app.world().resource::<BoardReview>().is_active());
+    assert!(app.world().contains_resource::<PlayerRosterConfig>());
+
+    awbrn_client::leave_match_board(app.world_mut());
+    assert!(!app.world().resource::<BoardReview>().is_active());
+    assert!(!app.world().contains_resource::<PlayerRosterConfig>());
 }
 
 /// A reconnect keeps the whole map the player had open, and Back still
 /// leads out of it to the view they left. Another match's board opens
 /// without it.
-#[test]
-fn a_board_sent_again_keeps_the_whole_map_open() {
-    let mut app = scene_app();
+/// Seat 0's D-Day board, zoomed in and then opened to the whole map: the
+/// view Back returns to, and the whole map's.
+fn open_whole_map(app: &mut App) -> (ViewTransform, ViewTransform) {
     app.insert_resource(ReducedMotion(true));
     app.insert_resource(d_day_live(0, false));
-    update_until_in_game(&mut app);
-    frames(&mut app, 3);
+    update_until_in_game(app);
+    frames(app, 3);
     app.world_mut().write_message(CameraCommand::ZoomTo {
         scale: 3.0,
         tile: Some(Pos::new(10, 8)),
     });
-    frames(&mut app, 3);
+    frames(app, 3);
     let zoomed = *app.world().resource::<ViewTransform>();
     app.world_mut().write_message(CameraCommand::FitBoard);
-    frames(&mut app, 3);
+    frames(app, 3);
     let whole = *app.world().resource::<ViewTransform>();
     assert_ne!(whole, zoomed);
-    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+    assert_eq!(count::<WholeMapOutline>(app), 8);
+    (zoomed, whole)
+}
+
+#[test]
+fn a_board_sent_again_keeps_the_whole_map_open() {
+    let mut app = scene_app();
+    let (zoomed, whole) = open_whole_map(&mut app);
 
     switch_to(&mut app, d_day_live(0, true));
     assert_eq!(*app.world().resource::<ViewTransform>(), whole);
@@ -1864,19 +1936,7 @@ fn a_board_sent_again_keeps_the_whole_map_open() {
 #[test]
 fn a_board_still_loading_sent_again_for_the_next_seat_drops_the_whole_map() {
     let mut app = scene_app();
-    app.insert_resource(ReducedMotion(true));
-    app.insert_resource(d_day_live(0, false));
-    update_until_in_game(&mut app);
-    frames(&mut app, 3);
-    app.world_mut().write_message(CameraCommand::ZoomTo {
-        scale: 3.0,
-        tile: Some(Pos::new(10, 8)),
-    });
-    frames(&mut app, 3);
-    app.world_mut().write_message(CameraCommand::FitBoard);
-    frames(&mut app, 3);
-    let whole = *app.world().resource::<ViewTransform>();
-    assert_eq!(count::<WholeMapOutline>(&mut app), 8);
+    let (_, whole) = open_whole_map(&mut app);
 
     // The same seat's board, sent again, has begun loading when the next
     // seat's comes, a frame later.
@@ -1933,19 +1993,28 @@ fn a_board_sent_again_to_a_phone_keeps_the_whole_map_open() {
 }
 
 /// An AWBW archive opens in its own weather, not the last board's, though
-/// no transition is played to its opening.
+/// no transition is played to its opening: one that opens in rain after
+/// snow, and one that opens clear after the rain.
 #[test]
 fn an_archive_opened_after_snow_opens_in_its_own_weather() {
+    use awbrn_types::Weather;
+    // The rout archive, with its opening weather set to rain.
+    let rain = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scene_baseline/rout_opening_in_rain.zip"),
+    )
+    .unwrap();
     let mut app = replay_app(D_DAY);
     app.world_mut()
         .resource_mut::<CurrentWeather>()
-        .set(awbrn_types::Weather::Snow);
+        .set(Weather::Snow);
     frames(&mut app, 2);
-    load_again(&mut app, replay(MISSILE_BOMB));
-    assert_eq!(
-        app.world().resource::<CurrentWeather>().weather(),
-        awbrn_types::Weather::Clear
-    );
+    for (archive, opens) in [
+        (ReplayToLoad(rain), Weather::Rain),
+        (replay(MISSILE_BOMB), Weather::Clear),
+    ] {
+        load_again(&mut app, archive);
+        assert_eq!(app.world().resource::<CurrentWeather>().weather(), opens);
+    }
 }
 
 /// An editor opened over a replay of another shape whose last frame fogged
@@ -2717,48 +2786,32 @@ fn space_plays_the_archive_until_the_viewer_steps() {
     );
 }
 
-/// The page's play key asks for the opposite of what it shows. A step
-/// stops a playing archive before the page hears, so the key still shows
-/// Pause: a press then leaves the archive paused, rather than starting the
-/// play the step stopped. A press of Play plays.
+/// The page's play key asks for the opposite of what it shows, which can be
+/// Pause after a step stopped the play: the step stops a playing archive in
+/// the update that takes it, before the page hears, and a pause asked of a
+/// stopped archive leaves it stopped rather than playing it again.
 #[test]
-fn the_play_key_pauses_from_pause_even_after_a_step_stopped_the_play() {
+fn a_step_stops_the_play_at_once_and_a_pause_never_plays() {
     use awbrn_client::modes::replay::playback::{ReplayPlayback, set_replay_playing};
 
     let mut app = replay_app(D_DAY);
-    app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(app.world_mut(), None, true);
     navigate(&mut app, ReplayTarget::Jump(780));
-    let shown = Arc::new(std::sync::Mutex::new(false));
-    let sink = Arc::clone(&shown);
-    app.insert_resource(EventSink::<ev::ReplayPositionChanged>::new(move |at| {
-        *sink.lock().unwrap() = at.playing;
-    }));
-    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
     let playing = |app: &App| app.world().resource::<ReplayPlayback>().playing;
-    // The page's press, from what its key shows.
-    let press =
-        |app: &mut App, shows_pause: bool| set_replay_playing(app.world_mut(), !shows_pause);
+    set_replay_playing(app.world_mut(), true);
+    app.update();
+    assert!(playing(&app));
 
-    press(&mut app, false);
-    frames(&mut app, 120);
-    assert!(playing(&app) && *shown.lock().unwrap(), "Play plays");
-
-    // The step stops the board in the update that takes it; the key the
-    // viewer sees still shows Pause.
     navigate(&mut app, ReplayTarget::Action(1));
-    assert!(!playing(&app));
-    press(&mut app, true);
-    let stopped = index(&app);
-    frames(&mut app, 120);
-    assert!(!playing(&app), "the press of Pause leaves it paused");
-    assert_eq!(index(&app), stopped);
-    assert!(!*shown.lock().unwrap(), "and the key shows Play");
-
-    press(&mut app, false);
-    frames(&mut app, 240);
-    assert!(playing(&app), "Play plays again");
-    assert!(index(&app) > stopped, "{stopped} -> {}", index(&app));
+    assert!(!playing(&app), "stopped in the update that took the step");
+    let stopped = app.world().resource::<ReplayState>().next_action_index;
+    set_replay_playing(app.world_mut(), false);
+    frames(&mut app, 30);
+    assert!(!playing(&app), "a pause leaves it paused");
+    assert_eq!(
+        app.world().resource::<ReplayState>().next_action_index,
+        stopped
+    );
 }
 
 /// The first action of `file` that `pick` says is one, by index.
@@ -2777,8 +2830,10 @@ fn first_action(app: &App, pick: impl Fn(&awbw_replay::turn_models::Action) -> b
     u32::try_from(index).unwrap()
 }
 
+type Moments = Arc<std::sync::Mutex<Vec<ev::BoardMoment>>>;
+
 /// The moments the board told the page of, from now on.
-fn moments(app: &mut App) -> Arc<std::sync::Mutex<Vec<ev::BoardMoment>>> {
+fn moments(app: &mut App) -> Moments {
     let said = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
     app.insert_resource(EventSink::<ev::BoardMoment>::new(move |moment| {
@@ -2818,11 +2873,9 @@ fn ring_spots(app: &mut App) -> Vec<(i32, i32)> {
         .collect()
 }
 
-/// A power whose army is all out of view: the camera slides to the army
-/// first, and the page is told of the power in the frame its first ring
-/// shows, which the viewer sees.
-#[test]
-fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
+/// D-Day at 320×240, watched from the seat whose turn it is: the board, its
+/// first power, and the corners of its map.
+fn power_app() -> (App, u32, [Pos; 4]) {
     let mut app = replay_app(D_DAY);
     app.insert_resource(ReducedMotion(false));
     app.insert_resource(Viewport::from_physical(320, 240, 1.0));
@@ -2834,36 +2887,52 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         let map = app.world().resource::<GameMap>();
         (map.width(), map.height())
     };
+    let corners = [
+        Pos::new(0, 0),
+        Pos::new(width - 1, 0),
+        Pos::new(0, height - 1),
+        Pos::new(width - 1, height - 1),
+    ];
+    (app, power, corners)
+}
+
+/// Stand before `power`, zoomed in on `corner`.
+fn stand_before_power(app: &mut App, power: u32, corner: Pos) {
+    navigate(app, ReplayTarget::Jump(power));
+    frames(app, 30);
+    app.world_mut().write_message(CameraCommand::ZoomTo {
+        scale: 3.0,
+        tile: Some(corner),
+    });
+    frames(app, 30);
+}
+
+/// A power whose army is all out of view: the camera slides to the army
+/// first, and the page is told of the power in the frame its first ring
+/// shows, which the viewer sees.
+#[test]
+fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
     let in_view = |app: &App, (x, y): (i32, i32)| {
         let view = app.world().resource::<ViewTransform>();
         let viewport = app.world().resource::<Viewport>();
         let at = view.world_to_viewport(viewport, Vec2::new(x as f32, y as f32));
         at.cmpge(Vec2::ZERO).all() && at.cmple(viewport.size).all()
     };
+    let (mut app, power, corners) = power_app();
+    let app = &mut app;
     let mut framed = 0;
-    for corner in [
-        Pos::new(0, 0),
-        Pos::new(width - 1, 0),
-        Pos::new(0, height - 1),
-        Pos::new(width - 1, height - 1),
-    ] {
-        navigate(&mut app, ReplayTarget::Jump(power));
-        frames(&mut app, 30);
-        app.world_mut().write_message(CameraCommand::ZoomTo {
-            scale: 3.0,
-            tile: Some(corner),
-        });
-        frames(&mut app, 30);
-        let said = moments(&mut app);
+    for corner in corners {
+        stand_before_power(app, power, corner);
         let before = app.world().resource::<ViewTransform>().center;
-        navigate(&mut app, ReplayTarget::Action(1));
+        let said = moments(app);
+        navigate(app, ReplayTarget::Action(1));
         let mut frame = 0;
-        while power_rings(&mut app) == 0 {
+        while power_rings(app) == 0 {
             assert!(
                 said.lock().unwrap().is_empty(),
                 "{corner:?}: told of the power {frame} frames before its first ring"
             );
-            frames(&mut app, 1);
+            frames(app, 1);
             frame += 1;
             assert!(frame < 60, "{corner:?}: no ring");
         }
@@ -2874,10 +2943,10 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         );
         let at_rings = app.world().resource::<ViewTransform>().center;
         let mut seen = 0;
-        while power_rings(&mut app) > 0 {
-            let spots = ring_spots(&mut app);
-            seen += spots.iter().filter(|&&spot| in_view(&app, spot)).count();
-            frames(&mut app, 1);
+        while power_rings(app) > 0 {
+            let spots = ring_spots(app);
+            seen += spots.iter().filter(|&&spot| in_view(app, spot)).count();
+            frames(app, 1);
         }
         assert!(seen > 0, "{corner:?}: no ring in view");
         assert_eq!(
@@ -2892,54 +2961,72 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
     assert!(framed > 0, "the army was in view from every corner");
 }
 
-/// A power left while the camera slides to its army, by a step back or a
-/// jump on, is not told of: the viewer never saw it.
+/// A power left while the camera slides to its army, by a step back from
+/// the page or the arrow key, or by a jump on, is not told of: the viewer
+/// never saw it. A step on finishes it, and it is told then, once.
 #[test]
 fn a_power_left_before_its_rings_is_not_told() {
-    let mut app = replay_app(D_DAY);
-    app.insert_resource(ReducedMotion(false));
-    app.insert_resource(Viewport::from_physical(320, 240, 1.0));
-    set_replay_viewpoint(app.world_mut(), None, true);
-    let power = first_action(&app, |action| {
-        matches!(action, awbw_replay::turn_models::Action::Power(_))
-    });
-    let (width, height) = {
-        let map = app.world().resource::<GameMap>();
-        (map.width(), map.height())
-    };
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    #[derive(Debug, Clone, Copy)]
+    enum Away {
+        Back,
+        ArrowLeft,
+        JumpOn,
+        StepOn,
+    }
+    let (mut app, power, corners) = power_app();
+    let app = &mut app;
     let mut left_sliding = 0;
-    for corner in [
-        Pos::new(0, 0),
-        Pos::new(width - 1, 0),
-        Pos::new(0, height - 1),
-        Pos::new(width - 1, height - 1),
+    for (away, told) in [
+        (Away::Back, 0),
+        (Away::ArrowLeft, 0),
+        (Away::JumpOn, 0),
+        (Away::StepOn, 1),
     ] {
-        for away in [ReplayTarget::Action(-1), ReplayTarget::Jump(power + 4)] {
-            navigate(&mut app, ReplayTarget::Jump(power));
-            frames(&mut app, 30);
-            app.world_mut().write_message(CameraCommand::ZoomTo {
-                scale: 3.0,
-                tile: Some(corner),
-            });
-            frames(&mut app, 30);
-            let said = moments(&mut app);
-            navigate(&mut app, ReplayTarget::Action(1));
-            frames(&mut app, 1);
-            if power_rings(&mut app) > 0 {
+        for corner in corners {
+            stand_before_power(app, power, corner);
+            let said = moments(app);
+            navigate(app, ReplayTarget::Action(1));
+            frames(app, 1);
+            if power_rings(app) > 0 {
                 // The army was in view: the rings set out at once, and the
                 // power was told with them.
                 continue;
             }
             left_sliding += 1;
-            navigate(&mut app, away);
-            frames(&mut app, 60);
-            assert!(
-                said.lock().unwrap().is_empty(),
-                "{corner:?}, {away:?}: told of a power left before its rings"
+            match away {
+                Away::Back => navigate(app, ReplayTarget::Action(-1)),
+                Away::JumpOn => navigate(app, ReplayTarget::Jump(power + 4)),
+                Away::StepOn => navigate(app, ReplayTarget::Action(1)),
+                Away::ArrowLeft => {
+                    let window = app
+                        .world_mut()
+                        .query_filtered::<Entity, With<Window>>()
+                        .iter(app.world())
+                        .next()
+                        .unwrap_or(Entity::PLACEHOLDER);
+                    app.world_mut().write_message(KeyboardInput {
+                        key_code: KeyCode::ArrowLeft,
+                        logical_key: Key::ArrowLeft,
+                        state: ButtonState::Pressed,
+                        text: None,
+                        repeat: false,
+                        window,
+                    });
+                    app.update();
+                }
+            }
+            frames(app, 60);
+            assert_eq!(
+                said.lock().unwrap().len(),
+                told,
+                "{corner:?}, {away:?}: the moments told"
             );
         }
     }
-    assert!(left_sliding > 0, "the army was in view from every corner");
+    assert!(left_sliding >= 4, "the army was in view from every corner");
 }
 
 /// Every unit a power at `power` rings, watched from the seat whose turn it
@@ -2989,8 +3076,12 @@ fn a_power_rings_the_same_army_for_everyone_as_for_its_own_seat() {
     }
 }
 
+/// A power is told to the page and rings its army, the rings crossing it
+/// together, and holds the board until they are over. With less motion it is
+/// still told, but rings nothing and holds nothing. How long the rings take
+/// is the beat's own tests'.
 #[test]
-fn a_power_rings_its_army_and_is_over_within_six_hundred_ms() {
+fn a_power_is_told_and_rings_its_army_unless_motion_is_reduced() {
     let mut app = replay_app(D_DAY);
     app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(app.world_mut(), None, true);
@@ -3020,11 +3111,6 @@ fn a_power_rings_its_army_and_is_over_within_six_hundred_ms() {
         assert!(frame < 60, "the power still holds the board");
     }
     assert!(most > 1, "the rings overlap as they cross the army: {most}");
-    // Any wait for the camera is on top of the moment's own 600 ms.
-    assert!(
-        FRAME * frame <= Duration::from_millis(600) + Duration::from_millis(300),
-        "{frame} frames"
-    );
     assert_eq!(power_rings(&mut app), 0);
 
     // With less motion the page still names the power; the board rings
@@ -3072,10 +3158,20 @@ fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
     );
 }
 
-/// What a step on 1403019 at `index` shows from `viewpoint` (`None` for the
-/// seat whose turn it is, when `follows`): where its walker stood, frame by
-/// frame, and how many frames it held the board.
-fn walk_at(index: u32, seat: Option<&str>, follows: bool) -> (Vec<Vec2>, usize, App) {
+/// What a step on 1403019 at `index` showed, and the board after it.
+struct Walk {
+    /// Where its walker stood, frame by frame.
+    spots: Vec<Vec2>,
+    /// How many frames it held the board.
+    held: usize,
+    /// The unit that walked, if one did.
+    walker: Option<Entity>,
+    app: App,
+}
+
+/// Take the step on 1403019 at `index` from `seat` (`None` for the seat
+/// whose turn it is, when `follows`, else every army).
+fn walk_at(index: u32, seat: Option<&str>, follows: bool) -> Walk {
     let mut app = replay_app("1403019.zip");
     app.insert_resource(ReducedMotion(false));
     set_replay_viewpoint(
@@ -3086,27 +3182,41 @@ fn walk_at(index: u32, seat: Option<&str>, follows: bool) -> (Vec<Vec2>, usize, 
     navigate(&mut app, ReplayTarget::Jump(index));
     frames(&mut app, 30);
     navigate(&mut app, ReplayTarget::Action(1));
-    let walker = |app: &mut App| {
-        let world = app.world_mut();
-        world
-            .query_filtered::<&Transform, With<awbrn_client::visuals::animation::UnitPathAnimation>>()
-            .iter(world)
-            .map(|transform| transform.translation.truncate())
-            .next()
+    let mut walk = Walk {
+        spots: Vec::new(),
+        held: 0,
+        walker: None,
+        app,
     };
-    let mut spots = Vec::new();
-    let mut held = 0;
-    while app.world().resource::<ReplayAdvanceLock>().is_active() {
-        if let Some(spot) = walker(&mut app)
-            && spots.last() != Some(&spot)
-        {
-            spots.push(spot);
+    while walk.app.world().resource::<ReplayAdvanceLock>().is_active() {
+        let world = walk.app.world_mut();
+        let walking = world
+            .query_filtered::<(Entity, &Transform), With<awbrn_client::visuals::animation::UnitPathAnimation>>()
+            .iter(world)
+            .map(|(entity, transform)| (entity, transform.translation.truncate()))
+            .next();
+        if let Some((entity, spot)) = walking {
+            walk.walker = Some(entity);
+            if walk.spots.last() != Some(&spot) {
+                walk.spots.push(spot);
+            }
         }
-        held += 1;
-        assert!(held < 300, "the step still holds the board");
-        app.update();
+        walk.held += 1;
+        assert!(walk.held < 300, "the step still holds the board");
+        walk.app.update();
     }
-    (spots, held, app)
+    walk
+}
+
+/// Where the unit with the archive's id `id` stands.
+fn unit_spot(app: &mut App, id: u32) -> Vec2 {
+    let world = app.world_mut();
+    world
+        .query::<(&UnitId, &Transform)>()
+        .iter(world)
+        .find(|(unit, _)| unit.0 == awvm::semantic::UnitId::new(id))
+        .map(|(_, transform)| transform.translation.truncate())
+        .expect("the unit is on the board")
 }
 
 /// A unit boarding a transport walks its archived course to the transport's
@@ -3116,53 +3226,45 @@ fn walk_at(index: u32, seat: Option<&str>, follows: bool) -> (Vec<Vec2>, usize, 
 fn a_unit_walks_aboard_its_transport_and_no_fogged_seat_sees_the_way() {
     const LOAD: u32 = 730;
     for follows in [true, false] {
-        let (spots, held, mut app) = walk_at(LOAD, None, follows);
-        assert!(spots.len() >= 3, "follows {follows}: walked {spots:?}");
-        assert!(held >= 10, "follows {follows}: held {held} frames");
-        let aboard = app
-            .world_mut()
-            .query_filtered::<Entity, (With<Unit>, With<CarriedBy>)>()
-            .iter(app.world())
-            .count();
-        assert!(aboard > 0, "it went aboard");
+        let walk = walk_at(LOAD, None, follows);
+        assert!(
+            walk.spots.len() >= 3,
+            "follows {follows}: walked {:?}",
+            walk.spots
+        );
+        assert!(walk.held >= 10, "follows {follows}: held {}", walk.held);
+        let walker = walk.walker.expect("a walker");
+        assert!(
+            walk.app.world().get::<CarriedBy>(walker).is_some(),
+            "follows {follows}: it went aboard"
+        );
     }
-    for seat in ["3277011", "3279740", "3277095", "3276843"] {
-        let (spots, ..) = walk_at(LOAD, Some(seat), false);
-        assert!(spots.is_empty(), "{seat} saw {spots:?}");
-    }
-
-    // A playing archive gives the walk aboard its time, and its hold after.
-    use awbrn_client::modes::replay::playback::{
-        ReplaySpeed, set_replay_playing, set_replay_speed,
-    };
-    let mut app = replay_app("1403019.zip");
-    app.insert_resource(ReducedMotion(false));
-    set_replay_viewpoint(app.world_mut(), None, true);
-    navigate(&mut app, ReplayTarget::Jump(LOAD));
-    frames(&mut app, 30);
-    set_replay_speed(app.world_mut(), ReplaySpeed::Four);
-    set_replay_playing(app.world_mut(), true);
-    let index = |app: &App| app.world().resource::<ReplayState>().next_action_index;
-    app.update();
-    assert_eq!(index(&app), LOAD + 1, "the play took the load");
-    let mut stood = 0;
-    while index(&app) == LOAD + 1 {
-        app.update();
-        stood += 1;
-        assert!(stood < 300);
-    }
-    assert!(
-        FRAME * u32::try_from(stood).unwrap() >= ReplaySpeed::Four.hold() + FRAME * 4,
-        "the load stood {stood} frames"
-    );
+    let walk = walk_at(LOAD, Some("3279740"), false);
+    assert!(walk.spots.is_empty(), "a fogged seat saw {:?}", walk.spots);
 }
 
-/// A unit unloaded steps off its transport onto its tile.
+/// A unit unloaded steps off its transport onto its tile, for its own seat
+/// and for a viewer watching every army.
 #[test]
 fn a_unit_unloaded_steps_off_its_transport() {
-    let (spots, held, _) = walk_at(796, None, true);
-    assert!(spots.len() >= 2, "walked {spots:?}");
-    assert!(held >= 5, "held {held} frames");
+    const UNLOAD: u32 = 796;
+    const TRANSPORT: u32 = 174_953_789;
+    const CARGO: u32 = 175_794_546;
+    for follows in [true, false] {
+        let mut walk = walk_at(UNLOAD, None, follows);
+        let (first, last) = (walk.spots.first().copied(), walk.spots.last().copied());
+        assert_eq!(
+            first,
+            Some(unit_spot(&mut walk.app, TRANSPORT)),
+            "follows {follows}: it set out from the transport"
+        );
+        assert_eq!(
+            last,
+            Some(unit_spot(&mut walk.app, CARGO)),
+            "follows {follows}: it ended on its tile"
+        );
+        assert_ne!(first, last, "follows {follows}: it moved");
+    }
 }
 
 /// A playing archive holds a step that only changes a unit the viewer

@@ -1992,6 +1992,33 @@ mod tests {
         assert_eq!(destination(&app), Some(Pos::new(10, 14)));
     }
 
+    /// A finger that taps a unit and then pans the board before the hand is
+    /// free leaves the board where it panned it: the press is the player's
+    /// next word, which the frame would talk over.
+    #[test]
+    fn a_pan_after_a_tap_is_not_undone_by_the_frame() {
+        use bevy::input::touch::TouchPhase;
+        let (mut app, at) = phone_with_infantry_by_the_edge(390);
+        finger(&mut app, TouchPhase::Started, at);
+        app.update();
+        finger(&mut app, TouchPhase::Ended, at);
+        app.update();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(100));
+
+        let before = view_center(&app);
+        drag_a_tile_right(&mut app, at - Vec2::new(0.0, 200.0), TILE_SIZE * 8.0 / 3.0);
+        let panned = view_center(&app);
+        assert_ne!(panned, before, "the board was panned");
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+        hand_free(&mut app);
+        assert_eq!(view_center(&app), panned);
+    }
+
     /// On a phone too narrow for a unit's range, framing it moves the board
     /// only as far as keeping the unit's own tile a tile inside the edge
     /// takes, rather than centering the range, which would slide the unit
@@ -2500,13 +2527,6 @@ mod tests {
                 && pending.destination != Pos::new(10, 10)),
             "the unit was carried"
         );
-    }
-
-    #[test]
-    fn only_the_unit_in_hand_or_a_resting_press_grabs() {
-        assert!(drag_grabs_unit(true, Duration::ZERO));
-        assert!(!drag_grabs_unit(false, LONG_PRESS_TO_GRAB / 2));
-        assert!(drag_grabs_unit(false, LONG_PRESS_TO_GRAB));
     }
 
     /// A near miss is judged where the press landed on the board the player

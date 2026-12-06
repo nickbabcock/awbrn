@@ -3,6 +3,7 @@ use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
 use crate::modes::planner::PlannerToOpen;
 use crate::textures::{KeyedTextures, TextureKey, TextureSource, placeholder_textures};
 use crate::visuals::UiAtlasResource;
+use awbrn_bevy::match_scope::ForgetMatch;
 use awbrn_bevy::world::{GameMap, ViewerVisibility};
 use awbrn_content::co_portrait_by_awbw_id;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
@@ -142,9 +143,13 @@ pub struct PendingLiveMatch {
 }
 
 /// The live board being loaded is the one the player was already looking
-/// at, so it keeps their view. Taken by the play mode as the board opens.
-#[derive(Resource, Debug, Default)]
+/// at, so it keeps their view. Taken by the play mode as that board opens.
+#[derive(Resource, Debug, Default, Clone)]
 pub(crate) struct ReloadedLiveMatch {
+    /// The board the mark is for, counted as [`BoardLoading`] counts them.
+    /// Only that board takes it, so a mark made for a board sent again is
+    /// never taken by the one opening as it is made.
+    pub(crate) for_board: u32,
     /// Whose turn the live match was last seen on before the reload.
     pub(crate) turn_before: Option<PlayerId>,
     /// The day of that turn: the same seat on a later day is a turn of
@@ -164,15 +169,58 @@ pub(crate) struct ReloadedLiveMatch {
     pub(crate) follow_stopped: Option<awvm::semantic::PlayerId>,
 }
 
+impl ReloadedLiveMatch {
+    /// Take what the mark hands over to `board`, if it is that board's. It
+    /// goes once nothing has marked another board since: a board sent again
+    /// in the same frame, by a system the executor ran later but whose
+    /// commands it applies first, keeps the mark it makes.
+    pub(crate) fn take_for(
+        mark: Option<&Self>,
+        board: u32,
+        commands: &mut Commands,
+    ) -> Option<Self> {
+        let mark = mark.filter(|mark| mark.for_board == board)?;
+        commands.queue(move |world: &mut World| {
+            if world
+                .get_resource::<Self>()
+                .is_some_and(|mark| mark.for_board == board)
+            {
+                world.remove_resource::<Self>();
+            }
+        });
+        Some(mark.clone())
+    }
+
+    /// Mark the board that follows `board` as a reload of it. What a mark
+    /// not yet taken holds goes on, to be added to as the board before is
+    /// let go of.
+    fn mark_after(world: &mut World, board: u32) {
+        world.get_resource_or_init::<Self>().for_board = board.wrapping_add(1);
+    }
+}
+
 /// Which board is the latest, counted as each starts loading, and whether
 /// it is still loading: set as it starts, cleared as the game is entered.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct BoardLoading {
     loading: bool,
     board: u32,
+    /// The board the game was last entered on: the one on screen, while the
+    /// latest may still be loading behind it.
+    entered: u32,
 }
 
 impl BoardLoading {
+    /// The latest board.
+    pub(crate) fn board(&self) -> u32 {
+        self.board
+    }
+
+    /// The board the game was last entered on.
+    pub(crate) fn entered(&self) -> u32 {
+        self.entered
+    }
+
     pub(crate) fn begin(&mut self) {
         self.loading = true;
         self.board = self.board.wrapping_add(1);
@@ -180,6 +228,7 @@ impl BoardLoading {
 
     pub(crate) fn finish(&mut self) {
         self.loading = false;
+        self.entered = self.board;
     }
 }
 
@@ -213,7 +262,7 @@ impl BoardLoad<'_> {
 
     /// The board in place, or loading.
     pub(crate) fn board(&self) -> u32 {
-        self.loading.as_ref().map_or(0, |loading| loading.board)
+        self.loading.as_deref().map_or(0, BoardLoading::board)
     }
 
     /// The board handed over is the live match still loading, sent again.
@@ -295,6 +344,11 @@ pub(crate) struct LoadingTransitions<'w> {
 }
 
 impl LoadingTransitions<'_> {
+    /// The latest board, before this one begins.
+    fn board(&self) -> u32 {
+        self.board_loading.as_deref().map_or(0, BoardLoading::board)
+    }
+
     fn begin_loading(&mut self, game_mode: GameMode) {
         if let Some(loading) = self.board_loading.as_deref_mut() {
             loading.begin();
@@ -516,48 +570,16 @@ pub(crate) fn detect_pending_game_start(
 /// The board is built anew for each match, but what is drawn on it is read
 /// from resources a board outlives: the owner each seat last saw on a fogged
 /// property, the seats and the seat it is drawn for, their funds, its weather,
-/// a reading of the past and the position it was waiting to show. Each is the
-/// last match's until the next sets its own, and a board that sets none of
-/// them, such as the map of a fogged match somebody only watches, would draw
-/// the last match's: its captures, its funds, its units and its snow. What
-/// the page was last told of the board is forgotten as the game is left, a
-/// board sent again included. The camera goes back to
-/// the view a first board opens at, its scale as well as its place, rather
-/// than opening the next match where, and as near, the last one was looked
-/// at: from the whole map, say, a board the page opens at no scale of its
-/// own would stay at the whole map. A board sent again for the same match
-/// keeps the rest, as it keeps its view.
+/// a reading of the past and the position it was waiting to show, the view.
+/// Each is the last match's until the next sets its own, and a board that
+/// sets none of them, such as the map of a fogged match somebody only
+/// watches, would draw the last match's: its captures, its funds, its units
+/// and its snow. Each plugin puts back what it owns of a match in
+/// [`ForgetMatch`]. What the page was last told of the board is forgotten as
+/// the game is left, a board sent again included. A board sent again for the
+/// same match keeps the rest, as it keeps its view.
 fn forget_previous_match(world: &mut World) {
-    fn reset<R: Resource + Default>(world: &mut World) {
-        if world.contains_resource::<R>() {
-            world.insert_resource(R::default());
-        }
-    }
-    use crate::features::player_roster::{PlayerFunds, PlayerPowerMeters, PlayerUnitCosts};
-    use crate::modes::play::review::{BoardReview, PendingReviewTransition};
-    use awbrn_bevy::replay::{
-        RecipientObservations, ReplayPlayerRegistry, ReplayState, ReplayTerrainKnowledge,
-        ReplayViewpoint,
-    };
-
-    reset::<ReplayTerrainKnowledge>(world);
-    reset::<ReplayPlayerRegistry>(world);
-    reset::<RecipientObservations>(world);
-    reset::<ReplayViewpoint>(world);
-    reset::<ReplayState>(world);
-    reset::<awbrn_bevy::world::FriendlyFactions>(world);
-    world.remove_resource::<crate::features::player_roster::PlayerRosterConfig>();
-    reset::<PlayerFunds>(world);
-    reset::<PlayerUnitCosts>(world);
-    reset::<PlayerPowerMeters>(world);
-    reset::<crate::features::player_display::PlayerDisplayFactionOverrides>(world);
-    // A reading left open, and the position it was still to show, are of the
-    // last match: shown now, they would put its board on this one.
-    reset::<BoardReview>(world);
-    reset::<PendingReviewTransition>(world);
-    reset::<crate::core::view::ViewTransform>(world);
-    reset::<crate::features::CurrentWeather>(world);
-    reset::<crate::features::camera::JumpToReopen>(world);
+    world.run_schedule(ForgetMatch);
 }
 
 /// Put the board away while the page for another match waits for its own.
@@ -594,11 +616,6 @@ pub fn leave_match_board(world: &mut World) {
             .set(AppState::Loading);
         world.run_schedule(StateTransition);
     }
-    // Leaving the game forgets what the page was told, but a page may leave
-    // with the game left already: for another match, then back to this one
-    // before that one's board came. Its board is then taken up again with
-    // nothing left between, and is told to the page afresh all the same.
-    crate::modes::play::forget_what_the_page_was_told(world);
 }
 
 pub(crate) fn detect_pending_match_map(
@@ -685,7 +702,8 @@ pub(crate) fn detect_pending_live_match(
         if pending.keep_view {
             // What the play mode hands over as it lets go of the board is
             // added to it; a reload not yet opened keeps what it had.
-            commands.init_resource::<ReloadedLiveMatch>();
+            let board = transitions.board();
+            commands.queue(move |world: &mut World| ReloadedLiveMatch::mark_after(world, board));
             if same_seat {
                 commands.queue(crate::features::camera::keep_jump_for_reload);
             }
@@ -1061,6 +1079,7 @@ impl Plugin for LoadingPlugin {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use awbrn_bevy::match_scope::MatchScopeExt;
     use awbrn_map::Dimensions;
     use awbrn_types::{
         AwbwTerrain, Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, Property,
@@ -1405,8 +1424,13 @@ pub(crate) mod tests {
                 Arc::new(DefaultMapAssetPathResolver),
                 Arc::new(DefaultStaticAssetPathResolver),
             ),
+            crate::features::player_roster::PlayerRosterScopePlugin,
+            crate::features::player_display::PlayerDisplayPlugin,
         ));
-        app.init_resource::<ViewerVisibility>();
+        // What the play mode forgets of a match, without the play mode.
+        app.init_resource::<ViewerVisibility>()
+            .forget_with_match::<crate::modes::play::review::BoardReview>()
+            .forget_with_match::<crate::modes::play::review::PendingReviewTransition>();
         app
     }
 
@@ -1591,6 +1615,14 @@ pub(crate) mod tests {
             app.world().resource::<GameMap>().terrain_at(Pos::new(2, 0)),
             hq(PlayerFaction::BlackHole)
         );
+        // The map's infantry only told whose army is whose: a watcher shown
+        // no position is shown no unit.
+        let units = app
+            .world_mut()
+            .query::<&awbrn_bevy::world::Unit>()
+            .iter(app.world())
+            .count();
+        assert_eq!(units, 0);
     }
 
     #[test]
@@ -1614,7 +1646,6 @@ pub(crate) mod tests {
                 assert!(visibility.is_fogged(Pos::new(x, y)), "{x}, {y} is in fog");
             }
         }
-        assert!(!visibility.unit_visible(awvm::semantic::UnitId::new(0)));
         assert!(!app.world().contains_resource::<MatchMapUnseen>());
 
         // The next match map, an open one, is seen whole again.
@@ -1742,57 +1773,141 @@ pub(crate) mod tests {
         assert!(!app.world().contains_resource::<PendingLiveMatch>());
     }
 
-    #[test]
-    fn a_fogged_match_watched_after_a_seat_keeps_nothing_of_the_seat() {
-        use crate::modes::play::review::{BoardReview, PendingReviewTransition};
-        use awbrn_bevy::replay::{
-            RecipientObservations, ReplayKnowledgeKey, ReplayPlayerRegistry,
-            ReplayTerrainKnowledge, ReplayViewpoint,
+    /// What a seat's board holds of its match, beyond what loading it set:
+    /// its army, a commander's meter, a unit's price, a recolored army, the
+    /// day, the view, a reading left open with a position still to show, and
+    /// the weather. [`assert_forgotten`] checks that none of it is kept.
+    fn remember_a_seats_match(app: &mut App, observation: awvm::semantic::Observation) {
+        use crate::features::player_display::PlayerDisplayFactionOverrides;
+        use crate::features::player_roster::{
+            PlayerFunds, PlayerPowerMeter, PlayerPowerMeters, PlayerUnitCosts,
         };
+        use crate::modes::play::review::{BoardReview, PendingReviewTransition};
+        use awbrn_bevy::replay::{ReplayKnowledgeKey, ReplayState, ReplayTerrainKnowledge};
 
-        let mut app = live_loading_app();
-        app.init_resource::<BoardReview>();
-        app.init_resource::<PendingReviewTransition>();
-        let seat = live_match(false);
-        let observation = seat.observation.clone();
-        app.insert_resource(seat);
-        for _ in 0..4 {
-            app.update();
-        }
-        // The seat took the other HQ, saw it taken, and left in the middle of
-        // reading an earlier moment, with a position still to be shown.
-        let me = ReplayKnowledgeKey::Player(awbrn_game::semantic_player_id(0));
-        let taken = Pos::new(1, 0);
-        app.world_mut()
+        let me = awbrn_game::semantic_player_id(0);
+        let world = app.world_mut();
+        world
             .resource_mut::<ReplayTerrainKnowledge>()
             .by_view
-            .get_mut(&me)
+            .get_mut(&ReplayKnowledgeKey::Player(me.clone()))
             .unwrap()
-            .insert(taken, hq(PlayerFaction::OrangeStar).unwrap());
-        app.insert_resource(BoardReview::reading());
-        app.insert_resource(PendingReviewTransition(Some(ObservedTransition {
+            .insert(Pos::new(1, 0), hq(PlayerFaction::OrangeStar).unwrap());
+        world.insert_resource(awbrn_bevy::world::FriendlyFactions(
+            [PlayerFaction::OrangeStar].into(),
+        ));
+        let mut funds = PlayerFunds::default();
+        funds.set(me.clone(), 1000);
+        world.insert_resource(funds);
+        let mut meters = PlayerPowerMeters::default();
+        meters.set(
+            me.clone(),
+            PlayerPowerMeter {
+                charge: 9000,
+                cop_cost: Some(9000),
+                scop_cost: None,
+                star_charge: None,
+                active_power: None,
+            },
+        );
+        world.insert_resource(meters);
+        let mut costs = PlayerUnitCosts::default();
+        costs.set(
+            awbrn_bevy::world::UnitId(awvm::semantic::UnitId::new(1)),
+            1000,
+        );
+        world.insert_resource(costs);
+        let mut overrides = PlayerDisplayFactionOverrides::default();
+        overrides.set(me.clone(), Some(PlayerFaction::BlackHole));
+        world.insert_resource(overrides);
+        world.insert_resource(ReplayState {
+            next_action_index: 7,
+            day: 3,
+            active_player_id: Some(me),
+        });
+        *world.resource_mut::<crate::core::view::ViewTransform>() =
+            crate::core::view::ViewTransform {
+                center: Vec2::new(40.0, -24.0),
+                scale: 0.75,
+            };
+        world.insert_resource(BoardReview::reading());
+        world.insert_resource(PendingReviewTransition(Some(ObservedTransition {
             post: observation,
             events: Vec::new(),
         })));
-        // It snowed, and a map with no position says nothing of weather.
         let mut snow = crate::features::CurrentWeather::default();
         snow.set(awbrn_types::Weather::Snow);
-        app.insert_resource(snow);
-        assert!(
-            app.world()
-                .contains_resource::<crate::features::player_roster::PlayerRosterConfig>()
-        );
+        world.insert_resource(snow);
+        assert!(world.contains_resource::<crate::features::player_roster::PlayerRosterConfig>());
+    }
 
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
+    /// A mark taken as the board opens, with a board sent again marked
+    /// before the opening's commands are applied, is left to that board.
+    #[test]
+    fn a_mark_taken_as_the_next_is_made_is_left_to_the_next() {
+        let mut world = World::new();
+        world.init_resource::<ReloadedLiveMatch>();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let taken = {
+            let mut commands = Commands::new(&mut queue, &world);
+            ReloadedLiveMatch::take_for(world.get_resource(), 0, &mut commands)
+        };
+        assert!(taken.is_some());
+        ReloadedLiveMatch::mark_after(&mut world, 0);
+        queue.apply(&mut world);
+        assert_eq!(
+            world
+                .get_resource::<ReloadedLiveMatch>()
+                .map(|mark| mark.for_board),
+            Some(1)
+        );
+    }
+
+    /// A reload's mark not yet taken, as when the board it was for opened
+    /// under review, keeps what the board before it handed over through a
+    /// further reload.
+    #[test]
+    fn a_mark_not_yet_taken_keeps_what_it_holds_through_another_reload() {
+        let mut app = live_loading_app();
+        app.insert_resource(live_match(false));
         for _ in 0..4 {
             app.update();
         }
+        app.insert_resource(live_match(true));
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        // The board let go of handed over the other seat's turn and a camera
+        // the player had taken, and the board in place has not taken it.
+        let rival = awbrn_game::semantic_player_id(1);
+        let mut mark = app.world_mut().resource_mut::<ReloadedLiveMatch>();
+        mark.turn_before = Some(rival.clone());
+        mark.camera_taken = true;
 
-        let world = app.world();
+        app.insert_resource(live_match(true));
+        for _ in 0..4 {
+            app.update();
+        }
+        let board = app.world().resource::<BoardLoading>().board;
+        let mark = app.world().resource::<ReloadedLiveMatch>();
+        assert_eq!(mark.for_board, board, "the mark is the latest board's");
+        assert_eq!(mark.turn_before, Some(rival));
+        assert!(mark.camera_taken);
+    }
+
+    /// Nothing of the last match is left on the board.
+    fn assert_forgotten(world: &World) {
+        use crate::features::player_display::PlayerDisplayFactionOverrides;
+        use crate::features::player_roster::{
+            PlayerFunds, PlayerPowerMeters, PlayerRosterConfig, PlayerUnitCosts,
+        };
+        use crate::modes::play::review::{BoardReview, PendingReviewTransition};
+        use awbrn_bevy::replay::{
+            RecipientObservations, ReplayPlayerRegistry, ReplayState, ReplayTerrainKnowledge,
+            ReplayViewpoint,
+        };
+
         assert!(
             world
                 .resource::<ReplayTerrainKnowledge>()
@@ -1805,24 +1920,68 @@ pub(crate) mod tests {
             world.resource::<ReplayViewpoint>(),
             &ReplayViewpoint::Spectator
         );
-        assert!(!world.contains_resource::<crate::features::player_roster::PlayerRosterConfig>());
+        assert_eq!(world.resource::<ReplayState>(), &ReplayState::default());
         assert!(
             world
-                .resource::<crate::features::player_roster::PlayerFunds>()
+                .resource::<awbrn_bevy::world::FriendlyFactions>()
+                .0
+                .is_empty(),
+            "no army is the viewer's to command"
+        );
+        assert!(!world.contains_resource::<PlayerRosterConfig>());
+        assert!(world.resource::<PlayerFunds>().0.is_empty());
+        assert!(world.resource::<PlayerUnitCosts>().0.is_empty());
+        assert!(world.resource::<PlayerPowerMeters>().0.is_empty());
+        assert!(
+            world
+                .resource::<PlayerDisplayFactionOverrides>()
                 .0
                 .is_empty()
         );
         assert!(!world.resource::<BoardReview>().is_active());
         assert!(world.resource::<PendingReviewTransition>().0.is_none());
         assert_eq!(
+            *world.resource::<crate::core::view::ViewTransform>(),
+            crate::core::view::ViewTransform::default()
+        );
+        assert_eq!(
             world
                 .resource::<crate::features::CurrentWeather>()
                 .weather(),
             awbrn_types::Weather::Clear
         );
+    }
+
+    #[test]
+    fn a_fogged_match_watched_after_a_seat_keeps_nothing_of_the_seat() {
+        let mut app = live_loading_app();
+        let seat = live_match(false);
+        let observation = seat.observation.clone();
+        app.insert_resource(seat);
+        for _ in 0..4 {
+            app.update();
+        }
+        // The seat took the other HQ, saw it taken, and left in the middle of
+        // reading an earlier moment.
+        remember_a_seats_match(&mut app, observation);
+
+        app.insert_resource(PendingMatchMap {
+            map: two_hq_document(),
+            players: Vec::new(),
+        });
+        app.insert_resource(MatchMapUnseen);
+        for _ in 0..4 {
+            app.update();
+        }
+
+        assert_forgotten(app.world());
         // Every tile is fogged, and each is drawn with the published map's
         // owner: Blue Moon's HQ, not the seat's capture nor its Yellow Comet.
-        assert!(world.resource::<ViewerVisibility>().is_fogged(taken));
+        assert!(
+            app.world()
+                .resource::<ViewerVisibility>()
+                .is_fogged(Pos::new(1, 0))
+        );
         assert_eq!(
             hq_owners(&app),
             [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
@@ -1831,34 +1990,20 @@ pub(crate) mod tests {
 
     #[test]
     fn a_board_left_for_another_match_is_put_away_at_once() {
-        use crate::core::view::ViewTransform;
-        use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayTerrainKnowledge};
-
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
+        let seat = live_match(false);
+        let observation = seat.observation.clone();
+        app.insert_resource(seat);
         for _ in 0..4 {
             app.update();
         }
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
-        // Looked at somewhere, zoomed out, as on the whole map.
-        *app.world_mut().resource_mut::<ViewTransform>() = ViewTransform {
-            center: Vec2::new(40.0, -24.0),
-            scale: 0.75,
-        };
+        remember_a_seats_match(&mut app, observation);
 
         // The page for the next match claims the engine before its board comes.
         leave_match_board(app.world_mut());
         assert_eq!(states(&app).0, AppState::Loading, "left in the same call");
-        let world = app.world();
-        assert!(
-            world
-                .resource::<ReplayTerrainKnowledge>()
-                .by_view
-                .is_empty()
-        );
-        assert_eq!(world.resource::<ReplayPlayerRegistry>().player_count(), 0);
-        assert!(!world.contains_resource::<crate::features::player_roster::PlayerRosterConfig>());
-        assert_eq!(*world.resource::<ViewTransform>(), ViewTransform::default());
+        assert_forgotten(app.world());
 
         // A connection that never sends a board leaves the engine with none.
         for _ in 0..4 {
@@ -1955,10 +2100,20 @@ pub(crate) mod tests {
     fn a_board_still_loading_for_the_match_left_is_never_entered() {
         let mut app = live_loading_app();
         app.insert_resource(live_match(false));
+        for _ in 0..4 {
+            app.update();
+        }
+        // Sent again as a reload, which hands its turn on to the board coming.
+        app.insert_resource(live_match(true));
         app.update();
         assert!(app.world().resource::<BoardLoading>().loading);
+        assert!(app.world().contains_resource::<ReloadedLiveMatch>());
 
         leave_match_board(app.world_mut());
+        assert!(
+            !app.world().contains_resource::<ReloadedLiveMatch>(),
+            "the reload's turn is not handed to the next match's board"
+        );
         for _ in 0..4 {
             app.update();
         }

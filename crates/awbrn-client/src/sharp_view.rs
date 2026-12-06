@@ -288,7 +288,6 @@ fn place_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::view::prescaled_target;
 
     fn sharp_view_app() -> App {
         let mut app = App::new();
@@ -355,6 +354,53 @@ mod tests {
         assert_eq!(transform.scale, Vec3::new(919.0, 600.0, 1.0));
         assert_eq!(*visibility, Visibility::Visible);
 
+        // The board camera puts the target's origin pixel on world (0, 0),
+        // a world unit to a target pixel over the prescale, wherever the view
+        // stands.
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(30.0, -20.0),
+            scale: 1.53,
+        });
+        for prescale in [1, 2] {
+            app.insert_resource(Prescale(prescale));
+            app.update();
+            let expected = Prescale(prescale)
+                .target(app.world().resource(), app.world().resource())
+                .unwrap();
+            let world = app.world_mut();
+            let (transform, projection) = world
+                .query_filtered::<(&Transform, &Projection), With<BoardCamera>>()
+                .single(world)
+                .unwrap();
+            let Projection::Orthographic(projection) = projection else {
+                panic!("an orthographic board camera");
+            };
+            let world_per_pixel = 1.0 / prescale as f32;
+            assert_eq!(projection.scale, world_per_pixel);
+            let half = expected.size.as_vec2() * 0.5;
+            let origin = Vec2::new(
+                (expected.origin.x - half.x) * world_per_pixel,
+                (half.y - expected.origin.y) * world_per_pixel,
+            ) + transform.translation.truncate();
+            assert!(origin.abs_diff_eq(Vec2::ZERO, 1e-4), "{prescale}: {origin}");
+        }
+
+        // A new canvas at rest resizes the image the board is drawn into.
+        app.insert_resource(Prescale(1));
+        app.update();
+        let size = |app: &App| {
+            let images = app.world().resource::<Assets<Image>>();
+            images.get(&target.handle).unwrap().size()
+        };
+        let before = size(&app);
+        app.insert_resource(Viewport::from_physical(1001, 640, 1.0));
+        app.update();
+        let expected = Prescale(1)
+            .target(app.world().resource(), app.world().resource())
+            .unwrap();
+        assert_ne!(expected.size, before);
+        assert_eq!(size(&app), expected.size);
+
         app.insert_resource(Prescale(0));
         app.update();
         assert!(matches!(board_target(&mut app), RenderTarget::Window(_)));
@@ -384,18 +430,5 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().resource::<Moves>().0, 0);
-    }
-
-    #[test]
-    fn the_board_camera_puts_world_origin_on_the_targets_origin() {
-        let target = prescaled_target(Vec2::new(919.0, 600.0), Vec2::new(459.0, 300.0), 2.0 / 1.5);
-        let (center, world_per_pixel) = board_pose(&target, 2);
-        assert_eq!(world_per_pixel, 0.5);
-        // The target pixel at its origin is world (0, 0).
-        let origin = Vec2::new(
-            (target.origin.x - target.size.x as f32 * 0.5) * world_per_pixel + center.x,
-            -(target.origin.y - target.size.y as f32 * 0.5) * world_per_pixel + center.y,
-        );
-        assert!(origin.abs_diff_eq(Vec2::ZERO, 1e-4), "{origin}");
     }
 }

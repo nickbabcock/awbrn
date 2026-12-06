@@ -4,6 +4,7 @@
 
 use awbrn_map::AwbwMapData;
 use awbw_replay::ReplayParser;
+use awvm::semantic::{PowerState, UnitAction};
 use awvm_awbw::{RecordedAdapter, player_id, unit_id};
 
 use crate::common::{map_path, replay_path};
@@ -47,8 +48,11 @@ fn every_turn_begins_with_its_army_holding_it() {
     assert_eq!(begun, [540, 559]);
 }
 
+/// A turn begun without an end takes the incoming army from its record: its
+/// funds, and each unit's exact HP, fuel and ammo, ready to act, with its
+/// power over.
 #[test]
-fn a_turn_begun_without_an_end_holds_the_exact_hp_its_record_gives() {
+fn a_turn_begun_without_an_end_takes_its_army_from_the_record() {
     let mut replay = ReplayParser::new()
         .parse(&std::fs::read(replay_path("1403019.zip")).unwrap())
         .unwrap();
@@ -56,19 +60,39 @@ fn a_turn_begun_without_an_end_holds_the_exact_hp_its_record_gives() {
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(map_path(&format!("{map_id}.json"))).unwrap())
             .unwrap();
-    // The turn that begins at 540 ended on the clock. Give one of the
-    // incoming army's units an HP that is not a whole shown HP, so the turn
-    // can only hold it by taking the exact HP.
+    // The turn that begins at 540 ended on the clock. Give the incoming army
+    // funds, one unit an HP that is not a whole shown HP and a fuel, an armed
+    // unit one round less, and lose another unit. The board cannot already
+    // hold any of it, so the turn can only hold it by taking the record's.
     let turn = replay.turn_starts.binary_search(&540).unwrap();
     let game = &mut replay.games[turn];
     let incoming = game.turn;
+    game.players
+        .iter_mut()
+        .find(|player| player.id.as_u32() == incoming)
+        .unwrap()
+        .funds = 12_345;
     let wounded = game
         .units
         .iter_mut()
         .find(|unit| unit.players_id.as_u32() == incoming)
         .unwrap();
     wounded.hit_points = 6.7;
-    let wounded = wounded.id;
+    wounded.fuel = 13;
+    let lost = game
+        .units
+        .iter()
+        .filter(|unit| unit.players_id.as_u32() == incoming)
+        .nth(1)
+        .unwrap()
+        .id;
+    game.units.retain(|unit| unit.id != lost);
+    let armed = game
+        .units
+        .iter_mut()
+        .find(|unit| unit.players_id.as_u32() == incoming && unit.ammo > 0)
+        .unwrap();
+    armed.ammo -= 1;
     let game = replay.games[turn].clone();
 
     let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
@@ -78,15 +102,43 @@ fn a_turn_begun_without_an_end_holds_the_exact_hp_its_record_gives() {
     adapter.begin_turn(&game).unwrap().unwrap();
 
     let state = adapter.state();
-    assert_eq!(state.units.get(unit_id(wounded)).unwrap().hp, 67);
-    for recorded in game
+    let next = player_id(awbw_replay::AwbwGamePlayerId::new(incoming));
+    let player = state.find_player(&next).unwrap();
+    assert_eq!(player.funds, 12_345);
+    assert_eq!(player.power_state, PowerState::None);
+    let seat = state.player_index(&next);
+    let mut held = state
+        .units
+        .iter()
+        .filter(|unit| Some(unit.owner) == seat)
+        .map(|unit| unit.id)
+        .collect::<Vec<_>>();
+    let mut recorded = game
         .units
         .iter()
         .filter(|unit| unit.players_id.as_u32() == incoming)
-    {
+        .collect::<Vec<_>>();
+    held.sort();
+    recorded.sort_by_key(|unit| unit_id(unit.id));
+    assert_eq!(
+        held,
+        recorded
+            .iter()
+            .map(|unit| unit_id(unit.id))
+            .collect::<Vec<_>>(),
+        "the army is the one its record holds"
+    );
+    for recorded in recorded {
+        let unit = state.units.get(unit_id(recorded.id)).unwrap();
+        let expected = (
+            (recorded.hit_points * 10.0).round() as u8,
+            u64::from(recorded.fuel),
+            u64::from(recorded.ammo),
+            UnitAction::Ready,
+        );
         assert_eq!(
-            f64::from(state.units.get(unit_id(recorded.id)).unwrap().hp),
-            (recorded.hit_points * 10.0).round(),
+            (unit.hp, unit.fuel, unit.ammo, unit.action),
+            expected,
             "unit {}",
             recorded.id.as_u32()
         );
