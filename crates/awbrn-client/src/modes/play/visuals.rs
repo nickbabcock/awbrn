@@ -2127,8 +2127,11 @@ mod tests {
             .resource_mut::<super::super::ReturningTransport>() =
             super::super::ReturningTransport(Some(unit));
 
-        app.world_mut()
-            .write_message(crate::modes::play::review::BoardReviewEntered);
+        assert!(crate::modes::play::review::ask_review(
+            app.world_mut(),
+            0,
+            crate::modes::play::review::ReviewStep::Enter
+        ));
         app.update();
         app.update();
 

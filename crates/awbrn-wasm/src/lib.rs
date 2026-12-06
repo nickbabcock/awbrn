@@ -1,18 +1,19 @@
 use awbrn_client::features::event_bus::player_id_from_js;
+use awbrn_client::modes::play::review::{ReviewStep, ask_review};
 use awbrn_client::modes::replay::playback::ReplaySpeed;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
     AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardFailed,
     BoardMoment, BoardOpened, BoardView, DeleteUnitCommandRequested, DestinationRefused,
-    EditorCommand, EditorCommandQueue, EditorStateChanged, EndTurnRequested, EventSink, LiveMatch,
+    EditorCommand, EditorStateChanged, EndTurnRequested, EventSink, LiveFeed, LiveMatch,
     MapAssetPathResolver, MatchMap, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
-    PendingLiveTransitions, PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged,
-    PlayerRosterSnapshot, ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged,
-    ReplayViewpointChanged, RequestedBoard, StaticAssetPathResolver, TileHoverChanged,
-    TurnReadinessChanged, UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
+    PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
+    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayViewpointChanged,
+    RequestedBoard, StaticAssetPathResolver, TileHoverChanged, TurnReadinessChanged,
+    UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
     core::coords::LogicalPx,
     core::view::PointerInput,
-    editor_document, editor_is_open,
+    editor_document,
     features::{BoardCover, CameraCommand, ReducedMotion, input::PointerIsCoarse},
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
@@ -945,28 +946,34 @@ impl BevyApp {
         Ok(())
     }
 
-    /// Asks the editor to do something. The board reports back what changed.
+    /// Asks the editor the host numbered `ticket` to do something. The board
+    /// reports back what changed. A command for any board but the one asked
+    /// for last is refused: that board is not coming, or is being put away.
     #[wasm_bindgen]
-    pub fn editor_command(&mut self, command: JsValue) -> Result<(), JsError> {
+    pub fn editor_command(&mut self, command: JsValue, ticket: u32) -> Result<(), JsError> {
         let command = serde_wasm_bindgen::from_value::<EditorCommand>(command)
             .map_err(|error| JsError::new(&format!("Invalid editor command: {error}")))?;
 
-        let world = self.app.world_mut();
-        if !editor_is_open(world) {
+        if !awbrn_client::send_editor_command(self.app.world_mut(), ticket, command) {
             return Err(JsError::new("the editor is not open"));
         }
-        world.resource_mut::<EditorCommandQueue>().push(command);
 
         Ok(())
     }
 
-    /// The map document as the board now stands, ready to be saved.
+    /// The map document as the editor the host numbered `ticket` now stands,
+    /// ready to be saved.
     ///
     /// The player count is read off the board rather than asked for, because
     /// the number of armies a map seats is a fact about the map.
     #[wasm_bindgen]
-    pub fn editor_document(&mut self, name: String, author: String) -> Result<JsValue, JsError> {
-        let Some(document) = editor_document(self.app.world_mut(), name, author) else {
+    pub fn editor_document(
+        &mut self,
+        name: String,
+        author: String,
+        ticket: u32,
+    ) -> Result<JsValue, JsError> {
+        let Some(document) = editor_document(self.app.world_mut(), name, author, ticket) else {
             return Err(JsError::new("the editor is not open"));
         };
 
@@ -974,15 +981,21 @@ impl BevyApp {
             .map_err(|error| JsError::new(&format!("Could not read the map: {error}")))
     }
 
-    /// Load a live match from its map, seats and the viewer's observation.
-    /// `keep_view` is for the board already shown, sent again as after a
-    /// reconnect: the view stays as the player left it.
+    /// Load a live match from its map, seats and the viewer's observation,
+    /// which shows the match after `index` of its actions. The moves sent for
+    /// `match_id` and that viewer after `index` are played on it as it opens
+    /// (see [`Self::apply_live_transition`]). `keep_view` is for the board
+    /// already shown, sent again as after a reconnect: the view stays as the
+    /// player left it.
     #[wasm_bindgen]
+    #[allow(clippy::too_many_arguments)]
     pub fn load_live_match(
         &mut self,
         map_data: JsValue,
         #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         observation: JsValue,
+        match_id: String,
+        index: u32,
         keep_view: bool,
         generation: u32,
     ) -> Result<(), JsError> {
@@ -994,12 +1007,14 @@ impl BevyApp {
             serde_wasm_bindgen::from_value::<awvm::semantic::Observation>(observation)
                 .map_err(|error| JsError::new(&format!("Invalid live observation: {error}")))?;
 
-        // A new baseline supersedes anything queued before it: transitions
-        // from the previous connection no longer apply to this snapshot.
+        // The moves held up to `index` are in this position already, and go
+        // as it is asked for.
         let live = LiveMatch {
             map,
             players,
             observation,
+            match_id,
+            index,
             keep_view,
         };
         self.request_board(live.into(), generation);
@@ -1007,19 +1022,25 @@ impl BevyApp {
         Ok(())
     }
 
+    /// Hold the action of `match_id` numbered `index`, as the viewer its
+    /// board names was shown it, for the live board of that match and viewer.
+    /// It is played on that board once the board stands at the action before
+    /// it, and on no other board: whenever it was sent, it lands once and in
+    /// order (see [`LiveFeed`]).
     #[wasm_bindgen]
-    pub fn apply_live_transition(&mut self, transition: JsValue) -> Result<(), JsError> {
+    pub fn apply_live_transition(
+        &mut self,
+        match_id: &str,
+        index: u32,
+        transition: JsValue,
+    ) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid live transition: {error}")))?;
-        let world = self.app.world_mut();
-        if let Some(mut pending) = world.get_resource_mut::<PendingLiveTransitions>() {
-            pending.push(transition);
-        } else {
-            let mut pending = PendingLiveTransitions::default();
-            pending.push(transition);
-            world.insert_resource(pending);
-        }
+        self.app
+            .world_mut()
+            .resource_mut::<LiveFeed>()
+            .offer(match_id, index, transition);
 
         Ok(())
     }
@@ -1092,51 +1113,51 @@ impl BevyApp {
             .write_message(awbrn_client::modes::play::PendingCommandRejected);
     }
 
-    /// Read an earlier moment of the match instead of playing on it.
+    /// Read an earlier moment of the live board the host numbered `ticket`
+    /// instead of playing on it.
     ///
     /// The board stops taking orders and the live match waits at the edge.
     /// Nothing is shown until a position arrives through
-    /// [`Self::apply_review_state`], because only the host can say what an
-    /// earlier board looked like to this viewer.
+    /// [`Self::review_show`], because only the host can say what an earlier
+    /// board looked like to this viewer. The steps of a reading are taken in
+    /// the order sent, and a step for any board but the one asked for last is
+    /// refused, so the host knows nothing of it is coming.
     #[wasm_bindgen]
-    pub fn enter_board_review(&mut self) {
-        self.app
-            .world_mut()
-            .write_message(awbrn_client::modes::play::review::BoardReviewEntered);
+    pub fn review_enter(&mut self, ticket: u32) -> Result<(), JsError> {
+        review_taken(ask_review(self.app.world_mut(), ticket, ReviewStep::Enter))
     }
 
-    /// Come back to the match as it stands.
-    #[wasm_bindgen]
-    pub fn exit_board_review(&mut self) {
-        self.app
-            .world_mut()
-            .write_message(awbrn_client::modes::play::review::BoardReviewExited);
-    }
-
-    /// Show a position the host answered a review request with.
+    /// Show a position the host answered a review request with, on the board
+    /// the host numbered `ticket`, while it is being read.
     ///
     /// Only the newest is shown. A viewer holding a step key down asks faster
     /// than the host answers, and every answer is a whole board.
     #[wasm_bindgen]
-    pub fn apply_review_state(&mut self, transition: JsValue) -> Result<(), JsError> {
+    pub fn review_show(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
-        // An answer that arrives after the viewer has come back to the live
-        // match is dropped. Holding it would show a position the viewer left
-        // the next time they read the match.
-        if self
-            .app
-            .world()
-            .resource::<awbrn_client::modes::play::review::BoardReview>()
-            .is_active()
-        {
-            self.app
-                .world_mut()
-                .resource_mut::<awbrn_client::modes::play::review::PendingReviewTransition>()
-                .0 = Some(transition);
-        }
-        Ok(())
+        review_taken(ask_review(
+            self.app.world_mut(),
+            ticket,
+            ReviewStep::Show(Box::new(transition)),
+        ))
+    }
+
+    /// Come back to the match as it stands on the board the host numbered
+    /// `ticket`: the moves made while it was read are on it at once.
+    #[wasm_bindgen]
+    pub fn review_exit(&mut self, ticket: u32) -> Result<(), JsError> {
+        review_taken(ask_review(self.app.world_mut(), ticket, ReviewStep::Exit))
+    }
+
+    /// Where the live board stands, for a tool that drives the page: being
+    /// read or not, the action the live board in play stands at, and the
+    /// moves held for each match and viewer.
+    #[wasm_bindgen(unchecked_return_type = "LiveFeedReport")]
+    pub fn live_feed_report(&mut self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(&awbrn_client::LiveFeedReport::read(self.app.world()))
+            .map_err(|error| JsError::new(&format!("Could not read the live feed: {error}")))
     }
 
     /// Step through the loaded archive by actions.
@@ -1220,6 +1241,18 @@ impl BevyApp {
             .world_mut()
             .write_message(awbrn_client::modes::replay::timeline::ReplayNavigate { target });
         self.app.update();
+    }
+}
+
+/// A review step taken, or the error that tells the host it was refused: it
+/// was for a board other than the one asked for last, and will not be shown.
+fn review_taken(taken: bool) -> Result<(), JsError> {
+    if taken {
+        Ok(())
+    } else {
+        Err(JsError::new(
+            "The review step was for a board no longer asked for",
+        ))
     }
 }
 
@@ -1369,7 +1402,9 @@ mod renderless_tests {
         }
         assert!(in_game(&app));
 
-        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        let mut queue = app
+            .world_mut()
+            .resource_mut::<awbrn_client::EditorCommandQueue>();
         queue.push(EditorCommand::SetBrush {
             brush: Brush::Unit {
                 unit: Unit::Tank,

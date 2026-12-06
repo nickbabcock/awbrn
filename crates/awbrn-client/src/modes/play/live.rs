@@ -7,7 +7,8 @@ use crate::core::board_scope::BoardCarry;
 use crate::features::camera::CameraTaken;
 use crate::features::event_bus::{EventSink, UnloadCommandRequested, player_id_from_js};
 use crate::features::input::{BoardCursor, PointerGesture, PointerGestureKind};
-use crate::loading::{LiveMatchBootstrap, PendingLiveTransitions};
+use crate::loading::LiveMatchBootstrap;
+use crate::modes::play::feed::LiveFeed;
 use crate::modes::replay::presentation::{LiveTransitionCommand, ReplayAdvanceLock};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::ReplayViewpoint;
@@ -205,7 +206,7 @@ pub(crate) struct LiveSight<'w> {
 
 pub(crate) fn apply_pending_live_transition(
     mut commands: Commands,
-    mut pending: Option<ResMut<PendingLiveTransitions>>,
+    mut feed: Option<ResMut<LiveFeed>>,
     lock: Res<ReplayAdvanceLock>,
     mut committed: ResMut<CommittedCommand>,
     mut returning: ResMut<ReturningTransport>,
@@ -220,10 +221,7 @@ pub(crate) fn apply_pending_live_transition(
     if lock.is_active() {
         return;
     }
-    let Some(transition) = pending
-        .as_deref_mut()
-        .and_then(|pending| pending.0.pop_front())
-    else {
+    let Some(transition) = feed.as_deref_mut().and_then(LiveFeed::next) else {
         follow.playing = None;
         return;
     };
@@ -287,14 +285,14 @@ pub(crate) fn apply_pending_live_transition(
 /// catch-up shows a place of its own, as a replay's seek does.
 pub(crate) fn notice_backlog(
     time: Option<Res<Time<bevy::time::Real>>>,
-    pending: Option<Res<PendingLiveTransitions>>,
+    feed: Option<Res<LiveFeed>>,
     mut follow: ResMut<LiveFollow>,
     mut commands: Commands,
 ) {
     if time.is_none_or(|time| time.delta() < AWAY) {
         return;
     }
-    let queued = pending.map_or(0, |pending| pending.0.len());
+    let queued = feed.map_or(0, |feed| feed.ready());
     if queued > BACKLOG {
         follow.catch_up = follow.catch_up.max(queued);
         commands.queue(crate::modes::replay::beats::forget_pending_follow);
@@ -543,6 +541,11 @@ mod tests {
                 &AwbwMap::try_from(&map_data).unwrap(),
             ));
         app.world_mut().insert_resource(LiveMatchBootstrap {
+            key: crate::modes::play::feed::LiveKey {
+                match_id: "test".to_string(),
+                viewer: None,
+            },
+            index: 0,
             players: replay.games[0]
                 .players
                 .iter()
@@ -712,6 +715,11 @@ mod tests {
                 &AwbwMap::try_from(map_data).unwrap(),
             ));
         app.world_mut().insert_resource(LiveMatchBootstrap {
+            key: crate::modes::play::feed::LiveKey {
+                match_id: "test".to_string(),
+                viewer: None,
+            },
+            index: 0,
             players: replay.games[0]
                 .players
                 .iter()
@@ -728,7 +736,7 @@ mod tests {
             .init_resource::<CameraTaken>()
             .init_resource::<CommittedCommand>()
             .init_resource::<ReturningTransport>()
-            .init_resource::<PendingLiveTransitions>()
+            .init_resource::<LiveFeed>()
             .init_resource::<crate::modes::replay::beats::ReplayFollow>()
             .init_resource::<crate::features::camera::FollowAsked>()
             .add_message::<CameraCommand>();
@@ -763,8 +771,8 @@ mod tests {
     /// Queue `transition` for the board and let it take it, as a frame does.
     fn play(app: &mut App, transition: awvm::semantic::ObservedTransition) {
         app.world_mut()
-            .resource_mut::<PendingLiveTransitions>()
-            .push(transition);
+            .resource_mut::<LiveFeed>()
+            .push_next(transition);
         app.world_mut()
             .run_system_once(apply_pending_live_transition)
             .unwrap();
@@ -893,9 +901,9 @@ mod tests {
         gap: Duration,
         transitions: impl IntoIterator<Item = awvm::semantic::ObservedTransition>,
     ) {
-        let mut pending = app.world_mut().resource_mut::<PendingLiveTransitions>();
+        let mut feed = app.world_mut().resource_mut::<LiveFeed>();
         for transition in transitions {
-            pending.push(transition);
+            feed.push_next(transition);
         }
         let mut time = Time::<bevy::time::Real>::default();
         let start = time.startup();
@@ -1075,6 +1083,123 @@ mod tests {
                 .is_pending(),
             "nothing kept for the player's turn"
         );
+    }
+
+    /// A reconnect's board is asked for before the turn the host owed the
+    /// viewer is handed over (the page's session asks as the board's frame
+    /// comes). So the board it replaces, at an older number, takes nothing
+    /// more: the turn waits for the reconnect's board, which plays it whole,
+    /// framed, told and played out, not put on as a bare position.
+    #[test]
+    fn a_turn_sent_right_behind_a_reconnects_board_is_played_on_it() {
+        use awvm::event::PublicEventKind;
+        use awvm::semantic::ObservedEvent;
+        use std::sync::{Arc, Mutex};
+
+        let mut board = next_move("1362397.zip", 0, false, watched_walk);
+        let viewer = board.seen.post.recipient.clone().unwrap();
+        let mut turn = board.seen.clone();
+        turn.post.turn.active_player = viewer;
+        turn.events = vec![ObservedEvent::PublicEvent {
+            kind: PublicEventKind::TurnSelected,
+        }];
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&told);
+        board
+            .app
+            .insert_resource(crate::features::event_bus::EventSink::<
+                crate::features::event_bus::BoardMoment,
+            >::new(move |moment| {
+                heard.lock().unwrap().push(moment.kind)
+            }));
+        let key = crate::modes::play::feed::LiveKey::of("test", &board.seen.post);
+        let mut reconnect = crate::loading::tests::live_match(true);
+        reconnect.match_id = "test".to_string();
+        reconnect.observation = board.seen.post.clone();
+        reconnect.index = 2;
+        let mut reconnect = crate::loading::RequestedBoard::from(reconnect);
+        let mut feed = board.app.world_mut().resource_mut::<LiveFeed>();
+        // The board on screen stands at 1 as the socket drops; the
+        // reconnect's board stands at 2, and the turn is the 3rd action.
+        feed.play(key.clone(), 1, board.seen.post.clone());
+        feed.ask(&mut reconnect);
+        feed.offer("test", 3, turn);
+        board
+            .app
+            .world_mut()
+            .run_system_once(apply_pending_live_transition)
+            .unwrap();
+        assert!(
+            !board
+                .app
+                .world()
+                .resource::<super::super::turn_view::TurnView>()
+                .is_pending(),
+            "the board replaced takes no move"
+        );
+
+        board
+            .app
+            .world_mut()
+            .resource_mut::<LiveFeed>()
+            .play(key, 2, board.seen.post.clone());
+        board
+            .app
+            .world_mut()
+            .run_system_once(apply_pending_live_transition)
+            .unwrap();
+        assert!(
+            board
+                .app
+                .world()
+                .resource::<super::super::turn_view::TurnView>()
+                .is_pending(),
+            "the viewer's turn is framed"
+        );
+        assert_eq!(
+            *told.lock().unwrap(),
+            [crate::features::event_bus::BoardMomentKind::Turn],
+            "and told the page"
+        );
+    }
+
+    /// The gap rule's cost, on the board: a turn put on past a number the
+    /// host skipped is the position it carries, with nothing played, so it is
+    /// not framed; the same turn in order is. The board is never left behind.
+    #[test]
+    fn a_turn_put_on_past_a_gap_is_not_framed_where_one_in_order_is() {
+        use awvm::event::PublicEventKind;
+        use awvm::semantic::ObservedEvent;
+
+        for (index, framed) in [(2u32, true), (3, false)] {
+            let mut board = next_move("1362397.zip", 0, false, watched_walk);
+            let viewer = board.seen.post.recipient.clone().unwrap();
+            let mut turn = board.seen.clone();
+            turn.post.turn.active_player = viewer;
+            turn.events = vec![ObservedEvent::PublicEvent {
+                kind: PublicEventKind::TurnSelected,
+            }];
+            let key = crate::modes::play::feed::LiveKey::of("test", &board.seen.post);
+            let mut feed = board.app.world_mut().resource_mut::<LiveFeed>();
+            feed.play(key, 1, board.seen.post.clone());
+            feed.offer("test", index, turn);
+            board
+                .app
+                .world_mut()
+                .run_system_once(apply_pending_live_transition)
+                .unwrap();
+            assert_eq!(
+                board
+                    .app
+                    .world()
+                    .resource::<super::super::turn_view::TurnView>()
+                    .is_pending(),
+                framed,
+                "the turn numbered {index}"
+            );
+            let report = crate::modes::play::feed::LiveFeedReport::read(board.app.world());
+            assert_eq!(report.in_play.map(|board| board.at), Some(index));
+        }
     }
 
     /// A seat that leaves off another's turn made that move: the viewer's own
@@ -1324,6 +1449,11 @@ mod tests {
                 &AwbwMap::try_from(&map_data).unwrap(),
             ));
         app.world_mut().insert_resource(LiveMatchBootstrap {
+            key: crate::modes::play::feed::LiveKey {
+                match_id: "test".to_string(),
+                viewer: None,
+            },
+            index: 0,
             players: replay.games[0]
                 .players
                 .iter()

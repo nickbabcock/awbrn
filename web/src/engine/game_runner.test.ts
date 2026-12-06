@@ -1,11 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
-import type { ObservedTransition } from "#/wasm/awbrn_server.js";
-import { GameRunner, type MatchBoardKey } from "./game_runner.ts";
+import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
+import {
+  GameRunner,
+  type BoardHandle,
+  type BoardOutcome,
+  type MatchBoardKey,
+} from "./game_runner.ts";
+import type { BoardNews } from "./event_post.ts";
 import type { CanvasCourierSurface, CanvasCourierTransport } from "#/canvas_courier/index.ts";
 import type { GameWorker } from "./worker_types.ts";
 import type { GameEvent, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import { useGameStore } from "./store.ts";
+import { MatchSession } from "#/matches/match_session.ts";
+import type { MatchWebSocketMessage } from "#/matches/match_protocol.ts";
 
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
 
@@ -83,7 +91,10 @@ describe("GameRunner surface lifecycle", () => {
     expect(createGame.mock.calls[0]![3]).toBe(transport.inputConfig);
 
     runner.dispose();
-    createGame.mock.calls[0]![4]!(0, [{ type: "NewDay", day: 7 }]);
+    (createGame.mock.calls[0]![4]! as unknown as (news: BoardNews) => void)({
+      board: 0,
+      events: [{ type: "NewDay", day: 7 }],
+    });
     resolve(bareGame());
     await pending;
 
@@ -127,7 +138,7 @@ describe("a disposed GameRunner", () => {
       runner.forecastBattle({} as never),
       runner.loadBattleCatalog(),
       runner.loadEditorPalette(null),
-      runner.loadReplay(new Uint8Array()),
+      runner.loadReplay(new Uint8Array()).accepted,
       runner.zoomStep(1),
     ];
     // Refused before a worker is spawned: only a refusal says so here, where
@@ -222,10 +233,22 @@ describe("GameRunner renderer surfaces", () => {
   });
 });
 
+/** The game's exports that ask for a board, each with its number last. */
+const BOARD_REQUESTS = new Set([
+  "newReplay",
+  "loadMovePlanner",
+  "loadMapPreview",
+  "leaveMatchBoard",
+  "loadMatchMap",
+  "loadLiveMatch",
+  "openEditor",
+  "openBlankEditor",
+]);
+
 /**
- * A runner on a game made of `exports`, which hears the game's events as it
- * hears the worker's, through the callback it gave the game. Unless `ready`
- * is false, the game is ready; otherwise it is once the test calls `ready`.
+ * A runner on a game made of `exports`, which hears what the worker says of
+ * its boards through the callback it gave the game. Unless `ready` is false,
+ * the game is ready; otherwise it is once the test calls `ready`.
  */
 async function boardFixture<Exports extends Record<string, ReturnType<typeof vi.fn>>>(
   exports: Exports,
@@ -234,38 +257,61 @@ async function boardFixture<Exports extends Record<string, ReturnType<typeof vi.
   const { runner, internals, createGame, surface, transport } = surfaceFixture();
   const game = { ...bareGame(), ...exports };
   let made!: (game: GameInstance) => void;
-  createGame.mockReturnValue(new Promise((resolve) => (made = resolve)));
+  let unmade!: (error: Error) => void;
+  createGame.mockReturnValue(
+    new Promise((resolve, reject) => {
+      made = resolve;
+      unmade = reject;
+    }),
+  );
   internals.startSurface(surface, transport);
   /** The engine is made ready. */
   const ready = async () => {
     made(game as unknown as GameInstance);
     await internals.createGamePromise;
   };
+  /** The engine could not be made. */
+  const fail = async (error: Error) => {
+    unmade(error);
+    await internals.createGamePromise!.catch(() => {});
+  };
   if (isReady) await ready();
-  const deliver = createGame.mock.calls[0]![4]!;
-  /** The numbers the engine was given with the boards asked of it, in order. */
-  const sent = () =>
-    Object.values(exports)
-      .flatMap((exported) =>
-        exported.mock.calls.map((call, index) => ({
+  // The newest game's: a renewed canvas makes another.
+  const deliver = (news: BoardNews) =>
+    (createGame.mock.calls.at(-1)![4]! as unknown as (news: BoardNews) => void)(news);
+  /** Every call the engine was sent, by export, in order. */
+  const calls = () =>
+    Object.entries(exports)
+      .flatMap(([name, exported]) =>
+        exported.mock.calls.map((args, index) => ({
+          name,
+          args,
           order: exported.mock.invocationCallOrder[index]!,
-          generation: call.at(-1) as unknown,
         })),
       )
-      .filter((call): call is { order: number; generation: number } => {
-        return typeof call.generation === "number";
-      })
       .sort((a, b) => a.order - b.order)
-      .map(({ generation }) => generation);
+      .map(({ name, args }) => ({ name, args }));
+  /** The numbers of the boards asked of the engine, in order. */
+  const sent = () =>
+    calls()
+      .filter(({ name }) => BOARD_REQUESTS.has(name))
+      .map(({ args }) => args.at(-1) as number);
   const lastSent = () => sent().at(-1)!;
-  /** The engine says `events` of the board numbered `generation`. */
-  const hear = (generation: number, events: GameEvent[]) => deliver(generation, events);
-  /** The board asked for last opens, as it does once it is in place. */
-  const opens = (keepView = false) => {
-    const generation = lastSent();
-    hear(generation, [{ type: "BoardOpened", generation, keepView }]);
+  /** The engine says `events` of the board numbered `board`. */
+  const hear = (board: number, events: GameEvent[]) => deliver({ board, events });
+  /** The engine took the board numbered `ticket`. */
+  const takes = (ticket = lastSent()) => deliver({ asked: ticket });
+  /** The board numbered `ticket` (the last sent) is taken and opens. */
+  const opens = (keepView = false, ticket = lastSent()) => {
+    takes(ticket);
+    hear(ticket, [{ type: "BoardOpened", generation: ticket, keepView }]);
   };
-  return { runner, game: exports, sent, lastSent, hear, opens, ready };
+  /** The board numbered `ticket` is taken and fails. */
+  const fails = (reason = "no map", ticket = lastSent()) => {
+    takes(ticket);
+    hear(ticket, [{ type: "BoardFailed", generation: ticket, reason }]);
+  };
+  return { runner, game: exports, calls, sent, lastSent, hear, takes, opens, fails, ready, fail };
 }
 
 /** An export of the game that settles at once. */
@@ -282,596 +328,756 @@ function waits() {
   return { settled, settle, refuse };
 }
 
-describe("GameRunner live transitions", () => {
-  it("applies updates received during the live baseline once its board opens", async () => {
-    const { runner, game, opens } = await boardFixture({
-      applyLiveTransition: settles(),
-      leaveMatchBoard: settles(),
-      loadLiveMatch: settles(),
-    });
+/** Whether `promise` has settled, after what was already due has run. */
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  void promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return settled;
+}
 
-    const first = {} as ObservedTransition;
-    const second = {} as ObservedTransition;
-    const board: MatchBoardKey = { matchId: "m1" };
-    runner.claimBoard(board);
-    await runner.applyLiveTransition(board, first);
-    await runner.applyLiveTransition(board, second);
-    await runner.loadLiveMatch(board, {} as AwbrnMapDocument, [], {});
-    expect(game.loadLiveMatch).toHaveBeenCalledOnce();
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
+/** How a board ended, once it has, or "open" while it has not. */
+async function ended(board: BoardHandle): Promise<BoardOutcome["kind"] | "open"> {
+  return (await isSettled(board.outcome)) ? (await board.outcome).kind : "open";
+}
 
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[first], [second]]);
-    // Once it is in place, a move goes to it as it comes.
-    await runner.applyLiveTransition(board, first);
-    expect(game.applyLiveTransition).toHaveBeenCalledTimes(3);
-    runner.dispose();
-  });
+const map = {} as AwbrnMapDocument;
+const roster = { players: [] } as unknown as Parameters<
+  ReturnType<typeof useGameStore.getState>["actions"]["setPlayerRoster"]
+>[0];
+const day = (day: number) => ({ type: "NewDay", day }) as GameEvent;
+const boardView: GameEvent = {
+  type: "BoardView",
+  scale: 2,
+  fitScale: 0.71,
+  maxScale: 4,
+  touchFloorScale: 2.5,
+  wholeMap: false,
+  scaledBy: "board",
+  view: { x: 4.5, y: 4.67, width: 12, height: 20 },
+  map: { width: 20, height: 20 },
+};
+const move = (dayOf: number) =>
+  ({ post: { turn: { day: dayOf } }, events: [] }) as unknown as ObservedTransition;
+
+/** Every export a match page and an archive page ask of the game. */
+const matchExports = () => ({
+  applyLiveTransition: settles(),
+  reviewEnter: settles(),
+  reviewShow: settles(),
+  reviewExit: settles(),
+  leaveMatchBoard: settles(),
+  loadLiveMatch: settles(),
+  loadMatchMap: settles(),
+  loadMapPreview: settles(),
+  newReplay: settles(),
+  openEditor: settles(),
+  editorCommand: settles(),
+  readEditorDocument: vi.fn().mockResolvedValue({}),
+  zoomStep: settles(),
 });
 
-describe("GameRunner moving from one match to another", () => {
-  const matchFixture = (options?: { ready?: boolean }) =>
-    boardFixture(
-      {
-        applyLiveTransition: settles(),
-        applyReviewState: settles(),
-        enterBoardReview: settles(),
-        exitBoardReview: settles(),
-        leaveMatchBoard: settles(),
-        loadLiveMatch: settles(),
-        loadMatchMap: settles(),
-        loadMapPreview: settles(),
-        newReplay: settles(),
-      },
-      options,
-    );
-  const roster = { players: [] } as unknown as Parameters<
-    ReturnType<typeof useGameStore.getState>["actions"]["setPlayerRoster"]
-  >[0];
-  const map = {} as AwbrnMapDocument;
-  const boardView: GameEvent = {
-    type: "BoardView",
-    scale: 2,
-    fitScale: 0.71,
-    maxScale: 4,
-    touchFloorScale: 2.5,
-    wholeMap: false,
-    scaledBy: "board",
-    view: { x: 4.5, y: 4.67, width: 12, height: 20 },
-    map: { width: 20, height: 20 },
-  };
-  const day = (day: number) => ({ type: "NewDay", day }) as GameEvent;
-
-  it("opens another match's board on an empty store, and the same match's on its own", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const { actions } = useGameStore.getState();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
+describe("GameRunner board requests", () => {
+  it("numbers each board, settles it as the engine takes it, and says it opened", async () => {
+    const { runner, game, opens } = await boardFixture(matchExports());
+    const board = runner.loadMapPreview(7);
+    expect(game.loadMapPreview).toHaveBeenCalledExactlyOnceWith(7, board.ticket);
+    await expect(board.accepted).resolves.toBe(true);
+    expect(await ended(board)).toBe("open");
     opens();
-    actions.setCurrentDay(3);
-    actions.setPlayerRoster(roster);
-
-    // The same match opened on a page of its own keeps what it reported: its
-    // board is not put away.
-    game.leaveMatchBoard.mockClear();
-    runner.claimBoard({ matchId: "seat" });
-    expect(game.leaveMatchBoard).not.toHaveBeenCalled();
-    expect(useGameStore.getState()).toMatchObject({ currentDay: 3, playerRoster: roster });
-
-    // Another match's day and armies are its own, reported afresh.
-    const watchedMap = { units: [{ unit: "Infantry" }] } as unknown as AwbrnMapDocument;
-    const watched = runner.loadMatchMap({ matchId: "watched" }, watchedMap, [], true);
-    expect(useGameStore.getState()).toMatchObject({ currentDay: 1, playerRoster: null });
-    await watched;
-    // A watcher's map goes whole, units too: the seats' armies are read from
-    // them as well, as on the seats' own boards.
-    expect(game.loadMatchMap).toHaveBeenCalledWith(watchedMap, [], true, expect.any(Number));
+    expect(await board.outcome).toEqual({ kind: "opened" });
     runner.dispose();
   });
 
-  it("loads the same match's board again in place, as after a reconnect", async () => {
-    const { runner, game, sent, hear, opens } = await matchFixture();
-    const { actions } = useGameStore.getState();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    actions.setCurrentDay(3);
-    actions.setPlayerRoster(roster);
-    hear(sent().at(-1)!, [boardView]);
-    game.leaveMatchBoard.mockClear();
-
-    const observation = { units: "as the seat sees them now" };
-    await runner.loadLiveMatch(seat, map, [], observation, true);
-    // A number of its own, after the board it reloads.
-    const [onScreen, reload] = sent();
-    expect(reload).toBeGreaterThan(onScreen!);
-    expect(game.loadLiveMatch).toHaveBeenLastCalledWith(map, [], observation, true, reload);
-    // The board on screen stays as it was while the next loads.
-    expect(useGameStore.getState()).toMatchObject({ currentDay: 3, playerRoster: roster });
-    // A move sent while it reloads goes on after the board it reloads.
-    const move = { post: "the seat's next" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, move);
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    opens(true);
-
-    expect(game.applyLiveTransition.mock.calls).toEqual([[move]]);
-    expect(game.leaveMatchBoard).not.toHaveBeenCalled();
-    // It says its day and armies again; the view stays until it says its own.
-    expect(useGameStore.getState()).toMatchObject({
-      boardView,
-      currentDay: 1,
-      playerRoster: null,
-    });
-    runner.dispose();
-  });
-
-  it("holds a move sent just after a reconnect's board for that board, not the one it replaces", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-
-    // The reconnect's board loads once React has drawn it; the clock that ran
-    // out while the page was away is sent straight after it.
-    runner.expectBaseline(seat);
-    const timeout = { post: "the turn the clock ended" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, timeout);
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    // The board on screen opening late does not take it.
-    opens();
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    await runner.loadLiveMatch(
-      seat,
+  it("sends the page's calls in the order it made them, while the engine is made ready", async () => {
+    const { runner, calls, ready } = await boardFixture(matchExports(), { ready: false });
+    const page: MatchBoardKey = { matchId: "m1" };
+    runner.claimBoard(page);
+    const board = runner.loadLiveMatch(page, map, [], {}, 3);
+    void runner.applyLiveTransition(page, 4, move(4));
+    void runner.enterBoardReview(page, board.ticket);
+    void runner.applyReviewState(page, board.ticket, move(2));
+    void runner.zoomStep(1);
+    void runner.exitBoardReview(page, board.ticket);
+    expect(calls()).toEqual([]);
+    await ready();
+    // The claim's way out of the last board is dropped unsent: the page's
+    // own board, asked for after it, puts that board away.
+    expect(calls().map(({ name }) => name)).toEqual([
+      "loadLiveMatch",
+      "applyLiveTransition",
+      "reviewEnter",
+      "reviewShow",
+      "zoomStep",
+      "reviewExit",
+    ]);
+    // Each step of the reading names the page's board: the live one.
+    expect(calls().find(({ name }) => name === "reviewEnter")!.args).toEqual([board.ticket]);
+    expect(calls().find(({ name }) => name === "loadLiveMatch")!.args).toEqual([
       map,
       [],
-      { units: "as the seat saw them on reconnecting" },
-      true,
-    );
-    opens(true);
-
-    expect(game.applyLiveTransition.mock.calls).toEqual([[timeout]]);
-    expect(game.loadLiveMatch.mock.invocationCallOrder[1]).toBeLessThan(
-      game.applyLiveTransition.mock.invocationCallOrder[0]!,
-    );
+      {},
+      "m1",
+      3,
+      false,
+      board.ticket,
+    ]);
     runner.dispose();
   });
 
-  it("drops what a connection sent for its board once another connection's board comes", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-
-    // The connection drops twice before the first reconnect's board opens:
-    // what the first reconnect sent is the second's board already.
-    runner.expectBaseline(seat);
-    const stale = { post: "the first reconnect's" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, stale);
-    await runner.loadLiveMatch(seat, map, [], {}, true);
-    runner.expectBaseline(seat);
-    const fresh = { post: "the second reconnect's" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, fresh);
-    await runner.loadLiveMatch(seat, map, [], {}, true);
-    opens(true);
-
-    expect(game.applyLiveTransition.mock.calls).toEqual([[fresh]]);
+  it("names the page's own board on a step of its reading, not a board asked for after it", async () => {
+    const { runner, game } = await boardFixture(matchExports());
+    const page: MatchBoardKey = { matchId: "m1" };
+    runner.claimBoard(page);
+    const board = runner.loadLiveMatch(page, map, [], {}, 3);
+    // A preview asked for by no page's claim takes a number after the page's.
+    const preview = runner.loadMapPreview(7);
+    await runner.enterBoardReview(page, board.ticket);
+    expect(preview.ticket).toBeGreaterThan(board.ticket);
+    // So the engine, which has the preview as the board asked for last,
+    // refuses the step rather than reading the preview.
+    expect(game.reviewEnter).toHaveBeenCalledExactlyOnceWith(board.ticket);
     runner.dispose();
   });
 
-  it("takes the board from the last match as the next match's page opens", async () => {
-    const { runner, game, lastSent, hear, opens } = await matchFixture();
-    const { actions } = useGameStore.getState();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    actions.setCurrentDay(3);
-    actions.setPlayerRoster(roster);
-    const seatsBoard = lastSent();
-    hear(seatsBoard, [boardView]);
-    expect(useGameStore.getState().boardView).not.toBeNull();
-    // The whole map was pressed for, and the engine has not answered yet.
-    actions.setWholeMapAsked(true);
-    game.leaveMatchBoard.mockClear();
-
-    // Before any connection of its own, the next page shows nothing of the
-    // last match, and the engine puts its board away, under a number of its
-    // own.
-    const watcher: MatchBoardKey = { matchId: "watched" };
-    runner.claimBoard(watcher);
-    expect(game.leaveMatchBoard).toHaveBeenCalledOnce();
-    expect(lastSent()).toBeGreaterThan(seatsBoard);
-    expect(useGameStore.getState()).toMatchObject({
-      boardView: null,
-      currentDay: 1,
-      playerRoster: null,
-      // The next board opens as a fresh load would, not still asking.
-      wholeMapAsked: false,
-    });
-    // What the board being put away still reports is not shown.
-    hear(seatsBoard, [boardView, day(3)]);
-    expect(useGameStore.getState()).toMatchObject({ boardView: null, currentDay: 1 });
-
-    // A connection that fails sends no board: none is loaded, and what the
-    // page was sent before is not put on any.
-    await runner.applyLiveTransition(seat, {} as ObservedTransition);
-    expect(game.loadMatchMap).not.toHaveBeenCalled();
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    expect(useGameStore.getState()).toMatchObject({ boardView: null, playerRoster: null });
-
-    // Claimed again, as a page mounting twice is, it is left only once.
-    runner.claimBoard(watcher);
-    expect(game.leaveMatchBoard).toHaveBeenCalledOnce();
+  it("sends a page's live moves with their number and match, holding none back", async () => {
+    const { runner, game } = await boardFixture(matchExports());
+    const page: MatchBoardKey = { matchId: "m1" };
+    const other: MatchBoardKey = { matchId: "m0" };
+    const gone: MatchBoardKey = { matchId: "m2" };
+    runner.claimBoard(gone);
+    runner.claimBoard(page);
+    // Before the board is asked for, and from a page that holds no claim:
+    // the engine holds each by match, viewer and number, for its board alone.
+    await runner.applyLiveTransition(page, 1, move(1));
+    await runner.applyLiveTransition(other, 9, move(9));
+    // A page whose place another took sends none: its board is not coming.
+    await runner.applyLiveTransition(gone, 7, move(7));
+    runner.loadLiveMatch(page, map, [], {}, 0);
+    await runner.applyLiveTransition(page, 2, move(2));
+    expect(game.applyLiveTransition.mock.calls).toEqual([
+      ["m1", 1, move(1)],
+      ["m0", 9, move(9)],
+      ["m1", 2, move(2)],
+    ]);
     runner.dispose();
   });
 
-  it("asks for no board for a page that has gone while the engine was made ready", async () => {
-    const { runner, game } = await matchFixture();
-    await runner.loadLiveMatch({ matchId: "seat" }, map, [], {});
-    const first: MatchBoardKey = { matchId: "first" };
-    const loading = runner.loadLiveMatch(first, map, [], {});
-    runner.claimBoard({ matchId: "second" });
-    await loading;
-    expect(game.loadLiveMatch).toHaveBeenCalledOnce();
-    runner.dispose();
-  });
-
-  it("sends no board for a page another match's page has claimed while the engine was made ready", async () => {
-    const { runner, game, ready } = await matchFixture({ ready: false });
-    const loading = runner.loadLiveMatch({ matchId: "first" }, map, [], {});
-    runner.claimBoard({ matchId: "second" });
-    await ready();
-    await loading;
-    expect(game.loadLiveMatch).not.toHaveBeenCalled();
-    runner.dispose();
-  });
-
-  it("holds what a reconnect sends for its own board, not one asked for before it as the engine was made ready", async () => {
-    const { runner, game, opens, ready } = await matchFixture({ ready: false });
-    const seat: MatchBoardKey = { matchId: "seat" };
-    runner.claimBoard(seat);
-    runner.expectBaseline(seat);
-    const loading = runner.loadLiveMatch(seat, map, [], {});
-    // The connection drops and comes back before the engine is ready: what
-    // it sends next comes after the reconnect's board.
-    runner.expectBaseline(seat);
-    const move = { post: "after the reconnect" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, move);
-    await ready();
-    await loading;
-    opens();
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-
-    await runner.loadLiveMatch(seat, map, [], {}, true);
-    opens(true);
-    expect(game.applyLiveTransition.mock.calls).toEqual([[move]]);
-    runner.dispose();
-  });
-
-  it("gives a board that opens for a page that has gone nothing of the next page's", async () => {
-    const { runner, game, lastSent, hear, opens } = await matchFixture();
-    await runner.loadLiveMatch({ matchId: "seat" }, map, [], {});
-    const seatsBoard = lastSent();
-
-    // The next page claims the board and is sent a move before its own loads.
-    const watcher: MatchBoardKey = { matchId: "watched" };
-    const next = { post: "the watched match's" } as unknown as ObservedTransition;
-    runner.claimBoard(watcher);
-    await runner.applyLiveTransition(watcher, next);
-    hear(seatsBoard, [{ type: "BoardOpened", generation: seatsBoard, keepView: false }]);
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-
-    // Its own board takes it.
-    await runner.loadLiveMatch(watcher, map, [], {});
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[next]]);
-    runner.dispose();
-  });
-
-  it("sends no board for a page another of the same match has replaced, and holds the next page's moves", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const first: MatchBoardKey = { matchId: "seat" };
-    const second: MatchBoardKey = { matchId: "seat" };
-    const move = { post: "sent to the page now open" } as unknown as ObservedTransition;
-    // The page mounts again before the engine is ready for the first's board.
-    const loading = runner.loadLiveMatch(first, map, [], {});
-    runner.claimBoard(second);
-    await runner.applyLiveTransition(second, move);
-    await loading;
-    expect(game.loadLiveMatch).not.toHaveBeenCalled();
-
-    await runner.loadLiveMatch(second, map, [], {});
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[move]]);
-    runner.dispose();
-  });
-
-  it("puts nothing of what the last page held for its board on the next page's", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    const first = { post: "the seat's first" } as unknown as ObservedTransition;
-    const next = { post: "the watched match's" } as unknown as ObservedTransition;
-    // A move waits for the seat's board, which the next page claims the
-    // engine from before it opens.
-    runner.claimBoard(seat);
-    await runner.applyLiveTransition(seat, first);
-    await runner.loadLiveMatch(seat, map, [], {});
-    const watcher: MatchBoardKey = { matchId: "watched" };
-    runner.claimBoard(watcher);
-    await runner.applyLiveTransition(watcher, next);
-    await runner.loadLiveMatch(watcher, map, [], {});
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[next]]);
-    runner.dispose();
-  });
-
-  /** The engine says the board asked for last, an archive's, could not be loaded. */
-  const failsLast = (hear: (generation: number, events: GameEvent[]) => unknown, last: number) =>
-    hear(last, [{ type: "BoardFailed", generation: last, reason: "no map" }]);
-
-  it("says an archive's board that failed, and forgets it as the next board is asked for", async () => {
-    const pending = waits();
-    const { runner, hear, lastSent, opens } = await boardFixture({
-      newReplay: settles(),
-      loadMapPreview: vi.fn().mockReturnValue(pending.settled),
-    });
-    await runner.loadReplay(new Uint8Array());
-    opens();
-    hear(lastSent(), [boardView]);
-    await runner.loadReplay(new Uint8Array());
-    failsLast(hear, lastSent());
-    expect(useGameStore.getState()).toMatchObject({ boardFailure: "no map", boardView: null });
-
-    // Asked for, and not yet taken: the failure is already not news.
-    const next = runner.loadMapPreview(7);
+  it("reads a file in the board's place, and sends what came after once it is read", async () => {
+    const { runner, calls } = await boardFixture(matchExports());
+    let read!: (buffer: ArrayBuffer) => void;
+    const file = new File([], "a.zip");
+    vi.spyOn(file, "arrayBuffer").mockReturnValue(new Promise((resolve) => (read = resolve)));
+    const board = runner.loadReplay(file);
+    void runner.zoomStep(1);
     await Promise.resolve();
-    expect(useGameStore.getState().boardFailure).toBeNull();
-    pending.settle();
-    await next;
-    runner.dispose();
-  });
-
-  it("shows a failure on the runner to no match page claimed after it", async () => {
-    const { runner, hear, lastSent } = await matchFixture();
-    for (const claimed of [{ matchId: "next" }, { matchId: "next" }]) {
-      await runner.loadReplay(new Uint8Array());
-      failsLast(hear, lastSent());
-      expect(useGameStore.getState().boardFailure).toBe("no map");
-      // Another match's page, or the same match's on a new connection.
-      runner.claimBoard(claimed);
-      expect(useGameStore.getState().boardFailure).toBeNull();
-    }
-    runner.dispose();
-  });
-
-  it("keeps the moves a match page holds when another board on its runner fails", async () => {
-    const { runner, game, hear, lastSent, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    const held = { post: "held" } as unknown as ObservedTransition;
-    runner.claimBoard(seat);
-    await runner.applyLiveTransition(seat, held);
-    await runner.loadReplay(new Uint8Array());
-    failsLast(hear, lastSent());
-
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[held]]);
-    runner.dispose();
-  });
-
-  it("puts what a reconnect held on no archive the same runner opens", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    // The connection drops, and its next board holds a move, as the match
-    // ends and its page shows the archive on the same runner.
-    runner.expectBaseline(seat);
-    await runner.applyLiveTransition(seat, { post: "held" } as unknown as ObservedTransition);
-    await runner.loadReplay(new Uint8Array());
-    opens();
-    expect(game.newReplay).toHaveBeenCalledOnce();
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    runner.dispose();
-  });
-
-  it("puts nothing from a page that has gone on the next page's board", async () => {
-    const { runner, game, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    const watcher: MatchBoardKey = { matchId: "watched" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    await runner.loadMatchMap(watcher, map, [], true);
-
-    // The page that left is still answered while the next board loads.
-    const late = { post: "the seat's" } as unknown as ObservedTransition;
-    const next = { post: "the watched match's" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, late);
-    await runner.exitBoardReview(seat);
-    await runner.applyReviewState(seat, late);
-    await runner.applyLiveTransition(watcher, next);
-    opens();
-    // And after it is in place.
-    await runner.applyLiveTransition(seat, late);
-    await runner.enterBoardReview(seat);
-
-    expect(game.applyLiveTransition.mock.calls).toEqual([[next]]);
-    expect(game.applyReviewState).not.toHaveBeenCalled();
-    expect(game.exitBoardReview).not.toHaveBeenCalled();
-    expect(game.enterBoardReview).not.toHaveBeenCalled();
-
-    // The same match opened again on a page of its own takes up none of it.
-    await runner.loadLiveMatch({ matchId: "seat" }, map, [], {});
-    opens();
-    expect(game.applyLiveTransition.mock.calls).toEqual([[next]]);
-    runner.dispose();
-  });
-
-  it("hears the board on screen again when the board asked for is refused", async () => {
-    const { runner, game, lastSent, hear, opens } = await matchFixture();
-    await runner.loadLiveMatch({ matchId: "seat" }, map, [], {});
-    opens();
-    const onScreen = lastSent();
-    game.loadLiveMatch.mockRejectedValueOnce(new Error("Invalid awbrn live match map"));
-    await expect(runner.loadLiveMatch({ matchId: "seat" }, map, [], {}, true)).rejects.toThrow(
-      "Invalid",
-    );
-    hear(onScreen, [day(6)]);
-    expect(useGameStore.getState().currentDay).toBe(6);
-    runner.dispose();
-  });
-
-  it("puts what a page holds on its board sent once, when that board sent again is refused before it opens", async () => {
-    for (const opensWhileAsked of [false, true]) {
-      const { runner, game, lastSent, hear } = await matchFixture();
-      const seat: MatchBoardKey = { matchId: "seat" };
-      const move = { post: "the seat's next" } as unknown as ObservedTransition;
-      await runner.loadLiveMatch(seat, map, [], {});
-      const first = lastSent();
-      await runner.applyLiveTransition(seat, move);
-
-      // Sent again for the same page, with no new board said to be coming,
-      // and refused: the first board still stands.
-      const again = waits();
-      game.loadLiveMatch.mockReturnValueOnce(again.settled);
-      const resent = runner.loadLiveMatch(seat, map, [], {}, true);
-      await vi.waitFor(() => expect(game.loadLiveMatch).toHaveBeenCalledTimes(2));
-      const opened = () =>
-        hear(first, [{ type: "BoardOpened", generation: first, keepView: false }]);
-      if (opensWhileAsked) opened();
-      again.refuse(new Error("Invalid match players"));
-      await expect(resent).rejects.toThrow("Invalid");
-      if (!opensWhileAsked) opened();
-
-      expect(game.applyLiveTransition.mock.calls, `opens while asked: ${opensWhileAsked}`).toEqual([
-        [move],
-      ]);
-      runner.dispose();
-    }
-  });
-
-  it("hears the board on screen again when two boards asked for after it are refused", async () => {
-    const { runner, game, sent, hear } = await matchFixture();
-    await runner.loadMapPreview(1);
-    const [onScreen] = sent();
-    hear(onScreen!, [{ type: "BoardOpened", generation: onScreen!, keepView: false }]);
-    // An archive is still read as a map preview is asked for; both are refused,
-    // the later first.
-    const reading = waits();
-    game.newReplay.mockReturnValueOnce(reading.settled);
-    const archive = runner.loadReplay(new Uint8Array());
-    await vi.waitFor(() => expect(game.newReplay).toHaveBeenCalledOnce());
-    game.loadMapPreview.mockRejectedValueOnce(new Error("no such map"));
-    await expect(runner.loadMapPreview(2)).rejects.toThrow("no such map");
-    reading.refuse(new Error("not an archive"));
-    await expect(archive).rejects.toThrow("not an archive");
-
-    // No number was given twice.
-    expect(new Set(sent()).size).toBe(3);
-    hear(onScreen!, [day(6)]);
-    expect(useGameStore.getState().currentDay).toBe(6);
-    runner.dispose();
-  });
-
-  it("hears a board asked for after one that is then refused, and not the one before both", async () => {
-    const { runner, game, lastSent, hear } = await matchFixture();
-    await runner.loadMapPreview(1);
-    const before = lastSent();
-    hear(before, [{ type: "BoardOpened", generation: before, keepView: false }, day(2)]);
-    const reading = waits();
-    game.newReplay.mockReturnValueOnce(reading.settled);
-    const archive = runner.loadReplay(new Uint8Array());
-    await vi.waitFor(() => expect(game.newReplay).toHaveBeenCalledOnce());
-    await runner.loadMapPreview(2);
-    const preview = lastSent();
-    reading.refuse(new Error("not an archive"));
-    await expect(archive).rejects.toThrow("not an archive");
-
-    // The board the preview replaces is on its way out.
-    hear(before, [day(9)]);
-    expect(useGameStore.getState().currentDay).toBe(2);
-    hear(preview, [{ type: "BoardOpened", generation: preview, keepView: false }, day(4)]);
-    expect(useGameStore.getState().currentDay).toBe(4);
-    runner.dispose();
-  });
-
-  it("hears what the board before said while one asked for after it was read and then refused", async () => {
-    const { runner, game, lastSent, hear } = await matchFixture();
-    const { actions } = useGameStore.getState();
-    actions.setCurrentDay(2);
-    actions.setPlayerRoster(roster);
-    await runner.loadMapPreview(1);
-    const preview = lastSent();
-    const reading = waits();
-    game.newReplay.mockReturnValueOnce(reading.settled);
-    const archive = runner.loadReplay(new Uint8Array());
-    await vi.waitFor(() => expect(game.newReplay).toHaveBeenCalledOnce());
-
-    // The preview opens as the archive is read, and is not heard while the
-    // archive may yet be taken on.
-    hear(preview, [{ type: "BoardOpened", generation: preview, keepView: false }, day(4)]);
-    expect(useGameStore.getState()).toMatchObject({ currentDay: 2, playerRoster: roster });
-    reading.refuse(new Error("not an archive"));
-    await expect(archive).rejects.toThrow("not an archive");
-    // Refused: the preview's opening forgets the board before it.
-    expect(useGameStore.getState()).toMatchObject({ currentDay: 4, playerRoster: null });
-
-    // Taken on, a board leaves nothing of the one before it to be heard.
-    const next = waits();
-    game.newReplay.mockReturnValueOnce(next.settled);
-    const taken = runner.loadReplay(new Uint8Array());
-    await vi.waitFor(() => expect(game.newReplay).toHaveBeenCalledTimes(2));
-    hear(preview, [day(6)]);
-    next.settle();
-    await taken;
-    expect(useGameStore.getState().currentDay).toBe(4);
-    runner.dispose();
-  });
-
-  it("says the board before failed while one asked for after it waited to be refused", async () => {
-    const { runner, game, lastSent, hear } = await matchFixture();
-    await runner.loadMapPreview(1);
-    const preview = lastSent();
-    const reading = waits();
-    game.loadMapPreview.mockReturnValueOnce(reading.settled);
-    // The preview fails while the next is asked for, which is then refused.
-    const refused = runner.loadMapPreview(2);
-    await vi.waitFor(() => expect(game.loadMapPreview).toHaveBeenCalledTimes(2));
-    failsLast(hear, preview);
-    expect(useGameStore.getState().boardFailure).toBeNull();
-    reading.refuse(new Error("no such map"));
-    await expect(refused).rejects.toThrow("no such map");
-    expect(useGameStore.getState().boardFailure).toBe("no map");
-    runner.dispose();
-  });
-
-  it("sends no board a page asked for once another is asked for, and holds its moves for the next", async () => {
-    const { runner, game, sent, lastSent, hear, opens } = await matchFixture();
-    const seat: MatchBoardKey = { matchId: "seat" };
-    await runner.loadLiveMatch(seat, map, [], {});
-    opens();
-    const onScreen = lastSent();
-    // A reconnect's board is asked for twice before the engine is ready for
-    // the first; the second, the only one sent, is refused.
-    runner.expectBaseline(seat);
-    const move = { post: "after the reconnect" } as unknown as ObservedTransition;
-    await runner.applyLiveTransition(seat, move);
-    game.loadLiveMatch.mockRejectedValueOnce(new Error("bad map"));
-    const superseded = runner.loadLiveMatch(seat, map, [], {}, true);
-    const refused = runner.loadLiveMatch(seat, map, [], {}, true);
-    await superseded;
-    await expect(refused).rejects.toThrow("bad map");
-    // One of the two reached the engine.
-    expect(sent().slice(sent().indexOf(onScreen) + 1)).toHaveLength(1);
-
-    // The board on screen is heard again, and the move waits for a board.
-    hear(onScreen, [day(5)]);
-    expect(useGameStore.getState().currentDay).toBe(5);
-    expect(game.applyLiveTransition).not.toHaveBeenCalled();
-    await runner.loadLiveMatch(seat, map, [], {}, true);
-    opens(true);
-    expect(game.applyLiveTransition.mock.calls).toEqual([[move]]);
+    expect(calls()).toEqual([]);
+    read(new Uint8Array([7]).buffer);
+    await isSettled(board.accepted);
+    expect(calls().map(({ name, args }) => [name, args.at(-1)])).toEqual([
+      ["newReplay", board.ticket],
+      ["zoomStep", undefined],
+    ]);
+    expect(calls()[0]!.args[0]).toEqual(new Uint8Array([7]));
     runner.dispose();
   });
 });
+
+/**
+ * Each thing a board asked for can meet, at each point on its way: before
+ * it is sent, while the engine is taking it, and once it has. Whatever
+ * happens, the request alone hears how its board ended, nothing of a board
+ * the page let go of reaches the store, and the next board is heard.
+ */
+describe("GameRunner board request interleavings", () => {
+  type Phase = "before send" | "during await" | "after accept";
+  type Happening = "superseded" | "refused" | "failed" | "page changed" | "not ready";
+  interface Row {
+    phase: Phase;
+    happening: Happening;
+    /** How the board ended. */
+    outcome: BoardOutcome["kind"];
+    /** Whether the engine took it, or refused it (`"rejects"`). */
+    accepted: boolean | "rejects";
+  }
+  const rows: Row[] = [
+    { phase: "before send", happening: "superseded", outcome: "superseded", accepted: false },
+    { phase: "before send", happening: "refused", outcome: "refused", accepted: "rejects" },
+    // A file that cannot be read fails before it is sent.
+    { phase: "before send", happening: "failed", outcome: "refused", accepted: "rejects" },
+    { phase: "before send", happening: "page changed", outcome: "superseded", accepted: false },
+    { phase: "before send", happening: "not ready", outcome: "refused", accepted: "rejects" },
+    // Taken by the engine, but superseded before the page heard so.
+    { phase: "during await", happening: "superseded", outcome: "superseded", accepted: false },
+    { phase: "during await", happening: "refused", outcome: "refused", accepted: "rejects" },
+    // Calls and events cross the worker apart: a failure can come first.
+    { phase: "during await", happening: "failed", outcome: "failed", accepted: true },
+    { phase: "during await", happening: "page changed", outcome: "superseded", accepted: false },
+    // A renewed canvas ends the worker the board was sent to.
+    { phase: "during await", happening: "not ready", outcome: "superseded", accepted: false },
+    { phase: "after accept", happening: "superseded", outcome: "superseded", accepted: true },
+    { phase: "after accept", happening: "failed", outcome: "failed", accepted: true },
+    { phase: "after accept", happening: "page changed", outcome: "superseded", accepted: true },
+    { phase: "after accept", happening: "not ready", outcome: "superseded", accepted: true },
+  ];
+  // Taken is past refusing: the engine refuses only as it is asked.
+
+  it.each(rows)("$phase, $happening: ends $outcome", async (row) => {
+    const exports = matchExports();
+    const engineTakes = waits();
+    if (row.phase === "during await") {
+      exports.loadLiveMatch.mockReturnValueOnce(engineTakes.settled);
+    } else if (row.happening === "refused") {
+      exports.loadLiveMatch.mockReset().mockRejectedValue(new Error("not a map"));
+    }
+    const fixture = await boardFixture(exports, { ready: row.phase !== "before send" });
+    const { runner, game, hear, takes, opens, fails, ready, sent } = fixture;
+    const page: MatchBoardKey = { matchId: "m1" };
+    const next: MatchBoardKey = { matchId: "m2" };
+    runner.claimBoard(page);
+    const asked = (): BoardHandle => {
+      if (row.happening === "failed" && row.phase === "before send") {
+        const file = new File([], "a.zip");
+        vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error("unreadable"));
+        return runner.loadReplay(file);
+      }
+      return runner.loadLiveMatch(page, map, [], {}, 0);
+    };
+    const board = asked();
+    if (row.phase === "after accept") {
+      await board.accepted;
+      takes(board.ticket);
+    }
+    // What the board says before it opens or ends, and what a board the page
+    // let go of says, stays off the store from the moment it is let go of.
+    useGameStore.getState().actions.setPlayerRoster(roster);
+    let later: BoardHandle | null = null;
+    switch (row.happening) {
+      case "superseded":
+        later = runner.loadMapPreview(7);
+        if (row.phase !== "before send") takes(later.ticket);
+        break;
+      case "refused":
+        break;
+      case "failed":
+        if (row.phase !== "before send") fails("no map", board.ticket);
+        break;
+      case "page changed":
+        runner.claimBoard(next);
+        if (row.phase !== "before send") takes(sent().at(-1));
+        // The board of the page let go of, said late, is not the next page's.
+        hear(board.ticket, [day(9), boardView]);
+        expect(useGameStore.getState()).toMatchObject({ currentDay: 1, boardView: null });
+        break;
+      case "not ready":
+        if (row.phase === "before send") {
+          await fixture.fail(new Error("no engine"));
+        } else {
+          // A renewed canvas: a new worker, which the next board goes to.
+          const internals = runner as unknown as {
+            createGamePromise: Promise<unknown> | undefined;
+            startSurface(surface: unknown, transport: unknown): void;
+            getWorker(): { createGame: ReturnType<typeof vi.fn> };
+          };
+          const replacement = matchExports();
+          internals.getWorker().createGame.mockResolvedValueOnce({ ...bareGame(), ...replacement });
+          const { surface, transport } = surfaceFixture();
+          internals.startSurface(surface, transport);
+          later = runner.loadMapPreview(7);
+          await internals.createGamePromise;
+          // The board goes to the new engine alone, once it is ready, and
+          // before it says a word of it.
+          expect(replacement.loadMapPreview).toHaveBeenCalledExactlyOnceWith(7, later.ticket);
+          expect(game.loadMapPreview).not.toHaveBeenCalled();
+          takes(later.ticket);
+        }
+        break;
+    }
+    if (row.phase === "before send" && row.happening !== "not ready") await ready();
+    if (row.phase === "during await") {
+      if (row.happening === "not ready") {
+        // The ended worker never answers.
+      } else if (row.happening === "refused") {
+        // Nothing has ended while the engine is still asked.
+        expect(await isSettled(board.accepted)).toBe(false);
+        expect(await ended(board)).toBe("open");
+        engineTakes.refuse(new Error("not a map"));
+      } else engineTakes.settle();
+    }
+
+    if (row.accepted === "rejects") await expect(board.accepted).rejects.toThrow();
+    else await expect(board.accepted).resolves.toBe(row.accepted);
+    const outcome = await board.outcome;
+    expect(outcome.kind).toBe(row.outcome);
+    if (outcome.kind === "failed") expect(outcome.reason).toBe("no map");
+
+    // The store holds no word of why, for any page to read.
+    expect(useGameStore.getState()).not.toHaveProperty("boardFailure");
+    if (row.happening === "failed" && row.phase !== "before send") {
+      expect(useGameStore.getState().playerRoster).toBeNull();
+    }
+    // A board superseded before it was sent never reached the engine.
+    if (row.phase === "before send" && row.happening === "superseded") {
+      expect(game.loadLiveMatch).not.toHaveBeenCalled();
+    }
+    if (row.happening === "page changed" && row.phase === "before send") {
+      expect(game.loadLiveMatch).not.toHaveBeenCalled();
+    }
+    // The next board is heard.
+    if (row.happening !== "not ready" || row.phase !== "before send") {
+      const after = runner.loadMapPreview(8);
+      opens(false, after.ticket);
+      hear(after.ticket, [day(5)]);
+      expect(await after.outcome).toEqual({ kind: "opened" });
+      expect(useGameStore.getState().currentDay).toBe(5);
+    }
+    runner.dispose();
+  });
+});
+
+/**
+ * The findings from #462's review and ours, each as the case it describes.
+ * Each passes by construction: the page holds nothing the case could
+ * mislead.
+ */
+describe("GameRunner board request findings", () => {
+  it("hears the board on screen open while one asked for after it is read, and refused (CR 4815551133)", async () => {
+    const { runner, hear, opens } = await boardFixture(matchExports());
+    const first = runner.loadReplay(new Uint8Array([1]));
+    let refuseRead!: (error: Error) => void;
+    const file = new File([], "b.zip");
+    vi.spyOn(file, "arrayBuffer").mockReturnValue(
+      new Promise((_, reject) => (refuseRead = reject)),
+    );
+    const second = runner.loadReplay(file);
+    // The first opens while the second is still read on the page: nothing
+    // of it was sent, so nothing of the first is held back.
+    opens(false, first.ticket);
+    hear(first.ticket, [day(4)]);
+    expect(useGameStore.getState().currentDay).toBe(4);
+    expect(await first.outcome).toEqual({ kind: "opened" });
+    refuseRead(new Error("unreadable"));
+    await expect(second.accepted).rejects.toThrow("unreadable");
+    expect((await second.outcome).kind).toBe("refused");
+    hear(first.ticket, [day(5)]);
+    expect(useGameStore.getState().currentDay).toBe(5);
+    runner.dispose();
+  });
+
+  it("sends no board for a page another claimed while the engine was made ready (CR 4815551138)", async () => {
+    const { runner, game, ready } = await boardFixture(matchExports(), { ready: false });
+    const first: MatchBoardKey = { matchId: "a" };
+    const second: MatchBoardKey = { matchId: "b" };
+    runner.claimBoard(first);
+    const asked = runner.loadLiveMatch(first, map, [], {}, 0);
+    runner.claimBoard(second);
+    // Asked again after it was let go of, as an effect late to cancel.
+    const late = runner.loadLiveMatch(first, map, [], {}, 0);
+    await ready();
+    expect(game.loadLiveMatch).not.toHaveBeenCalled();
+    expect(game.leaveMatchBoard).toHaveBeenCalledOnce();
+    expect([await asked.accepted, await late.accepted]).toEqual([false, false]);
+    expect([(await asked.outcome).kind, (await late.outcome).kind]).toEqual([
+      "superseded",
+      "superseded",
+    ]);
+    runner.dispose();
+  });
+
+  it("gives an earlier request of the page no moves of a later one: the page holds none (CR 4815551146, 4815952318)", async () => {
+    const exports = matchExports();
+    const refused = waits();
+    exports.loadLiveMatch
+      .mockReturnValueOnce(Promise.resolve())
+      .mockReturnValueOnce(refused.settled);
+    const { runner, game } = await boardFixture(exports);
+    const page: MatchBoardKey = { matchId: "m1" };
+    const first = runner.loadLiveMatch(page, map, [], {}, 3);
+    await runner.applyLiveTransition(page, 4, move(4));
+    const again = runner.loadLiveMatch(page, map, [], {}, 3, true);
+    await runner.applyLiveTransition(page, 5, move(5));
+    refused.refuse(new Error("bad map"));
+    await expect(again.accepted).rejects.toThrow("bad map");
+    await first.accepted;
+    // Every move went to the engine as it came, numbered: the engine plays
+    // each on whichever of the match's boards stands at the one before.
+    expect(game.applyLiveTransition.mock.calls.map((call) => call[1])).toEqual([4, 5]);
+    runner.dispose();
+  });
+
+  it("tells a previous match's late failure to that match's request alone (CR 4815551152, 4816588206)", async () => {
+    const { runner, hear, takes, opens } = await boardFixture(matchExports());
+    const previous = runner.loadReplay(new Uint8Array([1]));
+    takes(previous.ticket);
+    const page: MatchBoardKey = { matchId: "next", isArchive: true };
+    runner.claimBoard(page);
+    const archive = runner.loadReplay(new Uint8Array([2]));
+    // The previous archive's failure comes late, said before the claim.
+    hear(previous.ticket, [{ type: "BoardFailed", generation: previous.ticket, reason: "theirs" }]);
+    takes(archive.ticket);
+    expect((await previous.outcome).kind).toBe("superseded");
+    opens(false, archive.ticket);
+    expect(await archive.outcome).toEqual({ kind: "opened" });
+    runner.dispose();
+  });
+
+  it("enables no log of the next archive against the last one's position (CR 4816588215)", async () => {
+    const { runner, hear, lastSent } = await boardFixture(matchExports());
+    runner.claimBoard({ matchId: "a", isArchive: true });
+    const last = runner.loadReplay(new Uint8Array([1]));
+    hear(last.ticket, [
+      { type: "BoardOpened", generation: last.ticket, keepView: false },
+      { type: "ReplayPositionChanged", index: 3, total: 9 } as GameEvent,
+    ]);
+    expect(useGameStore.getState().replayPosition).not.toBeNull();
+    runner.claimBoard({ matchId: "b", isArchive: true });
+    expect(useGameStore.getState().replayPosition).toBeNull();
+    hear(last.ticket, [{ type: "ReplayPositionChanged", index: 4, total: 9 } as GameEvent]);
+    expect(useGameStore.getState().replayPosition).toBeNull();
+    expect(lastSent()).toBeGreaterThan(last.ticket);
+    runner.dispose();
+  });
+
+  it("puts the archive page's board in place of the live page's, and the live page's in place of the archive's", async () => {
+    const { runner, game, hear } = await boardFixture(matchExports());
+    const live: MatchBoardKey = { matchId: "m1" };
+    const archive: MatchBoardKey = { matchId: "m1", isArchive: true };
+    runner.claimBoard(live);
+    const board = runner.loadLiveMatch(live, map, [], {}, 0);
+    hear(board.ticket, [{ type: "BoardOpened", generation: board.ticket, keepView: false }]);
+    useGameStore.getState().actions.setPlayerRoster(roster);
+    runner.claimBoard(archive);
+    expect(useGameStore.getState().playerRoster).toBeNull();
+    expect(game.leaveMatchBoard).toHaveBeenCalledTimes(2);
+    // A step of a reading the live page still sends is not the archive's.
+    await runner.enterBoardReview(live, board.ticket);
+    expect(game.reviewEnter).not.toHaveBeenCalled();
+    runner.claimBoard({ matchId: "m1" });
+    expect(game.leaveMatchBoard).toHaveBeenCalledTimes(3);
+    runner.dispose();
+  });
+
+  it("keeps the same match's board for a page that takes another's place", async () => {
+    const { runner, game } = await boardFixture(matchExports());
+    runner.claimBoard({ matchId: "m1" });
+    useGameStore.getState().actions.setPlayerRoster(roster);
+    runner.claimBoard({ matchId: "m1" });
+    expect(useGameStore.getState().playerRoster).toBe(roster);
+    expect(game.leaveMatchBoard).toHaveBeenCalledOnce();
+    runner.dispose();
+  });
+
+  it("forgets no failure on asking: each request says its own, even refused twice (r1 SHOULD-1, SHOULD-2)", async () => {
+    const exports = matchExports();
+    exports.loadMapPreview
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("one"))
+      .mockRejectedValueOnce(new Error("two"));
+    const { runner, hear, fails } = await boardFixture(exports);
+    const shown = runner.loadMapPreview(1);
+    fails("no map", shown.ticket);
+    const refusedOnce = runner.loadMapPreview(2);
+    const refusedTwice = runner.loadMapPreview(3);
+    await expect(refusedOnce.accepted).rejects.toThrow("one");
+    await expect(refusedTwice.accepted).rejects.toThrow("two");
+    expect(await shown.outcome).toEqual({ kind: "failed", reason: "no map" });
+    // The board on screen is still heard: nothing was held back from it.
+    hear(shown.ticket, [day(6)]);
+    expect(useGameStore.getState().currentDay).toBe(6);
+    runner.dispose();
+  });
+
+  it("forgets what the last board left as the next opens, and nothing before", async () => {
+    const { runner, hear, opens, takes } = await boardFixture(matchExports());
+    const first = runner.loadMapPreview(1);
+    opens(false, first.ticket);
+    hear(first.ticket, [day(4)]);
+    const second = runner.loadMapPreview(2);
+    takes(second.ticket);
+    // Taken, not yet open: the board on screen stays as it was.
+    expect(useGameStore.getState().currentDay).toBe(4);
+    opens(false, second.ticket);
+    expect(useGameStore.getState().currentDay).toBe(1);
+    runner.dispose();
+  });
+
+  it("names the editor board a command is for, and the board a save reads (CR 4815551118, 4815952314)", async () => {
+    const { runner, game } = await boardFixture(matchExports());
+    const editor = runner.openEditor(map);
+    await runner.sendEditorCommand({ type: "undo" }, editor.ticket);
+    await runner.readEditorDocument("a", "b", editor.ticket);
+    expect(game.editorCommand).toHaveBeenCalledWith({ type: "undo" }, editor.ticket);
+    expect(game.readEditorDocument).toHaveBeenCalledWith("a", "b", editor.ticket);
+    runner.dispose();
+  });
+
+  it("refuses what is asked after the engine could not be made, rather than holding it (CR 4819154949)", async () => {
+    const { runner, game, fail } = await boardFixture(matchExports(), { ready: false });
+    await fail(new Error("no engine"));
+    // Try again on a page whose first board the failure refused.
+    const board = runner.loadMapPreview(7);
+    const command = runner.sendEditorCommand({ type: "undo" }, board.ticket);
+    command.catch(() => {});
+    let outcome: BoardOutcome | undefined;
+    void board.outcome.then((ended) => (outcome = ended));
+    await settledMail();
+    expect(outcome).toMatchObject({ kind: "refused", error: new Error("no engine") });
+    await expect(board.accepted).rejects.toThrow("no engine");
+    await expect(command).rejects.toThrow("no engine");
+    expect(game.loadMapPreview).not.toHaveBeenCalled();
+    runner.dispose();
+  });
+
+  it("refuses what is asked when the engine's worker cannot be started at all (CR 4819784494)", async () => {
+    const { runner, internals, surface, transport } = surfaceFixture();
+    vi.spyOn(internals, "getWorker").mockImplementation(() => {
+      throw new Error("no module workers");
+    });
+    // Asked for before the canvas came, and after.
+    const before = runner.loadMapPreview(7);
+    internals.startSurface(surface, transport);
+    await settledMail();
+    const after = runner.loadMapPreview(8);
+    const command = runner.sendEditorCommand({ type: "undo" }, after.ticket);
+    command.catch(() => {});
+    for (const board of [after, before]) {
+      expect(await isSettled(board.outcome)).toBe(true);
+      expect(await board.outcome).toMatchObject({ kind: "refused" });
+      await expect(board.accepted).rejects.toThrow("no module workers");
+    }
+    await expect(command).rejects.toThrow("no module workers");
+    runner.dispose();
+  });
+
+  it("sends no board of a page the same match's next page took the place of (CR 4819784489)", async () => {
+    const { runner, game, ready } = await boardFixture(matchExports(), { ready: false });
+    const first: MatchBoardKey = { matchId: "m1" };
+    const second: MatchBoardKey = { matchId: "m1" };
+    runner.claimBoard(first);
+    const asked = runner.loadLiveMatch(first, map, [], {}, 3);
+    runner.claimBoard(second);
+    await ready();
+    expect(game.loadLiveMatch).not.toHaveBeenCalled();
+    expect(await asked.accepted).toBe(false);
+    expect((await asked.outcome).kind).toBe("superseded");
+    // The page's own board, when its connection sends it, is sent.
+    const own = runner.loadLiveMatch(second, map, [], {}, 5);
+    await expect(own.accepted).resolves.toBe(true);
+    expect(game.loadLiveMatch).toHaveBeenCalledOnce();
+    expect(game.loadLiveMatch.mock.calls[0]!.slice(3, 5)).toEqual(["m1", 5]);
+    runner.dispose();
+  });
+
+  it("sends no archive of a page that left while the engine was made ready (CR 4820417294)", async () => {
+    const { runner, game, ready } = await boardFixture(matchExports(), { ready: false });
+    let canceled = false;
+    const left = runner.loadReplay(new Uint8Array([1]), () => !canceled);
+    // The page goes to one that claims no board, such as a match's lobby.
+    canceled = true;
+    await ready();
+    expect(game.newReplay).not.toHaveBeenCalled();
+    expect(await left.accepted).toBe(false);
+    expect((await left.outcome).kind).toBe("superseded");
+    // A page still there has its archive sent.
+    const own = runner.loadReplay(new Uint8Array([2]), () => true);
+    await expect(own.accepted).resolves.toBe(true);
+    expect(game.newReplay).toHaveBeenCalledExactlyOnceWith(new Uint8Array([2]), own.ticket);
+    runner.dispose();
+  });
+});
+
+/** A match page's session over `runner`, bound to a socket that is open. */
+function pageSession(runner: GameRunner, matchId = "m1") {
+  const session = new MatchSession(runner, { matchId }, { players: [], isFogged: false });
+  session.bind({ send: () => true, closeMenus: () => {}, announce: () => {} });
+  session.claim();
+  session.setSocket("connected", null);
+  return session;
+}
+
+/** A seat's board at day `day`, as the socket sends it. */
+const seatBoard = (day: number) =>
+  ({
+    turn: { day },
+    players: [{ id: "0", status: "active", power_state: { type: "none" } }],
+    units: [],
+    board: { tiles: [] },
+    settings: { fog: false },
+  }) as unknown as Observation;
+
+/** The board a connection opens on, after the action numbered `index`. */
+const boardFrame = (index: number): MatchWebSocketMessage =>
+  ({
+    type: "initialBoard",
+    mapId: "map",
+    revision: 1,
+    map,
+    gameState: {
+      viewerSlotIndex: 0,
+      latestIndex: index,
+      day: 1,
+      activePlayerSlot: 0,
+      phase: "PlayerTurn",
+      players: [],
+      observation: seatBoard(1),
+    },
+  }) as MatchWebSocketMessage;
+
+/** The action numbered `index`, as the socket sends it. */
+const actionFrame = (index: number): MatchWebSocketMessage =>
+  ({
+    type: "playerUpdate",
+    index,
+    boundary: { day: 1, actingSlot: 0, activeSlot: 0 },
+    activePlayerSlot: 0,
+    phase: "PlayerTurn",
+    players: [],
+    transition: { post: seatBoard(1), events: [] },
+  }) as MatchWebSocketMessage;
+
+/** The engine's calls, read as the board and the moves they put on it. */
+function engineOrder(calls: { name: string; args: unknown[] }[]): string[] {
+  return calls.flatMap(({ name, args }) => {
+    switch (name) {
+      case "leaveMatchBoard":
+        return [`leave#${String(args[0])}`];
+      case "loadLiveMatch":
+        return [`live:${String(args[4])}#${String(args[6])}${args[5] ? " kept" : ""}`];
+      case "applyLiveTransition":
+        return [`move:${String(args[1])}`];
+      case "reviewExit":
+        return [`exit#${String(args[0])}`];
+      default:
+        return [name];
+    }
+  });
+}
+
+describe("GameRunner with a match session", () => {
+  // The session asks for each board as its frame comes, so the engine has
+  // the board before any action the same socket sent after it, whatever the
+  // page's effects do meanwhile.
+  it.each([{ isReady: true }, { isReady: false }])(
+    "asks for the board before the action after it on first connect (engine ready: $isReady)",
+    async ({ isReady }) => {
+      const { runner, calls, ready } = await boardFixture(matchExports(), { ready: isReady });
+      const session = pageSession(runner);
+      session.receive(boardFrame(3));
+      session.receive(actionFrame(4));
+      session.receive(actionFrame(5));
+      if (!isReady) await ready();
+      await settledMail();
+      // Unready, the board put away is never sent: the board asked for after
+      // it takes its place in the mailbox.
+      expect(engineOrder(calls())).toEqual([
+        ...(isReady ? ["leave#1"] : []),
+        "live:3#2",
+        "move:4",
+        "move:5",
+      ]);
+      runner.dispose();
+    },
+  );
+
+  it("asks for a reconnect's board before the action after it, and again on a second", async () => {
+    const { runner, calls, opens } = await boardFixture(matchExports());
+    const session = pageSession(runner);
+    session.receive(boardFrame(3));
+    session.receive(actionFrame(4));
+    await settledMail();
+    opens();
+    await settledMail();
+
+    // A reconnect, with the action the host owed the viewer right behind.
+    session.setSocket("disconnected", null);
+    session.setSocket("connected", null);
+    session.receive(boardFrame(7));
+    session.receive(actionFrame(8));
+    // And another before anything settles.
+    session.setSocket("disconnected", null);
+    session.setSocket("connected", null);
+    session.receive(boardFrame(9));
+    session.receive(actionFrame(10));
+    await settledMail();
+    expect(engineOrder(calls())).toEqual([
+      "leave#1",
+      "live:3#2",
+      "move:4",
+      "live:7#3 kept",
+      "move:8",
+      "live:9#4 kept",
+      "move:10",
+    ]);
+    runner.dispose();
+  });
+
+  it("offers no reading before the first board, so a key pressed then says nothing false", async () => {
+    const { runner, game, calls, opens } = await boardFixture(matchExports());
+    const session = pageSession(runner);
+    // The socket is open, and the host has sent nothing yet.
+    session.step("action", -1);
+    session.receive(boardFrame(3));
+    await settledMail();
+    expect(engineOrder(calls())).toEqual(["leave#1", "live:3#2"]);
+    expect(session.getState().reviewError).toBeNull();
+    expect(session.getState().review.phase).toBe("live");
+
+    // Once the engine takes it, a step reads the board asked for.
+    opens();
+    await settledMail();
+    session.receive({ type: "connected", slotIndex: 0 } as MatchWebSocketMessage);
+    session.receive({
+      type: "reviewOutline",
+      boundaries: [0, 1, 2, 3].map(() => ({ day: 1, actingSlot: 0, activeSlot: 0 })),
+    } as MatchWebSocketMessage);
+    session.step("action", -1);
+    await settledMail();
+    expect(engineOrder(calls())).toEqual(["leave#1", "live:3#2", "reviewEnter"]);
+    expect(game.reviewEnter).toHaveBeenCalledWith(2);
+    runner.dispose();
+  });
+
+  it("says nothing false of a drop and a reconnect while the engine is made ready (CR 4819154971)", async () => {
+    const exports = matchExports();
+    // The engine refuses a step for a board it was never asked for.
+    exports.reviewExit.mockRejectedValue(new Error("not the board asked for"));
+    const { runner, calls, ready } = await boardFixture(exports, { ready: false });
+    const session = pageSession(runner);
+    session.receive(boardFrame(3));
+    session.setSocket("disconnected", null);
+    session.setSocket("connected", null);
+    session.receive(boardFrame(5));
+    await ready();
+    await settledMail();
+    expect(session.getState().reviewError).toBeNull();
+    // The first frame's board, unsent, gave its place to the reconnect's.
+    expect(engineOrder(calls())).toEqual(["live:5#3"]);
+    runner.dispose();
+  });
+
+  it("asks nothing more for a board a later frame replaced, however late its word", async () => {
+    const { runner, calls, fails, takes } = await boardFixture(matchExports());
+    const session = pageSession(runner);
+    session.receive(boardFrame(5));
+    session.receive(boardFrame(7));
+    session.receive(actionFrame(8));
+    await settledMail();
+    // The engine's word on the first board comes after all of it.
+    takes(2);
+    fails("late", 2);
+    await settledMail();
+    expect(engineOrder(calls())).toEqual(["leave#1", "live:5#2", "live:7#3", "move:8"]);
+    expect(session.store.getState().boardAsk).toMatchObject({ ticket: 3 });
+    expect(session.store.getState().boardLoad).toEqual({ status: "ready" });
+    runner.dispose();
+  });
+});
+
+/** The runner's mailbox and the board's news have run their course. */
+const settledMail = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("GameRunner camera", () => {
   function cameraFixture() {
@@ -1067,15 +1273,15 @@ describe("GameRunner camera", () => {
   });
 
   const seat: MatchBoardKey = { matchId: "seat" };
-  it.each<[string, (runner: GameRunner) => Promise<void>]>([
-    ["an archive", (runner) => runner.loadReplay(new Uint8Array())],
-    ["a move planner", (runner) => runner.loadMovePlanner(new Uint8Array(), {} as never)],
-    ["a map preview", (runner) => runner.loadMapPreview(1)],
-    ["the editor", (runner) => runner.openEditor({} as AwbrnMapDocument)],
-    ["a blank editor", (runner) => runner.openBlankEditor(20, 20)],
+  it.each<[string, (runner: GameRunner) => Promise<boolean>]>([
+    ["an archive", (runner) => runner.loadReplay(new Uint8Array()).accepted],
+    ["a move planner", (runner) => runner.loadMovePlanner(new Uint8Array(), {} as never).accepted],
+    ["a map preview", (runner) => runner.loadMapPreview(1).accepted],
+    ["the editor", (runner) => runner.openEditor({} as AwbrnMapDocument).accepted],
+    ["a blank editor", (runner) => runner.openBlankEditor(20, 20).accepted],
     [
       "a live board sent again",
-      (runner) => runner.loadLiveMatch(seat, {} as AwbrnMapDocument, [], {}, true),
+      (runner) => runner.loadLiveMatch(seat, {} as AwbrnMapDocument, [], {}, 0, true).accepted,
     ],
   ])("forgets what the last board left as %s opens, and nothing before", async (_, open) => {
     const { runner, lastSent, hear, opens } = await boardFixture({

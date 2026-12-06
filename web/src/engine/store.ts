@@ -47,11 +47,6 @@ interface BoardState {
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
   /**
-   * Why the board asked for last could not be loaded, as the engine said
-   * after it took it, or null. The engine then holds no board.
-   */
-  boardFailure: string | null;
-  /**
    * Whether a press of Whole map waits for the engine to take it. It is the
    * board's, and goes with it: the next match's board opens as a fresh load
    * would, not still asking for the whole map.
@@ -129,12 +124,12 @@ interface GameActions {
    * again, keeps the view the page was told of until it says its own.
    */
   beginBoard: (opened: { keepView: boolean }) => void;
-  /** The board asked for could not be loaded: nothing of the last is shown. */
-  failBoard: (reason: string) => void;
-  /** Another board is asked for, so the last one's failure is no longer news. */
-  forgetBoardFailure: () => void;
   stepBack: (letGo: InspectedUnitReadout | null) => void;
-  /** Forget the board altogether, as for another match's, until one opens. */
+  /**
+   * Forget the board altogether, as for another match's, until one opens, or
+   * for one that could not be loaded: why is the page's that asked for it,
+   * told by its request alone.
+   */
   reset: () => void;
 }
 
@@ -153,7 +148,6 @@ const BOARD_STATE = {
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
-  boardFailure: null,
   wholeMapAsked: false,
   refusal: null,
   moment: null,
@@ -208,8 +202,6 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
             ? { ...stepBacks, orders: stepBacks.orders + 1 }
             : { ...stepBacks, units: stepBacks.units + 1, letGo },
       })),
-    failBoard: (reason) => set({ ...BOARD_STATE, boardFailure: reason }),
-    forgetBoardFailure: () => set({ boardFailure: null }),
     reset: () => set(BOARD_STATE),
   },
 }));

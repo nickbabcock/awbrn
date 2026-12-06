@@ -1,6 +1,7 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
+import type { MatchBoardKey } from "#/engine/game_runner.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
@@ -39,6 +40,13 @@ export function MatchReplayPage({
   // The minimap is drawn from the map itself, in the armies the seats sat in.
   const { data: mapDocument } = useQuery(mapRevisionQueryOptions(match.mapId, match.mapRevision));
   const runner = useActiveMatchRunner();
+  // The match runner is the live page's too: this page takes the board, so
+  // nothing that page still sends, or still loads, reaches the archive, and
+  // nothing of the live board shows under it.
+  const boardKey = useMemo<MatchBoardKey>(() => ({ matchId, isArchive: true }), [matchId]);
+  useLayoutEffect(() => {
+    runner.claimBoard(boardKey);
+  }, [boardKey, runner]);
   const minimap = useSeatedSmallMap(
     runner,
     `${match.mapId}@${match.mapRevision}`,
@@ -70,9 +78,6 @@ export function MatchReplayPage({
     let canceled = false;
 
     setLoadError(null);
-    // A failure of the last board on this runner, such as another match's
-    // archive, is not this page's.
-    useGameStore.getState().actions.forgetBoardFailure();
     setOutline(null);
     void fetchMatchReplayBytes(matchId)
       .then((bytes) => {
@@ -82,7 +87,14 @@ export function MatchReplayPage({
         void readArchiveOutline(bytes).then((read) => {
           if (!canceled) setOutline(read);
         });
-        return runner.loadReplay(bytes, () => !canceled);
+        // The engine may be made ready after the page has gone: the archive
+        // is not sent then.
+        const board = runner.loadReplay(bytes, () => !canceled);
+        // How the archive's board ended is this page's alone to say.
+        void board.outcome.then((outcome) => {
+          if (!canceled && outcome.kind === "failed") setLoadError(outcome.reason);
+        });
+        return board.accepted;
       })
       .catch((error: unknown) => {
         if (canceled) return;

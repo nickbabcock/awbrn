@@ -8,6 +8,7 @@ import { PixiBackend } from "./render/pixi/backend.ts";
 import { createGame } from "./worker_module.ts";
 import type { GameSurfaces } from "./worker_module.ts";
 import type { GameEvent } from "#/wasm/awbrn_wasm.js";
+import type { BoardNews } from "./event_post.ts";
 
 vi.mock("./render/engine_loader.ts", () => ({ engine: vi.fn(), selectBuild: vi.fn() }));
 vi.mock("./render/pixi/backend.ts", () => ({ PixiBackend: { create: vi.fn() } }));
@@ -39,6 +40,7 @@ function fakeEngine(build: EngineBuild) {
     new_replay() {}
     preview_map() {}
     load_live_match() {}
+    leave_match_board() {}
     drain_draw_list() {
       const { drain, memory: drained } = frames[Math.min(this.#next++, frames.length - 1)]!;
       memory.buffer = drained.buffer;
@@ -63,7 +65,7 @@ function fakeBackend() {
 const pixi = { label: "pixi" } as unknown as OffscreenCanvas;
 const bevy = { label: "bevy" } as unknown as OffscreenCanvas;
 
-async function start(surfaces: GameSurfaces) {
+async function start(surfaces: GameSurfaces, onEvents: (news: BoardNews) => void = () => {}) {
   const ticks: (() => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => ticks.push(callback));
   const game = await createGame(
@@ -71,7 +73,7 @@ async function start(surfaces: GameSurfaces) {
     { width: 64, height: 32, scaleFactor: 1 },
     new Map(),
     { buffer: new SharedArrayBuffer(64 + 8 * 32), capacity: 8 },
-    () => {},
+    onEvents,
   );
   return { game, tick: () => ticks.shift()!() };
 }
@@ -151,55 +153,74 @@ describe("createGame", () => {
     },
   );
 
-  it("shows the comparison of a board opened as an archive asked for before it was read", async () => {
+  /** A comparing game whose comparison the test watches, and what it tells the page. */
+  async function comparing() {
     const made = fakeEngine("bevy");
     fakeBackend();
     const comparison = { show: vi.fn(), hide: vi.fn(), attach: () => null };
     vi.mocked(compareFrames).mockReturnValueOnce(comparison as never);
-    let read!: (file: File) => void;
-    vi.stubGlobal(
-      "FileSystemFileHandle",
-      class {
-        getFile = () => new Promise<File>((resolve) => (read = resolve));
-      },
-    );
-    const { game } = await start({ mode: "compare", pixi, bevy });
+    const told: BoardNews[] = [];
+    const { game } = await start({ mode: "compare", pixi, bevy }, (news) => told.push(news));
     const said = made[0]![4] as (event: GameEvent) => void;
+    return { game, comparison, said, told };
+  }
 
-    const archive = game.newReplay(new FileSystemFileHandle(), 1);
-    await game.loadMapPreview(7, 2);
+  it("tells the page each board the engine takes, and hides the comparison as it does", async () => {
+    const { game, comparison, said, told } = await comparing();
+    said({ type: "NewDay", day: 3 } as GameEvent);
+    await game.newReplay(new Uint8Array(), 1);
+    expect(comparison.hide).toHaveBeenCalledOnce();
+    // What the board on screen says once another is taken is the past.
+    said({ type: "NewDay", day: 4 } as GameEvent);
+    said({ type: "BoardOpened", generation: 1, keepView: false } as GameEvent);
     said({ type: "BoardView" } as GameEvent);
-    read({ arrayBuffer: async () => new ArrayBuffer(0) } as File);
-    await archive;
-    const last = (spy: typeof comparison.show) => Math.max(...spy.mock.invocationCallOrder);
-    expect(last(comparison.show)).toBeGreaterThan(last(comparison.hide));
+    expect(told).toEqual([
+      { board: 0, events: [{ type: "NewDay", day: 3 }] },
+      { asked: 1 },
+      {
+        board: 1,
+        events: [{ type: "BoardOpened", generation: 1, keepView: false }, { type: "BoardView" }],
+      },
+    ]);
+    expect(Math.max(...comparison.show.mock.invocationCallOrder)).toBeGreaterThan(
+      Math.max(...comparison.hide.mock.invocationCallOrder),
+    );
   });
 
-  it("shows the comparison of a match reloaded in place after an archive asked for before it was read", async () => {
-    const made = fakeEngine("bevy");
-    fakeBackend();
-    const comparison = { show: vi.fn(), hide: vi.fn(), attach: () => null };
-    vi.mocked(compareFrames).mockReturnValueOnce(comparison as never);
-    let read!: (file: File) => void;
-    vi.stubGlobal(
-      "FileSystemFileHandle",
-      class {
-        getFile = () => new Promise<File>((resolve) => (read = resolve));
-      },
-    );
-    const { game } = await start({ mode: "compare", pixi, bevy });
-    const said = made[0]![4] as (event: GameEvent) => void;
+  it("refuses a board numbered before one it took, which hides nothing", async () => {
+    const { game, comparison, told } = await comparing();
+    const { glue } = await engine();
+    const previews = vi.spyOn(glue.BevyApp.prototype, "preview_map");
+    const replays = vi.spyOn(glue.BevyApp.prototype, "new_replay");
+    await game.loadMapPreview(7, 2);
+    await expect(game.newReplay(new Uint8Array(), 1)).rejects.toThrow(/after a newer one/);
+    await expect(game.loadMapPreview(8, 2)).rejects.toThrow(/after a newer one/);
+    // Refused before the engine hears of it.
+    expect(previews).toHaveBeenCalledExactlyOnceWith(7, 2);
+    expect(replays).not.toHaveBeenCalled();
+    expect(comparison.hide).toHaveBeenCalledOnce();
+    expect(told).toEqual([{ asked: 2 }]);
+  });
 
-    const archive = game.newReplay(new FileSystemFileHandle(), 1);
-    // Kept on the page at its view, the reload hides nothing.
-    await game.loadLiveMatch({} as never, [], {}, true, 2);
+  it("keeps the comparison of a match reloaded in place, and says it was taken", async () => {
+    const { game, comparison, told } = await comparing();
+    await game.loadLiveMatch({} as never, [], {}, "m1", 4, true, 2);
     expect(comparison.hide).not.toHaveBeenCalled();
-    said({ type: "BoardView" } as GameEvent);
-    read({ arrayBuffer: async () => new ArrayBuffer(0) } as File);
-    await archive;
-    const last = (spy: typeof comparison.show) => Math.max(...spy.mock.invocationCallOrder);
-    expect(last(comparison.show)).toBeGreaterThan(
-      Math.max(0, ...comparison.hide.mock.invocationCallOrder),
-    );
+    expect(told).toEqual([{ asked: 2 }]);
+  });
+
+  it("tells the page of no board the engine refused", async () => {
+    const { game, comparison, told } = await comparing();
+    const refused = new Error("not a replay");
+    const { glue } = await engine();
+    vi.spyOn(glue.BevyApp.prototype, "new_replay").mockImplementation(() => {
+      throw refused;
+    });
+    await expect(game.newReplay(new Uint8Array(), 1)).rejects.toBe(refused);
+    expect(comparison.hide).not.toHaveBeenCalled();
+    expect(told).toEqual([]);
+    // The number is free for the next board.
+    await game.loadMapPreview(7, 1);
+    expect(told).toEqual([{ asked: 1 }]);
   });
 });

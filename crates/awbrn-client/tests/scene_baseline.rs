@@ -852,10 +852,11 @@ fn replay(file: &str) -> RequestedBoard {
 
 /// Ask `app` for `board`, as the host does, numbered after every board asked
 /// for before it.
-fn ask(app: &mut App, board: impl Into<RequestedBoard>) {
+fn ask(app: &mut App, board: impl Into<RequestedBoard>) -> u32 {
     static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let generation = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     awbrn_client::request_board(app.world_mut(), board.into(), generation);
+    generation
 }
 
 /// Ask `app` for no board, as the page leaving for another match does, and
@@ -1687,6 +1688,8 @@ fn live_board(
         map: document,
         players,
         observation,
+        match_id: name.to_string(),
+        index: 0,
         keep_view,
     }
 }
@@ -1935,12 +1938,12 @@ fn a_board_loaded_again_takes_back_the_aim_and_the_reading_it_told() {
 #[test]
 fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
     use awbrn_client::features::player_roster::PlayerRosterConfig;
-    use awbrn_client::modes::play::review::{BoardReview, BoardReviewEntered};
+    use awbrn_client::modes::play::review::{BoardReview, ReviewStep, ask_review};
 
     let mut app = scene_app();
-    ask(&mut app, copter_live(0, false));
+    let ticket = ask(&mut app, copter_live(0, false));
     update_until_in_game(&mut app);
-    app.world_mut().write_message(BoardReviewEntered);
+    assert!(ask_review(app.world_mut(), ticket, ReviewStep::Enter));
     frames(&mut app, 2);
     assert!(app.world().resource::<BoardReview>().is_active());
     assert!(app.world().contains_resource::<PlayerRosterConfig>());
@@ -1948,6 +1951,30 @@ fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
     leave_match_board(&mut app);
     assert!(!app.world().resource::<BoardReview>().is_active());
     assert!(!app.world().contains_resource::<PlayerRosterConfig>());
+}
+
+/// A reading open on a match's board is no part of the same match's board
+/// loaded again, as after a reconnect: the reading is the board's, and the
+/// page lets go of it before it asks.
+#[test]
+fn a_match_loaded_again_forgets_the_reading_on_the_board_it_replaces() {
+    use awbrn_client::modes::play::review::{BoardReview, ReviewStep, ask_review};
+
+    let mut app = scene_app();
+    let ticket = ask(&mut app, copter_live(0, false));
+    update_until_in_game(&mut app);
+    assert!(ask_review(app.world_mut(), ticket, ReviewStep::Enter));
+    frames(&mut app, 2);
+    assert!(app.world().resource::<BoardReview>().is_active());
+
+    let again = ask(&mut app, copter_live(0, true));
+    // A step sent for the board the page left is refused.
+    assert!(!ask_review(app.world_mut(), ticket, ReviewStep::Exit));
+    app.update();
+    update_until_in_game(&mut app);
+    frames(&mut app, 2);
+    assert!(!app.world().resource::<BoardReview>().is_active());
+    assert!(ask_review(app.world_mut(), again, ReviewStep::Enter));
 }
 
 /// A reconnect keeps the whole map the player had open, and Back still

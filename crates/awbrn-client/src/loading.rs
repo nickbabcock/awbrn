@@ -7,6 +7,7 @@ use crate::features::event_bus::{
     BoardFailed, BoardOpened, EventSink, ReplayLoaded, ReplayLoadedPlayer,
 };
 use crate::modes::planner::PlannerToOpen;
+use crate::modes::play::feed::{LiveFeed, LiveKey};
 use crate::textures::{KeyedTextures, TextureKey, TextureSource, placeholder_textures};
 use crate::visuals::UiAtlasResource;
 use awbrn_bevy::match_scope::ForgetMatch;
@@ -15,13 +16,12 @@ use awbrn_content::co_portrait_by_awbw_id;
 use awbrn_map::{AwbrnMap, AwbwMap, AwbwMapData, Pos, ValidatedMapDocument};
 use awbw_replay::game_models::AwbwPlayer;
 use awbw_replay::{AwbwReplay, game_models::AwbwBuilding};
-use awvm::semantic::{Observation, ObservedTransition, PlayerId};
+use awvm::semantic::{Observation, PlayerId};
 use bevy::asset::LoadState;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Trait for resolving map asset paths from map IDs
@@ -137,68 +137,31 @@ impl RequestedBoard {
 
 /// Ask the engine for a board, or for none.
 ///
-/// What the host sent for the board before stops here, as it asks: moves
-/// queued for a match are no part of a new position of it, which holds them
-/// already, nor of the next match; and an editor's session goes at once, as
-/// another editor board or none is asked for, so a save does not read the
-/// old board as the new one, and the old board's queued commands do not land
-/// on the new one, nor on the old one once it is put away. A command sent
-/// after this waits for the new board. This happens here, as the host asks,
-/// rather than as the request is taken a frame on, so that a command sent in
-/// between stays for the new board.
+/// `ticket` is the host's number for the request (see [`BoardRequest`]),
+/// which only grows. The newest asked for is the board every command for a
+/// board is checked against: one for an older ticket is for a board that
+/// will not be shown, and is dropped (see [`BoardLoading::is_asked`]). A
+/// request numbered before one asked for already is out of date, and is
+/// dropped here, as it is asked for, so it changes nothing.
 ///
-/// `generation` is the host's number for the request (see [`BoardRequest`]).
-/// A request numbered before one asked for already, taken or not, is out of
-/// date: it is dropped here, as it is asked for, so it stops nothing, and
-/// what the board coming keeps of the one before it is not decided by it.
-pub fn request_board(world: &mut World, board: RequestedBoard, generation: u32) {
-    let asked = world
-        .get_resource::<BoardLoading>()
-        .map_or(0, |loading| loading.generation);
-    let newest = newest_request(world).map_or(asked, |newest| newest.generation.max(asked));
-    if generation < newest {
+/// Nothing of the board on screen stops here, as it is asked for, but the
+/// live moves held for it: a new position of a match holds the moves up to
+/// its number, and any other board takes none (see [`LiveFeed::ask`]).
+/// Everything else the board coming replaces goes as the request is taken,
+/// a frame on.
+pub fn request_board(world: &mut World, mut board: RequestedBoard, ticket: u32) {
+    let mut loading = world.resource_mut::<BoardLoading>();
+    if ticket < loading.asked {
         return;
     }
-    if matches!(
+    loading.asked = ticket;
+    if let Some(mut feed) = world.get_resource_mut::<LiveFeed>() {
+        feed.ask(&mut board);
+    }
+    world.write_message(BoardRequest {
         board,
-        RequestedBoard::MatchMap(_) | RequestedBoard::Live(_) | RequestedBoard::Leave
-    ) {
-        world.remove_resource::<PendingLiveTransitions>();
-    }
-    // Left, the game keeps its mode, so the editor would not close its
-    // session itself.
-    if matches!(board, RequestedBoard::Editor(_) | RequestedBoard::Leave) {
-        world.remove_resource::<crate::modes::editor::EditorSession>();
-        if let Some(mut queue) =
-            world.get_resource_mut::<crate::modes::editor::EditorCommandQueue>()
-        {
-            queue.clear();
-        }
-    }
-    world.write_message(BoardRequest { board, generation });
-}
-
-/// The newest request not yet taken, by its number; of two with the same
-/// number, the later. It is the one the next frame loads, unless it is out
-/// of date.
-fn newest_request(world: &World) -> Option<&BoardRequest> {
-    let requests = world.get_resource::<Messages<BoardRequest>>()?;
-    let oldest = requests.oldest_message_count();
-    (oldest..oldest + requests.len())
-        .filter_map(|id| requests.get_message(id))
-        .map(|(request, _)| request)
-        .max_by_key(|request| request.generation)
-}
-
-/// The board the host asked for last and the engine has not taken yet, if
-/// any: the one the next frame loads.
-pub(crate) fn board_asked_for(world: &World) -> Option<&RequestedBoard> {
-    let asked = world
-        .get_resource::<BoardLoading>()
-        .map_or(0, |loading| loading.generation);
-    newest_request(world)
-        .filter(|request| request.generation >= asked)
-        .map(|request| &request.board)
+        generation: ticket,
+    });
 }
 
 /// A move planner board to open in play mode.
@@ -267,9 +230,22 @@ pub struct LiveMatch {
     pub map: ValidatedMapDocument,
     pub players: Vec<LiveMatchPlayer>,
     pub observation: Observation,
+    /// The host's name for the match, which its moves are held under (see
+    /// [`LiveFeed`]).
+    pub match_id: String,
+    /// How many actions of the match `observation` shows: the moves held
+    /// for the board are numbered on from it.
+    pub index: u32,
     /// The board is the one already shown, sent again, as after a reconnect:
     /// the view stays where the player left it rather than opening afresh.
     pub keep_view: bool,
+}
+
+impl LiveMatch {
+    /// Whose moves the board takes: this match, seen as `observation` is.
+    pub(crate) fn key(&self) -> LiveKey {
+        LiveKey::of(self.match_id.clone(), &self.observation)
+    }
 }
 
 /// The board asked for last: which it is, whether it is still loading, and
@@ -283,6 +259,8 @@ pub(crate) struct BoardLoading {
     board: u32,
     /// The host's number for the request the board was last loaded for.
     generation: u32,
+    /// The host's number for the newest request asked for, taken or not.
+    asked: u32,
     /// The board is the same match sent again: it keeps the view, and takes
     /// what the board before it carried (see
     /// [`crate::core::board_scope::BoardCarry`]).
@@ -301,6 +279,17 @@ impl BoardLoading {
     /// The latest board.
     pub(crate) fn board(&self) -> u32 {
         self.board
+    }
+
+    /// The host's number for the board on screen, or the one loading.
+    pub(crate) fn ticket(&self) -> u32 {
+        self.generation
+    }
+
+    /// Whether `ticket` is the host's number for the newest board asked for:
+    /// a command for any other is for a board that is not coming.
+    pub fn is_asked(&self, ticket: u32) -> bool {
+        self.asked == ticket
     }
 
     /// The latest board is still loading.
@@ -324,6 +313,7 @@ impl BoardLoading {
             loading: true,
             board: self.board.wrapping_add(1),
             generation,
+            asked: self.asked.max(generation),
             reload,
             same_seat,
             reloadable: false,
@@ -383,11 +373,6 @@ impl BoardLoading {
         self.reload = false;
         self.reloadable = false;
     }
-
-    #[cfg(test)]
-    pub(crate) fn finish(&mut self) {
-        self.loading = false;
-    }
 }
 
 /// Whether the board being entered is the same match sent again.
@@ -411,16 +396,9 @@ fn open_board(mut loading: ResMut<BoardLoading>, sink: Option<Res<EventSink<Boar
 pub(crate) struct LiveMatchBootstrap {
     pub(crate) players: Vec<LiveMatchPlayer>,
     pub(crate) observation: Observation,
-}
-
-/// Typed server transitions waiting to enter the presentation command queue.
-#[derive(Resource, Debug, Default)]
-pub struct PendingLiveTransitions(pub VecDeque<ObservedTransition>);
-
-impl PendingLiveTransitions {
-    pub fn push(&mut self, transition: ObservedTransition) {
-        self.0.push_back(transition);
-    }
+    /// Whose moves the board takes, and how many actions it opens on.
+    pub(crate) key: LiveKey,
+    pub(crate) index: u32,
 }
 
 #[derive(Resource, Clone)]
@@ -462,17 +440,6 @@ pub(crate) enum BoardInFlight {
     Editor(AwbwMap),
     /// Loaded, and waiting for the game to be entered.
     Ready(Box<ReadyBoard>),
-}
-
-impl BoardInFlight {
-    /// The board loading is the editor's.
-    pub(crate) fn is_editor(&self) -> bool {
-        match self {
-            Self::Editor(_) => true,
-            Self::Ready(ready) => ready.editor.is_some(),
-            Self::Fetched { .. } | Self::Handed { .. } => false,
-        }
-    }
 }
 
 /// A board loaded and ready to lay in place as the game is entered.
@@ -577,16 +544,10 @@ pub(crate) fn take_board_request(
     viewpoint: Option<Res<awbrn_bevy::replay::ReplayViewpoint>>,
     asset_loader: ClientAssetLoader,
 ) {
-    // A request older than one asked for before it is out of date: a host
-    // that read an archive while it asked for another board may send it
-    // after. `request_board` drops it as it is asked for. The rest are
-    // taken in the order they were asked for, the newest last, and the
-    // newest is loaded.
-    let mut asked: Vec<_> = requests
-        .drain()
-        .filter(|request| request.generation >= loading.generation)
-        .collect();
-    asked.sort_by_key(|request| request.generation);
+    // Every request is written by `request_board`, which takes a number
+    // only above every one asked for before it: they come in the order they
+    // were asked for, the newest last, and the newest is loaded.
+    let mut asked: Vec<_> = requests.drain().collect();
     let Some(newest) = asked.pop() else {
         return;
     };
@@ -672,6 +633,7 @@ pub(crate) fn take_board_request(
             info!("Started game mode from match map data");
         }
         RequestedBoard::Live(live) => {
+            let key = live.key();
             let live = *live;
             // Draw the map as the engine set it up, with each seat's
             // holdings in the army its player picked, so fogged properties
@@ -683,6 +645,8 @@ pub(crate) fn take_board_request(
                 live: Some(Box::new(LiveMatchBootstrap {
                     players: live.players,
                     observation: live.observation,
+                    key,
+                    index: live.index,
                 })),
                 source: None,
                 replay: None,
@@ -706,8 +670,13 @@ pub(crate) fn take_board_request(
             // engine would go on drawing, and reporting, the last match: its
             // units and sight on the page's canvas, its funds and day on the
             // page's cards. So the game is left, the last match forgotten,
-            // and the engine holds no board.
+            // and the engine holds no board, nor plays moves on one.
             states.leave();
+            commands.queue(|world: &mut World| {
+                if let Some(mut feed) = world.get_resource_mut::<LiveFeed>() {
+                    feed.stop();
+                }
+            });
             info!("Put the board away");
         }
     }
@@ -960,6 +929,13 @@ impl ReadyBoard {
     }
 }
 
+/// The systems that make the board asked for ready, or say it failed, while
+/// the game is loading. They share nothing with the game's own systems but
+/// the states that keep them apart, and run before them all the same, so
+/// the schedule says what the states already do.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct BoardLoad;
+
 /// Why the board asked for last could not load, said as it fails.
 #[derive(Message, Debug)]
 pub(crate) struct BoardFailure(String);
@@ -978,6 +954,8 @@ fn fail_board(
     };
     error!("The board could not be loaded: {reason}");
     commands.remove_resource::<BoardInFlight>();
+    // No live board is in play since this one was asked for (see
+    // `LiveFeed::ask`), so there is none to stop.
     loading.fail();
     states.leave();
     if let Some(sink) = sink {
@@ -1014,6 +992,14 @@ pub(crate) fn lay_board(world: &mut World) {
             Sight::AsBuilt => {}
             Sight::Whole => visibility.clear(),
             Sight::Unseen => visibility.reset(true, dimensions),
+        }
+    }
+    if let Some(mut feed) = world.get_resource_mut::<LiveFeed>() {
+        // The moves a live board takes are those after the number it opens
+        // on; any other board takes none.
+        match &live {
+            Some(live) => feed.play(live.key.clone(), live.index, live.observation.clone()),
+            None => feed.stop(),
         }
     }
     lay(world, fetched.map(MapAssetHandle));
@@ -1207,6 +1193,7 @@ impl Plugin for LoadingPlugin {
             .add_message::<BoardRequest>()
             .add_message::<BoardFailure>()
             .init_resource::<BoardLoading>()
+            .init_resource::<LiveFeed>()
             .add_systems(Startup, setup_ui_atlas)
             // Before the states move, so a board asked for between frames
             // is loading by the time anything of the frame reads the board.
@@ -1219,6 +1206,7 @@ impl Plugin for LoadingPlugin {
                     fail_board,
                 )
                     .chain()
+                    .in_set(BoardLoad)
                     .run_if(in_state(AppState::Loading)),
             )
             .add_systems(
@@ -1228,6 +1216,27 @@ impl Plugin for LoadingPlugin {
                     lay_board.in_set(BoardEnter::Lay),
                 ),
             );
+    }
+}
+
+#[cfg(test)]
+impl BoardLoading {
+    pub(crate) fn finish(&mut self) {
+        self.loading = false;
+    }
+
+    /// The board the host numbered `ticket` on screen, and asked for last.
+    pub(crate) fn on_screen(ticket: u32) -> Self {
+        Self {
+            generation: ticket,
+            asked: ticket,
+            ..Self::default()
+        }
+    }
+
+    /// The board the host numbers `ticket` asked for, and not yet taken.
+    pub(crate) fn ask_for_test(&mut self, ticket: u32) {
+        self.asked = ticket;
     }
 }
 
@@ -1588,11 +1597,13 @@ pub(crate) mod tests {
 
     /// Ask `app` for `board`, as the host does, numbered after every board
     /// asked for before it.
-    fn ask(app: &mut App, board: impl Into<RequestedBoard>) {
+    /// Ask for `board` as the host does, numbered after every board asked
+    /// for before it, and say its number.
+    fn ask(app: &mut App, board: impl Into<RequestedBoard>) -> u32 {
         let world = app.world_mut();
-        let asked = world.resource::<BoardLoading>().generation;
-        let next = newest_request(world).map_or(asked, |newest| newest.generation.max(asked)) + 1;
+        let next = world.resource::<BoardLoading>().asked + 1;
         request_board(world, board.into(), next);
+        next
     }
 
     /// [`two_hq_document`] as a match map, with no seats.
@@ -1858,6 +1869,8 @@ pub(crate) mod tests {
             map: document,
             players,
             observation,
+            match_id: "two hqs".to_string(),
+            index: 0,
             keep_view,
         }
     }
@@ -1990,10 +2003,12 @@ pub(crate) mod tests {
                 scale: 0.75,
             };
         world.insert_resource(BoardReview::reading());
-        world.insert_resource(PendingReviewTransition(Some(ObservedTransition {
-            post: observation,
-            events: Vec::new(),
-        })));
+        world.insert_resource(PendingReviewTransition(Some(
+            awvm::semantic::ObservedTransition {
+                post: observation,
+                events: Vec::new(),
+            },
+        )));
         let mut snow = crate::features::CurrentWeather::default();
         snow.set(awbrn_types::Weather::Snow);
         world.insert_resource(snow);
@@ -2449,41 +2464,75 @@ pub(crate) mod tests {
         assert!(app.world().resource::<ViewerVisibility>().fog_active());
     }
 
-    /// Moves queued for a match are no part of the next board of it, which
-    /// holds them already, nor of another match: they go as it is asked for.
-    #[test]
-    fn a_match_asked_for_drops_the_moves_queued_before_it() {
-        for board in [
-            RequestedBoard::from(live_match(true)),
-            RequestedBoard::from(match_map(false)),
-            RequestedBoard::Leave,
-        ] {
-            let mut world = World::new();
-            world.init_resource::<Messages<BoardRequest>>();
-            world.init_resource::<PendingLiveTransitions>();
-            request_board(&mut world, board, 1);
-            assert!(!world.contains_resource::<PendingLiveTransitions>());
+    /// The moves held for a match's board, by number: [`live_match`]'s seat,
+    /// one for each number in `numbers`.
+    fn hold(world: &mut World, numbers: impl IntoIterator<Item = u32>) {
+        let post = live_match(false).observation;
+        let mut feed = world.resource_mut::<LiveFeed>();
+        for index in numbers {
+            feed.offer(
+                "two hqs",
+                index,
+                awvm::semantic::ObservedTransition {
+                    post: post.clone(),
+                    events: Vec::new(),
+                },
+            );
         }
-        let mut world = World::new();
-        world.init_resource::<Messages<BoardRequest>>();
-        world.init_resource::<PendingLiveTransitions>();
-        request_board(&mut world, RequestedBoard::Preview(7), 1);
-        assert!(world.contains_resource::<PendingLiveTransitions>());
+    }
+
+    /// How many moves the board in play takes, one after another.
+    fn played(world: &mut World) -> usize {
+        std::iter::from_fn(|| world.resource_mut::<LiveFeed>().next()).count()
+    }
+
+    /// A match's board asked for holds the moves up to its number already,
+    /// and another board, or none, takes none: what is held goes as it is
+    /// asked for. Moves sent after the board asked for wait for it.
+    #[test]
+    fn a_board_asked_for_drops_the_moves_it_holds_or_takes_none() {
+        let cases = [
+            (
+                "the same match, sent again",
+                RequestedBoard::from(live_match(true)),
+                1,
+            ),
+            ("a match map", RequestedBoard::from(match_map(false)), 0),
+            ("no board", RequestedBoard::Leave, 0),
+            ("a preview", RequestedBoard::Preview(7), 0),
+        ];
+        for (case, board, after) in cases {
+            let mut app = live_loading_app();
+            let mut first = live_match(false);
+            first.index = 0;
+            ask(&mut app, first);
+            app.update();
+            app.update();
+            hold(app.world_mut(), [3, 4]);
+            let mut board = board;
+            if let RequestedBoard::Live(live) = &mut board {
+                live.index = 3;
+            }
+            ask(&mut app, board);
+            // In play still, until the next frame takes the board asked for.
+            assert_eq!(played(app.world_mut()), 0, "{case}: 1 and 2 never came");
+            app.update();
+            app.update();
+            assert_eq!(played(app.world_mut()), after, "{case}");
+        }
     }
 
     /// A request numbered before one asked for already, taken or not, stops
-    /// nothing of the board coming: the moves queued for it, or the
-    /// editor's session and commands.
+    /// nothing of the board coming: the moves held for it, or the commands
+    /// sent for it.
     #[test]
     fn a_board_asked_for_out_of_date_stops_nothing() {
-        let mut app = loading_app();
+        let mut app = live_loading_app();
         app.init_resource::<crate::modes::editor::EditorCommandQueue>();
-        let blank =
-            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
         let late_board = |app: &mut App, board: RequestedBoard| {
-            app.init_resource::<PendingLiveTransitions>();
+            hold(app.world_mut(), [1]);
             request_board(app.world_mut(), board, 4);
-            app.world().contains_resource::<PendingLiveTransitions>()
+            !app.world().resource::<LiveFeed>().is_empty_for_test()
         };
         // Asked for, not yet taken.
         request_board(app.world_mut(), RequestedBoard::from(live_match(false)), 5);
@@ -2494,31 +2543,21 @@ pub(crate) mod tests {
         app.update();
         assert_eq!(states(&app).0, AppState::InGame);
         assert!(late_board(&mut app, RequestedBoard::from(match_map(false))));
+        assert_eq!(played(app.world_mut()), 1);
 
-        // An editor open on screen keeps its session and what was sent to it.
-        request_board(app.world_mut(), blank(), 6);
+        // A command sent for the board asked for is still for it.
+        assert!(crate::modes::editor::send_editor_command(
+            app.world_mut(),
+            5,
+            crate::modes::editor::EditorCommand::Undo
+        ));
+        assert!(!crate::modes::editor::send_editor_command(
+            app.world_mut(),
+            4,
+            crate::modes::editor::EditorCommand::Undo
+        ));
         app.update();
-        app.update();
-        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
-        app.insert_resource(crate::modes::editor::EditorSession::new(AwbwMap::new(
-            Dimensions::new(2, 2),
-            AwbwTerrain::Plain,
-        )));
-        app.world_mut()
-            .resource_mut::<crate::modes::editor::EditorCommandQueue>()
-            .push(crate::modes::editor::EditorCommand::Undo);
-        request_board(app.world_mut(), blank(), 5);
-        assert!(
-            app.world()
-                .contains_resource::<crate::modes::editor::EditorSession>()
-        );
-        assert!(
-            !app.world()
-                .resource::<crate::modes::editor::EditorCommandQueue>()
-                .is_empty()
-        );
-        app.update();
-        assert_eq!(app.world().resource::<BoardLoading>().generation, 6);
+        assert_eq!(app.world().resource::<BoardLoading>().generation, 5);
     }
 
     /// A request numbered before one asked for already, sent after it in the
@@ -2548,59 +2587,70 @@ pub(crate) mod tests {
         }
     }
 
-    /// The editor is open as soon as it is asked for, so a command sent
-    /// before the next frame waits for its board; asked for something else
-    /// after, it is not.
+    /// A command for the editor asked for is taken as soon as it is asked
+    /// for, and waits for its board; once another board, or none, is asked
+    /// for after it, it is refused (#462 CR 4815551118, 4815952314: an
+    /// editor made ready, or on screen, counted as open while a newer board
+    /// was asked for; and commands still applied after Leave).
     #[test]
-    fn the_editor_is_open_once_asked_for() {
+    fn a_command_is_taken_for_the_editor_asked_for_last_and_no_other() {
+        use crate::modes::editor::{EditorCommand, EditorCommandQueue, send_editor_command};
         let mut app = loading_app();
-        app.init_resource::<crate::modes::editor::EditorCommandQueue>();
+        app.init_resource::<EditorCommandQueue>();
         let blank =
             || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
-        assert!(!crate::modes::editor::editor_is_open(app.world()));
-        ask(&mut app, blank());
-        assert!(crate::modes::editor::editor_is_open(app.world()));
-        ask(&mut app, RequestedBoard::Preview(7));
-        assert!(!crate::modes::editor::editor_is_open(app.world()));
-        ask(&mut app, blank());
+        let send = |app: &mut App, ticket| {
+            send_editor_command(app.world_mut(), ticket, EditorCommand::Undo)
+        };
+        let first = ask(&mut app, blank());
+        assert!(send(&mut app, first));
+        let preview = ask(&mut app, RequestedBoard::Preview(7));
+        assert!(!send(&mut app, first));
+        assert!(
+            send(&mut app, preview),
+            "a page that asks for a preview commands it"
+        );
+
+        let made_ready = ask(&mut app, blank());
         app.update();
         assert!(matches!(
             app.world().get_resource::<BoardInFlight>(),
             Some(BoardInFlight::Ready(_))
         ));
-        assert!(crate::modes::editor::editor_is_open(app.world()));
-
-        // Made ready, then asked for something else, it is not open, though
-        // the next frame has not yet taken the board asked for.
+        assert!(send(&mut app, made_ready));
+        // Made ready, then another asked for, though the next frame has not
+        // yet taken it.
         ask(&mut app, RequestedBoard::Preview(7));
-        assert!(!crate::modes::editor::editor_is_open(app.world()));
-        ask(&mut app, blank());
-        app.update();
-        assert!(crate::modes::editor::editor_is_open(app.world()));
+        assert!(!send(&mut app, made_ready));
 
-        // Left before it is in place, it is not open.
-        ask(&mut app, RequestedBoard::Leave);
+        let left = ask(&mut app, blank());
+        let leave = ask(&mut app, RequestedBoard::Leave);
         app.update();
-        assert!(!crate::modes::editor::editor_is_open(app.world()));
+        assert!(!send(&mut app, left));
+        assert!(!send(&mut app, leave + 1), "a number not yet asked for");
 
-        // The board asked for is the newest by its number, not the last
-        // sent: one asked for before it, sent after, is out of date.
+        // A request numbered before the newest is out of date, and asks for
+        // nothing: the newest stays the board asked for.
         request_board(app.world_mut(), blank(), 20);
         request_board(app.world_mut(), RequestedBoard::Leave, 19);
-        assert!(crate::modes::editor::editor_is_open(app.world()));
+        assert!(send(&mut app, 20));
+        assert!(!send(&mut app, 19));
     }
 
-    /// An editor on screen is not open once another board is asked for, or
-    /// none: a command sent before the next frame would never be applied.
-    /// Left, the game keeps its mode, so the session goes as it is asked.
+    /// The editor on screen keeps its board as another is asked for: a
+    /// command sent for it before is run on it, one sent after is refused,
+    /// and a save reads nothing once another board is asked for, so neither
+    /// lands on the board coming nor on the one put away.
     #[test]
-    fn the_editor_on_screen_is_not_open_once_another_board_is_asked_for() {
+    fn the_editor_on_screen_takes_only_what_was_sent_for_it() {
+        use crate::modes::editor::{
+            EditorCommand, EditorCommandQueue, EditorSession, editor_document, send_editor_command,
+        };
         for next in [RequestedBoard::Preview(7), RequestedBoard::Leave] {
             let case = format!("{next:?}");
-            let left = matches!(next, RequestedBoard::Leave);
             let mut app = loading_app();
-            app.init_resource::<crate::modes::editor::EditorCommandQueue>();
-            ask(
+            app.init_resource::<EditorCommandQueue>();
+            let editor = ask(
                 &mut app,
                 RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain)),
             );
@@ -2608,32 +2658,33 @@ pub(crate) mod tests {
             app.update();
             assert_eq!(states(&app), (AppState::InGame, GameMode::Editor), "{case}");
             // As the editor lays its board.
-            app.insert_resource(crate::modes::editor::EditorSession::new(AwbwMap::new(
-                Dimensions::new(2, 2),
-                AwbwTerrain::Plain,
-            )));
-            assert!(crate::modes::editor::editor_is_open(app.world()), "{case}");
-            app.world_mut()
-                .resource_mut::<crate::modes::editor::EditorCommandQueue>()
-                .push(crate::modes::editor::EditorCommand::Undo);
+            let mut session =
+                EditorSession::new(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
+            session.ticket_for_test(editor);
+            app.insert_resource(session);
+            assert!(send_editor_command(
+                app.world_mut(),
+                editor,
+                EditorCommand::Undo
+            ));
+            assert!(
+                editor_document(app.world_mut(), "a".into(), "b".into(), editor).is_some(),
+                "{case}"
+            );
 
             ask(&mut app, next);
-            assert!(!crate::modes::editor::editor_is_open(app.world()), "{case}");
-            if !left {
-                continue;
-            }
             assert!(
-                !app.world()
-                    .contains_resource::<crate::modes::editor::EditorSession>()
+                !send_editor_command(app.world_mut(), editor, EditorCommand::Redo),
+                "{case}"
             );
             assert!(
-                app.world()
-                    .resource::<crate::modes::editor::EditorCommandQueue>()
-                    .is_empty()
+                editor_document(app.world_mut(), "a".into(), "b".into(), editor).is_none(),
+                "{case}"
             );
-            app.update();
-            assert_eq!(states(&app), (AppState::Menu, GameMode::Editor));
-            assert!(!crate::modes::editor::editor_is_open(app.world()));
+            assert!(
+                app.world().resource::<EditorCommandQueue>().is_empty(),
+                "{case}: what was sent before ran on the board it was sent for"
+            );
         }
     }
 
@@ -2776,7 +2827,6 @@ pub(crate) mod tests {
         assert_eq!(states(&app).0, AppState::Menu);
         assert_eq!(*entered.lock().unwrap(), 0);
         assert!(!app.world().contains_resource::<BoardInFlight>());
-        assert!(!crate::modes::editor::editor_is_open(app.world()));
     }
 
     /// The board made ready is laid in place only as the game is entered:
@@ -2832,7 +2882,7 @@ pub(crate) mod tests {
     /// that came back. Says the request's number.
     fn ask_fetched(app: &mut App, board: RequestedBoard, map: AwbwMapData) -> u32 {
         ask(app, board);
-        let generation = newest_request(app.world()).unwrap().generation;
+        let generation = app.world().resource::<BoardLoading>().asked;
         app.update();
         let handle = app
             .world_mut()
@@ -2947,7 +2997,7 @@ pub(crate) mod tests {
         let entered = count_entries(&mut app);
 
         ask(&mut app, RequestedBoard::Preview(u32::MAX));
-        let generation = newest_request(app.world()).unwrap().generation;
+        let generation = app.world().resource::<BoardLoading>().asked;
         for _ in 0..1000 {
             app.update();
             if states(&app).0 != AppState::Loading {

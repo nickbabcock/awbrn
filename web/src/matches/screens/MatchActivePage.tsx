@@ -39,7 +39,6 @@ import { useShallow } from "zustand/react/shallow";
 import type { MatchSession } from "#/matches/match_session.ts";
 import type { Viewer } from "#/matches/components/transition_summary.ts";
 import {
-  boardToLoad,
   currentIndex,
   isReading,
   isReviewBusy,
@@ -51,6 +50,7 @@ import {
   type SeenLiveAction,
 } from "#/matches/match_session_machine.ts";
 import { useMatchSession, useSession } from "#/matches/use_match_session.ts";
+import { installLiveDebug } from "#/matches/live_debug.ts";
 import {
   momentSlice,
   outlineFallDays,
@@ -181,11 +181,6 @@ export function MatchActivePage({
   // This page's hold on the board, which the runner outlives: what the page
   // puts on it once it has gone, the next page's board does not take.
   const boardKey = useMemo<MatchBoardKey>(() => ({ matchId }), [matchId]);
-  // Taken before the page first paints, so it never shows the last match's
-  // board or figures while its own connection opens, or after it fails.
-  useLayoutEffect(() => {
-    runner.claimBoard(boardKey);
-  }, [boardKey, runner]);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
   const setUnitActions = useGameStore((state) => state.actions.setUnitActions);
@@ -197,7 +192,15 @@ export function MatchActivePage({
   // allows.
   // The page reads the slices it shows, so a change to the rest (a seek
   // settling, lines the host told) renders nothing here.
-  const matchSession = useMatchSession(runner, boardKey);
+  // The session holds the page's claim on the board, and asks for each board
+  // itself, as the frame that sends it comes.
+  const matchSession = useMatchSession(runner, boardKey, {
+    players: livePlayers,
+    isFogged: match.settings.fogEnabled,
+  });
+  // Taken before the page first paints, so it never shows the last match's
+  // board or figures while its own connection opens, or after it fails.
+  useLayoutEffect(() => matchSession.claim(), [matchSession]);
   const {
     activeSlot: activePlayerSlot,
     boardError,
@@ -215,6 +218,11 @@ export function MatchActivePage({
     spectatorFogActive,
     viewerSlot: viewerSlotIndex,
   } = useSession(matchSession, pageSlice);
+  // Where the live match stands, page and engine, for a tool in development.
+  useEffect(
+    () => (import.meta.env.DEV ? installLiveDebug(runner, matchSession) : undefined),
+    [matchSession, runner],
+  );
   const isReviewing = isReading(reviewState);
   // Funds are in the match state the host opens with, so every army shows
   // them from the first paint rather than waiting on the engine to report.
@@ -473,7 +481,6 @@ export function MatchActivePage({
       />
       <ActiveMatchScreen
         activatingPower={pending.power}
-        boardKey={boardKey}
         activePlayerSlot={activePlayerSlot}
         armies={armies}
         alertsOffer={alertsOffer}
@@ -818,7 +825,6 @@ function readArmyClock(
 
 function ActiveMatchScreen({
   activatingPower,
-  boardKey,
   activePlayerSlot,
   alertsOffer,
   armies,
@@ -859,7 +865,6 @@ function ActiveMatchScreen({
   views,
 }: {
   activatingPower: ActivatablePowerLevel | undefined;
-  boardKey: MatchBoardKey;
   activePlayerSlot: number | null;
   alertsOffer: ReturnType<typeof useTurnAlertsOffer>;
   armies: MatchArmy[];
@@ -926,8 +931,6 @@ function ActiveMatchScreen({
   // keeps the unit's tile above them.
   const coverBoard = useBoardCover(runner);
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
-  const playersRef = useRef(players);
-  playersRef.current = players;
   const productionOptions = useGameStore((state) => state.productionOptions);
   const unitActions = useGameStore((state) => state.unitActions);
   const inspectedUnit = useGameStore((state) => state.inspectedUnit);
@@ -959,23 +962,13 @@ function ActiveMatchScreen({
   // A board opens at the table's scale on the player's army the first time
   // it loads. A reconnect sends the same board again, which keeps the view
   // the player had, zoom and all. A turn or a return from review loads none.
-  const [openings, setOpenings] = useState(0);
+  const openings = useSession(matchSession, (state) => state.boardAsk.openings);
   useOpeningView(runner, layout, openings);
-  /**
-   * The board the engine holds, live or the map only, by match and map, until
-   * a load fails.
-   */
-  const liveBoardRef = useRef<string | null>(null);
-  const liveBoard = `${match.matchId}:${match.mapId}@${match.mapRevision}`;
   const whole = useWholeMap(runner);
   const fitScale = useBoardFitScale();
   const { data: catalogEntry } = useQuery(
     mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
   );
-  // Each Try again loads the board afresh, from the live board as it stands.
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const reloadRef = useRef(false);
-  const isFogged = match.settings.fogEnabled;
   // Somebody watching a fogged match: shown the map, and no army on it.
   const isFogWatch = spectatorFogActive === true;
   // A phone has no column to open the board at a scale, so a watcher of a
@@ -990,57 +983,6 @@ function ActiveMatchScreen({
     wholeOpenedRef.current = openings;
     openWhole();
   }, [hasBoardView, isFogWatch, isPhone, openWhole, openings]);
-
-  useEffect(() => {
-    if (!initialBoard) return;
-
-    let canceled = false;
-    void Promise.resolve()
-      .then(async () => {
-        if (canceled) return;
-        const board = `${initialBoard.gameState ? "live" : "map"}:${liveBoard}`;
-        const isAgain = liveBoardRef.current === board;
-        if (initialBoard.gameState) {
-          // A board loaded again after one failed is the live board as it
-          // stands, every action since included: they had no board to go
-          // on. What the engine still held for the failed board is in it,
-          // and goes.
-          const isReload = reloadRef.current;
-          reloadRef.current = false;
-          const live = isReload ? boardToLoad(matchSession.getState()) : null;
-          if (live !== null) runner.expectBaseline(boardKey);
-          await runner.loadLiveMatch(
-            boardKey,
-            initialBoard.map,
-            playersRef.current,
-            live ?? initialBoard.gameState.observation,
-            isAgain,
-          );
-        } else if (!isAgain) {
-          // No board comes with the map only for somebody watching a fogged
-          // match, who sees no tile of it: the map is drawn wholly in fog. The
-          // same map sent again, as after a reconnect, has nothing new to
-          // draw, and the view stays as the watcher left it.
-          await runner.loadMatchMap(boardKey, initialBoard.map, playersRef.current, isFogged);
-        }
-        liveBoardRef.current = board;
-        if (canceled) return;
-        // A board loaded in place of one that failed lets the keys go.
-        matchSession.boardLoaded();
-        if (!isAgain) setOpenings((count) => count + 1);
-      })
-      .catch((error: unknown) => {
-        console.error("Error loading match map:", error);
-        if (canceled) return;
-        matchSession.boardFailed(
-          error instanceof Error ? error.message : "The engine did not report a reason.",
-        );
-      });
-
-    return () => {
-      canceled = true;
-    };
-  }, [boardKey, initialBoard, isFogged, liveBoard, loadAttempt, matchSession, runner]);
 
   const dismissBuildMenu = useCallback(() => {
     setProductionOptions(null);
@@ -1198,15 +1140,8 @@ function ActiveMatchScreen({
     <>
       {boardError ? (
         <MatchNotice
-          action={tryAgainKey(() => {
-            // The keys wait until the board loaded in its place opens.
-            matchSession.reloadBoard();
-            // A load that failed leaves no board to keep the view of, though
-            // the engine may have taken the match before it failed.
-            liveBoardRef.current = null;
-            reloadRef.current = true;
-            setLoadAttempt((attempt) => attempt + 1);
-          })}
+          // The keys wait until the board loaded in its place opens.
+          action={tryAgainKey(() => matchSession.reloadBoard())}
           description={boardError}
           title="The board could not be loaded"
         />

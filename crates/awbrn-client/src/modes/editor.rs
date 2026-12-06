@@ -35,6 +35,9 @@ use std::collections::VecDeque;
 /// The map that is open, and the brush that is loaded.
 #[derive(Debug, Resource)]
 pub struct EditorSession {
+    /// The host's number for the request the board was opened for, which
+    /// every command the host sends for it names.
+    ticket: u32,
     editor: MapEditor,
     brush: Brush,
     /// The tiles of the problem the page has in focus, ringed on the board.
@@ -44,6 +47,7 @@ pub struct EditorSession {
 impl EditorSession {
     pub(crate) fn new(map: AwbwMap) -> EditorSession {
         EditorSession {
+            ticket: 0,
             editor: MapEditor::open(map),
             brush: Brush::Terrain {
                 terrain: AwbwTerrain::Plain,
@@ -133,42 +137,59 @@ pub enum EditorCommand {
     },
 }
 
-/// The commands that arrived since the last frame.
+/// The commands that arrived since the last frame: the board's own, from
+/// the pointer and the keys, and the host's, each with the host's number for
+/// the board it was sent for.
 #[derive(Debug, Resource, Default)]
-pub struct EditorCommandQueue(VecDeque<EditorCommand>);
+pub struct EditorCommandQueue(VecDeque<(Option<u32>, EditorCommand)>);
 
 impl EditorCommandQueue {
+    /// A command of the board's own, for the board on screen.
     pub fn push(&mut self, command: EditorCommand) {
-        self.0.push_back(command);
+        self.0.push_back((None, command));
     }
 
-    /// Drops commands meant for a board that is being replaced.
-    pub fn clear(&mut self) {
-        self.0.clear();
+    /// A command the host sent for the board it numbered `ticket`: run on
+    /// that board, which may still be coming, and on no other.
+    pub fn push_for(&mut self, ticket: u32, command: EditorCommand) {
+        self.0.push_back((Some(ticket), command));
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// The commands for the board numbered `ticket`, in the order they
+    /// came. Those for a board still coming wait for it; those for a board
+    /// this one replaced go.
+    fn take_for(&mut self, ticket: u32) -> Vec<EditorCommand> {
+        let (taken, coming) = std::mem::take(&mut self.0)
+            .into_iter()
+            .filter(|(sent_for, _)| sent_for.is_none_or(|sent_for| sent_for >= ticket))
+            .partition::<VecDeque<_>, _>(|(sent_for, _)| {
+                sent_for.is_none_or(|sent_for| sent_for == ticket)
+            });
+        self.0 = coming;
+        taken.into_iter().map(|(_, command)| command).collect()
+    }
 }
 
-/// Whether the editor holds a board, is loading one, or has been asked for
-/// one the next frame loads.
-///
-/// A command sent while a board loads waits in the queue for that board. The
-/// queue itself always exists, so it does not show whether the editor is open.
-/// A board asked for and not yet taken replaces the one on screen and the one
-/// loading, so while one is asked for, it alone decides.
-pub fn editor_is_open(world: &World) -> bool {
-    match crate::loading::board_asked_for(world) {
-        Some(board) => matches!(board, crate::loading::RequestedBoard::Editor(_)),
-        None => {
-            world.contains_resource::<EditorSession>()
-                || world
-                    .get_resource::<crate::loading::BoardInFlight>()
-                    .is_some_and(crate::loading::BoardInFlight::is_editor)
-        }
+/// Take `command`, which the host sent for the board it numbered `ticket`,
+/// if that is the board asked for last: it waits for that board if it is
+/// still coming, and is run on it alone. A command for any other board is
+/// for one that is not coming, or is being put away, and is refused. Says
+/// whether it was taken.
+pub fn send_editor_command(world: &mut World, ticket: u32, command: EditorCommand) -> bool {
+    if !world
+        .get_resource::<crate::loading::BoardLoading>()
+        .is_some_and(|loading| loading.is_asked(ticket))
+    {
+        return false;
     }
+    world
+        .resource_mut::<EditorCommandQueue>()
+        .push_for(ticket, command);
+    true
 }
 
 /// One army on the board, and what it holds.
@@ -264,8 +285,8 @@ pub(crate) enum StrokeInFlight {
 /// A stroke that was open when the mode closed would otherwise carry on into
 /// the next drag. The session goes too, so that nothing reads or saves the old
 /// board while the next one loads. The queue is not cleared here: reopening the
-/// editor passes through this, after the new board's first commands arrived.
-/// [`EditorCommandQueue::clear`] runs where a board is opened instead.
+/// editor passes through this, after the new board's first commands arrived,
+/// and each command the host sends names the board it is for.
 pub(crate) fn cleanup_editor_input(
     mut commands: Commands,
     mut stroke: ResMut<StrokeInFlight>,
@@ -290,7 +311,10 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
     // The board is laid in `GameMap` as the game is entered, before it is
     // built. It is set again here so that this system does not depend on
     // that step.
-    let session = EditorSession::new(pending.0);
+    let mut session = EditorSession::new(pending.0);
+    session.ticket = world
+        .get_resource::<crate::loading::BoardLoading>()
+        .map_or(0, crate::loading::BoardLoading::ticket);
     world
         .resource_mut::<GameMap>()
         .set(session.editor.drawn().clone());
@@ -357,10 +381,8 @@ fn spawn_editor_unit(
 /// board, and rebuilding the board is not something a queue of deferred
 /// commands can be trusted to interleave with a stroke.
 pub(crate) fn run_editor_commands(world: &mut World) {
-    let commands: Vec<EditorCommand> = {
-        let mut queue = world.resource_mut::<EditorCommandQueue>();
-        queue.0.drain(..).collect()
-    };
+    let ticket = world.resource::<EditorSession>().ticket;
+    let commands = world.resource_mut::<EditorCommandQueue>().take_for(ticket);
     if commands.is_empty() {
         return;
     }
@@ -377,15 +399,25 @@ pub(crate) fn run_editor_commands(world: &mut World) {
     report_state(world);
 }
 
-/// The map document for the open board, once every queued command has landed.
+/// The map document for the board the host numbered `ticket`, once every
+/// queued command has landed, or `None` unless that board is the editor on
+/// screen and the board asked for last: a save never reads one board as
+/// another.
 ///
 /// A save can arrive in the same frame as the last edits, before they run.
 pub fn editor_document(
     world: &mut World,
     name: String,
     author: String,
+    ticket: u32,
 ) -> Option<awbrn_map::AwbrnMapDocument> {
-    world.get_resource::<EditorSession>()?;
+    if !world
+        .get_resource::<crate::loading::BoardLoading>()
+        .is_some_and(|loading| loading.is_asked(ticket))
+        || world.get_resource::<EditorSession>()?.ticket != ticket
+    {
+        return None;
+    }
     run_editor_commands(world);
     Some(world.resource::<EditorSession>().document(name, author))
 }
@@ -878,6 +910,15 @@ impl Plugin for EditorPlugin {
 }
 
 #[cfg(test)]
+impl EditorSession {
+    /// The session of the board the host numbered `ticket`, as a test lays
+    /// one.
+    pub(crate) fn ticket_for_test(&mut self, ticket: u32) {
+        self.ticket = ticket;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::visuals::units::UnderLanding;
@@ -903,7 +944,9 @@ mod tests {
     }
 
     fn open_editor(mut app: App, width: u8, height: u8) -> App {
-        app.init_resource::<EditorCommandQueue>()
+        // The board the host numbered 0, asked for last.
+        app.init_resource::<crate::loading::BoardLoading>()
+            .init_resource::<EditorCommandQueue>()
             .add_message::<CameraCommand>()
             .add_message::<FocusBoardOn>();
         app.world_mut()
@@ -993,6 +1036,50 @@ mod tests {
         assert_eq!(app.world().resource::<EditorCommandQueue>().0.len(), 1);
     }
 
+    /// The editor on screen runs the commands sent for it, and the board's
+    /// own; one sent for the editor asked for after it waits for that
+    /// board, and one sent for a board it replaced is dropped.
+    #[test]
+    fn the_editor_runs_only_the_commands_sent_for_its_board() {
+        let mut app = editor_world(3, 3);
+        app.world_mut()
+            .resource_mut::<EditorSession>()
+            .ticket_for_test(2);
+        let fill = |terrain| EditorCommand::Fill { terrain };
+        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        queue.push_for(1, fill(AwbwTerrain::Sea));
+        queue.push_for(3, fill(AwbwTerrain::Mountain));
+        queue.push_for(2, fill(AwbwTerrain::Wood));
+        app.insert_resource(crate::loading::BoardLoading::on_screen(2));
+        run_editor_commands(app.world_mut());
+
+        let document = editor_document(app.world_mut(), "a".into(), "b".into(), 2)
+            .expect("the editor numbered 2 is on screen, and asked for last");
+        assert!(
+            document
+                .terrain
+                .iter()
+                .all(|terrain| *terrain == AwbwTerrain::Wood)
+        );
+        let queue = app.world().resource::<EditorCommandQueue>();
+        assert_eq!(queue.0.len(), 1, "the next board's command waits for it");
+        assert_eq!(queue.0[0].0, Some(3));
+
+        // The replaced board's fill never ran: undoing the Wood fill finds
+        // the blank board beneath it, not Sea.
+        app.world_mut()
+            .resource_mut::<EditorCommandQueue>()
+            .push_for(2, EditorCommand::Undo);
+        let document = editor_document(app.world_mut(), "a".into(), "b".into(), 2)
+            .expect("the editor numbered 2 is still on screen");
+        assert!(
+            document
+                .terrain
+                .iter()
+                .all(|terrain| *terrain == AwbwTerrain::Plain)
+        );
+    }
+
     #[test]
     fn a_save_reads_the_edits_still_in_the_queue() {
         let mut app = editor_world(3, 3);
@@ -1011,7 +1098,7 @@ mod tests {
             },
         );
 
-        let document = editor_document(app.world_mut(), "Draft".into(), "Map maker".into())
+        let document = editor_document(app.world_mut(), "Draft".into(), "Map maker".into(), 0)
             .expect("the editor is open");
 
         assert_eq!(document.terrain[4], AwbwTerrain::Mountain);

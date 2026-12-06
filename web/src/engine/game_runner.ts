@@ -37,6 +37,7 @@ import type { RendererMode } from "./render/renderer_mode";
 import { gameAssetPaths } from "./asset_manifest";
 import { useGameStore } from "./store";
 import type { GameWorker } from "./worker_types";
+import type { BoardNews } from "./event_post";
 import { spawnGameWorker } from "./spawn_worker";
 
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
@@ -96,20 +97,65 @@ export interface GameRunnerOptions {
 
 /**
  * One match page's hold on the board: made once per page, for its match. A
- * board is loaded for one, and takes moves and read-back positions only from
- * it, so a page that has gone takes nothing onto the next one's board, even
- * the board of the same match opened again.
+ * board is loaded for one, and takes read-back positions only from it, so a
+ * page that has gone takes nothing onto the next one's board, even the board
+ * of the same match opened again. A page that reads the match's archive
+ * holds the board as `isArchive`: the live page of the same match does not
+ * keep its board, nor it the live page's.
  */
 export interface MatchBoardKey {
   readonly matchId: string;
+  readonly isArchive?: boolean;
 }
 
-/** A board's failure is no longer news: another is asked for, or another page's. */
-function forgetBoardFailure(): void {
-  if (useGameStore.getState().boardFailure !== null) {
-    useGameStore.getState().actions.forgetBoardFailure();
-  }
+/**
+ * How a board asked for ended: it opened, it failed to (and why), the engine
+ * refused it, or a board asked for after it came first. Only the request
+ * that asked for a board hears how it ended, so a page never shows another
+ * page's failure.
+ */
+export type BoardOutcome =
+  | { kind: "opened" }
+  | { kind: "failed"; reason: string }
+  | { kind: "refused"; error: unknown }
+  | { kind: "superseded" };
+
+/** A board asked for, by the number the engine knows it by. */
+export interface BoardHandle {
+  /** The runner's number for the board, which the engine says back of it. */
+  readonly ticket: number;
+  /**
+   * Settles true once the engine has taken the board, and false if a board
+   * asked for after it took its place first: before it was sent, or before
+   * the engine's answer reached the page. Rejected with the engine's word if
+   * the engine refuses it.
+   */
+  readonly accepted: Promise<boolean>;
+  /** Settles once with how the board ended. */
+  readonly outcome: Promise<BoardOutcome>;
 }
+
+/** The one way out of a board asked for, settled once. */
+interface Waiting {
+  settle(outcome: BoardOutcome): void;
+}
+
+/**
+ * One call for the engine, in the runner's mailbox. A board read from a file
+ * waits in its place (`isWaiting`) until it is read, and what was posted
+ * after it waits behind it. A board request (`ticket`) is dropped unsent
+ * once another is asked for after it.
+ */
+interface Letter {
+  readonly ticket?: number;
+  isWaiting: boolean;
+  send(game: GameInstance): void;
+  /** The letter will never be sent. */
+  drop(error?: unknown): void;
+}
+
+/** A board that never reached the engine. */
+const SUPERSEDED: BoardOutcome = { kind: "superseded" };
 
 export class GameRunner {
   readonly host = new CanvasCourierHost(
@@ -142,36 +188,28 @@ export class GameRunner {
    */
   private counted = 0;
   /**
-   * The boards sent to the engine and not refused, oldest first, from the
-   * newest one it has taken on. The page hears the last of them, and holds
-   * back what a board before it says while a later one is asked for
-   * (`unheard`); what a board no longer standing says is dropped. One
-   * refused leaves the board before it to be heard again, with what it said
-   * while the refused one was asked for.
+   * The calls for the engine not yet sent, in the order the page made them.
+   * The page decides and sends in one step: nothing awaits between, so the
+   * engine hears every call in the order the page made it.
    */
-  private standing: number[] = [0];
+  private readonly mailbox: Letter[] = [];
+  /** The boards asked for whose end is not yet known, by number. */
+  private readonly waiting = new Map<number, Waiting>();
   /**
-   * What each board still standing said while a board after it was asked for
-   * and neither taken on nor refused yet, by its number: heard if the boards
-   * after it are all refused, so its opening or failure is not lost, and
-   * dropped once one of them is taken on.
+   * The board a match page left the last match's board for as it claimed
+   * the runner. What a board before it says is the last page's, and is
+   * dropped, from the moment the page claims the runner.
    */
-  private readonly unheard = new Map<number, GameEvent[][]>();
+  private floor = 0;
   /**
-   * The page the board was last loaded for. The runner outlives a match page,
-   * and a page going away can still be answered: a move, or a position it
-   * read back, that lands after the next page's board has begun. Only what
-   * that page sends is put on its board.
+   * The page the board was last claimed for. The runner outlives a match
+   * page, and a page going away can still be answered: a position it read
+   * back that lands after the next page's board has begun. Only what that
+   * page sends is put on its board.
    */
   private boardKey: MatchBoardKey | null = null;
-  /**
-   * Live updates held for the page's next board, rather than put on the
-   * board it replaces: `boards` are the numbers of those sent for the page
-   * since, any of which may be the one that opens, as one sent again is
-   * refused or a board asked for after it is taken on. Null once that board
-   * has opened, when an update goes to the engine as it comes.
-   */
-  private heldLive: { boards: number[]; transitions: ObservedTransition[] } | null = null;
+  /** The pages whose place another has taken: what they ask for is dropped. */
+  private readonly retired = new WeakSet<MatchBoardKey>();
   private editorStateHandler: ((state: EditorStateChanged) => void) | undefined;
   /**
    * The last report the board sent, kept for a handler that arrives after it.
@@ -253,20 +291,24 @@ export class GameRunner {
   }
 
   /**
-   * Put an archive on the board.
+   * Put an archive on the board. A file is read here, in the board's place
+   * in the mailbox: what the page sends after it waits for it, and a board
+   * asked for while it is read takes its place, unsent.
    *
-   * `isCurrent` is asked again once the game is ready, because the wait for it
-   * is long enough for the page to have moved on. One runner serves every
-   * match a viewer walks through, so an archive that arrives after the viewer
-   * has left would be loaded over the one they are reading now.
+   * `isCurrent` is asked again as the archive is sent: the engine can still
+   * be made ready after the page has gone, and the archive is not sent then.
    */
-  async loadReplay(
+  loadReplay(
     source: File | FileSystemFileHandle | Uint8Array,
     isCurrent?: () => boolean,
-  ): Promise<void> {
-    const game = await this.requireGame();
-    if (isCurrent && !isCurrent()) return;
-    await this.askForBoard((generation) => game.newReplay(source, generation));
+  ): BoardHandle {
+    if (source instanceof Uint8Array) {
+      return this.askForBoard((game, ticket) => game.newReplay(source, ticket), { isCurrent });
+    }
+    return this.askForBoard((game, ticket, bytes) => game.newReplay(bytes!, ticket), {
+      read: replayBytes(source),
+      isCurrent,
+    });
   }
 
   /**
@@ -287,9 +329,8 @@ export class GameRunner {
    * first player has the turn, and the board shows where that player's super
    * power strikes.
    */
-  async loadMovePlanner(data: Uint8Array, setup: MovePlannerSetup): Promise<void> {
-    const game = await this.requireGame();
-    await this.askForBoard((generation) => game.loadMovePlanner(data, setup, generation));
+  loadMovePlanner(data: Uint8Array, setup: MovePlannerSetup): BoardHandle {
+    return this.askForBoard((game, ticket) => game.loadMovePlanner(data, setup, ticket));
   }
 
   /**
@@ -297,13 +338,12 @@ export class GameRunner {
    * engine runs it, and puts the board's selection back if the rules refuse
    * it.
    */
-  async plannerOrder(command: PlayerCommand): Promise<void> {
-    const game = await this.requireGame();
-    await game.plannerOrder(command);
+  plannerOrder(command: PlayerCommand): Promise<void> {
+    return this.post((game) => game.plannerOrder(command));
   }
 
   /** Change the planner board. The engine reports the result as new strikes. */
-  async editPlanner(
+  editPlanner(
     edit:
       | { type: "undo" }
       | { type: "redo" }
@@ -311,43 +351,41 @@ export class GameRunner {
       | { type: "setHp"; unitId: number; hp: number }
       | { type: "delete"; unitId: number },
   ): Promise<void> {
-    const game = await this.requireGame();
-    switch (edit.type) {
-      case "undo":
-        return game.plannerUndo();
-      case "redo":
-        return game.plannerRedo();
-      case "reset":
-        return game.plannerReset();
-      case "setHp":
-        return game.plannerSetHp(edit.unitId, edit.hp);
-      case "delete":
-        return game.plannerDeleteUnit(edit.unitId);
-    }
+    return this.post((game) => {
+      switch (edit.type) {
+        case "undo":
+          return game.plannerUndo();
+        case "redo":
+          return game.plannerRedo();
+        case "reset":
+          return game.plannerReset();
+        case "setHp":
+          return game.plannerSetHp(edit.unitId, edit.hp);
+        case "delete":
+          return game.plannerDeleteUnit(edit.unitId);
+      }
+    });
   }
 
   /**
    * Preview the super power strikes of `playerId` on the planner board, on
    * every army's turn, or preview no strikes.
    */
-  async setPlannerPreviewedPlayer(playerId: number | null): Promise<void> {
-    const game = await this.requireGame();
-    await game.plannerSetPreviewedPlayer(playerId);
+  setPlannerPreviewedPlayer(playerId: number | null): Promise<void> {
+    return this.post((game) => game.plannerSetPreviewedPlayer(playerId));
   }
 
   /**
    * Show each unit's HP after all planned strikes on the planner board, or
    * show its current HP again.
    */
-  async setPlannerAfterStrikes(on: boolean): Promise<void> {
-    const game = await this.requireGame();
-    await game.plannerSetAfterStrikes(on);
+  setPlannerAfterStrikes(on: boolean): Promise<void> {
+    return this.post((game) => game.plannerSetAfterStrikes(on));
   }
 
   /** Set where each luck roll of a planner attack lands in its range. */
-  async setPlannerLuck(luck: PlannerLuck): Promise<void> {
-    const game = await this.requireGame();
-    await game.plannerSetLuck(luck);
+  setPlannerLuck(luck: PlannerLuck): Promise<void> {
+    return this.post((game) => game.plannerSetLuck(luck));
   }
 
   /**
@@ -357,14 +395,12 @@ export class GameRunner {
    * holds the turn. What each seat could see is already held beside the board,
    * so a change here re-selects a projection rather than replaying anything.
    */
-  async setReplayViewpoint(playerId: number | null, followsActivePlayer: boolean): Promise<void> {
-    const game = await this.requireGame();
-    await game.setReplayViewpoint(playerId, followsActivePlayer);
+  setReplayViewpoint(playerId: number | null, followsActivePlayer: boolean): Promise<void> {
+    return this.post((game) => game.setReplayViewpoint(playerId, followsActivePlayer));
   }
 
-  async loadMapPreview(mapId: number): Promise<void> {
-    const game = await this.requireGame();
-    await this.askForBoard((generation) => game.loadMapPreview(mapId, generation));
+  loadMapPreview(mapId: number): BoardHandle {
+    return this.askForBoard((game, ticket) => game.loadMapPreview(mapId, ticket));
   }
 
   /**
@@ -374,175 +410,258 @@ export class GameRunner {
    * opening units go with it, as the seats' armies are read from them too, and
    * a board with nothing behind it draws none.
    */
-  async loadMatchMap(
+  loadMatchMap(
     board: MatchBoardKey,
     map: AwbrnMapDocument,
     players: MatchPlayers,
     isUnseen = false,
-  ): Promise<void> {
-    await this.askForMatchBoard(board, (game, generation) =>
-      game.loadMatchMap(map, players, isUnseen, generation),
+  ): BoardHandle {
+    return this.askForMatchBoard(board, (game, ticket) =>
+      game.loadMatchMap(map, players, isUnseen, ticket),
     );
   }
 
   /**
-   * Load a live match. `keepView` is for the board already shown, sent again
-   * as after a reconnect: the view stays as the player left it.
+   * Load a live match as it stands after its action numbered `index`. The
+   * moves sent for it after that number are played on it as it opens, and
+   * the ones before dropped: the engine holds them by match, viewer and
+   * number. `keepView` is for the board already shown, sent again as after a
+   * reconnect: the view stays as the player left it.
    */
-  async loadLiveMatch(
+  loadLiveMatch(
     board: MatchBoardKey,
     map: AwbrnMapDocument,
     players: MatchPlayers,
     observation: unknown,
+    index: number,
     keepView = false,
-  ): Promise<void> {
-    await this.askForMatchBoard(board, (game, generation) =>
-      game.loadLiveMatch(map, players, observation, keepView, generation),
+  ): BoardHandle {
+    return this.askForMatchBoard(board, (game, ticket) =>
+      game.loadLiveMatch(map, players, observation, board.matchId, index, keepView, ticket),
     );
   }
 
   /**
    * Take the board for a match page as it opens, before its connection has
-   * sent anything. What another page sent is dropped, and the moves this
-   * page is sent wait for its board. A page for another match starts from an
-   * empty store, and the engine puts the last match's board away: until this
-   * page's board comes, which may be never, the page shows none, rather than
-   * the last match's units, sight, day and funds under its own name.
+   * sent anything. What another page asked for, or reads back, is dropped. A
+   * page for another match, or for the same match's archive in place of its
+   * live board or the other way round, starts from an empty store, and the
+   * engine puts the last board away: until this page's board comes, which
+   * may be never, the page shows none, rather than the last match's units,
+   * sight, day and funds under its own name.
    */
   claimBoard(board: MatchBoardKey): void {
-    if (board === this.boardKey) return;
-    // A failure said of a board asked for before is not this page's.
-    forgetBoardFailure();
+    if (board === this.boardKey || this.disposed) return;
     const previous = this.boardKey;
+    if (previous !== null) this.retired.add(previous);
     this.boardKey = board;
-    this.holdLive();
-    if (previous !== null && previous.matchId === board.matchId) return;
+    if (
+      previous !== null &&
+      previous.matchId === board.matchId &&
+      Boolean(previous.isArchive) === Boolean(board.isArchive)
+    ) {
+      // The last page's board, still unsent, is not this page's: its own
+      // comes when its connection sends it.
+      this.dropUnsentBoards();
+      return;
+    }
     useGameStore.getState().actions.reset();
-    const game = this.game;
-    if (!game) return;
-    // What the engine says of the last match's board is dropped from here.
-    this.askForBoard((generation) => game.leaveMatchBoard(generation)).catch((error: unknown) => {
+    this.editorState = undefined;
+    // From here nothing the last board says reaches the page: the engine is
+    // told to put it away, and the page drops what it said before, even what
+    // is still on its way. A board left for none is never refused.
+    const { ticket, accepted } = this.askForBoard((game, ticket) => game.leaveMatchBoard(ticket));
+    this.floor = ticket;
+    accepted.catch((error: unknown) => {
       console.error("The last match's board could not be put away:", error);
     });
   }
 
   /**
-   * `board`'s page has been sent its board, which it loads once React has
-   * drawn it. What the page is sent from now on comes after that board and
-   * waits for it, rather than going on the board it replaces and being
-   * overwritten by it: after a reconnect, the match's own word, such as a
-   * clock that ran out while the page was away, follows its board at once.
-   * What it was sent before, and holds still, is of the connection the board
-   * replaces, and goes.
+   * Ask the engine for a board, numbered as the next counted, in its place in
+   * the mailbox. A board asked for before it and not yet sent is dropped: it
+   * would only be put away again.
    */
-  expectBaseline(board: MatchBoardKey): void {
-    if (board === this.boardKey) this.holdLive();
+  private askForBoard(
+    ask: (game: GameInstance, ticket: number, bytes?: Uint8Array) => Promise<void>,
+    { read, isCurrent }: { read?: Promise<Uint8Array>; isCurrent?: () => boolean } = {},
+  ): BoardHandle {
+    if (this.disposed) return refusedBoard(new Error("GameRunner is disposed"));
+    const ticket = ++this.counted;
+    let settle!: (outcome: BoardOutcome) => void;
+    const outcome = new Promise<BoardOutcome>((resolve) => (settle = resolve));
+    let accept!: (taken: boolean) => void;
+    let refuse!: (error: unknown) => void;
+    const accepted = new Promise<boolean>((resolve, reject) => {
+      accept = resolve;
+      refuse = reject;
+    });
+    // A page that only waits for how the board ended hears a refusal there.
+    accepted.catch(ignore);
+    const end = (ended: BoardOutcome) => {
+      if (!this.waiting.has(ticket)) return;
+      this.waiting.delete(ticket);
+      settle(ended);
+      if (ended.kind === "superseded") accept(false);
+    };
+    this.waiting.set(ticket, { settle: end });
+    this.dropUnsentBoards();
+
+    let bytes: Uint8Array | undefined;
+    const letter: Letter = {
+      ticket,
+      isWaiting: read !== undefined,
+      send: (game) => {
+        // A page that has gone asks for nothing: it supersedes its own board.
+        if (isCurrent && !isCurrent()) {
+          end(SUPERSEDED);
+          return;
+        }
+        let asked: Promise<void>;
+        try {
+          asked = ask(game, ticket, bytes);
+        } catch (error) {
+          asked = Promise.reject(error);
+        }
+        asked.then(
+          () => accept(true),
+          (error: unknown) => {
+            end({ kind: "refused", error });
+            refuse(error);
+          },
+        );
+      },
+      drop: (error) => {
+        if (error === undefined) {
+          end(SUPERSEDED);
+          return;
+        }
+        end({ kind: "refused", error });
+        refuse(error);
+      },
+    };
+    read?.then(
+      (read) => {
+        bytes = read;
+        letter.isWaiting = false;
+        this.deliverMail();
+      },
+      (error: unknown) => {
+        const at = this.mailbox.indexOf(letter);
+        if (at < 0) return;
+        this.mailbox.splice(at, 1);
+        letter.drop(error);
+        this.deliverMail();
+      },
+    );
+    this.mailbox.push(letter);
+    this.deliverMail();
+    return { ticket, accepted, outcome };
   }
 
-  /** Hold the page's live updates for its next board, dropping any held before. */
-  private holdLive(): void {
-    this.heldLive = { boards: [], transitions: [] };
+  /** Every board asked for and not yet sent is dropped, unsent. */
+  private dropUnsentBoards(): void {
+    for (const letter of this.mailbox.filter((letter) => letter.ticket !== undefined)) {
+      this.mailbox.splice(this.mailbox.indexOf(letter), 1);
+      letter.drop();
+    }
   }
 
   /**
-   * Ask the engine for a board, numbered as the next counted. From then the
-   * page hears that board and holds back what the one before it says;
-   * refused, the newest board still standing is heard again, with what it
-   * said meanwhile.
+   * Ask for a board for `board`'s page, claimed if it is not yet. A page
+   * whose place another has taken asks for nothing: its board would put the
+   * next page's away.
    */
-  private askForBoard(ask: (generation: number) => Promise<void>): Promise<void> {
-    return this.send(++this.counted, ask);
-  }
-
-  private async send(
-    generation: number,
-    ask: (generation: number) => Promise<void>,
-  ): Promise<void> {
-    this.standing.push(generation);
-    // From here the page hears this board, so a failure said of one asked
-    // for before it is no longer news.
-    forgetBoardFailure();
-    try {
-      await ask(generation);
-    } catch (error) {
-      const heard = this.standing.at(-1);
-      this.standing = this.standing.filter((standing) => standing !== generation);
-      this.unheard.delete(generation);
-      const again = this.standing.at(-1);
-      if (again !== undefined && again !== heard) this.hearUnheard(again);
-      throw error;
-    }
-    // Taken on: no board asked for before it is heard again.
-    this.standing = this.standing.filter((standing) => standing >= generation);
-    for (const board of this.unheard.keys()) {
-      if (board < generation) this.unheard.delete(board);
-    }
-  }
-
-  /** The board heard again says, in order, what it said while it was not. */
-  private hearUnheard(generation: number): void {
-    const said = this.unheard.get(generation) ?? [];
-    this.unheard.delete(generation);
-    for (const events of said) {
-      for (const event of events) this.handleGameEvent(event);
-    }
-  }
-
-  /**
-   * Ask for a board for `board`'s page, claimed if it is not yet. Its number
-   * is counted at once; another board asked for while the engine is made
-   * ready supersedes it, as does a page that claims the runner meanwhile,
-   * and it is not sent.
-   */
-  private async askForMatchBoard(
+  private askForMatchBoard(
     board: MatchBoardKey,
-    ask: (game: GameInstance, generation: number) => Promise<void>,
-  ): Promise<void> {
+    ask: (game: GameInstance, ticket: number) => Promise<void>,
+  ): BoardHandle {
+    if (this.disposed) return refusedBoard(new Error("GameRunner is disposed"));
+    if (this.retired.has(board)) {
+      return {
+        ticket: 0,
+        accepted: Promise.resolve(false),
+        outcome: Promise.resolve(SUPERSEDED),
+      };
+    }
     this.claimBoard(board);
-    const generation = ++this.counted;
-    // What the page is sent while its board loads waits for it, as it waits
-    // for a board its page was told is coming.
-    const held = (this.heldLive ??= { boards: [], transitions: [] });
-    const game = await this.requireGame();
-    // Superseded by another board asked for, or by a page that has taken
-    // this one's place, which a board of its own is coming for.
-    if (generation !== this.counted || this.boardKey !== board) return;
-    // Held for this board too, unless the page has since been told another
-    // board is coming, which what it holds now waits for. One sent before it
-    // for the same hold still takes what is held if it opens, as when this
-    // one is refused.
-    if (this.heldLive === held) held.boards.push(generation);
-    await this.send(generation, (generation) => ask(game, generation));
+    return this.askForBoard(ask);
   }
 
   /**
-   * Put what the match did on its board. One sent before the board is in
-   * place waits for it; one from a page that has gone is dropped.
+   * Hand the engine what the match did, numbered `index` in its log. The
+   * engine plays it on that match's board for the viewer it was shown to,
+   * once and in order, whenever that board opens, and on no other board. A
+   * page whose place another has taken sends nothing: its board is not
+   * coming, and the engine would hold its moves until the next board.
    */
-  async applyLiveTransition(board: MatchBoardKey, transition: ObservedTransition): Promise<void> {
-    if (board !== this.boardKey) return;
-    if (this.heldLive) {
-      this.heldLive.transitions.push(transition);
+  applyLiveTransition(
+    board: MatchBoardKey,
+    index: number,
+    transition: ObservedTransition,
+  ): Promise<void> {
+    if (this.retired.has(board)) return Promise.resolve();
+    return this.post((game) => game.applyLiveTransition(board.matchId, index, transition));
+  }
+
+  /**
+   * Send `call` to the engine in the order the page made it: at once if the
+   * engine is ready and nothing waits before it, and otherwise after what
+   * does, as the engine is made ready.
+   */
+  private post<T>(call: (game: GameInstance) => Promise<T>): Promise<T> {
+    try {
+      this.refuseIfDisposed();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return new Promise<T>((resolve, reject) => {
+      this.mailbox.push({
+        isWaiting: false,
+        send: (game) => {
+          try {
+            call(game).then(resolve, reject);
+          } catch (error) {
+            reject(error);
+          }
+        },
+        drop: (error) => reject(error),
+      });
+      this.deliverMail();
+    });
+  }
+
+  /** Send what the mailbox holds, in order, up to a board still being read. */
+  private deliverMail(): void {
+    const game = this.game;
+    if (this.disposed) return;
+    if (!game) {
+      // An engine that could not be made answers nothing sent after it
+      // failed either: what waits for it is refused with its failure.
+      const making = this.createGamePromise;
+      making?.catch((error: unknown) => {
+        if (making === this.createGamePromise) {
+          for (const letter of this.mailbox.splice(0)) letter.drop(error);
+        }
+      });
       return;
     }
-    const game = await this.requireGame();
-    await game.applyLiveTransition(transition);
+    while (this.mailbox.length > 0 && !this.mailbox[0]!.isWaiting) {
+      this.mailbox.shift()!.send(game);
+    }
   }
 
-  /**
-   * A board opened: what its page held for it goes on it, in the order the
-   * page was sent it, ahead of anything sent after.
-   */
-  private releaseHeldLive(generation: number): void {
-    const held = this.heldLive;
-    const game = this.game;
-    if (!held || !game || !held.boards.includes(generation)) return;
-    this.heldLive = null;
-    for (const transition of held.transitions) {
-      game.applyLiveTransition(transition).catch((error: unknown) => {
-        console.error("A move held for the board could not be put on it:", error);
-      });
+  /** Every board asked for before `ticket` ends: `ticket` came first. */
+  private supersedeBefore(ticket: number): void {
+    for (const [waiting, { settle }] of this.waiting) {
+      if (waiting < ticket) settle(SUPERSEDED);
     }
+  }
+
+  /** The board numbered `ticket` ended as `outcome`, and every one before it. */
+  private settleBoard(ticket: number, outcome: BoardOutcome): void {
+    this.supersedeBefore(ticket);
+    this.waiting.get(ticket)?.settle(outcome);
   }
 
   /**
@@ -552,25 +671,28 @@ export class GameRunner {
    * will be played on. The editor keeps the map; the browser sends commands and
    * reads the board back when it is saved.
    */
-  async openEditor(map: AwbrnMapDocument): Promise<void> {
-    const game = await this.requireGame();
-    await this.askForBoard((generation) => game.openEditor(map, generation));
+  openEditor(map: AwbrnMapDocument): BoardHandle {
+    return this.askForBoard((game, ticket) => game.openEditor(map, ticket));
   }
 
-  async openBlankEditor(width: number, height: number): Promise<void> {
-    const game = await this.requireGame();
-    await this.askForBoard((generation) => game.openBlankEditor(width, height, generation));
+  openBlankEditor(width: number, height: number): BoardHandle {
+    return this.askForBoard((game, ticket) => game.openBlankEditor(width, height, ticket));
   }
 
-  async sendEditorCommand(command: EditorCommand): Promise<void> {
-    const game = await this.requireGame();
-    await game.editorCommand(command);
+  /**
+   * Ask the editor the page opened as `ticket` to do something. Refused once
+   * another board is asked for: it is not for that one.
+   */
+  sendEditorCommand(command: EditorCommand, ticket: number): Promise<void> {
+    return this.post((game) => game.editorCommand(command, ticket));
   }
 
-  /** The map as the board now stands, ready to be saved. */
-  async readEditorDocument(name: string, author: string): Promise<AwbrnMapDocument> {
-    const game = await this.requireGame();
-    return game.readEditorDocument(name, author);
+  /**
+   * The map as the editor the page opened as `ticket` now stands, ready to be
+   * saved. Refused once another board is asked for.
+   */
+  readEditorDocument(name: string, author: string, ticket: number): Promise<AwbrnMapDocument> {
+    return this.post((game) => game.readEditorDocument(name, author, ticket));
   }
 
   /**
@@ -608,9 +730,8 @@ export class GameRunner {
     if (handler && this.editorState) handler(this.editorState);
   }
 
-  async setPlayerDisplayFaction(playerId: number, factionId: number | null): Promise<void> {
-    const game = await this.requireGame();
-    await game.setPlayerDisplayFaction(playerId, factionId);
+  setPlayerDisplayFaction(playerId: number, factionId: number | null): Promise<void> {
+    return this.post((game) => game.setPlayerDisplayFaction(playerId, factionId));
   }
 
   /**
@@ -676,7 +797,10 @@ export class GameRunner {
     this.motionQuery?.removeEventListener?.("change", this.forwardMotionPreference);
     this.pointerQuery?.removeEventListener?.("change", this.forwardCoarsePointer);
     this.game = undefined;
-    this.heldLive = null;
+    // What was not sent is never sent, and what was asked never ends: the
+    // worker that would answer is ended.
+    this.mailbox.length = 0;
+    this.waiting.clear();
     this.boardKey = null;
     this.createGamePromise = undefined;
     this.worker = undefined;
@@ -695,8 +819,9 @@ export class GameRunner {
     }
 
     if (!this.createGamePromise) {
-      this.createGamePromise = this.getWorker()
-        .createGame(
+      let making: Promise<GameInstance>;
+      try {
+        making = this.getWorker().createGame(
           transfer(
             surfaces,
             Object.values(surfaces).filter((value) => typeof value !== "string"),
@@ -704,11 +829,17 @@ export class GameRunner {
           size,
           gameAssetPaths,
           inputConfig,
-          proxy((generation: number, events: GameEvent[]) => {
+          proxy((news: BoardNews) => {
             if (version !== this.surfaceVersion) return;
-            this.receiveGameEvents(generation, events);
+            this.receiveBoardNews(news);
           }),
-        )
+        );
+      } catch (error) {
+        // A worker that cannot be started fails the engine as one that
+        // cannot be made does.
+        making = Promise.reject(error);
+      }
+      this.createGamePromise = making
         .then(async (game) => {
           // The engine eases the camera itself when it frames a selection, so
           // it holds the preference rather than each call that moves it.
@@ -716,11 +847,19 @@ export class GameRunner {
           // A finger is known before it touches, so a board opens at a size
           // it can work at and its first touch acts rather than zooming.
           await game.setCoarsePointer(this.pointerQuery?.matches ?? false);
-          if (version === this.surfaceVersion) this.game = game;
+          if (version === this.surfaceVersion) {
+            this.game = game;
+            this.deliverMail();
+          }
           return game;
         })
         .catch((error) => {
-          if (version === this.surfaceVersion) this.createGamePromise = undefined;
+          // The failure stays, so what is asked of the engine later is
+          // refused with it rather than held for an engine that never comes.
+          if (version === this.surfaceVersion) {
+            // Nothing will answer what waits for this engine.
+            for (const letter of this.mailbox.splice(0)) letter.drop(error);
+          }
           throw error;
         });
     }
@@ -728,18 +867,19 @@ export class GameRunner {
     return this.createGamePromise;
   }
 
-  private receiveGameEvents(generation: number, events: GameEvent[]): void {
-    if (generation < (this.standing.at(-1) ?? 0)) {
-      // Said of a board before the one the page hears: kept while a board
-      // after it may yet be refused, and otherwise on its way out.
-      if (this.standing.includes(generation)) {
-        const said = this.unheard.get(generation);
-        if (said) said.push(events);
-        else this.unheard.set(generation, [events]);
-      }
+  /**
+   * What the worker says of its boards, in the order it happened. Once the
+   * engine has taken a board, every board asked for before it has ended
+   * without opening; a batch of a board before the one a match page left
+   * the last match's for is that page's, and is dropped.
+   */
+  private receiveBoardNews(news: BoardNews): void {
+    if ("asked" in news) {
+      this.supersedeBefore(news.asked);
       return;
     }
-    for (const event of events) this.handleGameEvent(event);
+    if (news.board < this.floor) return;
+    for (const event of news.events) this.handleGameEvent(event);
   }
 
   private handleGameEvent(event: GameEvent): void {
@@ -753,15 +893,15 @@ export class GameRunner {
         // its own; the editor's report too, which a screen may yet ask for.
         useGameStore.getState().actions.beginBoard({ keepView: event.keepView });
         this.editorState = undefined;
-        this.releaseHeldLive(event.generation);
+        this.settleBoard(event.generation, { kind: "opened" });
         break;
       }
       case "BoardFailed": {
-        // The board asked for never comes: nothing of the last is shown.
-        // Moves a match page holds stay held for its own board, which is
-        // handed to the engine whole and so never fails.
-        useGameStore.getState().actions.failBoard(event.reason);
+        // The board asked for never comes: nothing of the last is shown,
+        // and why is told to the request that asked for it alone.
+        useGameStore.getState().actions.reset();
         this.editorState = undefined;
+        this.settleBoard(event.generation, { kind: "failed", reason: event.reason });
         break;
       }
       case "BoardView": {
@@ -902,9 +1042,8 @@ export class GameRunner {
   }
 
   /** Send the order at this index on the menu the engine last offered. */
-  async chooseUnitAction(index: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.chooseUnitAction(index);
+  chooseUnitAction(index: number): Promise<void> {
+    return this.post((game) => game.chooseUnitAction(index));
   }
 
   /**
@@ -915,46 +1054,56 @@ export class GameRunner {
    * Nothing moves until a position arrives through
    * {@link applyReviewState}: only the host can say what an earlier board
    * looked like to this viewer.
+   *
+   * A reading is one stream of steps, in, shown and out, for the board the
+   * page numbered `ticket` (its {@link BoardHandle}'s): the engine takes them
+   * in the order sent, on that board alone, and refuses them once another
+   * board is asked for, which rejects the step.
    */
-  async enterBoardReview(board: MatchBoardKey): Promise<void> {
-    if (board !== this.boardKey) return;
-    const game = await this.requireGame();
-    await game.enterBoardReview();
-  }
-
-  /** Come back to the match as it stands, catching up on what it did. */
-  async exitBoardReview(board: MatchBoardKey): Promise<void> {
-    if (board !== this.boardKey) return;
-    const game = await this.requireGame();
-    await game.exitBoardReview();
+  enterBoardReview(board: MatchBoardKey, ticket: number): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewEnter(ticket));
   }
 
   /**
-   * Show a position the host answered a review request with, if it is for
-   * the page the board is.
+   * Come back to the match as it stands: the engine plays the moves made
+   * while it was read, and puts the newest board it holds on.
    */
-  async applyReviewState(board: MatchBoardKey, transition: unknown): Promise<void> {
-    if (board !== this.boardKey) return;
-    const game = await this.requireGame();
-    await game.applyReviewState(transition);
+  exitBoardReview(board: MatchBoardKey, ticket: number): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewExit(ticket));
+  }
+
+  /** Show a position the host answered a review request with. */
+  applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewShow(ticket, transition));
+  }
+
+  /**
+   * A step of `board`'s reading. A page whose place another has taken reads
+   * nothing back onto the next one's board, and hears nothing of it: it is
+   * gone. The engine refuses a step for a board of the page's own that is no
+   * longer the one asked for last.
+   */
+  private reviewStep(
+    board: MatchBoardKey,
+    step: (game: GameInstance) => Promise<void>,
+  ): Promise<void> {
+    if (board !== this.boardKey) return Promise.resolve();
+    return this.post(step);
   }
 
   /** Step through the loaded archive by actions. */
-  async replayStep(delta: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.replayStep(delta);
+  replayStep(delta: number): Promise<void> {
+    return this.post((game) => game.replayStep(delta));
   }
 
   /** Step through the loaded archive by whole turns. */
-  async replayStepTurn(delta: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.replayStepTurn(delta);
+  replayStepTurn(delta: number): Promise<void> {
+    return this.post((game) => game.replayStepTurn(delta));
   }
 
   /** Stand at one boundary of the loaded archive. */
-  async replaySeek(index: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.replaySeek(index);
+  replaySeek(index: number): Promise<void> {
+    return this.post((game) => game.replaySeek(index));
   }
 
   /**
@@ -962,27 +1111,23 @@ export class GameRunner {
    * when it is the next one. A dragged scrubber moves this way. It settles
    * once the engine has drawn the frame that shows it.
    */
-  async replayJump(index: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.replayJump(index);
+  replayJump(index: number): Promise<void> {
+    return this.post((game) => game.replayJump(index));
   }
 
   /** Stand at the end of the loaded archive. */
-  async replaySeekEnd(): Promise<void> {
-    const game = await this.requireGame();
-    await game.replaySeekEnd();
+  replaySeekEnd(): Promise<void> {
+    return this.post((game) => game.replaySeekEnd());
   }
 
   /** Start or stop the loaded archive playing itself. */
-  async replaySetPlaying(playing: boolean): Promise<void> {
-    const game = await this.requireGame();
-    await game.replaySetPlaying(playing);
+  replaySetPlaying(playing: boolean): Promise<void> {
+    return this.post((game) => game.replaySetPlaying(playing));
   }
 
   /** Set how fast the archive's moves go: 1, 2 or 4 times a unit's own pace. */
-  async replaySetSpeed(speed: ReplaySpeed): Promise<void> {
-    const game = await this.requireGame();
-    await game.replaySetSpeed(speed);
+  replaySetSpeed(speed: ReplaySpeed): Promise<void> {
+    return this.post((game) => game.replaySetSpeed(speed));
   }
 
   /**
@@ -992,15 +1137,13 @@ export class GameRunner {
    * {@link BoardView} reports. The anchor is in canvas CSS pixels and defaults
    * to the middle of the canvas.
    */
-  async zoomStep(steps: number, anchor?: CanvasPoint): Promise<void> {
-    const game = await this.requireGame();
-    await game.zoomStep(steps, anchor);
+  zoomStep(steps: number, anchor?: CanvasPoint): Promise<void> {
+    return this.post((game) => game.zoomStep(steps, anchor));
   }
 
   /** Show the whole map. {@link restoreView} goes back to the view this left. */
-  async fitBoard(): Promise<void> {
-    const game = await this.requireGame();
-    await game.fitBoard();
+  fitBoard(): Promise<void> {
+    return this.post((game) => game.fitBoard());
   }
 
   /**
@@ -1008,9 +1151,8 @@ export class GameRunner {
    * view frames what the engine opens on, such as the player's army; after
    * that only the scale changes and the view keeps its center.
    */
-  async openView(scale: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.openView(scale);
+  openView(scale: number): Promise<void> {
+    return this.post((game) => game.openView(scale));
   }
 
   /**
@@ -1019,48 +1161,42 @@ export class GameRunner {
    * covered, the board keeps the destination being ordered, and what it
    * fires on, in view above the cover.
    */
-  async setBoardCover(bottom: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.setBoardCover(bottom);
+  setBoardCover(bottom: number): Promise<void> {
+    return this.post((game) => game.setBoardCover(bottom));
   }
 
   /** Go back to the view the last {@link fitBoard} left. */
-  async restoreView(): Promise<void> {
-    const game = await this.requireGame();
-    await game.restoreView();
+  restoreView(): Promise<void> {
+    return this.post((game) => game.restoreView());
   }
 
   /**
    * Move the view to `tile` at the same scale, sliding there unless `ease` is
    * false. Under `prefers-reduced-motion` the engine always jumps.
    */
-  async centerOn(tile: Tile, ease = true): Promise<void> {
-    const game = await this.requireGame();
-    await game.centerOn(tile, ease);
+  centerOn(tile: Tile, ease = true): Promise<void> {
+    return this.post((game) => game.centerOn(tile, ease));
   }
 
   /**
    * Let go of the destination menu: a step back, or out of it altogether.
    * Settles true when the engine kept the orders open.
    */
-  async dismissUnitAction(how: Dismissal): Promise<boolean> {
-    const game = await this.requireGame();
-    return await game.dismissUnitAction(how);
+  dismissUnitAction(how: Dismissal): Promise<boolean> {
+    return this.post((game) => game.dismissUnitAction(how));
   }
 
   /** Say which order the menu's caret is on, so an Unload row lights its tiles. */
-  async highlightUnitAction(index: number | null): Promise<void> {
-    const game = await this.requireGame();
-    await game.highlightUnitAction(index);
+  highlightUnitAction(index: number | null): Promise<void> {
+    return this.post((game) => game.highlightUnitAction(index));
   }
 
   /**
    * Put the board back after the server refused the command that was sent, so
    * the player adjusts and retries rather than starting the move again.
    */
-  async rejectPendingCommand(): Promise<void> {
-    const game = await this.requireGame();
-    await game.rejectPendingCommand();
+  rejectPendingCommand(): Promise<void> {
+    return this.post((game) => game.rejectPendingCommand());
   }
 
   /**
@@ -1149,3 +1285,21 @@ export class GameRunner {
 }
 
 const spawnWorker = createClientOnlyFn(spawnGameWorker);
+
+function ignore(): void {}
+
+/** A board the runner refused before numbering it. */
+function refusedBoard(error: Error): BoardHandle {
+  const accepted = Promise.reject(error);
+  accepted.catch(ignore);
+  return { ticket: 0, accepted, outcome: Promise.resolve({ kind: "refused", error }) };
+}
+
+/**
+ * The bytes of an archive read from a file, read on the page so that the
+ * board takes its place in the mailbox as it is asked for.
+ */
+async function replayBytes(source: File | FileSystemFileHandle): Promise<Uint8Array> {
+  const file = source instanceof File ? source : await source.getFile();
+  return new Uint8Array(await file.arrayBuffer());
+}

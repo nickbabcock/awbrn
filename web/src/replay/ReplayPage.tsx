@@ -55,9 +55,6 @@ async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
 /** The replay viewer for an AWBW .zip or AWBRN .json archive, read on this device. */
 export function ReplayPage() {
   const playerRoster = useGameStore((state) => state.playerRoster);
-  // The archive was read, but its board could not be loaded: no board opens
-  // to show the replay on, so the file's own notice says why.
-  const boardFailure = useGameStore((state) => state.boardFailure);
   const boardMap = useBoardMap();
   const isFogged = useGameStore((state) => state.replayFog);
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
@@ -88,8 +85,6 @@ export function ReplayPage() {
     if (!file) return;
     gameActions.setPlayerRoster(null);
     setReplayError(null);
-    // A failure of the last file's board is not this file's.
-    gameActions.forgetBoardFailure();
     setPlannerFile(null);
     const choice = ++fileChoices.current;
     // A file chosen while an archive loads takes the page over; the archive
@@ -129,11 +124,20 @@ export function ReplayPage() {
       .then((read) => {
         if (load === loadCount.current) setOutline(read);
       });
-    // A file chosen after this one owns the page: this one neither loads once
-    // it is superseded nor reports on its way out.
+    // A file chosen after this one owns the page: this one is not sent once
+    // it is superseded, and does not report on its way out.
     const isCurrent = () => choice === fileChoices.current;
     try {
-      await runner.loadReplay(file, isCurrent);
+      const board = runner.loadReplay(file);
+      // The archive was read, but its board could not be loaded: no board
+      // opens to show the replay on, so the file's own notice says why.
+      void board.outcome.then((outcome) => {
+        if (isCurrent() && outcome.kind === "failed") {
+          gameActions.setPlayerRoster(null);
+          setReplayError(outcome.reason);
+        }
+      });
+      await board.accepted;
     } catch (error) {
       if (!isCurrent()) return;
       gameActions.setPlayerRoster(null);
@@ -308,10 +312,10 @@ export function ReplayPage() {
           xstyle={styles.column}
         />
       ) : null}
-      {(replayError ?? boardFailure) ? (
+      {replayError ? (
         <ProblemBanner
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
-          description={replayError ?? boardFailure}
+          description={replayError}
           title="The replay could not be read"
           xstyle={styles.column}
         />

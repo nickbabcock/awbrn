@@ -57,6 +57,12 @@ export function useMapEditor({
   const [neutralPalette, setNeutralPalette] = useState<EditorPalette | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openedSource, setOpenedSource] = useState<MapEditorSource | null>(null);
+  /**
+   * The runner's number for the editor board this screen asked for last.
+   * Every command and save names it, and the engine refuses one for a board
+   * that is no longer the one asked for.
+   */
+  const board = useRef(0);
 
   useEffect(() => {
     runner.setEditorStateHandler((next) => setState(next));
@@ -70,9 +76,14 @@ export function useMapEditor({
     void Promise.resolve()
       .then(async () => {
         if (canceled) return;
-        if (source.document) await runner.openEditor(source.document);
-        else await runner.openBlankEditor(source.width, source.height);
-        if (!canceled) setOpenedSource(source);
+        const opened = source.document
+          ? runner.openEditor(source.document)
+          : runner.openBlankEditor(source.width, source.height);
+        board.current = opened.ticket;
+        void opened.outcome.then((outcome) => {
+          if (!canceled && outcome.kind === "failed") setError(outcome.reason);
+        });
+        if ((await opened.accepted) && !canceled) setOpenedSource(source);
       })
       .catch((cause: unknown) => {
         if (!canceled) setError(message(cause));
@@ -105,7 +116,7 @@ export function useMapEditor({
     (command: EditorCommand) => {
       sent.current += 1;
       const mine = sent.current;
-      runner.sendEditorCommand(command).then(
+      runner.sendEditorCommand(command, board.current).then(
         () => {
           if (mine === sent.current) setError(null);
         },
@@ -142,7 +153,7 @@ export function useMapEditor({
       [send],
     ),
     readDocument: useCallback(
-      (name: string, author: string) => runner.readEditorDocument(name, author),
+      (name: string, author: string) => runner.readEditorDocument(name, author, board.current),
       [runner],
     ),
   };

@@ -11,7 +11,6 @@ use crate::features::event_bus::{
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
-use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{
     BoardIndex, CarriedBy, Faction, FriendlyFactions, Fuel, GameMap, GraphicalHp, HasCargo, Unit,
@@ -23,6 +22,7 @@ use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 mod actions;
+pub mod feed;
 pub mod inspect;
 mod keyboard;
 mod live;
@@ -1193,12 +1193,12 @@ impl Plugin for PlayPlugin {
             .init_resource::<DestinationRefusals>()
             .init_resource::<ReplayAdvanceLock>()
             // A reading left open, and the position it was still to show, are
-            // of the last match: shown in the next, they would put its board
-            // on that one.
-            .init_match_resource::<review::BoardReview>()
-            .init_match_resource::<review::PendingReviewTransition>()
-            .add_message::<review::BoardReviewEntered>()
-            .add_message::<review::BoardReviewExited>()
+            // of the board read: shown on the next, even the same match's
+            // loaded again, they would put a moment the page has let go of on
+            // it. The steps sent for a board wait for it, and go with it.
+            .init_board_resource::<review::BoardReview>()
+            .init_board_resource::<review::PendingReviewTransition>()
+            .init_resource::<review::ReviewSteps>()
             .add_message::<UnitActionChosen>()
             .add_message::<crate::features::input::InspectTile>()
             .add_message::<UnitActionDismissed>()
@@ -1214,11 +1214,11 @@ impl Plugin for PlayPlugin {
             .add_systems(
                 Update,
                 (
-                    review::handle_board_review_entered,
-                    review::handle_board_review_exited,
+                    review::take_review_steps,
                     cleanup_play_selection.run_if(review::board_review_started),
                 )
                     .chain()
+                    .after(crate::loading::BoardLoad)
                     .before(PointerSet::Claim)
                     .before(crate::modes::replay::beats::follow_after_skimming)
                     .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
@@ -1400,7 +1400,7 @@ fn screen_anchor(projection: &BoardProjection<'_>, tile: Pos) -> Option<ScreenPo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loading::PendingLiveTransitions;
+    use crate::modes::play::feed::LiveFeed;
     use crate::modes::play::test_support::*;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use awvm::semantic::PlayerId;
@@ -1802,13 +1802,12 @@ mod tests {
             .for_player(&PlayerId::from("0"))
             .unwrap()
             .clone();
-        app.world_mut()
-            .insert_resource(PendingLiveTransitions(std::collections::VecDeque::from([
-                awvm::semantic::ObservedTransition {
-                    post: observation,
-                    events: Vec::new(),
-                },
-            ])));
+        let mut feed = LiveFeed::default();
+        feed.push_next(awvm::semantic::ObservedTransition {
+            post: observation,
+            events: Vec::new(),
+        });
+        app.world_mut().insert_resource(feed);
         app.update();
 
         assert_eq!(app.world().resource::<CommittedCommand>().0, Some(snapshot));

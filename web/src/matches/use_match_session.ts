@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import type { MatchBoardKey } from "#/engine/game_runner.ts";
-import { MatchSession, type SessionEngine } from "./match_session.ts";
+import { MatchSession, type SessionEngine, type SessionMatch } from "./match_session.ts";
 import type { MatchSessionState } from "./match_session_machine.ts";
 
 /**
@@ -11,13 +11,38 @@ import type { MatchSessionState } from "./match_session_machine.ts";
  */
 
 /**
- * The page's session, made once for the page. The page lends it the socket
- * and its sinks with {@link MatchSession.bind}, in an effect that takes them
- * back, so a StrictMode remount binds the same session again.
+ * The page's session, made once for the page. Every argument is read once,
+ * as the session is made: `fixed` is what the page knows of its match that
+ * the socket does not say (the army each seat sits in, and the fog), which
+ * holds for a page keyed by its match. A fresh object of the same contents
+ * each render is expected; a change of contents is a caller's mistake, and
+ * says so in development. The page lends the session the socket and its
+ * sinks with {@link MatchSession.bind}, in an effect that takes them back, so
+ * a StrictMode remount binds the same session again.
  */
-export function useMatchSession(engine: SessionEngine, board: MatchBoardKey): MatchSession {
-  const [session] = useState(() => new MatchSession(engine, board));
-  return session;
+export function useMatchSession(
+  engine: SessionEngine,
+  board: MatchBoardKey,
+  fixed: SessionMatch,
+): MatchSession {
+  const [made] = useState(() => ({
+    session: new MatchSession(engine, board, fixed),
+    fixed: sameMatch(fixed),
+  }));
+  const now = sameMatch(fixed);
+  useEffect(() => {
+    if (import.meta.env.DEV && now !== made.fixed) {
+      console.warn(
+        "useMatchSession: the match's players or fog changed under its page; the session keeps those it was made with.",
+      );
+    }
+  }, [made, now]);
+  return made.session;
+}
+
+/** What the session reads of `fixed`, as one comparable string. */
+function sameMatch({ players, isFogged }: SessionMatch): string {
+  return JSON.stringify({ players, isFogged });
 }
 
 /**

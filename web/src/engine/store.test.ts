@@ -56,17 +56,13 @@ describe("a board opening", () => {
     }
   });
 
-  it("forgets the last board for one that failed, and the failure for the next", () => {
-    const { failBoard } = useGameStore.getState().actions;
+  it("forgets the last board for one that failed, and holds no failure of its own", () => {
+    const { reset } = useGameStore.getState().actions;
     setBoardView(view);
     setCurrentDay(4);
-    failBoard("no map");
-    expect(useGameStore.getState()).toMatchObject({
-      boardFailure: "no map",
-      boardView: null,
-      currentDay: 1,
-    });
-    beginBoard({ keepView: false });
-    expect(useGameStore.getState().boardFailure).toBeNull();
+    reset();
+    expect(useGameStore.getState()).toMatchObject({ boardView: null, currentDay: 1 });
+    // Why is told to the page that asked for the board, and no other.
+    expect(useGameStore.getState()).not.toHaveProperty("boardFailure");
   });
 });

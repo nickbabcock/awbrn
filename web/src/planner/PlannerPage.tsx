@@ -146,9 +146,10 @@ export function PlannerPage() {
   const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const areaStrikes = useGameStore((state) => state.areaStrikes);
-  // The board was asked for, but its map did not load.
-  const boardFailure = useGameStore((state) => state.boardFailure);
-  // Why there is no board: it would not open, or would not load.
+  // Why there is no board: it would not open, or would not load. The map
+  // not loading is told to the request that asked for the board.
+  const [boardFailure, setBoardFailure] = useState<string | null>(null);
+  const boardsAsked = useRef(0);
   const noBoard = areaStrikes?.error ?? boardFailure;
   const plannerSelection = useGameStore((state) => state.plannerSelection);
   const productionOptions = useGameStore((state) => state.productionOptions);
@@ -447,9 +448,10 @@ export function PlannerPage() {
   async function openBoard() {
     if (!planner || !canOpenBoard) return;
     setError(null);
+    setBoardFailure(null);
     try {
       setIsBoardRequested(true);
-      await runner.loadMovePlanner(planner.data, {
+      const board = runner.loadMovePlanner(planner.data, {
         mapId: parsedMapId,
         firstPlayerId: Number(firstPlayerId),
         previewedPlayerId: previewedPlayerId === "" ? undefined : Number(previewedPlayerId),
@@ -457,6 +459,14 @@ export function PlannerPage() {
           seatSetup(player.playerId, seatFor(player.playerId), planner.summary.powerStarCharges),
         ),
       });
+      const asked = ++boardsAsked.current;
+      void board.outcome.then((outcome) => {
+        // A board asked for since owns the page's word on the board.
+        if (asked === boardsAsked.current && outcome.kind === "failed") {
+          setBoardFailure(outcome.reason);
+        }
+      });
+      await board.accepted;
       setBoardCount((count) => count + 1);
       setBoardMapId(parsedMapId);
       focus();

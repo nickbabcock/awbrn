@@ -65,6 +65,8 @@ fn test_app(mode: GameMode) -> App {
     app.add_message::<crate::features::input::TileClicked>();
     app.add_message::<crate::features::input::InspectTile>();
     app.add_message::<ReturnToTouchFloor>();
+    // The board the host numbered 0 on screen, and asked for last.
+    app.init_resource::<crate::loading::BoardLoading>();
     app.init_resource::<BoardIndex>();
     app.init_resource::<GameMap>();
     app.init_resource::<FriendlyFactions>();

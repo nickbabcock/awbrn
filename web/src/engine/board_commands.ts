@@ -22,8 +22,8 @@ export type BoardCommands = Pick<
   | "dismissUnitAction"
   | "highlightUnitAction"
   | "rejectPendingCommand"
-  | "enterBoardReview"
-  | "exitBoardReview"
+  | "reviewEnter"
+  | "reviewExit"
   | "replayStep"
   | "replayStepTurn"
   | "replaySeek"
@@ -37,7 +37,6 @@ export type BoardCommands = Pick<
   | "openView"
   | "centerOn"
   | "editorCommand"
-  | "leaveMatchBoard"
 >;
 
 /**
@@ -129,12 +128,14 @@ export function boardCommands(
       app.reject_pending_command();
       await shown();
     },
-    enterBoardReview: async () => {
-      app.enter_board_review();
+    // A step of a reading, for the board the page numbered `ticket`: the
+    // engine takes the steps in the order sent, on that board alone.
+    reviewEnter: async (ticket: number) => {
+      app.review_enter(ticket);
       await shown();
     },
-    exitBoardReview: async () => {
-      app.exit_board_review();
+    reviewExit: async (ticket: number) => {
+      app.review_exit(ticket);
       await shown();
     },
     replayStep: async (delta: number) => {
@@ -189,14 +190,10 @@ export function boardCommands(
       app.center_on(tile.x, tile.y, ease);
       await taken();
     },
-    editorCommand: async (command: EditorCommand) => {
-      app.editor_command(command);
-      await taken();
-    },
-    // The page drops what the last board says, by its generation, from
-    // the moment it asks.
-    leaveMatchBoard: async (generation: number) => {
-      app.leave_match_board(generation);
+    // Refused unless the board the page numbered `ticket` is the editor
+    // asked for last.
+    editorCommand: async (command: EditorCommand, ticket: number) => {
+      app.editor_command(command, ticket);
       await taken();
     },
   };

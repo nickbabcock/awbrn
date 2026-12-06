@@ -30,14 +30,14 @@ pub use features::event_bus::{
 pub use json_plugin::*;
 pub use loading::{
     BoardRequest, LiveMatch, LiveMatchPlayer, MapAssetPathResolver, MatchMap, MatchPlayers,
-    MovePlannerToLoad, PendingLiveTransitions, RequestedBoard, StaticAssetPathResolver,
-    request_board,
+    MovePlannerToLoad, RequestedBoard, StaticAssetPathResolver, request_board,
 };
 pub use modes::editor::{
     EditorArmy, EditorCommand, EditorCommandQueue, EditorSession, EditorStateChanged,
-    editor_document, editor_is_open,
+    editor_document, send_editor_command,
 };
 pub use modes::planner::{
     AreaStrikePreview, AreaStrikesPreviewed, PlannerAfterStrikes, PlannerEdit, PlannerLuck,
     PlannerSelectedUnit, PlannerSelectionChanged, PreviewedAreaStrike, StruckUnit,
 };
+pub use modes::play::feed::{LiveFeed, LiveFeedBoard, LiveFeedHeld, LiveFeedReport, LiveKey};

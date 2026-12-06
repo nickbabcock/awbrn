@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameEvent } from "#/wasm/awbrn_wasm.js";
-import { EventPost } from "./event_post.ts";
+import { EventPost, type BoardNews } from "./event_post.ts";
 
 const day = (day: number) => ({ type: "NewDay", day }) as GameEvent;
 const view = { type: "BoardView" } as GameEvent;
@@ -13,13 +13,17 @@ const failed = (generation: number) =>
 function page() {
   const batches: GameEvent[][] = [];
   const generations: number[] = [];
+  const told: BoardNews[] = [];
   const runs: (() => void)[] = [];
   const post = new EventPost(
-    (generation, events) =>
+    (news) =>
       new Promise<void>((resolve) =>
         runs.push(() => {
-          generations.push(generation);
-          batches.push(events);
+          told.push(news);
+          if ("board" in news) {
+            generations.push(news.board);
+            batches.push(news.events);
+          }
           resolve();
         }),
       ),
@@ -27,7 +31,7 @@ function page() {
   const runAll = () => {
     for (const run of runs.splice(0)) run();
   };
-  return { batches, generations, post, runAll, runs };
+  return { batches, generations, post, runAll, runs, told };
 }
 
 describe("EventPost", () => {
@@ -92,6 +96,73 @@ describe("EventPost", () => {
     runAll();
     await heard;
     expect(batches).toEqual([[view]]);
+  });
+
+  it("marks the board taken in order with the events, and drops what the last board says after", async () => {
+    const { post, runAll, told } = page();
+    post.post(day(2));
+    post.asked(3);
+    post.post(day(9));
+    post.post(view);
+    post.post(opened(3));
+    post.post(day(1));
+    await Promise.resolve();
+    runAll();
+    expect(told).toEqual([
+      { board: 0, events: [day(2)] },
+      { asked: 3 },
+      { board: 3, events: [opened(3), day(1)] },
+    ]);
+  });
+
+  it("hears a board that failed in place of the one asked for, and nothing between", async () => {
+    const { post, runAll, told } = page();
+    post.asked(2);
+    post.post(day(9));
+    post.post(failed(2));
+    post.post(day(1));
+    await Promise.resolve();
+    runAll();
+    expect(told).toEqual([{ asked: 2 }, { board: 2, events: [failed(2), day(1)] }]);
+  });
+
+  it("hears nothing more of a board left for none until the next opens", async () => {
+    const { post, runAll, told } = page();
+    post.post(opened(1));
+    post.asked(2);
+    post.post(day(9));
+    post.post(view);
+    post.asked(3);
+    post.post(opened(3));
+    await Promise.resolve();
+    runAll();
+    expect(told).toEqual([
+      { board: 1, events: [opened(1)] },
+      { asked: 2 },
+      { asked: 3 },
+      { board: 3, events: [opened(3)] },
+    ]);
+  });
+
+  it("says whether a number is newer than every board taken, which the worker asks first", () => {
+    const { post } = page();
+    expect(post.isNewest(1)).toBe(true);
+    post.asked(5);
+    expect(post.isNewest(4)).toBe(false);
+    expect(post.isNewest(5)).toBe(false);
+    expect(post.isNewest(6)).toBe(true);
+  });
+
+  it("settles a command once the page has run the mark of a board taken", async () => {
+    const { post, runAll } = page();
+    post.asked(1);
+    let settled = false;
+    const heard = post.heard().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    runAll();
+    await heard;
+    expect(settled).toBe(true);
   });
 
   it("settles even when the page could not be told", async () => {

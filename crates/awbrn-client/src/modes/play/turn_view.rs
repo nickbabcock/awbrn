@@ -13,7 +13,7 @@ use crate::features::camera::{
     frame_army, shows_a_place_whole,
 };
 use crate::features::whole_map::WholeMap;
-use crate::loading::PendingLiveTransitions;
+use crate::modes::play::feed::LiveFeed;
 use crate::modes::replay::beats::ReplayFollow;
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
@@ -205,7 +205,7 @@ pub(crate) struct BoardSight<'w> {
 #[derive(SystemParam)]
 pub(crate) struct StillShowing<'w> {
     lock: Res<'w, ReplayAdvanceLock>,
-    pending: Option<Res<'w, PendingLiveTransitions>>,
+    feed: Option<Res<'w, LiveFeed>>,
     follow: Option<Res<'w, ReplayFollow>>,
     camera: CameraFollowing<'w>,
 }
@@ -214,10 +214,7 @@ impl StillShowing<'_> {
     fn is_showing(&self) -> bool {
         self.lock.is_active()
             || self.camera.is_following()
-            || self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| !pending.0.is_empty())
+            || self.feed.as_ref().is_some_and(|feed| feed.ready() > 0)
             || self
                 .follow
                 .as_ref()
@@ -1228,18 +1225,18 @@ mod tests {
             }
         };
         let queued: StillToPlay = |app, still| {
-            let mut pending = app.world_mut().resource_mut::<PendingLiveTransitions>();
+            let mut feed = app.world_mut().resource_mut::<LiveFeed>();
             if still {
-                pending.push(any_transition());
+                feed.push_next(any_transition());
             } else {
-                pending.0.clear();
+                *feed = LiveFeed::default();
             }
         };
         let rows = [("a move playing", playing), ("a move queued", queued)];
         for (what, still) in rows {
             let mut app = turn_app();
             spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
-            app.init_resource::<PendingLiveTransitions>();
+            app.init_resource::<LiveFeed>();
             app.update();
             sent(&mut app);
 
@@ -1502,9 +1499,7 @@ mod tests {
     /// is not framed on the board they read, nor on the one they come back to.
     #[test]
     fn a_turn_waiting_when_review_begins_is_not_framed() {
-        use crate::modes::play::review::{
-            BoardReview, BoardReviewEntered, handle_board_review_entered,
-        };
+        use crate::modes::play::review::{BoardReview, ReviewStep, ask_review, take_review_steps};
         use bevy::ecs::system::RunSystemOnce;
 
         let mut app = turn_app();
@@ -1514,11 +1509,11 @@ mod tests {
 
         begin_turn(&mut app);
         app.init_resource::<BoardReview>()
-            .add_message::<BoardReviewEntered>();
-        app.world_mut().write_message(BoardReviewEntered);
-        app.world_mut()
-            .run_system_once(handle_board_review_entered)
-            .unwrap();
+            .init_resource::<crate::loading::BoardLoading>()
+            .init_resource::<crate::modes::play::review::ReviewSteps>()
+            .init_resource::<crate::modes::play::review::PendingReviewTransition>();
+        assert!(ask_review(app.world_mut(), 0, ReviewStep::Enter));
+        app.world_mut().run_system_once(take_review_steps).unwrap();
         // The board now shows an earlier moment, the unit where it stood then.
         let units: Vec<Entity> = app
             .world_mut()

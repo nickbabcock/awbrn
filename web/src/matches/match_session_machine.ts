@@ -1,3 +1,4 @@
+import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import { recordFalls, type ArmyFall } from "./components/army_falls.ts";
@@ -43,8 +44,9 @@ import { MAX_SUMMARY_SPAN } from "./seat_summaries.ts";
  * functions of the state (`sessionTurnLog`, `currentIndex`, ...).
  *
  * The state has three regions that move independently. The socket's
- * (`socket`) is what the connection did. The board's (`boardLoad`) is
- * whether the engine has a board to read. The review's (`review`) is a union
+ * (`socket`) is what the connection did. The board's (`boardLoad`, and
+ * `boardAsk`) is whether the engine has a board to read, and which board the
+ * session asked it for last. The review's (`review`) is a union
  * on its `phase`, so a combination the page never meant, as a moment on the
  * board while the board is live, cannot be said.
  */
@@ -138,18 +140,77 @@ export interface SocketHistory {
 
 /**
  * Whether the engine has the page's board to read:
- * - `ready`: it has one, or the one it is loading is the first.
+ * - `waiting`: no board has been taken yet. The keys wait for the first, as
+ *   the page says it is loading: a reading has no board to name until one is
+ *   asked for.
+ * - `ready`: the engine took the board asked for last. A board asked for in
+ *   its place, as after a reconnect, keeps it ready: steps name the board
+ *   asked for last, and the engine holds them for it.
  * - `failed`: the last load failed, and nothing is drawn to read.
  * - `reloading`: a board is loading in place of one that failed. The keys
- *   wait until it opens, or a step would take a board out of play that the
- *   new one replaces.
+ *   wait until the engine takes it, as for the first board: a step then
+ *   names the new board, which the engine holds it for until it opens.
  */
 export type BoardLoad =
+  | { status: "waiting" }
   | { status: "ready" }
   | { status: "failed"; words: string }
   | { status: "reloading" };
 
+const BOARD_WAITING: BoardLoad = { status: "waiting" };
+
 const BOARD_READY: BoardLoad = { status: "ready" };
+
+/** A match's board: the live match, or its map only, as a fogged match's watcher is sent. */
+export type BoardKind = "live" | "map";
+
+/**
+ * How a board the session asked for went, as the engine says: taken, and
+ * then how it ended.
+ */
+export type BoardEnd =
+  | { kind: "opened" }
+  | { kind: "superseded" }
+  | { kind: "failed"; words: string }
+  | { kind: "refused"; words: string };
+
+/**
+ * The board the session asked the engine for last. The session asks for
+ * each board itself, as the frame that sends it comes, or on Try again, and
+ * hears how it went by the engine's number for it: news of a board another
+ * has replaced since is passed over.
+ */
+export interface BoardAsk {
+  /** The engine's number for it, which a reading's steps name; null before any. */
+  ticket: number | null;
+  kind: BoardKind | null;
+  /** The kind of board on screen asked for again, as after a reconnect: its view stays. */
+  isAgain: boolean;
+  /** Where it stands: asked, taken by the engine, or how it ended. */
+  outcome: "asked" | "taken" | BoardEnd["kind"] | null;
+  /**
+   * The kind of board the engine took last, which the next of its kind
+   * keeps the view of. Null before one is taken, and after one fails.
+   */
+  shown: BoardKind | null;
+  /** How many boards opened at a fresh view: each opens on the player's army. */
+  openings: number;
+}
+
+const NO_BOARD_ASKED: BoardAsk = {
+  ticket: null,
+  kind: null,
+  isAgain: false,
+  outcome: null,
+  shown: null,
+  openings: 0,
+};
+
+/** A live board to ask for: the match as it stands after the action numbered `index`. */
+export interface LiveBoard {
+  observation: Observation;
+  index: number;
+}
 
 export interface MatchSessionState {
   socket: SocketHistory;
@@ -160,6 +221,7 @@ export interface MatchSessionState {
   /** The board the connection opened on, and the map. */
   initialBoard: InitialBoardMessage | null;
   boardLoad: BoardLoad;
+  boardAsk: BoardAsk;
   activeSlot: number | null;
   clock: MatchClockMessage | null;
   /**
@@ -226,7 +288,8 @@ export function createInitialSession(): MatchSessionState {
     viewerSlot: undefined,
     spectatorFogActive: null,
     initialBoard: null,
-    boardLoad: BOARD_READY,
+    boardLoad: BOARD_WAITING,
+    boardAsk: NO_BOARD_ASKED,
     activeSlot: null,
     clock: null,
     results: null,
@@ -268,12 +331,16 @@ export type SessionIntent =
   | { type: "stepsIdle" }
   | { type: "seeking"; isSeeking: boolean }
   | { type: "summariesAsked"; first: number; last: number }
-  /** The board could not be loaded, and why. */
+  /** The board could not even be asked for, and why. */
   | { type: "boardFailed"; words: string }
   /** Try again: a board is loading in place of the one that failed. */
   | { type: "boardReloading" }
-  /** A board the page loaded has opened. */
-  | { type: "boardLoaded" }
+  /** The session asked the engine for a board (`askBoard`), which numbered it `ticket`. */
+  | { type: "boardAsked"; ticket: number; kind: BoardKind; isAgain: boolean }
+  /** The engine took the board numbered `ticket`. */
+  | { type: "boardTaken"; ticket: number }
+  /** How the board numbered `ticket` ended. */
+  | { type: "boardEnded"; ticket: number; outcome: BoardEnd }
   | { type: "matchErrorDismissed" }
   | { type: "reviewErrorDismissed" }
   | { type: "resultOpened"; isOpen: boolean }
@@ -305,21 +372,21 @@ export interface SeenLiveAction {
 
 /** What an event asks of the world beyond the state, in order. */
 export type SessionEffect =
-  /** A connection's board came: a live one has the actions after it wait for it. */
-  | { type: "boardArrived"; message: InitialBoardMessage }
-  /** Put an action on the live board, which waits at the edge during a reading. */
-  | { type: "applyLive"; transition: ObservedTransition }
-  /** Show a moment of a reading. */
-  | { type: "showMoment"; transition: SeenAction }
-  /** Take the board out of play, and close the menus spelled against it. */
-  | { type: "enterReading" }
   /**
-   * End the reading and put the newest live board back on it, read once the
-   * engine has left the reading (`handBoardBack`).
+   * Hand the engine the action numbered `index`, which it plays on the live
+   * board once that board stands at the action before, waiting at the edge
+   * during a reading.
    */
-  | { type: "handBack" }
-  /** Let the engine go from a reading the connection took with it. */
-  | { type: "leaveReading" }
+  | { type: "applyLive"; index: number; transition: ObservedTransition }
+  /** Show a moment of a reading. */
+  | { type: "showMoment"; ticket: number; transition: SeenAction }
+  /** Take the board out of play, and close the menus spelled against it. */
+  | { type: "enterReading"; ticket: number }
+  /**
+   * End the reading: the engine plays what landed while it was read, and the
+   * board is the match as it stands.
+   */
+  | { type: "exitReading"; ticket: number }
   /** Put a refused order's unit back where it was picked up. */
   | { type: "restoreOrder" }
   | { type: "announce"; seen: SeenLiveAction }
@@ -329,7 +396,13 @@ export type SessionEffect =
    * as it says a seek nothing waits on.
    */
   | { type: "settleSeek"; seek: number }
-  | { type: "resetSeeks" };
+  | { type: "resetSeeks" }
+  /**
+   * Ask the engine for a board: the live match at `live`, or the map only.
+   * One a frame sends is asked for as the frame comes, before any action
+   * sent after it is handed over, so the engine takes them in that order.
+   */
+  | { type: "askBoard"; map: AwbrnMapDocument; live: LiveBoard | null; isAgain: boolean };
 
 export interface SessionStep {
   state: MatchSessionState;
@@ -492,13 +565,93 @@ function ignored(state: MatchSessionState): SessionStep {
 }
 
 /**
+ * The ask for a board: the live match at `live`, or the map only. The kind
+ * of board on screen asked for again keeps its view. The map only, sent
+ * again, as after a fogged match's watcher reconnects, has nothing new to
+ * draw, and is not asked for at all.
+ */
+function askFor(
+  state: MatchSessionState,
+  map: AwbrnMapDocument,
+  live: LiveBoard | null,
+): SessionEffect[] {
+  const isAgain = state.boardAsk.shown === (live === null ? "map" : "live");
+  return live === null && isAgain ? [] : [{ type: "askBoard", map, live, isAgain }];
+}
+
+/**
+ * A reading's step for the board asked for last, named by the engine's number
+ * for it as the reducer decides the step: a step decided before a board is
+ * asked for in its place names the board it was decided on. With no board
+ * asked for there is nothing to read or hand back, and no step.
+ */
+function onBoard(
+  state: MatchSessionState,
+  effect:
+    | { type: "enterReading" }
+    | { type: "exitReading" }
+    | { type: "showMoment"; transition: SeenAction },
+): SessionEffect[] {
+  const { ticket } = state.boardAsk;
+  return ticket === null ? [] : [{ ...effect, ticket }];
+}
+
+/**
+ * The board asked for last was taken: the next of its kind keeps its view,
+ * one opened afresh opens on the player's army, and one loaded in place of
+ * one that failed lets the keys go. Once for each board.
+ */
+function boardTaken(state: MatchSessionState, outcome: "taken" | "opened"): MatchSessionState {
+  const { boardAsk } = state;
+  if (boardAsk.outcome !== "asked") return { ...state, boardAsk: { ...boardAsk, outcome } };
+  return {
+    ...state,
+    // The first board, or one in place of one that failed, lets the keys go.
+    boardLoad:
+      state.boardLoad.status === "reloading" || state.boardLoad.status === "waiting"
+        ? BOARD_READY
+        : state.boardLoad,
+    boardAsk: {
+      ...boardAsk,
+      outcome,
+      shown: boardAsk.kind,
+      openings: boardAsk.isAgain ? boardAsk.openings : boardAsk.openings + 1,
+    },
+  };
+}
+
+/**
+ * The board could not be loaded, and why. Nothing is on screen to keep the
+ * view of, and a reading has no board left to hand back to: it ends, and so
+ * does every seek it had out.
+ */
+function boardFailed(state: MatchSessionState, words: string, boardAsk: BoardAsk): SessionStep {
+  const failed: MatchSessionState = {
+    ...state,
+    boardLoad: { status: "failed", words },
+    boardAsk: { ...boardAsk, shown: null },
+  };
+  const { review } = state;
+  switch (review.phase) {
+    case "live":
+      return { state: failed, effects: [] };
+    case "entering":
+    case "reading":
+    case "returning":
+      return { state: withReview(failed, LIVE), effects: [{ type: "resetSeeks" }] };
+    default:
+      return review satisfies never;
+  }
+}
+
+/**
  * The reading ended and the board goes back to play, with the newest live
  * board the page holds put on it.
  */
 function putBack(state: MatchSessionState): SessionStep {
   return {
     state: withReview(state, { phase: "live", returnDay: state.livePost?.turn.day ?? null }),
-    effects: [{ type: "handBack" }],
+    effects: onBoard(state, { type: "exitReading" }),
   };
 }
 
@@ -563,14 +716,14 @@ function liveAction(
       liveIndex: index,
       pending: settleOrders(state, transition.post),
     },
-    // A board that failed has nothing to put the action on: the board loaded
-    // in its place is the live board as it stands, the action included. One
-    // loading again takes it: the runner holds it, and drops it as the
-    // reload's baseline, read in the same tick, already has it.
+    // Handed over to the engine, which plays it on the board that stands at
+    // the action before it. A failed board takes none: the board loaded in
+    // its place, on Try again, is the live board as it stands, so it holds
+    // them already, and the engine need not keep them meanwhile.
     effects:
       state.boardLoad.status === "failed"
         ? [announce]
-        : [announce, { type: "applyLive", transition }],
+        : [announce, { type: "applyLive", index, transition }],
   };
 }
 
@@ -641,7 +794,10 @@ function reviewAnswered(
       readPost: { index: message.index, post: observation },
     },
     effects: [
-      { type: "showMoment", transition: transition ?? { post: observation, events: [] } },
+      ...onBoard(state, {
+        type: "showMoment",
+        transition: transition ?? { post: observation, events: [] },
+      }),
       { type: "settleSeek", seek: message.seek },
     ],
   };
@@ -724,7 +880,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
     case "initialBoard": {
       // A board sent afresh, on a connection or a hotseat handoff: what the
       // page measures the next action against and counts it on from. The
-      // page loads it, in place of one that failed too.
+      // engine is asked for it as it comes, in place of one that failed too.
       const opening = event.gameState?.observation ?? null;
       const next: MatchSessionState = {
         ...state,
@@ -735,11 +891,18 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
         liveIndex: event.gameState?.latestIndex ?? null,
         falls: opening ? recordFalls(state.falls, opening, true) : state.falls,
       };
-      const arrived: SessionEffect = { type: "boardArrived", message: event };
+      const ask = askFor(
+        next,
+        event.map,
+        event.gameState && {
+          observation: event.gameState.observation,
+          index: event.gameState.latestIndex,
+        },
+      );
       const { review } = state;
       switch (review.phase) {
         case "live":
-          return step(next, [arrived]);
+          return step(next, ask);
         case "entering":
         case "reading":
         case "returning":
@@ -750,8 +913,8 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
           // the new board comes.
           return step(withReview(next, LIVE), [
             { type: "resetSeeks" },
-            { type: "leaveReading" },
-            arrived,
+            ...onBoard(state, { type: "exitReading" }),
+            ...ask,
           ]);
         default:
           return review satisfies never;
@@ -837,7 +1000,9 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
       if (isOpen || !isConnected(state)) return step({ ...state, socket });
       // A connection that dropped took the reading with it, and every
       // question out on it: the board is rebuilt from the snapshot the next
-      // connection opens with, which asks for the outline again.
+      // connection opens with, which asks for the outline again. With no
+      // reading, the engine has nothing to give back.
+      const isReading = state.review.phase !== "live";
       return step(
         {
           ...state,
@@ -847,9 +1012,9 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
           outlineStatus: "unasked",
           isToldAsking: false,
           // A drop is no return to live: nothing is said of the day.
-          review: state.review.phase === "live" ? state.review : LIVE,
+          review: isReading ? LIVE : state.review,
         },
-        [{ type: "resetSeeks" }, { type: "leaveReading" }],
+        [{ type: "resetSeeks" }, ...(isReading ? onBoard(state, { type: "exitReading" }) : [])],
       );
     }
     case "orderSent":
@@ -893,7 +1058,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
               isSeeking: false,
               heldStep: null,
             }),
-            [{ type: "enterReading" }],
+            onBoard(state, { type: "enterReading" }),
           );
         case "entering":
         case "reading":
@@ -950,33 +1115,60 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
       for (let index = event.first; index <= event.last; index += 1) toldAsked.add(index);
       return step({ ...state, toldAsked, isToldAsking: true });
     }
-    case "boardFailed": {
-      const failed: MatchSessionState = {
-        ...state,
-        boardLoad: { status: "failed", words: event.words },
+    case "boardFailed":
+      // The ask itself threw, so no board is numbered: news of the board
+      // asked for before is passed over.
+      return boardFailed(state, event.words, {
+        ...state.boardAsk,
+        ticket: null,
+        outcome: "refused",
+      });
+    case "boardReloading": {
+      // The live board as it stands, every action since included: they had
+      // no board to go on. The engine drops what it still held for the
+      // failed board up to the number it stands at, and plays what came after.
+      const { initialBoard } = state;
+      if (state.boardLoad.status !== "failed" || initialBoard === null) return ignored(state);
+      const { gameState } = initialBoard;
+      const live = gameState && {
+        observation: boardToLoad(state) ?? gameState.observation,
+        index: state.liveIndex ?? gameState.latestIndex,
       };
-      const { review } = state;
-      switch (review.phase) {
-        case "live":
-          return step(failed);
-        case "entering":
-        case "reading":
-        case "returning":
-          // The board the reading was on is gone, and nothing is left to
-          // hand back to: the reading ends, and so does every seek it had out.
-          return step(withReview(failed, LIVE), [{ type: "resetSeeks" }]);
+      const next: MatchSessionState = { ...state, boardLoad: { status: "reloading" } };
+      return step(next, askFor(next, initialBoard.map, live));
+    }
+    case "boardAsked":
+      return step({
+        ...state,
+        boardAsk: {
+          ...state.boardAsk,
+          ticket: event.ticket,
+          kind: event.kind,
+          isAgain: event.isAgain,
+          outcome: "asked",
+        },
+      });
+    case "boardTaken":
+      // Once, and only for the board asked for last: one that opened first
+      // has been taken already.
+      return event.ticket === state.boardAsk.ticket && state.boardAsk.outcome === "asked"
+        ? step(boardTaken(state, "taken"))
+        : ignored(state);
+    case "boardEnded": {
+      if (event.ticket !== state.boardAsk.ticket) return ignored(state);
+      const { outcome } = event;
+      switch (outcome.kind) {
+        case "opened":
+          return step(boardTaken(state, "opened"));
+        case "superseded":
+          return step({ ...state, boardAsk: { ...state.boardAsk, outcome: "superseded" } });
+        case "failed":
+        case "refused":
+          return boardFailed(state, outcome.words, { ...state.boardAsk, outcome: outcome.kind });
         default:
-          return review satisfies never;
+          return outcome satisfies never;
       }
     }
-    case "boardReloading":
-      return state.boardLoad.status === "failed"
-        ? step({ ...state, boardLoad: { status: "reloading" } })
-        : ignored(state);
-    case "boardLoaded":
-      return state.boardLoad.status === "reloading"
-        ? step({ ...state, boardLoad: BOARD_READY })
-        : ignored(state);
     case "matchErrorDismissed":
       return step({ ...state, matchError: null });
     case "reviewErrorDismissed":

@@ -1,8 +1,10 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { LatestSeek, type LatestSeekOptions } from "#/components/latest_seek.ts";
-import type { MatchBoardKey } from "#/engine/game_runner.ts";
+import type { BoardHandle, BoardOutcome, MatchBoardKey } from "#/engine/game_runner.ts";
+import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
+import type { MatchPlayers } from "#/wasm/awbrn_wasm.js";
 import type {
   MatchSocketStop,
   MatchWebSocketMessage,
@@ -10,7 +12,7 @@ import type {
   PlayerCommand,
   ReviewRequest,
 } from "./match_protocol.ts";
-import { boardArrived, handBoardBack, stepTarget } from "./match_review.ts";
+import { stepTarget } from "./match_review.ts";
 import {
   createInitialSession,
   currentIndex,
@@ -22,6 +24,7 @@ import {
   reduceSession,
   reviewPosition,
   summariesQuestion,
+  type BoardEnd,
   type MatchSessionState,
   type ReviewSeek,
   type SeenLiveAction,
@@ -50,13 +53,36 @@ const REVIEW_SEEKS: LatestSeekOptions<ReviewSeek> = {
   overlaps: (seek) => seek.isScrub && seek.index !== null,
 };
 
-/** What the session drives: the board, by the page's key on it. */
+/**
+ * What the session drives: the board, by the page's key on it. The session
+ * holds the page's claim on the board and asks for each board itself. The
+ * engine holds the match's moves by their number and plays each on the board
+ * once, in order, and takes a reading's steps in the order sent.
+ */
 export interface SessionEngine {
-  expectBaseline(board: MatchBoardKey): void;
-  applyLiveTransition(board: MatchBoardKey, transition: ObservedTransition): Promise<void>;
-  applyReviewState(board: MatchBoardKey, transition: unknown): Promise<void>;
-  enterBoardReview(board: MatchBoardKey): Promise<void>;
-  exitBoardReview(board: MatchBoardKey): Promise<void>;
+  claimBoard(board: MatchBoardKey): void;
+  loadLiveMatch(
+    board: MatchBoardKey,
+    map: AwbrnMapDocument,
+    players: MatchPlayers,
+    observation: unknown,
+    index: number,
+    keepView?: boolean,
+  ): BoardHandle;
+  loadMatchMap(
+    board: MatchBoardKey,
+    map: AwbrnMapDocument,
+    players: MatchPlayers,
+    isUnseen?: boolean,
+  ): BoardHandle;
+  applyLiveTransition(
+    board: MatchBoardKey,
+    index: number,
+    transition: ObservedTransition,
+  ): Promise<void>;
+  applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void>;
+  enterBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
+  exitBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
   rejectPendingCommand(): Promise<void>;
 }
 
@@ -68,6 +94,36 @@ export interface SessionPorts {
   closeMenus: () => void;
   /** Say an action that landed. */
   announce: (seen: SeenLiveAction) => void;
+}
+
+/**
+ * What the session cannot know of the match from its socket, and asks each
+ * board with: the page is the match's, so they hold for the session's life.
+ */
+export interface SessionMatch {
+  /** The army each seat sits in. */
+  players: MatchPlayers;
+  /** Whether the match is fogged: its watcher is sent the map only, drawn wholly in fog. */
+  isFogged: boolean;
+}
+
+/** How a board ended, as the session's state says it. */
+function boardEnd(outcome: BoardOutcome): BoardEnd {
+  switch (outcome.kind) {
+    case "opened":
+    case "superseded":
+      return { kind: outcome.kind };
+    case "failed":
+      return { kind: "failed", words: outcome.reason };
+    case "refused":
+      return { kind: "refused", words: reasonOf(outcome.error) };
+    default:
+      return outcome satisfies never;
+  }
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : "The engine did not report a reason.";
 }
 
 const UNBOUND: SessionPorts = {
@@ -104,6 +160,7 @@ export class MatchSession {
   constructor(
     private readonly engine: SessionEngine,
     private readonly board: MatchBoardKey,
+    private readonly match: SessionMatch,
   ) {
     this.seeks = new LatestSeek<ReviewSeek>(
       (target, id) => this.sendSeek(target, id),
@@ -115,6 +172,15 @@ export class MatchSession {
   /** The state as it stands. */
   getState(): MatchSessionState {
     return this.state;
+  }
+
+  /**
+   * Take the board for the page, before it first paints: until its own board
+   * comes, the page shows none, rather than the last match's. A board asked
+   * for takes it too, whichever comes first.
+   */
+  claim(): void {
+    this.engine.claimBoard(this.board);
   }
 
   /** Lend the session the socket and the page's sinks; returns the release. */
@@ -312,19 +378,12 @@ export class MatchSession {
     this.dispatch({ type: "resultOpened", isOpen });
   }
 
-  /** The board the page loaded could not be drawn, and why. */
-  boardFailed(words: string): void {
-    this.dispatch({ type: "boardFailed", words });
-  }
-
-  /** Try again: a board is loading in place of the one that failed. */
+  /**
+   * Try again: the live board as it stands is asked for in place of the one
+   * that failed, and the keys wait until it opens.
+   */
   reloadBoard(): void {
     this.dispatch({ type: "boardReloading" });
-  }
-
-  /** A board the page loaded has opened. */
-  boardLoaded(): void {
-    this.dispatch({ type: "boardLoaded" });
   }
 
   private isOnTurn(): boolean {
@@ -451,43 +510,79 @@ export class MatchSession {
     if (target === null || this.seeks.newest === null) this.dispatch({ type: "stepsIdle" });
   }
 
+  /**
+   * Ask the engine for a board, and hear how it went by its number. A call
+   * that throws is said as the board failing, so the event it came from runs
+   * its course and the store still hears it.
+   */
+  private askBoard({ map, live, isAgain }: Extract<SessionEffect, { type: "askBoard" }>): void {
+    const { engine, board, match } = this;
+    let handle: BoardHandle;
+    try {
+      handle =
+        live === null
+          ? // No board comes with the map only for somebody watching a
+            // fogged match, who sees no tile of it: it is drawn wholly in fog.
+            engine.loadMatchMap(board, map, match.players, match.isFogged)
+          : engine.loadLiveMatch(board, map, match.players, live.observation, live.index, isAgain);
+    } catch (error) {
+      console.error("Error loading match map:", error);
+      this.dispatch({ type: "boardFailed", words: reasonOf(error) });
+      return;
+    }
+    const { ticket } = handle;
+    this.dispatch({ type: "boardAsked", ticket, kind: live === null ? "map" : "live", isAgain });
+    void handle.accepted.then(
+      (isTaken) => {
+        if (isTaken) this.dispatch({ type: "boardTaken", ticket });
+      },
+      // Said by the outcome, as the board refused.
+      () => {},
+    );
+    void handle.outcome.then((outcome) => {
+      if (outcome.kind === "refused") console.error("Error loading match map:", outcome.error);
+      this.dispatch({ type: "boardEnded", ticket, outcome: boardEnd(outcome) });
+    });
+  }
+
   private run(effect: SessionEffect): void {
     const { engine, board } = this;
     switch (effect.type) {
-      case "boardArrived":
-        boardArrived(engine, board, effect.message);
-        return;
       case "applyLive":
-        void engine.applyLiveTransition(board, effect.transition).catch((error: unknown) => {
-          console.error("Error applying a live transition:", error);
-        });
+        void engine
+          .applyLiveTransition(board, effect.index, effect.transition)
+          .catch((error: unknown) => {
+            console.error("Error applying a live transition:", error);
+          });
         return;
+      case "askBoard":
+        this.askBoard(effect);
+        return;
+      // Each step names the board the reducer decided it on. A step the
+      // engine refuses, as one for a board another asked for since has
+      // replaced, is said as the reading failing, as any other step that
+      // could not be taken.
       case "showMoment":
-        void engine.applyReviewState(board, effect.transition).catch((error: unknown) => {
-          console.error("Error showing a reviewed position:", error);
-          this.dispatch({ type: "readingFailed" });
-        });
+        void engine
+          .applyReviewState(board, effect.ticket, effect.transition)
+          .catch((error: unknown) => {
+            console.error("Error showing a reviewed position:", error);
+            this.dispatch({ type: "readingFailed" });
+          });
         return;
       case "enterReading":
         this.ports.closeMenus();
-        void engine.enterBoardReview(board).catch((error: unknown) => {
+        void engine.enterBoardReview(board, effect.ticket).catch((error: unknown) => {
           console.error("Error taking the board out of play:", error);
+          this.dispatch({ type: "readingFailed" });
         });
         return;
-      case "handBack":
-        // The live board is read once the engine has left the reading: an
-        // action that landed on the way has gone on the board already, and
-        // the board this effect was made with would undo it.
-        handBoardBack(engine, board, () => this.state.livePost).catch((error: unknown) => {
+      case "exitReading":
+        // The engine plays what landed during the reading, and puts the
+        // newest live board it holds on: what the page was sent, it was sent.
+        void engine.exitBoardReview(board, effect.ticket).catch((error: unknown) => {
           console.error("Error returning to the live match:", error);
           this.dispatch({ type: "handBackFailed" });
-        });
-        return;
-      case "leaveReading":
-        // A board left under review holds the live match at the edge, so the
-        // next connection's own board would wait there rather than be played.
-        void engine.exitBoardReview(board).catch((error: unknown) => {
-          console.error("Error giving the board back after a dropped connection:", error);
         });
         return;
       case "restoreOrder":

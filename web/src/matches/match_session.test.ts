@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { shallow } from "zustand/vanilla/shallow";
-import type { MatchBoardKey } from "#/engine/game_runner.ts";
+import type { BoardHandle, BoardOutcome, MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedEvent } from "#/wasm/awbrn_server.js";
 import type {
   InitialBoardMessage,
@@ -28,6 +28,8 @@ import {
   REVIEW_UNREACHABLE,
   reviewPosition,
   summariesQuestion,
+  type BoardEnd,
+  type BoardKind,
   type MatchSessionState,
   type ReviewState,
   type SessionEffect,
@@ -119,11 +121,21 @@ function after(events: SessionEvent[], from: MatchSessionState = createInitialSe
   return { state, effects };
 }
 
-/** A seat connected on an open socket, with the outline `length` long. */
+/** The session asked for board 1, and the engine took it. */
+const BOARD_ONE: SessionEvent[] = [
+  { type: "boardAsked", ticket: 1, kind: "live", isAgain: false },
+  { type: "boardTaken", ticket: 1 },
+];
+
+/**
+ * A seat connected on an open socket, with the outline `length` long, on the
+ * board numbered 1, which the engine took.
+ */
 function seated(length = 1): MatchSessionState {
   return after([
     OPENED,
     opening(),
+    ...BOARD_ONE,
     { type: "connected", slotIndex: 0 },
     { type: "outlineAsked" },
     {
@@ -370,34 +382,37 @@ describe("a reading, phase by phase", () => {
     ["live", "answered", "live", ["settleSeek"]],
     ["entering", "answered", "reading", ["showMoment", "settleSeek"]],
     ["reading", "answered", "reading", ["showMoment", "settleSeek"]],
-    ["returning", "answered", "live", ["handBack", "settleSeek"]],
-    ["returningBare", "answered", "live", ["handBack", "settleSeek"]],
+    ["returning", "answered", "live", ["exitReading", "settleSeek"]],
+    ["returningBare", "answered", "live", ["exitReading", "settleSeek"]],
     ["live", "fogged", "live", ["settleSeek"]],
     ["entering", "fogged", "entering", ["resetSeeks"]],
     ["reading", "fogged", "reading", ["resetSeeks"]],
     ["returning", "fogged", "reading", ["resetSeeks"]],
     ["returningBare", "fogged", "entering", ["resetSeeks"]],
     ["live", "refused", "live", []],
-    ["entering", "refused", "live", ["handBack"]],
+    ["entering", "refused", "live", ["exitReading"]],
     ["reading", "refused", "reading", []],
-    ["returning", "refused", "live", ["handBack"]],
+    ["returning", "refused", "live", ["exitReading"]],
     ["entering", "refusedAnswerComing", "entering", []],
     ["reading", "refusedAnswerComing", "reading", []],
     ["returning", "refusedAnswerComing", "returning", []],
-    ["live", "dropped", "live", ["resetSeeks", "leaveReading"]],
-    ["entering", "dropped", "live", ["resetSeeks", "leaveReading"]],
-    ["reading", "dropped", "live", ["resetSeeks", "leaveReading"]],
-    ["returning", "dropped", "live", ["resetSeeks", "leaveReading"]],
+    // Nothing is read, so nothing is given back (CR 4819154971).
+    ["live", "dropped", "live", ["resetSeeks"]],
+    ["entering", "dropped", "live", ["resetSeeks", "exitReading"]],
+    ["reading", "dropped", "live", ["resetSeeks", "exitReading"]],
+    ["returning", "dropped", "live", ["resetSeeks", "exitReading"]],
     ["live", "failed", "live", []],
     ["entering", "failed", "live", ["resetSeeks"]],
     ["reading", "failed", "live", ["resetSeeks"]],
     ["returning", "failed", "live", ["resetSeeks"]],
     ["returningBare", "failed", "live", ["resetSeeks"]],
-    ["live", "handoff", "live", ["boardArrived"]],
-    ["entering", "handoff", "live", ["resetSeeks", "leaveReading", "boardArrived"]],
-    ["reading", "handoff", "live", ["resetSeeks", "leaveReading", "boardArrived"]],
-    ["returning", "handoff", "live", ["resetSeeks", "leaveReading", "boardArrived"]],
-    ["returningBare", "handoff", "live", ["resetSeeks", "leaveReading", "boardArrived"]],
+    // The new board is asked for as it comes, once the last seat's reading
+    // has let the old one go.
+    ["live", "handoff", "live", ["askBoard"]],
+    ["entering", "handoff", "live", ["resetSeeks", "exitReading", "askBoard"]],
+    ["reading", "handoff", "live", ["resetSeeks", "exitReading", "askBoard"]],
+    ["returning", "handoff", "live", ["resetSeeks", "exitReading", "askBoard"]],
+    ["returningBare", "handoff", "live", ["resetSeeks", "exitReading", "askBoard"]],
   ];
   it.each(rows)("%s, %s: goes to %s, doing %j", (phase, event, next, effects) => {
     const step = reduceSession(phases[phase](), events[event]);
@@ -460,7 +475,7 @@ describe("a reading, phase by phase", () => {
     expect(held.review).toMatchObject({ phase: "returning", heldStep: { delta: -1 } });
     const { state, effects } = after([events.answered], held);
     expect(state.review).toEqual({ phase: "live", returnDay: 4 });
-    expect(effects.map((effect) => effect.type)).toEqual(["handBack", "settleSeek"]);
+    expect(effects.map((effect) => effect.type)).toEqual(["exitReading", "settleSeek"]);
   });
 
   it("puts the day of the board it went back to on the live phase, and a drop no day", () => {
@@ -487,7 +502,7 @@ describe("a connection that drops", () => {
     expect(state.outline).toBeNull();
     expect(state.outlineStatus).toBe("unasked");
     expect(state.pending.endTurn).toBe(false);
-    expect(effects.map((effect) => effect.type)).toContain("leaveReading");
+    expect(effects.map((effect) => effect.type)).toContain("exitReading");
     expect(effects.map((effect) => effect.type)).toContain("resetSeeks");
   });
 });
@@ -532,7 +547,7 @@ describe("the connection the page shows", () => {
       [{ type: "socket", status: "error", stopped: null }],
       reading(seated(4), 3),
     );
-    expect(dropped.effects.map((effect) => effect.type)).toEqual(["resetSeeks", "leaveReading"]);
+    expect(dropped.effects.map((effect) => effect.type)).toEqual(["resetSeeks", "exitReading"]);
     // The close that follows an error, and a stop said after it, ask nothing more.
     const { effects } = after([DROPPED, stopped("failed")], dropped.state);
     expect(effects).toEqual([]);
@@ -545,14 +560,26 @@ describe("the connection the page shows", () => {
     );
     expect(state.review.phase).toBe("live");
     expect(state.pending.endTurn).toBe(false);
-    expect(effects.map((effect) => effect.type)).toEqual(["resetSeeks", "leaveReading"]);
+    expect(effects.map((effect) => effect.type)).toEqual(["resetSeeks", "exitReading"]);
   });
 });
 
-describe("a board the engine could not load", () => {
-  const failed: SessionEvent = { type: "boardFailed", words: "no board" };
+describe("a board the session asks for", () => {
+  const asked = (ticket: number, kind: BoardKind = "live", isAgain = false): SessionEvent => ({
+    type: "boardAsked",
+    ticket,
+    kind,
+    isAgain,
+  });
+  const taken = (ticket: number): SessionEvent => ({ type: "boardTaken", ticket });
+  const ended = (ticket: number, outcome: BoardEnd): SessionEvent => ({
+    type: "boardEnded",
+    ticket,
+    outcome,
+  });
+  // A seat's board is the one numbered 1, which the engine took.
+  const failed = ended(1, { kind: "failed", words: "no board" });
   const reloading: SessionEvent = { type: "boardReloading" };
-  const loaded: SessionEvent = { type: "boardLoaded" };
 
   it("ends a reading, which has no board left to hand back to", () => {
     const { state, effects } = after([failed], reading(seated(3), 2));
@@ -567,56 +594,159 @@ describe("a board the engine could not load", () => {
     expect(effects).toEqual([]);
   });
 
-  it("takes in each action without putting it on a board, so the next board is the newest", () => {
+  it("hands the engine no action while the board has failed, and takes it in, so the next board is the newest", () => {
     const down = after([failed], seated(1)).state;
     const { state, effects } = after([update(1, { post: board(2) })], down);
+    // The board loaded in its place, on Try again, already shows it.
     expect(effects.map((effect) => effect.type)).toEqual(["announce"]);
     expect(boardToLoad(state)).toEqual(board(2));
     expect(state.liveIndex).toBe(1);
   });
 
+  it("asks on Try again for the live board as it stands, at a fresh view", () => {
+    const down = after([failed, update(1, { post: board(2) })], seated(1)).state;
+    const { state, effects } = after([reloading], down);
+    expect(state.boardLoad).toEqual({ status: "reloading" });
+    expect(effects).toEqual([
+      {
+        type: "askBoard",
+        map: down.initialBoard!.map,
+        live: { observation: board(2), index: 1 },
+        isAgain: false,
+      },
+    ]);
+  });
+
   it("puts an action on the board again once one is loading in its place", () => {
-    const again = after([failed, reloading], seated(1)).state;
+    const again = after([failed, reloading, asked(2)], seated(1)).state;
     const { effects } = after([update(1)], again);
     expect(effects.map((effect) => effect.type)).toEqual(["announce", "applyLive"]);
   });
 
-  it("offers no reading from the failure until the board loaded in its place opens", () => {
+  it("offers no reading from the failure until the board loaded in its place is taken", () => {
     const down = after([failed], seated(3)).state;
     expect(reduceSession(down, { type: "readingBegun" }).state).toBe(down);
     expect(isReviewBusy(down)).toBe(true);
 
-    const again = after([reloading], down).state;
+    const again = after([reloading, asked(2)], down).state;
     expect(boardFailure(again)).toBeNull();
     expect(hasBoard(again)).toBe(false);
     expect(isReviewBusy(again)).toBe(true);
     expect(reduceSession(again, { type: "readingBegun" }).state).toBe(again);
 
-    const open = after([loaded], again).state;
+    const open = after([taken(2)], again).state;
     expect(hasBoard(open)).toBe(true);
     expect(isReviewBusy(open)).toBe(false);
     expect(reduceSession(open, { type: "readingBegun" }).state.review.phase).toBe("entering");
   });
 
-  it("hears a board open, or a try again, only after a failure", () => {
+  it("hears a board taken, or a try again, only after a failure", () => {
     const ready = seated(3);
-    expect(reduceSession(ready, loaded).state).toBe(ready);
+    expect(reduceSession(ready, taken(1)).state).toBe(ready);
     expect(reduceSession(ready, reloading).state).toBe(ready);
     const down = after([failed], ready).state;
-    expect(reduceSession(down, loaded).state).toBe(down);
+    expect(reduceSession(down, taken(1)).state).toBe(down);
   });
 
   it("loads a board sent afresh in place of one that failed", () => {
     const down = after([failed], seated(3)).state;
-    const sent = after([opening()], down).state;
+    const { state: sent, effects } = after([opening()], down);
     expect(sent.boardLoad).toEqual({ status: "reloading" });
-    expect(after([loaded], sent).state.boardLoad).toEqual({ status: "ready" });
+    // Nothing is on screen to keep the view of.
+    expect(effects).toMatchObject([{ type: "askBoard", isAgain: false }]);
+    expect(after([asked(2), taken(2)], sent).state.boardLoad).toEqual({ status: "ready" });
   });
 
-  it("over its socket, asks the host nothing for a key pressed meanwhile", () => {
+  it("keeps the view of the kind of board on screen sent again, and asks nothing for the map only sent again", () => {
+    expect(after([opening()], seated(3)).effects).toMatchObject([
+      { type: "askBoard", isAgain: true },
+    ]);
+
+    const watched = after([OPENED, opening(null), asked(1, "map"), taken(1)]).state;
+    expect(after([opening(null)], watched).effects).toEqual([]);
+    // A live board in its place is no board on screen.
+    expect(after([opening()], watched).effects).toMatchObject([
+      { type: "askBoard", isAgain: false },
+    ]);
+  });
+
+  it("passes over news of a board another asked for since has replaced", () => {
+    const replaced = after([asked(2)], seated(3)).state;
+    expect(reduceSession(replaced, failed).state).toBe(replaced);
+    expect(reduceSession(replaced, taken(1)).state).toBe(replaced);
+    expect(reduceSession(replaced, ended(1, { kind: "opened" })).state).toBe(replaced);
+    const superseded = after([ended(2, { kind: "superseded" })], replaced).state;
+    expect(superseded.boardAsk).toMatchObject({ ticket: 2, outcome: "superseded" });
+    expect(hasBoard(superseded)).toBe(true);
+  });
+
+  it("counts a board opened at a fresh view once, and none whose view stays", () => {
+    const start = seated(3);
+    expect(start.boardAsk.openings).toBe(1);
+    const kept = after(
+      [asked(2, "live", true), taken(2), ended(2, { kind: "opened" })],
+      start,
+    ).state;
+    expect(kept.boardAsk).toMatchObject({ openings: 1, outcome: "opened", shown: "live" });
+    // The engine's word that it opened may come before the word it took it.
+    const fresh = after([asked(3), ended(3, { kind: "opened" }), taken(3)], kept).state;
+    expect(fresh.boardAsk).toMatchObject({ openings: 2, outcome: "opened" });
+  });
+
+  it("says a board the engine refused as failing, and forgets the board on screen", () => {
+    const { state } = after(
+      [asked(2), ended(2, { kind: "refused", words: "no worker" })],
+      seated(3),
+    );
+    expect(boardFailure(state)).toBe("no worker");
+    expect(state.boardAsk).toMatchObject({ ticket: 2, outcome: "refused", shown: null });
+  });
+
+  it("waits for the first board before any reading, as the page says it is loading", () => {
+    const open = after([OPENED, { type: "connected", slotIndex: 0 }]).state;
+    expect(open.boardLoad).toEqual({ status: "waiting" });
+    expect(hasBoard(open)).toBe(false);
+    expect(isReviewBusy(open)).toBe(true);
+    expect(reduceSession(open, { type: "readingBegun" }).state).toBe(open);
+    // Asked for, not yet taken: still waiting.
+    const asked = after([opening(), BOARD_ONE[0]!], open).state;
+    expect(hasBoard(asked)).toBe(false);
+    expect(hasBoard(after([BOARD_ONE[1]!], asked).state)).toBe(true);
+  });
+
+  it("hands nothing back for a connection dropped before any board was asked for", () => {
+    const { effects } = after([DROPPED], after([OPENED]).state);
+    expect(effects).toEqual([{ type: "resetSeeks" }]);
+  });
+
+  it("names, on a reading's step, the board it was decided on, not one asked for after", () => {
+    const { effects } = after([opening()], reading(seated(3), 2));
+    expect(effects).toEqual([
+      { type: "resetSeeks" },
+      { type: "exitReading", ticket: 1 },
+      expect.objectContaining({ type: "askBoard" }),
+    ]);
+  });
+
+  it("says nothing false of a key pressed, or a drop, before the first board", async () => {
     const run = harness();
-    connect(run, 3);
-    run.session.boardFailed("no board");
+    run.open();
+    run.session.step("action", -1);
+    run.session.seek({ index: 0, isScrub: false });
+    run.close();
+    run.open();
+    run.session.receive(opening(board(), 2));
+    await settled();
+    expect(run.sent).toEqual([]);
+    expect(run.tickets).toEqual([]);
+    expect(run.session.getState().reviewError).toBeNull();
+    expect(hasBoard(run.session.getState())).toBe(true);
+  });
+
+  it("over its socket, asks the host nothing for a key pressed meanwhile", async () => {
+    const run = harness();
+    await connect(run, 3);
+    await run.failBoard();
     run.session.step("action", -1);
     run.session.seek({ index: 0, isScrub: false });
     run.session.scrub(1);
@@ -625,28 +755,123 @@ describe("a board the engine could not load", () => {
     expect(run.calls).not.toContain("enterReview");
   });
 
-  it("asks nothing from the try again until the new board opens, then reads", () => {
+  it("names the board asked for last on each step of a reading", async () => {
     const run = harness();
-    connect(run, 3);
-    run.session.boardFailed("no board");
+    await connect(run, 3);
+    run.session.step("action", -1);
+    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    // A hotseat handoff over the same socket: the reading lets the last
+    // seat's board go, and the next board is asked for after it.
+    run.session.receive(opening(board(), 2));
+    expect(run.sequence.slice(-2)).toEqual(["exitReview", "askBoard"]);
+    run.session.step("action", -1);
+    expect(run.tickets).toEqual([2, 2, 2, 3]);
+  });
+
+  it("asks for a board as its frame comes, before the action sent after it", async () => {
+    const run = harness();
+    await connect(run, 3);
+    await settled();
+    // A reconnect's board, and the turn the host owed the viewer, at once.
+    run.session.receive(opening(board(5), 4));
+    run.session.receive(update(5, { post: board(6) }));
+    expect(run.sequence).toEqual(["askBoard", "askBoard", "applyLive"]);
+    expect(run.liveIndices).toEqual([5]);
+    // The board on screen, sent again: the view stays.
+    expect(run.boards.map(({ live, isAgain }) => [live?.index, isAgain])).toEqual([
+      [2, false],
+      [4, true],
+    ]);
+  });
+
+  it("passes over a late word from a board a later frame replaced, and asks nothing for it", async () => {
+    const run = harness({ isTaken: false });
+    await connect(run, 3);
+    // Two frames, each with its board, and an action after them.
+    run.session.receive(opening(board(5), 5));
+    run.session.receive(opening(board(7), 7));
+    run.session.receive(update(8));
+    // The board the first frame sent is taken late, and then fails.
+    const [, first, second] = run.boards;
+    first!.take();
+    first!.end({ kind: "failed", reason: "late" });
+    await settled();
+    expect(run.sequence).toEqual(["askBoard", "askBoard", "askBoard", "applyLive"]);
+    const state = run.session.store.getState();
+    expect(state.boardAsk).toMatchObject({ ticket: second!.ticket, outcome: "asked" });
+    expect(boardFailure(state)).toBeNull();
+    expect(state.boardAsk.openings).toBe(0);
+  });
+
+  it("says a board that could not be asked for as failing, and still sets the store", async () => {
+    const run = harness();
+    run.throwOnAsk(new Error("engine gone"));
+    await connect(run, 3);
+    // The frame ran its course: the store has its board, the failure and
+    // what came after.
+    const state = run.session.store.getState();
+    expect(state.initialBoard).not.toBeNull();
+    expect(state.viewerSlot).toBe(0);
+    expect(boardFailure(state)).toBe("engine gone");
+    expect(state.boardAsk).toMatchObject({ ticket: null, outcome: "refused" });
+    // A reading has no board to name.
+    run.session.step("action", -1);
+    expect(run.tickets).toEqual([]);
+
+    run.throwOnAsk(null);
     run.session.reloadBoard();
+    await settled();
+    expect(run.boards).toMatchObject([{ ticket: 2, isAgain: false }]);
+    expect(hasBoard(run.session.getState())).toBe(true);
+  });
+
+  it("asks a fogged match's watcher for the map only, drawn in fog, and not again", async () => {
+    const run = harness({ isFogged: true });
+    run.session.claim();
+    run.open();
+    run.session.receive(opening(null));
+    await settled();
+    run.session.receive(opening(null));
+    expect(run.calls).toEqual(["claim"]);
+    expect(run.boards).toMatchObject([{ live: null, isUnseen: true }]);
+    expect(run.session.getState().boardAsk.openings).toBe(1);
+  });
+
+  it("says a reading failed when the engine refuses a step of it", async () => {
+    const run = harness();
+    await connect(run, 3);
+    run.refuse();
+    run.session.step("action", -1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(run.session.getState().reviewError).toBe(REVIEW_FAILED_WORDS);
+  });
+
+  it("asks nothing from the try again until the new board is taken, then reads", async () => {
+    const run = harness({ isTaken: false });
+    await connect(run, 3);
+    await run.failBoard();
+    expect(run.session.store.getState().boardAsk.outcome).toBe("failed");
+    run.session.reloadBoard();
+    // The live board as it stands, at a fresh view.
+    expect(run.boards.at(-1)).toMatchObject({ live: { index: 2 }, isAgain: false });
     run.session.step("action", -1);
     expect(run.asked("reviewSeek")).toEqual([]);
     expect(run.calls).not.toContain("enterReview");
 
-    run.session.boardLoaded();
+    await run.takeBoard();
     run.session.step("action", -1);
     expect(run.calls).toContain("enterReview");
     expect(run.asked("reviewSeek")).toMatchObject([{ type: "reviewSeek", index: 1 }]);
   });
 
-  it("passes over the late answer to a seek the failure dropped, and shows the next", () => {
+  it("passes over the late answer to a seek the failure dropped, and shows the next", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
-    run.session.boardFailed("no board");
+    await run.failBoard();
     run.session.reloadBoard();
-    run.session.boardLoaded();
+    await settled();
     run.session.seek({ index: 0, isScrub: false });
     const [dropped, current] = run.seekIds();
     expect(current).toBeDefined();
@@ -671,9 +896,9 @@ describe("a board the engine could not load", () => {
 });
 
 describe("answers to seeks", () => {
-  it("show an answer that comes after a seek the host never answered", () => {
+  it("show an answer that comes after a seek the host never answered", async () => {
     const run = harness();
-    connect(run, 5);
+    await connect(run, 5);
     // A drag keeps a few seeks out at once.
     run.session.scrub(1);
     run.session.scrub(2);
@@ -690,9 +915,9 @@ describe("answers to seeks", () => {
     expect(run.shown).toHaveLength(1);
   });
 
-  it("pass over an answer that names no seek out", () => {
+  it("pass over an answer that names no seek out", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null }, 999);
     expect(run.shown).toEqual([]);
@@ -701,9 +926,9 @@ describe("answers to seeks", () => {
 });
 
 describe("a hotseat handoff", () => {
-  it("ends the last seat's reading, and gives the engine the board back", () => {
+  it("ends the last seat's reading, and gives the engine the board back", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     run.answer({
       index: 1,
@@ -713,16 +938,18 @@ describe("a hotseat handoff", () => {
     });
     expect(run.session.getState().review.phase).toBe("reading");
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 1 });
     expect(run.session.getState().review.phase).toBe("live");
-    expect(run.calls.slice(-2)).toEqual(["exitReview", "expectBaseline"]);
+    expect(run.calls.at(-1)).toBe("exitReview");
   });
 
-  it("asks the next seat's lines only once the last seat's question is answered", () => {
+  it("asks the next seat's lines only once the last seat's question is answered", async () => {
     const run = harness();
-    connect(run, 4);
+    await connect(run, 4);
     expect(run.asked("reviewSummaries")).toHaveLength(1);
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 1 });
     run.session.receive({
       type: "reviewOutline",
@@ -848,7 +1075,7 @@ describe("an answer to a reading", () => {
     // Measured against the moment the step left.
     expect(state.seen.get(1)?.isMeasured).toBe(true);
     expect(effects).toEqual([
-      { type: "showMoment", transition },
+      { type: "showMoment", ticket: 1, transition },
       { type: "settleSeek", seek: 1 },
     ]);
   });
@@ -870,7 +1097,11 @@ describe("an answer to a reading", () => {
       read,
     );
     expect(state.seen.size).toBe(0);
-    expect(effects[0]).toEqual({ type: "showMoment", transition: { post: board(2), events: [] } });
+    expect(effects[0]).toEqual({
+      type: "showMoment",
+      ticket: 1,
+      transition: { post: board(2), events: [] },
+    });
   });
 
   it("on the way back puts the live board it brings back in play", () => {
@@ -893,7 +1124,7 @@ describe("an answer to a reading", () => {
     expect(state.review.phase).toBe("live");
     expect(state.review).toEqual({ phase: "live", returnDay: 4 });
     expect(state.livePost).toBe(live);
-    expect(effects.map((effect) => effect.type)).toEqual(["handBack", "settleSeek"]);
+    expect(effects.map((effect) => effect.type)).toEqual(["exitReading", "settleSeek"]);
   });
 
   it("with no board says a fogged match is read by its seats alone", () => {
@@ -943,7 +1174,7 @@ describe("a question about the past that went unanswered", () => {
         { type: "outlineAsked" },
         { type: "stepHeld", step: { kind: "turn", delta: -1 } },
       ],
-      after([opening()]).state,
+      after([opening(), ...BOARD_ONE]).state,
     ).state;
     const { state, effects } = after(
       [
@@ -957,7 +1188,7 @@ describe("a question about the past that went unanswered", () => {
       held,
     );
     expect(state.review).toEqual({ phase: "live", returnDay: 1 });
-    expect(effects.map((effect) => effect.type)).toEqual(["handBack"]);
+    expect(effects.map((effect) => effect.type)).toEqual(["exitReading"]);
   });
 });
 
@@ -1060,43 +1291,106 @@ describe("the lines the host is asked for", () => {
   });
 });
 
-/**
- * A session over a fake socket and engine, recording what it does. With
- * `isExitHeld`, the engine's way out of a reading waits for `releaseExit`,
- * as a worker's answer does.
- */
-function harness({ isExitHeld = false } = {}) {
+/** What was already due has run: a board's news has reached the session. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A session over a fake socket and engine, recording what it does. */
+/** A board the fake engine was asked for, which the test settles. */
+interface AskedOfEngine {
+  ticket: number;
+  /** The live board asked for, or null for the map only. */
+  live: { observation: unknown; index: number } | null;
+  /** The view kept, or the map drawn in fog, as asked. */
+  isAgain: boolean;
+  isUnseen: boolean;
+  take(isTaken?: boolean): void;
+  end(outcome: BoardOutcome): void;
+}
+
+function harness({
+  isTaken = true,
+  isFogged = false,
+}: {
+  /** Whether the engine takes each board as it is asked for. */
+  isTaken?: boolean;
+  isFogged?: boolean;
+} = {}) {
   const sent: (PlayerCommand | ReviewRequest)[] = [];
   const calls: string[] = [];
   /** The day of each board put on as live, in the order it went on. */
   const liveDays: number[] = [];
+  /** The number of each action handed to the engine, in order. */
+  const liveIndices: number[] = [];
   /** What each moment of a reading was shown with. */
   const shown: unknown[] = [];
-  const heldExits: (() => void)[] = [];
+  /** Boards asked for, actions handed over and readings left, in order. */
+  const sequence: string[] = [];
+  /** The board each step of a reading named, in order. */
+  const tickets: number[] = [];
+  /** Whether the engine refuses a step of a reading, as one for a board replaced. */
+  let refuses = false;
+  /** The boards asked for, in order, numbered on from 1. */
+  const boards: AskedOfEngine[] = [];
+  /** An error the engine throws as a board is asked for, if any. */
+  let throws: Error | null = null;
+  const askBoard = (
+    live: AskedOfEngine["live"],
+    isAgain: boolean,
+    isUnseen: boolean,
+  ): BoardHandle => {
+    sequence.push("askBoard");
+    if (throws) throw throws;
+    const ticket = boards.length + 2;
+    let take!: (isTaken: boolean) => void;
+    let end!: (outcome: BoardOutcome) => void;
+    const accepted = new Promise<boolean>((resolve) => (take = resolve));
+    const outcome = new Promise<BoardOutcome>((resolve) => (end = resolve));
+    boards.push({ ticket, live, isAgain, isUnseen, take: (taken = true) => take(taken), end });
+    if (isTaken) take(true);
+    return { ticket, accepted, outcome };
+  };
+  /** Whether a step is taken, recorded as the engine would take it, at once. */
+  const reviewStep = (name: string, ticket: number) => {
+    tickets.push(ticket);
+    if (refuses) return false;
+    calls.push(name);
+    return true;
+  };
+  const refused = () =>
+    Promise.reject(new Error("The review step was for a board no longer asked for"));
   let isOpen = true;
   /** How many of the seeks sent the host has answered, in order, or will not. */
   let answered = 0;
   const seeksSent = () =>
     sent.filter((message): message is ReviewSeekRequest => message.type === "reviewSeek");
   const engine: SessionEngine = {
-    expectBaseline: () => void calls.push("expectBaseline"),
-    applyLiveTransition: async (_board, transition) => {
+    claimBoard: () => void calls.push("claim"),
+    loadLiveMatch: (_board, _map, _players, observation, index, keepView = false) =>
+      askBoard({ observation, index }, keepView, false),
+    loadMatchMap: (_board, _map, _players, isUnseen = false) => askBoard(null, false, isUnseen),
+    applyLiveTransition: async (_board, index, transition) => {
       calls.push("applyLive");
+      sequence.push("applyLive");
+      liveIndices.push(index);
       liveDays.push(transition.post.turn.day);
     },
-    applyReviewState: async (_board, transition) => {
-      calls.push("applyReview");
+    applyReviewState: (_board, ticket, transition) => {
+      if (!reviewStep("applyReview", ticket)) return refused();
       shown.push(transition);
+      return Promise.resolve();
     },
-    enterBoardReview: async () => void calls.push("enterReview"),
-    exitBoardReview: () => {
-      calls.push("exitReview");
-      if (!isExitHeld) return Promise.resolve();
-      return new Promise<void>((resolve) => heldExits.push(resolve));
+    enterBoardReview: (_board, ticket) =>
+      reviewStep("enterReview", ticket) ? Promise.resolve() : refused(),
+    exitBoardReview: (_board, ticket) => {
+      sequence.push("exitReview");
+      return reviewStep("exitReview", ticket) ? Promise.resolve() : refused();
     },
     rejectPendingCommand: async () => void calls.push("reject"),
   };
-  const session = new MatchSession(engine, { matchId: "m" } as MatchBoardKey);
+  const session = new MatchSession(engine, { matchId: "m" } as MatchBoardKey, {
+    players: [],
+    isFogged,
+  });
   const announce = vi.fn();
   session.bind({
     send: (message) => {
@@ -1112,13 +1406,29 @@ function harness({ isExitHeld = false } = {}) {
     sent,
     calls,
     liveDays,
+    liveIndices,
     shown,
-    announce,
-    /** Let the held ways out of a reading finish, and what they set going. */
-    async releaseExit() {
-      for (const resolve of heldExits.splice(0)) resolve();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    tickets,
+    sequence,
+    boards,
+    refuse() {
+      refuses = true;
     },
+    /** The engine throws as the next board is asked for. */
+    throwOnAsk(error: Error | null) {
+      throws = error;
+    },
+    /** The board asked for last fails, as the engine says once it is laid. */
+    async failBoard(reason = "no board") {
+      boards.at(-1)!.end({ kind: "failed", reason });
+      await settled();
+    },
+    /** The board asked for last is taken by the engine. */
+    async takeBoard() {
+      boards.at(-1)!.take();
+      await settled();
+    },
+    announce,
     asked: (type: string) => sent.filter((message) => message.type === type),
     /** The seek numbers sent, in order. */
     seekIds: () => seeksSent().map((message) => message.seek),
@@ -1148,7 +1458,7 @@ function harness({ isExitHeld = false } = {}) {
 }
 
 /** Connect `run` as seat 0 to a match `length` boundaries long, on its newest board. */
-function connect(run: ReturnType<typeof harness>, length: number) {
+async function connect(run: ReturnType<typeof harness>, length: number) {
   run.open();
   run.session.receive(opening(board(), length - 1));
   run.session.receive({ type: "connected", slotIndex: 0 });
@@ -1156,44 +1466,47 @@ function connect(run: ReturnType<typeof harness>, length: number) {
     type: "reviewOutline",
     boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
   });
+  // The engine takes the board, and the keys are free.
+  await settled();
 }
 
 describe("a match session over its socket", () => {
-  it("asks for the outline once a connection, however many actions land", () => {
+  it("asks for the outline once a connection, however many actions land", async () => {
     const run = harness();
-    connect(run, 1);
+    await connect(run, 1);
     for (let index = 1; index <= 40; index += 1) run.session.receive(update(index));
     expect(run.asked("reviewOutline")).toHaveLength(1);
     expect(run.session.getState().outline).toHaveLength(41);
     expect(run.calls.filter((call) => call === "applyLive")).toHaveLength(40);
   });
 
-  it("asks again after a missed action, and once the next connection opens", () => {
+  it("asks again after a missed action, and once the next connection opens", async () => {
     const run = harness();
-    connect(run, 1);
+    await connect(run, 1);
     run.session.receive(update(1));
     run.session.receive(update(3));
     expect(run.asked("reviewOutline")).toHaveLength(2);
 
     run.close();
-    connect(run, 4);
+    await connect(run, 4);
     expect(run.asked("reviewOutline")).toHaveLength(3);
   });
 
-  it("joining late, asks the host for the day's lines it was not open for", () => {
+  it("joining late, asks the host for the day's lines it was not open for", async () => {
     const run = harness();
-    connect(run, 4);
+    await connect(run, 4);
     expect(run.asked("reviewSummaries")).toEqual([{ type: "reviewSummaries", first: 1, last: 3 }]);
   });
 
-  it("holds a step until the outline comes, then takes it", () => {
+  it("holds a step until the outline comes, then takes it", async () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 0 });
     // The outline asked on connecting has not come back.
     run.session.step("action", -1);
-    expect(run.calls).toEqual(["expectBaseline", "closeMenus", "enterReview"]);
+    expect(run.calls).toEqual(["closeMenus", "enterReview"]);
     expect(isBusy(run.session.getState().review)).toBe(true);
     expect(run.asked("reviewSeek")).toEqual([]);
 
@@ -1204,9 +1517,9 @@ describe("a match session over its socket", () => {
     expect(run.asked("reviewSeek")).toMatchObject([{ type: "reviewSeek", index: 1 }]);
   });
 
-  it("keeps a live board in play for a step with nowhere to go", () => {
+  it("keeps a live board in play for a step with nowhere to go", async () => {
     const run = harness();
-    connect(run, 1);
+    await connect(run, 1);
     run.session.step("action", -1);
     run.session.step("turn", -1);
     expect(run.session.getState().review).toEqual({ phase: "live", returnDay: null });
@@ -1218,6 +1531,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.step("action", -1);
     expect(run.session.getState().review.phase).toBe("entering");
@@ -1225,15 +1539,17 @@ describe("a match session over its socket", () => {
     // Nobody has played the match yet: the outline is the opening alone.
     run.session.receive({ type: "reviewOutline", boundaries: [boundary(1, null, 0)] });
     expect(run.session.getState().review.phase).toBe("live");
-    await run.releaseExit();
-    expect(run.calls.slice(-2)).toEqual(["exitReview", "applyLive"]);
+    // The engine puts the newest live board it holds back on: the page
+    // sends none of its own.
+    expect(run.calls.at(-1)).toBe("exitReview");
     expect(run.asked("reviewSeek")).toEqual([]);
   });
 
-  it("keeps a live board in play for a step whose outline could not be asked", () => {
+  it("keeps a live board in play for a step whose outline could not be asked", async () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     run.closing();
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.step("action", -1);
@@ -1247,6 +1563,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     run.open();
     run.session.receive(opening(board(), 2));
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.step("action", -1);
     expect(run.session.getState().review.phase).toBe("entering");
@@ -1261,14 +1578,15 @@ describe("a match session over its socket", () => {
     expect(state.review.phase).toBe("live");
     expect(state.reviewError).toBe(REVIEW_UNREACHABLE);
     expect(isReviewBusy(state)).toBe(false);
-    await run.releaseExit();
-    expect(run.calls.slice(-2)).toEqual(["exitReview", "applyLive"]);
+    // The engine puts the newest live board it holds back on: the page
+    // sends none of its own.
+    expect(run.calls.at(-1)).toBe("exitReview");
     expect(run.asked("reviewSeek")).toEqual([]);
   });
 
-  it("keeps the moment on the board, and the keys free, when a held step's seek could not leave", () => {
+  it("keeps the moment on the board, and the keys free, when a held step's seek could not leave", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
     // An action missed while reading has the outline asked again, and the
@@ -1295,7 +1613,7 @@ describe("a match session over its socket", () => {
 
   it("gives the board back when a drag past a held step could not leave", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     // An action missed has the outline asked again, and a step waits for it.
     run.session.receive(update(4));
     run.session.step("action", -1);
@@ -1307,13 +1625,14 @@ describe("a match session over its socket", () => {
     expect(state.review.phase).toBe("live");
     expect(state.reviewError).toBe(REVIEW_UNREACHABLE);
     expect(isReviewBusy(state)).toBe(false);
-    await run.releaseExit();
-    expect(run.calls.slice(-2)).toEqual(["exitReview", "applyLive"]);
+    // The engine puts the newest live board it holds back on: the page
+    // sends none of its own.
+    expect(run.calls.at(-1)).toBe("exitReview");
   });
 
-  it("drops a reading the connection took, and gives the engine the board back", () => {
+  it("drops a reading the connection took, and gives the engine the board back", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     expect(run.session.getState().review.phase).not.toBe("live");
     run.close();
@@ -1322,21 +1641,21 @@ describe("a match session over its socket", () => {
     expect(run.calls.at(-1)).toBe("exitReview");
 
     // The next connection reads afresh: a step goes out, not one left over.
-    connect(run, 3);
+    await connect(run, 3);
     run.session.step("action", -1);
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ type: "reviewSeek", index: 1 });
   });
 
-  it("says a question it could not put, and keeps a live board in play", () => {
+  it("says a question it could not put, and keeps a live board in play", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.close();
     run.session.seek({ index: 1, isScrub: false });
     expect(run.session.getState().reviewError).toBe(REVIEW_UNREACHABLE);
     expect(run.session.getState().review.phase).toBe("live");
 
     // The socket closing, before the page has heard it close.
-    connect(run, 3);
+    await connect(run, 3);
     run.closing();
     run.session.step("action", -1);
     expect(run.session.getState().review.phase).toBe("live");
@@ -1353,24 +1672,27 @@ describe("a match session over its socket", () => {
     expect(state.reviewError).toBe(REVIEW_UNREACHABLE);
   });
 
-  it("has the engine wait for a board sent afresh before the actions after it", () => {
+  it("hands the engine each action with its number, and holds none back itself", async () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.receive(update(1));
-    expect(run.calls).toEqual(["expectBaseline", "applyLive"]);
+    expect(run.calls).toEqual(["applyLive"]);
+    expect(run.liveIndices).toEqual([1]);
 
-    // A fogged watcher is sent no board, and so waits for none.
+    // A board sent afresh asks the engine nothing of the session: the page
+    // loads it, numbered where it stands.
     const watcher = harness();
     watcher.open();
     watcher.session.receive(opening(null));
     expect(watcher.calls).toEqual([]);
   });
 
-  it("puts back the newest live board, even one that landed on the way back", async () => {
-    const run = harness({ isExitHeld: true });
-    connect(run, 3);
+  it("leaves the board put back to the engine, even with an action landing on the way back", async () => {
+    const run = harness();
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     run.answer({
       index: 1,
@@ -1389,13 +1711,17 @@ describe("a match session over its socket", () => {
     // the board already holds, sent again, is not put on it.
     run.session.receive(update(2, { post: board(9) }));
     run.session.receive(update(3, { post: board(3) }));
-    await run.releaseExit();
-    expect(run.liveDays).toEqual([3, 3]);
+    // The way back asks the engine to play what it holds and puts no board
+    // of the page's on: the action that landed on the way goes by its
+    // number, after it, and none twice.
+    expect(run.calls.slice(-2)).toEqual(["exitReview", "applyLive"]);
+    expect(run.liveDays).toEqual([3]);
+    expect(run.liveIndices).toEqual([3]);
   });
 
-  it("asks for a long day's lines one run at a time, each as the last is answered", () => {
+  it("asks for a long day's lines one run at a time, each as the last is answered", async () => {
     const run = harness();
-    connect(run, 600);
+    await connect(run, 600);
     // Another action lands before the answer: the run out is not asked again,
     // and the next run waits for its answer.
     run.session.receive(update(600));
@@ -1416,20 +1742,20 @@ describe("a match session over its socket", () => {
     ]);
   });
 
-  it("asks again on the next connection for lines the last one never answered", () => {
+  it("asks again on the next connection for lines the last one never answered", async () => {
     const run = harness();
-    connect(run, 4);
+    await connect(run, 4);
     run.close();
-    connect(run, 4);
+    await connect(run, 4);
     expect(run.asked("reviewSummaries")).toEqual([
       { type: "reviewSummaries", first: 1, last: 3 },
       { type: "reviewSummaries", first: 1, last: 3 },
     ]);
   });
 
-  it("lets a drag begun while a step waits for the outline go where it is dragged", () => {
+  it("lets a drag begun while a step waits for the outline go where it is dragged", async () => {
     const run = harness();
-    connect(run, 5);
+    await connect(run, 5);
     // A missed action leaves the outline stale, and asked for again.
     run.session.receive(update(7));
     run.session.step("action", -1);
@@ -1447,9 +1773,9 @@ describe("a match session over its socket", () => {
     expect(run.asked("reviewSeek")).toMatchObject([{ type: "reviewSeek", index: 2 }]);
   });
 
-  it("shows a scrubbed answer as a position, not as the action played", () => {
+  it("shows a scrubbed answer as a position, not as the action played", async () => {
     const run = harness();
-    connect(run, 4);
+    await connect(run, 4);
     run.session.scrub(2);
     run.answer({
       index: 2,
@@ -1461,10 +1787,11 @@ describe("a match session over its socket", () => {
     expect(run.session.getState().seen.size).toBe(0);
   });
 
-  it("tells its listeners once for each frame, after all the frame set going", () => {
+  it("tells its listeners once for each frame, after all the frame set going", async () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     const heard: string[] = [];
     run.session.store.subscribe((state) => heard.push(state.outlineStatus));
     // The frame asks for the outline, which is itself an event.
@@ -1472,10 +1799,11 @@ describe("a match session over its socket", () => {
     expect(heard).toEqual(["asked"]);
   });
 
-  it("publishes a frame that sets several events going once, as they left it", () => {
+  it("publishes a frame that sets several events going once, as they left it", async () => {
     const run = harness();
     run.open();
     run.session.receive(opening());
+    await settled();
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.step("action", -1);
     const heard: MatchSessionState[] = [];
@@ -1490,9 +1818,9 @@ describe("a match session over its socket", () => {
     expect(heard[0]?.review).toMatchObject({ phase: "entering", heldStep: null, isBusy: true });
   });
 
-  it("publishes a refused seek once, with the seek let go and the refusal both", () => {
+  it("publishes a refused seek once, with the seek let go and the refusal both", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
     run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
     run.session.seek({ index: 0, isScrub: false });
@@ -1510,9 +1838,9 @@ describe("a match session over its socket", () => {
     expect(heard[0]?.reviewError).toBe(REVIEW_FAILED_WORDS);
   });
 
-  it("publishes a seek from a live board once, already waited on", () => {
+  it("publishes a seek from a live board once, already waited on", async () => {
     const run = harness();
-    connect(run, 3);
+    await connect(run, 3);
     const heard: MatchSessionState[] = [];
     run.session.store.subscribe((state) => heard.push(state));
     run.session.seek({ index: 1, isScrub: false });
@@ -1535,9 +1863,9 @@ describe("a match session over its socket", () => {
     expect(run.session.getState().liveIndex).toBe(4);
   });
 
-  it("drives the engine in the order the frames came", () => {
+  it("drives the engine in the order the frames came", async () => {
     const run = harness();
-    connect(run, 2);
+    await connect(run, 2);
     run.session.seek({ index: 0, isScrub: false });
     run.session.receive(update(2));
     run.answer({
@@ -1547,19 +1875,12 @@ describe("a match session over its socket", () => {
       transition: null,
     });
     run.session.receive({ type: "error", message: "no" });
-    expect(run.calls).toEqual([
-      "expectBaseline",
-      "closeMenus",
-      "enterReview",
-      "applyLive",
-      "applyReview",
-      "reject",
-    ]);
+    expect(run.calls).toEqual(["closeMenus", "enterReview", "applyLive", "applyReview", "reject"]);
   });
 
-  it("sends an order only on the seat's own turn, once", () => {
+  it("sends an order only on the seat's own turn, once", async () => {
     const run = harness();
-    connect(run, 1);
+    await connect(run, 1);
     expect(run.session.endTurn()).toBe(true);
     expect(run.session.endTurn()).toBe(false);
     run.session.receive(update(1, { active: 1 }));
