@@ -130,13 +130,16 @@ impl Plugin for FogOverlayPlugin {
             )
             .add_systems(
                 Update,
-                // Short-circuited, so a board that sets its fog while loading
-                // still reads as changed once it is in game.
-                update_fog_overlay.run_if(
-                    in_state(AppState::InGame)
-                        .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay)))
-                        .and_then(resource_changed::<ViewerVisibility>),
-                ),
+                // Fogged from the board as this frame's edits left it.
+                update_fog_overlay
+                    .after(crate::features::input::PointerSet::Present)
+                    // Short-circuited, so a board that sets its fog while
+                    // loading still reads as changed once it is in game.
+                    .run_if(
+                        in_state(AppState::InGame)
+                            .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay)))
+                            .and_then(resource_changed::<ViewerVisibility>),
+                    ),
             )
             .add_systems(
                 Update,

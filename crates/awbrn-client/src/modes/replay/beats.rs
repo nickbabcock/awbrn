@@ -33,11 +33,9 @@ use bevy::prelude::*;
 
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::Viewport;
-use crate::features::CameraCommand;
 use crate::features::ReducedMotion;
-use crate::features::camera::{CameraTaken, shows_a_place_whole};
+use crate::features::camera::shows_a_place_whole;
 use crate::features::event_bus::{BoardMoment, BoardMomentKind, EventSink, js_player_id};
-use crate::features::whole_map::WholeMap;
 use crate::modes::replay::presentation::{
     DeferredTransitions, ReplayAdvanceLock, ReplayTransitionFailed, apply_deferred_transitions,
     selected_transition,
@@ -84,11 +82,6 @@ pub const COUNT_AFTER: Duration = Duration::from_millis(300);
 /// an archive, at 2×, and as much longer or shorter as the speed it plays
 /// at is slower or faster.
 pub const MARK_LENGTH: Duration = Duration::from_millis(400);
-/// How long the camera is given to slide to an action before its beat
-/// plays, so the beat is not spent off screen: at 2×, and as much shorter
-/// as the camera's slide at 4×. The camera's ease covers nineteen
-/// twentieths of the way in this time.
-pub const CAMERA_SETTLE: Duration = Duration::from_millis(250);
 /// How long the presses must stop before the camera goes to the step they
 /// skimmed to.
 pub const SKIM_SETTLE: Duration = Duration::from_millis(250);
@@ -106,12 +99,13 @@ pub const FOLLOW_MARGIN_TILES: f32 = 2.0;
 pub(crate) struct ArchivedStrike(pub(crate) Option<StrikeHint>);
 
 /// How the camera keeps up with watched steps.
+///
+/// Which steps are worth the camera's while is the board's to say; whether
+/// it goes, and when it gets there, is the camera's (see
+/// [`crate::features::camera::ask_to_follow`]). The walk or beat that shows
+/// a step waits for the camera's slide, and no longer than it lasts.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ReplayFollow {
-    /// When the camera last set out to an action it slides to, and how long
-    /// it was given to settle at the speed it set out at, so the action's
-    /// beat can wait for it to arrive.
-    slid_at: Option<(Duration, Duration)>,
     /// When the last watched step was taken. A step soon after it is
     /// skimmed: the camera chasing every one would only swing about.
     stepped_at: Option<Duration>,
@@ -170,16 +164,28 @@ pub(crate) fn follow_watched_step(tiles: Vec<Pos>, world: &mut World) {
 /// Forget a skimmed step the camera was still to go to, for a seek that
 /// shows a place of its own.
 pub(crate) fn forget_pending_follow(world: &mut World) {
-    if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
+    // Read first: with nothing pending, the follow is not marked changed,
+    // as every frame a taken camera forgets it would otherwise.
+    if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>()
+        && follow.pending.is_some()
+    {
         follow.pending = None;
     }
 }
 
 /// Bring the newest skimmed step into view once the presses stop.
+///
+/// A step skimmed before the player took the camera is forgotten while they
+/// have it, as one skimmed after is never kept (see
+/// [`super::presentation::LiveTransitionCommand`]): their turn gives the
+/// camera back to frame their army, and a step still kept then would be
+/// asked for after it, with nothing left to turn it down.
 pub(crate) fn follow_after_skimming(world: &mut World) {
     let now = board_clock(world);
-    // A step the player took the camera from before it came is not gone to.
-    if !board_may_follow(world) {
+    if world
+        .get_resource::<crate::features::camera::CameraTaken>()
+        .is_some_and(crate::features::camera::CameraTaken::is_taken)
+    {
         forget_pending_follow(world);
         return;
     }
@@ -216,22 +222,6 @@ pub(crate) fn follow_action(
         note_step_shown(world, Duration::ZERO);
     }
     follow_watched_step(watched, world);
-}
-
-/// Whether the board may move the camera on its own to show a step. While
-/// another seat plays a live board, not while the player has the camera
-/// (see [`CameraTaken`]), nor while the whole map shows every step already.
-pub(crate) fn board_may_follow(world: &World) -> bool {
-    let Some(taken) = world.get_resource::<CameraTaken>() else {
-        return true;
-    };
-    if !taken.is_watching() {
-        return true;
-    }
-    let whole_map = world
-        .get_resource::<WholeMap>()
-        .is_some_and(WholeMap::is_open);
-    !whole_map && !taken.holds_follow(board_clock(world))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -952,8 +942,9 @@ fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
 #[derive(Component, Debug)]
 pub(crate) struct ActionBeat {
     script: BeatScript,
-    /// The board clock when the beat began.
-    started: Duration,
+    /// The board clock when the beat began, or none while it waits for the
+    /// camera to show its step.
+    started: Option<Duration>,
     next: usize,
     committed: bool,
     over: bool,
@@ -974,15 +965,30 @@ pub(crate) enum BeatStep {
 }
 
 impl ActionBeat {
+    #[cfg(test)]
     pub(crate) fn new(script: BeatScript, started: Duration) -> Self {
         Self {
+            started: Some(started),
+            ..Self::after_camera(script)
+        }
+    }
+
+    /// A beat that sets out once the camera has shown its step (see
+    /// [`Self::set_out`]).
+    pub(crate) fn after_camera(script: BeatScript) -> Self {
+        Self {
             script,
-            started,
+            started: None,
             next: 0,
             committed: false,
             over: false,
             moment: None,
         }
+    }
+
+    /// Set out at `now`, unless the beat already has.
+    pub(crate) fn set_out(&mut self, now: Duration) {
+        self.started.get_or_insert(now);
     }
 
     /// The beat, telling the page of `moment` as it begins.
@@ -996,7 +1002,7 @@ impl ActionBeat {
     /// held digit is in place when the state behind it changes.
     pub(crate) fn advance_to(&mut self, now: Duration) -> Vec<BeatStep> {
         // A beat waiting for the camera has nothing due yet.
-        let Some(elapsed) = now.checked_sub(self.started) else {
+        let Some(elapsed) = self.started.and_then(|started| now.checked_sub(started)) else {
             return Vec::new();
         };
         let mut steps: Vec<BeatStep> = self
@@ -1083,8 +1089,10 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
 
     // A beat waits for a camera still on its way to it, and the page is
     // told of its moment as it sets out.
-    let started = now + camera_arrival(world);
-    let mut beat = ActionBeat::new(script, started).announcing(moment);
+    let mut beat = ActionBeat::after_camera(script).announcing(moment);
+    if !crate::features::camera::is_following(world) {
+        beat.set_out(now);
+    }
     let steps = beat.advance_to(now);
     let beat = world.spawn(beat).id();
     world
@@ -1190,19 +1198,6 @@ pub(crate) fn note_step_shown(world: &mut World, lasts: Duration) {
     }
 }
 
-/// How long until the camera that slid to an action arrives, for the walk or
-/// beat that shows it to wait. The slide is spent: what follows the first
-/// thing to wait for it does not wait again.
-pub(crate) fn camera_arrival(world: &mut World) -> Duration {
-    let now = board_clock(world);
-    world
-        .get_resource_mut::<ReplayFollow>()
-        .and_then(|mut follow| follow.slid_at.take())
-        .map_or(Duration::ZERO, |(since, settle)| {
-            (since + settle).saturating_sub(now)
-        })
-}
-
 /// How many times as fast as authored the board's beats play: an archive
 /// at 4× quickens them, and nothing else does.
 pub(crate) fn beat_pace(world: &World) -> u32 {
@@ -1257,9 +1252,11 @@ fn board_clock(world: &World) -> Duration {
         .map_or(Duration::ZERO, Time::elapsed)
 }
 
-/// Bring every beat's clock up to the board's.
+/// Bring every beat's clock up to the board's. A beat waiting for the
+/// camera sets out once the camera has shown its step.
 pub(crate) fn run_action_beats(world: &mut World) {
     let now = board_clock(world);
+    let following = crate::features::camera::is_following(world);
     let beats: Vec<Entity> = world
         .query_filtered::<Entity, With<ActionBeat>>()
         .iter(world)
@@ -1268,6 +1265,9 @@ pub(crate) fn run_action_beats(world: &mut World) {
         let Some(mut action_beat) = world.get_mut::<ActionBeat>(beat) else {
             continue;
         };
+        if !following {
+            action_beat.set_out(now);
+        }
         let steps = action_beat.advance_to(now);
         apply_steps(world, beat, steps, now);
     }
@@ -1405,9 +1405,6 @@ impl Command for FinishPresentation {
         clear_outcome_marks(world);
         if let Some(mut hint) = world.get_resource_mut::<ArchivedStrike>() {
             hint.0 = None;
-        }
-        if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
-            follow.slid_at = None;
         }
         let Some(entity) = world
             .get_resource::<ReplayAdvanceLock>()
@@ -2153,11 +2150,12 @@ pub(crate) fn tiles_rect(tiles: &[Pos], game_map: &GameMap) -> Option<Rect> {
 }
 
 /// Bring `tiles` into view when they are not on screen, sliding there when
-/// `ease` and cutting otherwise.
+/// `ease` and cutting otherwise. The camera has the last word: it may turn
+/// the follow down, or stop short at the map's edge (see
+/// [`crate::features::camera::ask_to_follow`]).
 pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     // A focus is measured from where the camera is heading, so whether the
-    // action is on screen, and whether a follow would move the view, are
-    // too.
+    // action is on screen is too.
     let Some(heading) = crate::features::camera::camera_destination(world) else {
         return;
     };
@@ -2170,14 +2168,6 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     if viewport.is_empty() || heading.scale <= 0.0 {
         return;
     }
-    // The player's fling has the camera, and the camera drops a follow
-    // while it glides: there is no slide to ask for, nor to wait for.
-    if world
-        .get_resource::<crate::features::camera::CameraFlight>()
-        .is_some_and(crate::features::camera::CameraFlight::is_gliding)
-    {
-        return;
-    }
     let Some(action) = tiles_rect(tiles, game_map) else {
         return;
     };
@@ -2185,19 +2175,6 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     let Some(world_target) = follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE) else {
         return;
     };
-    // An action by the map's edge is never inside the margin once the view
-    // rests at that edge, but the camera stops there: there is no slide for
-    // the action to wait for.
-    let lands = crate::features::camera::focus_from(
-        heading.center,
-        world_target,
-        game_map,
-        viewport,
-        heading.scale,
-    );
-    if lands.distance(heading.center) < 0.5 / heading.scale {
-        return;
-    }
     // A playing archive slides as much faster as it plays, never slower than
     // at 2×, and at its fastest cuts. One stepped by hand slides as at 2×.
     let speed = paced_speed(world);
@@ -2211,21 +2188,7 @@ pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     } else {
         0.0
     };
-    world.write_message(CameraCommand::Follow {
-        world: world_target,
-        secs,
-    });
-    let slides = ease
-        && !world
-            .get_resource::<ReducedMotion>()
-            .is_some_and(|reduced| reduced.0);
-    if slides {
-        let now = board_clock(world);
-        let settle = at_replay_speed_at_most_two(world, CAMERA_SETTLE);
-        if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() {
-            follow.slid_at = Some((now, settle));
-        }
-    }
+    crate::features::camera::ask_to_follow(world, world_target, secs);
 }
 
 #[cfg(test)]
@@ -3368,130 +3331,32 @@ mod tests {
     }
 
     #[test]
-    fn an_action_at_the_edge_the_view_rests_on_waits_for_no_slide() {
-        let mut map = GameMap::default();
-        map.set(awbrn_map::AwbrnMap::new(
-            awbrn_map::Dimensions::new(40, 40),
-            awbrn_types::GraphicalTerrain::Plain,
-        ));
-        let viewport = Viewport {
-            size: Vec2::new(320.0, 320.0),
-            scale_factor: 1.0,
-        };
-        let scale = 2.0;
-        // The view resting on the map's top-left corner.
-        let corner = crate::features::camera::focus_within_map(
-            Vec2::new(-10_000.0, 10_000.0),
-            &map,
-            &viewport,
-            scale,
-        );
-        let mut world = World::new();
-        world.insert_resource(map);
-        world.insert_resource(viewport);
-        world.insert_resource(ViewTransform {
-            center: corner,
-            scale,
-        });
-        world.insert_resource(ReplayFollow::default());
-        world.insert_resource(ReducedMotion(false));
-        world.init_resource::<Messages<CameraCommand>>();
-
-        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-        assert_eq!(world.resource::<ReplayFollow>().slid_at, None);
-        assert!(world.resource::<Messages<CameraCommand>>().is_empty());
-
-        // An action across the map still slides there, and waits.
-        follow_tiles(&[Pos::new(30, 30)], true, &mut world);
-        assert!(world.resource::<ReplayFollow>().slid_at.is_some());
-    }
-
-    #[test]
-    fn an_action_under_a_glide_waits_for_no_slide() {
-        let mut world = follow_world();
-        let view = *world.resource::<ViewTransform>();
-        world.insert_resource(crate::features::camera::CameraFlight::gliding_from(view));
-        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-        assert_eq!(world.resource::<ReplayFollow>().slid_at, None);
-        assert!(world.resource::<Messages<CameraCommand>>().is_empty());
-
-        // Once the glide is over, the same action slides there and waits.
-        world.insert_resource(crate::features::camera::CameraFlight::default());
-        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-        assert!(world.resource::<ReplayFollow>().slid_at.is_some());
-    }
-
-    /// The beat waits as long as the camera was given to settle as it set
-    /// out, though the speed changes before the beat comes.
-    #[test]
-    fn a_slide_settles_at_the_speed_it_set_out_at() {
-        use super::super::playback::{ReplayPlayback, ReplaySpeed};
-        let mut world = follow_world();
-        world.insert_resource(ReplayPlayback {
-            playing: true,
-            speed: ReplaySpeed::Two,
-        });
-        follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-        world.resource_mut::<ReplayPlayback>().speed = ReplaySpeed::Four;
-
-        assert_eq!(camera_arrival(&mut world), CAMERA_SETTLE);
-    }
-
-    #[test]
     fn a_playing_archive_slides_no_slower_than_at_two_times_and_cuts_at_four_times() {
         use super::super::playback::{ReplayPlayback, ReplaySpeed};
         let follow_secs = |speed: ReplaySpeed, playing: bool| {
             let mut world = follow_world();
             world.insert_resource(ReplayPlayback { playing, speed });
             follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-            let slid = world.resource::<ReplayFollow>().slid_at.is_some();
-            let commands: Vec<CameraCommand> = world
-                .resource_mut::<Messages<CameraCommand>>()
-                .drain()
-                .collect();
-            match commands.as_slice() {
-                [CameraCommand::Follow { secs, .. }] => (*secs, slid),
-                other => panic!("{other:?}"),
-            }
+            asked(&world).expect("a follow asked for").1
         };
         let two = follow_secs(ReplaySpeed::Two, true);
-        assert!(two.0 > 0.0 && two.1);
+        assert!(two > 0.0);
         assert_eq!(
             follow_secs(ReplaySpeed::One, true),
             two,
             "travel is not reading"
         );
-        assert_eq!(follow_secs(ReplaySpeed::Four, true), (0.0, false), "a cut");
+        assert_eq!(follow_secs(ReplaySpeed::Four, true), 0.0, "a cut");
         // Stepped by hand, the archive slides as at 2×, at any speed.
         for speed in [ReplaySpeed::One, ReplaySpeed::Two, ReplaySpeed::Four] {
             assert_eq!(follow_secs(speed, false), two, "{speed:?} by hand");
         }
     }
 
+    /// A step skimmed past is asked for once the presses stop; whether the
+    /// camera goes is its own to say.
     #[test]
-    fn a_live_board_follows_unless_the_player_has_the_camera_or_the_whole_map() {
-        let mut world = follow_world();
-        assert!(board_may_follow(&world), "a board with nobody's camera");
-        let mut taken = CameraTaken::default();
-        world.insert_resource(taken);
-        assert!(board_may_follow(&world), "nobody else playing");
-
-        taken.watch(true);
-        world.insert_resource(taken);
-        assert!(board_may_follow(&world), "another seat playing");
-        let mut whole_map = WholeMap::default();
-        whole_map.open(Rect::new(0.0, 0.0, 16.0, 16.0));
-        world.insert_resource(whole_map);
-        assert!(!board_may_follow(&world), "the whole map shows it already");
-        world.insert_resource(WholeMap::default());
-
-        taken.take();
-        world.insert_resource(taken);
-        assert!(!board_may_follow(&world), "the player's camera wins");
-    }
-
-    #[test]
-    fn a_skimmed_step_is_not_gone_to_once_the_player_has_the_camera() {
+    fn a_skimmed_step_is_asked_for_once_the_presses_stop() {
         let mut world = follow_world();
         world.insert_resource(State::new(crate::core::GameMode::Game));
         world.insert_resource(Time::<()>::default());
@@ -3501,15 +3366,61 @@ mod tests {
             world.resource::<ReplayFollow>().pending.is_some(),
             "skimmed"
         );
+        assert_eq!(asked(&world), None);
 
+        world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
+        follow_after_skimming(&mut world);
+        assert!(world.resource::<ReplayFollow>().pending.is_none());
+        assert!(asked(&world).is_some());
+    }
+
+    /// A step skimmed before the player took the camera is not kept for
+    /// their turn: the turn gives the camera back, and the step's follow
+    /// would then slide the view away from where they left it.
+    #[test]
+    fn a_skimmed_step_is_forgotten_once_the_player_takes_the_camera() {
+        use crate::features::camera::CameraTaken;
+        let mut world = follow_world();
+        world.insert_resource(State::new(crate::core::GameMode::Game));
+        world.insert_resource(Time::<()>::default());
+        let mut taken = CameraTaken::default();
+        taken.watch(true);
+        world.insert_resource(taken);
+        world.resource_mut::<ReplayFollow>().stepped_at = Some(Duration::ZERO);
+        follow_watched_step(vec![Pos::new(0, 0)], &mut world);
+        assert!(
+            world.resource::<ReplayFollow>().pending.is_some(),
+            "skimmed"
+        );
+
+        // The player drags the board before the presses stop.
+        world.resource_mut::<CameraTaken>().take();
+        follow_after_skimming(&mut world);
+        assert!(world.resource::<ReplayFollow>().pending.is_none());
+
+        // Their turn comes, giving the camera back, with its turn change
+        // skimmed after the step.
+        assert!(world.resource_mut::<CameraTaken>().give_back());
+        follow_watched_step(Vec::new(), &mut world);
+        world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
+        follow_after_skimming(&mut world);
+        assert_eq!(asked(&world), None);
+    }
+
+    /// A taken camera with nothing skimmed leaves the follow unmarked, frame
+    /// after frame.
+    #[test]
+    fn a_taken_camera_with_nothing_skimmed_leaves_the_follow_unchanged() {
+        use crate::features::camera::CameraTaken;
+        let mut world = follow_world();
+        world.insert_resource(Time::<()>::default());
         let mut taken = CameraTaken::default();
         taken.watch(true);
         taken.take();
         world.insert_resource(taken);
-        world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
+        world.clear_trackers();
         follow_after_skimming(&mut world);
-        assert!(world.resource::<ReplayFollow>().pending.is_none());
-        assert!(world.resource::<Messages<CameraCommand>>().is_empty());
+        assert!(!world.is_resource_changed::<ReplayFollow>());
     }
 
     /// A live board follows another seat's step at a replay stepped by
@@ -3519,30 +3430,85 @@ mod tests {
         let mut world = follow_world();
         world.insert_resource(State::new(crate::core::GameMode::Game));
         follow_tiles(&[Pos::new(0, 0)], true, &mut world);
-        let commands: Vec<CameraCommand> = world
-            .resource_mut::<Messages<CameraCommand>>()
-            .drain()
-            .collect();
         assert_eq!(
-            commands.as_slice(),
-            [CameraCommand::Follow {
-                world: tiles_rect(&[Pos::new(0, 0)], world.resource::<GameMap>())
+            asked(&world),
+            Some((
+                tiles_rect(&[Pos::new(0, 0)], world.resource::<GameMap>())
                     .unwrap()
                     .center(),
-                secs: crate::features::camera::PAN_EASE_SECS,
-            }]
+                crate::features::camera::PAN_EASE_SECS,
+            ))
         );
-        assert!(world.resource::<ReplayFollow>().slid_at.is_some());
-        assert_eq!(camera_arrival(&mut world), CAMERA_SETTLE);
+    }
 
-        // With less motion it cuts, and nothing waits for a slide.
-        world.insert_resource(ReducedMotion(true));
-        world.insert_resource(ViewTransform {
-            center: Vec2::ZERO,
-            scale: 2.0,
-        });
-        follow_tiles(&[Pos::new(39, 39)], true, &mut world);
-        assert_eq!(camera_arrival(&mut world), Duration::ZERO);
+    /// A beat set out while the camera is still to show its step waits for
+    /// it, as long as it takes and no longer, and so do the beats already
+    /// playing; one with nothing to wait for sets out at once.
+    #[test]
+    fn a_beat_sets_out_once_the_camera_has_shown_its_step() {
+        let tank = Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Tank,
+            seat: "1",
+            hp: 100,
+            tile: Pos::new(0, 0),
+        };
+        let power = shown_after(
+            &[tank],
+            &[tank.tile],
+            vec![ObservedEvent::PublicEvent {
+                kind: PublicEventKind::PowerActivated,
+            }],
+        );
+        let started = |follow: Option<(Vec2, f32)>| {
+            let mut world = board_before(&[tank], &[tank.tile], &[tank.id]);
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(6, 1),
+                awbrn_types::GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.insert_resource(EffectsEnabled);
+            world.init_resource::<ReplayAdvanceLock>();
+            world.insert_resource(State::new(crate::core::GameMode::Replay));
+            world.insert_resource(Time::<()>::default());
+            world.insert_resource(crate::features::camera::FollowAsked(follow));
+            present_with_beat(
+                DeferredTransitions::Complete(vec![power.clone()]),
+                &mut world,
+            );
+            let beat =
+                |world: &mut World| world.query::<&ActionBeat>().single(world).unwrap().started;
+            let at_first = beat(&mut world);
+            world.resource_mut::<Time>().advance_by(ms(120));
+            run_action_beats(&mut world);
+            let still = beat(&mut world);
+            // The camera lands, or turns the follow down.
+            world
+                .resource_mut::<crate::features::camera::FollowAsked>()
+                .0 = None;
+            world.resource_mut::<Time>().advance_by(ms(16));
+            run_action_beats(&mut world);
+            (at_first, still, beat(&mut world))
+        };
+        assert_eq!(
+            started(None),
+            (
+                Some(Duration::ZERO),
+                Some(Duration::ZERO),
+                Some(Duration::ZERO)
+            ),
+            "nothing to wait for"
+        );
+        assert_eq!(
+            started(Some((Vec2::new(64.0, 0.0), 0.25))),
+            (None, None, Some(ms(136))),
+            "set out the frame the camera has shown the step"
+        );
+    }
+
+    fn asked(world: &World) -> Option<(Vec2, f32)> {
+        world.resource::<crate::features::camera::FollowAsked>().0
     }
 
     /// A board as an archive's, the view at its middle on a 40 tile square map.
@@ -3565,7 +3531,7 @@ mod tests {
         world.insert_resource(ReplayFollow::default());
         world.insert_resource(ReducedMotion(false));
         world.insert_resource(State::new(crate::core::GameMode::Replay));
-        world.init_resource::<Messages<CameraCommand>>();
+        world.init_resource::<crate::features::camera::FollowAsked>();
         world
     }
 

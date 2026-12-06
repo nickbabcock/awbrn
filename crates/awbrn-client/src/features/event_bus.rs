@@ -786,6 +786,40 @@ pub struct BoardView {
     pub view: TileRect,
     /// The map, in tiles.
     pub map: TileSize,
+    /// How the view moves, while anything moves it; absent at rest.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub motion: Option<ViewMotion>,
+    /// Who chose the scale the view shows or is heading for, so a zoom of
+    /// the viewer's can be said once it rests and the board's own are not.
+    pub scaled_by: ViewMover,
+}
+
+/// How the board's view is moving. Who moves it stays with the board.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct ViewMotion {
+    /// Whether the scale changes as it moves, as a zoom, the whole map or
+    /// Back does; a pan, a fling or a slide keeps it.
+    pub zooming: bool,
+}
+
+/// Who moved the board's view.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum ViewMover {
+    /// The viewer: a drag or a fling, the wheel, a pinch, the zoom keys,
+    /// the whole map, Back, the locator, or the cursor and a unit they
+    /// picked up taking the view along.
+    Viewer,
+    /// The board, bringing another seat's move or a replay's step into
+    /// view.
+    Follow,
+    /// The board on its own: opening, framing a turn, keeping clear of the
+    /// orders, or fitting itself to a new canvas.
+    #[default]
+    Board,
 }
 
 /// A rectangle on the tile grid, in fractional tiles.

@@ -25,7 +25,7 @@ import { figureStyles } from "#/ui/Figure.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { IconBack, IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
-import { canZoomWay, markZoomAsked } from "#/matches/components/zoom_asks.ts";
+import { canZoomWay } from "#/matches/components/zoom_limits.ts";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
@@ -179,7 +179,6 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
   const whole = useWholeMap(runner);
   // The engine owns the zoom stops and reports where it lands in `scale`.
   const zoom = (steps: number) => {
-    if (canZoomWay(useGameStore.getState().boardView, steps)) markZoomAsked();
     void runner.zoomStep(steps).catch((error: unknown) => {
       console.error("Error zooming the board:", error);
     });
@@ -218,10 +217,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         isDisabled={!whole.isAvailable}
         isIconOnly
         label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
-        onClick={() => {
-          markZoomAsked();
-          whole.toggle();
-        }}
+        onClick={() => whole.toggle()}
         tooltip={
           whole.isAvailable
             ? whole.isWhole
@@ -436,10 +432,7 @@ export function ViewKey({ runner }: { runner: GameRunner }) {
       aria-pressed={whole.isWhole}
       isDisabled={!whole.isAvailable}
       label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
-      onClick={() => {
-        markZoomAsked();
-        whole.toggle();
-      }}
+      onClick={() => whole.toggle()}
       variant="on-ink"
       xstyle={[styles.viewKey, whole.isWhole && styles.viewKeyOn]}
     >

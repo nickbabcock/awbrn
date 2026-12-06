@@ -336,6 +336,7 @@ describe("GameRunner moving from one match to another", () => {
     maxScale: 4,
     touchFloorScale: 2.5,
     wholeMap: false,
+    scaledBy: "board",
     view: { x: 4.5, y: 4.67, width: 12, height: 20 },
     map: { width: 20, height: 20 },
   };
@@ -962,6 +963,7 @@ describe("GameRunner camera", () => {
       maxScale: 4,
       touchFloorScale: 2.5,
       wholeMap: false,
+      scaledBy: "board" as const,
       view: { x: 4.5, y: -1, width: 12, height: 20 },
       map: { width: 20, height: 20 },
     };

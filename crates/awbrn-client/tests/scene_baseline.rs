@@ -1419,6 +1419,67 @@ fn editor_marks() {
 
 /// An undo under a unit's landing brings back a unit that stays hidden while
 /// the cursor holds still.
+/// Ctrl+Z takes back a stroke in the frame it is pressed in.
+#[test]
+fn an_undo_from_the_keyboard_lands_in_its_frame() {
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyboardInput};
+
+    let mut app = editor_app();
+    let tile = Pos::new(6, 6);
+    let units_on = |app: &mut App| {
+        let mut units = app.world_mut().query::<(&Unit, &MapPosition)>();
+        units
+            .iter(app.world())
+            .filter(|(_, position)| position.position() == tile)
+            .map(|(unit, _)| unit.0)
+            .collect::<Vec<_>>()
+    };
+    let before = units_on(&mut app);
+    edit(
+        &mut app,
+        [
+            EditorCommand::SetBrush {
+                brush: Brush::Unit {
+                    unit: awbrn_types::Unit::Tank,
+                    faction: FactionCode::new(PlayerFaction::OrangeStar),
+                    hp: VisualHp::new(10),
+                },
+            },
+            EditorCommand::Paint {
+                position: tile.into(),
+            },
+        ],
+    );
+    assert_eq!(units_on(&mut app), [awbrn_types::Unit::Tank]);
+
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<Window>>()
+        .iter(app.world())
+        .next()
+        .unwrap_or(Entity::PLACEHOLDER);
+    for (key_code, logical_key) in [
+        (KeyCode::ControlLeft, Key::Control),
+        (KeyCode::KeyZ, Key::Character("z".into())),
+    ] {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+    }
+    app.update();
+    assert_eq!(
+        units_on(&mut app),
+        before,
+        "undone in the frame Ctrl+Z is pressed"
+    );
+}
+
 #[test]
 fn editor_undo_under_a_unit_landing() {
     let mut app = editor_app();

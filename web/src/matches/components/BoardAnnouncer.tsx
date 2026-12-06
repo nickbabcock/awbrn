@@ -1,5 +1,6 @@
 import { useAnnounce } from "@astryxdesign/core/hooks";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
 import {
@@ -23,10 +24,8 @@ import type { SeenOutcome, Viewer } from "#/matches/components/transition_summar
 import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { passesTurn, type LineReader, type LogLine } from "#/matches/log_line.ts";
-import { canZoomWay, markZoomAsked, ZoomNews } from "#/matches/components/zoom_asks.ts";
-
-/** How long the scale holds still before it is announced. */
-const SCALE_SETTLE_MS = 500;
+import { restingScale } from "#/matches/components/board_motion.ts";
+import { ZoomNews } from "#/matches/components/zoom_news.ts";
 
 /**
  * What every board says that it only draws: a zoom once it settles, a tile
@@ -116,106 +115,21 @@ function useSteppingBack(yourSeat: number | null) {
 /**
  * The scale once a zoom has settled. The readout redraws every frame of a
  * pinch; saying each one would read out every frame. Only a zoom the viewer
- * asked for is said: the board also changes scale on its own, to frame its
+ * chose is said: the board also changes scale on its own, to frame its
  * opening, to fit a screen whose pixel density changed, or to make tiles big
  * enough for a finger, and none of those is news to the person who did
- * nothing.
+ * nothing. The engine reports both whether the camera rests and who chose
+ * its scale; this hears only of the rests.
  */
 function useSettledScale() {
-  const scale = useGameStore((state) => state.boardView?.scale ?? null);
-  const fitScale = useGameStore((state) => state.boardView?.fitScale ?? null);
-  const maxScale = useGameStore((state) => state.boardView?.maxScale ?? null);
+  const hasView = useGameStore((state) => state.boardView !== null);
+  const rest = useGameStore(useShallow((state) => restingScale(state.boardView)));
   const announce = useAnnounce({ hasReplace: true });
   const [news] = useState(() => new ZoomNews());
-  useZoomAsks();
   useEffect(() => {
-    if (scale === null || fitScale === null || maxScale === null) {
-      news.see(null, window.devicePixelRatio);
-      return;
-    }
-    news.see({ scale, fitScale, maxScale }, window.devicePixelRatio);
-    const timer = window.setTimeout(() => {
-      const said = news.settle(scale);
-      if (said !== null) announce(scaleWords(formatScale(said)));
-    }, SCALE_SETTLE_MS);
-    return () => window.clearTimeout(timer);
-  }, [announce, news, scale, fitScale, maxScale]);
-}
-
-/**
- * The codes of the zoom keys the board answers, and which way each zooms, by
- * where the key is rather than what it types, as the engine reads them: the
- * keypad's plus and minus do not zoom it.
- */
-const ZOOM_CODES = new Map([
-  ["Equal", 1],
-  ["Minus", -1],
-]);
-
-/** Hears the viewer ask the board itself for a zoom: a wheel, a zoom key, or two fingers. */
-function useZoomAsks() {
-  useEffect(() => {
-    // Where each finger on the board is, for which way two of them pinch.
-    const fingers = new Map<number, { x: number; y: number }>();
-    let spread: number | null = null;
-    let pinchWay = 0;
-    // An ask the board cannot answer, a zoom past its limits, is no ask.
-    const ask = (way: number) => {
-      if (canZoomWay(useGameStore.getState().boardView, way)) markZoomAsked();
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (isBoard(event.target)) ask(-Math.sign(event.deltaY));
-    };
-    const onKey = (event: KeyboardEvent) => {
-      // A held key repeats, and the board zooms only on the press.
-      if (event.repeat || !isBoard(event.target)) return;
-      const way = ZOOM_CODES.get(event.code);
-      if (way !== undefined) ask(way);
-    };
-    /** How far apart the first two fingers are, or null with fewer than two. */
-    const spreadOf = () => {
-      const [a, b] = [...fingers.values()];
-      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : null;
-    };
-    const onDown = (event: PointerEvent) => {
-      if (!isBoard(event.target)) return;
-      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      spread = spreadOf();
-    };
-    // Fingers spreading zoom in and closing zoom out: a pinch the board
-    // cannot follow that way, at its closest or farthest, is no ask.
-    const onMove = (event: PointerEvent) => {
-      if (!fingers.has(event.pointerId)) return;
-      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      const next = spreadOf();
-      if (next === null || spread === null) return;
-      const way = Math.sign(next - spread);
-      spread = next;
-      if (way === 0) return;
-      pinchWay = way;
-      ask(way);
-    };
-    const onUp = (event: PointerEvent) => {
-      if (fingers.size > 1 && pinchWay !== 0) ask(pinchWay);
-      fingers.delete(event.pointerId);
-      spread = spreadOf();
-      if (spread === null) pinchWay = 0;
-    };
-    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
-    window.addEventListener("keydown", onKey, { capture: true });
-    window.addEventListener("pointerdown", onDown, { capture: true });
-    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
-    window.addEventListener("pointerup", onUp, { capture: true });
-    window.addEventListener("pointercancel", onUp, { capture: true });
-    return () => {
-      window.removeEventListener("wheel", onWheel, { capture: true });
-      window.removeEventListener("keydown", onKey, { capture: true });
-      window.removeEventListener("pointerdown", onDown, { capture: true });
-      window.removeEventListener("pointermove", onMove, { capture: true });
-      window.removeEventListener("pointerup", onUp, { capture: true });
-      window.removeEventListener("pointercancel", onUp, { capture: true });
-    };
-  }, []);
+    const said = hasView ? (rest === null ? null : news.see(rest)) : news.see(null);
+    if (said !== null) announce(scaleWords(formatScale(said)));
+  }, [announce, news, hasView, rest]);
 }
 
 function useRefusals() {

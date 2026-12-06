@@ -860,7 +860,7 @@ mod tests {
             center: Vec2::new(200.0, -200.0),
             scale: 1.0,
         });
-        world.init_resource::<Messages<crate::features::CameraCommand>>();
+        world.init_resource::<crate::features::camera::FollowAsked>();
         world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
             AwbwReplay {
                 games: Vec::new(),
@@ -872,13 +872,16 @@ mod tests {
         world
     }
 
-    /// How many camera commands picking the first line of the log sends.
+    /// How many follows picking the first line of the log asks the camera
+    /// for.
     fn frames_sent(mut world: World) -> usize {
         crate::modes::replay::timeline::ShowArchivedAction { boundary: 1 }.apply(&mut world);
-        world
-            .resource_mut::<Messages<crate::features::CameraCommand>>()
-            .drain()
-            .count()
+        usize::from(
+            world
+                .resource::<crate::features::camera::FollowAsked>()
+                .0
+                .is_some(),
+        )
     }
 
     /// A world for picking a log line as `viewpoint`, on a map the viewer

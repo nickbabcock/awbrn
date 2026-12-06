@@ -421,6 +421,7 @@ type UnitPathAnimationQuery<'w, 's> = Query<
     ),
 >;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn animate_unit_paths(
     mut commands: Commands,
     time: Res<Time>,
@@ -429,7 +430,9 @@ pub(crate) fn animate_unit_paths(
     viewer: Res<crate::features::visibility::ViewerVisibility>,
     mut query: UnitPathAnimationQuery,
     (view, viewport, prescale): PixelGrid,
+    camera: crate::features::camera::CameraFollowing,
 ) {
+    let following = camera.is_following();
     for (
         entity,
         mut transform,
@@ -459,8 +462,12 @@ pub(crate) fn animate_unit_paths(
         }
 
         // A walk waiting on the camera stays at its start, already a walker,
-        // so it draws over its neighbors as it will once it sets out.
+        // so it draws over its neighbors as it will once it sets out: until
+        // the camera has shown the step, and as long as it is told to wait.
         let mut delta = time.delta();
+        if following && path_animation.elapsed.is_zero() {
+            delta = Duration::ZERO;
+        }
         if !path_animation.wait.is_zero() {
             let waited = path_animation.wait.min(delta);
             path_animation.wait -= waited;
@@ -578,7 +585,11 @@ impl Plugin for NavigationPlugin {
         app.add_observer(spawn_course_arrows).add_systems(
             Update,
             (
-                animate_unit_paths.before(crate::visuals::animation::animate_units),
+                // A walk sets out the frame the camera has shown it, not
+                // the next.
+                animate_unit_paths
+                    .after(crate::features::camera::CameraSystems::Settle)
+                    .before(crate::visuals::animation::animate_units),
                 consume_course_arrows.after(animate_unit_paths),
                 fade_course_arrows.after(consume_course_arrows),
             )
@@ -1097,5 +1108,60 @@ mod tests {
             }
             assert!(walked > 1);
         }
+    }
+
+    /// A walk waits at its start while the camera is still to show it, for
+    /// as long as that takes and no longer.
+    #[test]
+    fn a_walk_sets_out_once_the_camera_has_shown_it() {
+        use crate::features::camera::FollowAsked;
+        use crate::modes::replay::presentation::ReplayAdvanceLock;
+        use awbrn_bevy::world::{Faction, ViewerVisibility};
+        use awbrn_types::PlayerFaction;
+
+        let mut map = GameMap::default();
+        map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(3, 3),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        let mut app = App::new();
+        app.insert_resource(map)
+            .insert_resource(Time::<()>::default())
+            .insert_resource(FollowAsked(Some((Vec2::new(32.0, 0.0), 0.25))))
+            .init_resource::<ReplayAdvanceLock>()
+            .init_resource::<ViewerVisibility>()
+            .add_systems(Update, animate_unit_paths);
+        let walker = app
+            .world_mut()
+            .spawn((
+                Unit(awbrn_types::Unit::Infantry),
+                Faction(PlayerFaction::GreenEarth),
+                Sprite::default(),
+                VisualFootprint {
+                    width: 23.0,
+                    height: 24.0,
+                    z_index: crate::core::DrawLayer::UNIT,
+                },
+                Transform::default(),
+                Visibility::Inherited,
+                UnitPathAnimation::new(vec![Pos::new(0, 1), Pos::new(1, 1), Pos::new(2, 1)])
+                    .unwrap(),
+            ))
+            .id();
+        let step = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(16));
+            app.update();
+            app.world()
+                .get::<UnitPathAnimation>(walker)
+                .unwrap()
+                .elapsed
+        };
+        for _ in 0..5 {
+            assert_eq!(step(&mut app), Duration::ZERO, "the camera is on its way");
+        }
+        app.insert_resource(FollowAsked::default());
+        assert_eq!(step(&mut app), Duration::from_millis(16), "it sets out");
     }
 }

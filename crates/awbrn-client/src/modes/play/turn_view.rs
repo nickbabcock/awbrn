@@ -9,8 +9,8 @@ use crate::core::board_scope::{BoardCarry, HandedTurn};
 use crate::core::coords::tile_center_world_position;
 use crate::core::view::Viewport;
 use crate::features::camera::{
-    BoardHome, CameraCommand, CameraHeading, CameraSteering, CameraTaken, frame_army,
-    shows_a_place_whole,
+    BoardHome, CameraCommand, CameraFollowing, CameraHeading, CameraMotion, CameraTaken,
+    frame_army, shows_a_place_whole,
 };
 use crate::features::whole_map::WholeMap;
 use crate::loading::PendingLiveTransitions;
@@ -198,7 +198,7 @@ pub(crate) struct BoardSight<'w> {
 
 /// What the board is still to show before the player's turn is framed: a
 /// move playing, more queued, or the other side's last move the camera is
-/// still to go to.
+/// still to go to or still on its way to.
 ///
 /// The turn is framed from where the camera ends up, so a follow that came
 /// after it would take the view from the player's army again.
@@ -207,11 +207,13 @@ pub(crate) struct StillShowing<'w> {
     lock: Res<'w, ReplayAdvanceLock>,
     pending: Option<Res<'w, PendingLiveTransitions>>,
     follow: Option<Res<'w, ReplayFollow>>,
+    camera: CameraFollowing<'w>,
 }
 
 impl StillShowing<'_> {
     fn is_showing(&self) -> bool {
         self.lock.is_active()
+            || self.camera.is_following()
             || self
                 .pending
                 .as_ref()
@@ -245,7 +247,7 @@ pub(crate) fn frame_army_on_turn(
     seen: ArmyViewpoint,
     sight: BoardSight,
     showing: StillShowing,
-    steering: CameraSteering,
+    motion: Res<CameraMotion>,
     units: Query<ArmyQueryItem<'static>, With<Unit>>,
     mut home: ResMut<BoardHome>,
     mut camera: ResMut<CameraTaken>,
@@ -304,7 +306,7 @@ pub(crate) fn frame_army_on_turn(
     // The camera was given back as the turn came; whether the player had
     // taken it then says whether the turn is theirs to frame.
     let taken = !opening && std::mem::take(&mut turn_view.taken_as_turn_came);
-    if !opening && (turn != me || steering.is_steering() || taken) {
+    if !opening && (turn != me || motion.is_held() || taken) {
         return;
     }
 
@@ -499,7 +501,7 @@ mod tests {
 
     use crate::core::coords::TILE_SIZE;
     use crate::core::view::ViewTransform;
-    use crate::features::camera::{CameraDrag, frame_places};
+    use crate::features::camera::frame_places;
     use awbrn_map::{AwbrnMap, Pos};
 
     const TILE: f32 = TILE_SIZE;
@@ -625,8 +627,7 @@ mod tests {
                 ..ReplayState::default()
             })
             .init_resource::<ReplayAdvanceLock>()
-            .init_resource::<CameraDrag>()
-            .init_resource::<crate::features::camera::ZoomGesture>()
+            .init_resource::<CameraMotion>()
             .init_resource::<BoardHome>()
             .init_resource::<CameraTaken>()
             .init_resource::<TurnView>()
@@ -1071,12 +1072,12 @@ mod tests {
         app.update();
         sent(&mut app);
 
-        app.insert_resource(CameraDrag::held());
+        app.insert_resource(CameraMotion::dragging());
         begin_turn(&mut app);
         app.update();
         assert_eq!(sent(&mut app), []);
         // Nor is it framed once the player lets go.
-        app.insert_resource(CameraDrag::default());
+        app.insert_resource(CameraMotion::default());
         app.update();
         assert_eq!(sent(&mut app), []);
     }
@@ -1281,7 +1282,17 @@ mod tests {
         app.update();
         assert_eq!(sent(&mut app), [], "the last move is still to be gone to");
 
+        // Gone to: the camera is still on its way there.
         crate::modes::replay::beats::forget_pending_follow(app.world_mut());
+        app.insert_resource(crate::features::camera::FollowAsked(Some((
+            Vec2::new(400.0, 0.0),
+            0.25,
+        ))));
+        app.update();
+        assert_eq!(sent(&mut app), [], "the camera is still on its way");
+
+        // There.
+        app.insert_resource(crate::features::camera::FollowAsked::default());
         app.update();
         assert_eq!(
             sent(&mut app),

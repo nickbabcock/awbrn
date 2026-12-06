@@ -23,7 +23,6 @@ import {
 } from "#/matches/components/matchLayout.stylex.ts";
 import { BoardMoment } from "#/matches/components/BoardMoment.tsx";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
-import { onZoomAsked } from "#/matches/components/zoom_asks.ts";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import {
   fadedSides,
@@ -33,12 +32,12 @@ import {
 } from "#/matches/components/board_fades.ts";
 import {
   TILE_PX,
-  useBoardScale,
   useBoardViewFollower,
   useHasBoardView,
   type TableLayout,
 } from "#/matches/components/BoardControls.tsx";
 import { useGameStore } from "#/engine/store.ts";
+import { isZooming } from "#/matches/components/board_motion.ts";
 import type { BoardView } from "#/wasm/awbrn_wasm.js";
 
 /**
@@ -410,90 +409,18 @@ function BoardRing({
 }
 
 /**
- * How long the scale holds still before the frame comes back. The frame is
- * placed from the view the engine reports, which reaches the page a few
- * frames after the canvas draws it: in a zoom, and most of all into and out
- * of the whole map, a frame placed from it would stand round the map the
- * canvas has just left. It waits out the zoom instead.
- */
-const RING_SETTLE_MS = 120;
-
-/**
- * How long a frame put away for an ask waits for the view to move. A zoom
- * key at the closest scale moves nothing, and the frame comes back.
- */
-const ASK_LAND_MS = 600;
-
-/**
- * Whether the board's frame is put away, as it is placed from a view the
- * canvas may already have left, and with it any edge fade whose side
- * changed. They go when the viewer asks for a zoom, before the view it asks
- * for reaches the page, and come back once the view has moved and the scale
- * has held still: faded in, or at once under reduced motion. A wheel or a
- * pinch under reduced motion still moves the scale a notch at a time, and the
- * frame stays away until it is done rather than flickering between the
+ * Whether the board's frame is put away, and with it any edge fade whose
+ * side changed. The frame is placed from the view the engine reports, which
+ * reaches the page a few frames after the canvas draws it: in a zoom, and
+ * most of all into and out of the whole map, a frame placed from it would
+ * stand round the map the canvas has just left. It goes while the engine
+ * says the camera zooms, and comes back once it rests: faded in, or at once
+ * under reduced motion. A wheel or a pinch is one zoom until it settles, so
+ * the frame stays away until it is done rather than flickering between the
  * notches.
  */
 function useFrameAway(): boolean {
-  const scale = useBoardScale();
-  const isZooming = useIsChanging(scale, RING_SETTLE_MS);
-  // The view when the viewer asked, until the view leaves it. The view is
-  // read when it changes rather than drawn again for each frame it moves.
-  const [asked, setAsked] = useState<{ place: string | null } | null>(null);
-  useEffect(
-    () => onZoomAsked(() => setAsked({ place: viewPlace(useGameStore.getState().boardView) })),
-    [],
-  );
-  useEffect(() => {
-    if (asked === null) return;
-    const hasMoved = (bv: BoardView | null) => viewPlace(bv) !== asked.place;
-    if (hasMoved(useGameStore.getState().boardView)) {
-      setAsked(null);
-      return;
-    }
-    const unsubscribe = useGameStore.subscribe((state) => {
-      if (hasMoved(state.boardView)) setAsked(null);
-    });
-    const timer = window.setTimeout(() => setAsked(null), ASK_LAND_MS);
-    return () => {
-      unsubscribe();
-      window.clearTimeout(timer);
-    };
-  }, [asked]);
-  return asked !== null || isZooming;
-}
-
-/** Where the camera stands, as one value: its scale and its corner. */
-function viewPlace(bv: BoardView | null): string | null {
-  return bv === null ? null : `${bv.scale}/${bv.view.x}/${bv.view.y}`;
-}
-
-/**
- * How far apart two scales may be and still be one. A camera flight that
- * moves the view alone, as a board pulled past its edge springing back,
- * reports its scale through a logarithm and back, a hair off the one it
- * holds: that is no zoom, and the frame has no reason to go.
- */
-const SAME_SCALE = 1e-4;
-
-/**
- * Whether `value` changed by more than {@link SAME_SCALE} of itself in the
- * last `ms`. A first value is not a change.
- */
-function useIsChanging(value: number | null, ms: number): boolean {
-  const [settled, setSettled] = useState(value);
-  const isSame =
-    value !== null && settled !== null && Math.abs(value - settled) <= SAME_SCALE * settled;
-  useEffect(() => {
-    if (value === settled || isSame) return;
-    if (value === null || settled === null) {
-      setSettled(value);
-      return;
-    }
-    const timer = window.setTimeout(() => setSettled(value), ms);
-    return () => window.clearTimeout(timer);
-  }, [isSame, ms, settled, value]);
-  return value !== null && settled !== null && !isSame;
+  return useGameStore((state) => isZooming(state.boardView));
 }
 
 /** How far a map edge may stray past the box and still be in it. */

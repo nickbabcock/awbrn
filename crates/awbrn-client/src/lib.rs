@@ -25,6 +25,7 @@ pub use features::event_bus::{
     ReplayLoaded, ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged, ScreenPoint,
     TileHoverChanged, TileRect, TileSelected, TileSize, TurnReadinessChanged, UnitActionOption,
     UnitActionsChanged, UnitActionsMenu, UnitInspectionChanged, UnitOrder, UnloadCommandRequested,
+    ViewMotion, ViewMover,
 };
 pub use json_plugin::*;
 pub use loading::{

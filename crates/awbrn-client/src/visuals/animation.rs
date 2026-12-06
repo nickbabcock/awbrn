@@ -33,8 +33,9 @@ pub struct UnitPathAnimation {
     pub total_duration: Duration,
     pub elapsed: Duration,
     pub current_movement: GraphicalMovement,
-    /// How long the walk waits before it sets out, for a camera still on
-    /// its way to it.
+    /// How long the walk waits at its start before it sets out, once no
+    /// camera is still on its way to it: as long as a route shown with less
+    /// motion stands.
     pub wait: Duration,
     /// Whether the unit goes to the end of its path in one step once the
     /// wait is over, rather than walking it, for a viewer who asked for less
@@ -288,7 +289,12 @@ impl Plugin for AnimationPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (animate_units, animate_terrain).run_if(in_state(crate::core::AppState::InGame)),
+            (
+                animate_units,
+                // A tile painted this frame animates from this frame.
+                animate_terrain.after(crate::features::input::PointerSet::Present),
+            )
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
     }
 }
