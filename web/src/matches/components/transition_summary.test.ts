@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { Observation, ObservedEvent, ObservedUnit } from "#/wasm/awbrn_wasm.js";
-import { nameSummaryOwner, seenActionOutcome, seenActionSummary } from "./transition_summary.ts";
+import type { OwnerNames } from "#/matches/log_line.ts";
+import { shown } from "../../../test/log_words.ts";
+import {
+  seenActionOutcome,
+  seenLogLine,
+  type SeenAction,
+  type Viewer,
+} from "./transition_summary.ts";
+
+/** An action's log line as the page shows it: the words the line comes to. */
+function seenActionSummary(
+  action: SeenAction,
+  pre: Observation | null = null,
+  viewer: Viewer = "seat",
+  names: OwnerNames = () => null,
+) {
+  return shown(seenLogLine(action, pre, viewer), names, viewer);
+}
 
 function unit(id: number, kind: ObservedUnit["kind"], position: [number, number]): ObservedUnit {
   return {
@@ -252,22 +269,20 @@ describe("an action as a seat was shown it", () => {
 
     it("names each side by its player to somebody watching, and neither as theirs", () => {
       const nameOf = (owner: string) => ({ p1: "Ash", p2: "Misty" })[owner] ?? null;
-      const watcher = { type: "watcher" as const, nameOf };
       const action = { post, events: [enemyMoved, fire, fell] };
-      expect(seenActionSummary(action, pre, watcher)).toEqual({
+      expect(seenActionSummary(action, pre, "watcher", nameOf)).toEqual({
         unit: "recon",
         verb: "Destroyed",
         object: "Ash's Infantry",
         tile: { x: 7, y: 7 },
       });
-      expect(seenActionOutcome(action, pre, watcher)).toEqual({
+      expect(seenActionOutcome(action, pre, "watcher")).toEqual({
         type: "attack",
         tile: { x: 7, y: 7 },
         attacker: {
           kind: "recon",
           isOwn: false,
           owner: "p2",
-          ownerName: "Misty",
           before: 10,
           after: 10,
           isDestroyed: false,
@@ -276,44 +291,34 @@ describe("an action as a seat was shown it", () => {
           kind: "infantry",
           isOwn: false,
           owner: "p1",
-          ownerName: "Ash",
           before: 4,
           after: 0,
           isDestroyed: true,
         },
       });
       // A unit whose player is not known is named by its kind alone.
-      expect(seenActionSummary(action, pre, { type: "watcher", nameOf: () => null })).toEqual({
+      expect(seenActionSummary(action, pre, "watcher")).toEqual({
         unit: "recon",
         verb: "Destroyed",
         object: "Infantry",
         tile: { x: 7, y: 7 },
       });
-      // The host knows no names: it leaves the owner for the page to name.
-      const told = seenActionSummary(action, pre, { type: "watcher" });
-      expect(told).toEqual({
+      // The line names no player: it carries the owner for the page to name.
+      expect(seenLogLine(action, pre, "watcher")).toEqual({
+        kind: "attacked",
         unit: "recon",
-        verb: "Destroyed",
-        object: "Infantry",
-        objectOwner: "p1",
+        result: "destroyed",
+        target: { isOwn: false, unit: "infantry", owner: "p1" },
         tile: { x: 7, y: 7 },
       });
-      expect(nameSummaryOwner(told!, nameOf, "watcher")).toEqual({
-        unit: "recon",
-        verb: "Destroyed",
-        object: "Ash's Infantry",
-        tile: { x: 7, y: 7 },
-      });
-      expect(nameSummaryOwner(told!, () => null, "watcher").object).toBe("Infantry");
     });
 
     it("tells a seat whose another's unit is only beside its own of that kind", () => {
       const nameOf = (owner: string) => ({ p1: "Ash", p2: "Misty" })[owner] ?? null;
-      const seat = { type: "seat" as const, nameOf };
       const action = { post, events: [enemyMoved, fire, fell] };
-      const outcome = seenActionOutcome(action, pre, seat);
-      expect(outcome?.type === "attack" && outcome.attacker.ownerName).toBe("Misty");
-      expect(outcome?.type === "attack" && "ownerName" in outcome.defender).toBe(false);
+      const outcome = seenActionOutcome(action, pre, "seat");
+      expect(outcome?.type === "attack" && outcome.attacker.owner).toBe("p2");
+      expect(outcome?.type === "attack" && "owner" in outcome.defender).toBe(false);
       // The seat's own Recon fires on another's: that one is named by its
       // player in the log line, as one of a different kind would not be.
       const own = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 100)]);
@@ -323,22 +328,25 @@ describe("an action as a seat was shown it", () => {
         defender: { type: "enemy", position: [7, 6] },
       };
       const hurt = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 40)]);
-      expect(seenActionSummary({ post: hurt, events: [shot] }, own, seat)).toMatchObject({
+      expect(seenActionSummary({ post: hurt, events: [shot] }, own, "seat", nameOf)).toMatchObject({
         unit: "recon",
         verb: "Attacked",
         object: "Misty's Recon",
       });
-      // Read back from the host, the owner is left for the page, which names
-      // the player, or the enemy where it cannot.
-      const told = seenActionSummary({ post: hurt, events: [shot] }, own, { type: "seat" });
-      expect(told).toMatchObject({ object: "Recon", objectOwner: "p2" });
-      expect(nameSummaryOwner(told!, nameOf, "seat").object).toBe("Misty's Recon");
-      expect(nameSummaryOwner(told!, () => null, "seat").object).toBe("enemy Recon");
+      // The line carries the owner for the page, which names the player, or
+      // the enemy where it cannot.
+      const line = seenLogLine({ post: hurt, events: [shot] }, own, "seat");
+      expect(line).toMatchObject({ target: { isOwn: false, unit: "recon", owner: "p2" } });
+      expect(shown(line, () => null)?.object).toBe("enemy Recon");
       const tank = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 100)]);
       const tankHurt = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 40)]);
-      const other = seenActionSummary({ post: tankHurt, events: [shot] }, tank, seat);
-      expect(other).toMatchObject({ unit: "tank", verb: "Attacked", object: "Recon" });
-      expect(other).not.toHaveProperty("objectOwner");
+      const other = seenLogLine({ post: tankHurt, events: [shot] }, tank, "seat");
+      expect(other).toMatchObject({ unit: "tank", target: { isOwn: false, unit: "recon" } });
+      expect(shown(other, nameOf)).toMatchObject({
+        unit: "tank",
+        verb: "Attacked",
+        object: "Recon",
+      });
     });
 
     it("names a shot from where the shooter stands, an indirect one too", () => {

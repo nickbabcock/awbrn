@@ -1,7 +1,14 @@
 import type { RefusalReason, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { getFactionByCode } from "#/factions.ts";
 import { unitName } from "#/matches/unit_rules.ts";
-import type { ActionSummary } from "#/matches/components/turn_log.ts";
+import {
+  lineUnit,
+  type LineReader,
+  type LogLine,
+  type OwnerNames,
+  type UnitRef,
+} from "#/matches/log_line.ts";
+import { propertyName } from "#/matches/components/turn_log.ts";
 import {
   othersUnitName,
   type CombatSide,
@@ -81,11 +88,6 @@ export function playbackWords(
   return null;
 }
 
-/** Whether an action with this log verb passes the turn to the next army. */
-export function passesTurn(verb: string): boolean {
-  return verb === "Ended turn" || verb === "Ran out of time";
-}
-
 /**
  * Where a replay has landed, said once it holds still: the action that
  * reached it, as its log line says it; the turn that began on the way, if one
@@ -95,12 +97,14 @@ export function replayMomentWords(moment: {
   index: number;
   total: number;
   day: number;
-  summary: ActionSummary | null;
+  summary: LogLine | null;
   /**
    * Who took the action reaching this moment, or null for the seat's own,
    * said bare as it was when it was taken.
    */
   actor: string | null;
+  /** Who the line is said to, and the players it names by their units. */
+  reader: LineReader;
   /** Whose turn began on the way here, or null when the turn is the same. */
   turnHolder: { name: string; isViewer: boolean } | null;
   /** Whether the day is news: after a jump, rather than a step. */
@@ -112,8 +116,9 @@ export function replayMomentWords(moment: {
   if (moment.index === 0) parts.push("The start.");
   // Said as it was when it was taken, whichever way the step went: another
   // army's action with its name before it, the seat's own bare.
-  else if (moment.summary) parts.push(`${summaryWords(moment.summary, moment.actor)}.`);
-  else if (moment.actor) parts.push(`${moment.actor} acted.`);
+  else if (moment.summary) {
+    parts.push(`${summaryWords(moment.summary, moment.actor, moment.reader)}.`);
+  } else if (moment.actor) parts.push(`${moment.actor} acted.`);
   if (moment.turnHolder !== null) {
     // The turn says its day, so the day is not said twice.
     parts.push(turnWords({ day: moment.day, ...moment.turnHolder }));
@@ -239,8 +244,8 @@ export function touchAimWords(tile: string): string {
  * nothing, and is put back whole when the review ends, so the line is the
  * only word of it then.
  */
-export function isSaidByBoard(summary: ActionSummary, isBoardPlaying: boolean): boolean {
-  return isBoardPlaying && summary.verb === "Used" && summary.unit === null;
+export function isSaidByBoard(line: LogLine, isBoardPlaying: boolean): boolean {
+  return isBoardPlaying && line.kind === "usedPower";
 }
 
 /**
@@ -248,13 +253,15 @@ export function isSaidByBoard(summary: ActionSummary, isBoardPlaying: boolean): 
  * viewer, and what it was, as its log line says it, with what it came to.
  */
 export function seenActionWords(
-  summary: ActionSummary,
+  summary: LogLine,
   actor: string | null,
-  outcome: SeenOutcome | null = null,
+  outcome: SeenOutcome | null,
+  reader: LineReader,
 ): string {
-  const attack = outcome?.type === "attack" ? attackWords(outcome, summary) : null;
+  const attack =
+    outcome?.type === "attack" ? attackWords(outcome, lineUnit(summary), reader.names) : null;
   if (attack !== null) return actor === null ? attack : `${actor}: ${attack}`;
-  const line = summaryWords(summary, actor);
+  const line = summaryWords(summary, actor, reader);
   if (outcome?.type === "capture" && outcome.left !== null) {
     return `${line}: ${outcome.left} left.`;
   }
@@ -283,19 +290,22 @@ export function seenActionWords(
  */
 export function attackWords(
   outcome: Extract<SeenOutcome, { type: "attack" }>,
-  summary: ActionSummary,
+  /** The kind of unit the action's line says fired, where it says one. */
+  lineShooter: UnitKind | null,
+  names: OwnerNames,
 ): string | null {
-  const { attacker, defender } = outcome;
+  const attacker = named(outcome.attacker, names);
+  const defender = named(outcome.defender, names);
   // The seat always knows its own unit, if not always what became of it.
   if (defender.kind === null && !defender.isOwn) return null;
   const target = defender.kind === null ? "unit" : unitName(defender.kind);
   // The seat knows which of its units fired; anybody else's is named where
   // it was seen.
-  const shooterKind = attacker.kind ?? summary.unit;
+  const shooterKind = attacker.kind ?? lineShooter;
   const shooter = shooterKind ? unitName(shooterKind) : null;
   const isSame = shooter === target;
   const isSeats = attacker.isOwn || defender.isOwn;
-  const names = isSeats
+  const called = isSeats
     ? seatNames(attacker, defender, shooter, target, isSame)
     : othersNames(attacker, defender, shooter, target, isSame);
   const dealt = loss(defender);
@@ -306,15 +316,25 @@ export function attackWords(
   const figures =
     defender.isOwn && !attacker.isOwn ? fromTarget(dealt, reply) : fromShooter(dealt, reply);
   const left = [
-    standing(defender, names.targetName),
+    standing(defender, called.targetName),
     // The attacker's health is news only where the reply hurt it.
     taken === 0 || (taken === null && !attacker.isDestroyed && (attacker.after ?? 10) >= 10)
       ? null
-      : standing(attacker, names.shooterName),
+      : standing(attacker, called.shooterName),
   ].filter((part) => part !== null);
   const place = outcome.tile ? ` at ${tileWords(outcome.tile)}` : "";
-  const line = `${names.subject} attacked ${names.head}${place}${figures}.`;
+  const line = `${called.subject} attacked ${called.head}${place}${figures}.`;
   return left.length ? `${line} ${capitalize(left.join(", "))}.` : line;
+}
+
+/** One side of a fight, with its player's name where the page knows it. */
+interface NamedSide extends CombatSide {
+  ownerName?: string;
+}
+
+function named(side: CombatSide, names: OwnerNames): NamedSide {
+  const ownerName = side.owner === undefined ? null : names(side.owner);
+  return ownerName === null ? side : { ...side, ownerName };
 }
 
 /** The figures from what fired: `: dealt 6, took 1`. */
@@ -352,8 +372,8 @@ interface AttackNames {
  * is unknown.
  */
 function seatNames(
-  attacker: CombatSide,
-  defender: CombatSide,
+  attacker: NamedSide,
+  defender: NamedSide,
   shooter: string | null,
   target: string,
   isSame: boolean,
@@ -385,8 +405,8 @@ function seatNames(
  * played.
  */
 function othersNames(
-  attacker: CombatSide,
-  defender: CombatSide,
+  attacker: NamedSide,
+  defender: NamedSide,
   shooter: string | null,
   target: string,
   isSame: boolean,
@@ -424,30 +444,183 @@ function capitalize(words: string): string {
 }
 
 /**
- * Verbs said of an army rather than of a unit: a unit beside one is what the
- * army made, not what acted.
- */
-const ARMY_VERBS = new Set([
-  "Built",
-  "Deleted",
-  "Ended turn",
-  "Ran out of time",
-  "Resigned",
-  "Tagged",
-  "Used",
-]);
-
-/** A verb as a sentence says it, where that is not the log's word. */
-const SENTENCE_VERBS: Record<string, string> = {
-  "Ended turn": "ended the turn",
-  Stopped: "was stopped",
-};
-
-/**
  * What stopped a unit short, said after the tile it was stopped on. The
  * engine does not say what stopped it, which the seat may not see.
  */
 const STOPPED_BY = "by a hidden unit";
+
+/**
+ * A line's words, as its log row shows them and its sentence says them.
+ *
+ * - `unit`: the unit that acted, which the row draws and the sentence opens
+ *   with; for an army's line, the unit it made.
+ * - `verb`: what it did, as the row says it (`Attacked`), and `said`, as a
+ *   sentence does (`attacked`).
+ * - `object`: what it was done to (`your Infantry`, `City`).
+ * - `subject`: for a line said of what an action befell, as where the viewer
+ *   did not see what fired, what it befell (`your APC`).
+ * - `form`: whom the sentence is said of: the unit, the army, or what the
+ *   action befell.
+ * - `preposition`: how the tile follows the verb.
+ * - `by`: what the sentence ends on, as what stopped a unit short.
+ */
+export interface LineWords {
+  unit: UnitKind | null;
+  verb: string;
+  said: string;
+  object?: string;
+  subject?: string;
+  tile: { x: number; y: number } | null;
+  form: "unit" | "army" | "befell";
+  preposition: "to" | "at";
+  by?: string;
+}
+
+/**
+ * The words for a line, made here and nowhere else. The host that says a
+ * seat's log sends the line as data; the page decides, for the viewer it is
+ * said to, whose another's unit is said to be, and names the players it
+ * owns units of as it says it (`reader`).
+ */
+export function lineWords(line: LogLine, reader: LineReader): LineWords {
+  const of = (
+    unit: UnitKind | null,
+    verb: string,
+    tile: { x: number; y: number } | null,
+    object?: string,
+  ): LineWords => ({
+    unit,
+    verb,
+    said: verb.toLowerCase(),
+    ...(object === undefined ? {} : { object }),
+    tile,
+    form: "unit",
+    preposition: "at",
+  });
+  const army = (verb: string, said: string): LineWords => ({
+    ...of(null, verb, null),
+    said,
+    form: "army",
+  });
+  const kindName = (kind: UnitKind | null) => (kind === null ? undefined : unitName(kind));
+  switch (line.kind) {
+    case "moved":
+      return { ...of(line.unit, "Moved", line.tile), preposition: "to" };
+    case "waited":
+      return of(line.unit, "Waited", line.tile);
+    case "stopped":
+      return { ...of(line.unit, "Stopped", line.tile), said: "was stopped", by: STOPPED_BY };
+    case "attacked":
+      return of(
+        line.unit,
+        line.result === "destroyed" ? "Destroyed" : line.result === "lost" ? "Lost to" : "Attacked",
+        line.tile,
+        line.target === null ? undefined : unitRefWords(line.target, reader, line.unit),
+      );
+    case "struck": {
+      const verb = line.isDestroyed ? "Destroyed" : "Hit";
+      return {
+        ...of(null, verb, line.tile),
+        // What fired was not seen, so there is nothing to tell the victim
+        // apart from: it is named by its kind.
+        subject: unitRefWords(line.victim, reader, undefined),
+        form: "befell",
+      };
+    }
+    case "struckSeam":
+      return of(line.unit, line.isBroken ? "Destroyed" : "Attacked", line.tile, "Pipe Seam");
+    case "captured":
+      return of(
+        line.unit,
+        line.stage === "done"
+          ? "Captured"
+          : line.stage === "began"
+            ? "Began capturing"
+            : "Kept capturing",
+        line.tile,
+        line.property === null ? undefined : propertyName(line.property),
+      );
+    case "launched":
+      return of(line.unit, "Launched", line.tile, "a missile");
+    case "joined":
+      return of(line.unit, "Joined", line.tile, kindName(line.into));
+    case "exploded":
+      return of(line.unit, "Exploded", line.tile);
+    case "dived":
+      return of(line.unit, "Dived", line.tile);
+    case "hid":
+      return of(line.unit, "Hid", line.tile);
+    case "surfaced":
+      return of(line.unit, "Surfaced", line.tile);
+    case "unhid":
+      return of(line.unit, "Came out of hiding", line.tile);
+    case "loaded":
+      return of(line.unit, "Loaded into", line.tile, kindName(line.into) ?? "a transport");
+    case "unloaded":
+      return of(line.unit, "Unloaded", line.tile, kindName(line.cargo));
+    case "resupplied":
+      return of(line.unit, "Resupplied units", line.tile);
+    case "repaired":
+      return of(line.unit, "Repaired", line.tile, kindName(line.target));
+    case "appeared":
+      return of(line.unit, "Came into sight", line.tile);
+    case "vanished":
+      return of(line.unit, "Went out of sight", line.tile);
+    case "built":
+      return { ...of(line.unit, "Built", line.tile), form: "army" };
+    case "deleted":
+      return { ...of(null, "Deleted", line.tile, kindName(line.target) ?? "a unit"), form: "army" };
+    case "usedPower":
+      return {
+        ...of(
+          null,
+          "Used",
+          null,
+          line.name ?? (line.level === "scop" ? "a super power" : "a CO power"),
+        ),
+        form: "army",
+      };
+    case "endedTurn":
+      return army("Ended turn", "ended the turn");
+    case "timedOut":
+      return army("Ran out of time", "ran out of time");
+    case "resigned":
+      return army("Resigned", "resigned");
+    case "tagged":
+      return army("Tagged", "tagged");
+    case "awbwAction":
+      return of(line.unit, line.action, line.tile);
+    default:
+      return line satisfies never;
+  }
+}
+
+/**
+ * A unit an action was done to, as a line names it to `reader`: the viewer's
+ * own as `your`; another's it did not see as `a unit`; another's by its kind,
+ * or, where its player is named, as that player's (`Misty's Tank`, or `enemy
+ * Tank` to a seat where the page knows no name).
+ *
+ * A seat names whose another's unit is only beside one of the same kind as
+ * `shooter`, the unit that fired; somebody watching, always. Where nothing
+ * fired that the viewer saw (`shooter` undefined), no player is named.
+ */
+function unitRefWords(
+  ref: UnitRef,
+  reader: LineReader,
+  shooter: UnitKind | null | undefined,
+): string {
+  if (ref.isOwn) return `your ${ref.unit === null ? "unit" : unitName(ref.unit)}`;
+  if (ref.unit === null) return "a unit";
+  const isOwnerNamed =
+    shooter !== undefined && (reader.viewer === "watcher" || ref.unit === shooter);
+  if (!isOwnerNamed) return unitName(ref.unit);
+  return othersUnitName(
+    unitName(ref.unit),
+    ref.owner === null ? null : reader.names(ref.owner),
+    reader.viewer,
+  );
+}
 
 /**
  * An action as its log line says it, as a sentence: the unit first, then
@@ -460,28 +633,27 @@ const STOPPED_BY = "by a hidden unit";
  * `Misty: Your APC was hit at 14, 11` · `Tank was stopped at 6, 10 by a
  * hidden unit`
  */
-export function summaryWords(summary: ActionSummary, actor: string | null = null): string {
-  const object = summary.object ? ` ${summary.object}` : "";
-  const place = summary.tile
-    ? ` ${summary.verb === "Moved" ? "to" : "at"} ${tileWords(summary.tile)}`
-    : "";
-  const verb = SENTENCE_VERBS[summary.verb] ?? summary.verb.toLowerCase();
-  if (summary.subject) {
-    const clause = `${capitalize(summary.subject)} was ${verb}${place}`;
-    return actor === null ? clause : `${actor}: ${clause}`;
+export function summaryWords(line: LogLine, actor: string | null, reader: LineReader): string {
+  const words = lineWords(line, reader);
+  const object = words.object ? ` ${words.object}` : "";
+  const place = words.tile ? ` ${words.preposition} ${tileWords(words.tile)}` : "";
+  const by = words.by ? ` ${words.by}` : "";
+  const prefixed = (clause: string) => (actor === null ? clause : `${actor}: ${clause}`);
+  switch (words.form) {
+    case "befell":
+      return prefixed(`${capitalize(words.subject ?? "a unit")} was ${words.said}${place}`);
+    case "army": {
+      const made = words.unit ? ` ${unitName(words.unit)}` : "";
+      return prefixed(capitalize(`${words.said}${made}${object}${place}`));
+    }
+    case "unit": {
+      // A unit the seat could not see is not named; an archive names none,
+      // and its line is the log's own words.
+      const subject = words.unit ? unitName(words.unit) : actor === null ? null : "A unit";
+      if (subject === null) return `${words.verb}${object}${place}${by}`;
+      return prefixed(`${subject} ${words.said}${object}${place}${by}`);
+    }
   }
-  if (ARMY_VERBS.has(summary.verb)) {
-    const made = summary.unit ? ` ${unitName(summary.unit)}` : "";
-    const predicate = capitalize(`${verb}${made}${object}${place}`);
-    return actor === null ? predicate : `${actor}: ${predicate}`;
-  }
-  // A unit the seat could not see is not named; an archive names none, and
-  // its line is the log's own words.
-  const subject = summary.unit ? unitName(summary.unit) : actor === null ? null : "A unit";
-  const by = summary.verb === "Stopped" ? ` ${STOPPED_BY}` : "";
-  if (subject === null) return `${summary.verb}${object}${place}${by}`;
-  const clause = `${subject} ${verb}${object}${place}${by}`;
-  return actor === null ? clause : `${actor}: ${clause}`;
 }
 
 /**
@@ -489,8 +661,8 @@ export function summaryWords(summary: ActionSummary, actor: string | null = null
  * Infantry`; beside the army's badge, where the seat did not see what fired,
  * `Hit your APC`.
  */
-export function rowWords(summary: ActionSummary): string {
-  if (summary.subject) return `${summary.verb} ${summary.subject}`;
-  if (summary.verb === "Stopped") return `Stopped ${STOPPED_BY}`;
-  return summary.object ? `${summary.verb} ${summary.object}` : summary.verb;
+export function rowWords(line: LogLine, reader: LineReader): string {
+  const words = lineWords(line, reader);
+  // An archive's power may be named as nothing at all, which is left out.
+  return [words.verb, words.subject ?? words.object, words.by].filter((part) => part).join(" ");
 }

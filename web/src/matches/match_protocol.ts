@@ -83,6 +83,14 @@ export interface ReviewSeekRequest {
    * time the question arrives.
    */
   index: number | null;
+  /**
+   * Which of the page's seeks this is: a number the page gives each seek it
+   * sends, growing for as long as the page is open. The answer, or the
+   * refusal, says it back, so the page reads an answer as the seek it
+   * belongs to and passes over one to a seek it has stopped waiting on. It
+   * is opaque to the host, and said back only to the socket that asked.
+   */
+  seek: number;
 }
 
 /**
@@ -118,6 +126,8 @@ export interface ReviewOutlineMessage extends MatchReviewOutline {
 
 export interface ReviewStateMessage extends MatchReviewState {
   type: "reviewState";
+  /** The seek this answers ({@link ReviewSeekRequest.seek}). */
+  seek: number;
 }
 
 /**
@@ -138,6 +148,12 @@ export interface ReviewFailedMessage {
   reason: ReviewFailureReason;
   /** What failed, for a log. Never shown as it is. */
   detail?: string;
+  /**
+   * The seek this refuses ({@link ReviewSeekRequest.seek}), where the
+   * question was a seek that said which. The outline is asked once at a
+   * time, and says none.
+   */
+  seek?: number;
 }
 
 /**
@@ -162,21 +178,36 @@ export type ReviewSummariesMessage = { type: "reviewSummaries"; slotIndex: numbe
  * {@link ReviewFailedMessage}.
  */
 export function reviewRefusal(
-  question: ReviewRequest["type"],
+  question: ReviewQuestion,
   slotIndex: number | null,
   reason: ReviewFailureReason,
   detail?: string,
 ): ReviewFailedMessage | ReviewSummariesMessage {
-  if (question === "reviewSummaries") {
+  if (question.type === "reviewSummaries") {
     return {
       type: "reviewSummaries",
       slotIndex,
       outcome: reason === "refused" ? "withheld" : "failed",
     };
   }
-  return detail === undefined
-    ? { type: "reviewFailed", request: question, reason }
-    : { type: "reviewFailed", request: question, reason, detail };
+  return {
+    type: "reviewFailed",
+    request: question.type,
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+    ...(question.seek === undefined ? {} : { seek: question.seek }),
+  };
+}
+
+/** A question about the past as it is answered: its type, and the seek it was, if one. */
+export interface ReviewQuestion {
+  type: ReviewRequest["type"];
+  seek?: number;
+}
+
+/** The answer to a seek, which says back which seek it answers. */
+export function reviewAnswer(state: MatchReviewState, seek: number): ReviewStateMessage {
+  return { type: "reviewState", ...state, seek };
 }
 
 const reviewTypeSchema = z.enum(["reviewOutline", "reviewSeek", "reviewSummaries"]);
@@ -184,9 +215,12 @@ const reviewTypeSchema = z.enum(["reviewOutline", "reviewSeek", "reviewSummaries
 /** A count of actions taken, which reaches the engine as an index into the log. */
 const actionCount = z.number().int().nonnegative();
 
+/** The page's number for one of its seeks, which the host only says back. */
+const seekId = z.number().int().nonnegative();
+
 const reviewRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reviewOutline") }),
-  z.object({ type: z.literal("reviewSeek"), index: actionCount.nullable() }),
+  z.object({ type: z.literal("reviewSeek"), index: actionCount.nullable(), seek: seekId }),
   z
     .object({ type: z.literal("reviewSummaries"), first: actionCount, last: actionCount })
     .refine(({ first, last }) => last >= first),
@@ -203,11 +237,19 @@ const reviewRequestSchema = z.discriminatedUnion("type", [
  */
 export function parseReviewRequest(
   message: unknown,
-): { type: ReviewRequest["type"]; request: ReviewRequest | null } | null {
+): (ReviewQuestion & { request: ReviewRequest | null }) | null {
   const question = z.object({ type: reviewTypeSchema }).safeParse(message);
   if (!question.success) return null;
   const request = reviewRequestSchema.safeParse(message);
-  return { type: question.data.type, request: request.success ? request.data : null };
+  // A seek refused as malformed still says which it was, where it said, so
+  // the page is not left waiting on it.
+  const seek =
+    question.data.type === "reviewSeek" ? z.object({ seek: seekId }).safeParse(message) : null;
+  return {
+    type: question.data.type,
+    ...(seek?.success ? { seek: seek.data.seek } : {}),
+    request: request.success ? request.data : null,
+  };
 }
 
 export interface ErrorMessage {
@@ -365,6 +407,18 @@ export const MATCH_SOCKET_SUPERSEDED = 4008;
  * page does not, and asks to be reloaded.
  */
 export const MATCH_SOCKET_STALE = 4009;
+
+/** Where the page's socket to the match stands. */
+export type MatchWebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
+
+/**
+ * Why the socket closed for good, rather than to be retried:
+ * - `superseded`: the same person opened too many others on the match.
+ * - `stale`: the site has a new version, which this page is not.
+ * - `failed`: the page could not take a message the match sent, and stopped
+ *   rather than going on from a board it may have left half updated.
+ */
+export type MatchSocketStop = "superseded" | "stale" | "failed";
 
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,

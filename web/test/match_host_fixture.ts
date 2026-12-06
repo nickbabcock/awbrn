@@ -162,6 +162,12 @@ export function readHostSends(instance: MatchDurableObject) {
           : [],
       );
     },
+    /** What the host sent one of its connections alone. */
+    sentTo(ws: WebSocket): { type: string }[] {
+      return send.mock.calls.flatMap(([text], index) =>
+        index >= from && send.mock.contexts[index] === ws ? [JSON.parse(String(text))] : [],
+      );
+    },
     clear() {
       from = send.mock.calls.length;
     },

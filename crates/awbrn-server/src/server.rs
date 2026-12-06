@@ -1,4 +1,5 @@
 use crate::results::{MatchResults, SeatExits, match_results};
+use crate::review::Boundary;
 use awbrn_game::{
     AcceptedTransition, Authority, CommandError, GameCommand, GameSetup, PlayerId,
     ReplayEventError, ServerUnitId, SetupError, StoredActionEvent,
@@ -76,6 +77,10 @@ impl ObservedStep {
 pub struct GameServer {
     authority: Authority,
     exits: SeatExits,
+    /// How many actions have been taken since the opening.
+    actions: usize,
+    /// The seat whose action the match last took, `None` at the opening.
+    last_actor: Option<PlayerId>,
 }
 
 impl GameServer {
@@ -85,6 +90,8 @@ impl GameServer {
         Ok(Self {
             authority,
             exits: SeatExits::default(),
+            actions: 0,
+            last_actor: None,
         })
     }
 
@@ -98,6 +105,7 @@ impl GameServer {
         let transition = self.authority.execute(player, &command)?;
         self.exits
             .observe(self.authority.state(), &transition.events);
+        self.took(player);
         Ok(self.observe_step(&transition))
     }
 
@@ -112,7 +120,14 @@ impl GameServer {
                 .execute_recorded(event.player, &event.command, &event.random)?;
         self.exits
             .observe(self.authority.state(), &transition.events);
+        self.took(event.player);
         Ok(transition)
+    }
+
+    /// Count an action the authority took, live or replayed, and whose it was.
+    fn took(&mut self, player: PlayerId) {
+        self.actions += 1;
+        self.last_actor = Some(player);
     }
 
     /// Replay one stored action and project it for nobody.
@@ -222,6 +237,23 @@ impl GameServer {
         self.authority
             .players()
             .find(|player| self.authority.player(*player) == *active)
+    }
+
+    /// How many actions the match has taken, which is the boundary it stands
+    /// at: the opening is boundary 0, and action `k` reaches boundary `k`.
+    pub fn action_count(&self) -> usize {
+        self.actions
+    }
+
+    /// The boundary the match stands at, as its outline describes it: a
+    /// live action and a replayed one are described by the same server, so
+    /// what a page is told as an action lands is what the outline says of it.
+    pub fn boundary(&self) -> Boundary {
+        Boundary {
+            day: self.authority.state().turn.day,
+            acting_slot: self.last_actor.map(|player| player.0),
+            active_slot: self.active_player().map(|player| player.0),
+        }
     }
 
     /// The authoritative position.

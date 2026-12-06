@@ -8,7 +8,6 @@ import {
   isSaidByBoard,
   letGoWords,
   playbackWords,
-  passesTurn,
   readerName,
   replayMomentWords,
   refusalWords,
@@ -20,9 +19,10 @@ import {
   turnPassedWords,
   turnWords,
 } from "#/matches/components/board_announcements.ts";
-import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
+import type { SeenOutcome, Viewer } from "#/matches/components/transition_summary.ts";
 import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
-import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
+import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import { passesTurn, type LineReader, type LogLine } from "#/matches/log_line.ts";
 import { canZoomWay, markZoomAsked, ZoomNews } from "#/matches/components/zoom_asks.ts";
 
 /** How long the scale holds still before it is announced. */
@@ -536,21 +536,23 @@ export function useBackToLive(
  * draws it. Returns the sayer, for the page that hears the match.
  */
 export function useSeenActionAnnouncer(): (
-  summary: ActionSummary | null,
+  line: LogLine | null,
   actor: string | null,
   outcome: SeenOutcome | null,
   isBoardPlaying: boolean,
+  reader: LineReader,
 ) => void {
   const announce = useAnnounce({ hasReplace: true });
   return useCallback(
     (
-      summary: ActionSummary | null,
+      line: LogLine | null,
       actor: string | null,
       outcome: SeenOutcome | null,
       isBoardPlaying: boolean,
+      reader: LineReader,
     ) => {
-      if (summary === null || isSaidByBoard(summary, isBoardPlaying)) return;
-      announce(seenActionWords(summary, actor, outcome));
+      if (line === null || isSaidByBoard(line, isBoardPlaying)) return;
+      announce(seenActionWords(line, actor, outcome, reader));
     },
     [announce],
   );
@@ -604,6 +606,8 @@ export function useMomentAnnouncer(
   isQuiet = false,
   /** The seat reading back, whose own actions and turns are said as its own. */
   viewerSlot: number | null = null,
+  /** Who the lines are said to: an archive's, to somebody watching. */
+  viewer: Viewer = "watcher",
 ) {
   const announce = useAnnounce({ hasReplace: true });
   const last = useRef<ReplayAt | null>(null);
@@ -622,7 +626,7 @@ export function useMomentAnnouncer(
     // that passes the turn always says whose it became, however it was come
     // to, so the same step always reads the same.
     const holder = now.activePlayerId ?? null;
-    const isPassed = boundary?.summary ? passesTurn(boundary.summary.verb) : false;
+    const isPassed = boundary?.summary ? passesTurn(boundary.summary) : false;
     const holderName = isPassed || turnBegan(from, now) ? name(holder) : null;
     const isOwn = (slot: number | null) => viewerSlot !== null && slot === viewerSlot;
     announce(
@@ -632,6 +636,8 @@ export function useMomentAnnouncer(
         day: now.day,
         summary: boundary?.summary ?? null,
         actor: boundary && !isOwn(boundary.actingSlot) ? name(boundary.actingSlot) : null,
+        // A unit's owner is the engine's player id, which spells the seat.
+        reader: { viewer, names: (owner) => name(Number(owner)) },
         turnHolder: holderName === null ? null : { name: holderName, isViewer: isOwn(holder) },
         isDaySaid: now.index !== from.index + 1,
         isPositionSaid: !isScrubberFocused(),

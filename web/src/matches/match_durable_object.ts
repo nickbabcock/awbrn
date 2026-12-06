@@ -13,6 +13,7 @@ import {
   normalizeCaughtError,
   ok,
   parseReviewRequest,
+  reviewAnswer,
   reviewRefusal,
   type MatchGameState,
   type MatchResult,
@@ -289,7 +290,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       sendJson(
         ws,
         question
-          ? reviewRefusal(question.type, slotIndex, "refused")
+          ? reviewRefusal(question, slotIndex, "refused")
           : { type: "error", message: "match not initialized" },
       );
       return;
@@ -297,9 +298,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (question) {
       const reviewSetup = this.readSetupEvent();
       if (question.request === null) {
-        sendJson(ws, reviewRefusal(question.type, slotIndex, "failed", "invalid review request"));
+        sendJson(ws, reviewRefusal(question, slotIndex, "failed", "invalid review request"));
       } else if (!reviewSetup) {
-        sendJson(ws, reviewRefusal(question.type, slotIndex, "refused"));
+        sendJson(ws, reviewRefusal(question, slotIndex, "refused"));
       } else {
         this.handleReviewRequest(ws, question.request, reviewSetup, game, slotIndex);
       }
@@ -572,18 +573,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // their log could say; nor who acted when. The review refuses them by
       // the same rule, outline, seek and log alike; this answers first, so
       // the match is not rebuilt to say so.
-      sendJson(ws, reviewRefusal(request.type, null, "refused"));
+      sendJson(ws, reviewRefusal(request, null, "refused"));
       return;
     }
     const review = this.loadReview(setup);
     if (review === null) {
-      sendJson(ws, reviewRefusal(request.type, slotIndex, "refused"));
+      sendJson(ws, reviewRefusal(request, slotIndex, "refused"));
       return;
     }
 
     try {
       if (!review.mayRead(slotIndex)) {
-        sendJson(ws, reviewRefusal(request.type, slotIndex, "refused"));
+        sendJson(ws, reviewRefusal(request, slotIndex, "refused"));
         return;
       }
       if (request.type === "reviewOutline") {
@@ -592,7 +593,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           ws,
           outline
             ? { type: "reviewOutline", ...outline }
-            : reviewRefusal(request.type, slotIndex, "refused"),
+            : reviewRefusal(request, slotIndex, "refused"),
         );
         return;
       }
@@ -615,9 +616,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
       sendJson(
         ws,
-        state
-          ? { type: "reviewState", ...state }
-          : reviewRefusal(request.type, slotIndex, "refused"),
+        state ? reviewAnswer(state, request.seek) : reviewRefusal(request, slotIndex, "refused"),
       );
     } catch (error) {
       // A cursor that could not answer is a cursor that may have stopped
@@ -630,7 +629,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         request,
         error: failure.error,
       });
-      sendJson(ws, reviewRefusal(request.type, slotIndex, "failed", failure.error.message));
+      sendJson(ws, reviewRefusal(request, slotIndex, "failed", failure.error.message));
     }
   }
 

@@ -1,5 +1,3 @@
-import { useEffect, useRef, useState } from "react";
-
 export interface LatestSeekOptions<T> {
   /** When a waiting target is where the board already went. */
   isSame?: (a: T, b: T) => boolean;
@@ -28,9 +26,16 @@ export interface LatestSeekOptions<T> {
  * board can show them. Sending each one would queue a backlog the board works
  * through long after the thumb has stopped, so a newer target replaces the
  * one waiting, and the board stays one answer behind the thumb.
+ *
+ * Each seek sent is given a number, which `send` is handed to put on the
+ * question. An answer that says it back is settled as that seek's, and an
+ * answer to a seek no longer out, as one that was reset, is known for what it
+ * is (`target`). An answer with no number settles the oldest seek out.
  */
 export class LatestSeek<T> {
-  private readonly flight: T[] = [];
+  private readonly flight: { id: number; target: T }[] = [];
+  /** The number the last seek sent was given; never handed out twice. */
+  private lastId = 0;
   private waiting: { target: T } | null = null;
   private sent: { target: T } | null = null;
   private readonly isSame: (a: T, b: T) => boolean;
@@ -43,7 +48,7 @@ export class LatestSeek<T> {
    * coming. `onInFlight` hears each time that changes.
    */
   constructor(
-    private readonly send: (target: T) => boolean,
+    private readonly send: (target: T, id: number) => boolean,
     private readonly onInFlight: (inFlight: boolean) => void = () => {},
     {
       isSame = Object.is,
@@ -60,7 +65,12 @@ export class LatestSeek<T> {
 
   /** The oldest seek that is out, whose answer comes back next. */
   get flying(): { target: T } | null {
-    return this.flight.length > 0 ? { target: this.flight[0]! } : null;
+    return this.flight.length > 0 ? { target: this.flight[0]!.target } : null;
+  }
+
+  /** The seek numbered `id`, while it is out; undefined once it is not. */
+  target(id: number): T | undefined {
+    return this.flight.find((out) => out.id === id)?.target;
   }
 
   /**
@@ -69,7 +79,7 @@ export class LatestSeek<T> {
    */
   get newest(): { target: T } | null {
     if (this.waiting) return this.waiting;
-    return this.flight.length > 0 ? { target: this.flight[this.flight.length - 1]! } : null;
+    return this.flight.length > 0 ? { target: this.flight[this.flight.length - 1]!.target } : null;
   }
 
   request(target: T): void {
@@ -78,15 +88,26 @@ export class LatestSeek<T> {
       this.waiting = { target: (waiting && this.merge(waiting.target, target)) ?? target };
       return;
     }
-    if (!this.send(target)) return;
-    this.flight.push(target);
+    this.lastId += 1;
+    const id = this.lastId;
+    if (!this.send(target, id)) return;
+    this.flight.push({ id, target });
     this.sent = { target };
     if (this.flight.length === 1) this.onInFlight(true);
   }
 
-  /** The oldest seek out was answered: send the target waiting, unless it is where the board went. */
-  settle(): void {
-    if (this.flight.shift() !== undefined && this.flight.length === 0) this.onInFlight(false);
+  /**
+   * A seek out was answered: the one numbered `id`, else the oldest. Answers
+   * come back in the order they were asked, so a seek asked before it that
+   * is still out was lost, and goes with it. Then the target waiting is
+   * sent, unless it is where the board went.
+   */
+  settle(id?: number): void {
+    const at = id === undefined ? 0 : this.flight.findIndex((out) => out.id === id);
+    if (at < 0) return;
+    if (this.flight.splice(0, at + 1).length > 0 && this.flight.length === 0) {
+      this.onInFlight(false);
+    }
     const waiting = this.waiting;
     if (waiting === null || !this.canSend(waiting.target)) return;
     this.waiting = null;
@@ -95,13 +116,21 @@ export class LatestSeek<T> {
     }
   }
 
-  /** The oldest seek out was refused: count that as its answer, and forget what was waiting. */
-  fail(): void {
+  /**
+   * A seek out was refused, the one numbered `id`, else the oldest: count
+   * that as its answer, and forget what was waiting.
+   */
+  fail(id?: number): void {
+    if (id !== undefined && this.target(id) === undefined) return;
     this.waiting = null;
-    this.settle();
+    this.settle(id);
   }
 
-  /** Drop everything, for an answer that is never coming back. */
+  /**
+   * Drop everything: for answers that are never coming back, or that are no
+   * longer wanted. The numbers of the seeks dropped are not handed out again,
+   * so an answer to one is never taken for a later seek's.
+   */
   reset(): void {
     const wasInFlight = this.flight.length > 0;
     this.flight.length = 0;
@@ -115,26 +144,7 @@ export class LatestSeek<T> {
       this.flight.length === 0 ||
       (this.flight.length < this.window &&
         this.overlaps(target) &&
-        this.flight.every((out) => this.overlaps(out)))
+        this.flight.every((out) => this.overlaps(out.target)))
     );
   }
-}
-
-/**
- * A {@link LatestSeek} for one page, and whether it has a seek out. It sends
- * through the newest `send`, and nothing waiting is sent once the page has
- * gone.
- */
-export function useLatestSeek<T>(
-  send: (target: T) => boolean,
-  options?: LatestSeekOptions<T>,
-): [LatestSeek<T>, boolean] {
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  const [isSeeking, setIsSeeking] = useState(false);
-  const [seek] = useState(
-    () => new LatestSeek<T>((target) => sendRef.current(target), setIsSeeking, options),
-  );
-  useEffect(() => () => seek.reset(), [seek]);
-  return [seek, isSeeking];
 }

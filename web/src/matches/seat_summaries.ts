@@ -1,10 +1,9 @@
-import type { ActionSummary } from "#/matches/components/turn_log.ts";
 import {
-  SEAT,
-  seenActionSummary,
+  seenLogLine,
   type SeenAction,
   type Viewer,
 } from "#/matches/components/transition_summary.ts";
+import type { LogLine } from "#/matches/log_line.ts";
 import type { MatchReviewTileChange, Observation, WasmMatchReview } from "#/wasm/awbrn_server.js";
 
 /**
@@ -13,11 +12,12 @@ import type { MatchReviewTileChange, Observation, WasmMatchReview } from "#/wasm
  * A page that was open as an action landed said what it was; a page loaded
  * later is given only who acted. The host can say the rest: it replays the
  * action and reads the seat's own share of it, the projection the match sent
- * that seat as it happened, through the same words the page uses. Only that
- * share is read, so a line says nothing the seat was not shown. Somebody
- * holding no seat is answered from the board an open match shows everyone,
- * with each unit in a fight named by its army rather than as "your"; a
- * fogged match has no such board, and tells them nothing.
+ * that seat as it happened, as the same log line the page reads it as. Only
+ * that share is read, so a line says nothing the seat was not shown. A line
+ * is data and holds no words, which the page alone makes. Somebody holding
+ * no seat is answered from the board an open match shows everyone, with each
+ * unit in a fight left for the page to name by its player rather than as
+ * "your"; a fogged match has no such board, and tells them nothing.
  */
 
 /** The most actions one question may ask about: a busy day, and no more. */
@@ -26,7 +26,7 @@ export const MAX_SUMMARY_SPAN = 256;
 /** One log line the host could say. */
 export interface SeatSummaryLine {
   index: number;
-  summary: ActionSummary;
+  summary: LogLine;
 }
 
 /** The answer to one seat's question about a run of its log. */
@@ -47,7 +47,7 @@ export type SeatStepsSource = Pick<WasmMatchReview, "mayRead" | "latestIndex" | 
  */
 export class SeatSummaries {
   readonly review: SeatStepsSource;
-  private readonly bySeat = new Map<number | null, Map<number, ActionSummary | null>>();
+  private readonly bySeat = new Map<number | null, Map<number, LogLine | null>>();
 
   constructor(review: SeatStepsSource) {
     this.review = review;
@@ -84,7 +84,7 @@ export class SeatSummaries {
     if (missingFrom !== null) {
       // The host knows no player's name: a line that names whose a unit is
       // carries its owner for the page to name, as the page says it live.
-      const viewer: Viewer = { type: slot === null ? "watcher" : "seat" };
+      const viewer: Viewer = slot === null ? "watcher" : "seat";
       const said = summarizeSteps(this.review, slot, missingFrom, missingTo, viewer);
       for (const [index, summary] of said) {
         known.set(index, summary);
@@ -110,11 +110,11 @@ export function summarizeSteps(
   slot: number | null,
   first: number,
   last: number,
-  viewer: Viewer = SEAT,
-): Map<number, ActionSummary | null> {
-  const said = new Map<number, ActionSummary | null>();
+  viewer: Viewer = "seat",
+): Map<number, LogLine | null> {
+  const said = new Map<number, LogLine | null>();
   walkSeatSteps(review, slot, first, last, (index, action, pre) => {
-    said.set(index, seenActionSummary(action, pre, viewer));
+    said.set(index, seenLogLine(action, pre, viewer));
   });
   return said;
 }
@@ -170,26 +170,4 @@ function withChangedTiles(
     tiles[y]![x] = tile;
   }
   return { ...board, tiles };
-}
-
-/** A line the page said of an action, and whether it had the board before. */
-export interface SeenLine {
-  summary: ActionSummary;
-  isMeasured: boolean;
-}
-
-/**
- * The words for each action, from what the page saw and what the host told
- * it. What the page saw comes first, unless it read the action back without
- * the board before it, which the host always has.
- */
-export function logLines(
-  seen: ReadonlyMap<number, SeenLine>,
-  told: ReadonlyMap<number, ActionSummary>,
-): Map<number, ActionSummary> {
-  const lines = new Map(told);
-  for (const [index, line] of seen) {
-    if (line.isMeasured || !lines.has(index)) lines.set(index, line.summary);
-  }
-  return lines;
 }

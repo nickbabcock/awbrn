@@ -7,9 +7,9 @@ import {
   reviewHeading,
   turnLogBoundaries,
   withSeenActions,
-  type ActionSummary,
   type LogBoundary,
 } from "./turn_log.ts";
+import type { LogLine } from "#/matches/log_line.ts";
 
 /** Two seats over two days: seat 0 acts twice and ends, seat 1 acts once and ends. */
 const outline: LogBoundary[] = [
@@ -60,11 +60,11 @@ describe("a live match's log", () => {
       { day: 2, actingSlot: 1, activeSlot: 0 },
       { day: 2, actingSlot: 0, activeSlot: null },
     ]);
-    expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
+    expect(log.map((boundary) => boundary.summary?.kind ?? null)).toEqual([
       null,
       null,
-      "Ended turn",
-      "Ended turn",
+      "endedTurn",
+      "endedTurn",
       null,
     ]);
     expect(log[2]).toMatchObject({ day: 1, actingSlot: 0 });
@@ -100,20 +100,20 @@ describe("a live match's log with the actions this page saw", () => {
       { day: 1, actingSlot: 0, activeSlot: 0 },
       { day: 1, actingSlot: 0, activeSlot: 1 },
     ]);
-    const moved: ActionSummary = { unit: "infantry", verb: "Moved", tile: { x: 11, y: 3 } };
-    const waited: ActionSummary = { unit: "tank", verb: "Waited", tile: { x: 1, y: 1 } };
+    const moved: LogLine = { kind: "moved", unit: "infantry", tile: { x: 11, y: 3 } };
+    const waited: LogLine = { kind: "waited", unit: "tank", tile: { x: 1, y: 1 } };
     const log = withSeenActions(
       live,
-      new Map([
+      new Map<number, LogLine>([
         [1, moved],
         [3, waited],
       ]),
     );
-    expect(log.map((boundary) => boundary.summary?.verb ?? null)).toEqual([
+    expect(log.map((boundary) => boundary.summary?.kind ?? null)).toEqual([
       null,
-      "Moved",
+      "moved",
       null,
-      "Ended turn",
+      "endedTurn",
     ]);
     expect(log[1]?.summary).toEqual(moved);
     expect(withSeenActions(live, new Map())).toEqual(live);

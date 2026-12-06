@@ -2,6 +2,7 @@ import { getCoPortraitByAwbwId } from "#/components/co_portraits.ts";
 import { getFactionById } from "#/factions.ts";
 import type { MatchParticipantSnapshot } from "#/matches/schemas.ts";
 import type { PlayerRosterEntry, PlayerRosterSnapshot } from "#/wasm/awbrn_wasm.js";
+import type { OwnerNames } from "./log_line.ts";
 
 /**
  * A seat, and whatever the engine currently knows about it.
@@ -38,6 +39,14 @@ export function callName(army: MatchArmy, armies: readonly MatchArmy[]): string 
 export function callNameOf(armies: readonly MatchArmy[], slot: number | null): string | null {
   const army = armies.find((candidate) => candidate.entry.playerId === slot);
   return army ? callName(army, armies) : null;
+}
+
+/**
+ * The name a log line gives the player who owns a unit: {@link callNameOf}
+ * the seat, which is what the engine's player id spells.
+ */
+export function ownerNames(armies: readonly MatchArmy[]): OwnerNames {
+  return (owner) => callNameOf(armies, Number(owner));
 }
 
 /**

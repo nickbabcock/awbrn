@@ -128,6 +128,18 @@ describe("the board's commands", () => {
     expect(await isSettled(jump)).toBe(true);
   });
 
+  it("takes a way out of a reading in its own update, before a way back in sent after it", () => {
+    // The engine reads both in one chain, the way in first: in one update,
+    // a way back in sent after a way out would be read before it, and lost.
+    const { app, commands, update } = board();
+    void commands.exitBoardReview();
+    void commands.enterBoardReview();
+    const order = (mock: unknown) => (mock as ReturnType<typeof vi.fn>).mock.invocationCallOrder;
+    expect(order(app.exit_board_review)[0]).toBeLessThan(order(update)[0]!);
+    expect(order(update)[0]).toBeLessThan(order(app.enter_board_review)[0]!);
+    expect(order(app.enter_board_review)[0]).toBeLessThan(order(update)[1]!);
+  });
+
   it("keeps a dismissal waiting a frame while the orders stay open", async () => {
     const { ack, app, commands, drawFrame } = board();
     (app.unit_actions_open as ReturnType<typeof vi.fn>).mockReturnValue(true);

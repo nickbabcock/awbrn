@@ -633,6 +633,11 @@ impl WasmMatch {
         let stored_command = command.clone();
         let step = self.server.submit_command(player, command)?;
         let header = TurnHeader::of(self.server.state());
+        // Where the action sits in the log, which every audience shown it is
+        // told: a seat reads the outline anyway, and a match that shows
+        // watchers nothing sends them no action, and so no index either.
+        let index = self.server.action_count();
+        let boundary = MatchReviewBoundary::from(self.server.boundary());
 
         // A watcher is sent the public projection, whose post-state is the
         // public board, so the board goes once. A match that shows watchers
@@ -642,7 +647,8 @@ impl WasmMatch {
         let spectator_message = step
             .public
             .map(|transition| SpectatorMessage::SpectatorState {
-                day: header.day,
+                index,
+                boundary,
                 active_player_slot: header.active_player_slot,
                 phase: header.phase.clone(),
                 players: public_player_states(&transition.post),
@@ -657,7 +663,8 @@ impl WasmMatch {
                 // own always, and another seat's only where fog is off.
                 let message = PlayerUpdateMessage {
                     message_type: "playerUpdate",
-                    day: header.day,
+                    index,
+                    boundary,
                     active_player_slot: header.active_player_slot,
                     phase: header.phase.clone(),
                     players: public_player_states(&transition.post),
@@ -727,7 +734,7 @@ impl WasmMatch {
 }
 
 /// Where a match stood at one boundary, as a viewer's controls read it.
-#[derive(Debug, Tsify, Serialize)]
+#[derive(Debug, Clone, Copy, Tsify, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewBoundary {
     pub day: u32,
@@ -738,6 +745,16 @@ pub struct MatchReviewBoundary {
     /// The seat holding the turn here, absent once the match is over.
     #[tsify(type = "number | null")]
     pub active_slot: Option<u8>,
+}
+
+impl From<crate::Boundary> for MatchReviewBoundary {
+    fn from(boundary: crate::Boundary) -> Self {
+        Self {
+            day: u32::try_from(boundary.day).unwrap_or(u32::MAX),
+            acting_slot: boundary.acting_slot,
+            active_slot: boundary.active_slot,
+        }
+    }
 }
 
 /// Every boundary a match can be read at, opening included.
@@ -889,11 +906,8 @@ impl WasmMatchReview {
         MatchReviewOutline {
             boundaries: outline
                 .iter()
-                .map(|boundary| MatchReviewBoundary {
-                    day: u32::try_from(boundary.day).unwrap_or(u32::MAX),
-                    acting_slot: boundary.acting_slot,
-                    active_slot: boundary.active_slot,
-                })
+                .copied()
+                .map(MatchReviewBoundary::from)
                 .collect(),
         }
         .into_ts()
@@ -1066,6 +1080,10 @@ pub struct SpectatorGameStateResponse {
 pub struct MatchGameState {
     #[tsify(type = "number | null")]
     pub viewer_slot_index: Option<u8>,
+    /// How many actions the board holds: the boundary it stands at, which
+    /// the next action's `index` follows. An action at or below it is on the
+    /// board already.
+    pub latest_index: usize,
     pub day: u32,
     pub active_player_slot: u8,
     #[tsify(type = "unknown")]
@@ -1094,10 +1112,12 @@ pub enum SpectatorMessage {
         fog_active: bool,
     },
     /// One action as an open match shows everyone, with whose turn it is
-    /// after it, as a seat's [`PlayerUpdateMessage`] spells them. The board
-    /// is the transition's post-state, and is sent only there.
+    /// after it and where it sits in the log, as a seat's
+    /// [`PlayerUpdateMessage`] spells them. The board is the transition's
+    /// post-state, and is sent only there.
     SpectatorState {
-        day: u32,
+        index: usize,
+        boundary: MatchReviewBoundary,
         active_player_slot: u8,
         #[tsify(type = "unknown")]
         phase: Value,
@@ -1113,7 +1133,15 @@ pub struct PlayerUpdateMessage {
     #[serde(rename = "type")]
     #[tsify(type = "\"playerUpdate\"")]
     pub message_type: &'static str,
-    pub day: u32,
+    /// The boundary the action reached: how many actions the match has taken
+    /// with it. A page holding the outline appends `boundary` there, and one
+    /// sent an index past the end of its outline missed an action.
+    pub index: usize,
+    /// The outline's entry for that boundary, as a review would read it,
+    /// which holds the day too.
+    pub boundary: MatchReviewBoundary,
+    /// The seat whose turn it is. Unlike `boundary.active_slot`, it still
+    /// names a seat once the match is over: the last one to have had a turn.
     pub active_player_slot: u8,
     #[tsify(type = "unknown")]
     pub phase: Value,
@@ -1131,6 +1159,7 @@ fn match_game_state(
     let header = TurnHeader::of(server.state());
     MatchGameState {
         viewer_slot_index,
+        latest_index: server.action_count(),
         day: header.day,
         active_player_slot: header.active_player_slot,
         phase: header.phase,
