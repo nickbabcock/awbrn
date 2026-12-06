@@ -1127,7 +1127,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(map)
             .insert_resource(Time::<()>::default())
-            .insert_resource(FollowAsked(Some((Vec2::new(32.0, 0.0), 0.25))))
+            .insert_resource(FollowAsked::asking(Some((Vec2::new(32.0, 0.0), 0.25))))
             .init_resource::<ReplayAdvanceLock>()
             .init_resource::<ViewerVisibility>()
             .add_systems(Update, animate_unit_paths);

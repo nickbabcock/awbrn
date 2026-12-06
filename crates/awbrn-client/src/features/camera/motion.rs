@@ -8,6 +8,7 @@
 //! this module: a system outside it asks a question of the motion or starts
 //! a move, and each move says what it ends.
 
+use super::aim::{Aim, Place, ScaleAim};
 use super::{FLING_CATCH_SPEED, Glide, WHEEL_IDLE_SECS};
 use crate::core::view::ViewTransform;
 use crate::features::event_bus::{ViewMotion, ViewMover};
@@ -19,14 +20,23 @@ use bevy::prelude::*;
 /// device-pixel snap never accumulates into it. When the scale changes, the
 /// board point the two poses share stays where it is on the canvas, which is
 /// what keeps a zoom anchored.
+///
+/// `to` is where `aim` puts the view under the limits it was last resolved
+/// against (see [`CameraMotion::retarget`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Flight {
     pub(super) from: ViewTransform,
     pub(super) to: ViewTransform,
+    /// What the flight is meant to show.
+    pub(super) aim: Aim,
     pub(super) elapsed: f32,
     pub(super) duration: f32,
     /// Who sent the camera.
     pub(super) by: ViewMover,
+    /// The viewer asked to be shown this place: the locator, Back, a line
+    /// picked in the log, the cursor or a selection. The board's follows
+    /// leave it to land (see [`super::Hold::Placing`]).
+    pub(super) asked: bool,
 }
 
 impl Flight {
@@ -229,6 +239,10 @@ pub(crate) struct CameraMotion {
     now: Motion,
     /// Who chose the scale the camera shows, or is heading for.
     scaled_by: ViewMover,
+    /// How many times the player has moved the camera: a drag or each move
+    /// of it, a wheel's notch or a pinch, a fling, a key or a place they
+    /// asked for. Counted where the player acts (see [`Self::player_moved`]).
+    player_moves: u32,
 }
 
 impl CameraMotion {
@@ -282,17 +296,6 @@ impl CameraMotion {
         }
     }
 
-    /// Whether the player has hold of the camera: a drag panning it, a
-    /// wheel or pinch that has not settled, or the glide a finger flung it
-    /// on. A move the board makes on its own, such as framing a new turn or
-    /// following a step, waits for none of them and is dropped instead.
-    pub(crate) fn is_held(&self) -> bool {
-        matches!(
-            self.now,
-            Motion::Dragging(_) | Motion::Zooming(_) | Motion::Gliding(_)
-        )
-    }
-
     /// Whether the player's hand is on the camera: a drag, or a wheel or
     /// pinch that has not settled. A place asked for meanwhile, by the
     /// locator or the cursor, is gone to once it lets go.
@@ -331,6 +334,44 @@ impl CameraMotion {
     pub(crate) fn is_following(&self) -> bool {
         self.flight()
             .is_some_and(|flight| flight.by == ViewMover::Follow)
+    }
+
+    /// How many times the player has moved the camera, wrapping: a step the
+    /// board put off for later is not gone to once this moves.
+    pub(crate) fn player_moves(&self) -> u32 {
+        self.player_moves
+    }
+
+    /// The player moved the camera: with their hand, a key, or by asking for
+    /// a place. Moves the camera makes on its own account, such as springing
+    /// back to the edge, settling a zoom or landing under reduced motion,
+    /// are not counted, whoever they are credited to.
+    pub(crate) fn player_moved(&mut self) {
+        self.player_moves = self.player_moves.wrapping_add(1);
+    }
+
+    /// Whether the camera is on its way to a place the viewer asked to see
+    /// (see [`Flight::asked`]).
+    pub(super) fn is_placing(&self) -> bool {
+        self.flight().is_some_and(|flight| flight.asked)
+    }
+
+    /// The flight just sent is to a place the viewer asked to see. Nothing
+    /// when the camera landed there at once.
+    pub(super) fn mark_asked(&mut self) {
+        // A place waits out the hand, so it never sets out under a drag, but
+        // a zoom key pressed under one, as Back's flight is carried, zooms on
+        // the way to that place (see `step_zoom`).
+        if let Motion::Flying(flight) | Motion::Dragging(Some(UnderDrag::Flight(flight))) =
+            &mut self.now
+        {
+            flight.asked = true;
+        }
+    }
+
+    /// What the scale of the flight under way means.
+    pub(super) fn scale_aim(&self) -> Option<ScaleAim> {
+        self.flight().map(|flight| flight.aim.scale)
     }
 
     /// Whether the scale is changing: a wheel or pinch, or a flight to
@@ -374,29 +415,25 @@ impl CameraMotion {
         }
     }
 
-    /// Whether the fit rose above the scale shown, `shown`, or above the
-    /// scale a wheel or pinch under way started at: what
-    /// [`Self::raise_to_fit`] would change.
-    pub(super) fn is_below_fit(&self, shown: f32, fit: f32) -> bool {
-        shown < fit || self.gesture().is_some_and(|gesture| gesture.start < fit)
+    /// Whether a wheel or pinch under way started outside `fit..=max`: what
+    /// [`Self::keep_gesture_within`] would change.
+    pub(super) fn is_gesture_outside(&self, fit: f32, max: f32) -> bool {
+        self.gesture()
+            .is_some_and(|gesture| gesture.start != gesture.start.clamp(fit, max))
     }
 
-    /// The fit rose to `fit`. A scale shown below it, `from`, is raised to
-    /// it: the board chose that scale. A wheel or pinch under way that
-    /// started below it zooms on from there, wherever it has zoomed to since,
-    /// as the scale it started at can no longer be shown: what the fit took
-    /// up is no zoom of the viewer's to report or settle on.
-    pub(super) fn raise_to_fit(&mut self, from: f32, fit: f32) {
-        self.rescale(from, from.max(fit), ViewMover::Board);
-        if let Some(gesture) = self.gesture_mut()
-            && gesture.start < fit
-        {
-            gesture.start = fit;
+    /// The limits are `fit..=max` now. A wheel or pinch under way started at
+    /// a scale they no longer show zooms on as if it had started at the
+    /// nearest they do: the scale the board took the view to meanwhile is no
+    /// zoom of the viewer's to report or settle on.
+    pub(super) fn keep_gesture_within(&mut self, fit: f32, max: f32) {
+        if let Some(gesture) = self.gesture_mut() {
+            gesture.start = gesture.start.clamp(fit, max);
         }
     }
 
-    /// Send the camera from `view` to `to` over `secs`, or show `to` now
-    /// when `secs` is zero.
+    /// Send the camera from `view` to `to`, where `aim` puts it now, over
+    /// `secs`, or show `to` now when `secs` is zero.
     ///
     /// The flight ends a glide, a flight under way, and a wheel or pinch,
     /// which a key takes over from. Under a drag it goes on under it, and
@@ -405,6 +442,7 @@ impl CameraMotion {
         &mut self,
         view: &mut ViewTransform,
         to: ViewTransform,
+        aim: Aim,
         secs: f32,
         by: ViewMover,
     ) {
@@ -412,9 +450,11 @@ impl CameraMotion {
         let flight = (secs > 0.0 && *view != to).then_some(Flight {
             from: *view,
             to,
+            aim,
             elapsed: 0.0,
             duration: secs,
             by,
+            asked: false,
         });
         if flight.is_none() && *view != to {
             *view = to;
@@ -431,7 +471,8 @@ impl CameraMotion {
 
     /// Show `to` now, ending every move but a drag's hold.
     pub(super) fn cut(&mut self, view: &mut ViewTransform, to: ViewTransform, by: ViewMover) {
-        self.fly(view, to, 0.0, by);
+        let aim = Aim::new(ScaleAim::Near(to.scale), Place::Center(to.center));
+        self.fly(view, to, aim, 0.0, by);
     }
 
     /// Show `to` now, as the board puts itself in place, leaving the
@@ -460,6 +501,7 @@ impl CameraMotion {
     /// scale once it has zoomed (see [`Self::rescale`]): a notch held at a
     /// limit chose nothing.
     pub(super) fn zoom_by_hand(&mut self, shown: f32, anchor: Vec2) {
+        self.player_moved();
         if let Some(gesture) = self.gesture_mut() {
             gesture.zoomed(shown, anchor);
             return;
@@ -520,6 +562,7 @@ impl CameraMotion {
     /// goes on under it; any other flight is dropped, as the player has
     /// taken the wheel, and a glide was caught by the press it began with.
     pub(super) fn hold(&mut self) {
+        self.player_moved();
         self.now = match self.now {
             Motion::Dragging(Some(UnderDrag::Flight(flight))) if !flight.changes_scale() => {
                 Motion::Dragging(None)
@@ -537,7 +580,8 @@ impl CameraMotion {
 
     /// The drag moved the board by `shift` canvas pixels: a zoom settling
     /// under it is carried along, each end of it moved as far on the board at
-    /// its own scale, and kept where `keep_on_map` keeps a pose.
+    /// its own scale, and kept where `keep_on_map` keeps a pose. Where it
+    /// lands is the drag's from then: its aim keeps only its scale.
     pub(super) fn dragged(&mut self, shift: Vec2, keep_on_map: impl Fn(ViewTransform) -> Vec2) {
         self.hold();
         if let Motion::Dragging(Some(UnderDrag::Flight(zoom))) = &mut self.now {
@@ -545,6 +589,7 @@ impl CameraMotion {
                 pose.center -= shift / pose.scale;
                 pose.center = keep_on_map(*pose);
             }
+            zoom.aim.place = Place::Center(zoom.to.center);
         }
     }
 
@@ -574,6 +619,7 @@ impl CameraMotion {
 
     /// Send the board gliding from `view`.
     pub(super) fn glide(&mut self, view: &ViewTransform, glide: Glide) {
+        self.player_moved();
         self.now = Motion::Gliding(GlideFlight {
             from: *view,
             glide,
@@ -604,25 +650,26 @@ impl CameraMotion {
         }
     }
 
-    /// Point the flight under way somewhere else, as `refit` says from where
-    /// it was going: the board chose that scale, as new limits moved the
-    /// one it was headed for.
-    pub(super) fn refit_flight(
-        &mut self,
-        refit: impl FnOnce(&ViewTransform) -> Option<ViewTransform>,
-    ) {
-        let Some(going) = self.flight().map(|flight| flight.to) else {
-            return;
-        };
-        let Some(to) = refit(&going) else {
-            return;
-        };
-        self.rescale(going.scale, to.scale, ViewMover::Board);
-        if let Motion::Flying(flight) | Motion::Dragging(Some(UnderDrag::Flight(flight))) =
+    /// Where the flight under way would land were its aim resolved by
+    /// `resolve` now, when that is not where it is going: what
+    /// [`Self::retarget`] would change.
+    pub(super) fn retargets(&self, resolve: impl FnOnce(&Aim) -> ViewTransform) -> bool {
+        self.flight()
+            .is_some_and(|flight| resolve(&flight.aim) != flight.to)
+    }
+
+    /// Land the flight under way where its aim is now, as `resolve` puts
+    /// it. A scale the limits moved is the board's: nobody chose the change,
+    /// as nobody does when the limits move under a camera at rest.
+    pub(super) fn retarget(&mut self, resolve: impl FnOnce(&Aim) -> ViewTransform) {
+        let (Motion::Flying(flight) | Motion::Dragging(Some(UnderDrag::Flight(flight)))) =
             &mut self.now
-        {
-            flight.to = to;
-        }
+        else {
+            return;
+        };
+        let to = resolve(&flight.aim);
+        let going = std::mem::replace(&mut flight.to, to);
+        self.rescale(going.scale, to.scale, ViewMover::Board);
     }
 
     /// Settle a board let go of: whether it was, so that it springs back
@@ -729,7 +776,10 @@ impl CameraMotion {
         assert_eq!(flight.elapsed, 0.0, "a flight sets out from its start");
         let mut motion = Self::default();
         let mut view = flight.from;
-        motion.fly(&mut view, flight.to, flight.duration, flight.by);
+        motion.fly(&mut view, flight.to, flight.aim, flight.duration, flight.by);
+        if flight.asked {
+            motion.mark_asked();
+        }
         motion
     }
 }

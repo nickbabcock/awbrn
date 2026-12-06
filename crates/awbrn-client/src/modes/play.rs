@@ -1220,7 +1220,7 @@ impl Plugin for PlayPlugin {
                     .chain()
                     .after(crate::loading::BoardLoad)
                     .before(PointerSet::Claim)
-                    .before(crate::modes::replay::beats::follow_after_skimming)
+                    .before(crate::features::camera::follow_after_skimming)
                     .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
             )
             .add_systems(
@@ -1329,8 +1329,7 @@ impl Plugin for PlayPlugin {
                         emit_turn_readiness,
                         // A backlog found forgets a skimmed move before the
                         // camera can go to it in the same frame.
-                        live::notice_backlog
-                            .before(crate::modes::replay::beats::follow_after_skimming),
+                        live::notice_backlog.before(crate::features::camera::follow_after_skimming),
                         apply_pending_live_transition,
                         live::watch_while_others_play,
                     )
@@ -1364,6 +1363,7 @@ impl Plugin for PlayPlugin {
                 Update,
                 turn_view::frame_army_on_turn
                     .in_set(PointerSet::Consume)
+                    .after(CameraSystems::Limits)
                     .before(CameraSystems::Input)
                     .run_if(
                         in_state(GameMode::Game)

@@ -20,7 +20,6 @@ impl Plugin for ReplayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<presentation::ReplayAdvanceLock>()
             .init_resource::<beats::ArchivedStrike>()
-            .init_resource::<beats::ReplayFollow>()
             .init_resource::<playback::ReplayPlayback>()
             .init_resource::<playback::StepShown>()
             .init_resource::<timeline::ReplayOutline>()
@@ -36,7 +35,10 @@ impl Plugin for ReplayPlugin {
             // planned order, a live one. Its walk is over before it starts.
             .add_systems(
                 Update,
-                (beats::run_action_beats, beats::follow_after_skimming)
+                (
+                    beats::run_action_beats,
+                    crate::features::camera::follow_after_skimming,
+                )
                     .after(navigation::animate_unit_paths)
                     .run_if(resource_exists::<crate::visuals::effects::EffectsEnabled>)
                     .run_if(in_state(AppState::InGame)),
@@ -47,8 +49,13 @@ impl Plugin for ReplayPlugin {
                     controls::handle_replay_controls,
                     // A jump that cuts a walk short has its transitions
                     // applied before the walk is ended, so the unit's
-                    // projected state is synced once the walk is gone.
-                    timeline::handle_replay_navigation.before(navigation::animate_unit_paths),
+                    // projected state is synced once the walk is gone. The
+                    // camera reads a line picked in the log in the update it
+                    // is picked, so a seek after it finds it waiting and
+                    // drops it (see `camera::forget_stale_asks`).
+                    timeline::handle_replay_navigation
+                        .before(navigation::animate_unit_paths)
+                        .before(crate::features::camera::CameraSystems::Input),
                 )
                     .chain()
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),

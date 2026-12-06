@@ -39,8 +39,10 @@ use bevy::input::{
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
+mod aim;
 mod motion;
 
+use aim::{Aim, Bounds, Place, ScaleAim};
 pub(crate) use motion::CameraMotion;
 use motion::EdgeHold;
 #[cfg(test)]
@@ -945,8 +947,9 @@ impl CameraTaken {
     }
 
     /// Whether the board leaves the camera alone at `now`: the player has
-    /// taken it, or a finger is on the board or only just left it.
-    pub(crate) fn holds_follow(&self, now: std::time::Duration) -> bool {
+    /// taken it, or a finger is on the board or only just left it. Read
+    /// through [`hold`].
+    fn holds(&self, now: std::time::Duration) -> bool {
         self.watching
             && (self.taken
                 || self.touching
@@ -993,38 +996,377 @@ impl CameraHeading<'_> {
     }
 }
 
-/// A step the board has asked the camera to bring into view, until the
-/// camera answers: where, and how long the slide there takes.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct FollowAsked(pub(crate) Option<(Vec2, f32)>);
+/// What keeps the board from moving the camera on its own.
+///
+/// The one place it is decided, read through [`hold`], for every move the
+/// board or the viewer asks of the camera besides their own hand:
+///
+/// - A follow of a step, a replay's beat or another seat's move, goes only
+///   while the camera is [`Hold::Free`]. Turned down otherwise, it is
+///   dropped, and nothing waits on it; a step put off while the viewer skims
+///   is forgotten.
+/// - A placement the board makes on its own, framing a turn or clearing the
+///   cover, waits for or is dropped under the player's own motion and a
+///   place they asked for (see [`Hold::lets_board_frame`]).
+/// - A place the viewer asked for, with the locator, Back, a line picked in
+///   the log, the cursor or a selection, waits out [`Hold::Hand`] and goes
+///   once it lets go, in the order they were asked.
+///
+/// The arms are in order: the first that holds is the one read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// The player's hand is on it: a drag, or a wheel or pinch that has not
+    /// settled.
+    Hand,
+    /// A finger's fling carries it.
+    Glide,
+    /// It is on its way to a place the viewer asked to see, which a follow
+    /// would take the view away from before it got there. A zoom the viewer
+    /// asked for is not one, unless it zooms on the way to such a place: the
+    /// board follows a step with it.
+    Placing,
+    /// The player took it while another seat plays, or a finger rests on
+    /// the board or only just left it (see [`CameraTaken`]).
+    Taken,
+    /// The whole map is open, which shows every step already.
+    WholeMap,
+    /// Nothing holds it.
+    Free,
+}
 
-/// Ask the camera to bring `target` into view as the board shows a step,
-/// sliding there over `secs`, or landing at once for zero.
+impl Hold {
+    /// Whether the board may move the camera to follow a step.
+    pub(crate) fn lets_board_follow(self) -> bool {
+        self == Self::Free
+    }
+
+    /// Whether the board may put the view somewhere of its own accord, as
+    /// it frames the army whose turn begins or clears the cover: not while
+    /// the player moves the camera, nor on the way to a place they asked
+    /// for. A camera taken from the board while another seat played was
+    /// given back as the turn came, and the whole map is framed at its fit.
+    pub(crate) fn lets_board_frame(self) -> bool {
+        matches!(self, Self::Free | Self::WholeMap | Self::Taken)
+    }
+
+    /// Whether the player's own motion carries the camera: their hand or
+    /// their fling.
+    pub(crate) fn moves_with_player(self) -> bool {
+        matches!(self, Self::Hand | Self::Glide)
+    }
+
+    /// Whether a place the viewer asked for waits for the hand to let go.
+    pub(crate) fn holds_places(self) -> bool {
+        self == Self::Hand
+    }
+}
+
+/// What holds the camera at `now`, from its motion, whether the whole map
+/// is open and, on a live board, whether the player took it (see [`Hold`]).
+pub(crate) fn hold(
+    motion: &CameraMotion,
+    taken: Option<&CameraTaken>,
+    whole_map: bool,
+    now: std::time::Duration,
+) -> Hold {
+    if motion.is_in_hand() {
+        Hold::Hand
+    } else if motion.is_gliding() {
+        Hold::Glide
+    } else if motion.is_placing() {
+        Hold::Placing
+    } else if taken.is_some_and(|taken| taken.holds(now)) {
+        Hold::Taken
+    } else if whole_map {
+        Hold::WholeMap
+    } else {
+        Hold::Free
+    }
+}
+
+/// [`hold`], read from the world at its clock.
+fn hold_in(world: &World) -> Hold {
+    let still = CameraMotion::default();
+    let motion = world.get_resource::<CameraMotion>().unwrap_or(&still);
+    let whole_map = world
+        .get_resource::<WholeMap>()
+        .is_some_and(WholeMap::is_open);
+    hold(motion, world.get_resource(), whole_map, board_clock(world))
+}
+
+/// Whether the board may put the view somewhere of its own accord now (see
+/// [`Hold::lets_board_frame`]). Neither a camera the player took nor the
+/// whole map keeps it from that, so only the motion is read.
+pub(crate) fn board_may_frame(motion: &CameraMotion) -> bool {
+    hold(motion, None, false, std::time::Duration::ZERO).lets_board_frame()
+}
+
+/// The board clock, which beats, skims and the touch grace are timed by.
+fn board_clock(world: &World) -> std::time::Duration {
+    world
+        .get_resource::<Time>()
+        .map_or(std::time::Duration::ZERO, Time::elapsed)
+}
+
+/// How long a skimmed step stands, with no press after it, before the
+/// camera goes to it: a step taken sooner after the last is skimmed, as the
+/// camera chasing every one would only swing about.
+pub const SKIM_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether a step taken at `now` is past the skim: the last one, taken at
+/// `since`, has stood [`SKIM_SETTLE`] with no press after it, or there was
+/// none.
+pub(crate) fn skim_settled(since: Option<std::time::Duration>, now: std::time::Duration) -> bool {
+    since.is_none_or(|since| now >= since + SKIM_SETTLE)
+}
+
+/// How far inside the view's edge a followed step must lie to count as on
+/// screen, in tiles.
+pub const FOLLOW_MARGIN_TILES: f32 = 2.0;
+
+/// Where the camera goes to show `action`, the world rectangle of a step's
+/// tiles, from a view of `view`: the step's middle, or nowhere when the step
+/// lies `margin` inside the view already.
+pub(crate) fn follow_target(action: Rect, view: Rect, margin: f32) -> Option<Vec2> {
+    let inner = view.inflate(-margin);
+    let on_screen = !inner.is_empty() && inner.contains(action.min) && inner.contains(action.max);
+    (!on_screen).then(|| action.center())
+}
+
+/// A step put off while the viewer skims through steps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Skimmed {
+    /// The world rectangle of its tiles.
+    action: Rect,
+    /// How long the slide to it takes.
+    secs: f32,
+    /// When it was taken, or the last step with nothing to show after it.
+    taken: std::time::Duration,
+    /// [`CameraMotion::player_moves`] as it was taken: a move of the
+    /// player's since forgets it.
+    moves: u32,
+}
+
+/// What the board has asked the camera to show, which the camera alone
+/// answers.
+///
+/// A step the board shows, a replay's beat or a live move of another seat,
+/// is automatic: the camera follows it only while nothing holds it (see
+/// [`Hold`]), turns it down otherwise, and drops it with nothing waiting on
+/// it. A step soon after the last is skimmed: put off until the presses
+/// stop, gone to then only if the player has not moved the camera since.
+/// A place the viewer asks for is a [`CameraCommand`], which waits its turn
+/// with the others they asked for (see [`show_log_line`]).
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct FollowAsked {
+    /// A step to bring into view now, where to and over how long, until the
+    /// camera answers.
+    step: Option<(Vec2, f32)>,
+    /// The newest step put off while the viewer skims.
+    skimmed: Option<Skimmed>,
+    /// When the board last showed a step, so the next one soon after it is
+    /// skimmed.
+    stepped_at: Option<std::time::Duration>,
+}
+
+impl FollowAsked {
+    /// Whether a skimmed step is still to be gone to.
+    pub(crate) fn has_skimmed_step(&self) -> bool {
+        self.skimmed.is_some()
+    }
+}
+
+#[cfg(test)]
+impl FollowAsked {
+    /// The board asking the camera to follow `step`, as [`ask_to_follow`]
+    /// leaves it.
+    pub(crate) fn asking(step: Option<(Vec2, f32)>) -> Self {
+        Self {
+            step,
+            ..Self::default()
+        }
+    }
+
+    /// The step asked for and not yet answered.
+    pub(crate) fn step(&self) -> Option<(Vec2, f32)> {
+        self.step
+    }
+
+    /// Answer, or ask, as the camera or the board would.
+    pub(crate) fn set_step(&mut self, step: Option<(Vec2, f32)>) {
+        self.step = step;
+    }
+
+    /// The board showed a step at `at`.
+    pub(crate) fn stepped(&mut self, at: std::time::Duration) {
+        self.stepped_at = Some(at);
+    }
+
+    /// Take the step asked for, as the camera does.
+    pub(crate) fn take_step(&mut self) -> Option<(Vec2, f32)> {
+        self.step.take()
+    }
+}
+
+/// Where the camera is heading and what it shows: a step lying in it is on
+/// screen. `None` while there is no view to show it in.
+fn heading_view(world: &World) -> Option<(ViewTransform, Rect)> {
+    let heading = camera_destination(world)?;
+    let viewport = world.get_resource::<Viewport>()?;
+    (!viewport.is_empty() && heading.scale > 0.0).then(|| {
+        let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale);
+        (heading, shown)
+    })
+}
+
+/// Ask the camera to bring `action`, the world rectangle of a step's tiles,
+/// into view as the board shows the step, sliding there over `secs`, or
+/// landing at once for zero. A step on screen already asks nothing.
 ///
 /// The camera answers as it next reads what it was asked, in
 /// [`apply_camera_commands`]: it slides, lands, or turns the follow down,
 /// by its own rules (see [`answer_follow`]). [`is_following`] says whether
-/// a step still waits on it.
-pub(crate) fn ask_to_follow(world: &mut World, target: Vec2, secs: f32) {
+/// a step still waits on it. A follow asked while anything holds the camera
+/// is dropped at once, so nothing waits on it.
+pub(crate) fn ask_to_follow(world: &mut World, action: Rect, secs: f32) {
+    let target = heading_view(world)
+        .and_then(|(_, shown)| follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE));
+    let free = hold_in(world).lets_board_follow();
     if let Some(mut asked) = world.get_resource_mut::<FollowAsked>() {
-        asked.0 = Some((target, secs));
+        if !free {
+            asked.step = None;
+        } else if let Some(target) = target {
+            asked.step = Some((target, secs));
+        }
+    }
+}
+
+/// The board shows a watched step, whose tiles cover `action` (none for a
+/// step with nothing on the board to show, such as a turn ending): bring it
+/// into view sliding over `secs`, at once, or, when `skims` and it comes
+/// soon after the last, once the viewer stops skimming through steps (see
+/// [`SKIM_SETTLE`]).
+pub(crate) fn follow_step(world: &mut World, action: Option<Rect>, secs: f32, skims: bool) {
+    let now = board_clock(world);
+    let free = hold_in(world).lets_board_follow();
+    let moves = player_moves(world);
+    let Some(mut asked) = world.get_resource_mut::<FollowAsked>() else {
+        return;
+    };
+    let at_once = !skims || skim_settled(asked.stepped_at, now);
+    asked.stepped_at = Some(now);
+    if at_once || !free {
+        asked.skimmed = None;
+        if let Some(action) = action.filter(|_| at_once) {
+            ask_to_follow(world, action, secs);
+        }
+        return;
+    }
+    match action {
+        Some(action) => {
+            asked.skimmed = Some(Skimmed {
+                action,
+                secs,
+                taken: now,
+                moves,
+            });
+        }
+        // A step with nothing to show leaves the camera to go to the last
+        // one that had, once the presses stop.
+        None => {
+            if let Some(skimmed) = &mut asked.skimmed {
+                skimmed.taken = now;
+            }
+        }
+    }
+}
+
+/// How many times the player has moved the camera (see
+/// [`CameraMotion::player_moves`]).
+fn player_moves(world: &World) -> u32 {
+    world
+        .get_resource::<CameraMotion>()
+        .map_or(0, CameraMotion::player_moves)
+}
+
+/// Bring the newest skimmed step into view once the presses stop, unless
+/// anything held the camera since it was taken: a move of the player's
+/// meanwhile, even one already over, or anything that holds it now (see
+/// [`Hold`]). The board never moves the view for a step the player took the
+/// camera from.
+pub(crate) fn follow_after_skimming(world: &mut World) {
+    let now = board_clock(world);
+    let free = hold_in(world).lets_board_follow();
+    let moves = player_moves(world);
+    let Some(skimmed) = world
+        .get_resource::<FollowAsked>()
+        .and_then(|asked| asked.skimmed)
+    else {
+        return;
+    };
+    if free && skimmed.moves == moves && !skim_settled(Some(skimmed.taken), now) {
+        return;
+    }
+    if let Some(mut asked) = world.get_resource_mut::<FollowAsked>() {
+        asked.skimmed = None;
+    }
+    // Asked as any step is, and turned down by the same hold.
+    if skimmed.moves == moves {
+        ask_to_follow(world, skimmed.action, skimmed.secs);
+    }
+}
+
+/// Forget a step the camera was still to go to: a seek, a backlog caught
+/// up, a review or a follow the player stopped shows a place of its own. A
+/// step skimmed is forgotten, and so is a line picked in the log that still
+/// waits for the player's hand: the log has moved on from it.
+pub(crate) fn forget_stale_asks(world: &mut World) {
+    // Read first: with nothing to forget, nothing is marked changed.
+    if let Some(mut asked) = world.get_resource_mut::<FollowAsked>()
+        && asked.skimmed.is_some()
+    {
+        asked.skimmed = None;
+    }
+    if let Some(mut held) = world.get_resource_mut::<HeldCameraRequests>()
+        && held.commands.iter().any(Waiting::is_log_line)
+    {
+        held.commands.retain(|waiting| !waiting.is_log_line());
+    }
+}
+
+/// The viewer asked to see `action`, the world rectangle of a step's tiles,
+/// as a line picked in the log does (see [`CameraCommand::ShowLogLine`]). It is the
+/// later word over a step or a skim asked before it, and waits its turn
+/// with the other places the viewer asked for.
+pub(crate) fn show_log_line(world: &mut World, action: Rect) {
+    if let Some(mut asked) = world.get_resource_mut::<FollowAsked>() {
+        *asked = FollowAsked {
+            stepped_at: asked.stepped_at,
+            ..FollowAsked::default()
+        };
+    }
+    if let Some(mut commands) = world.get_resource_mut::<Messages<CameraCommand>>() {
+        commands.write(CameraCommand::ShowLogLine { area: action });
     }
 }
 
 /// Whether the camera has yet to show a step the board asked it to follow:
 /// the ask is unanswered, or the slide is under way. A step's walk or beat
 /// waits for it, so it is not spent off screen; a follow turned down, or
-/// cut short by the player, holds nothing up.
+/// cut short by the player, holds nothing up. A step skimmed, or a place
+/// the viewer asked for, holds nothing up either.
 pub(crate) fn is_following(world: &World) -> bool {
     follows(world.get_resource(), world.get_resource())
 }
 
-/// [`is_following`], from the ask and the camera's motion.
+/// [`is_following`], from the asks and the camera's motion.
 fn follows(asked: Option<&FollowAsked>, motion: Option<&CameraMotion>) -> bool {
-    asked.is_some_and(|asked| asked.0.is_some()) || motion.is_some_and(CameraMotion::is_following)
+    asked.is_some_and(|asked| asked.step.is_some())
+        || motion.is_some_and(CameraMotion::is_following)
 }
 
-/// [`is_following`], for a system.
+/// [`is_following`], for a system, and whether a skimmed step is still to
+/// be gone to.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct CameraFollowing<'w> {
     asked: Option<Res<'w, FollowAsked>>,
@@ -1034,6 +1376,13 @@ pub(crate) struct CameraFollowing<'w> {
 impl CameraFollowing<'_> {
     pub(crate) fn is_following(&self) -> bool {
         follows(self.asked.as_deref(), self.motion.as_deref())
+    }
+
+    /// Whether a skimmed step is still to be gone to.
+    pub(crate) fn has_skimmed_step(&self) -> bool {
+        self.asked
+            .as_deref()
+            .is_some_and(FollowAsked::has_skimmed_step)
     }
 }
 
@@ -1052,20 +1401,42 @@ pub(crate) fn shows_a_place_whole(
     places.iter().any(|place| shown.contains(*place))
 }
 
-/// Send the camera to `target` at the scale it is heading for, sliding there
-/// when `ease` and landing this frame otherwise.
-fn head_for(
-    target: Vec2,
-    ease: bool,
+/// What the scale the camera heads for means: the aim of its flight, the
+/// whole map while that is open, or the scale it heads for.
+fn scale_aim(motion: &CameraMotion, view: &ViewTransform, whole_map: bool) -> ScaleAim {
+    match motion.scale_aim() {
+        Some(aim) => aim,
+        None if whole_map => ScaleAim::Fit,
+        None => ScaleAim::Near(motion.destination(view).scale),
+    }
+}
+
+/// Send the camera to show `aim` as the bounds put it now, over `secs`.
+fn fly_to(
+    aim: Aim,
+    secs: f32,
     by: ViewMover,
+    bounds: &Bounds,
     motion: &mut CameraMotion,
     view: &mut ViewTransform,
 ) {
-    let to = ViewTransform {
-        center: target,
-        scale: motion.destination(view).scale,
-    };
-    motion.fly(view, to, if ease { PAN_EASE_SECS } else { 0.0 }, by);
+    let to = bounds.resolve(&aim);
+    motion.fly(view, to, aim, secs, by);
+}
+
+/// Send the camera to `place` at the scale it is heading for, sliding there
+/// when `ease` and landing this frame otherwise.
+fn head_for(
+    place: Place,
+    scale: ScaleAim,
+    ease: bool,
+    by: ViewMover,
+    bounds: &Bounds,
+    motion: &mut CameraMotion,
+    view: &mut ViewTransform,
+) {
+    let secs = if ease { PAN_EASE_SECS } else { 0.0 };
+    fly_to(Aim::new(scale, place), secs, by, bounds, motion, view);
 }
 
 /// A request from the page to move the camera.
@@ -1104,6 +1475,13 @@ pub enum CameraCommand {
     /// Go back to the view the last [`Self::FitBoard`] or [`Self::ZoomTo`]
     /// left. Nothing happens when there is none.
     RestoreView,
+    /// Bring `area`, a world rectangle such as the tiles of a step picked in
+    /// the log, into view at the scale the camera has, landing this frame,
+    /// unless it lies inside the view already.
+    ///
+    /// The page does not send it; the board does, for a line picked in the
+    /// log (see [`show_log_line`]).
+    ShowLogLine { area: Rect },
     /// Show the board at `scale`, landed on the nearest resting scale and
     /// this frame. The first time, the view frames [`BoardHome`] when the
     /// mode named one, else the middle of the map; after that it keeps its
@@ -1119,6 +1497,15 @@ impl CameraCommand {
         !matches!(
             self,
             Self::Frame { .. } | Self::OpenView { .. } | Self::FitNewBoard
+        )
+    }
+
+    /// Whether it takes the view to a place the viewer asked to see, which
+    /// waits for their hand to let go of the camera (see [`Hold`]).
+    fn is_place(&self) -> bool {
+        matches!(
+            self,
+            Self::CenterOn { .. } | Self::RestoreView | Self::ShowLogLine { .. }
         )
     }
 
@@ -1402,12 +1789,24 @@ struct BoardFrame<'w> {
     viewport: Res<'w, Viewport>,
     game_map: Res<'w, GameMap>,
     ceiling: Res<'w, FitCeiling>,
+    cover: Option<Res<'w, BoardCover>>,
 }
 
 impl BoardFrame<'_> {
     /// How far the camera zooms on this board.
     fn limits(&self) -> ZoomLimits {
         ZoomLimits::new(&self.game_map, &self.viewport, *self.ceiling)
+    }
+
+    /// What the camera works within now, which every aim is resolved
+    /// against.
+    fn bounds(&self) -> Bounds<'_> {
+        Bounds {
+            viewport: &self.viewport,
+            game_map: &self.game_map,
+            limits: self.limits(),
+            cover: self.cover.as_deref().copied().unwrap_or_default(),
+        }
     }
 }
 
@@ -1519,12 +1918,27 @@ enum HeldFocus {
     Frame(FrameBoardOn),
 }
 
-/// Requests that arrived while the viewport was empty, for the board they
-/// were made on.
+/// A request waiting for the camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Waiting {
+    Command(CameraCommand),
+    Focus(HeldFocus),
+}
+
+impl Waiting {
+    /// Whether it is a line picked in the log (see [`show_log_line`]).
+    fn is_log_line(&self) -> bool {
+        matches!(self, Self::Command(CameraCommand::ShowLogLine { .. }))
+    }
+}
+
+/// Requests waiting for the camera, for the board they were made on: all
+/// of them while the viewport is empty, and the places the viewer asked for
+/// while their hand is on the camera. One queue, in the order they were
+/// asked, so the later word is the one the camera ends on.
 #[derive(Resource, Debug, Default)]
 struct HeldCameraRequests {
-    commands: Vec<CameraCommand>,
-    focus: Option<HeldFocus>,
+    commands: Vec<Waiting>,
     /// The last opening asked for, with the board it was asked for (see
     /// [`crate::loading::BoardLoading::board`]), which waits for that board
     /// and is dropped with it.
@@ -1534,7 +1948,6 @@ struct HeldCameraRequests {
 /// Let go of the requests held for the board being left. Only an opening is
 /// kept, which was asked for the board to come.
 fn let_go_of_held_requests(mut held: ResMut<HeldCameraRequests>) {
-    held.focus = None;
     held.commands.clear();
 }
 
@@ -1704,21 +2117,47 @@ fn zoom_ease(reduced_motion: &ReducedMotion) -> f32 {
 
 /// Step `steps` zoom stops from where the camera is heading, about `anchor`.
 /// A key during a gesture takes over from it.
+///
+/// The stop is the viewer's: a flight to it lands on it, or, should the
+/// limits change on the way, on the resting scale nearest it that still
+/// steps the way the key did.
 fn step_zoom(
     steps: i32,
     anchor: Vec2,
-    board: (&Viewport, &GameMap, &ZoomLimits),
+    bounds: &Bounds,
     reduced_motion: &ReducedMotion,
     motion: &mut CameraMotion,
     view: &mut ViewTransform,
 ) {
-    let (viewport, game_map, limits) = board;
     // From where the camera is heading, so a step during a slide or another
     // step lands where those were going, zoomed about the anchor.
     let heading = motion.destination(view);
-    let scale = limits.step(heading.scale, steps);
-    let to = zoomed_pose(&heading, viewport, game_map, limits, anchor, scale);
-    motion.fly(view, to, zoom_ease(reduced_motion), ViewMover::Viewer);
+    // A zoom on the way to a place the viewer asked for is still on its way
+    // there, only closer: the board's follows leave it be as they left the
+    // place.
+    let placing = motion.is_placing();
+    let stop = bounds.limits.step(heading.scale, steps);
+    let aim = Aim::new(
+        ScaleAim::Step {
+            from: heading.scale,
+            stop,
+        },
+        Place::About {
+            from: heading,
+            anchor,
+        },
+    );
+    fly_to(
+        aim,
+        zoom_ease(reduced_motion),
+        ViewMover::Viewer,
+        bounds,
+        motion,
+        view,
+    );
+    if placing {
+        motion.mark_asked();
+    }
 }
 
 /// Restore the center the last snap moved, unless something else has moved
@@ -1743,8 +2182,8 @@ fn handle_camera_scaling(
     mut taken: Option<ResMut<CameraTaken>>,
 ) {
     let viewport = board.viewport.as_ref();
-    let game_map = board.game_map.as_ref();
-    let limits = board.limits();
+    let bounds = board.bounds();
+    let limits = bounds.limits;
 
     let steps = i32::from(keyboard_input.just_pressed(KeyCode::Equal))
         - i32::from(keyboard_input.just_pressed(KeyCode::Minus));
@@ -1752,10 +2191,11 @@ fn handle_camera_scaling(
         if let Some(taken) = taken.as_deref_mut() {
             taken.take();
         }
+        motion.player_moved();
         step_zoom(
             steps,
             viewport.center(),
-            (viewport, game_map, &limits),
+            &bounds,
             &reduced_motion,
             &mut motion,
             &mut view,
@@ -1769,15 +2209,13 @@ fn handle_camera_scaling(
         }
         // The wheel moves the board itself, at once: the settle comes when it
         // stops. It moves the scale on screen, so it starts there: a flight
-        // it cancels never reached its end.
+        // it cancels never reached its end. The scale shown is within this
+        // frame's limits already (see `hold_camera_to_limits`), so the wheel zooms,
+        // and is credited, only from there.
         let rate = match wheel.unit {
             MouseScrollUnit::Line => TOUCH_WHEEL_LINE_ZOOM_RATE,
             MouseScrollUnit::Pixel => TOUCH_WHEEL_PIXEL_ZOOM_RATE,
         };
-        // A canvas grown this frame raised the fit above the scale shown:
-        // the board takes the scale up to it first, so the wheel zooms, and
-        // is credited, only from there.
-        raise_to_fit(viewport, &limits, &mut motion, &mut view);
         let shown = view.scale;
         let target = shown * (-wheel.y * rate).exp();
         let anchor = pointer.0.unwrap_or_else(|| viewport.center());
@@ -1869,10 +2307,9 @@ fn handle_touch_camera(
         let current_distance = contacts[0].position.distance(contacts[1].position);
 
         if previous_distance > 0.0 && current_distance > 0.0 {
-            // From the scale on screen, as the wheel does, once the board
-            // has raised it to a fit a canvas grown this frame raised.
+            // From the scale on screen, as the wheel does, within this
+            // frame's limits already.
             let limits = board.limits();
-            raise_to_fit(viewport, &limits, &mut motion, &mut view);
             let shown = view.scale;
             motion.pinch(shown, current_centroid);
             let target = shown * current_distance / previous_distance;
@@ -2158,8 +2595,8 @@ fn tile_ring(tile: Pos, game_map: &GameMap) -> impl Iterator<Item = Vec2> + '_ {
 /// for a view, not a journey. Under reduced motion everything lands at once.
 ///
 /// Commands sent while the viewport is empty wait for it, and so does a
-/// place asked for while the player's hand is on the camera. A follow asked
-/// for with no view to show it in is turned down.
+/// place asked for while the player's hand is on the camera (see [`Hold`]).
+/// A follow asked for with no view to show it in is turned down.
 #[allow(clippy::too_many_arguments)]
 fn apply_camera_commands(
     mut requests: MessageReader<CameraCommand>,
@@ -2193,10 +2630,15 @@ fn apply_camera_commands(
             CameraCommand::OpenView { scale } => {
                 held.opening = Some((latest, scale));
             }
-            request => held.commands.push(request),
+            request => {
+                if request.is_players() {
+                    motion.player_moved();
+                }
+                held.commands.push(Waiting::Command(request));
+            }
         }
     }
-    let follow = asked.0.take();
+    let follow = asked.step.take();
     if board.viewport.is_empty() {
         return;
     }
@@ -2207,30 +2649,75 @@ fn apply_camera_commands(
         && let Some((asked_for, scale)) = held.opening.take()
         && asked_for == latest
     {
-        held.commands.insert(0, CameraCommand::OpenView { scale });
+        held.commands
+            .insert(0, Waiting::Command(CameraCommand::OpenView { scale }));
     }
-    // Whether the player has hold of the camera, a drag or pinch read this
-    // frame included: a turn is framed before the camera reads them. A
-    // finger's glide is theirs too, until it rests or anything else moves
-    // the camera.
-    let steering = motion.is_held();
+    let now = time
+        .as_ref()
+        .map_or(std::time::Duration::ZERO, |time| time.elapsed());
+    let hold_now = |motion: &CameraMotion, taken: Option<&CameraTaken>, whole_map: &WholeMap| {
+        hold(motion, taken, whole_map.is_open(), now)
+    };
+    // Whether the player moves the camera, a drag or pinch read this frame
+    // included: a turn is framed before the camera reads them.
+    let steering = hold_now(&motion, taken.as_deref(), &whole_map).moves_with_player();
     if steering {
         home.settle();
     }
-    // A command of the player's takes the camera before any is applied, so
+    // A request of the player's takes the camera before any is applied, so
     // a follow read in the same frame is dropped.
-    if (steering || held.commands.iter().any(CameraCommand::is_players))
+    let players = |waiting: &Waiting| match waiting {
+        Waiting::Command(command) => command.is_players(),
+        Waiting::Focus(_) => true,
+    };
+    if (steering || held.commands.iter().any(players))
         && let Some(taken) = taken.as_deref_mut()
     {
         taken.take();
     }
     let viewport = board.viewport.as_ref();
     let game_map = board.game_map.as_ref();
-    let limits = board.limits();
+    let bounds = board.bounds();
+    let limits = bounds.limits;
     let ease = zoom_ease(&reduced_motion);
 
+    // Whether a place the viewer asked for was gone to this frame: the
+    // board's follow read with it is the earlier word, and is dropped.
+    let mut placed = false;
     let mut waiting = Vec::new();
-    for request in std::mem::take(&mut held.commands) {
+    for asked_for in std::mem::take(&mut held.commands) {
+        // A place asked for under the player's hand is gone to once it lets
+        // go, from where it left the board. Whatever else the player asks
+        // goes in the order asked, behind anything of theirs still waiting:
+        // a zoom button or the whole map gone to ahead of a waiting place
+        // would end a wheel or pinch partway through the queue, and the
+        // place would then take the view from the later word. The board's
+        // own commands are decided at once.
+        let (place, players) = match asked_for {
+            Waiting::Command(command) => (command.is_place(), command.is_players()),
+            Waiting::Focus(_) => (true, true),
+        };
+        if (players && !waiting.is_empty())
+            || (place && hold_now(&motion, taken.as_deref(), &whole_map).holds_places())
+        {
+            waiting.push(asked_for);
+            continue;
+        }
+        let request = match asked_for {
+            Waiting::Command(command) => command,
+            Waiting::Focus(focus) => {
+                home.settle();
+                placed |= go_to_focus(
+                    focus,
+                    &bounds,
+                    whole_map.is_open(),
+                    &reduced_motion,
+                    &mut motion,
+                    &mut view,
+                );
+                continue;
+            }
+        };
         // What a jump leaves is where the camera was heading.
         let current = motion.destination(&view);
         if !matches!(request, CameraCommand::OpenView { .. }) {
@@ -2242,7 +2729,7 @@ fn apply_camera_commands(
                 step_zoom(
                     steps,
                     anchor.unwrap_or_else(|| viewport.center()),
-                    (viewport, game_map, &limits),
+                    &bounds,
                     &reduced_motion,
                     &mut motion,
                     &mut view,
@@ -2261,11 +2748,9 @@ fn apply_camera_commands(
                     view_to_restore.0 = Some(current);
                     whole_map.open(WholeMap::view_rect(&current, viewport));
                 }
-                let to = ViewTransform {
-                    scale: limits.fit,
-                    center: MAP_CENTER_WORLD,
-                };
-                motion.fly(&mut view, to, ease, by);
+                // The whole map, wherever the fit is when it lands.
+                let aim = Aim::new(ScaleAim::Fit, Place::Center(MAP_CENTER_WORLD));
+                fly_to(aim, ease, by, &bounds, &mut motion, &mut view);
             }
             CameraCommand::ZoomTo { scale, tile } => {
                 if !scale.is_finite() || scale <= 0.0 {
@@ -2291,36 +2776,57 @@ fn apply_camera_commands(
                 let Some(center) = tile_center_on_map(tile, game_map) else {
                     continue;
                 };
-                // A place asked for under the player's hand is gone to once
-                // it lets go, from where it left the board.
-                if motion.is_in_hand() {
-                    waiting.push(request);
-                    continue;
-                }
-                let target = focus_from(current.center, center, game_map, viewport, current.scale);
+                let place = Place::Show {
+                    from: current.center,
+                    world: center,
+                };
+                let scale = scale_aim(&motion, &view, whole_map.is_open());
                 let ease = ease && !reduced_motion.0;
-                head_for(target, ease, by, &mut motion, &mut view);
+                head_for(place, scale, ease, by, &bounds, &mut motion, &mut view);
+                motion.mark_asked();
+                placed = true;
             }
             CameraCommand::Frame { center, ease } => {
                 // A turn framed as the player takes hold of the board is
-                // dropped, as it is when they had hold of it a frame earlier.
-                if steering {
+                // dropped, as it is when they had hold of it a frame earlier,
+                // and so is one on the way to a place they asked for.
+                if !hold_now(&motion, taken.as_deref(), &whole_map).lets_board_frame() {
                     continue;
                 }
-                let target = keep_center_on_map(center, game_map, viewport, current.scale);
+                let place = Place::Center(keep_center_on_map(
+                    center,
+                    game_map,
+                    viewport,
+                    current.scale,
+                ));
+                let scale = scale_aim(&motion, &view, whole_map.is_open());
                 let ease = ease && !reduced_motion.0;
-                head_for(target, ease, by, &mut motion, &mut view);
+                head_for(place, scale, ease, by, &bounds, &mut motion, &mut view);
             }
             CameraCommand::RestoreView => {
                 whole_map.close();
                 let Some(pose) = view_to_restore.0.take() else {
                     continue;
                 };
-                let to = ViewTransform {
-                    scale: limits.nearest_rest(pose.scale),
-                    center: pose.center,
+                let aim = Aim::new(ScaleAim::Near(pose.scale), Place::Center(pose.center));
+                fly_to(aim, ease, by, &bounds, &mut motion, &mut view);
+                motion.mark_asked();
+                placed = true;
+            }
+            CameraCommand::ShowLogLine { area } => {
+                // Cut to, unless it is on screen by then.
+                let shown = Rect::from_center_size(current.center, viewport.size / current.scale);
+                let Some(world) = follow_target(area, shown, FOLLOW_MARGIN_TILES * TILE_SIZE)
+                else {
+                    continue;
                 };
-                motion.fly(&mut view, to, ease, by);
+                let place = Place::Show {
+                    from: current.center,
+                    world,
+                };
+                let scale = scale_aim(&motion, &view, whole_map.is_open());
+                head_for(place, scale, false, by, &bounds, &mut motion, &mut view);
+                placed = true;
             }
             CameraCommand::OpenView { scale } => {
                 if !scale.is_finite() || scale <= 0.0 {
@@ -2352,21 +2858,20 @@ fn apply_camera_commands(
     held.commands = waiting;
 
     if let Some((target, secs)) = follow {
-        let now = time
-            .as_ref()
-            .map_or(std::time::Duration::ZERO, |time| time.elapsed());
-        let holds_follow = taken
-            .as_deref()
-            .is_some_and(|taken| taken.holds_follow(now));
-        let followed = answer_follow(
-            target,
-            secs,
-            holds_follow || whole_map.is_open(),
-            (viewport, game_map),
-            &reduced_motion,
-            &mut motion,
-            &mut view,
-        );
+        // Anything that holds the camera turns the follow down, and so does
+        // a place the viewer asked for and was taken to this frame.
+        let free = hold_now(&motion, taken.as_deref(), &whole_map).lets_board_follow();
+        let followed = free
+            && !placed
+            && answer_follow(
+                target,
+                secs,
+                scale_aim(&motion, &view, false),
+                &bounds,
+                &reduced_motion,
+                &mut motion,
+                &mut view,
+            );
         // The view has been taken to the step: a home framed again as the
         // canvas changes size would take it back before it got there. A
         // follow that moves nothing leaves the home on screen to be framed.
@@ -2413,34 +2918,35 @@ fn apply_camera_commands(
 }
 
 /// Answer the board's ask to bring `target` into view as it shows a step,
-/// sliding there over `secs`: the one place the camera decides whether it
-/// follows (see [`ask_to_follow`]).
+/// sliding there over `secs` at the scale `scale` means, once nothing holds
+/// the camera (see [`Hold`]) and no place the viewer asked for was gone to
+/// in the same frame.
 ///
-/// The player's camera wins. While they hold it (a drag, a wheel or pinch,
-/// a fling's glide), or have taken it while another seat plays, or a finger
-/// rests on the board (`held`), or the whole map shows every step already,
-/// the follow is turned down. Near the map's edge the view stops at the edge,
-/// as [`FocusBoardOn`] does, and a step it shows already from there, or a
-/// slide shorter than half a pixel, moves nothing. Reduced motion lands it at
-/// once, as does a `secs` of zero.
+/// Near the map's edge the view stops at the edge, as [`FocusBoardOn`]
+/// does, and a step it shows already from there, or a slide shorter than
+/// half a pixel, moves nothing. Reduced motion lands it at once, as does a
+/// `secs` of zero.
 ///
 /// Whether the camera follows, sliding or landing.
 fn answer_follow(
     target: Vec2,
     secs: f32,
-    held: bool,
-    board: (&Viewport, &GameMap),
+    scale: ScaleAim,
+    bounds: &Bounds,
     reduced_motion: &ReducedMotion,
     motion: &mut CameraMotion,
     view: &mut ViewTransform,
 ) -> bool {
-    let (viewport, game_map) = board;
-    if held || motion.is_held() {
-        return false;
-    }
     let current = motion.destination(view);
-    let center = focus_from(current.center, target, game_map, viewport, current.scale);
-    if center.distance(current.center) * current.scale < 0.5 {
+    let aim = Aim::new(
+        scale,
+        Place::Show {
+            from: current.center,
+            world: target,
+        },
+    );
+    let to = bounds.resolve(&aim);
+    if to.center.distance(current.center) * current.scale < 0.5 {
         return false;
     }
     let secs = if reduced_motion.0 || !secs.is_finite() {
@@ -2448,78 +2954,135 @@ fn answer_follow(
     } else {
         secs.max(0.0)
     };
-    let to = ViewTransform {
-        center,
-        scale: current.scale,
-    };
-    motion.fly(view, to, secs, ViewMover::Follow);
+    motion.fly(view, to, aim, secs, ViewMover::Follow);
     true
 }
 
-/// The zoom limits the camera last worked to, so a new canvas or pixel ratio
-/// can tell where the whole map was. Dropped with the board.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-struct LastZoomLimits(Option<ZoomLimits>);
-
-/// Take up new bounds for the camera: a canvas of a new size or pixel ratio,
-/// new zoom limits (as an editor's map changes size), or a cover closing.
+/// Hold the camera to what it works within this frame: the canvas, its
+/// pixel ratio, the zoom limits and the cover, whichever changed.
 ///
+/// Every move keeps what it was meant to show (see [`aim`]), and this is the
+/// one place it is resolved again, every frame, before anything reads the
+/// camera or moves it:
+///
+/// - A flight lands where its aim is now: the whole map at the fit there is
+///   now, a zoom step on the stop nearest it, a tile shown as the new canvas
+///   shows it. A scale the change moved is the board's.
+/// - A wheel or pinch under way zooms on from within the limits, as if it
+///   had started there, and the scale it shows is brought within them: what
+///   the change took up is no zoom of the viewer's to report or settle on.
+/// - A camera standing at a scale it no longer rests at goes to the nearest
+///   it does, about the middle of the canvas, and an open whole map stays
+///   whole at the new fit: the board's choice, not the viewer's.
 /// - A glide was planned to the old edges: it would glide past the new one
 ///   and jump back, or rest short of it. It stops where it is. One a cover
 ///   shut out of the room it was gliding into is let go there, and springs
 ///   back to the new edge as a board a drag let go there does. A cover that
 ///   only adds room leaves the glide be, and is framed once it rests.
-/// - The whole map is a place the player asked to be, not a scale: while it
-///   is open, the view goes to the new fit, as Whole map would put it there
-///   now, and the view to go back to is kept as it was. A flight to the old
-///   fit, as a new board opens on, goes to the new one.
+/// - On a canvas of a new size or pixel ratio, under new limits or a new
+///   cover, the whole map outlines the view Back now returns to.
 ///
-/// A wheel or a pinch settling decides where the view rests first, so the
-/// limits are taken up only once it has.
-fn keep_motion_within_limits(
+/// So a resize, a new pixel ratio or new limits under any move needs no rule
+/// of its own, and the wheel, the pinch and the page's commands later this
+/// frame work from a camera already within them.
+#[allow(clippy::too_many_arguments)]
+fn hold_camera_to_limits(
     board: BoardFrame<'_>,
-    cover: Res<BoardCover>,
-    whole_map: Res<WholeMap>,
-    mut last: ResMut<LastZoomLimits>,
+    whole_map: ResMut<WholeMap>,
+    view_to_restore: Res<ViewToRestore>,
     mut motion: ResMut<CameraMotion>,
     mut view: ResMut<ViewTransform>,
+    // The limits the last frame worked within. Kept across boards: a new
+    // board's first frame compares against the last board's, which can only
+    // stop a glide, and a new board has none.
+    mut last: Local<Option<ZoomLimits>>,
 ) {
-    if motion.gesture().is_some() {
-        return;
-    }
-    let limits = board.limits();
-    let before = last.0.replace(limits).filter(|before| *before != limits);
-    let (viewport, game_map) = (board.viewport.as_ref(), board.game_map.as_ref());
-    let refit = |pose: &ViewTransform| ViewTransform {
-        scale: limits.fit,
-        center: keep_center_on_map(pose.center, game_map, viewport, limits.fit),
-    };
+    let bounds = board.bounds();
+    let limits = bounds.limits;
+    let viewport = board.viewport.as_ref();
+    let new_canvas = board.viewport.is_changed();
+    let new_limits = last.replace(limits).is_some_and(|before| before != limits);
+    let new_cover = board.cover.as_ref().is_some_and(|cover| cover.is_changed());
+
     if let Some(end) = motion.glide_end() {
-        let shut_out = cover.is_changed() && {
-            let reach = below_cover(
-                edge_reach(game_map, viewport, end.scale),
-                cover.world(viewport, end.scale),
-            );
+        let shut_out = new_cover && {
+            let reach = bounds.rest_reach(end.scale);
             is_past(end.center - MAP_CENTER_WORLD, widen(reach, 0.01))
         };
         if shut_out {
             motion.release_glide();
-        } else if board.viewport.is_changed() || before.is_some() {
+        } else if new_canvas || new_limits {
             motion.stop_glide();
         }
+    }
+
+    // Read first: a camera within its limits is marked changed by none of
+    // this.
+    if motion.retargets(|aim| bounds.resolve(aim)) {
+        motion.retarget(|aim| bounds.resolve(aim));
+    }
+    if motion.is_gesture_outside(limits.fit, limits.max) {
+        motion.keep_gesture_within(limits.fit, limits.max);
+    }
+    if motion.gesture().is_some() && limits.clamp(view.scale) != view.scale {
+        let shown = view.scale;
+        zoom_camera_at_viewport_position(
+            &mut view,
+            viewport,
+            &limits,
+            viewport.center(),
+            limits.clamp(shown),
+        );
+        motion.rescale(shown, view.scale, ViewMover::Board);
+    }
+    if motion.stands() {
+        let aim = if whole_map.is_open() {
+            ScaleAim::Fit
+        } else {
+            ScaleAim::Near(view.scale)
+        };
+        let scale = bounds.scale(aim);
+        if scale != view.scale {
+            let shown = view.scale;
+            zoom_camera_at_viewport_position(
+                &mut view,
+                viewport,
+                &limits,
+                viewport.center(),
+                scale,
+            );
+            motion.rescale(shown, scale, ViewMover::Board);
+        }
+    }
+
+    outline_back_on_new_bounds(
+        new_canvas || new_limits || new_cover,
+        &bounds,
+        &view_to_restore,
+        whole_map,
+    );
+}
+
+/// Outline, on a canvas of a new size or pixel ratio, under new limits or
+/// a new cover, the view Back now returns to: the pose kept shows more or
+/// less of the map than it did when the whole map was opened, rests at
+/// another scale, or is kept to another reach.
+fn outline_back_on_new_bounds(
+    new_bounds: bool,
+    bounds: &Bounds,
+    view_to_restore: &ViewToRestore,
+    mut whole_map: ResMut<WholeMap>,
+) {
+    if !new_bounds || !whole_map.is_open() {
         return;
     }
-    let Some(before) = before else {
+    let Some(pose) = view_to_restore.0 else {
         return;
     };
-    if motion.flight().is_some() {
-        // Only a view headed for the old fit is the whole map: a zoom taken
-        // this frame, to the new limits, has left it and is kept.
-        motion.refit_flight(|going| before.is_fit(going.scale).then(|| refit(going)));
-    } else if motion.stands() && whole_map.is_open() && before.is_fit(view.scale) {
-        let to = refit(&view);
-        motion.cut(&mut view, to, ViewMover::Board);
-    }
+    // Where Back lands: at the scale it rests at, kept within the reach.
+    let back = Aim::new(ScaleAim::Near(pose.scale), Place::Center(pose.center));
+    let back = bounds.resolve(&back);
+    whole_map.open(WholeMap::view_rect(&back, bounds.viewport));
 }
 
 /// Land a flight under way, and stop a glide where it is, as the viewer
@@ -2541,72 +3104,40 @@ fn land_on_reduced_motion(
     }
 }
 
-/// Outline, on a canvas of a new size or pixel ratio, the view Back now
-/// returns to: the pose kept shows more or less of the map on it than it did
-/// on the canvas the whole map was opened from.
-fn outline_back_on_new_canvas(
-    board: BoardFrame<'_>,
-    view_to_restore: Res<ViewToRestore>,
-    mut whole_map: ResMut<WholeMap>,
-) {
-    if !board.viewport.is_changed() || !whole_map.is_open() {
-        return;
-    }
-    let Some(pose) = view_to_restore.0 else {
-        return;
-    };
-    let back = ViewTransform {
-        scale: board.limits().nearest_rest(pose.scale),
-        center: pose.center,
-    };
-    whole_map.open(WholeMap::view_rect(&back, &board.viewport));
-}
-
-/// Keep the board from being drawn smaller than the canvas it fills.
-///
-/// The fit scale moves when the canvas does, so a board left at the old fit is
-/// raised to the new one when the canvas grows. Zooming never goes below it.
-fn keep_scale_at_or_above_fit(
-    board: BoardFrame<'_>,
+/// Land a follow under way at once while the canvas has no area: with no
+/// view to slide in, it would stand still, and the step it shows, and every
+/// step after it, would wait on it until the canvas came back.
+fn land_follow_without_a_view(
+    viewport: Res<Viewport>,
     mut motion: ResMut<CameraMotion>,
     mut view: ResMut<ViewTransform>,
 ) {
-    let limits = board.limits();
-    raise_to_fit(board.viewport.as_ref(), &limits, &mut motion, &mut view);
-}
-
-/// Raise a scale shown below the fit to it, about the middle of the canvas,
-/// and a wheel or pinch that started below it: the board's choice of scale,
-/// not the viewer's (see [`CameraMotion::raise_to_fit`]).
-fn raise_to_fit(
-    viewport: &Viewport,
-    limits: &ZoomLimits,
-    motion: &mut ResMut<CameraMotion>,
-    view: &mut ResMut<ViewTransform>,
-) {
-    // Read first: with nothing below the fit, neither is marked changed.
-    if !motion.is_below_fit(view.scale, limits.fit) {
+    if !viewport.is_empty() || !motion.is_following() {
         return;
     }
-    motion.raise_to_fit(view.scale, limits.fit);
-    if view.scale < limits.fit {
-        zoom_camera_at_viewport_position(view, viewport, limits, viewport.center(), limits.fit);
+    if let Some(flight) = motion.flight().copied() {
+        motion.cut(&mut view, flight.to, flight.by);
     }
 }
 
-/// The last focus request, kept until the viewport has area to frame it in.
+/// Bring the cursor or a selection into view as it is asked for, unless it
+/// must wait: while the viewport is empty, under the player's hand, or
+/// behind a place asked for before it that still waits (see
+/// [`HeldCameraRequests`]). Only the newest focus waits: the cursor's last
+/// word is the one that counts.
 #[allow(clippy::too_many_arguments)]
 fn accept_focus_requests(
     mut requests: MessageReader<FocusBoardOn>,
     mut frames: MessageReader<FrameBoardOn>,
     mut held: ResMut<HeldCameraRequests>,
     reduced_motion: Res<ReducedMotion>,
-    game_map: Option<Res<GameMap>>,
-    viewport: Res<Viewport>,
+    board: BoardFrame<'_>,
+    whole_map: Res<WholeMap>,
     mut motion: ResMut<CameraMotion>,
     mut home: ResMut<BoardHome>,
     mut view: ResMut<ViewTransform>,
     mut taken: Option<ResMut<CameraTaken>>,
+    time: Option<Res<Time>>,
 ) {
     // A selection frames after any focus the same frame, which is the
     // later word.
@@ -2618,47 +3149,84 @@ fn accept_focus_requests(
         .read()
         .last()
         .map(|request| HeldFocus::Frame(*request));
-    if let Some(request) = framed.or(asked) {
-        held.focus = Some(request);
-        home.settle();
-        // The keyboard's cursor, or a unit the player picked up, taking the
-        // view with it.
-        if let Some(taken) = taken.as_deref_mut() {
-            taken.take();
-        }
-    }
-    // A place asked for under the player's hand is gone to once it lets
-    // go, from where it left the board.
-    if viewport.is_empty() || motion.is_in_hand() {
-        return;
-    }
-    let Some(request) = held.focus.take() else {
+    let Some(request) = framed.or(asked) else {
         return;
     };
-    let heading = motion.destination(&view);
-    let world = match request {
-        HeldFocus::On(request) => request.world,
-        HeldFocus::Frame(frame) => {
-            let view_half = viewport.size * 0.5 / heading.scale.max(f32::EPSILON);
-            let world = frame_from(heading.center, frame, view_half);
-            // Already in view: the board holds still.
-            if world == heading.center {
-                return;
-            }
-            world
-        }
-    };
-    let target = match game_map {
-        Some(game_map) => focus_from(heading.center, world, &game_map, &viewport, heading.scale),
-        None => world,
-    };
-    head_for(
-        target,
-        !reduced_motion.0,
-        ViewMover::Viewer,
+    home.settle();
+    motion.player_moved();
+    // The keyboard's cursor, or a unit the player picked up, taking the
+    // view with it.
+    if let Some(taken) = taken.as_deref_mut() {
+        taken.take();
+    }
+    let now = time.map_or(std::time::Duration::ZERO, |time| time.elapsed());
+    // Behind a place still waiting, it waits its turn.
+    let waits = board.viewport.is_empty()
+        || !held.commands.is_empty()
+        || hold(&motion, taken.as_deref(), whole_map.is_open(), now).holds_places();
+    if waits {
+        held.commands
+            .retain(|waiting| !matches!(waiting, Waiting::Focus(_)));
+        held.commands.push(Waiting::Focus(request));
+        return;
+    }
+    go_to_focus(
+        request,
+        &board.bounds(),
+        whole_map.is_open(),
+        &reduced_motion,
         &mut motion,
         &mut view,
     );
+}
+
+/// Bring `request`, the cursor or a selection, into view from where the
+/// camera is heading, sliding there unless reduced motion: a place the
+/// viewer asked for. Whether the camera moves: a range in view already, or
+/// a place it is heading for, leaves it be.
+fn go_to_focus(
+    request: HeldFocus,
+    bounds: &Bounds,
+    whole_map: bool,
+    reduced_motion: &ReducedMotion,
+    motion: &mut CameraMotion,
+    view: &mut ViewTransform,
+) -> bool {
+    let heading = motion.destination(view);
+    let place = match request {
+        HeldFocus::On(request) => Place::Show {
+            from: heading.center,
+            world: request.world,
+        },
+        HeldFocus::Frame(frame) => {
+            let view_half = bounds.viewport.size * 0.5 / heading.scale.max(f32::EPSILON);
+            // Already in view: the board holds still.
+            if frame_from(heading.center, frame, view_half) == heading.center {
+                return false;
+            }
+            Place::Frame {
+                from: heading.center,
+                frame,
+            }
+        }
+    };
+    let scale = scale_aim(motion, view, whole_map);
+    // Where the camera is heading already: what takes it there goes on as
+    // it was, and a follow on its way there still shows its step.
+    if bounds.resolve(&Aim::new(scale, place)) == heading {
+        return false;
+    }
+    head_for(
+        place,
+        scale,
+        !reduced_motion.0,
+        ViewMover::Viewer,
+        bounds,
+        motion,
+        view,
+    );
+    motion.mark_asked();
+    true
 }
 
 /// Where the camera may center to show `world` without looking past the map.
@@ -2775,24 +3343,33 @@ struct CoverWatch {
 }
 
 /// Frame [`KeepClearOfCover`] in what [`BoardCover`] leaves of the canvas
-/// whenever either changes, moving the board as little as that takes, once
-/// the player lets go of the camera: a drag, or a wheel or pinch that has not
-/// settled, holds it until then. With the cover gone, the board goes
-/// back to where it was before the cover moved it, unless anything else has
-/// moved it since: then it stays, kept from resting past its edge.
+/// whenever either or the canvas changes, moving the board as little as
+/// that takes, once the player lets go of the camera: a drag, or a wheel or
+/// pinch that has not settled, holds it until then. With the cover gone,
+/// the board goes back to where it was before the cover moved it, unless
+/// anything else has moved it since: then it stays, kept from resting past
+/// its edge.
 #[allow(clippy::too_many_arguments)]
 fn keep_clear_of_cover(
-    cover: Res<BoardCover>,
+    board: BoardFrame<'_>,
     clear: Res<KeepClearOfCover>,
-    game_map: Res<GameMap>,
-    viewport: Res<Viewport>,
     reduced_motion: Res<ReducedMotion>,
     mut motion: ResMut<CameraMotion>,
     mut view: ResMut<ViewTransform>,
     mut watch: Local<CoverWatch>,
 ) {
-    watch.pending |= cover.is_changed() || clear.is_changed();
-    if !watch.pending || motion.is_held() || game_map.width() == 0 || game_map.height() == 0 {
+    let Some(cover) = board.cover.as_ref() else {
+        return;
+    };
+    let (game_map, viewport) = (board.game_map.as_ref(), board.viewport.as_ref());
+    // A canvas of a new size leaves another part of itself uncovered for
+    // the tiles: framed in the old one, they could lie under the cover.
+    let resized = board.viewport.is_changed() && clear.0.is_some() && cover.bottom > 0.0;
+    watch.pending |= cover.is_changed() || clear.is_changed() || resized;
+    // A follow under way lands first: framed from where it was going, the
+    // step it shows could be framed off screen while the board waits on it.
+    let busy = !board_may_frame(&motion) || motion.is_following();
+    if !watch.pending || busy || game_map.width() == 0 || game_map.height() == 0 {
         return;
     }
     watch.pending = false;
@@ -2803,7 +3380,7 @@ fn keep_clear_of_cover(
     {
         watch.moved = None;
     }
-    let covered = cover.world(&viewport, heading.scale);
+    let covered = cover.world(viewport, heading.scale);
     let target = match clear.0 {
         Some(frame) if covered > 0.0 => {
             // Framed in the uncovered part: a view as wide, whose foot is
@@ -2818,7 +3395,7 @@ fn keep_clear_of_cover(
             .take()
             .map_or(heading.center, |(before, _)| before),
     };
-    let reach = below_cover(edge_reach(&game_map, &viewport, heading.scale), covered);
+    let reach = below_cover(edge_reach(game_map, viewport, heading.scale), covered);
     let target = MAP_CENTER_WORLD + (target - MAP_CENTER_WORLD).clamp(reach.min, reach.max);
     if target == heading.center {
         return;
@@ -2827,13 +3404,10 @@ fn keep_clear_of_cover(
         let before = watch.moved.map_or(heading.center, |(before, _)| before);
         watch.moved = Some((before, target));
     }
-    head_for(
-        target,
-        !reduced_motion.0,
-        ViewMover::Board,
-        &mut motion,
-        &mut view,
-    );
+    let bounds = board.bounds();
+    let aim = Aim::new(ScaleAim::Near(heading.scale), Place::Center(target));
+    let secs = if reduced_motion.0 { 0.0 } else { PAN_EASE_SECS };
+    fly_to(aim, secs, ViewMover::Board, &bounds, &mut motion, &mut view);
 }
 
 /// Where a drag from `from` toward `to` takes the center, with the edge at
@@ -2879,12 +3453,23 @@ fn settle_ended_gesture(
     let Some((start, anchor)) = motion.gesture_idles(time.delta_secs()) else {
         return;
     };
-    let viewport = board.viewport.as_ref();
-    let game_map = board.game_map.as_ref();
-    let limits = board.limits();
-    let scale = limits.settle(start, view.scale);
-    let to = zoomed_pose(&view, viewport, game_map, &limits, anchor, scale);
-    motion.fly(&mut view, to, zoom_ease(&reduced_motion), ViewMover::Viewer);
+    let bounds = board.bounds();
+    let scale = bounds.limits.settle(start, view.scale);
+    let aim = Aim::new(
+        ScaleAim::Near(scale),
+        Place::About {
+            from: *view,
+            anchor,
+        },
+    );
+    fly_to(
+        aim,
+        zoom_ease(&reduced_motion),
+        ViewMover::Viewer,
+        &bounds,
+        &mut motion,
+        &mut view,
+    );
 }
 
 /// Move the camera along its flight or glide, landing at the end.
@@ -2895,27 +3480,6 @@ fn fly_camera(time: Res<Time>, mut motion: ResMut<CameraMotion>, mut view: ResMu
         return;
     }
     motion.advance(time.delta_secs(), &mut view);
-}
-
-/// Bring a camera that stands still between resting scales onto the nearest
-/// one, at once. A new canvas, a new pixel ratio or a scale set from outside
-/// gets here; a gesture or a zoom key settles by itself.
-fn keep_scale_at_rest(
-    board: BoardFrame<'_>,
-    mut motion: ResMut<CameraMotion>,
-    mut view: ResMut<ViewTransform>,
-) {
-    if !motion.stands() {
-        return;
-    }
-    let viewport = board.viewport.as_ref();
-    let limits = board.limits();
-    if limits.is_at_rest(view.scale) {
-        return;
-    }
-    let scale = limits.nearest_rest(view.scale);
-    motion.rescale(view.scale, scale, ViewMover::Board);
-    zoom_camera_at_viewport_position(&mut view, viewport, &limits, viewport.center(), scale);
 }
 
 /// Keep the map's edges within a tile of the view's, unless the camera is on
@@ -2964,7 +3528,8 @@ fn keep_view_on_map(
         scale: view.scale,
     };
     if spring > 0.0 {
-        motion.fly(&mut view, to, spring, ViewMover::Viewer);
+        let aim = Aim::new(ScaleAim::Near(to.scale), Place::Center(to.center));
+        motion.fly(&mut view, to, aim, spring, ViewMover::Viewer);
     } else {
         // Put back at once: only the view's center moves, under whatever
         // else moves the camera.
@@ -3101,6 +3666,9 @@ fn emit_map_dimensions_on_scale_change(
 /// [`PointerSet::Consume`], such as a menu anchor.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CameraSystems {
+    /// Hold the camera to the canvas, pixel ratio and limits of this frame
+    /// (see [`hold_camera_to_limits`]), before anything reads or moves it.
+    Limits,
     /// Move the camera as the player and the page asked directly.
     Input,
     /// Take the focus requests this frame's input led to.
@@ -3124,7 +3692,6 @@ fn init_board_views(app: &mut App) -> &mut App {
         .init_board_resource::<FingerTrail>()
         .init_board_resource::<BoardHome>()
         .init_board_resource::<ViewToRestore>()
-        .init_board_resource::<LastZoomLimits>()
         .init_board_resource::<TouchFloorChecked>()
         .init_board_resource::<SentBoardView>()
         .init_resource::<HeldCameraRequests>()
@@ -3152,6 +3719,7 @@ impl Plugin for CameraPlugin {
             .configure_sets(
                 Update,
                 (
+                    CameraSystems::Limits,
                     CameraSystems::Input,
                     CameraSystems::Focus,
                     CameraSystems::Settle,
@@ -3164,10 +3732,18 @@ impl Plugin for CameraPlugin {
             .add_systems(
                 Update,
                 (
+                    (
+                        unsnap_camera,
+                        land_follow_without_a_view.run_if(in_state(AppState::InGame)),
+                        (hold_camera_to_limits, land_on_reduced_motion)
+                            .chain()
+                            .run_if(in_state(AppState::InGame).and_then(viewport_has_area)),
+                    )
+                        .chain()
+                        .in_set(CameraSystems::Limits),
                     // Touch bookkeeping and requests run without a viewport,
                     // so nothing they read expires while it is empty.
                     (
-                        unsnap_camera,
                         end_gestures_on_blur,
                         apply_touch_floor_on_first_board
                             .run_if(in_state(AppState::InGame).and_then(viewport_has_area)),
@@ -3189,16 +3765,7 @@ impl Plugin for CameraPlugin {
                         .chain()
                         .in_set(CameraSystems::Focus),
                     (
-                        (
-                            keep_motion_within_limits,
-                            land_on_reduced_motion,
-                            outline_back_on_new_canvas,
-                            keep_scale_at_or_above_fit,
-                            settle_ended_gesture,
-                            fly_camera,
-                            keep_scale_at_rest,
-                            keep_view_on_map,
-                        )
+                        (settle_ended_gesture, fly_camera, keep_view_on_map)
                             .chain()
                             .run_if(in_state(AppState::InGame)),
                         snap_camera_to_device_pixels,
@@ -3362,9 +3929,11 @@ mod tests {
                 center: Vec2::new(100.0, 100.0),
                 scale: 2.0,
             },
+            aim: Aim::new(ScaleAim::Near(2.0), Place::Center(Vec2::new(100.0, 100.0))),
             elapsed: 0.0,
             duration: PAN_EASE_SECS,
             by: ViewMover::Board,
+            asked: false,
         }
     }
 
@@ -3389,7 +3958,7 @@ mod tests {
     /// Ask the camera to follow a step to `world`, as the board does, and
     /// let it answer.
     fn send_follow(app: &mut App, world: Vec2, secs: f32) {
-        app.world_mut().resource_mut::<FollowAsked>().0 = Some((world, secs));
+        app.world_mut().resource_mut::<FollowAsked>().step = Some((world, secs));
         app.update();
     }
 
@@ -3667,7 +4236,7 @@ mod tests {
                 app.world_mut().write_message(*command);
             }
             if follow {
-                app.world_mut().resource_mut::<FollowAsked>().0 =
+                app.world_mut().resource_mut::<FollowAsked>().step =
                     Some((Vec2::new(400.0, -300.0), PAN_EASE_SECS));
             }
             app.update();
@@ -3725,20 +4294,17 @@ mod tests {
             touch_at(&mut app, 1, TouchPhase::Started, 100.0);
             app.update();
             let taken = |app: &App| *app.world().resource::<CameraTaken>();
-            assert_eq!(taken(&app).holds_follow(at(5)), watching, "down");
+            assert_eq!(taken(&app).holds(at(5)), watching, "down");
 
             app.world_mut().resource_mut::<Time>().advance_to(at(5));
             touch_at(&mut app, 1, TouchPhase::Ended, 100.0);
             app.update();
             assert_eq!(
-                taken(&app).holds_follow(at(5) + TOUCH_GRACE / 2),
+                taken(&app).holds(at(5) + TOUCH_GRACE / 2),
                 watching,
                 "just lifted"
             );
-            assert!(
-                !taken(&app).holds_follow(at(5) + TOUCH_GRACE),
-                "after the grace"
-            );
+            assert!(!taken(&app).holds(at(5) + TOUCH_GRACE), "after the grace");
             assert!(
                 !taken(&app).is_taken(),
                 "a finger that only touched takes nothing"
@@ -3748,9 +4314,9 @@ mod tests {
         let mut taken = CameraTaken::default();
         taken.watch(true);
         taken.take();
-        assert!(taken.holds_follow(at(100)), "taken until given back");
+        assert!(taken.holds(at(100)), "taken until given back");
         assert!(taken.give_back());
-        assert!(!taken.holds_follow(at(100)));
+        assert!(!taken.holds(at(100)));
     }
 
     /// A finger that lands as the board slides to another seat's move stops
@@ -4513,12 +5079,50 @@ mod tests {
         assert_eq!(center(&app), rest);
     }
 
+    /// A canvas that grows shorter under open orders frames their tile in
+    /// what the cover leaves of it now, once the board has slid clear of
+    /// the cover or while it slides: kept where the taller canvas framed
+    /// it, the tile would lie partly under the cover.
+    #[test]
+    fn a_canvas_of_a_new_height_frames_the_orders_tile_above_the_cover_again() {
+        for sliding in [false, true] {
+            let mut app = cover_app();
+            app.insert_resource(ReducedMotion(!sliding))
+                .insert_resource(Time::<()>::default())
+                .add_systems(Update, fly_camera.before(keep_clear_of_cover));
+            let center = |app: &App| app.world().resource::<ViewTransform>().center;
+            let tile = cover_tile(10, 19);
+            app.world_mut().resource_mut::<ViewTransform>().center =
+                keep_center_on_map(tile, &test_map(20, 20), &test_viewport(400, 300), 2.0);
+            app.insert_resource(cover_order(tile))
+                .insert_resource(BoardCover { bottom: 100.0 });
+            advance(&mut app, 1.0 / 60.0);
+            if !sliding {
+                // At 2x the 100 pixel cover hides the lower 50 world units.
+                let cover_top = center(&app).y - 300.0 / 2.0 / 2.0 + 50.0;
+                assert!(tile.y - TILE_SIZE * 0.5 >= cover_top, "framed above it");
+            }
+
+            app.insert_resource(test_viewport(400, 200));
+            for _ in 0..30 {
+                advance(&mut app, 1.0 / 60.0);
+            }
+            assert!(!app.world().resource::<CameraMotion>().is_traveling());
+            let cover_top = center(&app).y - 200.0 / 2.0 / 2.0 + 50.0;
+            assert!(
+                tile.y - TILE_SIZE * 0.5 >= cover_top,
+                "framed above the cover on the shorter canvas, sliding: {sliding}"
+            );
+        }
+    }
+
     fn cover_app() -> App {
         let mut app = App::new();
         app.insert_resource(test_map(20, 20))
             .insert_resource(test_viewport(400, 300))
             .insert_resource(test_view(2.0))
             .insert_resource(ReducedMotion(true))
+            .init_resource::<FitCeiling>()
             .init_resource::<CameraMotion>()
             .init_resource::<BoardCover>()
             .init_resource::<KeepClearOfCover>()
@@ -4790,7 +5394,7 @@ mod tests {
         app.insert_resource(ReducedMotion(false));
         let follows = |app: &mut App, tile: Pos| {
             crate::modes::replay::beats::follow_tiles(&[tile], true, app.world_mut());
-            app.world().resource::<FollowAsked>().0.is_some()
+            app.world().resource::<FollowAsked>().step.is_some()
         };
 
         assert!(follows(&mut app, far), "the far corner is off screen");
@@ -5000,7 +5604,7 @@ mod tests {
         assert_eq!(last().scaled_by, ViewMover::Viewer);
 
         // A follow slides without zooming; the scale is still the viewer's.
-        app.world_mut().resource_mut::<FollowAsked>().0 =
+        app.world_mut().resource_mut::<FollowAsked>().step =
             Some((Vec2::new(200.0, -150.0), PAN_EASE_SECS));
         advance(&mut app, 1.0 / 60.0);
         assert_eq!(last().motion, moving(false));
@@ -5502,7 +6106,9 @@ mod tests {
                 motion.cut(&mut test_view(1.0), test_view(0.5), ViewMover::Viewer);
                 motion
             })
-            .add_systems(Update, keep_scale_at_or_above_fit);
+            .init_resource::<WholeMap>()
+            .init_resource::<ViewToRestore>()
+            .add_systems(Update, hold_camera_to_limits);
         app.update();
         assert_eq!(camera_pose(&mut app).scale, 0.5);
         let scaled_by = |app: &App| app.world().resource::<CameraMotion>().scaled_by();
@@ -6057,9 +6663,11 @@ mod tests {
                     center: goal_center,
                     scale: 2.0,
                 },
+                aim: Aim::new(ScaleAim::Near(2.0), Place::Center(goal_center)),
                 elapsed: 0.0,
                 duration: PAN_EASE_SECS,
                 by: ViewMover::Board,
+                asked: false,
             }))
             .insert_resource(test_view(2.0))
             .add_systems(Update, fly_camera);
@@ -6978,6 +7586,7 @@ mod tests {
                 center: Vec2::new(40.0, 0.0),
                 scale: 3.0,
             },
+            aim: Aim::new(ScaleAim::Near(3.0), Place::Center(Vec2::new(40.0, 0.0))),
             ..follow_flight()
         };
         let mut app = in_game_camera_app(test_viewport(400, 300));
@@ -7788,9 +8397,9 @@ mod tests {
         let heading = heading_of(&app);
 
         // Nothing the board does on its own moves it from under the glide.
-        let steering = |app: &App| app.world().resource::<CameraMotion>().is_held();
+        let steering = |app: &App| hold_in(app.world()).moves_with_player();
         assert!(steering(&app));
-        app.world_mut().resource_mut::<FollowAsked>().0 = Some((Vec2::new(-300.0, 100.0), 0.2));
+        app.world_mut().resource_mut::<FollowAsked>().step = Some((Vec2::new(-300.0, 100.0), 0.2));
         app.world_mut().write_message(CameraCommand::Frame {
             center: Vec2::new(-300.0, 100.0),
             ease: true,
@@ -8259,5 +8868,1494 @@ mod tests {
             let origin = world_origin_physical_position(center, 0.5, &viewport);
             assert!(origin.abs_diff_eq(origin.round(), 1e-3), "{origin}");
         }
+    }
+
+    // What a move means, resolved against the limits of the frame it lands
+    // in, and who may move the camera when.
+
+    /// Run frames of a sixtieth of a second until nothing moves the camera:
+    /// no flight, glide, wheel or pinch.
+    fn rest(app: &mut App) {
+        for _ in 0..600 {
+            let motion = app.world().resource::<CameraMotion>();
+            if !motion.is_traveling() && motion.gesture().is_none() {
+                return;
+            }
+            advance(app, 1.0 / 60.0);
+        }
+        panic!("the camera never rested");
+    }
+
+    fn scaled_by(app: &App) -> ViewMover {
+        app.world().resource::<CameraMotion>().scaled_by()
+    }
+
+    fn fit_of(viewport: &Viewport) -> f32 {
+        minimum_camera_scale(&test_map(40, 40), viewport, FitCeiling::default())
+    }
+
+    /// The limits of the board in play, on its canvas now.
+    fn limits_now(app: &App) -> ZoomLimits {
+        let world = app.world();
+        ZoomLimits::new(
+            world.resource::<GameMap>(),
+            world.resource::<Viewport>(),
+            *world.resource::<FitCeiling>(),
+        )
+    }
+
+    /// A zoom step planned in the very frame the canvas shrinks is planned
+    /// against the new limits and lands on the stop it chose, the viewer's,
+    /// though that stop was the old fit (r4816374451).
+    #[test]
+    fn a_zoom_step_in_the_frame_the_canvas_shrinks_lands_on_its_stop() {
+        // A 40×40 board fits 640×656 at 1, and 400×300 well below it.
+        let mut app = in_game_camera_app(test_viewport(640, 656));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(fit_of(&test_viewport(640, 656)), 1.0);
+
+        app.insert_resource(test_viewport(400, 300));
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: -1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, 1.0);
+        assert_eq!(scaled_by(&app), ViewMover::Viewer);
+        assert!(!app.world().resource::<WholeMap>().is_open());
+    }
+
+    /// The whole map asked for is the whole map it lands on: a canvas that
+    /// changes size, or pixel ratio, on the way there moves the fit it
+    /// lands at, and the board chose that change.
+    #[test]
+    fn the_whole_map_lands_on_the_fit_of_the_canvas_it_lands_in() {
+        for (to, name) in [
+            (test_viewport(640, 656), "a larger canvas"),
+            (test_viewport(320, 240), "a smaller one"),
+            (Viewport::from_physical(500, 375, 1.25), "a new pixel ratio"),
+        ] {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            app.world_mut().write_message(CameraCommand::FitBoard);
+            advance(&mut app, 1.0 / 60.0);
+            assert!(app.world().resource::<CameraMotion>().is_traveling());
+
+            app.insert_resource(to);
+            advance(&mut app, 1.0 / 60.0);
+            rest(&mut app);
+            assert_eq!(camera_pose(&mut app).scale, fit_of(&to), "{name}");
+            assert!(app.world().resource::<WholeMap>().is_open(), "{name}");
+            assert_eq!(scaled_by(&app), ViewMover::Board, "{name}");
+        }
+    }
+
+    /// A stop the viewer chose lands where the limits now rest nearest it:
+    /// the stop itself while they still rest there, else the board's choice.
+    #[test]
+    fn a_zoom_step_lands_on_the_stop_nearest_it_under_the_limits_it_lands_in() {
+        // 2x to 1x, and mid-flight the canvas grows so the fit is above 1x:
+        // the stop the step was going to is below the whole map now.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: -1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        let grown = test_viewport(1600, 1312);
+        assert!(fit_of(&grown) > 1.0);
+        app.insert_resource(grown);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, fit_of(&grown));
+        assert_eq!(scaled_by(&app), ViewMover::Board, "the fit is the board's");
+
+        // 1x to 2x, and mid-flight the pixel ratio turns 1.25: 2x is 2.5
+        // device pixels a texel, between two stops.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(1.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        app.insert_resource(Viewport::from_physical(500, 375, 1.25));
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        let scale = camera_pose(&mut app).scale;
+        assert!(limits_now(&app).is_at_rest(scale), "{scale}");
+        assert_eq!(scale, 2.4);
+        assert_eq!(scaled_by(&app), ViewMover::Board);
+
+        // The same step with the canvas changed but not its stops lands on
+        // the viewer's stop, theirs still.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(1.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        app.insert_resource(test_viewport(500, 400));
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+        assert_eq!(scaled_by(&app), ViewMover::Viewer);
+    }
+
+    /// A maximum that falls under a wheel still turning is the board's to
+    /// impose: the wheel settles from within the new limits, and what the
+    /// cap took is no zoom of the viewer's (r4817043244).
+    #[test]
+    fn a_maximum_that_falls_under_the_wheel_is_the_boards() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(true))
+            .insert_resource(test_view(MAX_CAMERA_SCALE));
+        advance(&mut app, 1.0 / 60.0);
+        wheel(-1.0)(app.world_mut());
+        advance(&mut app, 1.0 / 60.0);
+        assert!(app.world().resource::<CameraMotion>().gesture().is_some());
+
+        // At 1.1 device pixels a pixel the largest whole step is 4 device
+        // pixels, below 4x.
+        let dense = Viewport::from_physical(440, 330, 1.1);
+        app.insert_resource(dense);
+        advance(&mut app, 1.0 / 60.0);
+        let max = limits_now(&app).max;
+        assert!(max < MAX_CAMERA_SCALE, "{max}");
+        assert_eq!(camera_pose(&mut app).scale, max);
+        let limits = limits_now(&app);
+        let motion = app.world().resource::<CameraMotion>();
+        assert!(
+            !motion.is_gesture_outside(limits.fit, limits.max),
+            "{motion:?}"
+        );
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, max);
+        assert_eq!(scaled_by(&app), ViewMover::Board);
+    }
+
+    /// A board loaded again while the whole map was on its way in opens on
+    /// the whole map, at the fit, not at the scale the flight had reached:
+    /// the whole map it reopens is a place, not a scale (#450).
+    #[test]
+    fn a_whole_map_reopened_midway_rests_at_the_fit() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        // As a reload leaves it: the view where the flight was, at rest,
+        // and the whole map reopened by the jump the board kept.
+        app.insert_resource(test_view(1.3));
+        let back = WholeMap::view_rect(&test_view(2.0), &test_viewport(400, 300));
+        app.world_mut().resource_mut::<WholeMap>().open(back);
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            camera_pose(&mut app).scale,
+            fit_of(&test_viewport(400, 300))
+        );
+        assert!(app.world().resource::<WholeMap>().is_open());
+        assert_eq!(scaled_by(&app), ViewMover::Board);
+    }
+
+    /// A world rectangle a tile square about `center`.
+    fn tile_rect(center: Vec2) -> Rect {
+        Rect::from_center_size(center, Vec2::splat(TILE_SIZE))
+    }
+
+    fn drag(app: &mut App, kind: PointerGestureKind) {
+        app.world_mut().write_message(PointerGesture {
+            kind,
+            delta: Vec2::ZERO,
+            board: None,
+            coarse: false,
+        });
+        advance(app, 1.0 / 60.0);
+    }
+
+    /// Whether the view shows `world` well inside its edges, as a followed
+    /// step is.
+    fn shows(app: &mut App, world: Vec2) -> bool {
+        let view = camera_pose(app);
+        let viewport = *app.world().resource::<Viewport>();
+        let shown = Rect::from_center_size(view.center, viewport.size / view.scale);
+        follow_target(tile_rect(world), shown, FOLLOW_MARGIN_TILES * TILE_SIZE).is_none()
+    }
+
+    /// Whether a line picked in the log waits for the camera.
+    fn waits_for_log_line(app: &App) -> bool {
+        (app.world().resource::<HeldCameraRequests>().commands)
+            .iter()
+            .any(Waiting::is_log_line)
+    }
+
+    /// A line picked in the log while the player's hand is on the camera is
+    /// shown once it lets go, not dropped; a step the board shows meanwhile
+    /// is dropped (r4816374447).
+    #[test]
+    fn a_log_jump_picked_under_the_hand_is_shown_once_it_lets_go() {
+        let far = Vec2::new(-240.0, 200.0);
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        show_log_line(app.world_mut(), tile_rect(far));
+        ask_to_follow(app.world_mut(), tile_rect(-far), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!shows(&mut app, far), "held");
+        assert!(!is_following(app.world()), "the step is dropped");
+        assert!(waits_for_log_line(&app));
+
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert!(shows(&mut app, far), "gone to once let go");
+        assert!(!waits_for_log_line(&app));
+        assert!(!shows(&mut app, -far));
+    }
+
+    /// A step the board asks for while a finger's fling carries the camera
+    /// is dropped as it is asked, so a press that catches the glide before
+    /// the camera reads the ask finds nothing to follow (r4817043250).
+    #[test]
+    fn a_follow_asked_during_a_glide_is_dropped_though_a_press_then_catches_it() {
+        let mut app = fling_app(Vec2::ZERO);
+        drag_and_let_go(&mut app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true);
+        assert!(gliding(&app));
+        let far = Vec2::new(-240.0, 200.0);
+        ask_to_follow(app.world_mut(), tile_rect(far), 0.25);
+        assert!(!is_following(app.world()));
+        app.world_mut()
+            .write_message(touch(0, TouchPhase::Started, 100.0, 100.0));
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!gliding(&app), "caught");
+        rest(&mut app);
+        assert!(!shows(&mut app, far));
+    }
+
+    /// A follow slide under way when the canvas loses its area lands, so the
+    /// step it shows, and the beats after it, do not wait for the canvas to
+    /// come back (r4817043248).
+    #[test]
+    fn a_follow_lands_when_the_canvas_loses_its_area() {
+        let far = Vec2::new(-240.0, 200.0);
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        ask_to_follow(app.world_mut(), tile_rect(far), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(is_following(app.world()), "on its way");
+        let going = app
+            .world()
+            .resource::<CameraMotion>()
+            .destination(app.world().resource::<ViewTransform>());
+
+        app.insert_resource(Viewport::default());
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!is_following(app.world()), "landed");
+        assert_eq!(camera_pose(&mut app), going);
+    }
+
+    /// The orders opening while a follow slides frame their tiles once the
+    /// follow has landed, from where it landed: the step is not framed off
+    /// screen while its beat waits on it (r4817043237).
+    #[test]
+    fn cover_framing_waits_for_a_follow_to_land() {
+        let mut app = cover_app();
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(Time::<()>::default())
+            .add_systems(Update, fly_camera.before(keep_clear_of_cover));
+        let to = ViewTransform {
+            center: cover_tile(10, 10),
+            scale: 2.0,
+        };
+        let aim = Aim::new(ScaleAim::Near(2.0), Place::Center(to.center));
+        let mut motion = CameraMotion::default();
+        motion.fly(&mut test_view(2.0), to, aim, 0.25, ViewMover::Follow);
+        app.insert_resource(motion);
+        app.insert_resource(cover_order(cover_tile(10, 15)))
+            .insert_resource(BoardCover { bottom: 150.0 });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(is_following(app.world()), "the follow goes on");
+        for _ in 0..30 {
+            advance(&mut app, 1.0 / 60.0);
+        }
+        assert!(!app.world().resource::<CameraMotion>().is_traveling());
+        let center = camera_pose(&mut app).center;
+        assert_eq!(center.x, to.center.x);
+        assert!(center.y < to.center.y, "framed above the cover after");
+    }
+
+    /// A step skimmed past is not gone to once anything of the player's has
+    /// moved the camera since, a hand let go of again included: the board
+    /// never moves the view on its own after the player has moved it
+    /// (r4816374466, r4816374471).
+    #[test]
+    fn a_skimmed_step_is_dropped_once_the_player_moves_the_camera() {
+        let near = Vec2::new(16.0, 0.0);
+        let far = Vec2::new(-240.0, 200.0);
+        let moves: [(&str, AppStep); 4] = [
+            ("nothing", |_| {}),
+            ("a drag let go", |app| {
+                drag(app, PointerGestureKind::DragStart);
+                drag(app, PointerGestureKind::DragEnd);
+            }),
+            ("a drag held", |app| {
+                drag(app, PointerGestureKind::DragStart)
+            }),
+            ("a zoom key", |app| {
+                app.world_mut().write_message(CameraCommand::ZoomStep {
+                    steps: 1,
+                    anchor: None,
+                });
+                advance(app, 1.0 / 60.0);
+            }),
+        ];
+        for (name, moved) in moves {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            follow_step(app.world_mut(), Some(tile_rect(near)), 0.25, true);
+            advance(&mut app, 1.0 / 60.0);
+            follow_step(app.world_mut(), Some(tile_rect(far)), 0.25, true);
+            assert!(app.world().resource::<FollowAsked>().has_skimmed_step());
+            moved(&mut app);
+            advance(&mut app, SKIM_SETTLE.as_secs_f32());
+            follow_after_skimming(app.world_mut());
+            assert!(!app.world().resource::<FollowAsked>().has_skimmed_step());
+            advance(&mut app, 1.0 / 60.0);
+            drag(&mut app, PointerGestureKind::DragEnd);
+            rest(&mut app);
+            assert_eq!(shows(&mut app, far), name == "nothing", "{name}");
+        }
+    }
+
+    /// Back pressed while the player's hand is on the camera goes back once
+    /// it lets go, as a place asked for does.
+    #[test]
+    fn back_under_the_hand_goes_back_once_it_lets_go() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        drag(&mut app, PointerGestureKind::DragStart);
+        app.world_mut().write_message(CameraCommand::RestoreView);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(app.world().resource::<WholeMap>().is_open(), "held");
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+        assert!(!app.world().resource::<WholeMap>().is_open());
+    }
+
+    /// A key's step out from 1x to the whole map's fit, and in the next
+    /// frame the canvas shrinks under it: the step lands on the new fit, the
+    /// board's, rather than back in at 1x, which is nearer the old fit than
+    /// the new one is. A step out never comes back in past where it set out.
+    #[test]
+    fn a_step_out_that_the_canvas_shrinks_under_lands_further_out() {
+        let large = test_viewport(680, 510);
+        let small = test_viewport(520, 390);
+        assert!((fit_of(&large) - 0.78).abs() < 0.01, "{}", fit_of(&large));
+        assert!((fit_of(&small) - 0.59).abs() < 0.01, "{}", fit_of(&small));
+        let mut app = in_game_camera_app(large);
+        app.insert_resource(test_view(1.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: -1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(goal_scale(&app), Some(fit_of(&large)), "out to the fit");
+        app.insert_resource(small);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, fit_of(&small));
+        assert_eq!(
+            scaled_by(&app),
+            ViewMover::Board,
+            "the new fit is the board's"
+        );
+
+        // A step in, from the fit to 1x, that the canvas grows under so the
+        // fit passes 1x, lands on the new fit, further in than it set out.
+        let mut app = in_game_camera_app(small);
+        app.insert_resource(test_view(fit_of(&small)));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        let grown = test_viewport(1000, 750);
+        assert!(fit_of(&grown) > 1.0);
+        app.insert_resource(grown);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, fit_of(&grown));
+
+        // A step in from 1x at three device pixels a texel, to 4/3x, and the
+        // window moves to a screen of one: 4/3x is nearest 1x there, where
+        // the step set out. It lands on the next stop in, 2x.
+        let mut app = in_game_camera_app(Viewport::from_physical(1200, 900, 3.0));
+        app.insert_resource(test_view(1.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(goal_scale(&app), Some(4.0 / 3.0));
+        app.insert_resource(Viewport::from_physical(400, 300, 1.0));
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app).scale, 2.0);
+        assert_eq!(scaled_by(&app), ViewMover::Board);
+    }
+
+    /// The scale the camera's flight is heading for.
+    fn goal_scale(app: &App) -> Option<f32> {
+        let motion = app.world().resource::<CameraMotion>();
+        motion.flight().map(|flight| flight.to.scale)
+    }
+
+    /// A place the viewer asked for, the locator's or Back's, is not taken
+    /// away by a step the board asks to follow while the camera is on its
+    /// way there: in the frame the place is asked for or any frame of the
+    /// slide after it. A zoom the viewer asked for is no place: the board
+    /// still follows a step with it (r4816374432).
+    #[test]
+    fn a_follow_never_takes_the_view_from_a_place_on_its_way() {
+        let place = Pos::new(4, 6);
+        let place_at = tile_center_on_map(place, &test_map(40, 40)).unwrap();
+        let step = -place_at;
+        for frames_after in [0, 1, 5] {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(ReducedMotion(false))
+                .insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            app.world_mut().write_message(CameraCommand::CenterOn {
+                tile: place,
+                ease: true,
+            });
+            for _ in 0..frames_after {
+                advance(&mut app, 1.0 / 60.0);
+            }
+            assert!(
+                !shows(&mut app, place_at) || frames_after == 0,
+                "on its way"
+            );
+            ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+            advance(&mut app, 1.0 / 60.0);
+            assert!(!is_following(app.world()), "{frames_after}: dropped");
+            rest(&mut app);
+            assert!(shows(&mut app, place_at), "{frames_after}: the locator's");
+            assert!(!shows(&mut app, step), "{frames_after}");
+        }
+
+        // Back, from the whole map, on its way.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(ViewTransform {
+                center: place_at,
+                scale: 2.0,
+            });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        app.world_mut().write_message(CameraCommand::RestoreView);
+        advance(&mut app, 1.0 / 60.0);
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, place_at), "Back's");
+        assert!(!shows(&mut app, step));
+
+        // Once there, the board follows again.
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, step), "followed once the place is reached");
+
+        // Nor does the board frame a turn over the locator on its way.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: place,
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::Frame {
+            center: step,
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, place_at), "the turn is not framed over it");
+        assert!(!shows(&mut app, step));
+    }
+
+    /// A place the viewer asked for that lands at once, under reduced motion
+    /// or from the log, drops the board's follow read in the same frame: the
+    /// viewer's word is the later one. A line of the log on screen already
+    /// moves nothing, and leaves the follow to go.
+    #[test]
+    fn a_place_landed_at_once_drops_a_follow_read_with_it() {
+        let place = Pos::new(4, 6);
+        let place_at = tile_center_on_map(place, &test_map(40, 40)).unwrap();
+        let step = -place_at;
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(true))
+            .insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: place,
+            ease: true,
+        });
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, place_at), "the locator's");
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        show_log_line(app.world_mut(), tile_rect(place_at));
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, place_at), "the log line's");
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        show_log_line(app.world_mut(), tile_rect(Vec2::ZERO));
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(
+            shows(&mut app, step),
+            "a log line on screen leaves the follow be"
+        );
+    }
+
+    /// Only a move of the player's forgets a skimmed step: a zoom of theirs
+    /// that reduced motion lands under it, a move the camera makes on its
+    /// own account, leaves the step to be gone to once the presses stop.
+    #[test]
+    fn a_skimmed_step_outlasts_moves_the_camera_makes_on_its_own() {
+        let near = Vec2::new(16.0, 0.0);
+        let far = Vec2::new(-240.0, 200.0);
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        follow_step(app.world_mut(), Some(tile_rect(near)), 0.25, true);
+        advance(&mut app, 1.0 / 60.0);
+        follow_step(app.world_mut(), Some(tile_rect(far)), 0.25, true);
+        assert!(app.world().resource::<FollowAsked>().has_skimmed_step());
+        assert!(goal(&app).is_some(), "the zoom flies on");
+        app.insert_resource(ReducedMotion(true));
+        advance(&mut app, 1.0 / 60.0);
+        assert!(goal(&app).is_none(), "and less motion lands it");
+        advance(&mut app, SKIM_SETTLE.as_secs_f32());
+        follow_after_skimming(app.world_mut());
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(shows(&mut app, far), "the skimmed step is gone to");
+    }
+
+    /// The whole map, open as the limits change under it, outlines the view
+    /// Back returns to at the scale it now rests at there, as it does on a
+    /// canvas of a new size.
+    #[test]
+    fn the_outline_follows_new_limits_back_returns_to() {
+        let viewport = test_viewport(400, 300);
+        let mut app = in_game_camera_app(viewport);
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        let before = app.world().resource::<WholeMap>().left();
+        let back = app.world().resource::<ViewToRestore>().0.unwrap();
+        // A small map whose fit may rise to the maximum: the editor's.
+        app.insert_resource(test_map(3, 3))
+            .insert_resource(FitCeiling::Maximum);
+        advance(&mut app, 1.0 / 60.0);
+        let rests_at = limits_now(&app).nearest_rest(back.scale);
+        assert_ne!(
+            rests_at, back.scale,
+            "Back rests elsewhere under the new limits"
+        );
+        let outline = WholeMap::view_rect(
+            &ViewTransform {
+                center: back.center,
+                scale: rests_at,
+            },
+            &viewport,
+        );
+        assert_ne!(before, Some(outline));
+        assert_eq!(app.world().resource::<WholeMap>().left(), Some(outline));
+    }
+
+    /// The whole map outlines where Back lands, on a canvas of a new size
+    /// that keeps the view Back returns to from resting where it was, and
+    /// under a cover that closes on a view resting past the map's foot: the
+    /// view kept within the reach, not the center that was left.
+    #[test]
+    fn the_outline_is_where_back_lands() {
+        let back_lands = |app: &mut App| {
+            let outline = app.world().resource::<WholeMap>().left();
+            app.world_mut().write_message(CameraCommand::RestoreView);
+            advance(app, 1.0 / 60.0);
+            let motion = app.world().resource::<CameraMotion>();
+            let to = motion.destination(app.world().resource::<ViewTransform>());
+            let viewport = *app.world().resource::<Viewport>();
+            (outline, Some(WholeMap::view_rect(&to, &viewport)))
+        };
+
+        // Near the right edge, then a canvas too wide to rest there.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(ViewTransform {
+                center: Vec2::new(200.0, 0.0),
+                scale: 2.0,
+            });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        app.insert_resource(test_viewport(1000, 300));
+        advance(&mut app, 1.0 / 60.0);
+        let (outline, lands) = back_lands(&mut app);
+        assert_eq!(outline, lands, "a wider canvas");
+        assert!(lands.unwrap().center().x < 200.0, "Back stops at the edge");
+
+        // Past the map's foot over a cover, then the cover gone.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(BoardCover { bottom: 150.0 })
+            .insert_resource(ViewTransform {
+                center: Vec2::new(0.0, -300.0),
+                scale: 2.0,
+            });
+        advance(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            camera_pose(&mut app).center.y,
+            -300.0,
+            "rests over the cover"
+        );
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        app.insert_resource(BoardCover::default());
+        advance(&mut app, 1.0 / 60.0);
+        let (outline, lands) = back_lands(&mut app);
+        assert_eq!(outline, lands, "the cover gone");
+        assert!(lands.unwrap().center().y > -300.0, "Back stops at the foot");
+    }
+
+    /// Places the viewer asks for under their hand go once it lets go, in
+    /// the order they were asked: a line picked in the log, then the
+    /// locator, ends on the locator's tile; the locator then the cursor ends
+    /// on the cursor's. A line picked and then left by a seek before the
+    /// hand lets go is not cut to.
+    #[test]
+    fn places_asked_under_the_hand_go_in_the_order_asked() {
+        let map = test_map(40, 40);
+        let log = Vec2::new(-240.0, 200.0);
+        let locator = tile_center_on_map(Pos::new(34, 30), &map).unwrap();
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        show_log_line(app.world_mut(), tile_rect(log));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: Pos::new(34, 30),
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert!(shows(&mut app, locator), "the later word");
+        assert!(!shows(&mut app, log));
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: Pos::new(34, 30),
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(FocusBoardOn { world: log });
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert!(shows(&mut app, log), "the cursor, asked last");
+        assert!(!shows(&mut app, locator));
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        app.world_mut().write_message(FocusBoardOn { world: log });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: Pos::new(34, 30),
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert!(shows(&mut app, locator), "the locator, asked last");
+        assert!(!shows(&mut app, log));
+
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        show_log_line(app.world_mut(), tile_rect(log));
+        advance(&mut app, 1.0 / 60.0);
+        assert!(waits_for_log_line(&app));
+        forget_stale_asks(app.world_mut());
+        advance(&mut app, 1.0 / 60.0);
+        let held_at = camera_pose(&mut app);
+        drag(&mut app, PointerGestureKind::DragEnd);
+        rest(&mut app);
+        assert!(!shows(&mut app, log), "a line the seek left is not cut to");
+        assert_eq!(camera_pose(&mut app).center, held_at.center);
+    }
+
+    /// A zoom key pressed on the way to a place the viewer asked for zooms
+    /// on the way there: the board's follows leave it be until it lands, as
+    /// they leave the place, whether the key is the page's or the
+    /// keyboard's.
+    #[test]
+    fn a_zoom_key_on_the_way_to_a_place_keeps_it_from_a_follow() {
+        let place = Pos::new(12, 12);
+        let place_at = tile_center_on_map(place, &test_map(40, 40)).unwrap();
+        let step = -place_at;
+        let keys: [(&str, AppStep); 2] = [
+            ("the page's", |app| {
+                app.world_mut().write_message(CameraCommand::ZoomStep {
+                    steps: 1,
+                    anchor: None,
+                });
+                advance(app, 1.0 / 60.0);
+            }),
+            ("the keyboard's", |app| {
+                press(KeyCode::Equal)(app.world_mut());
+                advance(app, 1.0 / 60.0);
+                (app.world_mut().resource_mut::<ButtonInput<KeyCode>>()).reset_all();
+            }),
+        ];
+        for (name, key) in keys {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(ReducedMotion(false))
+                .insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            app.world_mut().write_message(CameraCommand::CenterOn {
+                tile: place,
+                ease: true,
+            });
+            advance(&mut app, 1.0 / 60.0);
+            key(&mut app);
+            let motion = app.world().resource::<CameraMotion>();
+            assert!(motion.is_placing(), "{name}: still on its way");
+            assert_eq!(
+                motion
+                    .destination(app.world().resource::<ViewTransform>())
+                    .scale,
+                3.0,
+                "{name}: zoomed"
+            );
+            ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+            advance(&mut app, 1.0 / 60.0);
+            assert!(!is_following(app.world()), "{name}: dropped");
+            rest(&mut app);
+            assert!(shows(&mut app, place_at), "{name}: the locator's");
+            assert!(!shows(&mut app, step), "{name}");
+            assert_eq!(camera_pose(&mut app).scale, 3.0, "{name}");
+        }
+
+        // Back, carried under a drag as it changes the scale, zoomed by a
+        // key under the drag, is still on its way once the drag lets go.
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(ViewTransform {
+                center: place_at,
+                scale: 2.0,
+            });
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(CameraCommand::FitBoard);
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        app.world_mut().write_message(CameraCommand::RestoreView);
+        advance(&mut app, 1.0 / 60.0);
+        drag(&mut app, PointerGestureKind::DragStart);
+        app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps: 1,
+            anchor: None,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(
+            app.world().resource::<CameraMotion>().is_placing(),
+            "under the drag"
+        );
+        drag(&mut app, PointerGestureKind::DragEnd);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(
+            app.world().resource::<CameraMotion>().is_placing(),
+            "let go"
+        );
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(!is_following(app.world()), "Back's: dropped");
+        rest(&mut app);
+        assert!(shows(&mut app, place_at), "Back's");
+        assert!(!shows(&mut app, step));
+    }
+
+    /// A zoom button pressed while a place waits behind a wheel waits behind
+    /// it too, rather than ending the wheel partway through the queue: a
+    /// place asked for after the waiting one still goes after it, whether it
+    /// is the cursor or a line picked in the log.
+    #[test]
+    fn a_place_behind_a_waiting_place_goes_after_it_though_a_zoom_comes_between() {
+        let map = test_map(40, 40);
+        let later = Vec2::new(-240.0, 200.0);
+        let first = tile_center_on_map(Pos::new(34, 30), &map).unwrap();
+        // Asks for a place at a world point.
+        type Ask = fn(&mut World, Vec2);
+        let asks: [(&str, Ask); 2] = [
+            ("the cursor", |world, at| {
+                world.write_message(FocusBoardOn { world: at });
+            }),
+            ("a log line", |world, at| {
+                show_log_line(world, tile_rect(at))
+            }),
+        ];
+        for (name, ask) in asks {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            app.world_mut().write_message(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: 1.0,
+                window: Entity::PLACEHOLDER,
+                phase: TouchPhase::Moved,
+            });
+            app.world_mut().write_message(CameraCommand::CenterOn {
+                tile: Pos::new(34, 30),
+                ease: true,
+            });
+            advance(&mut app, 1.0 / 60.0);
+            assert!(
+                !app.world()
+                    .resource::<HeldCameraRequests>()
+                    .commands
+                    .is_empty(),
+                "{name}: the locator waits for the wheel"
+            );
+            app.world_mut().write_message(CameraCommand::ZoomStep {
+                steps: 1,
+                anchor: None,
+            });
+            ask(app.world_mut(), later);
+            advance(&mut app, 1.0 / 60.0);
+            // A frame for anything still waiting to go, as a line cut to
+            // leaves nothing under way to rest from.
+            advance(&mut app, 1.0 / 60.0);
+            rest(&mut app);
+            assert!(
+                app.world()
+                    .resource::<HeldCameraRequests>()
+                    .commands
+                    .is_empty(),
+                "{name}: nothing waits"
+            );
+            assert!(shows(&mut app, later), "{name}: asked last");
+            assert!(!shows(&mut app, first), "{name}");
+        }
+    }
+
+    /// The cursor or a selection brought into view is the player's own
+    /// move, so a step skimmed before it is not gone to, though reduced
+    /// motion lands the focus at once or the focus is in view already and
+    /// moves nothing.
+    #[test]
+    fn a_focus_forgets_a_skimmed_step() {
+        let near = Vec2::new(16.0, 0.0);
+        let far = Vec2::new(-240.0, 200.0);
+        let elsewhere = Vec2::new(240.0, -200.0);
+        for (name, focus, reduced) in [("landed", Some(elsewhere), true), ("in view", None, false)]
+        {
+            let mut app = in_game_camera_app(test_viewport(400, 300));
+            app.insert_resource(ReducedMotion(reduced))
+                .insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            follow_step(app.world_mut(), Some(tile_rect(near)), 0.25, true);
+            advance(&mut app, 1.0 / 60.0);
+            follow_step(app.world_mut(), Some(tile_rect(far)), 0.25, true);
+            assert!(app.world().resource::<FollowAsked>().has_skimmed_step());
+            rest(&mut app);
+            let before = camera_pose(&mut app);
+            // In view: the cursor on the tile the camera centers on.
+            let focus = focus.unwrap_or(before.center);
+            app.world_mut().write_message(FocusBoardOn { world: focus });
+            advance(&mut app, 1.0 / 60.0);
+            assert_eq!(goal(&app), None, "{name}: nothing under way");
+            assert_eq!(
+                camera_pose(&mut app) == before,
+                name == "in view",
+                "{name}: moved"
+            );
+            let at = camera_pose(&mut app);
+            advance(&mut app, SKIM_SETTLE.as_secs_f32());
+            follow_after_skimming(app.world_mut());
+            advance(&mut app, 1.0 / 60.0);
+            rest(&mut app);
+            assert!(!shows(&mut app, far), "{name}: the skim is not gone to");
+            assert_eq!(camera_pose(&mut app), at, "{name}");
+        }
+    }
+
+    /// A focus that waited, gone to where the camera is already heading,
+    /// moves nothing, so a follow asked in the frame it goes is answered.
+    #[test]
+    fn a_waiting_focus_that_moves_nothing_lets_a_follow_go() {
+        let viewport = test_viewport(400, 300);
+        let mut app = in_game_camera_app(viewport);
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        let at = camera_pose(&mut app);
+        app.insert_resource(Viewport::default());
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut()
+            .write_message(FocusBoardOn { world: at.center });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.world()
+                .resource::<HeldCameraRequests>()
+                .commands
+                .is_empty(),
+            "the focus waits for the canvas"
+        );
+        app.insert_resource(viewport);
+        let step = Vec2::new(-240.0, 200.0);
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(is_following(app.world()), "the follow goes");
+        rest(&mut app);
+        assert!(shows(&mut app, step));
+    }
+
+    /// The whole map asked for while the locator waits behind a wheel is
+    /// the later word: the locator goes first, once the wheel settles, and
+    /// the whole map rests centered at the fit, however soon after the
+    /// locator it was asked for (r4817515921).
+    #[test]
+    fn a_whole_map_asked_after_a_waiting_place_is_the_later_word() {
+        let whole = |locator: bool, frames_between: usize| {
+            let mut app = in_game_camera_app(test_viewport(640, 640));
+            app.insert_resource(test_view(2.0));
+            advance(&mut app, 1.0 / 60.0);
+            app.world_mut().write_message(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: 1.0,
+                window: Entity::PLACEHOLDER,
+                phase: TouchPhase::Moved,
+            });
+            if locator {
+                app.world_mut().write_message(CameraCommand::CenterOn {
+                    tile: Pos::new(20, 0),
+                    ease: true,
+                });
+            }
+            advance(&mut app, 1.0 / 60.0);
+            assert_eq!(
+                app.world().resource::<HeldCameraRequests>().commands.len(),
+                usize::from(locator),
+                "the locator waits for the wheel"
+            );
+            for _ in 0..frames_between {
+                advance(&mut app, 1.0 / 60.0);
+            }
+            app.world_mut().write_message(CameraCommand::FitBoard);
+            // A frame for anything still waiting to go.
+            advance(&mut app, 1.0 / 60.0);
+            advance(&mut app, 1.0 / 60.0);
+            rest(&mut app);
+            assert!(app.world().resource::<WholeMap>().is_open());
+            assert!(
+                app.world()
+                    .resource::<HeldCameraRequests>()
+                    .commands
+                    .is_empty()
+            );
+            camera_pose(&mut app)
+        };
+        let fit = whole(false, 1);
+        for frames_between in [0, 1, 3] {
+            assert_eq!(
+                whole(true, frames_between),
+                fit,
+                "{frames_between} frames between"
+            );
+        }
+    }
+
+    /// The cursor asked for while the locator waits behind a wheel waits
+    /// behind it, even when the board's own fit of a reshaped map, decided
+    /// at once, ends the wheel in that frame: the editor's new shape. (Both
+    /// then go at the new fit, which shows them both.)
+    #[test]
+    fn a_focus_waits_behind_a_place_when_a_new_shape_ends_the_wheel() {
+        let cursor = Vec2::new(-240.0, 200.0);
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        app.world_mut().write_message(CameraCommand::CenterOn {
+            tile: Pos::new(34, 30),
+            ease: true,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.world()
+                .resource::<HeldCameraRequests>()
+                .commands
+                .is_empty()
+        );
+        app.world_mut().write_message(CameraCommand::FitNewBoard);
+        app.world_mut()
+            .write_message(FocusBoardOn { world: cursor });
+        advance(&mut app, 1.0 / 60.0);
+        let queued = &app.world().resource::<HeldCameraRequests>().commands;
+        assert!(
+            matches!(
+                queued.as_slice(),
+                [
+                    Waiting::Command(CameraCommand::CenterOn { .. }),
+                    Waiting::Focus(_)
+                ]
+            ),
+            "the cursor waits behind the locator: {queued:?}"
+        );
+        advance(&mut app, 1.0 / 60.0);
+        rest(&mut app);
+        assert!(
+            app.world()
+                .resource::<HeldCameraRequests>()
+                .commands
+                .is_empty()
+        );
+        assert!(shows(&mut app, cursor));
+    }
+
+    /// A zoom key pressed in the update the canvas grows past the scale
+    /// shown steps from the new fit and is the viewer's to the end: the
+    /// board's correction to the fit came before the key was read
+    /// (r4817515925).
+    #[test]
+    fn a_zoom_key_in_the_update_the_canvas_grows_is_the_viewers() {
+        let keys: [(&str, AppStep); 2] = [
+            ("the page's", |app| {
+                app.world_mut().write_message(CameraCommand::ZoomStep {
+                    steps: 1,
+                    anchor: None,
+                });
+                advance(app, 1.0 / 60.0);
+            }),
+            ("the keyboard's", |app| {
+                press(KeyCode::Equal)(app.world_mut());
+                advance(app, 1.0 / 60.0);
+                (app.world_mut().resource_mut::<ButtonInput<KeyCode>>()).reset_all();
+            }),
+        ];
+        for (name, key) in keys {
+            let mut app = in_game_camera_app(test_viewport(320, 328));
+            app.insert_resource(ReducedMotion(false))
+                .insert_resource(test_view(0.5));
+            advance(&mut app, 1.0 / 60.0);
+            assert_eq!(camera_pose(&mut app).scale, 0.5, "{name}");
+            app.insert_resource(test_viewport(640, 656));
+            key(&mut app);
+            assert_eq!(limits_now(&app).fit, 1.0, "{name}: the canvas grew");
+            let motion = app.world().resource::<CameraMotion>();
+            assert_eq!(
+                motion
+                    .destination(app.world().resource::<ViewTransform>())
+                    .scale,
+                2.0,
+                "{name}: a stop past the new fit"
+            );
+            assert_eq!(motion.scaled_by(), ViewMover::Viewer, "{name}: on its way");
+            rest(&mut app);
+            assert_eq!(camera_pose(&mut app).scale, 2.0, "{name}");
+            assert_eq!(
+                app.world().resource::<CameraMotion>().scaled_by(),
+                ViewMover::Viewer,
+                "{name}: at rest"
+            );
+        }
+    }
+
+    /// The cursor or a selection brought into view where a follow is
+    /// already taking the camera leaves the follow be: its step is still
+    /// on its way into view, and its beat waits for it.
+    #[test]
+    fn a_focus_where_a_follow_goes_leaves_it_following() {
+        let mut app = in_game_camera_app(test_viewport(400, 300));
+        app.insert_resource(ReducedMotion(false))
+            .insert_resource(test_view(2.0));
+        advance(&mut app, 1.0 / 60.0);
+        let step = Vec2::new(-240.0, 200.0);
+        ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
+        advance(&mut app, 1.0 / 60.0);
+        assert!(is_following(app.world()), "on its way");
+        let going = app
+            .world()
+            .resource::<CameraMotion>()
+            .destination(app.world().resource::<ViewTransform>());
+
+        app.world_mut().write_message(FocusBoardOn {
+            world: going.center,
+        });
+        advance(&mut app, 1.0 / 60.0);
+        assert!(is_following(app.world()), "still following");
+        rest(&mut app);
+        assert_eq!(camera_pose(&mut app), going);
+    }
+
+    /// A camera state the matrix starts from: frames run to set it up, and
+    /// the input that puts the camera in it, written before the frame the
+    /// state begins in.
+    struct MatrixState {
+        name: &'static str,
+        prepare: AppStep,
+        input: fn(&mut World),
+        /// The player's hand holds the camera: a drag, a wheel or a pinch.
+        hand: bool,
+        /// A finger's fling carries it.
+        glide: bool,
+        /// The whole map is open.
+        whole_map: bool,
+        /// It is on its way to a place the viewer asked for.
+        placing: bool,
+        /// The viewer chose the scale it shows or heads for.
+        viewer_scale: bool,
+    }
+
+    /// Where the matrix's follows and places go, far from the middle of
+    /// the 40×40 board.
+    const MATRIX_TILE: Pos = Pos { x: 4, y: 6 };
+
+    fn matrix_far() -> Vec2 {
+        tile_center_on_map(MATRIX_TILE, &test_map(40, 40)).unwrap()
+    }
+
+    fn matrix_states() -> Vec<MatrixState> {
+        let none: fn(&mut World) = |_| {};
+        let nothing: AppStep = |_| {};
+        let state = |name, prepare, input| MatrixState {
+            name,
+            prepare,
+            input,
+            hand: false,
+            glide: false,
+            whole_map: false,
+            placing: false,
+            viewer_scale: false,
+        };
+        let drag_start: fn(&mut World) = |world| {
+            world.write_message(PointerGesture {
+                kind: PointerGestureKind::DragStart,
+                delta: Vec2::ZERO,
+                board: None,
+                coarse: false,
+            });
+        };
+        vec![
+            state("still", nothing, none),
+            MatrixState {
+                hand: true,
+                ..state("dragging", nothing, drag_start)
+            },
+            MatrixState {
+                hand: true,
+                viewer_scale: true,
+                ..state("a zoom under a drag", nothing, |world| {
+                    world.write_message(CameraCommand::ZoomStep {
+                        steps: 1,
+                        anchor: None,
+                    });
+                    world.write_message(PointerGesture {
+                        kind: PointerGestureKind::DragStart,
+                        delta: Vec2::ZERO,
+                        board: None,
+                        coarse: false,
+                    });
+                })
+            },
+            MatrixState {
+                hand: true,
+                viewer_scale: true,
+                ..state("a wheel", nothing, |world| wheel(-1.0)(world))
+            },
+            MatrixState {
+                hand: true,
+                viewer_scale: true,
+                ..state(
+                    "a pinch",
+                    |app| {
+                        app.world_mut()
+                            .write_message(touch(0, TouchPhase::Started, 150.0, 150.0));
+                        app.world_mut()
+                            .write_message(touch(1, TouchPhase::Started, 250.0, 150.0));
+                        advance(app, 1.0 / 60.0);
+                    },
+                    |world| {
+                        world.write_message(touch(1, TouchPhase::Moved, 270.0, 150.0));
+                    },
+                )
+            },
+            MatrixState {
+                glide: true,
+                ..state(
+                    "a glide",
+                    |app| drag_and_let_go(app, Vec2::new(-15.0, 0.0), 12, 1.0 / 120.0, true),
+                    none,
+                )
+            },
+            MatrixState {
+                viewer_scale: true,
+                ..state("a zoom flight", nothing, |world| {
+                    world.write_message(CameraCommand::ZoomStep {
+                        steps: 1,
+                        anchor: None,
+                    });
+                })
+            },
+            state("a follow flight", nothing, |world| {
+                ask_to_follow(world, tile_rect(-matrix_far()), 0.25);
+            }),
+            MatrixState {
+                placing: true,
+                ..state("a place flight", nothing, |world| {
+                    world.write_message(CameraCommand::CenterOn {
+                        tile: Pos::new(35, 33),
+                        ease: true,
+                    });
+                })
+            },
+            MatrixState {
+                whole_map: true,
+                ..state("a whole map flight", nothing, |world| {
+                    world.write_message(CameraCommand::FitBoard);
+                })
+            },
+            MatrixState {
+                whole_map: true,
+                ..state(
+                    "the whole map",
+                    |app| {
+                        app.world_mut().write_message(CameraCommand::FitBoard);
+                        advance(app, 1.0 / 60.0);
+                        rest(app);
+                    },
+                    none,
+                )
+            },
+        ]
+    }
+
+    /// What happens to the camera in the matrix.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum MatrixEvent {
+        Resize,
+        PixelRatio,
+        Limits,
+        HandDown,
+        HandUp,
+        Follow,
+        Place,
+        ReducedMotion,
+    }
+
+    impl MatrixEvent {
+        const ALL: [Self; 8] = [
+            Self::Resize,
+            Self::PixelRatio,
+            Self::Limits,
+            Self::HandDown,
+            Self::HandUp,
+            Self::Follow,
+            Self::Place,
+            Self::ReducedMotion,
+        ];
+
+        fn changes_limits(self) -> bool {
+            matches!(self, Self::Resize | Self::PixelRatio | Self::Limits)
+        }
+
+        fn happen(self, world: &mut World) {
+            let gesture = |kind| PointerGesture {
+                kind,
+                delta: Vec2::ZERO,
+                board: None,
+                coarse: false,
+            };
+            match self {
+                Self::Resize => world.insert_resource(test_viewport(560, 420)),
+                Self::PixelRatio => {
+                    world.insert_resource(Viewport::from_physical(500, 375, 1.25));
+                }
+                Self::Limits => world.insert_resource(test_map(48, 48)),
+                Self::HandDown => {
+                    world.write_message(gesture(PointerGestureKind::DragStart));
+                }
+                Self::HandUp => {
+                    world.write_message(gesture(PointerGestureKind::DragEnd));
+                }
+                Self::Follow => ask_to_follow(world, tile_rect(matrix_far()), 0.25),
+                Self::Place => {
+                    world.write_message(CameraCommand::CenterOn {
+                        tile: MATRIX_TILE,
+                        ease: true,
+                    });
+                }
+                Self::ReducedMotion => world.insert_resource(ReducedMotion(true)),
+            }
+        }
+    }
+
+    /// Every state the camera can be in, met by each thing that can happen
+    /// to it, in the frame the state begins and in the frame after, on a
+    /// board the player watches with the camera theirs and on one where it
+    /// is not: the camera ends at rest within the limits of the canvas it
+    /// ends on, the whole map stays whole and turns a follow down, a follow
+    /// goes only where nothing held the camera, a place waits out the hand
+    /// and then goes, less motion lands what moves, and the board's
+    /// corrections are never the viewer's.
+    #[test]
+    fn every_camera_state_meets_every_change_in_a_frame_and_across_frames() {
+        let mut failures = Vec::new();
+        for state in matrix_states() {
+            for event in MatrixEvent::ALL {
+                for (same_frame, taken) in
+                    [(true, false), (false, false), (true, true), (false, true)]
+                {
+                    let case = format!(
+                        "{} meets {event:?} {}{}",
+                        state.name,
+                        if same_frame { "in its frame" } else { "after" },
+                        if taken { ", the camera taken" } else { "" },
+                    );
+                    let mut app = in_game_camera_app(test_viewport(400, 300));
+                    app.insert_resource(test_view(2.0));
+                    if taken {
+                        let mut camera = CameraTaken::default();
+                        camera.watch(true);
+                        camera.take();
+                        app.insert_resource(camera);
+                    }
+                    advance(&mut app, 1.0 / 60.0);
+                    (state.prepare)(&mut app);
+                    (state.input)(app.world_mut());
+                    if !same_frame {
+                        advance(&mut app, 1.0 / 60.0);
+                    }
+                    event.happen(app.world_mut());
+                    advance(&mut app, 1.0 / 60.0);
+
+                    let mut check = |ok: bool, what: &str| {
+                        if !ok {
+                            failures.push(format!("{case}: {what}"));
+                        }
+                    };
+                    let motion = *app.world().resource::<CameraMotion>();
+                    if event == MatrixEvent::ReducedMotion {
+                        check(!motion.is_traveling(), "less motion lands every move");
+                    }
+                    if event == MatrixEvent::Place && state.hand {
+                        check(!shows(&mut app, matrix_far()), "a place waits out the hand");
+                    }
+                    if event == MatrixEvent::Follow && state.whole_map {
+                        check(
+                            !is_following(app.world()),
+                            "the whole map turns a follow down",
+                        );
+                    }
+
+                    // Let go, and let everything come to rest.
+                    drag(&mut app, PointerGestureKind::DragEnd);
+                    app.world_mut()
+                        .write_message(touch(0, TouchPhase::Ended, 150.0, 150.0));
+                    app.world_mut()
+                        .write_message(touch(1, TouchPhase::Ended, 270.0, 150.0));
+                    advance(&mut app, 1.0 / 60.0);
+                    rest(&mut app);
+
+                    let view = camera_pose(&mut app);
+                    let limits = limits_now(&app);
+                    check(limits.is_at_rest(view.scale), "rests on a resting scale");
+                    let whole_map = app.world().resource::<WholeMap>().is_open();
+                    if whole_map {
+                        check(limits.is_fit(view.scale), "an open whole map is at the fit");
+                    }
+                    if state.whole_map && event != MatrixEvent::Place {
+                        check(whole_map, "the whole map stays whole");
+                    }
+                    if event == MatrixEvent::Follow && !state.whole_map {
+                        let free = !state.hand && !state.glide && !state.placing && !taken;
+                        check(
+                            shows(&mut app, matrix_far()) == free,
+                            "followed exactly when nothing held the camera",
+                        );
+                    }
+                    if event == MatrixEvent::Place && !state.whole_map {
+                        check(shows(&mut app, matrix_far()), "a place goes once let go");
+                    }
+                    if event.changes_limits() && !state.viewer_scale && !state.whole_map {
+                        check(
+                            scaled_by(&app) != ViewMover::Viewer,
+                            "a scale the limits moved is not the viewer's",
+                        );
+                    }
+                    let flight = app.world().resource::<CameraMotion>().flight().copied();
+                    check(flight.is_none(), "nothing still flies");
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

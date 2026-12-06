@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use crate::features::event_bus::{EventSink, ReplayPositionChanged, js_player_id};
 use crate::loading::LoadedReplay;
 use crate::modes::replay::beats::{
-    archive_shows_unit, archived_action_tiles, follow_tiles, forget_pending_moment,
+    archive_shows_unit, archived_action_tiles, forget_pending_moment, show_log_line,
 };
 use crate::modes::replay::controls::{advance_replay_action_now, finish_presentation};
 use crate::modes::replay::presentation::ReplaySeekCommand;
@@ -195,8 +195,9 @@ impl Command for ShowArchivedAction {
             return;
         };
         let tiles = viewer_action_tiles(world, action);
-        // A line picked in the log is a jump, so the camera cuts.
-        follow_tiles(&tiles, false, world);
+        // A line picked in the log is the viewer's to see: the camera cuts
+        // there, once their hand lets go of it.
+        show_log_line(&tiles, world);
     }
 }
 

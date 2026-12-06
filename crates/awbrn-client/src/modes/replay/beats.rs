@@ -82,12 +82,7 @@ pub const COUNT_AFTER: Duration = Duration::from_millis(300);
 /// an archive, at 2×, and as much longer or shorter as the speed it plays
 /// at is slower or faster.
 pub const MARK_LENGTH: Duration = Duration::from_millis(400);
-/// How long the presses must stop before the camera goes to the step they
-/// skimmed to.
-pub const SKIM_SETTLE: Duration = Duration::from_millis(250);
-/// An action this far inside the view's edge is on screen; nearer the edge,
-/// or past it, the camera goes to it.
-pub const FOLLOW_MARGIN_TILES: f32 = 2.0;
+use crate::features::camera::FOLLOW_MARGIN_TILES;
 
 /// Where an archived attack's units stood when it was fired.
 ///
@@ -98,107 +93,22 @@ pub const FOLLOW_MARGIN_TILES: f32 = 2.0;
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ArchivedStrike(pub(crate) Option<StrikeHint>);
 
-/// How the camera keeps up with watched steps.
-///
-/// Which steps are worth the camera's while is the board's to say; whether
-/// it goes, and when it gets there, is the camera's (see
-/// [`crate::features::camera::ask_to_follow`]). The walk or beat that shows
-/// a step waits for the camera's slide, and no longer than it lasts.
-#[derive(Resource, Debug, Default)]
-pub(crate) struct ReplayFollow {
-    /// When the last watched step was taken. A step soon after it is
-    /// skimmed: the camera chasing every one would only swing about.
-    stepped_at: Option<Duration>,
-    /// The newest skimmed step's tiles, and when it was taken, for the
-    /// camera to go to once the presses stop.
-    pending: Option<(Vec<Pos>, Duration)>,
-}
-
-impl ReplayFollow {
-    /// Whether a skimmed step is still to be gone to.
-    pub(crate) fn is_pending(&self) -> bool {
-        self.pending.is_some()
-    }
-}
-
-/// Whether the camera goes to a step now, or waits for the skimming to stop:
-/// a step taken soon after the last one is skimmed.
-pub(crate) fn follows_at_once(stepped_at: Option<Duration>, now: Duration) -> bool {
-    stepped_at.is_none_or(|stepped| skimming_stopped(stepped, now))
-}
-
-/// Whether a skimmed step taken at `taken` has stood long enough, with no
-/// press after it, for the camera to go to it.
-pub(crate) fn skimming_stopped(taken: Duration, now: Duration) -> bool {
-    now >= taken + SKIM_SETTLE
-}
-
 /// Bring a watched step into view: at once, or once the viewer stops
-/// skimming through steps.
+/// skimming through steps. Which steps are worth the camera's while is the
+/// board's to say; whether it goes, and when, is the camera's (see
+/// [`crate::features::camera::follow_step`]). The walk or beat that shows a
+/// step waits for the camera's slide, and no longer than it lasts.
 pub(crate) fn follow_watched_step(tiles: Vec<Pos>, world: &mut World) {
-    let now = board_clock(world);
     // A playing archive's steps come fast at 4×, but each is shown whole:
     // none is skimmed.
     let playing = world
         .get_resource::<super::playback::ReplayPlayback>()
         .is_some_and(|playback| playback.playing);
-    let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() else {
-        return;
-    };
-    let at_once = playing || follows_at_once(follow.stepped_at, now);
-    follow.stepped_at = Some(now);
-    if at_once {
-        follow.pending = None;
-        follow_tiles(&tiles, true, world);
-    } else if tiles.is_empty() {
-        // A step with nothing on the board to show, such as a turn ending,
-        // leaves the camera to go to the last one that had.
-        if let Some((_, taken)) = &mut follow.pending {
-            *taken = now;
-        }
-    } else {
-        follow.pending = Some((tiles, now));
-    }
-}
-
-/// Forget a skimmed step the camera was still to go to, for a seek that
-/// shows a place of its own.
-pub(crate) fn forget_pending_follow(world: &mut World) {
-    // Read first: with nothing pending, the follow is not marked changed,
-    // as every frame a taken camera forgets it would otherwise.
-    if let Some(mut follow) = world.get_resource_mut::<ReplayFollow>()
-        && follow.pending.is_some()
-    {
-        follow.pending = None;
-    }
-}
-
-/// Bring the newest skimmed step into view once the presses stop.
-///
-/// A step skimmed before the player took the camera is forgotten while they
-/// have it, as one skimmed after is never kept (see
-/// [`super::presentation::LiveTransitionCommand`]): their turn gives the
-/// camera back to frame their army, and a step still kept then would be
-/// asked for after it, with nothing left to turn it down.
-pub(crate) fn follow_after_skimming(world: &mut World) {
-    let now = board_clock(world);
-    if world
-        .get_resource::<crate::features::camera::CameraTaken>()
-        .is_some_and(crate::features::camera::CameraTaken::is_taken)
-    {
-        forget_pending_follow(world);
-        return;
-    }
-    let Some(mut follow) = world.get_resource_mut::<ReplayFollow>() else {
-        return;
-    };
-    let Some((tiles, _)) = follow
-        .pending
-        .take_if(|(_, taken)| skimming_stopped(*taken, now))
-    else {
-        return;
-    };
-    follow_tiles(&tiles, true, world);
+    let action = world
+        .get_resource::<GameMap>()
+        .and_then(|game_map| tiles_rect(&tiles, game_map));
+    let secs = follow_secs(true, world);
+    crate::features::camera::follow_step(world, action, secs, !playing);
 }
 
 /// Bring what an action shows the viewer into view, as a watched step: the
@@ -1461,7 +1371,6 @@ pub(crate) fn drop_presentation(world: &mut World) {
     release_held_health(world);
     world.insert_resource(ReplayAdvanceLock::default());
     world.insert_resource(ArchivedStrike::default());
-    world.insert_resource(ReplayFollow::default());
     world.remove_resource::<ReplayTransitionFailed>();
     // A new board opens paused, at the speed the viewer chose.
     if let Some(mut playback) = world.get_resource_mut::<super::playback::ReplayPlayback>() {
@@ -2070,16 +1979,6 @@ impl<'a> ActionView<'a> {
     }
 }
 
-/// Where the camera should go to show `action`, or `None` when it is on
-/// screen already: inside `view` by `margin` on every side.
-///
-/// Both are world rectangles. An action too big to fit the view is centered.
-pub(crate) fn follow_target(action: Rect, view: Rect, margin: f32) -> Option<Vec2> {
-    let inner = view.inflate(-margin);
-    let on_screen = !inner.is_empty() && inner.contains(action.min) && inner.contains(action.max);
-    (!on_screen).then(|| action.center())
-}
-
 /// The units of a power's army for the camera to frame before their rings
 /// play, when none of them is in view: those that a view with one of them at
 /// its middle or along an edge takes in, the most it can, nearest the view
@@ -2149,52 +2048,57 @@ pub(crate) fn tiles_rect(tiles: &[Pos], game_map: &GameMap) -> Option<Rect> {
         .reduce(|a, b| a.union(b))
 }
 
-/// Bring `tiles` into view when they are not on screen, sliding there when
-/// `ease` and cutting otherwise. The camera has the last word: it may turn
-/// the follow down, or stop short at the map's edge (see
-/// [`crate::features::camera::ask_to_follow`]).
-pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
-    // A focus is measured from where the camera is heading, so whether the
-    // action is on screen is too.
-    let Some(heading) = crate::features::camera::camera_destination(world) else {
-        return;
-    };
-    let (Some(game_map), Some(viewport)) = (
-        world.get_resource::<GameMap>(),
-        world.get_resource::<Viewport>(),
-    ) else {
-        return;
-    };
-    if viewport.is_empty() || heading.scale <= 0.0 {
-        return;
-    }
-    let Some(action) = tiles_rect(tiles, game_map) else {
-        return;
-    };
-    let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale);
-    let Some(world_target) = follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE) else {
-        return;
-    };
-    // A playing archive slides as much faster as it plays, never slower than
-    // at 2×, and at its fastest cuts. One stepped by hand slides as at 2×.
+/// How long the camera slides to show a step: as much faster as a playing
+/// archive plays, never slower than at 2×, and at its fastest it cuts. One
+/// stepped by hand slides as at 2×. No slide for a cut, as `ease` false asks.
+fn follow_secs(ease: bool, world: &World) -> f32 {
     let speed = paced_speed(world);
     let ease = ease && !speed.is_some_and(super::playback::ReplaySpeed::follow_cuts);
-    let secs = if ease {
-        at_replay_speed_at_most_two(
-            world,
-            Duration::from_secs_f32(crate::features::camera::PAN_EASE_SECS),
-        )
-        .as_secs_f32()
-    } else {
-        0.0
+    if !ease {
+        return 0.0;
+    }
+    at_replay_speed_at_most_two(
+        world,
+        Duration::from_secs_f32(crate::features::camera::PAN_EASE_SECS),
+    )
+    .as_secs_f32()
+}
+
+/// Bring `tiles` into view as a step the board shows, when they are not on
+/// screen, sliding there when `ease` and cutting otherwise, never skimmed.
+/// The camera has the last word: it may turn the follow down, or stop short
+/// at the map's edge (see [`crate::features::camera::ask_to_follow`]).
+#[cfg(test)]
+pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
+    let Some(action) = world
+        .get_resource::<GameMap>()
+        .and_then(|game_map| tiles_rect(tiles, game_map))
+    else {
+        return;
     };
-    crate::features::camera::ask_to_follow(world, world_target, secs);
+    let secs = follow_secs(ease, world);
+    crate::features::camera::ask_to_follow(world, action, secs);
+}
+
+/// Show `tiles` as the viewer asked, as a line picked in the log does: the
+/// camera cuts there once the player's hand lets go of it, unless they are
+/// on screen by then (see [`crate::features::camera::show_log_line`]).
+pub(crate) fn show_log_line(tiles: &[Pos], world: &mut World) {
+    if let Some(action) = world
+        .get_resource::<GameMap>()
+        .and_then(|game_map| tiles_rect(tiles, game_map))
+    {
+        crate::features::camera::show_log_line(world, action);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::view::ViewTransform;
+    use crate::features::camera::{
+        SKIM_SETTLE, follow_after_skimming, follow_target, skim_settled,
+    };
 
     /// A moment told once a walk is over is read for its full length from
     /// then, though the step that set the walk out was noted before it.
@@ -3360,17 +3264,25 @@ mod tests {
         let mut world = follow_world();
         world.insert_resource(State::new(crate::core::GameMode::Game));
         world.insert_resource(Time::<()>::default());
-        world.resource_mut::<ReplayFollow>().stepped_at = Some(Duration::ZERO);
+        world
+            .resource_mut::<crate::features::camera::FollowAsked>()
+            .stepped(Duration::ZERO);
         follow_watched_step(vec![Pos::new(0, 0)], &mut world);
         assert!(
-            world.resource::<ReplayFollow>().pending.is_some(),
+            world
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step(),
             "skimmed"
         );
         assert_eq!(asked(&world), None);
 
         world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
         follow_after_skimming(&mut world);
-        assert!(world.resource::<ReplayFollow>().pending.is_none());
+        assert!(
+            !world
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step()
+        );
         assert!(asked(&world).is_some());
     }
 
@@ -3386,17 +3298,25 @@ mod tests {
         let mut taken = CameraTaken::default();
         taken.watch(true);
         world.insert_resource(taken);
-        world.resource_mut::<ReplayFollow>().stepped_at = Some(Duration::ZERO);
+        world
+            .resource_mut::<crate::features::camera::FollowAsked>()
+            .stepped(Duration::ZERO);
         follow_watched_step(vec![Pos::new(0, 0)], &mut world);
         assert!(
-            world.resource::<ReplayFollow>().pending.is_some(),
+            world
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step(),
             "skimmed"
         );
 
         // The player drags the board before the presses stop.
         world.resource_mut::<CameraTaken>().take();
         follow_after_skimming(&mut world);
-        assert!(world.resource::<ReplayFollow>().pending.is_none());
+        assert!(
+            !world
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step()
+        );
 
         // Their turn comes, giving the camera back, with its turn change
         // skimmed after the step.
@@ -3420,7 +3340,7 @@ mod tests {
         world.insert_resource(taken);
         world.clear_trackers();
         follow_after_skimming(&mut world);
-        assert!(!world.is_resource_changed::<ReplayFollow>());
+        assert!(!world.is_resource_changed::<crate::features::camera::FollowAsked>());
     }
 
     /// A live board follows another seat's step at a replay stepped by
@@ -3472,7 +3392,7 @@ mod tests {
             world.init_resource::<ReplayAdvanceLock>();
             world.insert_resource(State::new(crate::core::GameMode::Replay));
             world.insert_resource(Time::<()>::default());
-            world.insert_resource(crate::features::camera::FollowAsked(follow));
+            world.insert_resource(crate::features::camera::FollowAsked::asking(follow));
             present_with_beat(
                 DeferredTransitions::Complete(vec![power.clone()]),
                 &mut world,
@@ -3486,7 +3406,7 @@ mod tests {
             // The camera lands, or turns the follow down.
             world
                 .resource_mut::<crate::features::camera::FollowAsked>()
-                .0 = None;
+                .set_step(None);
             world.resource_mut::<Time>().advance_by(ms(16));
             run_action_beats(&mut world);
             (at_first, still, beat(&mut world))
@@ -3508,7 +3428,9 @@ mod tests {
     }
 
     fn asked(world: &World) -> Option<(Vec2, f32)> {
-        world.resource::<crate::features::camera::FollowAsked>().0
+        world
+            .resource::<crate::features::camera::FollowAsked>()
+            .step()
     }
 
     /// A board as an archive's, the view at its middle on a 40 tile square map.
@@ -3528,7 +3450,6 @@ mod tests {
             center: Vec2::ZERO,
             scale: 2.0,
         });
-        world.insert_resource(ReplayFollow::default());
         world.insert_resource(ReducedMotion(false));
         world.insert_resource(State::new(crate::core::GameMode::Replay));
         world.init_resource::<crate::features::camera::FollowAsked>();
@@ -3704,17 +3625,17 @@ mod tests {
 
     #[test]
     fn a_step_soon_after_the_last_waits_for_the_presses_to_stop() {
-        assert!(follows_at_once(None, ms(1000)), "a first press");
+        assert!(skim_settled(None, ms(1000)), "a first press");
         assert!(
-            follows_at_once(Some(ms(400)), ms(1000)),
+            skim_settled(Some(ms(400)), ms(1000)),
             "a press well after the last"
         );
         assert!(
-            !follows_at_once(Some(ms(967)), ms(1000)),
+            !skim_settled(Some(ms(967)), ms(1000)),
             "a held key's repeat"
         );
-        assert!(!skimming_stopped(ms(1000), ms(1249)));
-        assert!(skimming_stopped(ms(1000), ms(1250)));
+        assert!(!skim_settled(Some(ms(1000)), ms(1249)));
+        assert!(skim_settled(Some(ms(1000)), ms(1250)));
     }
 
     #[test]

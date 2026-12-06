@@ -191,10 +191,10 @@ pub struct LiveTransitionCommand {
     pub transition: ObservedTransition,
     /// Whether the camera follows the move, as a replay's watched step: a
     /// move by a seat other than the viewer's, played as it comes. The
-    /// player holding the camera, or the whole map being open, still keeps
-    /// it where it is: the camera turns the follow down (see
-    /// [`crate::features::camera::ask_to_follow`]). A camera the player took
-    /// is not asked at all.
+    /// player holding the camera or having taken it, or the whole map being
+    /// open, still keeps it where it is: the camera turns the follow down,
+    /// and keeps no step skimmed meanwhile (see
+    /// [`crate::features::camera::Hold`]).
     pub follow: bool,
 }
 
@@ -202,15 +202,7 @@ impl Command for LiveTransitionCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        // A camera the player took is not followed until their turn, and a
-        // step skimmed meanwhile is not kept to go to then: the turn gives
-        // the camera back to frame their army, not the other side's past.
-        let taken = world
-            .get_resource::<crate::features::camera::CameraTaken>()
-            .is_some_and(crate::features::camera::CameraTaken::is_taken);
-        if self.follow && taken {
-            crate::modes::replay::beats::forget_pending_follow(world);
-        } else if self.follow {
+        if self.follow {
             crate::modes::replay::beats::follow_action(
                 std::slice::from_ref(&self.transition),
                 None,
@@ -295,7 +287,7 @@ impl Command for ReplaySeekCommand {
     fn apply(self, world: &mut World) {
         // A seek lands somewhere of its own; the camera does not go on to a
         // step skimmed before it.
-        crate::modes::replay::beats::forget_pending_follow(world);
+        crate::features::camera::forget_stale_asks(world);
         if world
             .get_resource::<ReplayAdvanceLock>()
             .is_some_and(ReplayAdvanceLock::is_active)

@@ -141,7 +141,7 @@ pub(crate) fn take_review_steps(
                 if let Some(turn_view) = effects.turn_view.as_deref_mut() {
                     turn_view.review_began();
                 }
-                commands.queue(crate::modes::replay::beats::forget_pending_follow);
+                commands.queue(crate::features::camera::forget_stale_asks);
             }
             ReviewStep::Show(transition) => {
                 // An answer taken after the viewer came back is never shown.
@@ -286,18 +286,26 @@ mod tests {
     /// not gone to on the board being read.
     #[test]
     fn reading_forgets_a_skimmed_move_the_camera_was_still_to_go_to() {
-        use crate::modes::replay::beats::{ReplayFollow, follow_watched_step};
+        use crate::features::camera::FollowAsked;
+        use crate::modes::replay::beats::follow_watched_step;
         use awbrn_map::Pos;
 
         let mut app = app();
-        app.init_resource::<ReplayFollow>();
+        app.init_resource::<FollowAsked>();
+        // A board for the moves to stand on.
+        let mut game_map = awbrn_bevy::world::GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(40, 40),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        app.insert_resource(game_map);
         // Two moves at once: the second is skimmed, to be gone to later.
         follow_watched_step(vec![Pos::new(1, 1)], app.world_mut());
         follow_watched_step(vec![Pos::new(30, 30)], app.world_mut());
-        assert!(app.world().resource::<ReplayFollow>().is_pending());
+        assert!(app.world().resource::<FollowAsked>().has_skimmed_step());
 
         send(&mut app, 1, [ReviewStep::Enter]);
-        assert!(!app.world().resource::<ReplayFollow>().is_pending());
+        assert!(!app.world().resource::<FollowAsked>().has_skimmed_step());
     }
 
     /// Coming back puts the match as it stands on the board, the moves made

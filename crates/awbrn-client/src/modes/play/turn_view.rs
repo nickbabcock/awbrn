@@ -10,11 +10,10 @@ use crate::core::coords::tile_center_world_position;
 use crate::core::view::Viewport;
 use crate::features::camera::{
     BoardHome, CameraCommand, CameraFollowing, CameraHeading, CameraMotion, CameraTaken,
-    frame_army, shows_a_place_whole,
+    board_may_frame, frame_army, shows_a_place_whole,
 };
 use crate::features::whole_map::WholeMap;
 use crate::modes::play::feed::LiveFeed;
-use crate::modes::replay::beats::ReplayFollow;
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayState, ReplayViewpoint};
@@ -206,7 +205,6 @@ pub(crate) struct BoardSight<'w> {
 pub(crate) struct StillShowing<'w> {
     lock: Res<'w, ReplayAdvanceLock>,
     feed: Option<Res<'w, LiveFeed>>,
-    follow: Option<Res<'w, ReplayFollow>>,
     camera: CameraFollowing<'w>,
 }
 
@@ -214,11 +212,8 @@ impl StillShowing<'_> {
     fn is_showing(&self) -> bool {
         self.lock.is_active()
             || self.camera.is_following()
+            || self.camera.has_skimmed_step()
             || self.feed.as_ref().is_some_and(|feed| feed.ready() > 0)
-            || self
-                .follow
-                .as_ref()
-                .is_some_and(|follow| follow.is_pending())
     }
 }
 
@@ -303,7 +298,7 @@ pub(crate) fn frame_army_on_turn(
     // The camera was given back as the turn came; whether the player had
     // taken it then says whether the turn is theirs to frame.
     let taken = !opening && std::mem::take(&mut turn_view.taken_as_turn_came);
-    if !opening && (turn != me || motion.is_held() || taken) {
+    if !opening && (turn != me || !board_may_frame(&motion) || taken) {
         return;
     }
 
@@ -1264,7 +1259,7 @@ mod tests {
     fn a_turn_is_framed_once_the_camera_has_gone_to_the_last_move() {
         let mut app = turn_app();
         spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
-        app.init_resource::<ReplayFollow>();
+        app.init_resource::<crate::features::camera::FollowAsked>();
         app.update();
         sent(&mut app);
 
@@ -1273,15 +1268,19 @@ mod tests {
         let rival = vec![Pos::new(28, 0)];
         crate::modes::replay::beats::follow_watched_step(rival.clone(), app.world_mut());
         crate::modes::replay::beats::follow_watched_step(rival, app.world_mut());
-        assert!(app.world().resource::<ReplayFollow>().is_pending());
+        assert!(
+            app.world()
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step()
+        );
         sent(&mut app);
         begin_turn(&mut app);
         app.update();
         assert_eq!(sent(&mut app), [], "the last move is still to be gone to");
 
         // Gone to: the camera is still on its way there.
-        crate::modes::replay::beats::forget_pending_follow(app.world_mut());
-        app.insert_resource(crate::features::camera::FollowAsked(Some((
+        crate::features::camera::forget_stale_asks(app.world_mut());
+        app.insert_resource(crate::features::camera::FollowAsked::asking(Some((
             Vec2::new(400.0, 0.0),
             0.25,
         ))));

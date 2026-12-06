@@ -295,7 +295,7 @@ pub(crate) fn notice_backlog(
     let queued = feed.map_or(0, |feed| feed.ready());
     if queued > BACKLOG {
         follow.catch_up = follow.catch_up.max(queued);
-        commands.queue(crate::modes::replay::beats::forget_pending_follow);
+        commands.queue(crate::features::camera::forget_stale_asks);
     }
 }
 
@@ -344,7 +344,7 @@ pub(crate) fn stop_follow_on_press(
         return;
     };
     follow.stopped = Some(seat);
-    commands.queue(crate::modes::replay::beats::forget_pending_follow);
+    commands.queue(crate::features::camera::forget_stale_asks);
 }
 
 /// Leave the seat whose moves the player stopped following for the board
@@ -737,7 +737,6 @@ mod tests {
             .init_resource::<CommittedCommand>()
             .init_resource::<ReturningTransport>()
             .init_resource::<LiveFeed>()
-            .init_resource::<crate::modes::replay::beats::ReplayFollow>()
             .init_resource::<crate::features::camera::FollowAsked>()
             .add_message::<CameraCommand>();
         initialize_live_semantic_world(app.world_mut());
@@ -783,8 +782,7 @@ mod tests {
     fn follows(app: &mut App) -> Vec<(Vec2, f32)> {
         app.world_mut()
             .resource_mut::<crate::features::camera::FollowAsked>()
-            .0
-            .take()
+            .take_step()
             .into_iter()
             .collect()
     }
@@ -951,8 +949,8 @@ mod tests {
                     !board
                         .app
                         .world()
-                        .resource::<crate::modes::replay::beats::ReplayFollow>()
-                        .is_pending(),
+                        .resource::<crate::features::camera::FollowAsked>()
+                        .has_skimmed_step(),
                     "the skimmed move is not gone to during the catch-up"
                 );
             }
@@ -1049,8 +1047,8 @@ mod tests {
             board
                 .app
                 .world()
-                .resource::<crate::modes::replay::beats::ReplayFollow>()
-                .is_pending()
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step()
         );
     }
 
@@ -1079,8 +1077,8 @@ mod tests {
             !board
                 .app
                 .world()
-                .resource::<crate::modes::replay::beats::ReplayFollow>()
-                .is_pending(),
+                .resource::<crate::features::camera::FollowAsked>()
+                .has_skimmed_step(),
             "nothing kept for the player's turn"
         );
     }
