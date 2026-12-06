@@ -162,8 +162,8 @@ describe("a seat's log, said by the host", () => {
           Array.from({ length: events.length - 1 }, (_, offset) => offset + 2),
         );
         for (const { index, pre, post } of walked) {
-          expect(pre).toEqual(review.seek(index - 1, slot)?.observation);
-          expect(post).toEqual(review.seek(index, slot)?.observation);
+          expect(pre).toEqual(review.seek(events.length, index - 1, slot)?.observation);
+          expect(post).toEqual(review.seek(events.length, index, slot)?.observation);
         }
       }
     } finally {
@@ -184,7 +184,7 @@ describe("a seat's log, said by the host", () => {
       ).toThrow(/the reader gave up/);
       expect(seen).toEqual(["before", "1", "2"]);
       // The review is free to read again.
-      expect(review.seek(2, 0)?.index).toBe(2);
+      expect(review.seek(events.length, 2, 0)?.index).toBe(2);
     } finally {
       review.free();
     }

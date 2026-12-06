@@ -11,7 +11,7 @@ import {
 } from "../../test/match_host_fixture.ts";
 import { getAuth } from "#/auth/auth.server.ts";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
-import { MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
+import { MATCH_SOCKET_STALE, MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import type { MatchSetup } from "./schemas.ts";
 
@@ -416,15 +416,18 @@ describe("somebody watching a fogged match", () => {
       expect(review.mayRead(null)).toBe(false);
       expect(review.outline(null)).toBeUndefined();
       for (const index of [0, 2, events.length]) {
-        expect(review.seek(index, null)).toBeUndefined();
+        expect(review.seek(events.length, index, null)).toBeUndefined();
       }
       // A seat the match does not have is refused alike, not an error.
       expect(review.mayRead(7)).toBe(false);
       expect(review.outline(7)).toBeUndefined();
-      expect(review.seek(2, 7)).toBeUndefined();
+      expect(review.seek(events.length, 2, 7)).toBeUndefined();
       expect(review.mayRead(0)).toBe(true);
       expect(review.outline(0)?.boundaries).toHaveLength(events.length + 1);
-      expect(review.seek(2, 1)).toMatchObject({ index: 2, latestIndex: events.length });
+      expect(review.seek(events.length, 2, 1)).toMatchObject({
+        index: 2,
+        latestIndex: events.length,
+      });
     } finally {
       review.free();
     }
@@ -584,6 +587,191 @@ describe("what everyone connected is sent of one action", () => {
           "type",
         ]);
         expect(watched[0]).toMatchObject({ activePlayerSlot: 1 });
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("two people reading the same match back", () => {
+  it("each steps on from where they stand, with the action they stepped over", async () => {
+    // Both seats read at once. Each one's step is one action on from their
+    // own last answer, wherever the other left the review standing.
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      const one = socket(0, "user_os");
+      const two = socket(1, "user_bm");
+      const seek = async (reader: typeof one, index: number | null) => {
+        await instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewSeek", index }));
+        return reader.sent.at(-1) as { type: string; index: number; transition: unknown };
+      };
+
+      // Each jumps back from the live board to a moment of their own.
+      expect(await seek(one, 1)).toMatchObject({ index: 1, transition: null });
+      expect(await seek(two, 3)).toMatchObject({ index: 3, transition: null });
+      for (const [reader, index] of [
+        [one, 2],
+        [two, 4],
+        [one, 3],
+        [two, 5],
+      ] as const) {
+        const answer = await seek(reader, index);
+        expect(answer).toMatchObject({ type: "reviewState", index });
+        expect(answer.transition, `a step to ${index}`).not.toBeNull();
+      }
+
+      // Back on the live board, a reader steps from its end again.
+      expect(await seek(one, null)).toMatchObject({ index: events.length });
+      expect(await seek(one, events.length - 1)).toMatchObject({ transition: null });
+      expect((await seek(one, events.length)).transition).not.toBeNull();
+    });
+  });
+});
+
+describe("a reader's place in the match's past", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is the live board's end as it is now, once the reader is back on it", async () => {
+    // Back on the live board at 3, the reader is at the end as the match
+    // goes on: one action back from a later end is a jump, not a step over an
+    // action the board is already past.
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events.slice(0, 3)) {
+        instance["appendEvent"]({ kind: "action", payload: event });
+      }
+      const reader = socket(0, "user_os");
+      const seek = async (index: number | null) => {
+        await instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewSeek", index }));
+        return reader.sent.at(-1) as { index: number; transition: unknown };
+      };
+
+      expect(await seek(1)).toMatchObject({ index: 1, transition: null });
+      expect(await seek(null)).toMatchObject({ index: 3 });
+      for (const event of events.slice(3)) {
+        instance["appendEvent"]({ kind: "action", payload: event });
+      }
+      expect(await seek(4)).toMatchObject({ index: 4, transition: null });
+      expect((await seek(5)).transition).not.toBeNull();
+    });
+  });
+
+  it("is the live board for a seat handed over in hotseat", async () => {
+    // One account holds both seats. Blue Moon's tab reads back to 2, then
+    // ends its turn, and the tab becomes Orange Star's on its live board.
+    const { events } = playFogTurn(false);
+    const base = fogSetup(false);
+    const setup = {
+      ...base,
+      players: [base.players[0]!, { ...base.players[1]!, userId: "user_os" }],
+    };
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events.slice(0, 4)) {
+          instance["appendEvent"]({ kind: "action", payload: event });
+        }
+        await instance["handleWebSocketUpgrade"](
+          new Request("https://awbrn.test/ws"),
+          "user_os",
+          setup,
+        );
+        const [tab] = instance["ctx"].getWebSockets();
+        const place = () =>
+          tab!.deserializeAttachment() as { slotIndex: number; reviewIndex: unknown };
+        expect(place().slotIndex).toBe(1);
+        await instance.webSocketMessage(tab!, JSON.stringify({ type: "reviewSeek", index: 2 }));
+        expect(place().reviewIndex).toBe(2);
+
+        await instance.webSocketMessage(tab!, JSON.stringify(events[4]!.command));
+        expect(place()).toMatchObject({ slotIndex: 0, reviewIndex: null });
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("a page of another build than the site's", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is told to reload, and sent nothing of the match", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        instance["buildId"] = "build-2";
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        const send = vi.spyOn(WebSocket.prototype, "send");
+        // Told before the match is replayed for it: after a deploy, every
+        // open tab is such a page.
+        const load = vi.spyOn(instance as unknown as { loadGame(): unknown }, "loadGame");
+        // A tab left open across a deploy, one from before builds were
+        // named, and a dev page.
+        for (const query of ["?build=build-1", "", "?build=dev"]) {
+          const response = await instance["handleWebSocketUpgrade"](
+            new Request(`https://awbrn.test/ws${query}`),
+            "user_os",
+            setup,
+          );
+          // Accepted, so the page can read why it is closed.
+          expect(response.status).toBe(101);
+        }
+        expect(close.mock.calls).toEqual([
+          [MATCH_SOCKET_STALE, expect.any(String)],
+          [MATCH_SOCKET_STALE, expect.any(String)],
+          [MATCH_SOCKET_STALE, expect.any(String)],
+        ]);
+        expect(send).not.toHaveBeenCalled();
+        expect(load).not.toHaveBeenCalled();
+        expect(instance["ctx"].getWebSockets()).toEqual([]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is answered on the same build, or by a dev host", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        const host = readHostSends(instance);
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        for (const [build, query] of [
+          ["build-2", "?build=build-2"],
+          ["dev", "?build=build-1"],
+          ["dev", ""],
+        ] as const) {
+          host.clear();
+          instance["buildId"] = build;
+          await instance["handleWebSocketUpgrade"](
+            new Request(`https://awbrn.test/ws${query}`),
+            "user_os",
+            setup,
+          );
+          expect(
+            host.sent().map((message) => message.type),
+            `${build} and ${query}`,
+          ).toContain("initialBoard");
+        }
+        expect(close).not.toHaveBeenCalled();
       } finally {
         await closeHost(instance);
       }

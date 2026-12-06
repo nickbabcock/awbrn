@@ -194,9 +194,16 @@ export function FullscreenKey({
 
 /**
  * The match connection: the first one, a live one, one that dropped, a first
- * one the server refused, or none, because the viewer is signed out.
+ * one the server refused, one stopped for good (its notice says why and what
+ * to do), or none, because the viewer is signed out.
  */
-export type MatchConnection = "connected" | "connecting" | "reconnecting" | "refused" | "signedOut";
+export type MatchConnection =
+  | "connected"
+  | "connecting"
+  | "reconnecting"
+  | "refused"
+  | "signedOut"
+  | "stopped";
 
 /**
  * The live connection, as a dot, and a word when it is not live. On a phone
@@ -207,7 +214,7 @@ export type MatchConnection = "connected" | "connecting" | "reconnecting" | "ref
 export function ConnectionState({ status }: { status: MatchConnection }) {
   if (status === "signedOut") return null;
   const isLive = status === "connected";
-  const isFirst = status !== "reconnecting";
+  const isFirst = status !== "reconnecting" && status !== "stopped";
   // One status element across every state, so a drop is announced as a change
   // to it rather than lost in a freshly mounted region.
   return (
@@ -225,7 +232,7 @@ export function ConnectionState({ status }: { status: MatchConnection }) {
         <VisuallyHidden>Connected</VisuallyHidden>
       ) : (
         <Text color="inherit" type="inherit" xstyle={styles.connectionWord}>
-          {isFirst ? "Connecting" : "Reconnecting"}
+          {isFirst ? "Connecting" : status === "stopped" ? "Disconnected" : "Reconnecting"}
         </Text>
       )}
     </HStack>
@@ -533,9 +540,9 @@ export function WaitCell({
   clock?: ReactNode;
   /**
    * The connection, not a player, is what is being waited on: the first one
-   * (Text on ink 2) or one that dropped (warn).
+   * (Text on ink 2), or one that dropped or stopped (warn).
    */
-  line?: "connecting" | "reconnecting";
+  line?: "connecting" | "reconnecting" | "stopped";
   name: string;
 }) {
   return (
@@ -545,7 +552,7 @@ export function WaitCell({
         xstyle={[
           styles.waitName,
           line === "connecting" && styles.quiet,
-          line === "reconnecting" && styles.warn,
+          line !== undefined && line !== "connecting" && styles.warn,
         ]}
       >
         <Stack

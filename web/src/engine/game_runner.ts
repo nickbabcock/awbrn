@@ -411,6 +411,24 @@ export class GameRunner {
   }
 
   /**
+   * `board`'s page has been sent its board, which it loads once React has
+   * drawn it. What the page is sent from now on comes after that board and
+   * waits for it, rather than going on the board it replaces and being
+   * overwritten by it: after a reconnect, the match's own word, such as a
+   * clock that ran out while the page was away, follows its board at once.
+   * What it was sent before is on that board already, and is dropped: a
+   * board sent while the last was still to load replaces it, and the moves
+   * that waited for the last are not put on this one again.
+   */
+  expectBaseline(board: MatchBoardKey): void {
+    if (board !== this.boardKey) return;
+    this.liveBaselinePending = true;
+    this.pendingLiveTransitions = this.pendingLiveTransitions.filter(
+      (pending) => pending.board !== board,
+    );
+  }
+
+  /**
    * A board for `board`'s page is on its way, claimed if it is not yet. The
    * engine is ready for it once the last match's board is put away; by then
    * another page may have claimed the engine, and this board is not loaded.
@@ -489,7 +507,7 @@ export class GameRunner {
    * It goes to the worker rather than to the board, so the palette is drawn
    * while the first map is still loading.
    */
-  loadEditorPalette(factionCode: string | null): Promise<EditorPalette> {
+  async loadEditorPalette(factionCode: string | null): Promise<EditorPalette> {
     const key = factionCode ?? "";
     const held = this.editorPalettes.get(key);
     if (held) return held;
@@ -536,7 +554,7 @@ export class GameRunner {
   }
 
   /** The units, terrain and commanders the rules define. Fetched once. */
-  loadBattleCatalog(): Promise<BattleCatalog> {
+  async loadBattleCatalog(): Promise<BattleCatalog> {
     this.battleCatalogPromise ??= this.getWorker()
       .loadBattleCatalog()
       .catch((error) => {
@@ -1013,6 +1031,7 @@ export class GameRunner {
   }
 
   private async requireGame(): Promise<GameInstance> {
+    this.refuseIfDisposed();
     if (this.game) {
       return this.game;
     }
@@ -1038,6 +1057,7 @@ export class GameRunner {
   }
 
   private getWorker(): GameWorker {
+    this.refuseIfDisposed();
     if (!this.worker) {
       this.rawWorker = spawnWorker();
       this.worker = wrap<GameWorker>(this.rawWorker);
@@ -1049,6 +1069,15 @@ export class GameRunner {
     }
 
     return this.worker;
+  }
+
+  /**
+   * A disposed runner is done: one asked for its engine afterwards, by a page
+   * that held on to it across an await, is refused rather than starting a
+   * worker nothing would end.
+   */
+  private refuseIfDisposed(): void {
+    if (this.disposed) throw new Error("GameRunner is disposed");
   }
 }
 

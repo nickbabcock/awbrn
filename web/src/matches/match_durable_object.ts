@@ -7,6 +7,7 @@ import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   initialMatchConnectionMessages,
+  MATCH_SOCKET_STALE,
   MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
   normalizeCaughtError,
@@ -48,12 +49,19 @@ import {
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
+import { BUILD_ID, BUILD_ID_PARAM, isSameBuild } from "#/build_id.ts";
 
 interface WebSocketAttachment {
   userId: string;
   slotIndex: number | null;
   /** When the socket was opened, so a person's oldest can be told apart. */
   openedAt: number;
+  /**
+   * The boundary this socket last read the match's past at, or `null` while
+   * it reads the match as it stands. Whether its next question is a step is
+   * asked from here, not from wherever another viewer left the review.
+   */
+  reviewIndex: number | null;
 }
 
 type MatchEvent =
@@ -191,9 +199,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * One cursor serves every viewer. The position it holds is the true board,
    * which each answer is projected from for the viewer who asked, so two
    * people reading different moments never see each other's view and never
-   * cost more than the boundaries between them. It is built the first time
-   * somebody asks to read the past and is not built at all for a match nobody
-   * does.
+   * cost more than the boundaries between them. Where each viewer stands is
+   * their socket's own, so a step is one from where they stand. It is built
+   * the first time somebody asks to read the past and is not built at all for
+   * a match nobody does.
    */
   private review: WasmMatchReview | null = null;
   /**
@@ -219,6 +228,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * published turn, decide, and write over each other.
    */
   private publishing: Promise<void> = Promise.resolve();
+  /** The build this host runs, which a page has to match to be answered. */
+  private buildId = BUILD_ID;
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -411,13 +422,23 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return new Response("match not found", { status: 404 });
     }
 
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+    // A page from another build would misread what this one sends. It is
+    // told so with a close code it can read, which a refused upgrade would
+    // not carry, and sent nothing else. After a deploy every open tab is
+    // such a page, so it is told before the match is loaded for it.
+    const pageBuild = new URL(request.url).searchParams.get(BUILD_ID_PARAM);
+    if (!isSameBuild(this.buildId, pageBuild)) {
+      server.accept();
+      server.close(MATCH_SOCKET_STALE, "a new version of the site is out");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
     const game = this.loadGame();
     if (game === null) {
       return new Response("Match not initialized", { status: 503 });
     }
-
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     let playerSlotIndex: number | null = null;
     let gameState: MatchGameState | null = null;
     let spectatorNotice: Parameters<typeof initialMatchConnectionMessages>[3] = null;
@@ -450,6 +471,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       userId,
       slotIndex: playerSlotIndex,
       openedAt: Date.now(),
+      reviewIndex: null,
     } satisfies WebSocketAttachment);
     for (const message of initialMatchConnectionMessages(
       setup,
@@ -580,7 +602,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
       const latest = review.latestIndex();
       const index = request.index === null ? latest : Math.min(request.index, latest);
-      const state = review.seek(index, slotIndex);
+      const attachment = deserializeAttachment(ws);
+      const from = attachment.reviewIndex ?? latest;
+      const state = review.seek(from, index, slotIndex);
+      if (state) {
+        // Asked for the end, the viewer is back on the match as it stands,
+        // wherever that end is when they next ask.
+        ws.serializeAttachment({
+          ...attachment,
+          reviewIndex: request.index === null ? null : state.index,
+        } satisfies WebSocketAttachment);
+      }
       sendJson(
         ws,
         state
@@ -749,9 +781,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           ownedSlots.includes(activePlayerSlot) &&
           activePlayerSlot !== slotIndex
         ) {
+          // The seat handed to opens on its live board, read from nowhere.
           target.serializeAttachment({
             ...attachment,
             slotIndex: activePlayerSlot,
+            reviewIndex: null,
           } satisfies WebSocketAttachment);
           for (const message of initialMatchConnectionMessages(
             setup,
@@ -1384,6 +1418,7 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     userId: typeof value?.userId === "string" ? value.userId : "unknown",
     slotIndex: typeof value?.slotIndex === "number" ? value.slotIndex : null,
     openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
+    reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
   };
 }
 

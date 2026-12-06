@@ -416,8 +416,9 @@ export const createGame = async (
   const parityControl = comparison?.attach(loop) ?? null;
   loop.start();
 
+  const commands = boardCommands(app, loop, events);
   return proxy<GameInstance>({
-    ...boardCommands(app, loop, events),
+    ...commands,
     newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
       const bytes = await replayBytes(source);
       app.new_replay(bytes);
@@ -433,7 +434,7 @@ export const createGame = async (
     },
     leaveMatchBoard: async () => {
       boardHidden();
-      app.leave_match_board();
+      await commands.leaveMatchBoard();
     },
     loadMatchMap: async (map: AwbrnMapDocument, players: MatchPlayers, isUnseen: boolean) => {
       app.load_match_map(map, players, isUnseen);

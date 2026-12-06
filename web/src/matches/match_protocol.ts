@@ -359,6 +359,13 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
  */
 export const MATCH_SOCKET_SUPERSEDED = 4008;
 
+/**
+ * The close code of a match socket opened by a page of another build than
+ * the site's: a tab left open across a deploy. Retrying cannot help, so the
+ * page does not, and asks to be reloaded.
+ */
+export const MATCH_SOCKET_STALE = 4009;
+
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,
   slotIndex: number | null,

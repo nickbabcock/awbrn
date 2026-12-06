@@ -19,7 +19,12 @@ import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
-import { useMatchWebSocket, type MatchWebSocketStatus } from "#/matches/match_websocket.ts";
+import {
+  matchConnection,
+  useMatchWebSocket,
+  type MatchSocketStop,
+  type MatchWebSocketStatus,
+} from "#/matches/match_websocket.ts";
 import type {
   InitialBoardMessage,
   MatchResults,
@@ -29,6 +34,7 @@ import type {
 } from "#/matches/match_protocol.ts";
 import {
   afterReviewFailed,
+  boardArrived,
   handBoardBack,
   liveActiveSlot,
   movesOutline,
@@ -485,6 +491,7 @@ export function MatchActivePage({
         case "initialBoard": {
           setBoardError(null);
           forgetUncounted();
+          boardArrived(runner, boardKey, message);
           setInitialBoard(message);
           const opening = message.gameState?.observation;
           livePostRef.current = opening ?? null;
@@ -707,7 +714,7 @@ export function MatchActivePage({
   // The server lets only a signed-in viewer onto the match, so a signed-out
   // one is asked to sign in rather than shown a connection that cannot open.
   const isSignedOut = session === null;
-  const { isSuperseded, reconnect, sendMessage, status } = useMatchWebSocket(
+  const { reconnect, sendMessage, status, stopped } = useMatchWebSocket(
     matchId,
     handleMatchMessage,
     !isSignedOut,
@@ -729,19 +736,11 @@ export function MatchActivePage({
   // A session that ended elsewhere still reads as signed in here, and the
   // server refuses it: ask again, so the page can say to sign in.
   useEffect(() => {
-    if (isRefused && !hasConnected) {
+    if (isRefused && !hasConnected && stopped === null) {
       void queryClient.invalidateQueries({ queryKey: sessionQueryOptions().queryKey });
     }
-  }, [hasConnected, isRefused, queryClient]);
-  const connection: MatchConnection = isSignedOut
-    ? "signedOut"
-    : status === "connected"
-      ? "connected"
-      : hasConnected
-        ? "reconnecting"
-        : isRefused
-          ? "refused"
-          : "connecting";
+  }, [hasConnected, isRefused, queryClient, stopped]);
+  const connection = matchConnection({ hasConnected, isRefused, isSignedOut, status, stopped });
 
   useEffect(() => {
     runner.setLiveCommandHandler((command) => {
@@ -1325,7 +1324,7 @@ export function MatchActivePage({
         isPlayer={isPlayer}
         isResigning={isResigning}
         isReviewing={isReviewing}
-        isSuperseded={isSuperseded}
+        stopped={stopped}
         isTurnReadinessKnown={turnReadiness !== undefined}
         isTurnSpent={turnResidue === null}
         isViewerOut={isViewerOut}
@@ -1513,7 +1512,6 @@ function ActiveMatchScreen({
   isPlayer,
   isResigning,
   isReviewing,
-  isSuperseded,
   isTurnReadinessKnown,
   isTurnSpent,
   isViewerOut,
@@ -1535,6 +1533,7 @@ function ActiveMatchScreen({
   runner,
   spectatorFogActive,
   status,
+  stopped,
   turnReadiness,
   viewerArmy,
   viewerSlotIndex,
@@ -1554,8 +1553,6 @@ function ActiveMatchScreen({
   isPlayer: boolean;
   isResigning: boolean;
   isReviewing: boolean;
-  /** The server closed this tab's connection because others are open. */
-  isSuperseded: boolean;
   isTurnReadinessKnown: boolean;
   isTurnSpent: boolean;
   isViewerOut: boolean;
@@ -1585,6 +1582,8 @@ function ActiveMatchScreen({
   runner: GameRunner;
   spectatorFogActive: boolean | null;
   status: MatchWebSocketStatus;
+  /** Why this tab's connection stopped for good, if it has. */
+  stopped: MatchSocketStop | null;
   turnReadiness: ReturnType<typeof useGameStore.getState>["turnReadiness"];
   viewerArmy: MatchArmy | null;
   viewerSlotIndex: number | null | undefined;
@@ -1897,11 +1896,32 @@ function ActiveMatchScreen({
       {connection === "refused" ? (
         <MatchNotice action={tryAgainKey(reconnect)} title="The match could not be reached" />
       ) : null}
-      {isSuperseded ? (
+      {stopped === "superseded" ? (
         <MatchNotice
           action={tryAgainKey(reconnect)}
           description="It was closed here because it is open in too many other tabs."
           title="The match is open elsewhere"
+        />
+      ) : null}
+      {stopped === "stale" ? (
+        <MatchNotice
+          action={
+            <Button
+              icon={<Icon icon={IconRefresh} />}
+              label="Reload"
+              onClick={() => window.location.reload()}
+              variant="on-ink"
+            />
+          }
+          description="Reload the page to keep playing."
+          title="A new version is available"
+        />
+      ) : null}
+      {stopped === "failed" ? (
+        <MatchNotice
+          action={tryAgainKey(reconnect)}
+          description="The page could not show the match's last update."
+          title="The match stopped updating"
         />
       ) : null}
       {matchError ? (
@@ -1944,7 +1964,7 @@ function ActiveMatchScreen({
     isFogWatch ||
     connection === "signedOut" ||
     connection === "refused" ||
-    isSuperseded ||
+    stopped !== null ||
     boardError !== null ||
     matchError !== null ||
     reviewError !== null;
@@ -2279,8 +2299,18 @@ function ActiveMatchScreen({
         ) : !isConnected ? (
           <>
             <WaitCell
-              line={connection === "reconnecting" ? "reconnecting" : "connecting"}
-              name={connection === "reconnecting" ? "Reconnecting" : "Connecting"}
+              line={
+                connection === "reconnecting" || connection === "stopped"
+                  ? connection
+                  : "connecting"
+              }
+              name={
+                connection === "reconnecting"
+                  ? "Reconnecting"
+                  : connection === "stopped"
+                    ? "Disconnected"
+                    : "Connecting"
+              }
             />
             {/* A dock key, so the word "Reconnecting" keeps its room at 390px. */}
             {connection === "reconnecting" ? (

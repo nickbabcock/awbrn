@@ -471,7 +471,7 @@ fn a_watcher_reviewing_the_match_is_shown_the_public_board() {
     // Jumps, from the end back to the opening.
     for index in (0..=events.len()).rev() {
         review
-            .seek(index, Viewer::Watcher)
+            .seek_from(events.len(), index, Viewer::Watcher)
             .expect("the boundary is reachable");
         let seen = review
             .observation(Viewer::Watcher)
@@ -486,7 +486,7 @@ fn a_watcher_reviewing_the_match_is_shown_the_public_board() {
     // Steps, which carry the action a watcher may see played.
     for index in 1..=events.len() {
         let transition = review
-            .seek(index, Viewer::Watcher)
+            .seek_from(index - 1, index, Viewer::Watcher)
             .expect("the boundary is reachable")
             .expect("a match without fog shows a watcher each action");
         assert_public_transition(
@@ -883,9 +883,9 @@ fn every_watcher_path_answers_by_the_one_rule() {
             "fog {fog}: who acted when"
         );
         review
-            .seek(0, Viewer::Seat(p1()))
+            .seek_from(events.len(), 0, Viewer::Seat(p1()))
             .expect("the opening is reachable");
-        let stepped = review.seek(1, Viewer::Watcher);
+        let stepped = review.seek_from(0, 1, Viewer::Watcher);
         if shows {
             assert!(
                 stepped.expect("the boundary is reachable").is_some(),
