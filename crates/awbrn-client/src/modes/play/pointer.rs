@@ -1611,7 +1611,7 @@ mod tests {
     /// Send the board on a second's glide from where it stands.
     fn glide(app: &mut App) {
         let view = *app.world().resource::<crate::core::view::ViewTransform>();
-        app.insert_resource(crate::features::camera::CameraFlight::gliding_from(view));
+        app.insert_resource(crate::features::camera::CameraMotion::gliding_from(view));
     }
 
     /// A tap in a glide's last crawl, on a board that looks still, stops
@@ -1630,7 +1630,7 @@ mod tests {
         );
         sync_test_observation(&mut app);
         let view = *app.world().resource::<crate::core::view::ViewTransform>();
-        let crawl = crate::features::camera::CameraFlight::gliding_from(view).at(0.97);
+        let crawl = crate::features::camera::CameraMotion::gliding_from(view).at(0.97);
         assert!(crawl.is_gliding() && !crawl.is_catchable());
         app.insert_resource(crawl);
         let on_unit = Vec2::new(200.0, 150.0);

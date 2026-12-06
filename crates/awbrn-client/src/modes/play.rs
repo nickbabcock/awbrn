@@ -1422,8 +1422,7 @@ mod tests {
             let mut app = play_test_app();
             app.add_message::<CameraCommand>();
             app.init_resource::<crate::features::camera::BoardHome>();
-            app.init_resource::<crate::features::camera::CameraDrag>();
-            app.init_resource::<crate::features::camera::ZoomGesture>();
+            app.init_resource::<crate::features::camera::CameraMotion>();
             app.init_resource::<ReplayAdvanceLock>();
             app.init_resource::<BoardLoading>();
             set_plain_map(&mut app, 5, 5);

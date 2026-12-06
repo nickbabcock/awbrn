@@ -2,7 +2,7 @@ use crate::core::board_scope::BoardScopeExt;
 use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::core::{DrawLayer, VisualFootprint};
-use crate::features::camera::CameraFlight;
+use crate::features::camera::CameraMotion;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -228,7 +228,7 @@ impl PointerState {
 
     /// Whether the last press came down on a board still visibly gliding from
     /// a fling, to stop it: one gliding faster than the camera's catch speed
-    /// (see `CameraFlight::is_catchable`).
+    /// (see `CameraMotion::is_catchable`).
     ///
     /// Stopping the board is all such a press asks for. It is no tap, and a
     /// press resting there picks nothing up: the player put a finger down to
@@ -801,10 +801,10 @@ pub(crate) fn recognize_pointer_gestures(
     mut gestures: MessageWriter<PointerGesture>,
     mut past_map: MessageWriter<TapPastMap>,
     time: Option<Res<Time>>,
-    flight: Option<Res<CameraFlight>>,
+    motion: Option<Res<CameraMotion>>,
 ) {
     let pointer = projection.pointer.0;
-    let catchable = flight.is_some_and(|flight| flight.is_catchable());
+    let catchable = motion.is_some_and(|motion| motion.is_catchable());
     let locate = |viewport: Vec2| projection.board_at(viewport);
     let now = time.map(|time| time.elapsed()).unwrap_or_default();
     // The time since the last frame counts toward a press's rest while it has
@@ -1970,7 +1970,7 @@ mod tests {
     }
 
     fn gliding(app: &App) -> bool {
-        app.world().resource::<CameraFlight>().is_gliding()
+        app.world().resource::<CameraMotion>().is_gliding()
     }
 
     /// A finger flicked left from `from` at 1800 px a second, and let go.
@@ -2102,7 +2102,7 @@ mod tests {
     /// When a glide at the board's view slows below the catch speed.
     fn catch_ends(app: &App) -> f32 {
         let view = *app.world().resource::<ViewTransform>();
-        let glide = CameraFlight::gliding_from(view);
+        let glide = CameraMotion::gliding_from(view);
         (0..1000)
             .map(|ms| ms as f32 / 1000.0)
             .find(|&t| !glide.at(t).is_catchable())
@@ -2118,7 +2118,7 @@ mod tests {
             watch_gestures(&mut app);
             let view = *app.world().resource::<ViewTransform>();
             let elapsed = catch_ends(&app) + elapsed_from_crossing;
-            app.insert_resource(CameraFlight::gliding_from(view).at(elapsed));
+            app.insert_resource(CameraMotion::gliding_from(view).at(elapsed));
             let at = Vec2::new(200.0, 150.0);
             let frame = 1.0 / 120.0;
             if mouse {

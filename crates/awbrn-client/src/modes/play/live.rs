@@ -730,6 +730,7 @@ mod tests {
             .init_resource::<ReturningTransport>()
             .init_resource::<PendingLiveTransitions>()
             .init_resource::<crate::modes::replay::beats::ReplayFollow>()
+            .init_resource::<crate::features::camera::FollowAsked>()
             .add_message::<CameraCommand>();
         initialize_live_semantic_world(app.world_mut());
 
@@ -769,11 +770,14 @@ mod tests {
             .unwrap();
     }
 
-    fn follows(app: &mut App) -> Vec<crate::features::CameraCommand> {
+    /// The follow the board asked the camera for, taken as the camera
+    /// takes it.
+    fn follows(app: &mut App) -> Vec<(Vec2, f32)> {
         app.world_mut()
-            .resource_mut::<Messages<crate::features::CameraCommand>>()
-            .drain()
-            .filter(|command| matches!(command, crate::features::CameraCommand::Follow { .. }))
+            .resource_mut::<crate::features::camera::FollowAsked>()
+            .0
+            .take()
+            .into_iter()
             .collect()
     }
 
@@ -788,13 +792,8 @@ mod tests {
         let mut board = next_move("1362397.zip", 0, false, watched_walk);
         play(&mut board.app, board.seen.clone());
 
-        let followed = follows(&mut board.app);
-        assert_eq!(followed.len(), 1, "{followed:?}");
-        assert_eq!(
-            board.app.world().resource::<LiveFollow>().playing,
-            Some(board.mover.clone())
-        );
         // The walk waits for the camera's slide, as a replay's does.
+        assert!(crate::features::camera::is_following(board.app.world()));
         let walker = board
             .app
             .world()
@@ -802,7 +801,14 @@ mod tests {
             .active_entity()
             .unwrap();
         let walk = board.app.world().get::<UnitPathAnimation>(walker).unwrap();
-        assert!(walk.wait > std::time::Duration::ZERO, "{:?}", walk.wait);
+        assert_eq!(walk.elapsed, std::time::Duration::ZERO);
+
+        let followed = follows(&mut board.app);
+        assert_eq!(followed.len(), 1, "{followed:?}");
+        assert_eq!(
+            board.app.world().resource::<LiveFollow>().playing,
+            Some(board.mover.clone())
+        );
     }
 
     #[test]
@@ -846,21 +852,6 @@ mod tests {
             .insert_resource(ReplayAdvanceLock::default());
         play(&mut board.app, next_turn);
         assert!(!board.app.world().resource::<CameraTaken>().is_taken());
-    }
-
-    #[test]
-    fn a_camera_the_player_took_is_not_followed_until_their_turn() {
-        let mut board = next_move("1362397.zip", 0, false, watched_walk);
-        board
-            .app
-            .world_mut()
-            .run_system_once(watch_while_others_play)
-            .unwrap();
-        assert!(board.app.world().resource::<CameraTaken>().is_watching());
-        board.app.world_mut().resource_mut::<CameraTaken>().take();
-        play(&mut board.app, board.seen.clone());
-
-        assert_eq!(follows(&mut board.app), []);
     }
 
     /// Under fog the camera follows what the viewer's projection shows, never
@@ -1052,6 +1043,37 @@ mod tests {
                 .world()
                 .resource::<crate::modes::replay::beats::ReplayFollow>()
                 .is_pending()
+        );
+    }
+
+    /// Steps skimmed while the player has the camera are not kept to go to:
+    /// the turn that gives it back frames their army, not the other side's
+    /// last step.
+    #[test]
+    fn a_step_skimmed_while_the_camera_is_taken_is_not_kept() {
+        let mut board = next_move("1362397.zip", 0, false, watched_walk);
+        board
+            .app
+            .world_mut()
+            .run_system_once(watch_while_others_play)
+            .unwrap();
+        board.app.world_mut().resource_mut::<CameraTaken>().take();
+        assert!(board.app.world().resource::<CameraTaken>().is_taken());
+
+        let step = awvm::semantic::ObservedTransition {
+            post: board.seen.post.clone(),
+            events: Vec::new(),
+        };
+        play(&mut board.app, step);
+        play(&mut board.app, board.seen.clone());
+        assert_eq!(follows(&mut board.app), []);
+        assert!(
+            !board
+                .app
+                .world()
+                .resource::<crate::modes::replay::beats::ReplayFollow>()
+                .is_pending(),
+            "nothing kept for the player's turn"
         );
     }
 

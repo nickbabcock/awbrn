@@ -519,7 +519,11 @@ impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EffectsEnabled>().add_systems(
             Update,
-            animate_board_effects.run_if(in_state(crate::core::AppState::InGame)),
+            // Placed on the view the camera settled on this frame, at its
+            // prescale, and on the board as this frame's edits left it.
+            animate_board_effects
+                .after(crate::features::input::PointerSet::Present)
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
     }
 }

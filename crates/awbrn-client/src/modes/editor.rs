@@ -852,6 +852,9 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 undo_from_keyboard
+                    // An undo pressed in the frame of a stroke undoes what was
+                    // already on the board, and lands in that frame.
+                    .before(paint_from_pointer)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor)),
             )
@@ -864,9 +867,10 @@ impl Plugin for EditorPlugin {
                 Update,
                 run_editor_commands
                     .after(PointerSet::Consume)
-                    // Before the board is projected, so an edit shows in the
-                    // frame it is sent.
+                    // Before the board is projected and the cursor drawn, so
+                    // an edit shows in the frame it is sent.
                     .before(crate::projection::ClientProjectionSet::RebuildKnowledge)
+                    .before(PointerSet::Present)
                     .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>),
             );

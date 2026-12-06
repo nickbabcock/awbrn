@@ -192,7 +192,9 @@ pub struct LiveTransitionCommand {
     /// Whether the camera follows the move, as a replay's watched step: a
     /// move by a seat other than the viewer's, played as it comes. The
     /// player holding the camera, or the whole map being open, still keeps
-    /// it where it is (see [`crate::modes::replay::beats::board_may_follow`]).
+    /// it where it is: the camera turns the follow down (see
+    /// [`crate::features::camera::ask_to_follow`]). A camera the player took
+    /// is not asked at all.
     pub follow: bool,
 }
 
@@ -200,7 +202,15 @@ impl Command for LiveTransitionCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        if self.follow && crate::modes::replay::beats::board_may_follow(world) {
+        // A camera the player took is not followed until their turn, and a
+        // step skimmed meanwhile is not kept to go to then: the turn gives
+        // the camera back to frame their army, not the other side's past.
+        let taken = world
+            .get_resource::<crate::features::camera::CameraTaken>()
+            .is_some_and(crate::features::camera::CameraTaken::is_taken);
+        if self.follow && taken {
+            crate::modes::replay::beats::forget_pending_follow(world);
+        } else if self.follow {
             crate::modes::replay::beats::follow_action(
                 std::slice::from_ref(&self.transition),
                 None,
@@ -615,10 +625,10 @@ fn start_typed_movement_animation(
         animation.total_duration = motion.duration();
         animation.motion = motion;
     }
-    animation.wait = crate::modes::replay::beats::camera_arrival(world);
-    // With less motion the route shows a moment with the unit at its start,
-    // as long as the archive's speed gives it, and the unit then stands at
-    // the end of it.
+    // The walk waits for a camera still on its way to it (see
+    // `animate_unit_paths`). With less motion the route shows a moment with
+    // the unit at its start, as long as the archive's speed gives it, and
+    // the unit then stands at the end of it.
     if world
         .get_resource::<crate::features::ReducedMotion>()
         .is_some_and(|reduced| reduced.0)
@@ -627,7 +637,7 @@ fn start_typed_movement_animation(
             world,
             super::navigation::STILL_ROUTE_SHOWN,
         );
-        animation.wait = animation.wait.max(shown);
+        animation.wait = shown;
         animation.cut = true;
     }
     // A move the viewer could watch nowhere reports an empty path and was
