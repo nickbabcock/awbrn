@@ -1,6 +1,11 @@
-import type { MatchBoardKey } from "#/engine/game_runner.ts";
+import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
-import type { MatchWebSocketMessage, ReviewBoundary, ReviewFailedMessage } from "./match_protocol";
+import type {
+  InitialBoardMessage,
+  MatchWebSocketMessage,
+  ReviewBoundary,
+  ReviewFailedMessage,
+} from "./match_protocol";
 
 /** What giving a board back to play asks of the engine. */
 export interface BoardHandBack {
@@ -28,6 +33,21 @@ export async function handBoardBack(
   const live = latestLive();
   if (live === null) throw new Error("no live board to put back");
   await engine.applyLiveTransition(board, { post: live, events: [] });
+}
+
+/**
+ * A connection's board has come, and loads once React has drawn it. The
+ * moves sent after it come at once, so a live board has them wait for it
+ * rather than go on the board it replaces, which it would then undo: after a
+ * reconnect, a clock that ran out while the page was away follows its board
+ * at once. A map alone, for somebody watching in fog, takes no moves.
+ */
+export function boardArrived(
+  runner: Pick<GameRunner, "expectBaseline">,
+  board: MatchBoardKey,
+  message: InitialBoardMessage,
+): void {
+  if (message.gameState) runner.expectBaseline(board);
 }
 
 /**

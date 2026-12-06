@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import {
   afterReviewFailed,
+  boardArrived,
   handBoardBack,
   liveActiveSlot,
   movesOutline,
@@ -107,6 +108,24 @@ describe("stepping through a match", () => {
   it("has no turn to cross to at either end", () => {
     expect(stepTarget(outline(), 0, "turn", -1)).toBeNull();
     expect(stepTarget(outline(), 11, "turn", 1)).toBeNull();
+  });
+});
+
+describe("a connection's board arriving", () => {
+  const board = { matchId: "m" } as MatchBoardKey;
+  const message = (gameState: unknown) =>
+    ({ type: "initialBoard", map: {}, gameState }) as unknown as Parameters<typeof boardArrived>[2];
+
+  it("holds the moves sent after a live board for that board", () => {
+    const runner = { expectBaseline: vi.fn() };
+    boardArrived(runner, board, message({ observation: {} }));
+    expect(runner.expectBaseline).toHaveBeenCalledWith(board);
+  });
+
+  it("holds nothing for a map alone, which no moves follow", () => {
+    const runner = { expectBaseline: vi.fn() };
+    boardArrived(runner, board, message(null));
+    expect(runner.expectBaseline).not.toHaveBeenCalled();
   });
 });
 

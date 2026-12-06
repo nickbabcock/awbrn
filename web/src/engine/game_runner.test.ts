@@ -116,6 +116,28 @@ describe("GameRunner surface lifecycle", () => {
   });
 });
 
+describe("a disposed GameRunner", () => {
+  it("starts no engine for a page that asks it for one after an await", async () => {
+    const runner = new GameRunner();
+    const internals = runner as unknown as { worker: unknown; rawWorker: unknown };
+    runner.dispose();
+    const asks: Promise<unknown>[] = [
+      runner.readMovePlanner(new Uint8Array()),
+      runner.drawSeatedSmallMap({} as AwbrnMapDocument, []),
+      runner.forecastBattle({} as never),
+      runner.loadBattleCatalog(),
+      runner.loadEditorPalette(null),
+      runner.loadReplay(new Uint8Array()),
+      runner.zoomStep(1),
+    ];
+    // Refused before a worker is spawned: only a refusal says so here, where
+    // spawning one is itself refused.
+    for (const asked of asks) await expect(asked).rejects.toThrow("GameRunner is disposed");
+    expect(internals.worker).toBeUndefined();
+    expect(internals.rawWorker).toBeUndefined();
+  });
+});
+
 describe("GameRunner renderer surfaces", () => {
   // Bevy draws on the page's canvas alone, Pixi likewise, and comparing them
   // gives Pixi the page's canvas and Bevy the companion, the same size.
@@ -325,6 +347,52 @@ describe("GameRunner moving from one match to another", () => {
     expect(game.applyLiveTransition.mock.calls).toEqual([[move]]);
     expect(game.leaveMatchBoard).not.toHaveBeenCalled();
     expect(useGameStore.getState()).toMatchObject({ currentDay: 3, playerRoster: roster });
+    runner.dispose();
+  });
+
+  it("holds a move sent just after a reconnect's board for that board, not the one it replaces", async () => {
+    const { runner, game } = matchFixture();
+    const seat: MatchBoardKey = { matchId: "seat" };
+    await runner.loadLiveMatch(seat, map, [], {});
+
+    // The reconnect's board loads once React has drawn it; the clock that ran
+    // out while the page was away is sent straight after it.
+    runner.expectBaseline(seat);
+    const timeout = { post: "the turn the clock ended" } as unknown as ObservedTransition;
+    await runner.applyLiveTransition(seat, timeout);
+    expect(game.applyLiveTransition).not.toHaveBeenCalled();
+    await runner.loadLiveMatch(
+      seat,
+      map,
+      [],
+      { units: "as the seat saw them on reconnecting" },
+      true,
+    );
+
+    expect(game.applyLiveTransition.mock.calls).toEqual([[timeout]]);
+    expect(game.loadLiveMatch.mock.invocationCallOrder[1]).toBeLessThan(
+      game.applyLiveTransition.mock.invocationCallOrder[0]!,
+    );
+    runner.dispose();
+  });
+
+  it("drops the moves a replaced board waited for, and keeps those sent after the board replacing it", async () => {
+    const { runner, game } = matchFixture();
+    const seat: MatchBoardKey = { matchId: "seat" };
+    await runner.loadLiveMatch(seat, map, [], {});
+
+    // Two reconnects' boards are sent before React draws the first: only the
+    // second loads, and it holds what the page was sent after the first.
+    runner.expectBaseline(seat);
+    const before = { post: "a move the second board holds" } as unknown as ObservedTransition;
+    await runner.applyLiveTransition(seat, before);
+    runner.expectBaseline(seat);
+    const after = { post: "a move after the second board" } as unknown as ObservedTransition;
+    await runner.applyLiveTransition(seat, after);
+    expect(game.applyLiveTransition).not.toHaveBeenCalled();
+    await runner.loadLiveMatch(seat, map, [], { units: "as the second board has them" }, true);
+
+    expect(game.applyLiveTransition.mock.calls).toEqual([[after]]);
     runner.dispose();
   });
 

@@ -174,11 +174,18 @@ export async function closeHost(instance: MatchDurableObject): Promise<void> {
   await instance["ctx"].storage.deleteAlarm();
 }
 
-/** A socket the host answers on, signed in as one seat or as nobody. */
+/**
+ * A socket the host answers on, signed in as one seat or as nobody. It keeps
+ * what the host attaches to it, as a hibernating socket does.
+ */
 export function socket(slotIndex: number | null, userId: string) {
   const sent: unknown[] = [];
+  let attachment: unknown = { userId, slotIndex };
   const ws = {
-    deserializeAttachment: () => ({ userId, slotIndex }),
+    deserializeAttachment: () => attachment,
+    serializeAttachment: (value: unknown) => {
+      attachment = structuredClone(value);
+    },
     send: (text: string) => sent.push(JSON.parse(text)),
   } as unknown as WebSocket;
   return { ws, sent };

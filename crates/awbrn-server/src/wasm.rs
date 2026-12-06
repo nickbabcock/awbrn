@@ -901,19 +901,24 @@ impl WasmMatchReview {
         .map_err(write_error)
     }
 
-    /// Move to a boundary and report the board there.
+    /// Move a viewer standing at boundary `from` to boundary `index`, and
+    /// report the board there.
     ///
-    /// `viewer_slot` is the seat asking. A viewer who holds no seat is shown
-    /// the public board. A seat the match does not have, and a watcher of a
-    /// match that shows watchers nothing, are answered `undefined`, without
-    /// moving, and so without saying how long its log is.
+    /// `from` is where this viewer last stood, not where the last viewer left
+    /// the review: the action comes with the answer when the move is a single
+    /// step on from it. `viewer_slot` is the seat asking. A viewer who holds
+    /// no seat is shown the public board. A seat the match does not have, and
+    /// a watcher of a match that shows watchers nothing, are answered
+    /// `undefined`, without moving, and so without saying how long its log
+    /// is.
     pub fn seek(
         &mut self,
+        from: usize,
         index: usize,
         viewer_slot: Option<u8>,
     ) -> Result<Option<Ts<MatchReviewState>>, JsError> {
         let viewer = crate::Viewer::from(viewer_slot);
-        let transition = match self.review.seek(index, viewer) {
+        let transition = match self.review.seek_from(from, index, viewer) {
             Ok(transition) => transition,
             Err(crate::ReviewError::Refused) => return Ok(None),
             Err(crate::ReviewError::Replay(error)) => return Err(replay_error(error)),

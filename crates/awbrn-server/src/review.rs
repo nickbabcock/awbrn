@@ -163,43 +163,55 @@ impl MatchReview {
         }
     }
 
-    /// Move to a boundary.
+    /// Move a viewer standing at boundary `from` to boundary `to`.
     ///
     /// Returns the action just taken, as `viewer` is entitled to see it, when
-    /// the move was a single step forward, so the caller can present that
-    /// action as it happened. Every other move is a jump, and a jump reports
-    /// only the position it arrived at. So does a step for a watcher of a
-    /// match that shows them nothing. The step is projected for `viewer`
-    /// alone.
+    /// the move is a single step forward from `from`, so the caller can
+    /// present that action as it happened. Every other move is a jump, and a
+    /// jump reports only the position it arrived at. So does a step for a
+    /// watcher of a match that shows them nothing. The step is projected for
+    /// `viewer` alone.
+    ///
+    /// Whether it is a step is the viewer's own question: the cursor is shared
+    /// by every viewer and may stand anywhere, so it is first put at `from`
+    /// when it is not there already, at the cost of any other jump.
     ///
     /// A viewer who may not [read](Self::may_read) the match's past is
     /// refused before the cursor moves.
-    pub fn seek(
+    pub fn seek_from(
         &mut self,
-        index: usize,
+        from: usize,
+        to: usize,
         viewer: Viewer,
     ) -> Result<Option<ObservedTransition>, ReviewError> {
         if !self.may_read(viewer) {
             return Err(ReviewError::Refused);
         }
-        let index = index.min(self.events.len());
-        if index == self.cursor_index {
-            return Ok(None);
-        }
-
-        if index == self.cursor_index + 1 {
-            let event = &self.events[self.cursor_index];
+        let to = to.min(self.events.len());
+        if to == from.saturating_add(1) {
+            self.move_cursor(from)?;
+            let event = &self.events[from];
             let observed = self
                 .cursor
                 .replay_stored_action_event_for(event, viewer)
                 .map_err(|source| ReplayError::Event {
-                    index: self.cursor_index,
+                    index: from,
                     source,
                 })?;
-            self.cursor_index = index;
+            self.cursor_index = to;
             return Ok(observed);
         }
 
+        self.move_cursor(to)?;
+        Ok(None)
+    }
+
+    /// Put the cursor at a boundary, from the nearest checkpoint before it
+    /// unless it stands there already.
+    fn move_cursor(&mut self, index: usize) -> Result<(), ReplayError> {
+        if index == self.cursor_index {
+            return Ok(());
+        }
         let (start, checkpoint) = self
             .checkpoints
             .range(..=index)
@@ -217,7 +229,7 @@ impl MatchReview {
                 })?;
             self.cursor_index = offset + 1;
         }
-        Ok(None)
+        Ok(())
     }
 
     /// The board at the cursor, as one viewer is entitled to see it.

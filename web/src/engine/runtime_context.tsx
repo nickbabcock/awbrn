@@ -61,8 +61,8 @@ export function useReplayRunner() {
  * The replay runner the registry holds when called. Work that resumes after
  * an await asks for it then, rather than using the runner a render captured:
  * moving between the pages that share it disposes that one once the new
- * page's first effects have run, and a disposed runner asked for its engine
- * starts a worker that nothing ends.
+ * page's first effects have run, and a disposed runner refuses what it is
+ * asked.
  */
 export function useCurrentReplayRunner(): () => GameRunner {
   const registry = useGameRuntimeRegistry();

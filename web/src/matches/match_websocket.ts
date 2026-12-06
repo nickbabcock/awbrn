@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BUILD_ID, BUILD_ID_PARAM } from "#/build_id.ts";
+import type { MatchConnection } from "./components/MatchFrame.tsx";
 import {
+  MATCH_SOCKET_STALE,
   MATCH_SOCKET_SUPERSEDED,
   type MatchWebSocketMessage,
   type PlayerCommand,
@@ -8,14 +11,22 @@ import {
 
 export type MatchWebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
 
+/**
+ * Why the socket closed for good, rather than to be retried:
+ * - `superseded`: the same person opened too many others on the match.
+ * - `stale`: the site has a new version, which this page is not.
+ * - `failed`: the page could not take a message the match sent, and stopped
+ *   rather than going on from a board it may have left half updated.
+ */
+export type MatchSocketStop = "superseded" | "stale" | "failed";
+
 export interface MatchWebSocket {
   status: MatchWebSocketStatus;
   /**
-   * Whether the server closed this socket because the same person opened too
-   * many others on the match. It is not retried on its own: only
-   * {@link MatchWebSocket.reconnect} opens it again.
+   * Why the socket stopped for good, if it has. It is not retried on its own:
+   * only {@link MatchWebSocket.reconnect}, or a reload, opens it again.
    */
-  isSuperseded: boolean;
+  stopped: MatchSocketStop | null;
   /** Returns whether the command was written to an open socket. */
   /**
    * Send one order, or one question about the match's past.
@@ -35,6 +46,70 @@ export interface MatchWebSocket {
 const BASE_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
+/** The address of a match's socket, naming this page's build. */
+export function matchSocketUrl(
+  page: Pick<Location, "protocol" | "host">,
+  matchId: string,
+  joinSlug: string | null,
+): URL {
+  const protocol = page.protocol === "https:" ? "wss:" : "ws:";
+  const url = new URL(`${protocol}//${page.host}/api/matches/${matchId}/ws`);
+  url.searchParams.set(BUILD_ID_PARAM, BUILD_ID);
+  if (joinSlug !== null) {
+    url.searchParams.set("join", joinSlug);
+  }
+  return url;
+}
+
+/**
+ * The connection as the page shows it. A socket stopped for good is neither
+ * reconnecting nor refused: its notice says why, and what to do.
+ */
+export function matchConnection(socket: {
+  isSignedOut: boolean;
+  status: MatchWebSocketStatus;
+  stopped: MatchSocketStop | null;
+  /** Whether a connection has opened since the page did. */
+  hasConnected: boolean;
+  /** Whether a connection has failed since the page opened. */
+  isRefused: boolean;
+}): MatchConnection {
+  if (socket.isSignedOut) return "signedOut";
+  if (socket.stopped !== null) return "stopped";
+  if (socket.status === "connected") return "connected";
+  if (socket.hasConnected) return "reconnecting";
+  return socket.isRefused ? "refused" : "connecting";
+}
+
+/** Why a socket closed with `code` stops for good; `null` retries it. */
+export function stopForClose(code: number): MatchSocketStop | null {
+  if (code === MATCH_SOCKET_SUPERSEDED) return "superseded";
+  if (code === MATCH_SOCKET_STALE) return "stale";
+  return null;
+}
+
+/**
+ * Hand one frame to the page, and say whether the page took it. A frame that
+ * is not JSON, or one the page throws on, is logged and not taken.
+ */
+export function takeFrame(data: string, onMessage: (msg: MatchWebSocketMessage) => void): boolean {
+  let message: MatchWebSocketMessage;
+  try {
+    message = JSON.parse(data) as MatchWebSocketMessage;
+  } catch (error) {
+    console.error("The match sent a frame that is not JSON:", error);
+    return false;
+  }
+  try {
+    onMessage(message);
+  } catch (error) {
+    const type = (message as { type?: unknown } | null)?.type;
+    console.error(`The page could not take the match's ${String(type)} message:`, error);
+    return false;
+  }
+  return true;
+}
+
 /**
  * The match's socket. `isEnabled` false opens none: the server refuses a
  * viewer who is signed out, so there is nothing to wait on or retry.
@@ -49,7 +124,7 @@ export function useMatchWebSocket(
   joinSlug: string | null = null,
 ): MatchWebSocket {
   const [status, setStatus] = useState<MatchWebSocketStatus>("connecting");
-  const [isSuperseded, setIsSuperseded] = useState(false);
+  const [stopped, setStopped] = useState<MatchSocketStop | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,12 +136,7 @@ export function useMatchWebSocket(
     if (unmountedRef.current || !isEnabled) return;
     if (wsRef.current?.readyState === WebSocket.CONNECTING) return;
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = new URL(`${protocol}//${window.location.host}/api/matches/${matchId}/ws`);
-    if (joinSlug !== null) {
-      url.searchParams.set("join", joinSlug);
-    }
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(matchSocketUrl(window.location, matchId, joinSlug));
     wsRef.current = ws;
     setStatus("connecting");
 
@@ -78,20 +148,22 @@ export function useMatchWebSocket(
 
     ws.addEventListener("message", (event: MessageEvent<string>) => {
       if (unmountedRef.current || wsRef.current !== ws) return;
-      try {
-        const parsed = JSON.parse(event.data) as MatchWebSocketMessage;
-        onMessageRef.current(parsed);
-      } catch {
-        // ignore unparseable frames
-      }
+      if (takeFrame(event.data, onMessageRef.current)) return;
+      // What the page shows may stop part-way through a message. The
+      // connection stops with it, and says so, rather than playing on.
+      wsRef.current = null;
+      ws.close();
+      setStatus("disconnected");
+      setStopped("failed");
     });
 
     ws.addEventListener("close", (event: CloseEvent) => {
       if (unmountedRef.current || wsRef.current !== ws) return;
       wsRef.current = null;
       setStatus("disconnected");
-      if (event.code === MATCH_SOCKET_SUPERSEDED) {
-        setIsSuperseded(true);
+      const stop = stopForClose(event.code);
+      if (stop !== null) {
+        setStopped(stop);
         return;
       }
       const attempt = reconnectAttemptRef.current;
@@ -113,7 +185,7 @@ export function useMatchWebSocket(
     reconnectAttemptRef.current = 0;
     // A notice that another tab took over belongs to the socket this effect
     // last opened; a new match, invite or sign-in starts without it.
-    setIsSuperseded(false);
+    setStopped(null);
     connect();
 
     return () => {
@@ -144,12 +216,12 @@ export function useMatchWebSocket(
     // A hand-made attempt restarts the backoff, so a later drop retries
     // quickly again rather than inheriting the previous delay.
     reconnectAttemptRef.current = 0;
-    setIsSuperseded(false);
+    setStopped(null);
     const ws = wsRef.current;
     wsRef.current = null;
     ws?.close();
     connect();
   }, [connect]);
 
-  return { status, isSuperseded, sendMessage, reconnect };
+  return { status, stopped, sendMessage, reconnect };
 }
