@@ -59,33 +59,34 @@ describe("ParityMonitor", () => {
     expect(source.snapshot).not.toHaveBeenCalled();
     monitor.onFrame(4, false);
     expect(source.snapshot).toHaveBeenCalledOnce();
-    await expect(report).resolves.toMatchObject({
-      frame: 4,
-      width: 2,
-      height: 1,
-      tolerance: 2,
-      differing: 1,
-      maxDelta: 9,
-      bounds: { x: 1, y: 0, width: 1, height: 1 },
-      elapsed: 5,
+    await expect(report).resolves.toEqual({
+      report: {
+        frame: 4,
+        width: 2,
+        height: 1,
+        tolerance: 2,
+        differing: 1,
+        maxDelta: 9,
+        meanDelta: expect.any(Number),
+        bounds: { x: 1, y: 0, width: 1, height: 1 },
+        elapsed: 5,
+      },
     });
     expect(monitor.latest).toMatchObject({ frame: 4, differing: 1 });
     expect(monitor.stats).toMatchObject({ checked: 1, over: 1, maxDelta: 9 });
   });
 
-  it("compares unasked on the schedule only", async () => {
+  it("compares unasked only the frames its schedule says are due", async () => {
+    // When a frame is due is the schedule's to say: see schedule.test.ts.
     const { monitor, source } = harness();
-    monitor.onFrame(1, true);
-    expect(source.snapshot).not.toHaveBeenCalled();
     monitor.schedule.interval = 2;
     monitor.onFrame(2, true);
     await settle();
     monitor.onFrame(3, true);
-    monitor.onFrame(4, false);
     await settle();
-    expect(source.snapshot).toHaveBeenCalledTimes(2);
-    expect(monitor.latest?.frame).toBe(4);
-    expect(monitor.stats).toMatchObject({ checked: 2, over: 0 });
+    expect(source.snapshot).toHaveBeenCalledOnce();
+    expect(monitor.latest?.frame).toBe(2);
+    expect(monitor.stats).toMatchObject({ checked: 1, over: 0 });
   });
 
   it("skips and counts the frames due unasked while the board is hidden", async () => {
@@ -118,7 +119,7 @@ describe("ParityMonitor", () => {
     expect(source.snapshot).not.toHaveBeenCalled();
     monitor.show();
     monitor.onFrame(3, false);
-    await expect(report).resolves.toMatchObject({ frame: 3, differing: 1 });
+    await expect(report).resolves.toMatchObject({ report: { frame: 3, differing: 1 } });
     // A call waiting is not counted skipped: it is answered, later.
     expect(monitor.stats).toMatchObject({ checked: 1, skipped: 0 });
   });
@@ -140,7 +141,7 @@ describe("ParityMonitor", () => {
       monitor.show();
       monitor.onFrame(2, false);
       await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS);
-      await expect(shown).resolves.toMatchObject({ frame: 2 });
+      await expect(shown).resolves.toMatchObject({ report: { frame: 2 } });
     } finally {
       vi.useRealTimers();
     }
@@ -163,7 +164,7 @@ describe("ParityMonitor", () => {
       const shown = monitor.capture();
       await vi.advanceTimersByTimeAsync(NOT_DRAWN_MS * 2);
       monitor.onFrame(1, false);
-      await expect(shown).resolves.toMatchObject({ frame: 1 });
+      await expect(shown).resolves.toMatchObject({ report: { frame: 1 } });
     } finally {
       vi.useRealTimers();
     }
@@ -191,8 +192,8 @@ describe("ParityMonitor", () => {
     const strict = monitor.capture();
     const loose = monitor.capture({ tolerance: 4 });
     monitor.onFrame(1, true);
-    expect((await strict).differing).toBe(1);
-    expect((await loose).differing).toBe(0);
+    expect((await strict).report.differing).toBe(1);
+    expect((await loose).report.differing).toBe(0);
     expect(monitor.stats.over).toBe(1);
   });
 
@@ -202,22 +203,21 @@ describe("ParityMonitor", () => {
     const over = monitor.capture({ heatmap: "over", frames: "over" });
     monitor.onFrame(1, true);
     const first = await always;
-    expect(first.heatmap).toBeDefined();
-    expect(first.bevy).toBeDefined();
-    expect(first.pixi).toBeDefined();
+    expect(first.images?.heatmap).toBeDefined();
+    expect(first.images?.bevy).toBeDefined();
+    expect(first.images?.pixi).toBeDefined();
     const second = await over;
-    expect(second.heatmap).toBeUndefined();
-    expect(second.bevy).toBeUndefined();
-    expect((first.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+    expect(second.images).toBeUndefined();
+    expect((first.images!.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
 
     setDelta(50);
     const overNow = monitor.capture({ heatmap: "over", frames: "over" });
     monitor.onFrame(2, true);
     const third = await overNow;
-    expect(third.heatmap).toBeDefined();
-    expect(third.bevy).toBeDefined();
+    expect(third.images?.heatmap).toBeDefined();
+    expect(third.images?.bevy).toBeDefined();
     // The heatmap marks the differing pixel only.
-    expect(Array.from((third.heatmap as ReturnType<typeof bitmap>).pixels)).toEqual([
+    expect(Array.from((third.images!.heatmap as ReturnType<typeof bitmap>).pixels)).toEqual([
       0, 0, 0, 0, 255, 205, 0, 255,
     ]);
 
@@ -235,14 +235,14 @@ describe("ParityMonitor", () => {
     const second = monitor.capture({ frames: true });
     monitor.onFrame(1, true);
     const [a, b] = await Promise.all([first, second]);
-    expect(a.bevy).toBeDefined();
-    expect(b.bevy).toBeDefined();
-    expect(b.bevy).not.toBe(a.bevy);
-    expect(b.pixi).not.toBe(a.pixi);
+    expect(a.images?.bevy).toBeDefined();
+    expect(b.images?.bevy).toBeDefined();
+    expect(b.images?.bevy).not.toBe(a.images?.bevy);
+    expect(b.images?.pixi).not.toBe(a.images?.pixi);
     // The copies are made from the same pixels, and nothing given is closed.
-    expect(made).toEqual([b.bevy, b.pixi]);
+    expect(made).toEqual([b.images?.bevy, b.images?.pixi]);
     expect(source.image).toHaveBeenCalledTimes(2);
-    for (const image of [a.bevy, a.pixi, b.bevy, b.pixi]) {
+    for (const image of [a.images?.bevy, a.images?.pixi, b.images?.bevy, b.images?.pixi]) {
       expect(
         (image as unknown as { close: ReturnType<typeof vi.fn> }).close,
       ).not.toHaveBeenCalled();
@@ -278,7 +278,7 @@ describe("ParityMonitor", () => {
     monitor.onFrame(2, true);
     await settle();
     monitor.onFrame(3, true);
-    await expect(report).resolves.toMatchObject({ frame: 3, differing: 0 });
+    await expect(report).resolves.toMatchObject({ report: { frame: 3, differing: 0 } });
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -296,7 +296,7 @@ describe("ParityMonitor", () => {
     monitor.onFrame(1, true);
     await settle();
     monitor.onFrame(2, true);
-    await expect(report).resolves.toMatchObject({ frame: 2, differing: 0 });
+    await expect(report).resolves.toMatchObject({ report: { frame: 2, differing: 0 } });
     expect(monitor.stats).toMatchObject({ checked: 1, over: 0 });
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
@@ -305,7 +305,7 @@ describe("ParityMonitor", () => {
     vi.mocked(source.snapshot).mockImplementationOnce(blankBevy);
     const later = monitor.capture();
     monitor.onFrame(3, true);
-    await expect(later).resolves.toMatchObject({ frame: 3, differing: 2 });
+    await expect(later).resolves.toMatchObject({ report: { frame: 3, differing: 2 } });
   });
 
   it("calls a frame blank only when no pixel has any color, whatever its alpha", () => {
@@ -409,7 +409,7 @@ describe("ParityMonitor", () => {
     monitor.onFrame(1, true);
     monitor.tolerance = 5;
     release();
-    await expect(report).resolves.toMatchObject({ tolerance: 2, differing: 1 });
+    await expect(report).resolves.toMatchObject({ report: { tolerance: 2, differing: 1 } });
     expect(monitor.stats.over).toBe(1);
   });
 
@@ -421,8 +421,8 @@ describe("ParityMonitor", () => {
     monitor.onFrame(1, true);
     const given = await first;
     await expect(second).rejects.toThrow("no bitmap");
-    expect((given.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
-    expect((given.pixi as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+    expect((given.images!.bevy as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
+    expect((given.images!.pixi as ReturnType<typeof bitmap>).close).not.toHaveBeenCalled();
   });
 
   it("refuses canvases of different sizes", async () => {

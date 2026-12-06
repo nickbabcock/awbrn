@@ -21,7 +21,8 @@ import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import { boardCommands } from "./board_commands.ts";
 import { EventPost } from "./event_post.ts";
 import { resolveGameAssets } from "./resolve_game_assets";
-import { proxy, transfer } from "comlink";
+import { proxy } from "comlink";
+import type { ProxyMarked } from "comlink";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import {
   SharedCanvasEventAction,
@@ -36,9 +37,7 @@ import { engine, selectBuild as selectEngineBuild } from "./render/engine_loader
 import type { EngineBuild } from "./render/engine_loader.ts";
 import { FrameLoop } from "./render/frame_loop.ts";
 import type { FrameTimingSummary } from "./render/frame_timings.ts";
-import { ParityMonitor, canvasParitySource } from "./render/parity/capture.ts";
-import type { ParityCaptureOptions } from "./render/parity/capture.ts";
-import type { ParityReport, ParityStats } from "./render/parity/schedule.ts";
+import type { ParityControl } from "./render/parity/control.ts";
 import { PixiBackend } from "./render/pixi/backend.ts";
 import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 
@@ -117,65 +116,30 @@ export interface GameInstance {
   editorCommand: (command: EditorCommand) => Promise<void>;
   readEditorDocument: (name: string, author: string) => Promise<AwbrnMapDocument>;
   /**
-   * Stops the engine advancing on its own, or lets it again; `stepFrame`
-   * advances it one frame and shows it. For looking at a frame closely.
+   * Frame stepping and frame timings, for tools that drive the page rather
+   * than for the page: the same handle each call, which a caller keeps.
    */
-  setFramesPaused: (paused: boolean) => Promise<void>;
-  stepFrame: () => Promise<void>;
-  /** Advances the clock by `seconds` each frame, or by the real clock for null. */
-  setFrameTime: (seconds: number | null) => Promise<void>;
+  debug: () => Promise<DebugTools & ProxyMarked>;
+  /**
+   * Comparing Bevy's frames with Pixi's, when both draw
+   * (`?renderer=compare`); null when only one renderer draws.
+   */
+  parity: () => Promise<(ParityControl & ProxyMarked) | null>;
+}
+
+/** Frame stepping and frame timings, for looking at frames closely. */
+export interface DebugTools {
   /**
    * Pauses, fixes the frame time (a 60th of a second unless given), and draws
    * `count` frames, one per animation frame, each moving the clock on by it.
    * Any other frame drawn while paused, such as a jump's, moves it on by the
-   * same, until `resumeFrames`. With `capture`, and both renderers drawing,
-   * each frame is compared and its report returned.
+   * same, until `resume`.
    */
-  stepFrames: (count: number, options?: StepFramesOptions) => Promise<ParityReport[]>;
+  stepFrames(count: number, options?: { frameTime?: number }): Promise<void>;
   /** Runs again, on the real clock, after `stepFrames`. */
-  resumeFrames: () => Promise<void>;
+  resume(): Promise<void>;
   /** How long recent frames took to update and to draw. */
-  frameTimings: () => Promise<FrameTimingSummary>;
-  /**
-   * Comparing Bevy's frames with Pixi's, when both draw: the last comparison
-   * and the count so far. Null when only one renderer draws.
-   */
-  parity: () => Promise<ParityStatus | null>;
-  /**
-   * Compares the next frame drawn. A paused game draws one that does not
-   * move the clock, unless `drawWhenPaused` is false: then the comparison
-   * waits for the next frame stepped.
-   */
-  captureParity: (
-    options?: ParityCaptureOptions,
-    drawWhenPaused?: boolean,
-  ) => Promise<ParityReport>;
-  /**
-   * Compares a frame unasked at most every `frames` frames, once the draw
-   * list has changed; 0 stops it. `tolerance` sets the channel difference a
-   * pixel may have and still match.
-   */
-  setParityInterval: (frames: number, tolerance?: number) => Promise<void>;
-  resetParityStats: () => Promise<void>;
-}
-
-export interface StepFramesOptions {
-  /** Seconds each frame advances the clock by; a 60th by default. */
-  frameTime?: number;
-  /** Compares each frame, keeping the images these options ask for. */
-  capture?: ParityCaptureOptions | boolean;
-}
-
-/** The images a report holds, to send rather than copy. */
-function reportImages({ heatmap, bevy, pixi }: ParityReport): ImageBitmap[] {
-  return [heatmap, bevy, pixi].filter((image) => image !== undefined);
-}
-
-export interface ParityStatus {
-  latest: ParityReport | null;
-  stats: ParityStats;
-  interval: number;
-  tolerance: number;
+  timings(): Promise<FrameTimingSummary>;
 }
 
 /**
@@ -194,14 +158,14 @@ async function replayBytes(source: File | FileSystemFileHandle | Uint8Array): Pr
 }
 
 /**
- * The canvases a game draws to: Bevy's, which needs the build with its
- * renderer, and Pixi's, which draws the engine's draw list. Each is the same
- * size in device pixels.
+ * The canvases a game draws to, by the renderer that draws them: Pixi's,
+ * which draws the engine's draw list; Bevy's, which needs the build with its
+ * renderer; or both, the same size in device pixels, to compare.
  */
-export interface GameSurfaces {
-  bevy?: OffscreenCanvas;
-  pixi?: OffscreenCanvas;
-}
+export type GameSurfaces =
+  | { mode: "pixi"; pixi: OffscreenCanvas }
+  | { mode: "bevy"; bevy: OffscreenCanvas }
+  | { mode: "compare"; pixi: OffscreenCanvas; bevy: OffscreenCanvas };
 
 class WorkerInputBridge {
   private readonly reader: SharedCanvasInputReader;
@@ -373,12 +337,6 @@ export const selectBuild = async (build: EngineBuild): Promise<void> => {
   await selectEngineBuild(build);
 };
 
-/**
- * With both renderers drawing, a comparison at most every this many frames,
- * and only after the draw list changed.
- */
-const PARITY_INTERVAL = 30;
-
 export const createGame = async (
   surfaces: GameSurfaces,
   display: CanvasDisplay,
@@ -389,9 +347,6 @@ export const createGame = async (
   // The engine needs absolute URLs. Vite gives the assets root-relative paths,
   // so resolving them against this module uses only its origin.
   const assetConfig = resolveGameAssets(assetPaths, import.meta.url);
-  if (!surfaces.bevy && !surfaces.pixi) {
-    throw new Error("A game needs a canvas to draw to");
-  }
   // Pixi decodes the sheets and makes its renderer while the engine loads.
   let sheets: ReturnType<typeof loadSheets> | undefined;
   // `compared` keeps the drawing buffer, since comparing reads the canvas
@@ -406,42 +361,45 @@ export const createGame = async (
         preserveDrawingBuffer: compared,
       }),
     );
-  const [{ build, glue, memory }, pixi] = await Promise.all([
+  const comparing = surfaces.mode === "compare";
+  const [{ build, glue, memory }, pixi, parity] = await Promise.all([
     engine(),
-    surfaces.pixi && pixiBackend(surfaces.pixi, surfaces.bevy !== undefined),
+    surfaces.mode === "bevy" ? undefined : pixiBackend(surfaces.pixi, comparing),
+    // Only a game that compares loads the comparisons.
+    comparing ? import("./render/parity/control.ts") : undefined,
   ]);
-  let backend = pixi;
-  if (surfaces.bevy && build !== "bevy") {
+  let drawn = surfaces;
+  if (surfaces.mode !== "pixi" && build !== "bevy") {
     // The page asked for Bevy, but this build has no Bevy renderer: Pixi
     // draws on the canvas it was given, or alone when comparing.
     console.warn(`Bevy cannot draw with the ${build} build: Pixi draws instead`);
-    backend ??= await pixiBackend(surfaces.bevy, false);
-    surfaces = { pixi: surfaces.pixi ?? surfaces.bevy };
+    drawn = { mode: "pixi", pixi: surfaces.mode === "compare" ? surfaces.pixi : surfaces.bevy };
   }
-  const drawList = backend !== undefined;
-  if (drawList) assertNodeLayout(glue.drawNodeLayout());
+  const backend =
+    drawn.mode === "bevy" ? undefined : (pixi ?? (await pixiBackend(drawn.pixi, false)));
+  if (backend) assertNodeLayout(glue.drawNodeLayout());
 
   // With both renderers drawing, their frames can be compared, while the
   // page shows the board: from its first view until it is put away.
-  const monitor =
-    surfaces.bevy && surfaces.pixi
-      ? new ParityMonitor(canvasParitySource(surfaces.bevy, surfaces.pixi))
+  const comparison =
+    drawn.mode === "compare" && parity
+      ? parity.compareFrames(parity.canvasParitySource(drawn.bevy, drawn.pixi))
       : undefined;
   /**
    * A board is put away, or another starts loading: the page hides it. Called
    * once the engine has taken the board asked for: one it refuses leaves the
    * last board where it was, shown.
    */
-  const boardHidden = () => monitor?.hide();
+  const boardHidden = () => comparison?.hide();
 
   const events = new EventPost(onEvents);
   const app: BevyApp = new glue.BevyApp(
-    surfaces.bevy ?? null,
+    drawn.mode === "pixi" ? null : drawn.bevy,
     display,
     assetConfig,
-    { drawList },
+    { drawList: backend !== undefined },
     (event) => {
-      if (event.type === "BoardView") monitor?.show();
+      if (event.type === "BoardView") comparison?.show();
       events.post(event);
     },
   );
@@ -449,21 +407,13 @@ export const createGame = async (
     backend?.resize(width, height),
   );
 
-  const loop = new FrameLoop({
-    engine: app,
-    memory,
-    input: inputBridge,
-    presenter: backend && { backend, render: (now) => backend.render(now) },
+  const loop = new FrameLoop({ engine: app, memory, input: inputBridge, presenter: backend });
+  const debug = proxy<DebugTools>({
+    stepFrames: async (count, { frameTime } = {}) => loop.stepFrames(count, frameTime),
+    resume: async () => loop.resume(),
+    timings: async () => loop.timings.summary(),
   });
-
-  if (monitor) {
-    monitor.schedule.interval = PARITY_INTERVAL;
-    loop.onFrame((frame, { changed }) => monitor.onFrame(frame, changed));
-  }
-  const requireMonitor = () => {
-    if (!monitor) throw new Error("Comparing frames needs both renderers: ?renderer=compare");
-    return monitor;
-  };
+  const parityControl = comparison?.attach(loop) ?? null;
   loop.start();
 
   return proxy<GameInstance>({
@@ -525,81 +475,7 @@ export const createGame = async (
     },
     readEditorDocument: async (name: string, author: string) =>
       app.editor_document(name, author) as AwbrnMapDocument,
-    setFramesPaused: async (paused: boolean) => {
-      loop.setPaused(paused);
-    },
-    stepFrame: async () => {
-      loop.step();
-    },
-    setFrameTime: async (seconds: number | null) => {
-      loop.setFrameTime(seconds);
-    },
-    stepFrames: async (count: number, options: StepFramesOptions = {}) => {
-      if (!Number.isInteger(count) || count < 0) {
-        throw new RangeError(`Cannot step ${count} frames`);
-      }
-      const capture = options.capture === true ? {} : options.capture || undefined;
-      if (capture) requireMonitor();
-      const frameTime = options.frameTime ?? 1 / 60;
-      // Each step carries its frame time too, so another call setting the
-      // loop's meanwhile does not change this one's steps.
-      loop.pauseAt(frameTime);
-      const reports: ParityReport[] = [];
-      try {
-        for (let i = 0; i < count; i++) {
-          // Asked for as the step draws, so the report is of this step's frame
-          // whatever else draws one meanwhile.
-          let report: Promise<ParityReport> | undefined;
-          await loop.stepOnNextFrame({
-            frameTime,
-            before: capture && (() => (report = monitor!.capture(capture))),
-          });
-          if (report) reports.push(await report);
-        }
-      } catch (error) {
-        // The images of the steps compared so far go nowhere: closed here.
-        for (const image of reports.flatMap(reportImages)) image.close();
-        throw error;
-      }
-      return transfer(reports, reports.flatMap(reportImages));
-    },
-    resumeFrames: async () => {
-      loop.setFrameTime(null);
-      loop.setPaused(false);
-    },
-    frameTimings: async () => loop.timings.summary(),
-    parity: async () =>
-      monitor
-        ? {
-            latest: monitor.latest,
-            stats: monitor.stats,
-            interval: monitor.schedule.interval,
-            tolerance: monitor.tolerance,
-          }
-        : null,
-    captureParity: async (options: ParityCaptureOptions = {}, drawWhenPaused = true) => {
-      const parity = requireMonitor();
-      let report!: Promise<ParityReport>;
-      if (loop.paused && drawWhenPaused) {
-        // A frame of its own for the comparison, which does not move a
-        // paused game on.
-        await loop.stepOnNextFrame({
-          frameTime: 0,
-          before: () => (report = parity.capture(options)),
-        });
-      } else {
-        report = parity.capture(options);
-      }
-      const done = await report;
-      return transfer(done, reportImages(done));
-    },
-    setParityInterval: async (frames: number, tolerance?: number) => {
-      const parity = requireMonitor();
-      parity.schedule.interval = frames;
-      if (tolerance !== undefined) parity.tolerance = tolerance;
-    },
-    resetParityStats: async () => {
-      requireMonitor().resetStats();
-    },
+    debug: async () => debug,
+    parity: async () => parityControl,
   });
 };

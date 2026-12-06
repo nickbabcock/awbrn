@@ -29,19 +29,10 @@ import type {
   UnloadCommandRequested,
 } from "#/wasm/awbrn_wasm.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import type {
-  CanvasPoint,
-  GameSurfaces,
-  ParityStatus,
-  PlannerLuck,
-  StepFramesOptions,
-} from "./worker_module";
+import type { CanvasPoint, GameSurfaces, PlannerLuck } from "./worker_module";
 import { chooseRendererMode, engineBuildFor } from "./render/choose_renderer";
 import { lazyCompanion } from "./render/compare/lazy_companion";
 import type { CompareView } from "./render/compare/lazy_companion";
-import type { FrameTimingSummary } from "./render/frame_timings";
-import type { ParityCaptureOptions } from "./render/parity/capture";
-import type { ParityReport } from "./render/parity/schedule";
 import type { RendererMode } from "./render/renderer_mode";
 import { gameAssetPaths } from "./asset_manifest";
 import { useGameStore } from "./store";
@@ -49,6 +40,30 @@ import type { GameWorker } from "./worker_types";
 import { spawnGameWorker } from "./spawn_worker";
 
 type GameInstance = Awaited<ReturnType<GameWorker["createGame"]>>;
+
+/** Frame stepping and frame timings in the worker, for tools that drive the page. */
+export type GameDebug = Awaited<ReturnType<GameInstance["debug"]>>;
+
+/** The comparisons of a game that draws with both renderers. */
+export type GameParity = NonNullable<Awaited<ReturnType<GameInstance["parity"]>>>;
+
+/** The tools asked of one game, kept for as long as it lives. */
+interface GameTools {
+  readonly game: GameInstance;
+  debug?: Promise<GameDebug>;
+  parity?: Promise<GameParity | null>;
+}
+
+/** `asked`, kept as `tools[key]` only while it has not failed, so a failure is asked again. */
+function forgetOnFailure<K extends "debug" | "parity">(
+  tools: GameTools,
+  key: K,
+  asked: NonNullable<GameTools[K]>,
+): NonNullable<GameTools[K]> {
+  // Nothing asks again until this runs: `tools[key]` is still `asked`.
+  asked.catch(() => delete tools[key]);
+  return asked;
+}
 
 /** The speeds a viewer can choose, slowest first. */
 export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [1, 2, 4];
@@ -100,7 +115,7 @@ export class GameRunner {
       companion: () => {
         const load = this.options.compareView;
         if (this.rendererMode() !== "compare" || !load) return undefined;
-        return lazyCompanion((this.compareViewLoad ??= load()), () => this.game);
+        return lazyCompanion((this.compareViewLoad ??= load()), () => this.parityControl());
       },
     },
   );
@@ -112,6 +127,7 @@ export class GameRunner {
   private editorPalettes = new Map<string, Promise<EditorPalette>>();
   private createGamePromise: Promise<GameInstance> | undefined;
   private game: GameInstance | undefined;
+  private readonly gameTools = new WeakMap<GameInstance, GameTools>();
   /** Live updates held for a board still to load, each with the board's key. */
   private pendingLiveTransitions: { board: MatchBoardKey; transition: ObservedTransition }[] = [];
   /** Keep live updates behind the first match snapshot. */
@@ -196,10 +212,10 @@ export class GameRunner {
     const mode = this.rendererMode();
     const surfaces: GameSurfaces =
       mode === "bevy"
-        ? { bevy: offscreen }
-        : companion
-          ? { pixi: offscreen, bevy: companion.offscreen }
-          : { pixi: offscreen };
+        ? { mode, bevy: offscreen }
+        : mode === "compare" && companion
+          ? { mode, pixi: offscreen, bevy: companion.offscreen }
+          : { mode: "pixi", pixi: offscreen };
     if (import.meta.env.DEV || mode === "compare") this.installParity();
 
     void this.ensureGame(surfaces, size, transport.inputConfig, version).catch((error) => {
@@ -595,7 +611,7 @@ export class GameRunner {
         .createGame(
           transfer(
             surfaces,
-            [surfaces.bevy, surfaces.pixi].filter((canvas) => canvas !== undefined),
+            Object.values(surfaces).filter((value) => typeof value !== "string"),
           ),
           size,
           gameAssetPaths,
@@ -972,57 +988,28 @@ export class GameRunner {
   }
 
   /**
-   * Pause, fix the frame time (a 60th of a second unless given) and draw
-   * `count` frames, one per animation frame. With `capture`, each frame of
-   * a comparing game is compared, and the reports come back in order.
+   * Frame stepping and frame timings in the worker, for tools that drive the
+   * page: `__awbrnParity`, or a debugging API of one's own.
    */
-  async stepFrames(count: number, options?: StepFramesOptions): Promise<ParityReport[]> {
-    const game = await this.requireGame();
-    return game.stepFrames(count, options);
-  }
-
-  /** Run on the real clock again after {@link stepFrames}. */
-  async resumeFrames(): Promise<void> {
-    const game = await this.requireGame();
-    await game.resumeFrames();
-  }
-
-  /** How long recent frames took to update and to draw, in the worker. */
-  async frameTimings(): Promise<FrameTimingSummary> {
-    const game = await this.requireGame();
-    return game.frameTimings();
-  }
-
-  /** The last comparison of Bevy's frame with Pixi's, and the count so far. */
-  async parity(): Promise<ParityStatus | null> {
-    const game = await this.requireGame();
-    return game.parity();
+  async debug(): Promise<GameDebug> {
+    const tools = this.toolsOf(await this.requireGame());
+    return (tools.debug ??= forgetOnFailure(tools, "debug", tools.game.debug()));
   }
 
   /**
-   * Compare the next frame drawn, with the images `options` asks for. A
-   * paused game draws one for it unless `drawWhenPaused` is false.
+   * Comparing Bevy's frames with Pixi's, when both draw
+   * (`?renderer=compare`); null when only one renderer draws.
    */
-  async captureParity(
-    options?: ParityCaptureOptions,
-    drawWhenPaused?: boolean,
-  ): Promise<ParityReport> {
-    const game = await this.requireGame();
-    return game.captureParity(options, drawWhenPaused);
+  async parityControl(): Promise<GameParity | null> {
+    const tools = this.toolsOf(await this.requireGame());
+    return (tools.parity ??= forgetOnFailure(tools, "parity", tools.game.parity()));
   }
 
-  /**
-   * Compare a frame unasked at most every `frames` frames, once the draw list
-   * has changed, or only when asked for 0.
-   */
-  async setParityInterval(frames: number, tolerance?: number): Promise<void> {
-    const game = await this.requireGame();
-    await game.setParityInterval(frames, tolerance);
-  }
-
-  async resetParityStats(): Promise<void> {
-    const game = await this.requireGame();
-    await game.resetParityStats();
+  /** The tools asked of `game` so far; a game a renewed canvas makes asks again. */
+  private toolsOf(game: GameInstance): GameTools {
+    let tools = this.gameTools.get(game);
+    if (!tools) this.gameTools.set(game, (tools = { game }));
+    return tools;
   }
 
   private async requireGame(): Promise<GameInstance> {

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Renderer } from "pixi.js";
-import { Ticker, TilingSprite } from "pixi.js";
+import type { Renderer, WebGLRenderer } from "pixi.js";
+import { Texture, Ticker, TilingSprite } from "pixi.js";
 import { nodeView } from "../../../../test/draw_list_fixture.ts";
-import { DrawFlags, NODE_STRIDE, NodeWord } from "../draw_list/protocol.ts";
+import { linearTint } from "../draw_list/color.ts";
+import { DrawFlags, NODE_STRIDE, NodeWord, WHITE_TEXTURE } from "../draw_list/protocol.ts";
 import type { DrawTarget } from "../draw_list/protocol.ts";
 import { PixiBackend } from "./backend.ts";
 
@@ -44,28 +45,23 @@ function words(fields: Partial<Record<keyof typeof NodeWord, number[]>>): Uint32
   return u32;
 }
 
-function backend(maxTextureSize?: number) {
-  const MAX_TEXTURE_SIZE = 0x0d33;
-  const gl = maxTextureSize && {
-    MAX_TEXTURE_SIZE,
-    getParameter: (name: number) => (name === MAX_TEXTURE_SIZE ? maxTextureSize : undefined),
-  };
+function backend(maxTextureSize = 4096) {
   const renderer = {
     width: 64,
     height: 32,
-    gl,
     render: vi.fn(),
     resize: vi.fn(function (this: { width: number; height: number }, w: number, h: number) {
       this.width = w;
       this.height = h;
     }),
-  } as unknown as Renderer;
+  } as unknown as WebGLRenderer;
   const canvas = new EventTarget() as OffscreenCanvas;
   const pixi = new PixiBackend(renderer, {
     canvas,
     width: 64,
     height: 32,
     sheets: new Map(),
+    maxTextureSize,
   });
   pixi.registerTexturePixels(1, 32, 16, "nearest", new Uint8Array(32 * 16 * 4));
   return { pixi, renderer, canvas };
@@ -152,8 +148,7 @@ describe("PixiBackend", () => {
     const { pixi } = backend();
     pixi.upsertNode(0, node({ tint: [0.5, 1, 0, 0.25], texture: [1], flags: [VISIBLE] }));
     const view = pixi.nodeView(0)!;
-    // sRGB 0.5 is 0.214 in linear light: byte 55.
-    expect(view.tint).toBe(0x37ff00);
+    expect(view.tint).toBe(linearTint(0.5, 1, 0));
     expect(view.alpha).toBe(0.25);
   });
 
@@ -359,4 +354,127 @@ describe("PixiBackend", () => {
     expect(tiled.texture.label).not.toBe("color #0d0f14");
     expect(tiled.tint).not.toBe(0xffffff);
   });
+
+  it("draws the next board's flat colors from the palette, as the last's are gone", () => {
+    const { pixi } = backend();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Nodes in as many flat colors as the palette holds, then all but one
+      // gone and the rest drawn anew in others, as when one board follows
+      // another in a worker.
+      const draw = (board: number, count: number) => {
+        for (let i = 0; i < count; i++) {
+          const tint = [board / 4, (i >> 5) / 31, (i & 31) / 31, 1];
+          pixi.upsertNode(i, node({ tint, texture: [WHITE_TEXTURE], flags: [VISIBLE] }));
+        }
+        pixi.endFrame();
+      };
+      const paletted = (id: number) => pixi.nodeView(id)!.texture !== Texture.WHITE;
+      draw(0, 1024);
+      const kept = pixi.nodeView(1023)!.texture;
+      expect(paletted(1023)).toBe(true);
+      for (let i = 0; i < 1023; i++) pixi.removeNode(i);
+      draw(1, 1023);
+      expect(paletted(0) && paletted(1022)).toBe(true);
+      expect(pixi.nodeView(1023)!.texture).toBe(kept);
+      expect(kept.destroyed).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // Boards drawn one after another in one worker, their nodes added, hidden,
+  // recolored, made to tile or to draw a sheet, and removed at random. Every
+  // seed draws more colors over its boards than the palette holds; half draw
+  // more at once.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    "draws every flat color it is asked for from a live texel, frame after frame (seed %i)",
+    (seed) => {
+      const random = mulberry32(seed);
+      const pick = (n: number) => Math.floor(random() * n);
+      const crowded = seed % 2 === 0;
+      const ids = crowded ? 2200 : 700;
+      const colors = Array.from({ length: crowded ? 6000 : 3000 }, () => [
+        pick(256),
+        pick(256),
+        pick(256),
+      ]);
+      type Drawn = { kind: "flat" | "tiled" | "sheet"; color: number[]; visible: boolean };
+      const live = new Map<number, Drawn>();
+      const { pixi } = backend();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        for (let frame = 0; frame < 120; frame++) {
+          if (frame % 15 === 0) {
+            // The next board: the last one's nodes go.
+            for (const id of live.keys()) pixi.removeNode(id);
+            live.clear();
+          }
+          for (let op = 0; op < (frame % 15 === 0 ? ids : 150); op++) {
+            const id = pick(ids);
+            const roll = random();
+            if (roll < 0.1) {
+              pixi.removeNode(id);
+              live.delete(id);
+              continue;
+            }
+            const kind = roll < 0.75 ? "flat" : roll < 0.87 ? "tiled" : "sheet";
+            const color = colors[pick(colors.length)]!;
+            const visible = random() > 0.15;
+            const flags = (visible ? VISIBLE : 0) | (kind === "tiled" ? TILE_X : 0);
+            const texture = kind === "sheet" ? 1 : WHITE_TEXTURE;
+            const tint = [...color.map((c) => c / 255), 1];
+            pixi.upsertNode(id, node({ tint, texture: [texture], flags: [flags] }));
+            const before = live.get(id);
+            // A node hidden keeps drawing what it last drew, unseen.
+            if (visible || !before) live.set(id, { kind, color, visible });
+            else live.set(id, { ...before, visible: false });
+          }
+          pixi.endFrame();
+
+          const wrong: string[] = [];
+          for (const [id, drawn] of live) {
+            const view = pixi.nodeView(id);
+            if (!view) {
+              if (drawn.visible) wrong.push(`${id} is not drawn`);
+              continue;
+            }
+            if (view.texture.destroyed) wrong.push(`${id} draws a destroyed texture`);
+            if (!drawn.visible || drawn.kind !== "flat") continue;
+            const [r, g, b] = drawn.color as [number, number, number];
+            if (view.texture === Texture.WHITE) {
+              // A board that fits the palette draws every flat color from it.
+              if (!crowded) wrong.push(`${id} is tinted, not paletted`);
+              if (view.tint !== linearTint(r / 255, g / 255, b / 255)) wrong.push(`${id}'s tint`);
+              continue;
+            }
+            const { source, frame: at } = view.texture;
+            const texels = source.resource as Uint8Array;
+            const i = (at.y * source.width + at.x) * 4;
+            const texel = [...texels.subarray(i, i + 4)];
+            if (`${texel}` !== `${[r, g, b, 255]}`)
+              wrong.push(`${id}: ${texel} for ${drawn.color}`);
+          }
+          expect(wrong, `frame ${frame}`).toEqual([]);
+        }
+        // A board of more colors than the palette holds falls back to tints.
+        expect(warn.mock.calls.length).toBe(crowded ? 1 : 0);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 });
+
+/** A small seeded random number generator, for repeatable fuzzing. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}

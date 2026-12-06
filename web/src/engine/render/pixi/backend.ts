@@ -13,7 +13,6 @@ import {
   WebGLRenderer,
   WebWorkerAdapter,
 } from "pixi.js";
-import type { Renderer } from "pixi.js";
 import type { DrawBackend } from "../draw_list/applier.ts";
 import { linearTint } from "../draw_list/color.ts";
 import { nodeMatrix, tiledNode } from "../draw_list/geometry.ts";
@@ -52,12 +51,6 @@ const TILES = DrawFlags.TILE_X | DrawFlags.TILE_Y;
  * either way.
  */
 const SHOW_AFTER_CHANGE = 1000;
-
-/** The widest texture `renderer` takes, or no limit for a stand-in without WebGL. */
-function maxTextureSize(renderer: Renderer): number {
-  const { gl } = renderer as Partial<WebGLRenderer>;
-  return gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : Infinity;
-}
 
 /** A node as Pixi draws it. */
 interface NodeEntry {
@@ -151,6 +144,12 @@ export interface PixiBackendOptions {
   preserveDrawingBuffer?: boolean;
 }
 
+/** What a backend is made with, given the renderer `create` made. */
+export interface PixiBackendSetup extends Omit<PixiBackendOptions, "preserveDrawingBuffer"> {
+  /** The widest texture the renderer takes, which bounds a prescaled target. */
+  maxTextureSize: number;
+}
+
 export class PixiBackend implements DrawBackend {
   readonly #textures: TextureRegistry;
   /** The colors of the nodes that draw the white texture. */
@@ -202,12 +201,12 @@ export class PixiBackend implements DrawBackend {
    * own: `create` makes both, and tests pass stand-ins.
    */
   constructor(
-    readonly renderer: Renderer,
-    options: Omit<PixiBackendOptions, "preserveDrawingBuffer">,
+    readonly renderer: WebGLRenderer,
+    options: PixiBackendSetup,
   ) {
     this.#textures = new TextureRegistry(options.sheets);
     this.#presenter = new LinearPresenter(renderer, options.width, options.height);
-    this.#maxTextureSize = maxTextureSize(renderer);
+    this.#maxTextureSize = options.maxTextureSize;
     this.#world.addChild(this.#opaque.container, this.#transparent.container);
     this.#root.addChild(this.#world);
     // Pixi restores its own context and uploads its textures again; the
@@ -250,7 +249,9 @@ export class PixiBackend implements DrawBackend {
       renderer.destroy();
       throw new Error(`Pixi needs WebGL2 to draw the board, and got WebGL1`);
     }
-    return new PixiBackend(renderer, options);
+    const { gl } = renderer;
+    const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    return new PixiBackend(renderer, { ...options, maxTextureSize });
   }
 
   reset(): void {
@@ -303,7 +304,7 @@ export class PixiBackend implements DrawBackend {
     // tiles: a tiling sprite repeats the whole of its texture's source.
     const color =
       node.texture === WHITE_TEXTURE && !tiled
-        ? this.#palette.get(node.tintR, node.tintG, node.tintB)
+        ? this.#palette.get(node.tintR, node.tintG, node.tintB, this.#colorsDrawn)
         : undefined;
     const texture =
       node.texture === WHITE_TEXTURE
@@ -483,6 +484,10 @@ export class PixiBackend implements DrawBackend {
   nodeView(id: number): Sprite | TilingSprite | undefined {
     return this.#nodes[id]?.view;
   }
+
+  /** The palette's colors the nodes draw, for a full palette to keep. */
+  readonly #colorsDrawn = () =>
+    this.#nodes.flatMap((entry) => (entry?.paletted ? [entry.view.texture] : []));
 
   readonly #onRestored = () => {
     this.#dirty = true;

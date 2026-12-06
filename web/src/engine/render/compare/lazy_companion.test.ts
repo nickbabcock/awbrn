@@ -28,7 +28,7 @@ function setup(activeElement?: FakeElement) {
   const makeView = vi.fn(() => ({ frame, dispose })) as unknown as CompareView;
   let resolve!: (view: CompareView) => void;
   const load = new Promise<CompareView>((r) => (resolve = r));
-  const layout = lazyCompanion(load, () => undefined);
+  const layout = lazyCompanion(load, async () => null);
   const slot = layout.frame(
     primary as unknown as HTMLCanvasElement,
     companion as unknown as HTMLCanvasElement,

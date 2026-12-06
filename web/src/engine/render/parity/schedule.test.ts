@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  ParitySchedule,
-  countReport,
-  emptyParityStats,
-  parityReport,
-  withoutImages,
-} from "./schedule.ts";
+import { ParitySchedule, countReport, emptyParityStats, parityReport } from "./schedule.ts";
 
 describe("ParitySchedule", () => {
   it("compares only when asked, with no interval", () => {
@@ -73,21 +67,6 @@ describe("parity reports", () => {
     const report = parityReport(7, 10, 8, 2, diff, 4.5);
     expect(report).toEqual({ frame: 7, width: 10, height: 8, tolerance: 2, elapsed: 4.5, ...diff });
     expect(report.bounds).not.toBe(diff.bounds);
-  });
-
-  it("drops images", () => {
-    const image = {} as ImageBitmap;
-    const report = {
-      ...parityReport(1, 1, 1, 2, diff, 0),
-      heatmap: image,
-      bevy: image,
-      pixi: image,
-    };
-    const bare = withoutImages(report);
-    expect(bare).not.toHaveProperty("heatmap");
-    expect(bare).not.toHaveProperty("bevy");
-    expect(bare).not.toHaveProperty("pixi");
-    expect(bare.differing).toBe(3);
   });
 
   it("counts frames over the tolerance and keeps the worst", () => {

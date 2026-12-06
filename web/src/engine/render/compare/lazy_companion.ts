@@ -9,12 +9,16 @@
 import type { CanvasCourierCompanion } from "#/canvas_courier/index.ts";
 import type { CompareParity } from "./presets.ts";
 
-/** Lays out Bevy's canvas beside Pixi's, reading the comparisons from `game`. */
-export type CompareView = (game: () => CompareParity | undefined) => CanvasCourierCompanion;
+/**
+ * Lays out Bevy's canvas beside Pixi's, reading the comparisons from
+ * `parity`, which fails until the game is made and gives null for a game
+ * that does not compare.
+ */
+export type CompareView = (parity: () => Promise<CompareParity | null>) => CanvasCourierCompanion;
 
 export function lazyCompanion(
   load: Promise<CompareView>,
-  game: () => CompareParity | undefined,
+  parity: () => Promise<CompareParity | null>,
 ): CanvasCourierCompanion {
   let disposed = false;
   let view: CanvasCourierCompanion | undefined;
@@ -28,7 +32,7 @@ export function lazyCompanion(
       load.then(
         (makeView) => {
           if (disposed) return;
-          view = makeView(game);
+          view = makeView(parity);
           const refocus = primary === document.activeElement;
           slot.replaceChildren(view.frame(primary, companion));
           if (refocus) primary.focus({ preventScroll: true });

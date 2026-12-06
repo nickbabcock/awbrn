@@ -1235,7 +1235,8 @@ fn a_spent_cargos_drop_ghost_is_drawn_ready() {
 
 /// With its orders open, a moved unit is drawn where it is going over the
 /// units, and where it stood: one unit, moved, in the list both renderers
-/// draw. Put back, it is drawn solid where it stands. How faint each is,
+/// draw. The cargo it aims to put down stands over the units as well. Put
+/// back, it is drawn solid where it stands. How faint each is,
 /// `planner_drop_aim` and the ghost's own tests pin.
 #[test]
 fn a_unit_with_its_orders_open_is_drawn_moved() {
@@ -1259,8 +1260,16 @@ fn a_unit_with_its_orders_open_is_drawn_moved() {
         .query_filtered::<Entity, (With<Unit>, Without<ChildOf>)>()
         .iter(app.world())
         .collect::<Vec<_>>();
+    // The cargo it is about to put down stands over them too.
+    let dropped = (app.world_mut())
+        .query_filtered::<Entity, (With<DropAimGhost>, With<Children>)>()
+        .single(app.world())
+        .expect("a ghost of the cargo");
+    let dropped = draw_list::node(&app, dropped);
     for unit in units {
-        assert!(moved.z > draw_list::node(&app, unit).z, "over every unit");
+        let z = draw_list::node(&app, unit).z;
+        assert!(moved.z > z, "over every unit");
+        assert!(dropped.z > z, "the cargo over every unit");
     }
 
     (app.world_mut()).write_message(UnitActionDismissed(Dismissal::Close));

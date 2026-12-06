@@ -76,11 +76,29 @@ export interface ParityReport extends FrameDiff {
   tolerance: number;
   /** Milliseconds from the frame to the finished comparison. */
   elapsed: number;
+}
+
+/**
+ * The images a comparison kept. They are owned by whoever is given them, who
+ * closes them or sends them on.
+ */
+export interface ParityImageSet {
   /** Each differing pixel, yellow (slight) to red, over transparency. */
   heatmap?: ImageBitmap;
   /** What each renderer drew. */
   bevy?: ImageBitmap;
   pixi?: ImageBitmap;
+}
+
+/** One comparison asked for: how the frames compared, and the images asked of it. */
+export interface ParityCapture {
+  report: ParityReport;
+  images?: ParityImageSet;
+}
+
+/** The images `capture` holds, to close or to send rather than copy. */
+export function captureImages({ images }: ParityCapture): ImageBitmap[] {
+  return images ? Object.values(images).filter((image) => image !== undefined) : [];
 }
 
 /** Every comparison made so far, in brief. */
@@ -126,10 +144,9 @@ export function parityReport(
   };
 }
 
-/** `report` without its images, which are kept by whoever asked for them. */
-export function withoutImages(report: ParityReport): ParityReport {
-  const { heatmap: _heatmap, bevy: _bevy, pixi: _pixi, ...rest } = report;
-  return { ...rest, bounds: rest.bounds && { ...rest.bounds } };
+/** A copy of `report`, which its owner may change freely. */
+export function copyReport(report: ParityReport): ParityReport {
+  return { ...report, bounds: report.bounds && { ...report.bounds } };
 }
 
 /** `stats` with `report` counted. */

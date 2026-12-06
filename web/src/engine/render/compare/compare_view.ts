@@ -178,7 +178,9 @@ const REFRESH_MS = 400;
  * Lays out the canvases of a comparing game: the host's first (Pixi's,
  * which takes input) and its companion (Bevy's).
  */
-export function compareCompanion(game: () => CompareParity | undefined): CanvasCourierCompanion {
+export function compareCompanion(
+  comparison: () => Promise<CompareParity | null>,
+): CanvasCourierCompanion {
   let preset = readStoredPreset();
   let wipe = 50;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -281,14 +283,21 @@ export function compareCompanion(game: () => CompareParity | undefined): CanvasC
   }
 
   async function refresh(): Promise<void> {
-    const parity = game();
-    if (!parity || !frame.isConnected) return;
+    if (!frame.isConnected) return;
+    let parity: CompareParity | null;
+    try {
+      parity = await comparison();
+    } catch {
+      // The game is not ready yet, or is going away.
+      return;
+    }
+    if (!parity) return;
     if (preset === "heatmap" && !capturing) void refreshHeatmap(parity);
     if (reading) return;
     reading = true;
     try {
-      const status = await parity.parity();
-      readout.textContent = describeParity(status?.latest ?? null, status?.stats ?? null);
+      const { latest, stats } = await parity.status();
+      readout.textContent = describeParity(latest, stats);
     } catch {
       // The game is not ready yet, or is going away.
     } finally {
@@ -300,18 +309,19 @@ export function compareCompanion(game: () => CompareParity | undefined): CanvasC
     capturing = true;
     try {
       // A paused game is left alone: the heatmap waits for its next frame.
-      const report = await parity.captureParity({ heatmap: true }, false);
-      if (report.heatmap && preset === "heatmap") {
-        heat.width = report.heatmap.width;
-        heat.height = report.heatmap.height;
-        heatContext?.transferFromImageBitmap(report.heatmap);
+      const { images } = await parity.capture({ heatmap: true, drawWhenPaused: false });
+      const heatmap = images?.heatmap;
+      if (heatmap && preset === "heatmap") {
+        heat.width = heatmap.width;
+        heat.height = heatmap.height;
+        heatContext?.transferFromImageBitmap(heatmap);
         if (!heatShown) {
           heatShown = true;
           layout();
         }
       } else {
         // The preset left the heatmap while the capture waited.
-        report.heatmap?.close();
+        heatmap?.close();
       }
     } catch {
       // The game is not ready yet, or is going away.

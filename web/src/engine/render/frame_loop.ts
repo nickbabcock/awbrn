@@ -35,8 +35,7 @@ interface Step extends StepOptions {
 }
 
 /** A renderer drawing from the draw list, outside Bevy. */
-export interface FramePresenter {
-  backend: DrawBackend;
+export interface FramePresenter extends DrawBackend {
   /** Shows what was applied this frame, which started at `now` (ms). */
   render(now: number): void;
 }
@@ -128,9 +127,7 @@ export class FrameLoop {
     if (presenter) {
       // Applied before anything else calls into the app, which may move the
       // nodes the drain points at.
-      const drain = this.#engine.drain_draw_list();
-      changed = drain.changes.length > 0 || drain.changedLen > 0;
-      applyDrawFrame(drain, this.#memory, presenter.backend);
+      changed = applyDrawFrame(this.#engine.drain_draw_list(), this.#memory, presenter);
       presenter.render(start);
     }
     this.timings.record(start, updated - start, presenter ? this.#now() - updated : 0);
@@ -162,7 +159,7 @@ export class FrameLoop {
 
   /**
    * Stops advancing on animation frames, with input still read, or starts
-   * again. `step` draws one frame while paused.
+   * again. A step draws one frame while paused.
    */
   setPaused(paused: boolean): void {
     this.#paused = paused;
@@ -184,14 +181,10 @@ export class FrameLoop {
     return this.#frameTime;
   }
 
-  step(): void {
-    this.drawFrame();
-  }
-
   /**
    * Draws a frame on the next animation frame, paused or not, and settles
-   * with its count. Unlike `step`, the frame is shown before the next one
-   * is drawn, as it would be running. A `frameTime` applies to that frame
+   * with its count. Unlike `drawFrame`, the frame is shown before the next
+   * one is drawn, as it would be running. A `frameTime` applies to that frame
    * alone, so steps asked for at once cannot undo each other's. Rejects if
    * the frame could not be drawn, as when the engine refuses its frame time.
    */
@@ -202,13 +195,51 @@ export class FrameLoop {
   /**
    * Pauses, every frame moving the game on by `frameTime` seconds, for
    * stepping: the steps' frames, and any other drawn while paused, such as a
-   * jump shown at once or a `step`, so a stepped game moves only by whole
+   * jump shown at once, so a stepped game moves only by whole
    * frame times. Lasts until `setFrameTime(null)`. Throws, changing nothing,
    * when the engine refuses the frame time.
    */
   pauseAt(frameTime: number): void {
     this.setFrameTime(frameTime);
     this.setPaused(true);
+  }
+
+  /**
+   * Pauses at `frameTime` seconds a frame (a 60th unless given) and draws
+   * `count` frames, one per animation frame, as {@link pauseAt} and
+   * {@link stepOnNextFrame} do. `each` runs just before each frame is drawn,
+   * as a step's `before`, and what it returns is waited for before the next
+   * step is asked for. Lasts until {@link resume}. A step that fails rejects
+   * at once: what `each` started for it is left to settle on its own, and
+   * its failure, if it fails, is not reported.
+   */
+  async stepFrames(
+    count: number,
+    frameTime = 1 / 60,
+    each?: () => Promise<unknown> | undefined,
+  ): Promise<void> {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new RangeError(`Cannot step ${count} frames`);
+    }
+    // Each step carries its frame time too, so another call setting the
+    // loop's meanwhile does not change this one's steps.
+    this.pauseAt(frameTime);
+    for (let i = 0; i < count; i++) {
+      let pending: Promise<unknown> | undefined;
+      try {
+        await this.stepOnNextFrame({ frameTime, before: each && (() => (pending = each())) });
+      } catch (error) {
+        pending?.catch(() => {});
+        throw error;
+      }
+      await pending;
+    }
+  }
+
+  /** Runs on animation frames again, on the real clock, after stepping. */
+  resume(): void {
+    this.setFrameTime(null);
+    this.setPaused(false);
   }
 
   #drawStep(step: Step): void {

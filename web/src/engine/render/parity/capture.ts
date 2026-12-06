@@ -5,12 +5,12 @@
 import { diffFrames } from "./diff.ts";
 import {
   ParitySchedule,
+  copyReport,
   countReport,
   emptyParityStats,
   parityReport,
-  withoutImages,
 } from "./schedule.ts";
-import type { ParityReport, ParityStats } from "./schedule.ts";
+import type { ParityCapture, ParityImageSet, ParityReport, ParityStats } from "./schedule.ts";
 
 /** Which images a comparison keeps: always, only for a frame over the tolerance, or none. */
 export type ParityImages = boolean | "over";
@@ -87,7 +87,7 @@ interface Waiting {
    * deadline unless a frame of the board, shown again, answers it first.
    */
   waitedHidden: boolean;
-  resolve: (report: ParityReport) => void;
+  resolve: (capture: ParityCapture) => void;
   reject: (error: unknown) => void;
 }
 
@@ -138,9 +138,9 @@ export class ParityMonitor {
     this.#tolerance = tolerance;
   }
 
-  /** The last comparison, without its images. */
+  /** The last comparison. */
   get latest(): ParityReport | null {
-    return this.#latest && withoutImages(this.#latest);
+    return this.#latest && copyReport(this.#latest);
   }
 
   get stats(): ParityStats {
@@ -173,8 +173,8 @@ export class ParityMonitor {
    * frame drawn once it is shown; refused if that is not within
    * {@link NOT_DRAWN_MS}.
    */
-  capture(options: ParityCaptureOptions = {}): Promise<ParityReport> {
-    const called = new Promise<ParityReport>((resolve, reject) =>
+  capture(options: ParityCaptureOptions = {}): Promise<ParityCapture> {
+    const called = new Promise<ParityCapture>((resolve, reject) =>
       this.#waiting.push({
         options,
         resolve,
@@ -259,23 +259,25 @@ export class ParityMonitor {
         const over = report.differing > 0;
         const wants = (images: ParityImages | undefined) =>
           images === true || (images === "over" && over);
-        const result = { ...report, bounds: report.bounds && { ...report.bounds } };
+        const images: ParityImageSet = {};
         if (wants(options.heatmap)) {
           const heat = new Uint8ClampedArray(width * height * 4);
           diffFrames(a, b, width, height, { tolerance: report.tolerance, heatmap: heat });
-          result.heatmap = await this.source.image(heat, width, height);
+          images.heatmap = await this.source.image(heat, width, height);
         }
         // The first caller asking for the frames is given them, and each
         // other a copy of its own: whoever has them may close them or send
         // them on.
         if (wants(options.frames) && !kept) {
-          result.bevy = bevy;
-          result.pixi = pixi;
+          images.bevy = bevy;
+          images.pixi = pixi;
           kept = true;
         } else if (wants(options.frames)) {
-          result.bevy = await this.source.image(a, width, height);
-          result.pixi = await this.source.image(b, width, height);
+          images.bevy = await this.source.image(a, width, height);
+          images.pixi = await this.source.image(b, width, height);
         }
+        const result: ParityCapture = { report: copyReport(report) };
+        if (images.heatmap || images.bevy) result.images = images;
         resolve(result);
       }
       if (!kept) {

@@ -4,9 +4,8 @@ import { ModelBackend } from "./draw_list/applier.ts";
 import type { DrawListFrame } from "./draw_list/protocol.ts";
 import { FrameLoop } from "./frame_loop.ts";
 
-function harness({ presenter = true } = {}) {
+function harness({ presenter = true, frames = editorFixture.frames.map(fixtureDrain) } = {}) {
   const calls: string[] = [];
-  const frames = editorFixture.frames.map(fixtureDrain);
   let next = 0;
   const memory = { buffer: new ArrayBuffer(0) };
   const frameTimes: (number | undefined)[] = [];
@@ -32,12 +31,12 @@ function harness({ presenter = true } = {}) {
     shouldUpdate: () => visible,
   };
   const ticks: (() => void)[] = [];
-  const model = new ModelBackend();
+  const model = Object.assign(new ModelBackend(), { render: () => calls.push("render") });
   const loop = new FrameLoop({
     engine,
     memory,
     input,
-    presenter: presenter ? { backend: model, render: () => calls.push("render") } : undefined,
+    presenter: presenter ? model : undefined,
     requestFrame: (callback) => ticks.push(callback),
   });
   const tick = () => ticks.shift()!();
@@ -50,6 +49,9 @@ function harness({ presenter = true } = {}) {
     hide: (hidden: boolean) => (visible = !hidden),
   };
 }
+
+/** Lets the promises a frame settled run on. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("FrameLoop", () => {
   it("reads input, updates, applies the drain and shows it, each animation frame", () => {
@@ -90,7 +92,7 @@ describe("FrameLoop", () => {
     loop.setPaused(true);
     tick();
     expect(calls).toEqual(["input", "input"]);
-    loop.step();
+    loop.drawFrame();
     expect(calls.slice(2, 4)).toEqual(["update@clock", "drain"]);
   });
 
@@ -132,12 +134,14 @@ describe("FrameLoop", () => {
   });
 
   it("tells listeners whether the drain held anything new", () => {
-    const { loop, tick } = harness();
+    const quiet = fixtureDrain({ changes: [], changed: [], nodes: [] });
+    const { loop, tick } = harness({ frames: [fixtureDrain(editorFixture.frames[0]!), quiet] });
     const changed: boolean[] = [];
     loop.onFrame((_, info) => changed.push(info.changed));
     loop.start();
     tick();
-    expect(changed).toEqual([true]);
+    tick();
+    expect(changed).toEqual([true, false]);
   });
 
   it("steps a paused loop on the next animation frame, and times its frames", async () => {
@@ -244,6 +248,41 @@ describe("FrameLoop", () => {
     expect(calls).toEqual(["input"]);
   });
 
+  it("steps a count of frames, each once what it was asked to do is done, then resumes", async () => {
+    const { loop, calls, tick } = harness();
+    loop.start();
+    await expect(loop.stepFrames(1.5)).rejects.toThrow(RangeError);
+    expect(loop.paused).toBe(false);
+
+    const before: number[] = [];
+    let done!: () => void;
+    const stepping = loop.stepFrames(2, 1 / 30, () => {
+      before.push(loop.frames);
+      return new Promise<void>((resolve) => (done = resolve));
+    });
+    expect(loop.paused).toBe(true);
+    tick();
+    // The next step waits on what the first was asked to do.
+    await settle();
+    tick();
+    expect(loop.frames).toBe(1);
+    done();
+    await settle();
+    tick();
+    done();
+    await stepping;
+    expect(before).toEqual([0, 1]);
+    expect(calls.filter((call) => call.startsWith("update"))).toEqual([
+      `update@${1 / 30}`,
+      `update@${1 / 30}`,
+    ]);
+
+    loop.resume();
+    tick();
+    expect(calls.filter((call) => call.startsWith("update")).at(-1)).toBe("update@clock");
+    expect(loop.frames).toBe(3);
+  });
+
   it("pauses at a frame time that every frame drawn meanwhile moves by", async () => {
     const { loop, calls, tick } = harness();
     loop.start();
@@ -260,7 +299,7 @@ describe("FrameLoop", () => {
     const jumped = loop.nextFrame();
     loop.flushAwaiting();
     await jumped;
-    loop.step();
+    loop.drawFrame();
     tick();
     expect(calls.filter((call) => call.startsWith("update"))).toEqual([
       `update@${1 / 60}`,
@@ -268,5 +307,19 @@ describe("FrameLoop", () => {
       `update@${1 / 60}`,
     ]);
     expect(loop.frames).toBe(3);
+  });
+
+  it("rejects a step that fails, leaving what it started to settle unreported", async () => {
+    const { loop, tick } = harness();
+    loop.start();
+    loop.drawFrame = () => {
+      throw new Error("lost context");
+    };
+    let fail!: (error: Error) => void;
+    const stepping = loop.stepFrames(2, 1 / 60, () => new Promise((_, reject) => (fail = reject)));
+    tick();
+    await expect(stepping).rejects.toThrow("lost context");
+    fail(new Error("no comparison"));
+    await settle();
   });
 });

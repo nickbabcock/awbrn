@@ -36,12 +36,40 @@ describe("installParityGlobal", () => {
     const bevy = image();
     const pixi = image();
     const runner = {
-      captureParity: async () => ({ frame: 1, bevy, pixi }),
+      parityControl: async () => ({
+        capture: async () => ({ report: { frame: 1 }, images: { bevy, pixi } }),
+      }),
     } as unknown as GameRunner;
     const uninstall = installParityGlobal(runner);
     await expect(window.__awbrnParity!.capture({ frames: true })).rejects.toThrow("no PNG");
     expect(bevy.close).toHaveBeenCalledOnce();
     expect(pixi.close).toHaveBeenCalledOnce();
+    uninstall();
+  });
+
+  it("steps with the debug tools, and compares only a game that compares", async () => {
+    vi.stubGlobal("window", {});
+    const debug = { stepFrames: vi.fn(async () => {}) };
+    const report = { frame: 3, differing: 0 };
+    const parity = { stepAndCapture: vi.fn(async () => [{ report }]) };
+    let comparing = true;
+    const runner = {
+      debug: async () => debug,
+      parityControl: async () => (comparing ? parity : null),
+    } as unknown as GameRunner;
+    const uninstall = installParityGlobal(runner);
+    const api = window.__awbrnParity!;
+
+    await expect(api.stepFrames(2, { frameTime: 0.5 })).resolves.toEqual([]);
+    expect(debug.stepFrames).toHaveBeenCalledWith(2, { frameTime: 0.5 });
+    await expect(api.stepFrames(1, { capture: { heatmap: "over" } })).resolves.toEqual([report]);
+    expect(parity.stepAndCapture).toHaveBeenCalledWith(1, { heatmap: "over" });
+    expect(debug.stepFrames).toHaveBeenCalledOnce();
+
+    comparing = false;
+    await expect(api.parity()).resolves.toBeNull();
+    await expect(api.stepFrames(1, { capture: true })).rejects.toThrow("?renderer=compare");
+    expect(parity.stepAndCapture).toHaveBeenCalledOnce();
     uninstall();
   });
 });
