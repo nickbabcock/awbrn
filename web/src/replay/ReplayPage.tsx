@@ -55,6 +55,9 @@ async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
 /** The replay viewer for an AWBW .zip or AWBRN .json archive, read on this device. */
 export function ReplayPage() {
   const playerRoster = useGameStore((state) => state.playerRoster);
+  // The archive was read, but its board could not be loaded: no board opens
+  // to show the replay on, so the file's own notice says why.
+  const boardFailure = useGameStore((state) => state.boardFailure);
   const boardMap = useBoardMap();
   const isFogged = useGameStore((state) => state.replayFog);
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
@@ -85,6 +88,8 @@ export function ReplayPage() {
     if (!file) return;
     gameActions.setPlayerRoster(null);
     setReplayError(null);
+    // A failure of the last file's board is not this file's.
+    gameActions.forgetBoardFailure();
     setPlannerFile(null);
     const choice = ++fileChoices.current;
     // A file chosen while an archive loads takes the page over; the archive
@@ -303,10 +308,10 @@ export function ReplayPage() {
           xstyle={styles.column}
         />
       ) : null}
-      {replayError ? (
+      {(replayError ?? boardFailure) ? (
         <ProblemBanner
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
-          description={replayError}
+          description={replayError ?? boardFailure}
           title="The replay could not be read"
           xstyle={styles.column}
         />

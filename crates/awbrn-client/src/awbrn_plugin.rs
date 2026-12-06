@@ -5,30 +5,25 @@
 //!     [*] --> Menu
 //!
 //!     state AppState {
-//!         Menu --> Loading : ReplayToLoad resource<br/>or PendingGameStart resource
-//!         Loading --> InGame : LoadingState Complete
-//!         InGame --> Menu : User action
-//!
-//!         state Loading {
-//!             [*] --> LoadingReplay : Replay mode
-//!             [*] --> LoadingAssets : Game mode or<br/>after replay parsed
-//!             LoadingReplay --> LoadingAssets : Replay parsed<br/>map loading starts
-//!             LoadingAssets --> Complete : Map loaded
-//!             Complete --> [*] : Transition to InGame
-//!         }
+//!         Menu --> Loading : BoardRequest
+//!         InGame --> Loading : BoardRequest
+//!         Loading --> Loading : BoardRequest
+//!         Loading --> InGame : Board loaded<br/>(built as it is entered)
+//!         InGame --> Menu : BoardRequest Leave
+//!         Loading --> Menu : BoardRequest Leave,<br/>or the board failed to load
 //!     }
 //!
 //!     state GameMode {
-//!         None --> Replay : ReplayToLoad resource
-//!         None --> Game : PendingGameStart resource
-//!         Replay --> None : Reset
-//!         Game --> None : Reset
+//!         None --> Replay : Replay requested
+//!         None --> Game : Match, planner or map requested
+//!         None --> Editor : Editor requested
 //!     }
 //!
-//!     note right of GameMode : Independent state<br/>determines active systems<br/>in InGame
+//!     note right of GameMode : Independent state, set by each request<br/>and never put back to None;<br/>determines active systems in InGame
 //! ```
 
-use crate::core::{GameMode, LoadingState};
+use crate::core::board_scope::BoardEnter;
+use crate::core::{AppState, GameMode};
 use crate::features::event_bus;
 use crate::loading::{
     DefaultStaticAssetPathResolver, LoadingPlugin, MapAssetPathResolver, StaticAssetPathResolver,
@@ -103,28 +98,20 @@ impl Plugin for AwbrnPlugin {
             crate::bevy_adapter::BevyAdapterPlugin,
         ));
 
-        // Cross-plugin OnEnter(Complete) scheduling
+        // The board is built as the game is entered, in the frame its load
+        // completes, across plugins.
         app.add_systems(
-            OnEnter(LoadingState::Complete),
-            event_bus::emit_map_dimensions
-                .run_if(resource_exists::<event_bus::EventSink<event_bus::MapDimensions>>),
-        );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::features::input::spawn_tile_cursor,
-        );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::modes::replay::bootstrap::initialize_loaded_replay_world
-                .run_if(in_state(GameMode::Replay)),
-        );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
-        );
-        app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::modes::editor::initialize_editor_world.run_if(in_state(GameMode::Editor)),
+            OnEnter(AppState::InGame),
+            (
+                event_bus::emit_map_dimensions
+                    .run_if(resource_exists::<event_bus::EventSink<event_bus::MapDimensions>>),
+                crate::features::input::spawn_tile_cursor,
+                crate::modes::replay::bootstrap::initialize_loaded_replay_world
+                    .run_if(in_state(GameMode::Replay)),
+                crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
+                crate::modes::editor::initialize_editor_world.run_if(in_state(GameMode::Editor)),
+            )
+                .in_set(BoardEnter::Build),
         );
     }
 }

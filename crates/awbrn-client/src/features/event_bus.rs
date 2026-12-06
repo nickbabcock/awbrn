@@ -732,6 +732,33 @@ pub struct MapDimensions {
     pub height: f32,
 }
 
+/// A board is on screen: the first word of it, before anything it says.
+///
+/// `generation` is the host's own number for the request the board was
+/// loaded for, said back: every event after this one, until the next board
+/// opens, is this board's. A host that has asked for a board since can drop
+/// them, as they are of a board it no longer shows. `keep_view` is set for
+/// the same match sent again, as after a reconnect, which keeps the view the
+/// board before it had.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardOpened {
+    pub generation: u32,
+    pub keep_view: bool,
+}
+
+/// The board the host asked for, numbered `generation`, could not be loaded,
+/// after it was taken: its map did not load, or the archive's game could not
+/// be read from it. The engine holds no board, and the host says why.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardFailed {
+    pub generation: u32,
+    pub reason: String,
+}
+
 /// What the camera shows of the board, and how far it may zoom.
 ///
 /// Emitted at most once a frame, and only when one of these values moved, so

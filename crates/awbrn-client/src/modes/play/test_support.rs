@@ -47,12 +47,6 @@ pub(super) fn play_test_app() -> App {
     test_app(GameMode::Game)
 }
 
-/// A playing board with `first` set up before the play mode is added, as
-/// the app adds the plugins that come before it.
-pub(super) fn play_test_app_after(first: impl FnOnce(&mut App)) -> App {
-    test_app_after(GameMode::Game, first)
-}
-
 /// A board being stepped through rather than played.
 ///
 /// The play mode's own systems all stand down here, which is the point:
@@ -62,14 +56,11 @@ pub(super) fn replay_test_app() -> App {
 }
 
 fn test_app(mode: GameMode) -> App {
-    test_app_after(mode, |_| {})
-}
-
-fn test_app_after(mode: GameMode, first: impl FnOnce(&mut App)) -> App {
     let mut app = App::new();
     app.add_plugins(bevy::state::app::StatesPlugin);
     app.insert_state(AppState::InGame);
     app.insert_state(mode);
+    crate::core::board_scope::configure_board_phases(&mut app);
     app.add_message::<PointerGesture>();
     app.add_message::<crate::features::input::TileClicked>();
     app.add_message::<crate::features::input::InspectTile>();
@@ -91,7 +82,6 @@ fn test_app_after(mode: GameMode, first: impl FnOnce(&mut App)) -> App {
     app.init_resource::<crate::core::view::PointerPosition>();
     app.add_message::<FocusBoardOn>();
     app.add_message::<FrameBoardOn>();
-    first(&mut app);
     app.add_plugins((PlayPlugin, inspect::InspectionPlugin));
     app
 }

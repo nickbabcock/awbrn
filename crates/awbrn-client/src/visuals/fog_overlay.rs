@@ -123,7 +123,11 @@ impl Plugin for FogOverlayPlugin {
     fn build(&self, app: &mut App) {
         // After the mode's bootstrap has set the board.
         run_sprite_update(app)
-            .add_systems(OnEnter(AppState::InGame), respawn_fog_overlay_tiles)
+            // On the board built as the game is entered.
+            .add_systems(
+                OnEnter(AppState::InGame),
+                respawn_fog_overlay_tiles.after(crate::core::board_scope::BoardEnter::Build),
+            )
             .add_systems(
                 Update,
                 // Short-circuited, so a board that sets its fog while loading

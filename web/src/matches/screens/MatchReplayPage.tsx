@@ -70,6 +70,9 @@ export function MatchReplayPage({
     let canceled = false;
 
     setLoadError(null);
+    // A failure of the last board on this runner, such as another match's
+    // archive, is not this page's.
+    useGameStore.getState().actions.forgetBoardFailure();
     setOutline(null);
     void fetchMatchReplayBytes(matchId)
       .then((bytes) => {

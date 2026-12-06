@@ -51,8 +51,8 @@ use awbrn_client::visuals::map::MapBackdrop;
 use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
-    AwbrnPlugin, EditorCommand, EditorCommandQueue, LiveMatchPlayer, MapAssetPathResolver,
-    MovePlannerToLoad, PendingEditorMap, PendingLiveMatch, PlannerAfterStrikes, ReplayToLoad,
+    AwbrnPlugin, BoardRequest, EditorCommand, EditorCommandQueue, LiveMatch, LiveMatchPlayer,
+    MapAssetPathResolver, MovePlannerToLoad, PlannerAfterStrikes, RequestedBoard,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos, Tile};
@@ -845,13 +845,29 @@ fn render_scene(app: &mut App) -> String {
     out
 }
 
-fn replay(file: &str) -> ReplayToLoad {
-    ReplayToLoad(std::fs::read(assets_root().join("replays").join(file)).unwrap())
+fn replay(file: &str) -> RequestedBoard {
+    RequestedBoard::replay(&std::fs::read(assets_root().join("replays").join(file)).unwrap())
+        .unwrap()
+}
+
+/// Ask `app` for `board`, as the host does, numbered after every board asked
+/// for before it.
+fn ask(app: &mut App, board: impl Into<RequestedBoard>) {
+    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let generation = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    awbrn_client::request_board(app.world_mut(), board.into(), generation);
+}
+
+/// Ask `app` for no board, as the page leaving for another match does, and
+/// let the frame take it.
+fn leave_match_board(app: &mut App) {
+    ask(app, RequestedBoard::Leave);
+    app.update();
 }
 
 fn replay_app(file: &str) -> App {
     let mut app = scene_app();
-    app.insert_resource(replay(file));
+    ask(&mut app, replay(file));
     load(&mut app);
     app
 }
@@ -883,7 +899,10 @@ fn a_native_archive_says_whether_it_was_fogged() {
         app.insert_resource(EventSink::<ev::ReplayLoaded>::new(move |event| {
             sink.lock().unwrap().push(event.fog);
         }));
-        app.insert_resource(ReplayToLoad(serde_json::to_vec(&archive).unwrap()));
+        ask(
+            &mut app,
+            RequestedBoard::replay(&serde_json::to_vec(&archive).unwrap()).unwrap(),
+        );
         load(&mut app);
         assert_eq!(*loaded.lock().unwrap(), [fog]);
     }
@@ -1110,7 +1129,7 @@ fn planner_app(
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> App {
     let mut app = scene_app();
-    app.insert_resource(planner(first, preview, edit));
+    ask(&mut app, planner(first, preview, edit));
     load(&mut app);
     app
 }
@@ -1303,16 +1322,16 @@ fn drop_aim_app_with(edit_mech: impl FnOnce(&mut serde_json::Value)) -> App {
     app
 }
 
-fn editor_map() -> PendingEditorMap {
+fn editor_map() -> RequestedBoard {
     let map: AwbwMapData =
         serde_json::from_slice(&std::fs::read(assets_root().join("maps/187835.json")).unwrap())
             .unwrap();
-    PendingEditorMap(AwbwMap::try_from(&map).unwrap())
+    RequestedBoard::Editor(AwbwMap::try_from(&map).unwrap())
 }
 
 fn editor_app() -> App {
     let mut app = scene_app();
-    app.insert_resource(editor_map());
+    ask(&mut app, editor_map());
     load(&mut app);
     app
 }
@@ -1447,9 +1466,9 @@ fn editor_undo_under_a_unit_landing() {
 
 /// Loads a second board into `app`, which is already showing one, with the
 /// clock stopped as for the first.
-fn load_again(app: &mut App, board: impl Resource) {
+fn load_again(app: &mut App, board: impl Into<RequestedBoard>) {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
-    app.insert_resource(board);
+    ask(app, board);
     app.update();
     load(app);
 }
@@ -1551,7 +1570,7 @@ fn a_second_board_draws_as_if_it_were_the_first() {
 #[test]
 fn a_fogged_live_board_opens_fogged() {
     let mut app = scene_app();
-    app.insert_resource(d_day_live(0, false));
+    ask(&mut app, d_day_live(0, false));
     update_until_in_game(&mut app);
 
     let world = app.world_mut();
@@ -1564,7 +1583,7 @@ fn a_fogged_live_board_opens_fogged() {
 }
 
 /// D-Day's opening as a live board, as seat `seat` is shown it.
-fn d_day_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
+fn d_day_live(seat: usize, keep_view: bool) -> LiveMatch {
     let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
     let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
     live_board(&replay, "D-Day", seat, keep_view)
@@ -1576,7 +1595,7 @@ fn live_board(
     name: &str,
     seat: usize,
     keep_view: bool,
-) -> PendingLiveMatch {
+) -> LiveMatch {
     let game = &replay.games[0];
     let path = format!("maps/{}.json", game.maps_id.as_u32());
     let map: AwbwMapData =
@@ -1603,7 +1622,7 @@ fn live_board(
     )
     .validate()
     .unwrap();
-    PendingLiveMatch {
+    LiveMatch {
         map: document,
         players,
         observation,
@@ -1613,7 +1632,12 @@ fn live_board(
 
 /// Loads `board` into `app`, which is showing one, and checks each frame on
 /// the way shows the board before or the board after.
-fn load_without_bare_ground<R: Resource>(app: &mut App, board: R, case: &str, changes: bool) {
+fn load_without_bare_ground(
+    app: &mut App,
+    board: impl Into<RequestedBoard>,
+    case: &str,
+    changes: bool,
+) {
     if !app.world().contains_resource::<GameEntered>() {
         app.init_resource::<GameEntered>();
         app.add_systems(
@@ -1626,7 +1650,7 @@ fn load_without_bare_ground<R: Resource>(app: &mut App, board: R, case: &str, ch
     frames(app, 3);
     let before = draw_list::shown(app);
     let entered = app.world().resource::<GameEntered>().0;
-    app.insert_resource(board);
+    ask(app, board);
     let mut on_the_way = Vec::new();
     for _ in 0..6 {
         app.update();
@@ -1636,7 +1660,7 @@ fn load_without_bare_ground<R: Resource>(app: &mut App, board: R, case: &str, ch
     // The board was loaded, and the game entered again, within the frames
     // looked at: none of them was left out.
     assert!(
-        !app.world().contains_resource::<R>(),
+        app.world().resource::<Messages<BoardRequest>>().is_empty(),
         "{case}: the board was never taken up"
     );
     assert_eq!(
@@ -1669,7 +1693,7 @@ fn load_without_bare_ground<R: Resource>(app: &mut App, board: R, case: &str, ch
 #[test]
 fn a_board_loaded_again_never_shows_bare_ground() {
     let mut app = scene_app();
-    app.insert_resource(d_day_live(0, false));
+    ask(&mut app, d_day_live(0, false));
     update_until_in_game(&mut app);
     // The seat seeing the board changes on a handoff, and with it the fog;
     // a reconnect shows the same board again.
@@ -1686,8 +1710,8 @@ fn a_board_loaded_again_never_shows_bare_ground() {
 struct GameEntered(usize);
 
 /// Load `board` over the one shown, and settle on it.
-fn switch_to<R: Resource>(app: &mut App, board: R) {
-    app.insert_resource(board);
+fn switch_to(app: &mut App, board: impl Into<RequestedBoard>) {
+    ask(app, board);
     frames(app, 2);
     update_until_in_game(app);
     frames(app, 3);
@@ -1712,7 +1736,7 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
         }
         board
     };
-    app.insert_resource(spent(false));
+    ask(&mut app, spent(false));
     update_until_in_game(&mut app);
     frames(&mut app, 3);
     let nothing = ev::TurnReadinessChanged {
@@ -1733,7 +1757,7 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
 /// The cowboy board of [`attack_aim_app`] as a live match, with Blue Moon's
 /// B-Copter in reach of Amber Blossom's corner: seat 0 is Blue Moon, whose
 /// turn it is, and seat 1 Amber Blossom.
-fn copter_live(seat: usize, keep_view: bool) -> PendingLiveMatch {
+fn copter_live(seat: usize, keep_view: bool) -> LiveMatch {
     let board = planner(PlayerFaction::BlueMoon, false, |planner| {
         let copter = planner
             .pointer_mut("/unitsState/201279162")
@@ -1795,7 +1819,7 @@ fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) 
 fn a_board_loaded_again_takes_back_the_aim_and_the_reading_it_told() {
     let mut app = scene_app();
     let told = listen_for_aim_and_reading(&mut app);
-    app.insert_resource(copter_live(0, false));
+    ask(&mut app, copter_live(0, false));
     update_until_in_game(&mut app);
     frames(&mut app, 3);
     let aim = |app: &mut App| {
@@ -1833,11 +1857,11 @@ fn a_board_loaded_again_takes_back_the_aim_and_the_reading_it_told() {
     switch_to(&mut app, copter_live(0, true));
     assert_eq!(shown_aim_and_reading(&told), (false, None));
 
-    // The page leaving for another match is told at once, before any board
-    // of that match comes.
+    // The page leaving for another match is told in the frame that takes
+    // the leave, before any board of that match comes.
     aim(&mut app);
     assert_eq!(shown_aim_and_reading(&told).1.as_deref(), Some("B-Copter"));
-    awbrn_client::leave_match_board(app.world_mut());
+    leave_match_board(&mut app);
     assert_eq!(
         shown_aim_and_reading(&told),
         (false, None),
@@ -1853,14 +1877,14 @@ fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
     use awbrn_client::modes::play::review::{BoardReview, BoardReviewEntered};
 
     let mut app = scene_app();
-    app.insert_resource(copter_live(0, false));
+    ask(&mut app, copter_live(0, false));
     update_until_in_game(&mut app);
     app.world_mut().write_message(BoardReviewEntered);
     frames(&mut app, 2);
     assert!(app.world().resource::<BoardReview>().is_active());
     assert!(app.world().contains_resource::<PlayerRosterConfig>());
 
-    awbrn_client::leave_match_board(app.world_mut());
+    leave_match_board(&mut app);
     assert!(!app.world().resource::<BoardReview>().is_active());
     assert!(!app.world().contains_resource::<PlayerRosterConfig>());
 }
@@ -1872,7 +1896,7 @@ fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
 /// view Back returns to, and the whole map's.
 fn open_whole_map(app: &mut App) -> (ViewTransform, ViewTransform) {
     app.insert_resource(ReducedMotion(true));
-    app.insert_resource(d_day_live(0, false));
+    ask(app, d_day_live(0, false));
     update_until_in_game(app);
     frames(app, 3);
     app.world_mut().write_message(CameraCommand::ZoomTo {
@@ -1949,7 +1973,7 @@ fn a_board_still_loading_sent_again_for_the_next_seat_drops_the_whole_map() {
 
     // The same seat's board, sent again, has begun loading when the next
     // seat's comes, a frame later.
-    app.insert_resource(d_day_live(0, true));
+    ask(&mut app, d_day_live(0, true));
     app.update();
     switch_to(&mut app, d_day_live(1, true));
     assert_eq!(*app.world().resource::<ViewTransform>(), whole);
@@ -1974,7 +1998,7 @@ fn a_board_still_loading_sent_again_for_the_next_seat_drops_the_whole_map() {
 fn a_board_sent_again_to_a_phone_keeps_the_whole_map_open() {
     let mut app = scene_app();
     app.insert_resource(PointerIsCoarse(true));
-    app.insert_resource(d_day_live(0, false));
+    ask(&mut app, d_day_live(0, false));
     update_until_in_game(&mut app);
     frames(&mut app, 3);
     let floor = *app.world().resource::<ViewTransform>();
@@ -2018,7 +2042,7 @@ fn an_archive_opened_after_snow_opens_in_its_own_weather() {
         .set(Weather::Snow);
     frames(&mut app, 2);
     for (archive, opens) in [
-        (ReplayToLoad(rain), Weather::Rain),
+        (RequestedBoard::replay(&rain).unwrap(), Weather::Rain),
         (replay(MISSILE_BOMB), Weather::Clear),
     ] {
         load_again(&mut app, archive);
@@ -2032,7 +2056,7 @@ fn an_archive_opened_after_snow_opens_in_its_own_weather() {
 fn an_editor_after_a_fogged_replay_opens_on_its_own_clear_grid() {
     let mut app = replay_app(D_DAY);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
-    app.insert_resource(editor_map());
+    ask(&mut app, editor_map());
     app.update();
     let dimensions = app.world().resource::<GameMap>().dimensions();
     app.world_mut()
@@ -2088,8 +2112,8 @@ fn replay_skimming_holds_the_camera_until_the_presses_stop() {
 
 /// Open the planner's board on `app` and update until it shows: the last
 /// board is left, and the planner's is the one that comes up.
-fn open_board(app: &mut App, board: impl Resource) {
-    app.insert_resource(board);
+fn open_board(app: &mut App, board: impl Into<RequestedBoard>) {
+    ask(app, board);
     let mut left = false;
     for _ in 0..100 {
         app.update();
@@ -2231,7 +2255,7 @@ fn a_new_viewpoint_during_a_beat_finishes_it() {
 #[test]
 fn a_join_shows_no_loss() {
     let archive = awbw_replay::ReplayParser::new()
-        .parse(&replay(D_DAY).0)
+        .parse(&std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap())
         .unwrap();
     let join = archive
         .turns
@@ -2356,11 +2380,14 @@ fn planned_strike(
         first_player: Some(id(PlayerFaction::OrangeStar)),
     });
     let mut app = scene_app();
-    app.insert_resource(MovePlannerToLoad {
-        replay,
-        previewed_player: None,
-        power_uses: Vec::new(),
-    });
+    ask(
+        &mut app,
+        MovePlannerToLoad {
+            replay,
+            previewed_player: None,
+            power_uses: Vec::new(),
+        },
+    );
     load(&mut app);
     app.insert_resource(ReducedMotion(false));
     frames(&mut app, 2);

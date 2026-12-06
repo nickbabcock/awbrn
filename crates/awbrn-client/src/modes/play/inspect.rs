@@ -977,7 +977,10 @@ impl Plugin for InspectionPlugin {
         app.init_resource::<InspectedUnit>()
             .init_resource::<InspectionFields>()
             .init_resource::<EmittedInspection>()
-            .add_systems(OnExit(AppState::InGame), let_go_of_inspection)
+            .add_systems(
+                OnExit(AppState::InGame),
+                let_go_of_inspection.in_set(crate::core::board_scope::BoardExit::Forget),
+            )
             .init_resource::<InspectionTurn>()
             // Its readout says when a step back ended the reading.
             .add_message::<super::SteppedBack>()

@@ -12,7 +12,7 @@
 mod marks;
 
 use crate::core::coords::tile_center_world_position;
-use crate::core::{AppState, GameMode, LoadingState};
+use crate::core::{AppState, GameMode};
 use crate::features::CameraCommand;
 use crate::features::camera::{FitCeiling, FocusBoardOn};
 use crate::features::event_bus::EventSink;
@@ -42,7 +42,7 @@ pub struct EditorSession {
 }
 
 impl EditorSession {
-    fn new(map: AwbwMap) -> EditorSession {
+    pub(crate) fn new(map: AwbwMap) -> EditorSession {
         EditorSession {
             editor: MapEditor::open(map),
             brush: Brush::Terrain {
@@ -146,16 +146,29 @@ impl EditorCommandQueue {
     pub fn clear(&mut self) {
         self.0.clear();
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
-/// Whether the editor holds a board, or is loading one.
+/// Whether the editor holds a board, is loading one, or has been asked for
+/// one the next frame loads.
 ///
 /// A command sent while a board loads waits in the queue for that board. The
 /// queue itself always exists, so it does not show whether the editor is open.
+/// A board asked for and not yet taken replaces the one on screen and the one
+/// loading, so while one is asked for, it alone decides.
 pub fn editor_is_open(world: &World) -> bool {
-    world.contains_resource::<EditorSession>()
-        || world.contains_resource::<crate::loading::LoadedEditorMap>()
-        || world.contains_resource::<crate::loading::PendingEditorMap>()
+    match crate::loading::board_asked_for(world) {
+        Some(board) => matches!(board, crate::loading::RequestedBoard::Editor(_)),
+        None => {
+            world.contains_resource::<EditorSession>()
+                || world
+                    .get_resource::<crate::loading::BoardInFlight>()
+                    .is_some_and(crate::loading::BoardInFlight::is_editor)
+        }
+    }
 }
 
 /// One army on the board, and what it holds.
@@ -274,9 +287,9 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
         return;
     };
 
-    // The loading step gives `GameMap` this board before loading completes,
-    // so other systems that run then read the right shape. It is set again
-    // here so that this system does not depend on that step.
+    // The board is laid in `GameMap` as the game is entered, before it is
+    // built. It is set again here so that this system does not depend on
+    // that step.
     let session = EditorSession::new(pending.0);
     world
         .resource_mut::<GameMap>()
@@ -820,8 +833,9 @@ impl Plugin for EditorPlugin {
                     .run_if(in_state(GameMode::Editor)),
             )
             .add_systems(
-                OnEnter(LoadingState::Complete),
+                OnEnter(AppState::InGame),
                 marks::create_mark_art
+                    .in_set(crate::core::board_scope::BoardEnter::Build)
                     .before(initialize_editor_world)
                     .run_if(in_state(GameMode::Editor)),
             )
@@ -850,6 +864,9 @@ impl Plugin for EditorPlugin {
                 Update,
                 run_editor_commands
                     .after(PointerSet::Consume)
+                    // Before the board is projected, so an edit shows in the
+                    // frame it is sent.
+                    .before(crate::projection::ClientProjectionSet::RebuildKnowledge)
                     .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>),
             );

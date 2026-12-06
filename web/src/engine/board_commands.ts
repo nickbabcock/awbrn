@@ -193,12 +193,11 @@ export function boardCommands(
       app.editor_command(command);
       await taken();
     },
-    // The engine puts the board away at once, but what its last frames said
-    // of it may still be on its way to the page, on another port than this
-    // reply. The page drops what the last board says until this settles.
-    leaveMatchBoard: async () => {
-      app.leave_match_board();
-      await events.heard();
+    // The page drops what the last board says, by its generation, from
+    // the moment it asks.
+    leaveMatchBoard: async (generation: number) => {
+      app.leave_match_board(generation);
+      await taken();
     },
   };
 }

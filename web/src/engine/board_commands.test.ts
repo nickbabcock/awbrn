@@ -100,14 +100,11 @@ describe("the board's commands", () => {
     },
   );
 
-  it("puts a match's board away once the page has heard what its last frame said", async () => {
-    // The last frame's view is on its way to the page on the events' port,
-    // and the reply to this call on another: the page drops what the board
-    // says until the call settles, so it settles after the page has heard it.
+  it("puts a match's board away once a frame has taken it and the page has heard it", async () => {
     const { ack, app, commands, drawFrame } = board();
+    const left = commands.leaveMatchBoard(7);
+    expect(app.leave_match_board).toHaveBeenCalledWith(7);
     drawFrame();
-    const left = commands.leaveMatchBoard();
-    expect(app.leave_match_board).toHaveBeenCalledOnce();
     expect(await isSettled(left)).toBe(false);
     ack();
     expect(await isSettled(left)).toBe(true);

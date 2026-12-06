@@ -1609,7 +1609,8 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
-            .insert_state(crate::core::AppState::InGame)
+            .insert_state(crate::core::AppState::InGame);
+        crate::core::board_scope::configure_board_phases(&mut app)
             .insert_resource(BoardIndex::new(dimensions))
             .insert_resource(game_map)
             .init_resource::<CurrentWeather>()

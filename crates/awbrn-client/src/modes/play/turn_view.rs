@@ -5,6 +5,7 @@
 //! often a stretch of sea with none of the player's units in it. A player
 //! should start a turn looking at what they can move, not hunting for it.
 
+use crate::core::board_scope::{BoardCarry, HandedTurn};
 use crate::core::coords::tile_center_world_position;
 use crate::core::view::Viewport;
 use crate::features::camera::{
@@ -12,7 +13,7 @@ use crate::features::camera::{
     shows_a_place_whole,
 };
 use crate::features::whole_map::WholeMap;
-use crate::loading::{BoardLoading, PendingLiveTransitions, ReloadedLiveMatch};
+use crate::loading::PendingLiveTransitions;
 use crate::modes::replay::beats::ReplayFollow;
 use crate::modes::replay::presentation::ReplayAdvanceLock;
 use awbrn_bevy::MapPosition;
@@ -39,6 +40,9 @@ pub(crate) struct TurnView {
     /// The player had taken the camera as their latest turn came to them,
     /// so that turn is not framed (see [`CameraTaken`]).
     taken_as_turn_came: bool,
+    /// What the board before this one handed over, for the same match sent
+    /// again: taken as the board opens.
+    pub(super) handed: Option<HandedTurn>,
 }
 
 /// A turn waiting to be framed.
@@ -107,49 +111,47 @@ impl TurnView {
     }
 }
 
-/// Let go of the board's turn as the board is let go of. When the same
-/// match is loaded again, whose turn the live match was on, as the first board
-/// let go of since this reload was asked for saw it, and a turn not yet framed
-/// go with it, to be framed on the board that comes back.
-pub(crate) fn hand_turn_to_reload(
-    mut turn_view: ResMut<TurnView>,
-    mut camera: ResMut<CameraTaken>,
-    reloaded: Option<ResMut<ReloadedLiveMatch>>,
+/// Leave the board's turn for the board after it: whose turn the live match
+/// was on, and a turn not yet framed, to be framed on the board that comes
+/// back if it is the same match sent again.
+///
+/// A board that opened took what it was handed and acted on it, so it hands
+/// on only what it showed. One that never opened, kept out of sight or under
+/// review, was never the view the player had: the turn handed to it is still
+/// the one they last saw. With none handed to it, its own turn is still the
+/// nearest to it.
+pub(crate) fn carry_turn(
+    turn_view: Res<TurnView>,
+    camera: Res<CameraTaken>,
+    mut carry: ResMut<BoardCarry>,
 ) {
-    if let Some(mut reloaded) = reloaded {
-        // A board that opened took its own mark and acted on it, so it hands
-        // over only what it saw: the mark of a board sent again as it opened
-        // may still hold what this one took. The stopped follow is handed
-        // over beside this (see `forget_live_follow`).
-        if turn_view.opened {
-            *reloaded = ReloadedLiveMatch {
-                for_board: reloaded.for_board,
-                follow_stopped: reloaded.follow_stopped.take(),
-                ..default()
-            };
-        }
-        reloaded.turn_pending |= turn_view.is_pending();
-        // A board that never opened, kept out of sight or under review, was
-        // never the view the player had: the turn handed over by the board
-        // before it is still the one they last saw. With none before it, its
-        // own turn is still the nearest to it. A reload's mark is made when a
-        // load that keeps the view begins, and kept by a further one before
-        // the board opens.
-        if turn_view.opened || reloaded.turn_before.is_none() {
-            if let Some(turn) = turn_view.live_turn.take() {
-                reloaded.turn_before = Some(turn);
-            }
-            if let Some(day) = turn_view.live_day.take() {
-                reloaded.day_before = Some(day);
-            }
-        }
-        // The player who had the camera has it on the board that comes back,
-        // and a turn it was taken into is left alone there too.
-        reloaded.camera_taken |= camera.is_taken();
-        reloaded.taken_as_turn_came |= turn_view.taken_as_turn_came;
-    }
-    *turn_view = TurnView::default();
-    *camera = CameraTaken::default();
+    let handed = match (&turn_view.handed, turn_view.opened) {
+        (Some(handed), false) => handed.clone(),
+        _ => HandedTurn::default(),
+    };
+    let (turn_before, day_before) = if handed.turn_before.is_some() {
+        (handed.turn_before, handed.day_before)
+    } else {
+        (
+            turn_view.live_turn.clone(),
+            turn_view.live_day.or(handed.day_before),
+        )
+    };
+    carry.turn = HandedTurn {
+        turn_before,
+        day_before,
+        turn_pending: handed.turn_pending || turn_view.is_pending(),
+        // The player who had the camera has it on the board that comes
+        // back, and a turn it was taken into is left alone there too.
+        camera_taken: handed.camera_taken || camera.is_taken(),
+        taken_as_turn_came: handed.taken_as_turn_came || turn_view.taken_as_turn_came,
+    };
+}
+
+/// Hand the turn the board before this one left to this board, the same
+/// match sent again, to be taken as it opens.
+pub(crate) fn take_over_turn(carry: Res<BoardCarry>, mut turn_view: ResMut<TurnView>) {
+    turn_view.handed = Some(carry.turn.clone());
 }
 
 /// Whether `transition` is the one that begins its viewer's turn.
@@ -247,9 +249,6 @@ pub(crate) fn frame_army_on_turn(
     units: Query<ArmyQueryItem<'static>, With<Unit>>,
     mut home: ResMut<BoardHome>,
     mut camera: ResMut<CameraTaken>,
-    reloaded: Option<Res<ReloadedLiveMatch>>,
-    loading: Option<Res<BoardLoading>>,
-    mut world_commands: Commands,
     mut commands: MessageWriter<CameraCommand>,
 ) {
     let BoardSight {
@@ -263,28 +262,14 @@ pub(crate) fn frame_army_on_turn(
     else {
         return;
     };
+    // A watcher's board, never framed, is always opening.
     let opening = !turn_view.opened;
-    // A board with a later one already loading behind it is let go of
-    // unseen: it does not open, and so hands its mark on whole, as a board
-    // kept out of sight does, to the board that opens with what the player
-    // had. A watcher's board, never framed, is always opening.
-    if opening
-        && loading
-            .as_deref()
-            .is_some_and(|loading| loading.board() != loading.entered())
-    {
-        return;
-    }
-    // The board opening is the one the game was entered on, with none
-    // loading behind it.
-    let board = loading.as_deref().map_or(0, BoardLoading::entered);
     let ReplayViewpoint::Player(me) = viewpoint.as_ref() else {
         // A watcher's board is not framed. A camera they had taken stays
         // theirs on the board loaded again while the same turn goes on; each
         // new turn gives it back to the board.
         if let Some(turn) = replay_state.active_player_id.as_ref()
-            && let Some(reloaded) =
-                ReloadedLiveMatch::take_for(reloaded.as_deref(), board, &mut world_commands)
+            && let Some(reloaded) = turn_view.handed.take()
         {
             let same_turn = reloaded.turn_before.as_ref() == Some(turn)
                 && reloaded.day_before == Some(u64::from(replay_state.day));
@@ -333,9 +318,7 @@ pub(crate) fn frame_army_on_turn(
     );
     let anchor = army_base(army, &game_map);
     if opening {
-        if let Some(reloaded) =
-            ReloadedLiveMatch::take_for(reloaded.as_deref(), board, &mut world_commands)
-        {
+        if let Some(reloaded) = turn_view.handed.take() {
             home.settle();
             // The player's turn that began while the board was away, or
             // before it went and was not framed yet, is framed as any turn
@@ -466,36 +449,54 @@ fn army_base(army: PlayerFaction, game_map: &GameMap) -> Option<Vec2> {
 mod tests {
     use super::*;
 
-    /// A board that opened hands over what it showed, and none of what a
-    /// mark already made for the board after it may still hold of the mark
-    /// this one took. The stopped follow is handed over beside it.
+    /// A board that opened hands over what it showed, and none of what was
+    /// handed to it, which it took and acted on as it opened.
     #[test]
     fn an_opened_board_hands_over_only_what_it_showed() {
         let mut world = World::new();
         let mut turn_view = TurnView::default();
         turn_view.open();
         turn_view.saw_live_turn(&PlayerId::from("me"));
-        world.insert_resource(turn_view);
-        world.init_resource::<CameraTaken>();
-        world.insert_resource(ReloadedLiveMatch {
-            for_board: 2,
+        turn_view.handed = Some(HandedTurn {
             turn_before: Some(PlayerId::from("rival")),
             day_before: Some(3),
             turn_pending: true,
             camera_taken: true,
             taken_as_turn_came: true,
-            follow_stopped: Some(PlayerId::from("rival")),
         });
+        world.insert_resource(turn_view);
+        world.init_resource::<CameraTaken>();
+        world.init_resource::<BoardCarry>();
 
-        world.run_system_cached(hand_turn_to_reload).unwrap();
+        world.run_system_cached(carry_turn).unwrap();
 
-        let reloaded = world.resource::<ReloadedLiveMatch>();
-        assert_eq!(reloaded.for_board, 2);
-        assert_eq!(reloaded.turn_before, Some(PlayerId::from("me")));
-        assert_eq!(reloaded.day_before, None);
-        assert!(!reloaded.turn_pending && !reloaded.camera_taken && !reloaded.taken_as_turn_came);
-        assert_eq!(reloaded.follow_stopped, Some(PlayerId::from("rival")));
+        assert_eq!(
+            world.resource::<BoardCarry>().turn,
+            HandedTurn {
+                turn_before: Some(PlayerId::from("me")),
+                ..HandedTurn::default()
+            }
+        );
     }
+
+    /// The board let go of, as the game is left, and the same match's board
+    /// entered again, as the phases of leaving and entering run them: what
+    /// the board carries is written, the board's own turn and camera are put
+    /// back, and the board entered is handed what was carried.
+    fn hand_over(app: &mut App) {
+        let world = app.world_mut();
+        world.init_resource::<BoardCarry>();
+        world.run_system_cached(carry_turn).unwrap();
+        world.insert_resource(TurnView::default());
+        world.insert_resource(CameraTaken::default());
+        world.run_system_cached(take_over_turn).unwrap();
+    }
+
+    /// The board on `app` entered as a reload handed `handed`.
+    fn hand(app: &mut App, handed: HandedTurn) {
+        app.world_mut().resource_mut::<TurnView>().handed = Some(handed);
+    }
+
     use crate::core::coords::TILE_SIZE;
     use crate::core::view::ViewTransform;
     use crate::features::camera::{CameraDrag, frame_places};
@@ -803,17 +804,20 @@ mod tests {
     fn a_board_loaded_again_keeps_the_view_the_player_had() {
         let mut app = turn_app();
         spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
-        app.insert_resource(ReloadedLiveMatch {
-            turn_before: Some(PlayerId::from("rival")),
-            turn_pending: false,
-            camera_taken: false,
-            ..ReloadedLiveMatch::default()
-        });
+        hand(
+            &mut app,
+            HandedTurn {
+                turn_before: Some(PlayerId::from("rival")),
+                turn_pending: false,
+                camera_taken: false,
+                ..HandedTurn::default()
+            },
+        );
         app.update();
 
         assert_eq!(sent(&mut app), []);
         assert_eq!(app.world().resource::<BoardHome>().places(), None);
-        assert!(!app.world().contains_resource::<ReloadedLiveMatch>());
+        assert_eq!(app.world().resource::<TurnView>().handed, None);
         // Nor does the page's opening move it, should one come.
         let mut settled = BoardHome::default();
         settled.settle();
@@ -839,13 +843,16 @@ mod tests {
             let mut state = app.world_mut().resource_mut::<ReplayState>();
             state.active_player_id = Some(PlayerId::from("me"));
             state.day = day;
-            app.insert_resource(ReloadedLiveMatch {
-                turn_before: Some(PlayerId::from(turn_before)),
-                day_before: Some(day_before),
-                turn_pending,
-                camera_taken: false,
-                ..ReloadedLiveMatch::default()
-            });
+            hand(
+                &mut app,
+                HandedTurn {
+                    turn_before: Some(PlayerId::from(turn_before)),
+                    day_before: Some(day_before),
+                    turn_pending,
+                    camera_taken: false,
+                    ..HandedTurn::default()
+                },
+            );
             app.update();
             assert_eq!(sent(&mut app), []);
             app.update();
@@ -881,20 +888,15 @@ mod tests {
         state.day = 1;
         app.update();
         sent(&mut app);
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
+        hand_over(&mut app);
 
         // The board sent again names the player's next turn, and is let go
         // of before it opens.
         let mut turn_view = app.world_mut().resource_mut::<TurnView>();
         turn_view.saw_live_turn(&PlayerId::from("me"));
         turn_view.saw_live_day(2);
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
-        let reloaded = app.world().resource::<ReloadedLiveMatch>();
+        hand_over(&mut app);
+        let reloaded = &app.world().resource::<BoardCarry>().turn;
         assert_eq!(
             (reloaded.turn_before.as_ref(), reloaded.day_before),
             (Some(&PlayerId::from("me")), Some(1))
@@ -920,14 +922,11 @@ mod tests {
     fn a_first_board_never_opened_hands_on_its_own_turn() {
         let mut app = turn_app();
         spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
-        app.init_resource::<ReloadedLiveMatch>();
         let mut turn_view = app.world_mut().resource_mut::<TurnView>();
         turn_view.saw_live_turn(&PlayerId::from("rival"));
         turn_view.saw_live_day(1);
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
-        let reloaded = app.world().resource::<ReloadedLiveMatch>();
+        hand_over(&mut app);
+        let reloaded = &app.world().resource::<BoardCarry>().turn;
         assert_eq!(
             (reloaded.turn_before.as_ref(), reloaded.day_before),
             (Some(&PlayerId::from("rival")), Some(1))
@@ -960,12 +959,9 @@ mod tests {
         app.update();
         sent(&mut app);
 
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
+        hand_over(&mut app);
         assert_eq!(
-            app.world().resource::<ReloadedLiveMatch>().day_before,
+            app.world().resource::<BoardCarry>().turn.day_before,
             Some(1)
         );
         app.world_mut().resource_mut::<ReplayState>().day = 2;
@@ -985,10 +981,7 @@ mod tests {
     /// play mode's own hand-over, then the reloaded board showing `turn`.
     /// What the camera is asked once the reloaded board settles.
     fn reload_onto(app: &mut App, turn: &str) -> Vec<CameraCommand> {
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
+        hand_over(app);
         app.world_mut()
             .resource_mut::<ReplayState>()
             .active_player_id = Some(PlayerId::from(turn));
@@ -1043,10 +1036,7 @@ mod tests {
             .resource_mut::<TurnView>()
             .saw_live_turn(&PlayerId::from("me"));
         app.world_mut().resource_mut::<TurnView>().turn_began();
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
+        hand_over(&mut app);
         // It drops again before the first reload has opened.
         assert_eq!(
             reload_onto(&mut app, "me"),
@@ -1310,12 +1300,15 @@ mod tests {
             app.world_mut()
                 .resource_mut::<ReplayState>()
                 .active_player_id = Some(PlayerId::from("me"));
-            app.insert_resource(ReloadedLiveMatch {
-                turn_before: Some(PlayerId::from("rival")),
-                turn_pending: false,
-                camera_taken,
-                ..ReloadedLiveMatch::default()
-            });
+            hand(
+                &mut app,
+                HandedTurn {
+                    turn_before: Some(PlayerId::from("rival")),
+                    turn_pending: false,
+                    camera_taken,
+                    ..HandedTurn::default()
+                },
+            );
             app.update();
             app.update();
             // The camera is the board's again for the other side's next turn.
@@ -1332,12 +1325,15 @@ mod tests {
     fn a_reload_off_the_players_turn_keeps_a_camera_taken() {
         let mut app = turn_app();
         spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
-        app.insert_resource(ReloadedLiveMatch {
-            turn_before: Some(PlayerId::from("rival")),
-            day_before: Some(1),
-            camera_taken: true,
-            ..ReloadedLiveMatch::default()
-        });
+        hand(
+            &mut app,
+            HandedTurn {
+                turn_before: Some(PlayerId::from("rival")),
+                day_before: Some(1),
+                camera_taken: true,
+                ..HandedTurn::default()
+            },
+        );
         app.update();
         assert!(app.world().resource::<CameraTaken>().is_taken());
     }
@@ -1357,11 +1353,8 @@ mod tests {
         turn_view.saw_live_turn(&me);
         turn_view.turn_came(true);
         turn_view.turn_began();
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
-        let handed = app.world().resource::<ReloadedLiveMatch>();
+        hand_over(&mut app);
+        let handed = &app.world().resource::<BoardCarry>().turn;
         assert!(handed.turn_pending && handed.taken_as_turn_came);
 
         app.update();
@@ -1378,12 +1371,15 @@ mod tests {
             let mut app = turn_app();
             spawn(&mut app, PlayerFaction::OrangeStar, Pos::new(2, 3), true);
             app.world_mut().resource_mut::<ReplayState>().day = 2;
-            app.insert_resource(ReloadedLiveMatch {
-                turn_before: Some(PlayerId::from("rival")),
-                day_before: Some(day_before),
-                camera_taken: true,
-                ..ReloadedLiveMatch::default()
-            });
+            hand(
+                &mut app,
+                HandedTurn {
+                    turn_before: Some(PlayerId::from("rival")),
+                    day_before: Some(day_before),
+                    camera_taken: true,
+                    ..HandedTurn::default()
+                },
+            );
             app.update();
             assert_eq!(
                 app.world().resource::<CameraTaken>().is_taken(),
@@ -1416,12 +1412,15 @@ mod tests {
                 state.day = u32::try_from(now.0).unwrap();
                 state.active_player_id = Some(PlayerId::from(now.1))
             };
-            app.insert_resource(ReloadedLiveMatch {
-                turn_before: Some(PlayerId::from(before.1)),
-                day_before: Some(before.0),
-                camera_taken: true,
-                ..ReloadedLiveMatch::default()
-            });
+            hand(
+                &mut app,
+                HandedTurn {
+                    turn_before: Some(PlayerId::from(before.1)),
+                    day_before: Some(before.0),
+                    camera_taken: true,
+                    ..HandedTurn::default()
+                },
+            );
             app.update();
             !app.world().resource::<CameraTaken>().is_taken()
         };
@@ -1451,11 +1450,8 @@ mod tests {
         let mut app = turn_app();
         app.world_mut().resource_mut::<CameraTaken>().watch(true);
         app.world_mut().resource_mut::<CameraTaken>().take();
-        app.init_resource::<ReloadedLiveMatch>();
-        app.world_mut()
-            .run_system_cached(hand_turn_to_reload)
-            .unwrap();
-        assert!(app.world().resource::<ReloadedLiveMatch>().camera_taken);
+        hand_over(&mut app);
+        assert!(&app.world().resource::<BoardCarry>().turn.camera_taken);
         assert_eq!(
             *app.world().resource::<CameraTaken>(),
             CameraTaken::default(),
@@ -1471,19 +1467,22 @@ mod tests {
             let mut app = turn_app();
             app.insert_resource(ReplayViewpoint::Spectator);
             app.world_mut().resource_mut::<ReplayState>().day = 2;
-            app.insert_resource(ReloadedLiveMatch {
-                turn_before: Some(PlayerId::from(turn_before)),
-                day_before: Some(2),
-                camera_taken: true,
-                ..ReloadedLiveMatch::default()
-            });
+            hand(
+                &mut app,
+                HandedTurn {
+                    turn_before: Some(PlayerId::from(turn_before)),
+                    day_before: Some(2),
+                    camera_taken: true,
+                    ..HandedTurn::default()
+                },
+            );
             app.update();
             assert_eq!(
                 app.world().resource::<CameraTaken>().is_taken(),
                 kept,
                 "the turn before: {turn_before}"
             );
-            assert!(!app.world().contains_resource::<ReloadedLiveMatch>());
+            assert_eq!(app.world().resource::<TurnView>().handed, None);
             assert_eq!(sent(&mut app), []);
         }
     }

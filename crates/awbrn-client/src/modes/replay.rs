@@ -28,7 +28,10 @@ impl Plugin for ReplayPlugin {
             .add_plugins(navigation::NavigationPlugin)
             .add_observer(presentation::on_new_day)
             // What one board was showing is not the next board's.
-            .add_systems(OnExit(AppState::InGame), beats::drop_presentation)
+            .add_systems(
+                OnExit(AppState::InGame),
+                beats::drop_presentation.in_set(crate::core::board_scope::BoardExit::Forget),
+            )
             // A beat plays in every mode that presents actions: a replay, a
             // planned order, a live one. Its walk is over before it starts.
             .add_systems(
