@@ -1,5 +1,11 @@
-use crate::core::{AppState, GameMode, LoadingState};
-use crate::features::event_bus::{EventSink, ReplayLoaded, ReplayLoadedPlayer};
+//! Loading a board: the one request the host made last is taken, the board
+//! it asks for is loaded, and the game is entered as it is built.
+
+use crate::core::board_scope::BoardEnter;
+use crate::core::{AppState, GameMode};
+use crate::features::event_bus::{
+    BoardFailed, BoardOpened, EventSink, ReplayLoaded, ReplayLoadedPlayer,
+};
 use crate::modes::planner::PlannerToOpen;
 use crate::textures::{KeyedTextures, TextureKey, TextureSource, placeholder_textures};
 use crate::visuals::UiAtlasResource;
@@ -53,20 +59,153 @@ impl StaticAssetPathResolver for DefaultStaticAssetPathResolver {
 pub struct AwbwMapAsset(AwbwMapData);
 
 impl AwbwMapAsset {
-    fn to_awbw_map(&self) -> AwbwMap {
-        AwbwMap::try_from(&self.0).unwrap()
+    /// The map, or why the file that was fetched is not one.
+    fn to_awbw_map(&self) -> Result<AwbwMap, String> {
+        AwbwMap::try_from(&self.0).map_err(|error| error.to_string())
     }
 }
 
-/// Resource containing the raw replay data to parse and load
-#[derive(Debug, Resource)]
-pub struct ReplayToLoad(pub Vec<u8>);
+/// A board the host asks the engine for, or to have none.
+///
+/// Requests arrive between frames, as many as the host sends, and are taken
+/// as the next frame begins (see [`take_board_request`]). Only the newest is
+/// loaded: one asked for before it in the same breath is already out of
+/// date. Sent only with [`request_board`], which keeps the rules of what a
+/// request stops as it is asked.
+#[derive(Message, Debug)]
+pub struct BoardRequest {
+    board: RequestedBoard,
+    /// The host's own number for this request, said back by
+    /// [`BoardOpened`] as the board opens, or [`BoardFailed`] as it fails,
+    /// so the host can tell what this board says from what a board it
+    /// asked for before says.
+    generation: u32,
+}
+
+/// What a [`BoardRequest`] asks for.
+#[derive(Debug)]
+pub enum RequestedBoard {
+    /// An archive to read through, read already (see
+    /// [`RequestedBoard::replay`]).
+    Replay(Box<ReplayBoard>),
+    /// A move planner board, played as a local game.
+    Planner(MovePlannerToLoad),
+    /// A map, by its id, with nothing on it but what the map holds.
+    Preview(u32),
+    /// A match's map, with no position behind it.
+    MatchMap(MatchMap),
+    /// A live match, from the viewer's observation of it.
+    Live(Box<LiveMatch>),
+    /// A map to draw on.
+    Editor(AwbwMap),
+    /// No board: the one on screen is put away, and a board still loading
+    /// is dropped, while the page for another match waits for its own.
+    Leave,
+}
+
+impl From<MovePlannerToLoad> for RequestedBoard {
+    fn from(planner: MovePlannerToLoad) -> Self {
+        Self::Planner(planner)
+    }
+}
+
+impl From<MatchMap> for RequestedBoard {
+    fn from(map: MatchMap) -> Self {
+        Self::MatchMap(map)
+    }
+}
+
+impl From<LiveMatch> for RequestedBoard {
+    fn from(live: LiveMatch) -> Self {
+        Self::Live(Box::new(live))
+    }
+}
+
+impl RequestedBoard {
+    /// An archive to read through, from its bytes. One that cannot be read
+    /// or holds no game, or a native one whose game cannot be set up, is
+    /// refused here, as it is asked for, so the board on screen stays and the
+    /// host is told why. An AWBW archive's game is read against its map, so
+    /// one that does not fit its map is known only once the map loads: the
+    /// request is taken, and the board fails then (see [`BoardFailed`]).
+    pub fn replay(bytes: &[u8]) -> Result<Self, String> {
+        crate::replay_archive::ReplayArchive::parse(bytes)
+            .and_then(ReplayBoard::new)
+            .map(|replay| Self::Replay(Box::new(replay)))
+    }
+}
+
+/// Ask the engine for a board, or for none.
+///
+/// What the host sent for the board before stops here, as it asks: moves
+/// queued for a match are no part of a new position of it, which holds them
+/// already, nor of the next match; and an editor's session goes at once, as
+/// another editor board or none is asked for, so a save does not read the
+/// old board as the new one, and the old board's queued commands do not land
+/// on the new one, nor on the old one once it is put away. A command sent
+/// after this waits for the new board. This happens here, as the host asks,
+/// rather than as the request is taken a frame on, so that a command sent in
+/// between stays for the new board.
+///
+/// `generation` is the host's number for the request (see [`BoardRequest`]).
+/// A request numbered before one asked for already, taken or not, is out of
+/// date: it is dropped here, as it is asked for, so it stops nothing, and
+/// what the board coming keeps of the one before it is not decided by it.
+pub fn request_board(world: &mut World, board: RequestedBoard, generation: u32) {
+    let asked = world
+        .get_resource::<BoardLoading>()
+        .map_or(0, |loading| loading.generation);
+    let newest = newest_request(world).map_or(asked, |newest| newest.generation.max(asked));
+    if generation < newest {
+        return;
+    }
+    if matches!(
+        board,
+        RequestedBoard::MatchMap(_) | RequestedBoard::Live(_) | RequestedBoard::Leave
+    ) {
+        world.remove_resource::<PendingLiveTransitions>();
+    }
+    // Left, the game keeps its mode, so the editor would not close its
+    // session itself.
+    if matches!(board, RequestedBoard::Editor(_) | RequestedBoard::Leave) {
+        world.remove_resource::<crate::modes::editor::EditorSession>();
+        if let Some(mut queue) =
+            world.get_resource_mut::<crate::modes::editor::EditorCommandQueue>()
+        {
+            queue.clear();
+        }
+    }
+    world.write_message(BoardRequest { board, generation });
+}
+
+/// The newest request not yet taken, by its number; of two with the same
+/// number, the later. It is the one the next frame loads, unless it is out
+/// of date.
+fn newest_request(world: &World) -> Option<&BoardRequest> {
+    let requests = world.get_resource::<Messages<BoardRequest>>()?;
+    let oldest = requests.oldest_message_count();
+    (oldest..oldest + requests.len())
+        .filter_map(|id| requests.get_message(id))
+        .map(|(request, _)| request)
+        .max_by_key(|request| request.generation)
+}
+
+/// The board the host asked for last and the engine has not taken yet, if
+/// any: the one the next frame loads.
+pub(crate) fn board_asked_for(world: &World) -> Option<&RequestedBoard> {
+    let asked = world
+        .get_resource::<BoardLoading>()
+        .map_or(0, |loading| loading.generation);
+    newest_request(world)
+        .filter(|request| request.generation >= asked)
+        .map(|request| &request.board)
+}
 
 /// A move planner board to open in play mode.
 ///
 /// The replay has one game entry and no turns. `previewed_player` is the
 /// player whose area-strike power the board shows, if there is one.
-#[derive(Debug, Resource)]
+#[derive(Debug)]
 pub struct MovePlannerToLoad {
     pub replay: AwbwReplay,
     pub previewed_player: Option<PlayerId>,
@@ -75,38 +214,29 @@ pub struct MovePlannerToLoad {
     pub power_uses: Vec<(PlayerId, u64)>,
 }
 
-/// Resource containing the loaded replay data
+/// The archive the board on screen shows, laid as its board is entered.
 #[derive(Debug, Resource)]
 pub struct LoadedReplay(pub crate::replay_archive::ReplayArchive);
 
-/// Resource to mark that a new game should be started
-#[derive(Debug, Resource)]
-pub struct PendingGameStart(pub u32);
-
-/// Resource containing a canonical map document supplied by the match server.
-#[derive(Debug, Resource)]
-pub struct PendingMatchMap {
+/// A canonical map document supplied by the match server.
+#[derive(Debug)]
+pub struct MatchMap {
     pub map: ValidatedMapDocument,
     /// The match's seats in seat order, whose armies the map's holdings are
     /// drawn in, as on a live board.
     pub players: Vec<LiveMatchPlayer>,
+    /// The board is drawn wholly in fog.
+    ///
+    /// Somebody watching a fogged match holds no seat, so no tile is in
+    /// their sight and the host sends them no board but the map. The map's
+    /// tiles are drawn as fog draws them, and no unit as seen.
+    pub unseen: bool,
 }
 
-/// Set beside a [`PendingMatchMap`]: the board is drawn wholly in fog.
-///
-/// Somebody watching a fogged match holds no seat, so no tile is in their
-/// sight and the host sends them no board but the map. The map's tiles are
-/// drawn as fog draws them, and no unit as seen.
+/// A map handed to the editor, laid as its board is entered. The editor
+/// takes it from here.
 #[derive(Debug, Resource)]
-pub struct MatchMapUnseen;
-
-/// A map handed to the editor, before the assets it is drawn with are loaded.
-#[derive(Debug, Resource)]
-pub struct PendingEditorMap(pub awbrn_map::AwbwMap);
-
-/// The same map, once loading has begun. The editor takes it from here.
-#[derive(Debug, Resource)]
-pub struct LoadedEditorMap(pub awbrn_map::AwbwMap);
+pub(crate) struct LoadedEditorMap(pub(crate) awbrn_map::AwbwMap);
 
 /// One seat of a match: who sits there, and the army they sat in, as an
 /// AWBW faction id.
@@ -132,8 +262,8 @@ impl MatchPlayers {
 }
 
 /// Complete typed bootstrap payload for an active live match.
-#[derive(Debug, Resource)]
-pub struct PendingLiveMatch {
+#[derive(Debug)]
+pub struct LiveMatch {
     pub map: ValidatedMapDocument,
     pub players: Vec<LiveMatchPlayer>,
     pub observation: Observation,
@@ -142,72 +272,29 @@ pub struct PendingLiveMatch {
     pub keep_view: bool,
 }
 
-/// The live board being loaded is the one the player was already looking
-/// at, so it keeps their view. Taken by the play mode as that board opens.
-#[derive(Resource, Debug, Default, Clone)]
-pub(crate) struct ReloadedLiveMatch {
-    /// The board the mark is for, counted as [`BoardLoading`] counts them.
-    /// Only that board takes it, so a mark made for a board sent again is
-    /// never taken by the one opening as it is made.
-    pub(crate) for_board: u32,
-    /// Whose turn the live match was last seen on before the reload.
-    pub(crate) turn_before: Option<PlayerId>,
-    /// The day of that turn: the same seat on a later day is a turn of
-    /// theirs that came round again while the board was away.
-    pub(crate) day_before: Option<u64>,
-    /// The board being replaced had the player's turn begun and not yet
-    /// framed.
-    pub(crate) turn_pending: bool,
-    /// The player had taken the camera while another seat played (see
-    /// [`crate::features::camera::CameraTaken`]).
-    pub(crate) camera_taken: bool,
-    /// The player had taken the camera as their turn came, which is then
-    /// not framed.
-    pub(crate) taken_as_turn_came: bool,
-    /// The seat whose moves the player stopped following, for the rest of
-    /// its turn.
-    pub(crate) follow_stopped: Option<awvm::semantic::PlayerId>,
-}
-
-impl ReloadedLiveMatch {
-    /// Take what the mark hands over to `board`, if it is that board's. It
-    /// goes once nothing has marked another board since: a board sent again
-    /// in the same frame, by a system the executor ran later but whose
-    /// commands it applies first, keeps the mark it makes.
-    pub(crate) fn take_for(
-        mark: Option<&Self>,
-        board: u32,
-        commands: &mut Commands,
-    ) -> Option<Self> {
-        let mark = mark.filter(|mark| mark.for_board == board)?;
-        commands.queue(move |world: &mut World| {
-            if world
-                .get_resource::<Self>()
-                .is_some_and(|mark| mark.for_board == board)
-            {
-                world.remove_resource::<Self>();
-            }
-        });
-        Some(mark.clone())
-    }
-
-    /// Mark the board that follows `board` as a reload of it. What a mark
-    /// not yet taken holds goes on, to be added to as the board before is
-    /// let go of.
-    fn mark_after(world: &mut World, board: u32) {
-        world.get_resource_or_init::<Self>().for_board = board.wrapping_add(1);
-    }
-}
-
-/// Which board is the latest, counted as each starts loading, and whether
-/// it is still loading: set as it starts, cleared as the game is entered.
+/// The board asked for last: which it is, whether it is still loading, and
+/// what it keeps of the board before it. Decided once, as its load begins
+/// (see [`take_board_request`]).
 #[derive(Resource, Debug, Default)]
 pub(crate) struct BoardLoading {
     loading: bool,
+    /// Counted as each board is asked for. A live match sent again before
+    /// its board is in place is still that board.
     board: u32,
-    /// The board the game was last entered on: the one on screen, while the
-    /// latest may still be loading behind it.
-    entered: u32,
+    /// The host's number for the request the board was last loaded for.
+    generation: u32,
+    /// The board is the same match sent again: it keeps the view, and takes
+    /// what the board before it carried (see
+    /// [`crate::core::board_scope::BoardCarry`]).
+    reload: bool,
+    /// ...for the same seat, so it keeps that seat's jump too: the whole map
+    /// it opened, and where Back would take it. The next seat of a hotseat
+    /// takes the view but not the last seat's jump.
+    same_seat: bool,
+    /// The board asked for last is a match's, so the same match sent again
+    /// to keep its view reloads it. After any other board, or none, a match
+    /// sent to keep its view has no view to keep, and opens fresh.
+    reloadable: bool,
 }
 
 impl BoardLoading {
@@ -216,80 +303,108 @@ impl BoardLoading {
         self.board
     }
 
-    /// The board the game was last entered on.
-    pub(crate) fn entered(&self) -> u32 {
-        self.entered
+    /// The latest board is still loading.
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading
     }
 
-    pub(crate) fn begin(&mut self) {
-        self.loading = true;
-        self.board = self.board.wrapping_add(1);
+    /// The latest board is the same match sent again.
+    pub(crate) fn is_reload(&self) -> bool {
+        self.reload
     }
 
-    pub(crate) fn finish(&mut self) {
-        self.loading = false;
-        self.entered = self.board;
-    }
-}
-
-/// Whether a board is on its way: handed over and waiting to be noticed, or
-/// loading.
-#[derive(SystemParam)]
-pub(crate) struct BoardLoad<'w> {
-    loading: Option<Res<'w, BoardLoading>>,
-    replay: Option<Res<'w, ReplayToLoad>>,
-    planner: Option<Res<'w, MovePlannerToLoad>>,
-    game_start: Option<Res<'w, PendingGameStart>>,
-    match_map: Option<Res<'w, PendingMatchMap>>,
-    live: Option<Res<'w, PendingLiveMatch>>,
-    editor: Option<Res<'w, PendingEditorMap>>,
-}
-
-impl BoardLoad<'_> {
-    pub(crate) fn is_pending(&self) -> bool {
-        self.loading.as_ref().is_some_and(|loading| loading.loading) || self.is_handed_over()
+    /// The latest board is the same match sent again for the same seat.
+    pub(crate) fn keeps_jump(&self) -> bool {
+        self.reload && self.same_seat
     }
 
-    /// A board has been handed over and not yet noticed.
-    fn is_handed_over(&self) -> bool {
-        self.replay.is_some()
-            || self.planner.is_some()
-            || self.game_start.is_some()
-            || self.match_map.is_some()
-            || self.live.is_some()
-            || self.editor.is_some()
+    /// A board other than the one asked for last begins loading.
+    pub(crate) fn begin(&mut self, generation: u32, reload: bool, same_seat: bool) {
+        *self = Self {
+            loading: true,
+            board: self.board.wrapping_add(1),
+            generation,
+            reload,
+            same_seat,
+            reloadable: false,
+        };
     }
 
-    /// The board in place, or loading.
-    pub(crate) fn board(&self) -> u32 {
-        self.loading.as_deref().map_or(0, BoardLoading::board)
-    }
-
-    /// The board handed over is the live match still loading, sent again.
-    fn is_load_again(&self) -> bool {
-        (self.live.as_deref()).is_some_and(|live| is_load_again(live, self.loading.as_deref()))
-    }
-
-    /// The board a request made now is for: the one handed over when there
-    /// is one, unless it is the latest loaded again, else the latest.
-    pub(crate) fn board_asked_for(&self) -> u32 {
-        if self.is_handed_over() && !self.is_load_again() {
-            self.board().wrapping_add(1)
-        } else {
-            self.board()
+    /// Take `board`, numbered `generation`, as the board asked for last,
+    /// and say whether it lets go of the match the board before it was of.
+    ///
+    /// A match sent to keep its view reloads the board it replaces, if that
+    /// board is a match's: one on screen is reloaded, and one still loading
+    /// is asked for again, opening as it would have, fresh or as the reload
+    /// it was. Sent after any other board, or none, it opens fresh. Every
+    /// request is taken through here, those a newer one replaces in the
+    /// same frame too, so a request decides the same whether the one before
+    /// it was taken a frame before or not at all.
+    fn ask(&mut self, board: &RequestedBoard, generation: u32, same_seat: bool) -> bool {
+        match board {
+            RequestedBoard::Live(live) if live.keep_view && self.reloadable => {
+                if self.loading {
+                    self.generation = generation;
+                    self.same_seat &= same_seat;
+                } else {
+                    self.begin(generation, true, same_seat);
+                }
+                self.reloadable = true;
+                false
+            }
+            RequestedBoard::Live(_) => {
+                self.begin(generation, false, same_seat);
+                self.reloadable = true;
+                true
+            }
+            RequestedBoard::MatchMap(_) => {
+                self.begin(generation, false, false);
+                self.reloadable = true;
+                true
+            }
+            RequestedBoard::Leave => {
+                self.begin(generation, false, false);
+                self.loading = false;
+                true
+            }
+            RequestedBoard::Replay(_)
+            | RequestedBoard::Planner(_)
+            | RequestedBoard::Preview(_)
+            | RequestedBoard::Editor(_) => {
+                self.begin(generation, false, false);
+                false
+            }
         }
     }
+
+    /// The board asked for last failed to load: there is none.
+    fn fail(&mut self) {
+        self.loading = false;
+        self.reload = false;
+        self.reloadable = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish(&mut self) {
+        self.loading = false;
+    }
 }
 
-/// Whether `live` is the match whose board is still loading, sent again as
-/// after a reconnect: then it is that board, and its load starts over as the
-/// same one rather than a new one.
-fn is_load_again(live: &PendingLiveMatch, loading: Option<&BoardLoading>) -> bool {
-    live.keep_view && loading.is_some_and(|loading| loading.loading)
+/// Whether the board being entered is the same match sent again.
+pub(crate) fn board_is_a_reload(loading: Option<Res<BoardLoading>>) -> bool {
+    loading.is_some_and(|loading| loading.is_reload())
 }
 
-fn board_in_place(mut loading: ResMut<BoardLoading>) {
-    loading.finish();
+/// The board is the one on screen: tell the page, before anything else of
+/// it, which request it was loaded for.
+fn open_board(mut loading: ResMut<BoardLoading>, sink: Option<Res<EventSink<BoardOpened>>>) {
+    loading.loading = false;
+    if let Some(sink) = sink {
+        sink.emit(BoardOpened {
+            generation: loading.generation,
+            keep_view: loading.reload,
+        });
+    }
 }
 
 #[derive(Resource)]
@@ -317,60 +432,90 @@ pub(crate) struct StaticPathResolver(pub(crate) Arc<dyn StaticAssetPathResolver>
 #[derive(Resource)]
 pub(crate) struct MapAssetHandle(Handle<AwbwMapAsset>);
 
-impl MapAssetHandle {
-    pub(crate) fn id(&self) -> AssetId<AwbwMapAsset> {
-        self.0.id()
-    }
+/// What the board asked for last needs before it can be entered, from the
+/// request until the board is entered. It is one resource, so a new request
+/// replaces all of it at once, whatever board it was for, and nothing of it
+/// is in the world until the board is entered: then it is laid in place
+/// (see [`lay_board`]).
+#[derive(Resource)]
+pub(crate) enum BoardInFlight {
+    /// An AWBW map fetched by its id: an archive's, a planner's or a
+    /// preview's.
+    Fetched {
+        map: Handle<AwbwMapAsset>,
+        planner: Option<PlannerToOpen>,
+        /// The archive the board shows, read against the map once it comes.
+        replay: Option<crate::replay_archive::ReplayArchive>,
+        replay_loaded: Option<ReplayLoaded>,
+    },
+    /// A map handed over whole: a match's, or a native archive's.
+    Handed {
+        map: AwbrnMap,
+        /// The board is drawn wholly in fog (see [`MatchMap::unseen`]).
+        unseen: bool,
+        live: Option<Box<LiveMatchBootstrap>>,
+        source: Option<crate::modes::replay::presentation::ReplayTransitionSource>,
+        replay: Option<crate::replay_archive::ReplayArchive>,
+        replay_loaded: Option<ReplayLoaded>,
+    },
+    /// A map to draw on.
+    Editor(AwbwMap),
+    /// Loaded, and waiting for the game to be entered.
+    Ready(Box<ReadyBoard>),
+}
 
-    #[cfg(test)]
-    pub(crate) fn new(handle: Handle<AwbwMapAsset>) -> Self {
-        Self(handle)
+impl BoardInFlight {
+    /// The board loading is the editor's.
+    pub(crate) fn is_editor(&self) -> bool {
+        match self {
+            Self::Editor(_) => true,
+            Self::Ready(ready) => ready.editor.is_some(),
+            Self::Fetched { .. } | Self::Handed { .. } => false,
+        }
     }
 }
 
-#[derive(Resource)]
-pub(crate) struct PendingLoadedMatchMap(AwbrnMap);
+/// A board loaded and ready to lay in place as the game is entered.
+pub(crate) struct ReadyBoard {
+    map: AwbrnMap,
+    sight: Sight,
+    fetched: Option<Handle<AwbwMapAsset>>,
+    planner: Option<PlannerToOpen>,
+    live: Option<LiveMatchBootstrap>,
+    editor: Option<AwbwMap>,
+    source: Option<crate::modes::replay::presentation::ReplayTransitionSource>,
+    replay: Option<crate::replay_archive::ReplayArchive>,
+    replay_loaded: Option<ReplayLoaded>,
+}
 
-#[derive(Resource)]
-struct PendingReplayLoadedEvent(ReplayLoaded);
+/// What the viewer sees of a board as it is laid.
+enum Sight {
+    /// As the board's own build sets it.
+    AsBuilt,
+    /// All of it: a board with no observation behind it.
+    Whole,
+    /// None of it: the map of a fogged match somebody watches.
+    Unseen,
+}
 
+/// The states a board's load moves the engine through.
 #[derive(SystemParam)]
-pub(crate) struct LoadingTransitions<'w> {
+pub(crate) struct BoardStates<'w> {
     app_state: ResMut<'w, NextState<AppState>>,
     game_mode_state: ResMut<'w, NextState<GameMode>>,
-    loading_state: ResMut<'w, NextState<LoadingState>>,
-    board_loading: Option<ResMut<'w, BoardLoading>>,
-    jump: Option<ResMut<'w, crate::features::camera::JumpToReopen>>,
 }
 
-impl LoadingTransitions<'_> {
-    /// The latest board, before this one begins.
-    fn board(&self) -> u32 {
-        self.board_loading.as_deref().map_or(0, BoardLoading::board)
-    }
-
-    fn begin_loading(&mut self, game_mode: GameMode) {
-        if let Some(loading) = self.board_loading.as_deref_mut() {
-            loading.begin();
-        }
-        // A jump is the board's: only the same match's, loaded again, keeps it.
-        self.forget_jump();
-        self.load_again(game_mode);
-    }
-
-    /// Drop the jump kept for the board being replaced.
-    fn forget_jump(&mut self) {
-        if let Some(jump) = self.jump.as_deref_mut() {
-            *jump = default();
-        }
-    }
-
-    /// Start the load over as the same board: what was asked for the board
-    /// still loading, such as its opening, is this one's.
-    fn load_again(&mut self, game_mode: GameMode) {
+impl BoardStates<'_> {
+    /// Leave the game, if it is on, and load the board for `game_mode`. A
+    /// board still loading is loaded over from the start.
+    fn load(&mut self, game_mode: GameMode) {
         self.game_mode_state.set(game_mode);
         self.app_state.set(AppState::Loading);
-        self.loading_state.set(LoadingState::LoadingAssets);
+    }
+
+    /// Leave the game, if it is on, for no board at all.
+    fn leave(&mut self) {
+        self.app_state.set(AppState::Menu);
     }
 }
 
@@ -379,13 +524,6 @@ pub(crate) struct ClientAssetLoader<'w> {
     map_resolver: Res<'w, MapPathResolver>,
     static_resolver: Res<'w, StaticPathResolver>,
     asset_server: Res<'w, AssetServer>,
-}
-
-#[derive(SystemParam)]
-pub(crate) struct ReplayAssetInputs<'w> {
-    maps: Res<'w, Assets<AwbwMapAsset>>,
-    replay: Option<Res<'w, LoadedReplay>>,
-    planner: Option<Res<'w, PlannerToOpen>>,
 }
 
 /// The AWBW map that the current board loaded, once it is loaded.
@@ -424,218 +562,249 @@ impl ClientAssetLoader<'_> {
     }
 }
 
-pub(crate) fn detect_replay_to_load(
+/// Take the newest board the host asked for, and begin loading it.
+///
+/// Runs before the frame's state transition, so the board on screen is let
+/// go of in the same frame, before anything else of the frame reads it, and
+/// what the frame reads is asked of the board coming. Whether the board is
+/// the match on screen sent again, which keeps the view and what the board
+/// before it carried, is decided here and nowhere else.
+pub(crate) fn take_board_request(
+    mut requests: ResMut<Messages<BoardRequest>>,
     mut commands: Commands,
-    replay_to_load: Res<ReplayToLoad>,
-    mut transitions: LoadingTransitions,
+    mut loading: ResMut<BoardLoading>,
+    mut states: BoardStates,
+    viewpoint: Option<Res<awbrn_bevy::replay::ReplayViewpoint>>,
     asset_loader: ClientAssetLoader,
 ) {
-    commands.remove_resource::<ReplayToLoad>();
-
-    let replay = match crate::replay_archive::ReplayArchive::parse(&replay_to_load.0) {
-        Ok(replay) => replay,
-        Err(e) => {
-            error!("Failed to parse replay: {:?}", e);
-            return;
-        }
+    // A request older than one asked for before it is out of date: a host
+    // that read an archive while it asked for another board may send it
+    // after. `request_board` drops it as it is asked for. The rest are
+    // taken in the order they were asked for, the newest last, and the
+    // newest is loaded.
+    let mut asked: Vec<_> = requests
+        .drain()
+        .filter(|request| request.generation >= loading.generation)
+        .collect();
+    asked.sort_by_key(|request| request.generation);
+    let Some(newest) = asked.pop() else {
+        return;
     };
+    // The seat shown is still the last board's while the next loads.
+    let same_seat = |board: &RequestedBoard| {
+        matches!(
+            (board, viewpoint.as_deref()),
+            (RequestedBoard::Live(live), Some(awbrn_bevy::replay::ReplayViewpoint::Player(seat)))
+                if live.observation.recipient.as_ref() == Some(seat)
+        )
+    };
+    // Every one of them is asked, not only until one lets go of the match.
+    let mut forgets_match = false;
+    for request in asked.iter().chain([&newest]) {
+        let same_seat = same_seat(&request.board);
+        forgets_match |= loading.ask(&request.board, request.generation, same_seat);
+    }
+    if forgets_match {
+        commands.run_schedule(ForgetMatch);
+    }
 
-    // A planner that never finished loading must not open over this board.
-    commands.remove_resource::<PlannerToOpen>();
-    begin_replay(&mut commands, replay, &mut transitions, &asset_loader);
-}
-
-pub(crate) fn detect_move_planner_to_load(
-    mut commands: Commands,
-    mut planner: ResMut<MovePlannerToLoad>,
-    mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
-) {
-    commands.remove_resource::<MovePlannerToLoad>();
-    // The planner is a local game, not a replay, so a replay that was open
-    // before must not give the board its buildings.
-    commands.remove_resource::<LoadedReplay>();
-    commands.remove_resource::<crate::modes::replay::presentation::ReplayTransitionSource>();
-    let map_id = planner
-        .replay
-        .games
-        .first()
-        .map_or(162795, |game| game.maps_id.as_u32());
-    commands.insert_resource(MapAssetHandle(asset_loader.load_map(map_id)));
-    commands.insert_resource(PlannerToOpen {
-        replay: AwbwReplay {
-            games: std::mem::take(&mut planner.replay.games),
-            turns: Vec::new(),
-            turn_starts: Vec::new(),
-        },
-        previewed_player: planner.previewed_player.take(),
-        power_uses: std::mem::take(&mut planner.power_uses),
-    });
-    transitions.begin_loading(GameMode::Game);
-    info!("Started loading a move planner board");
-}
-
-fn begin_replay(
-    commands: &mut Commands,
-    replay: crate::replay_archive::ReplayArchive,
-    transitions: &mut LoadingTransitions,
-    asset_loader: &ClientAssetLoader,
-) {
-    match &replay {
-        crate::replay_archive::ReplayArchive::Awbw(awbw) => {
-            if let Some(replay_loaded) = replay_loaded_event(awbw) {
-                commands.insert_resource(PendingReplayLoadedEvent(replay_loaded));
-            }
-            let map_id = awbw
+    // What was handed over for the board still loading is no part of this
+    // one, whatever it is: it must not finish loading as this board.
+    commands.remove_resource::<BoardInFlight>();
+    match newest.board {
+        RequestedBoard::Replay(replay) => {
+            commands.insert_resource((*replay).begin(&asset_loader));
+            states.load(GameMode::Replay);
+            info!("Started loading replay mode");
+        }
+        RequestedBoard::Planner(mut planner) => {
+            let map_id = planner
+                .replay
                 .games
                 .first()
                 .map_or(162795, |game| game.maps_id.as_u32());
-            commands.insert_resource(MapAssetHandle(asset_loader.load_map(map_id)));
-        }
-        crate::replay_archive::ReplayArchive::Awbrn(native) => {
-            let setup = match native.game_setup() {
-                Ok(setup) => setup,
-                Err(error) => {
-                    error!("Failed to initialize AWBRN replay: {error}");
-                    return;
-                }
-            };
-            let authority = match awbrn_game::Authority::new(&setup) {
-                Ok(authority) => authority,
-                Err(error) => {
-                    error!("Failed to initialize AWBRN replay: {error}");
-                    return;
-                }
-            };
-            // The page is told of a new archive, and whether it was played in
-            // fog, however the archive was written. AWBW's game and map ids
-            // and its roster have no native counterpart; the roster comes
-            // with the board.
-            commands.insert_resource(PendingReplayLoadedEvent(ReplayLoaded {
-                game_id: 0,
-                map_id: 0,
-                day: 1,
-                fog: setup.fog_enabled,
-                team_game: setup.players.iter().any(|player| player.team.is_some()),
-                players: Vec::new(),
-            }));
-            let map = setup.map.clone();
-            commands.insert_resource(
-                crate::modes::replay::presentation::ReplayTransitionSource::new(
-                    crate::replay_archive::ReplayTimeline::Awbrn {
-                        setup,
-                        current: Box::new(authority),
-                        checkpoints: Default::default(),
+            commands.insert_resource(BoardInFlight::Fetched {
+                map: asset_loader.load_map(map_id),
+                planner: Some(PlannerToOpen {
+                    replay: AwbwReplay {
+                        games: std::mem::take(&mut planner.replay.games),
+                        turns: Vec::new(),
+                        turn_starts: Vec::new(),
                     },
-                ),
-            );
-            commands.insert_resource(PendingLoadedMatchMap(map));
-            commands.remove_resource::<MapAssetHandle>();
+                    previewed_player: planner.previewed_player.take(),
+                    power_uses: std::mem::take(&mut planner.power_uses),
+                }),
+                replay: None,
+                replay_loaded: None,
+            });
+            states.load(GameMode::Game);
+            info!("Started loading a move planner board");
+        }
+        RequestedBoard::Preview(map_id) => {
+            commands.insert_resource(BoardInFlight::Fetched {
+                map: asset_loader.load_map(map_id),
+                planner: None,
+                replay: None,
+                replay_loaded: None,
+            });
+            states.load(GameMode::Game);
+            info!("Started game mode");
+        }
+        RequestedBoard::MatchMap(MatchMap {
+            map,
+            players,
+            unseen,
+        }) => {
+            // The whole map, units too: the handover counts them, as an army
+            // the map gives units and no property is still a seat's army. A
+            // board with no observation behind it puts none of them on the
+            // board.
+            let map = seated_map(map.map(), seat_armies(&players));
+            commands.insert_resource(BoardInFlight::Handed {
+                map: AwbrnMap::from_map(&map),
+                unseen,
+                live: None,
+                source: None,
+                replay: None,
+                replay_loaded: None,
+            });
+            states.load(GameMode::Game);
+            info!("Started game mode from match map data");
+        }
+        RequestedBoard::Live(live) => {
+            let live = *live;
+            // Draw the map as the engine set it up, with each seat's
+            // holdings in the army its player picked, so fogged properties
+            // show the right colors.
+            let map = seated_map(live.map.map(), seat_armies(&live.players));
+            commands.insert_resource(BoardInFlight::Handed {
+                map: AwbrnMap::from_map(&map),
+                unseen: false,
+                live: Some(Box::new(LiveMatchBootstrap {
+                    players: live.players,
+                    observation: live.observation,
+                })),
+                source: None,
+                replay: None,
+                replay_loaded: None,
+            });
+            states.load(GameMode::Game);
+            info!("Started loading active match from typed observation");
+        }
+        RequestedBoard::Editor(map) => {
+            // The previous board must not answer for this one while it loads.
+            commands.remove_resource::<crate::modes::editor::EditorSession>();
+            commands.insert_resource(BoardInFlight::Editor(map));
+            // A map being drawn has no weather: the last board's is not
+            // drawn on it.
+            commands.insert_resource(crate::features::CurrentWeather::default());
+            states.load(GameMode::Editor);
+            info!("Started the map editor");
+        }
+        RequestedBoard::Leave => {
+            // Until the page's own board comes, which may be never, the
+            // engine would go on drawing, and reporting, the last match: its
+            // units and sight on the page's canvas, its funds and day on the
+            // page's cards. So the game is left, the last match forgotten,
+            // and the engine holds no board.
+            states.leave();
+            info!("Put the board away");
         }
     }
-
-    commands.insert_resource(LoadedReplay(replay));
-    transitions.begin_loading(GameMode::Replay);
-    info!("Started loading replay mode");
 }
 
-fn emit_pending_replay_loaded_event(
-    mut commands: Commands,
-    pending_event: Res<PendingReplayLoadedEvent>,
-    sink: Option<Res<EventSink<ReplayLoaded>>>,
-) {
-    if let Some(sink) = sink {
-        sink.emit(pending_event.0.clone());
-    }
-    commands.remove_resource::<PendingReplayLoadedEvent>();
+/// An archive, read and checked as it is asked for, before the board it
+/// replaces is let go of.
+pub struct ReplayBoard {
+    replay: crate::replay_archive::ReplayArchive,
+    /// A native archive's game, set up and checked: it has no AWBW map to
+    /// load, as its board is in its setup.
+    native: Option<(awbrn_game::GameSetup, awbrn_game::Authority)>,
 }
 
-pub(crate) fn detect_pending_game_start(
-    mut commands: Commands,
-    pending_game: Res<PendingGameStart>,
-    mut transitions: LoadingTransitions,
-    asset_loader: ClientAssetLoader,
-) {
-    let map_handle = asset_loader.load_map(pending_game.0);
-    commands.insert_resource(MapAssetHandle(map_handle));
-    commands.remove_resource::<PendingGameStart>();
-    commands.remove_resource::<PlannerToOpen>();
-
-    transitions.begin_loading(GameMode::Game);
-    info!("Started game mode");
-}
-
-/// Set the engine to begin a match afresh, with nothing of the last one.
-///
-/// The board is built anew for each match, but what is drawn on it is read
-/// from resources a board outlives: the owner each seat last saw on a fogged
-/// property, the seats and the seat it is drawn for, their funds, its weather,
-/// a reading of the past and the position it was waiting to show, the view.
-/// Each is the last match's until the next sets its own, and a board that
-/// sets none of them, such as the map of a fogged match somebody only
-/// watches, would draw the last match's: its captures, its funds, its units
-/// and its snow. Each plugin puts back what it owns of a match in
-/// [`ForgetMatch`]. What the page was last told of the board is forgotten as
-/// the game is left, a board sent again included. A board sent again for the
-/// same match keeps the rest, as it keeps its view.
-fn forget_previous_match(world: &mut World) {
-    world.run_schedule(ForgetMatch);
-}
-
-/// Put the board away while the page for another match waits for its own.
-///
-/// That page's board comes once its connection sends it, and until then the
-/// engine would go on drawing, and reporting, the last match: its units and
-/// sight on the page's canvas, its funds and day on the page's cards. So the
-/// game is left at once, as a load leaves it, and the last match is
-/// forgotten; a board still loading for it, or queued to load, is dropped. A
-/// connection that never sends a board leaves the engine with none.
-pub fn leave_match_board(world: &mut World) {
-    world.remove_resource::<PendingMatchMap>();
-    world.remove_resource::<MatchMapUnseen>();
-    world.remove_resource::<PendingLiveMatch>();
-    world.remove_resource::<PendingLoadedMatchMap>();
-    world.remove_resource::<LiveMatchBootstrap>();
-    world.remove_resource::<PendingLiveTransitions>();
-    // A reload hands the turn it showed to the board coming, which here is
-    // another match's.
-    world.remove_resource::<ReloadedLiveMatch>();
-    forget_previous_match(world);
-    // A board loaded to the frame before it is entered is set to complete
-    // then, which would enter it after all: the step is called off, and it
-    // waits where it was, with nothing left to load.
-    if let Some(mut next) = world.get_resource_mut::<NextState<LoadingState>>() {
-        next.reset();
-    }
-    let in_game = world
-        .get_resource::<State<AppState>>()
-        .is_some_and(|state| *state.get() == AppState::InGame);
-    if in_game {
-        world
-            .resource_mut::<NextState<AppState>>()
-            .set(AppState::Loading);
-        world.run_schedule(StateTransition);
+impl std::fmt::Debug for ReplayBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplayBoard").finish_non_exhaustive()
     }
 }
 
-pub(crate) fn detect_pending_match_map(
-    mut commands: Commands,
-    pending_map: Res<PendingMatchMap>,
-    mut transitions: LoadingTransitions,
-) {
-    // The whole map, units too: the handover counts them, as an army the map
-    // gives units and no property is still a seat's army. A board with no
-    // observation behind it puts none of them on the board.
-    let map = seated_map(pending_map.map.map(), seat_armies(&pending_map.players));
-    let awbrn_map = AwbrnMap::from_map(&map);
+impl ReplayBoard {
+    fn new(replay: crate::replay_archive::ReplayArchive) -> Result<Self, String> {
+        let native = match &replay {
+            // Its first game is the board: an archive with none has no board
+            // to open, and nothing to read through.
+            crate::replay_archive::ReplayArchive::Awbw(awbw) if awbw.games.is_empty() => {
+                return Err("The AWBW replay archive holds no game".to_string());
+            }
+            crate::replay_archive::ReplayArchive::Awbw(_) => None,
+            crate::replay_archive::ReplayArchive::Awbrn(native) => {
+                let setup = native
+                    .game_setup()
+                    .map_err(|error| format!("Failed to initialize AWBRN replay: {error}"))?;
+                let authority = awbrn_game::Authority::new(&setup)
+                    .map_err(|error| format!("Failed to initialize AWBRN replay: {error}"))?;
+                Some((setup, authority))
+            }
+        };
+        Ok(Self { replay, native })
+    }
 
-    commands.queue(forget_previous_match);
-    commands.insert_resource(PendingLoadedMatchMap(awbrn_map));
-    commands.remove_resource::<MapAssetHandle>();
-    commands.remove_resource::<PendingMatchMap>();
-    commands.remove_resource::<PlannerToOpen>();
-    transitions.begin_loading(GameMode::Game);
-    info!("Started game mode from match map data");
+    /// Begin loading the archive: what its board needs in flight, the
+    /// archive itself among it, for the board's systems to read once the
+    /// board is laid.
+    fn begin(self, asset_loader: &ClientAssetLoader) -> BoardInFlight {
+        let Self { replay, native } = self;
+        match (replay, native) {
+            (crate::replay_archive::ReplayArchive::Awbw(awbw), _) => {
+                let map_id = awbw
+                    .games
+                    .first()
+                    .map_or(162795, |game| game.maps_id.as_u32());
+                BoardInFlight::Fetched {
+                    map: asset_loader.load_map(map_id),
+                    planner: None,
+                    replay_loaded: replay_loaded_event(&awbw),
+                    replay: Some(crate::replay_archive::ReplayArchive::Awbw(awbw)),
+                }
+            }
+            (
+                archive @ crate::replay_archive::ReplayArchive::Awbrn(_),
+                Some((setup, authority)),
+            ) => {
+                // The page is told of a new archive, and whether it was
+                // played in fog, however the archive was written. AWBW's
+                // game and map ids and its roster have no native
+                // counterpart; the roster comes with the board.
+                let replay_loaded = ReplayLoaded {
+                    game_id: 0,
+                    map_id: 0,
+                    day: 1,
+                    fog: setup.fog_enabled,
+                    team_game: setup.players.iter().any(|player| player.team.is_some()),
+                    players: Vec::new(),
+                };
+                BoardInFlight::Handed {
+                    map: setup.map.clone(),
+                    unseen: false,
+                    live: None,
+                    source: Some(
+                        crate::modes::replay::presentation::ReplayTransitionSource::new(
+                            crate::replay_archive::ReplayTimeline::Awbrn {
+                                setup,
+                                current: Box::new(authority),
+                                checkpoints: Default::default(),
+                            },
+                        ),
+                    ),
+                    replay: Some(archive),
+                    replay_loaded: Some(replay_loaded),
+                }
+            }
+            (crate::replay_archive::ReplayArchive::Awbrn(_), None) => {
+                unreachable!("a native archive is set up as it is read")
+            }
+        }
+    }
 }
 
 /// A match's map as its board draws it: each seat's holdings in the army its
@@ -667,172 +836,208 @@ fn seat_armies(players: &[LiveMatchPlayer]) -> impl Iterator<Item = u8> + '_ {
     players.iter().map(|player| player.faction_id)
 }
 
-pub(crate) fn detect_pending_live_match(
-    mut commands: Commands,
-    pending: Res<PendingLiveMatch>,
-    viewpoint: Option<Res<awbrn_bevy::replay::ReplayViewpoint>>,
-    mut transitions: LoadingTransitions,
+/// Make the board asked for ready to enter, once what it is drawn from has
+/// loaded, and enter the game. The world is not changed yet: the board is
+/// laid in place as the game is entered (see [`lay_board`]). A map that
+/// cannot load, or an archive whose game cannot be read from it, fails the
+/// board.
+fn ready_board(
+    mut in_flight: ResMut<BoardInFlight>,
+    maps: Res<Assets<AwbwMapAsset>>,
+    asset_server: Res<AssetServer>,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut failed: MessageWriter<BoardFailure>,
 ) {
-    // Draw the map as the engine set it up, with each seat's holdings in the
-    // army its player picked, so fogged properties show the right colors.
-    let map = seated_map(pending.map.map(), seat_armies(&pending.players));
-    commands.insert_resource(PendingLoadedMatchMap(AwbrnMap::from_map(&map)));
-    commands.remove_resource::<MapAssetHandle>();
-    commands.insert_resource(LiveMatchBootstrap {
-        players: pending.players.clone(),
-        observation: pending.observation.clone(),
-    });
-    // The match sent again before its board is in place is that board, still
-    // to open as it would have: on the army, at the page's opening. A reload
-    // it was itself keeps its view as before.
-    let again = is_load_again(&pending, transitions.board_loading.as_deref());
-    if !pending.keep_view {
-        commands.queue(forget_previous_match);
-    }
-    // The board keeps its view, and with it the whole map it showed, for the
-    // same seat. The next seat of a hotseat takes the view but not the last
-    // seat's jump: neither the whole map it opened nor where Back would take
-    // it. The seat shown is still the last board's while the next loads.
-    let same_seat = matches!(
-        viewpoint.as_deref(),
-        Some(awbrn_bevy::replay::ReplayViewpoint::Player(seat))
-            if pending.observation.recipient.as_ref() == Some(seat)
-    );
-    if !again {
-        if pending.keep_view {
-            // What the play mode hands over as it lets go of the board is
-            // added to it; a reload not yet opened keeps what it had.
-            let board = transitions.board();
-            commands.queue(move |world: &mut World| ReloadedLiveMatch::mark_after(world, board));
-            if same_seat {
-                commands.queue(crate::features::camera::keep_jump_for_reload);
+    let ready = match &mut *in_flight {
+        BoardInFlight::Ready(_) => return,
+        BoardInFlight::Editor(map) => ReadyBoard {
+            editor: Some(map.clone()),
+            ..ReadyBoard::new(AwbrnMap::from_map(map))
+        },
+        BoardInFlight::Handed {
+            map,
+            unseen,
+            live,
+            source,
+            replay,
+            replay_loaded,
+        } => {
+            info!(
+                "Match map data processed: {}x{}. Entering the game.",
+                map.width(),
+                map.height()
+            );
+            ReadyBoard {
+                sight: if *unseen { Sight::Unseen } else { Sight::Whole },
+                live: live.take().map(|live| *live),
+                source: source.take(),
+                replay: replay.take(),
+                replay_loaded: replay_loaded.take(),
+                ..ReadyBoard::new(map.clone())
             }
-        } else {
-            commands.remove_resource::<ReloadedLiveMatch>();
         }
-    } else if !same_seat {
-        // The board still loading was the same seat's, and kept its jump;
-        // sent again for another seat, it opens without it.
-        transitions.forget_jump();
+        BoardInFlight::Fetched {
+            map: handle,
+            planner,
+            replay,
+            replay_loaded,
+        } => {
+            let Some(asset) = maps.get(&*handle) else {
+                if asset_server.load_state(handle.id()).is_failed() {
+                    failed.write(BoardFailure("the board's map did not load".to_string()));
+                }
+                return;
+            };
+            let mut awbw_map = match asset.to_awbw_map() {
+                Ok(map) => map,
+                Err(error) => {
+                    failed.write(BoardFailure(format!(
+                        "the board's map could not be read: {error}"
+                    )));
+                    return;
+                }
+            };
+            let mut source = None;
+            if let Some(replay) = replay
+                && let Some(awbw_replay) = replay.awbw()
+                && let Some(first_game) = awbw_replay.games.first()
+            {
+                match awvm_awbw::RecordedAdapter::new(awbw_replay, &asset.0) {
+                    Ok(adapter) => {
+                        source = Some(
+                            crate::modes::replay::presentation::ReplayTransitionSource::new(
+                                adapter,
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        failed.write(BoardFailure(format!(
+                            "the archive's game could not be read: {error}"
+                        )));
+                        return;
+                    }
+                }
+                apply_replay_building_overrides(&mut awbw_map, &first_game.buildings);
+            }
+            if let Some(planner) = planner
+                && let Some(game) = planner.replay.games.first()
+            {
+                apply_replay_building_overrides(&mut awbw_map, &game.buildings);
+            }
+            let map = AwbrnMap::from_map(&awbw_map);
+            info!(
+                "Map asset processed: {}x{}. Entering the game.",
+                map.width(),
+                map.height()
+            );
+            ReadyBoard {
+                fetched: Some(handle.clone()),
+                planner: planner.take(),
+                source,
+                replay: replay.take(),
+                replay_loaded: replay_loaded.take(),
+                ..ReadyBoard::new(map)
+            }
+        }
+    };
+    *in_flight = BoardInFlight::Ready(Box::new(ready));
+    next_state.set(AppState::InGame);
+}
+
+impl ReadyBoard {
+    fn new(map: AwbrnMap) -> Self {
+        Self {
+            map,
+            sight: Sight::AsBuilt,
+            fetched: None,
+            planner: None,
+            live: None,
+            editor: None,
+            source: None,
+            replay: None,
+            replay_loaded: None,
+        }
     }
-    commands.remove_resource::<PendingLiveMatch>();
-    commands.remove_resource::<PlannerToOpen>();
-    if again {
-        transitions.load_again(GameMode::Game);
-    } else {
-        transitions.begin_loading(GameMode::Game);
-    }
-    info!("Started loading active match from typed observation");
 }
 
-/// Starts the editor on the map the browser handed over.
-///
-/// There is no map asset to fetch: the board arrived with the command.
-pub(crate) fn detect_pending_editor_map(
+/// Why the board asked for last could not load, said as it fails.
+#[derive(Message, Debug)]
+pub(crate) struct BoardFailure(String);
+
+/// The board asked for last could not load: the engine holds no board, and
+/// the host is told, with its number for the request, so it can say why.
+fn fail_board(
+    mut failures: MessageReader<BoardFailure>,
     mut commands: Commands,
-    pending: Res<PendingEditorMap>,
-    mut transitions: LoadingTransitions,
+    mut loading: ResMut<BoardLoading>,
+    mut states: BoardStates,
+    sink: Option<Res<EventSink<BoardFailed>>>,
 ) {
-    // The previous board must not answer for this one while it loads.
-    commands.remove_resource::<crate::modes::editor::EditorSession>();
-    commands.remove_resource::<MapAssetHandle>();
-    commands.insert_resource(LoadedEditorMap(pending.0.clone()));
-    // A map being drawn has no weather: the last board's is not drawn on it.
-    commands.insert_resource(crate::features::CurrentWeather::default());
-    commands.remove_resource::<PendingEditorMap>();
-    commands.remove_resource::<PlannerToOpen>();
-    transitions.begin_loading(GameMode::Editor);
-    info!("Started the map editor");
-}
-
-pub(crate) fn finish_editor_loading(
-    loaded: Res<LoadedEditorMap>,
-    mut game_map: ResMut<GameMap>,
-    mut next_state: ResMut<NextState<LoadingState>>,
-) {
-    // The board is set here, as the other modes set theirs, so every system
-    // that runs as loading completes reads this map.
-    game_map.set(AwbrnMap::from_map(&loaded.0));
-    next_state.set(LoadingState::Complete);
-}
-
-pub(crate) fn check_assets_loaded(
-    mut commands: Commands,
-    map_handle: Res<MapAssetHandle>,
-    assets: ReplayAssetInputs,
-    mut game_map: ResMut<GameMap>,
-    mut next_state: ResMut<NextState<LoadingState>>,
-) {
-    let Some(awbw_map_asset) = assets.maps.get(&map_handle.0) else {
+    let Some(BoardFailure(reason)) = failures.read().last() else {
         return;
     };
-
-    let mut awbw_map = awbw_map_asset.to_awbw_map();
-    if let Some(replay) = assets.replay
-        && let Some(awbw_replay) = replay.0.awbw()
-        && let Some(first_game) = awbw_replay.games.first()
-    {
-        match awvm_awbw::RecordedAdapter::new(awbw_replay, &awbw_map_asset.0) {
-            Ok(adapter) => {
-                commands.insert_resource(
-                    crate::modes::replay::presentation::ReplayTransitionSource::new(adapter),
-                );
-            }
-            Err(error) => {
-                error!("Failed to initialize typed replay transition source: {error}");
-                // The adapter cannot recover on a later frame, and this system
-                // reruns while MapAssetHandle exists. Drop the handle so the
-                // failure is terminal instead of a per-frame retry and log.
-                commands.remove_resource::<MapAssetHandle>();
-                return;
-            }
-        }
-        apply_replay_building_overrides(&mut awbw_map, &first_game.buildings);
+    error!("The board could not be loaded: {reason}");
+    commands.remove_resource::<BoardInFlight>();
+    loading.fail();
+    states.leave();
+    if let Some(sink) = sink {
+        sink.emit(BoardFailed {
+            generation: loading.generation,
+            reason: reason.clone(),
+        });
     }
-    if let Some(planner) = assets.planner
-        && let Some(game) = planner.replay.games.first()
-    {
-        apply_replay_building_overrides(&mut awbw_map, &game.buildings);
-    }
-    let awbrn_map = AwbrnMap::from_map(&awbw_map);
-
-    info!(
-        "Map asset processed: {}x{}. Transitioning to Complete state.",
-        awbrn_map.width(),
-        awbrn_map.height()
-    );
-
-    game_map.set(awbrn_map);
-    next_state.set(LoadingState::Complete);
 }
 
-pub(crate) fn finish_match_map_loading(
-    mut commands: Commands,
-    pending_map: Res<PendingLoadedMatchMap>,
-    unseen: Option<Res<MatchMapUnseen>>,
-    visibility: Option<ResMut<ViewerVisibility>>,
-    mut game_map: ResMut<GameMap>,
-    mut next_state: ResMut<NextState<LoadingState>>,
-) {
-    info!(
-        "Match map data processed: {}x{}. Transitioning to Complete state.",
-        pending_map.0.width(),
-        pending_map.0.height()
-    );
-
-    // A board with no observation behind it is seen whole, unless it is the
-    // board of a fogged match somebody watches: then nothing on it is seen.
-    if let Some(mut visibility) = visibility {
-        if unseen.is_some() {
-            visibility.reset(true, pending_map.0.dimensions());
-        } else {
-            visibility.clear();
+/// Lay the board made ready in place as the game is entered: its map, what
+/// the viewer sees of it, and what the board's own systems build it from.
+/// What the board before it was built from goes, so nothing of the last
+/// board's load is read as this one's.
+pub(crate) fn lay_board(world: &mut World) {
+    let Some(BoardInFlight::Ready(ready)) = world.remove_resource::<BoardInFlight>() else {
+        return;
+    };
+    let ReadyBoard {
+        map,
+        sight,
+        fetched,
+        planner,
+        live,
+        editor,
+        source,
+        replay,
+        replay_loaded,
+    } = *ready;
+    let dimensions = map.dimensions();
+    world.resource_mut::<GameMap>().set(map);
+    if let Some(mut visibility) = world.get_resource_mut::<ViewerVisibility>() {
+        match sight {
+            Sight::AsBuilt => {}
+            Sight::Whole => visibility.clear(),
+            Sight::Unseen => visibility.reset(true, dimensions),
         }
     }
-    game_map.set(pending_map.0.clone());
-    commands.remove_resource::<PendingLoadedMatchMap>();
-    commands.remove_resource::<MatchMapUnseen>();
-    next_state.set(LoadingState::Complete);
+    lay(world, fetched.map(MapAssetHandle));
+    lay(world, planner);
+    lay(world, live);
+    lay(world, editor.map(LoadedEditorMap));
+    lay(world, source);
+    lay(world, replay.map(LoadedReplay));
+    if let Some(replay_loaded) = replay_loaded
+        && let Some(sink) = world.get_resource::<EventSink<ReplayLoaded>>()
+    {
+        sink.emit(replay_loaded);
+    }
+}
+
+/// Put `resource` in place for the board being entered, or take away the
+/// last board's.
+fn lay<R: Resource>(world: &mut World, resource: Option<R>) {
+    match resource {
+        Some(resource) => world.insert_resource(resource),
+        None => {
+            world.remove_resource::<R>();
+        }
+    }
 }
 
 pub fn apply_replay_building_overrides(map: &mut AwbwMap, buildings: &[AwbwBuilding]) {
@@ -957,33 +1162,6 @@ fn retry_failed_ui_texture(
     }
 }
 
-pub(crate) fn transition_to_in_game(mut next_app_state: ResMut<NextState<AppState>>) {
-    next_app_state.set(AppState::InGame);
-}
-
-/// Runs right after [`StateTransition`], to enter the game in the frame its
-/// board is built.
-#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
-struct EnterBuiltBoard;
-
-/// The board is built as loading completes, tearing down the one before it,
-/// and only the game draws it: left for the next frame, it would show one
-/// frame of bare ground. So the game is entered in this frame.
-///
-/// The run is meant for [`AppState`], which [`transition_to_in_game`] has
-/// just sent to [`AppState::InGame`], and for [`LoadingState`], which goes
-/// with it. A transition runs every state's, though: any other state that
-/// a system entering [`LoadingState::Complete`] set moves now as well, a
-/// frame before it otherwise would.
-fn enter_built_board(world: &mut World) {
-    let built = world
-        .get_resource::<State<LoadingState>>()
-        .is_some_and(|state| *state.get() == LoadingState::Complete);
-    if built {
-        world.run_schedule(StateTransition);
-    }
-}
-
 pub struct LoadingPlugin {
     map_resolver: Arc<dyn MapAssetPathResolver>,
     static_asset_resolver: Arc<dyn StaticAssetPathResolver>,
@@ -1025,54 +1203,31 @@ impl Plugin for LoadingPlugin {
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
             .insert_resource(MapPathResolver(Arc::clone(&self.map_resolver)))
             .insert_resource(StaticPathResolver(Arc::clone(&self.static_asset_resolver)))
-            .add_systems(Startup, setup_ui_atlas)
-            .add_systems(
-                OnEnter(LoadingState::LoadingAssets),
-                retry_failed_ui_texture,
-            )
-            .add_systems(
-                Update,
-                (
-                    check_assets_loaded.run_if(resource_exists::<MapAssetHandle>),
-                    finish_match_map_loading.run_if(resource_exists::<PendingLoadedMatchMap>),
-                    finish_editor_loading.run_if(resource_exists::<LoadedEditorMap>),
-                )
-                    .run_if(in_state(LoadingState::LoadingAssets)),
-            )
-            .add_systems(
-                Update,
-                (
-                    detect_replay_to_load.run_if(resource_exists::<ReplayToLoad>),
-                    detect_move_planner_to_load.run_if(resource_exists::<MovePlannerToLoad>),
-                    detect_pending_game_start.run_if(resource_exists::<PendingGameStart>),
-                    detect_pending_match_map.run_if(resource_exists::<PendingMatchMap>),
-                    detect_pending_live_match.run_if(resource_exists::<PendingLiveMatch>),
-                    detect_pending_editor_map.run_if(resource_exists::<PendingEditorMap>),
-                    emit_pending_replay_loaded_event
-                        .run_if(resource_exists::<PendingReplayLoadedEvent>),
-                ),
-            )
-            .add_systems(OnEnter(LoadingState::Complete), transition_to_in_game)
+            .init_schedule(ForgetMatch)
+            .add_message::<BoardRequest>()
+            .add_message::<BoardFailure>()
             .init_resource::<BoardLoading>()
-            .add_systems(OnEnter(AppState::InGame), board_in_place)
-            .add_systems(EnterBuiltBoard, enter_built_board);
-    }
-
-    fn finish(&self, app: &mut App) {
-        use bevy::ecs::schedule::ScheduleLabel;
-        let mut order = app
-            .world_mut()
-            .resource_mut::<bevy::app::MainScheduleOrder>();
-        // The states are run by the states plugin, which this one needs:
-        // without it, a board would load and never be entered.
-        let has_transitions = order.labels.contains(&StateTransition.intern());
-        debug_assert!(
-            has_transitions,
-            "the loading plugin needs the states plugin's StateTransition"
-        );
-        if has_transitions {
-            order.insert_after(StateTransition, EnterBuiltBoard);
-        }
+            .add_systems(Startup, setup_ui_atlas)
+            // Before the states move, so a board asked for between frames
+            // is loading by the time anything of the frame reads the board.
+            .add_systems(PreUpdate, take_board_request)
+            .add_systems(OnEnter(AppState::Loading), retry_failed_ui_texture)
+            .add_systems(
+                Update,
+                (
+                    ready_board.run_if(resource_exists::<BoardInFlight>),
+                    fail_board,
+                )
+                    .chain()
+                    .run_if(in_state(AppState::Loading)),
+            )
+            .add_systems(
+                OnEnter(AppState::InGame),
+                (
+                    open_board.in_set(BoardEnter::Open),
+                    lay_board.in_set(BoardEnter::Lay),
+                ),
+            );
     }
 }
 
@@ -1139,9 +1294,6 @@ pub(crate) mod tests {
         app.world_mut()
             .resource_mut::<NextState<AppState>>()
             .set(AppState::Loading);
-        app.world_mut()
-            .resource_mut::<NextState<LoadingState>>()
-            .set(LoadingState::LoadingAssets);
         app.update();
         assert!(load_state(&app).is_loading());
     }
@@ -1411,7 +1563,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn loading_app() -> App {
+    pub(crate) fn loading_app() -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -1432,6 +1584,24 @@ pub(crate) mod tests {
             .forget_with_match::<crate::modes::play::review::BoardReview>()
             .forget_with_match::<crate::modes::play::review::PendingReviewTransition>();
         app
+    }
+
+    /// Ask `app` for `board`, as the host does, numbered after every board
+    /// asked for before it.
+    fn ask(app: &mut App, board: impl Into<RequestedBoard>) {
+        let world = app.world_mut();
+        let asked = world.resource::<BoardLoading>().generation;
+        let next = newest_request(world).map_or(asked, |newest| newest.generation.max(asked)) + 1;
+        request_board(world, board.into(), next);
+    }
+
+    /// [`two_hq_document`] as a match map, with no seats.
+    fn match_map(unseen: bool) -> MatchMap {
+        MatchMap {
+            map: two_hq_document(),
+            players: Vec::new(),
+            unseen,
+        }
     }
 
     fn states(app: &App) -> (AppState, GameMode) {
@@ -1469,18 +1639,13 @@ pub(crate) mod tests {
     #[test]
     fn a_match_map_loads_into_the_game() {
         let mut app = loading_app();
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
+        ask(&mut app, match_map(false));
 
-        // Detect: the board is on its way until the game is entered.
+        // Taken and loaded: the board is on its way until the game is
+        // entered, in the next frame.
         app.update();
         assert!(app.world().resource::<BoardLoading>().loading);
-        // Load, complete, enter the game.
-        for _ in 0..3 {
-            app.update();
-        }
+        app.update();
 
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
         assert!(!app.world().resource::<BoardLoading>().loading);
@@ -1488,8 +1653,8 @@ pub(crate) mod tests {
             hq_owners(&app),
             [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
         );
-        assert!(!app.world().contains_resource::<PendingMatchMap>());
-        assert!(!app.world().contains_resource::<PendingLoadedMatchMap>());
+        assert!(app.world().resource::<Messages<BoardRequest>>().is_empty());
+        assert!(!app.world().contains_resource::<BoardInFlight>());
         let visibility = app.world().resource::<ViewerVisibility>();
         assert!(!visibility.fog_active(), "a match map alone is seen whole");
     }
@@ -1533,18 +1698,21 @@ pub(crate) mod tests {
         // The map draws Orange Star and Blue Moon; the seats sat as Orange
         // Star and Brown Desert, as a live board of the match draws them.
         let mut app = loading_app();
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: [PlayerFaction::OrangeStar, PlayerFaction::BrownDesert]
-                .iter()
-                .enumerate()
-                .map(|(seat, army)| LiveMatchPlayer {
-                    player_id: seat as u32,
-                    faction_id: army.id(),
-                })
-                .collect(),
-        });
-        app.insert_resource(MatchMapUnseen);
+        ask(
+            &mut app,
+            MatchMap {
+                map: two_hq_document(),
+                players: [PlayerFaction::OrangeStar, PlayerFaction::BrownDesert]
+                    .iter()
+                    .enumerate()
+                    .map(|(seat, army)| LiveMatchPlayer {
+                        player_id: seat as u32,
+                        faction_id: army.id(),
+                    })
+                    .collect(),
+                unseen: true,
+            },
+        );
         for _ in 0..4 {
             app.update();
         }
@@ -1599,11 +1767,14 @@ pub(crate) mod tests {
             .collect();
 
         let mut app = loading_app();
-        app.insert_resource(PendingMatchMap {
-            map: document,
-            players,
-        });
-        app.insert_resource(MatchMapUnseen);
+        ask(
+            &mut app,
+            MatchMap {
+                map: document,
+                players,
+                unseen: true,
+            },
+        );
         for _ in 0..4 {
             app.update();
         }
@@ -1628,11 +1799,7 @@ pub(crate) mod tests {
     #[test]
     fn a_match_map_nobody_may_see_into_loads_wholly_fogged() {
         let mut app = loading_app();
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
+        ask(&mut app, match_map(true));
         for _ in 0..4 {
             app.update();
         }
@@ -1646,13 +1813,10 @@ pub(crate) mod tests {
                 assert!(visibility.is_fogged(Pos::new(x, y)), "{x}, {y} is in fog");
             }
         }
-        assert!(!app.world().contains_resource::<MatchMapUnseen>());
+        assert!(!app.world().contains_resource::<BoardInFlight>());
 
         // The next match map, an open one, is seen whole again.
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
+        ask(&mut app, match_map(false));
         for _ in 0..4 {
             app.update();
         }
@@ -1661,7 +1825,7 @@ pub(crate) mod tests {
 
     /// A live match on [`two_hq_document`], Orange Star and Yellow Comet,
     /// seen by the first seat.
-    pub(crate) fn live_match(keep_view: bool) -> PendingLiveMatch {
+    pub(crate) fn live_match(keep_view: bool) -> LiveMatch {
         let document = two_hq_document();
         let armies = [PlayerFaction::OrangeStar, PlayerFaction::YellowComet];
         let seat = |faction| awbrn_game::PlayerSetup {
@@ -1690,7 +1854,7 @@ pub(crate) mod tests {
                 faction_id: army.id(),
             })
             .collect();
-        PendingLiveMatch {
+        LiveMatch {
             map: document,
             players,
             observation,
@@ -1701,55 +1865,50 @@ pub(crate) mod tests {
     fn live_loading_app() -> App {
         let mut app = loading_app();
         app.add_systems(
-            OnEnter(LoadingState::Complete),
-            crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
+            OnEnter(AppState::InGame),
+            crate::modes::play::initialize_live_semantic_world
+                .run_if(in_state(GameMode::Game))
+                .in_set(BoardEnter::Build),
         );
         app
     }
 
     #[test]
     fn a_live_board_sent_again_before_it_is_in_place_is_the_same_board() {
-        let board = |app: &App| app.world().resource::<BoardLoading>().board;
-        let board_asked_for = |app: &mut App| {
-            app.world_mut()
-                .run_system_cached(|load: BoardLoad| load.board_asked_for())
-                .unwrap()
+        let loading = |app: &App| {
+            let loading = app.world().resource::<BoardLoading>();
+            (loading.board(), loading.is_loading(), loading.is_reload())
         };
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
+        ask(&mut app, live_match(false));
         app.update();
-        assert_eq!(board(&app), 1);
+        assert_eq!(loading(&app), (1, true, false));
 
         // The connection drops and the page sends the match again, as the
-        // board it already asked for, before that board is in place. An
-        // opening asked for before the engine notices is that board's.
-        app.insert_resource(live_match(true));
-        assert_eq!(board_asked_for(&mut app), 1);
+        // board it already asked for, before that board is in place: it is
+        // still that board, opening afresh.
+        ask(&mut app, live_match(true));
         app.update();
-        assert_eq!(board(&app), 1);
-        assert!(!app.world().contains_resource::<ReloadedLiveMatch>());
-        for _ in 0..4 {
-            app.update();
-        }
+        assert_eq!(states(&app).0, AppState::Loading);
+        assert_eq!(loading(&app), (1, true, false));
+        app.update();
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
-        assert_eq!(board(&app), 1);
+        assert_eq!(loading(&app), (1, false, false));
 
         // Sent again once it is in place, it is a board of its own, which
-        // keeps the view, and an opening asked for now is for it.
-        app.insert_resource(live_match(true));
-        assert_eq!(board_asked_for(&mut app), 2);
+        // keeps the view.
+        ask(&mut app, live_match(true));
         app.update();
-        assert_eq!(board(&app), 2);
-        assert!(app.world().contains_resource::<ReloadedLiveMatch>());
+        assert_eq!(loading(&app), (2, true, true));
     }
 
     #[test]
     fn a_live_match_draws_each_seats_army() {
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
+        ask(&mut app, live_match(false));
 
-        // Detect, load, complete, enter the game.
-        for _ in 0..4 {
+        // Take and load the board, then enter the game.
+        for _ in 0..2 {
             app.update();
         }
 
@@ -1770,7 +1929,7 @@ pub(crate) mod tests {
                 awbrn_game::semantic_player_id(0)
             ))
         );
-        assert!(!app.world().contains_resource::<PendingLiveMatch>());
+        assert!(app.world().resource::<Messages<BoardRequest>>().is_empty());
     }
 
     /// What a seat's board holds of its match, beyond what loading it set:
@@ -1841,61 +2000,6 @@ pub(crate) mod tests {
         assert!(world.contains_resource::<crate::features::player_roster::PlayerRosterConfig>());
     }
 
-    /// A mark taken as the board opens, with a board sent again marked
-    /// before the opening's commands are applied, is left to that board.
-    #[test]
-    fn a_mark_taken_as_the_next_is_made_is_left_to_the_next() {
-        let mut world = World::new();
-        world.init_resource::<ReloadedLiveMatch>();
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let taken = {
-            let mut commands = Commands::new(&mut queue, &world);
-            ReloadedLiveMatch::take_for(world.get_resource(), 0, &mut commands)
-        };
-        assert!(taken.is_some());
-        ReloadedLiveMatch::mark_after(&mut world, 0);
-        queue.apply(&mut world);
-        assert_eq!(
-            world
-                .get_resource::<ReloadedLiveMatch>()
-                .map(|mark| mark.for_board),
-            Some(1)
-        );
-    }
-
-    /// A reload's mark not yet taken, as when the board it was for opened
-    /// under review, keeps what the board before it handed over through a
-    /// further reload.
-    #[test]
-    fn a_mark_not_yet_taken_keeps_what_it_holds_through_another_reload() {
-        let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
-        for _ in 0..4 {
-            app.update();
-        }
-        app.insert_resource(live_match(true));
-        for _ in 0..4 {
-            app.update();
-        }
-        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
-        // The board let go of handed over the other seat's turn and a camera
-        // the player had taken, and the board in place has not taken it.
-        let rival = awbrn_game::semantic_player_id(1);
-        let mut mark = app.world_mut().resource_mut::<ReloadedLiveMatch>();
-        mark.turn_before = Some(rival.clone());
-        mark.camera_taken = true;
-
-        app.insert_resource(live_match(true));
-        for _ in 0..4 {
-            app.update();
-        }
-        let board = app.world().resource::<BoardLoading>().board;
-        let mark = app.world().resource::<ReloadedLiveMatch>();
-        assert_eq!(mark.for_board, board, "the mark is the latest board's");
-        assert_eq!(mark.turn_before, Some(rival));
-        assert!(mark.camera_taken);
-    }
-
     /// Nothing of the last match is left on the board.
     fn assert_forgotten(world: &World) {
         use crate::features::player_display::PlayerDisplayFactionOverrides;
@@ -1957,7 +2061,7 @@ pub(crate) mod tests {
         let mut app = live_loading_app();
         let seat = live_match(false);
         let observation = seat.observation.clone();
-        app.insert_resource(seat);
+        ask(&mut app, seat);
         for _ in 0..4 {
             app.update();
         }
@@ -1965,11 +2069,7 @@ pub(crate) mod tests {
         // reading an earlier moment.
         remember_a_seats_match(&mut app, observation);
 
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
+        ask(&mut app, match_map(true));
         for _ in 0..4 {
             app.update();
         }
@@ -1993,31 +2093,29 @@ pub(crate) mod tests {
         let mut app = live_loading_app();
         let seat = live_match(false);
         let observation = seat.observation.clone();
-        app.insert_resource(seat);
-        for _ in 0..4 {
+        ask(&mut app, seat);
+        for _ in 0..2 {
             app.update();
         }
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
         remember_a_seats_match(&mut app, observation);
 
-        // The page for the next match claims the engine before its board comes.
-        leave_match_board(app.world_mut());
-        assert_eq!(states(&app).0, AppState::Loading, "left in the same call");
+        // The page for the next match claims the engine before its board
+        // comes: the next frame holds no board.
+        ask(&mut app, RequestedBoard::Leave);
+        app.update();
+        assert_eq!(states(&app).0, AppState::Menu, "left in the next frame");
         assert_forgotten(app.world());
 
         // A connection that never sends a board leaves the engine with none.
         for _ in 0..4 {
             app.update();
         }
-        assert_eq!(states(&app).0, AppState::Loading);
+        assert_eq!(states(&app).0, AppState::Menu);
 
         // The board that does come is entered as any other.
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
-        for _ in 0..4 {
+        ask(&mut app, match_map(true));
+        for _ in 0..2 {
             app.update();
         }
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
@@ -2030,31 +2128,40 @@ pub(crate) mod tests {
     #[test]
     fn a_board_left_a_frame_before_it_is_entered_is_not_entered() {
         let mut app = live_loading_app();
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
+        let entered = count_entries(&mut app);
+        ask(&mut app, match_map(true));
         app.update();
-        app.update();
-        let next = app.world().resource::<NextState<LoadingState>>();
-        assert!(
-            matches!(next, NextState::Pending(LoadingState::Complete)),
-            "the board is set to be entered next frame: {next:?}"
-        );
+        // Loaded, to be entered as the next frame begins.
+        assert_eq!(states(&app).0, AppState::Loading);
+        assert!(matches!(
+            app.world().get_resource::<BoardInFlight>(),
+            Some(BoardInFlight::Ready(_))
+        ));
 
-        leave_match_board(app.world_mut());
+        ask(&mut app, RequestedBoard::Leave);
         for _ in 0..4 {
             app.update();
         }
-        assert_eq!(states(&app).0, AppState::Loading);
+        assert_eq!(states(&app).0, AppState::Menu);
+        assert_eq!(*entered.lock().unwrap(), 0, "the board was never entered");
 
         // The board that does come is entered as any other.
-        app.insert_resource(live_match(false));
-        for _ in 0..4 {
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
             app.update();
         }
         assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(*entered.lock().unwrap(), 1);
+    }
+
+    /// Count each time the game is entered.
+    fn count_entries(app: &mut App) -> Arc<std::sync::Mutex<usize>> {
+        let entered = Arc::new(std::sync::Mutex::new(0));
+        let count = Arc::clone(&entered);
+        app.add_systems(OnEnter(AppState::InGame), move || {
+            *count.lock().unwrap() += 1;
+        });
+        entered
     }
 
     #[test]
@@ -2066,14 +2173,14 @@ pub(crate) mod tests {
             scale: 0.75,
         };
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
+        ask(&mut app, live_match(false));
         for _ in 0..4 {
             app.update();
         }
         *app.world_mut().resource_mut::<ViewTransform>() = zoomed_out;
 
         // The same match sent again, as after a reconnect, keeps the view.
-        app.insert_resource(live_match(true));
+        ask(&mut app, live_match(true));
         for _ in 0..4 {
             app.update();
         }
@@ -2081,11 +2188,7 @@ pub(crate) mod tests {
         assert_eq!(*app.world().resource::<ViewTransform>(), zoomed_out);
 
         // Another match's board, here a watched one's map, opens afresh.
-        app.insert_resource(PendingMatchMap {
-            map: two_hq_document(),
-            players: Vec::new(),
-        });
-        app.insert_resource(MatchMapUnseen);
+        ask(&mut app, match_map(true));
         for _ in 0..4 {
             app.update();
         }
@@ -2099,27 +2202,30 @@ pub(crate) mod tests {
     #[test]
     fn a_board_still_loading_for_the_match_left_is_never_entered() {
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
-        for _ in 0..4 {
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
             app.update();
         }
-        // Sent again as a reload, which hands its turn on to the board coming.
-        app.insert_resource(live_match(true));
+        let entered = count_entries(&mut app);
+        // Sent again as a reload, which would hand its turn on to the board
+        // coming.
+        ask(&mut app, live_match(true));
         app.update();
-        assert!(app.world().resource::<BoardLoading>().loading);
-        assert!(app.world().contains_resource::<ReloadedLiveMatch>());
+        assert!(app.world().resource::<BoardLoading>().is_reload());
 
-        leave_match_board(app.world_mut());
+        ask(&mut app, RequestedBoard::Leave);
+        app.update();
         assert!(
-            !app.world().contains_resource::<ReloadedLiveMatch>(),
+            !app.world().resource::<BoardLoading>().is_reload(),
             "the reload's turn is not handed to the next match's board"
         );
         for _ in 0..4 {
             app.update();
         }
-        assert_eq!(states(&app).0, AppState::Loading);
+        assert_eq!(states(&app).0, AppState::Menu);
+        assert_eq!(*entered.lock().unwrap(), 0);
         assert!(!app.world().contains_resource::<LiveMatchBootstrap>());
-        assert!(!app.world().contains_resource::<PendingLoadedMatchMap>());
+        assert!(!app.world().contains_resource::<BoardInFlight>());
     }
 
     #[test]
@@ -2127,11 +2233,11 @@ pub(crate) mod tests {
         use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayViewpoint};
 
         let mut app = live_loading_app();
-        app.insert_resource(live_match(false));
+        ask(&mut app, live_match(false));
         for _ in 0..4 {
             app.update();
         }
-        app.insert_resource(live_match(true));
+        ask(&mut app, live_match(true));
         app.update();
         // Sent again for the same match, nothing of it is forgotten while the
         // board is rebuilt.
@@ -2159,12 +2265,12 @@ pub(crate) mod tests {
         let mut snow = crate::features::CurrentWeather::default();
         snow.set(awbrn_types::Weather::Snow);
         app.insert_resource(snow);
-        app.insert_resource(PendingEditorMap(AwbwMap::new(
-            Dimensions::new(4, 3),
-            AwbwTerrain::Plain,
-        )));
+        ask(
+            &mut app,
+            RequestedBoard::Editor(AwbwMap::new(Dimensions::new(4, 3), AwbwTerrain::Plain)),
+        );
 
-        for _ in 0..4 {
+        for _ in 0..2 {
             app.update();
         }
 
@@ -2185,19 +2291,688 @@ pub(crate) mod tests {
     #[test]
     fn a_new_game_requests_its_map_by_id() {
         let mut app = loading_app();
-        app.insert_resource(PendingGameStart(7));
+        ask(&mut app, RequestedBoard::Preview(7));
 
-        app.update();
         app.update();
 
         assert_eq!(states(&app), (AppState::Loading, GameMode::Game));
-        assert_eq!(
-            *app.world().resource::<State<LoadingState>>().get(),
-            LoadingState::LoadingAssets
-        );
-        let handle = app.world().resource::<MapAssetHandle>().id();
+        let Some(BoardInFlight::Fetched { map: handle, .. }) =
+            app.world().get_resource::<BoardInFlight>()
+        else {
+            panic!("the map is fetched");
+        };
+        let handle = handle.id();
         let path = app.world().resource::<AssetServer>().get_path(handle);
         assert_eq!(path.unwrap().to_string(), "maps/7.json");
-        assert!(!app.world().contains_resource::<PendingGameStart>());
+    }
+
+    /// Of the boards asked for between two frames, the newest is loaded,
+    /// and says back the host's number for it as it opens, before anything
+    /// else of it.
+    #[test]
+    fn the_newest_board_asked_for_is_the_one_loaded_and_opens_first() {
+        let mut app = live_loading_app();
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&said);
+        app.insert_resource(EventSink::<BoardOpened>::new(move |opened| {
+            sink.lock().unwrap().push(format!("{opened:?}"));
+        }));
+        let built = Arc::clone(&said);
+        app.add_systems(
+            OnEnter(AppState::InGame),
+            (move || built.lock().unwrap().push("built".to_string())).in_set(BoardEnter::Build),
+        );
+        for (board, generation) in [
+            (RequestedBoard::from(live_match(false)), 1),
+            (RequestedBoard::Preview(7), 2),
+            (RequestedBoard::from(match_map(false)), 3),
+        ] {
+            request_board(app.world_mut(), board, generation);
+        }
+        for _ in 0..2 {
+            app.update();
+        }
+
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(app.world().resource::<BoardLoading>().generation, 3);
+        assert!(!app.world().contains_resource::<LiveMatchBootstrap>());
+        assert!(!app.world().contains_resource::<MapAssetHandle>());
+        assert_eq!(
+            *said.lock().unwrap(),
+            [
+                format!(
+                    "{:?}",
+                    BoardOpened {
+                        generation: 3,
+                        keep_view: false
+                    }
+                ),
+                "built".to_string(),
+            ]
+        );
+    }
+
+    /// The match sent again keeps the view only when the board it replaces
+    /// is that match's: sent again in the same breath as a fresh board,
+    /// which the engine never started on, it is that fresh board.
+    #[test]
+    fn a_match_sent_again_with_a_fresh_board_it_replaces_opens_fresh() {
+        let mut app = live_loading_app();
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
+            app.update();
+        }
+        let reloads = Arc::new(std::sync::Mutex::new(0));
+        let count = Arc::clone(&reloads);
+        app.add_systems(
+            OnEnter(AppState::InGame),
+            (move || *count.lock().unwrap() += 1).in_set(BoardEnter::Restore),
+        );
+
+        ask(&mut app, live_match(false));
+        ask(&mut app, live_match(true));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(!app.world().resource::<BoardLoading>().is_reload());
+        assert_eq!(*reloads.lock().unwrap(), 0, "nothing carried is restored");
+
+        // Sent again alone, it keeps the view, and takes what was carried.
+        ask(&mut app, live_match(true));
+        ask(&mut app, live_match(true));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert!(app.world().resource::<BoardLoading>().is_reload());
+        assert_eq!(*reloads.lock().unwrap(), 1);
+    }
+
+    /// An archive that cannot be read, or that holds no game, is refused as
+    /// it is asked for, so the board on screen stays.
+    #[test]
+    fn an_archive_that_cannot_be_read_is_refused_as_it_is_asked_for() {
+        // A zip with no entries: an AWBW archive that reads, with no game.
+        let no_game = [b"PK\x05\x06".as_slice(), &[0; 18]].concat();
+        for archive in [b"not an archive".as_slice(), &no_game] {
+            let mut app = live_loading_app();
+            ask(&mut app, live_match(false));
+            for _ in 0..2 {
+                app.update();
+            }
+            let entered = count_entries(&mut app);
+            let before = app.world().resource::<BoardLoading>().generation;
+
+            // As the host asks: a board only for an archive that was read.
+            if let Ok(board) = RequestedBoard::replay(archive) {
+                ask(&mut app, board);
+            }
+            for _ in 0..2 {
+                app.update();
+            }
+
+            assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+            assert_eq!(*entered.lock().unwrap(), 0);
+            assert_eq!(app.world().resource::<BoardLoading>().generation, before);
+            assert_eq!(
+                hq_owners(&app),
+                [
+                    hq(PlayerFaction::OrangeStar),
+                    hq(PlayerFaction::YellowComet)
+                ]
+            );
+        }
+    }
+
+    /// A request the host made before the board loading now, sent late, as
+    /// an archive read while another board was asked for, is out of date.
+    #[test]
+    fn a_board_asked_for_before_the_one_loading_is_out_of_date() {
+        let mut app = live_loading_app();
+        let asked = |app: &mut App, board: RequestedBoard, generation| {
+            request_board(app.world_mut(), board, generation);
+            app.update();
+        };
+        asked(&mut app, RequestedBoard::from(live_match(false)), 2);
+        app.update();
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+
+        asked(&mut app, RequestedBoard::Preview(7), 1);
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(app.world().resource::<BoardLoading>().board(), 1);
+
+        // Out of order in the same breath, the newest is still the one.
+        request_board(app.world_mut(), RequestedBoard::from(match_map(true)), 4);
+        asked(&mut app, RequestedBoard::Preview(7), 3);
+        app.update();
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(app.world().resource::<ViewerVisibility>().fog_active());
+    }
+
+    /// Moves queued for a match are no part of the next board of it, which
+    /// holds them already, nor of another match: they go as it is asked for.
+    #[test]
+    fn a_match_asked_for_drops_the_moves_queued_before_it() {
+        for board in [
+            RequestedBoard::from(live_match(true)),
+            RequestedBoard::from(match_map(false)),
+            RequestedBoard::Leave,
+        ] {
+            let mut world = World::new();
+            world.init_resource::<Messages<BoardRequest>>();
+            world.init_resource::<PendingLiveTransitions>();
+            request_board(&mut world, board, 1);
+            assert!(!world.contains_resource::<PendingLiveTransitions>());
+        }
+        let mut world = World::new();
+        world.init_resource::<Messages<BoardRequest>>();
+        world.init_resource::<PendingLiveTransitions>();
+        request_board(&mut world, RequestedBoard::Preview(7), 1);
+        assert!(world.contains_resource::<PendingLiveTransitions>());
+    }
+
+    /// A request numbered before one asked for already, taken or not, stops
+    /// nothing of the board coming: the moves queued for it, or the
+    /// editor's session and commands.
+    #[test]
+    fn a_board_asked_for_out_of_date_stops_nothing() {
+        let mut app = loading_app();
+        app.init_resource::<crate::modes::editor::EditorCommandQueue>();
+        let blank =
+            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
+        let late_board = |app: &mut App, board: RequestedBoard| {
+            app.init_resource::<PendingLiveTransitions>();
+            request_board(app.world_mut(), board, 4);
+            app.world().contains_resource::<PendingLiveTransitions>()
+        };
+        // Asked for, not yet taken.
+        request_board(app.world_mut(), RequestedBoard::from(live_match(false)), 5);
+        assert!(late_board(&mut app, RequestedBoard::from(live_match(true))));
+        assert!(late_board(&mut app, RequestedBoard::Leave));
+        // Taken, and on screen.
+        app.update();
+        app.update();
+        assert_eq!(states(&app).0, AppState::InGame);
+        assert!(late_board(&mut app, RequestedBoard::from(match_map(false))));
+
+        // An editor open on screen keeps its session and what was sent to it.
+        request_board(app.world_mut(), blank(), 6);
+        app.update();
+        app.update();
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        app.insert_resource(crate::modes::editor::EditorSession::new(AwbwMap::new(
+            Dimensions::new(2, 2),
+            AwbwTerrain::Plain,
+        )));
+        app.world_mut()
+            .resource_mut::<crate::modes::editor::EditorCommandQueue>()
+            .push(crate::modes::editor::EditorCommand::Undo);
+        request_board(app.world_mut(), blank(), 5);
+        assert!(
+            app.world()
+                .contains_resource::<crate::modes::editor::EditorSession>()
+        );
+        assert!(
+            !app.world()
+                .resource::<crate::modes::editor::EditorCommandQueue>()
+                .is_empty()
+        );
+        app.update();
+        assert_eq!(app.world().resource::<BoardLoading>().generation, 6);
+    }
+
+    /// A request numbered before one asked for already, sent after it in the
+    /// same breath, decides nothing of the board coming either: the match
+    /// sent again to keep its view keeps it, as it does when the late
+    /// request comes a frame on.
+    #[test]
+    fn a_board_asked_for_out_of_date_leaves_a_match_sent_again_its_view() {
+        for late in [RequestedBoard::Leave, RequestedBoard::Preview(7)] {
+            let case = format!("{late:?}");
+            let mut app = live_loading_app();
+            request_board(app.world_mut(), RequestedBoard::from(live_match(false)), 1);
+            for _ in 0..2 {
+                app.update();
+            }
+            assert_eq!(states(&app), (AppState::InGame, GameMode::Game), "{case}");
+            let reloads = count_reloads(&mut app);
+
+            request_board(app.world_mut(), RequestedBoard::from(live_match(true)), 3);
+            request_board(app.world_mut(), late, 2);
+            for _ in 0..2 {
+                app.update();
+            }
+            assert_eq!(states(&app), (AppState::InGame, GameMode::Game), "{case}");
+            assert!(app.world().resource::<BoardLoading>().is_reload(), "{case}");
+            assert_eq!(*reloads.lock().unwrap(), 1, "{case}");
+        }
+    }
+
+    /// The editor is open as soon as it is asked for, so a command sent
+    /// before the next frame waits for its board; asked for something else
+    /// after, it is not.
+    #[test]
+    fn the_editor_is_open_once_asked_for() {
+        let mut app = loading_app();
+        app.init_resource::<crate::modes::editor::EditorCommandQueue>();
+        let blank =
+            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
+        assert!(!crate::modes::editor::editor_is_open(app.world()));
+        ask(&mut app, blank());
+        assert!(crate::modes::editor::editor_is_open(app.world()));
+        ask(&mut app, RequestedBoard::Preview(7));
+        assert!(!crate::modes::editor::editor_is_open(app.world()));
+        ask(&mut app, blank());
+        app.update();
+        assert!(matches!(
+            app.world().get_resource::<BoardInFlight>(),
+            Some(BoardInFlight::Ready(_))
+        ));
+        assert!(crate::modes::editor::editor_is_open(app.world()));
+
+        // Made ready, then asked for something else, it is not open, though
+        // the next frame has not yet taken the board asked for.
+        ask(&mut app, RequestedBoard::Preview(7));
+        assert!(!crate::modes::editor::editor_is_open(app.world()));
+        ask(&mut app, blank());
+        app.update();
+        assert!(crate::modes::editor::editor_is_open(app.world()));
+
+        // Left before it is in place, it is not open.
+        ask(&mut app, RequestedBoard::Leave);
+        app.update();
+        assert!(!crate::modes::editor::editor_is_open(app.world()));
+
+        // The board asked for is the newest by its number, not the last
+        // sent: one asked for before it, sent after, is out of date.
+        request_board(app.world_mut(), blank(), 20);
+        request_board(app.world_mut(), RequestedBoard::Leave, 19);
+        assert!(crate::modes::editor::editor_is_open(app.world()));
+    }
+
+    /// An editor on screen is not open once another board is asked for, or
+    /// none: a command sent before the next frame would never be applied.
+    /// Left, the game keeps its mode, so the session goes as it is asked.
+    #[test]
+    fn the_editor_on_screen_is_not_open_once_another_board_is_asked_for() {
+        for next in [RequestedBoard::Preview(7), RequestedBoard::Leave] {
+            let case = format!("{next:?}");
+            let left = matches!(next, RequestedBoard::Leave);
+            let mut app = loading_app();
+            app.init_resource::<crate::modes::editor::EditorCommandQueue>();
+            ask(
+                &mut app,
+                RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain)),
+            );
+            app.update();
+            app.update();
+            assert_eq!(states(&app), (AppState::InGame, GameMode::Editor), "{case}");
+            // As the editor lays its board.
+            app.insert_resource(crate::modes::editor::EditorSession::new(AwbwMap::new(
+                Dimensions::new(2, 2),
+                AwbwTerrain::Plain,
+            )));
+            assert!(crate::modes::editor::editor_is_open(app.world()), "{case}");
+            app.world_mut()
+                .resource_mut::<crate::modes::editor::EditorCommandQueue>()
+                .push(crate::modes::editor::EditorCommand::Undo);
+
+            ask(&mut app, next);
+            assert!(!crate::modes::editor::editor_is_open(app.world()), "{case}");
+            if !left {
+                continue;
+            }
+            assert!(
+                !app.world()
+                    .contains_resource::<crate::modes::editor::EditorSession>()
+            );
+            assert!(
+                app.world()
+                    .resource::<crate::modes::editor::EditorCommandQueue>()
+                    .is_empty()
+            );
+            app.update();
+            assert_eq!(states(&app), (AppState::Menu, GameMode::Editor));
+            assert!(!crate::modes::editor::editor_is_open(app.world()));
+        }
+    }
+
+    /// A drag still painting the editor on screen as another editor board is
+    /// asked for paints nothing on the next: the editor's mode is entered
+    /// again, so the stroke is closed as the editor closes, before anything
+    /// that reads the pointer runs on the frame that takes the request.
+    #[test]
+    fn a_stroke_open_as_another_editor_is_asked_for_is_closed_before_it_paints() {
+        use crate::modes::editor::StrokeInFlight;
+        let blank =
+            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
+        let mut app = loading_app();
+        app.init_resource::<crate::modes::editor::EditorCommandQueue>()
+            .init_resource::<StrokeInFlight>()
+            .init_resource::<crate::features::camera::FitCeiling>()
+            .add_systems(
+                OnExit(GameMode::Editor),
+                crate::modes::editor::cleanup_editor_input,
+            );
+        // What the stroke is as the pointer is read, on each frame.
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        app.add_systems(
+            Update,
+            (move |stroke: Res<StrokeInFlight>| {
+                record
+                    .lock()
+                    .unwrap()
+                    .push(*stroke == StrokeInFlight::Closed);
+            })
+            .run_if(in_state(GameMode::Editor)),
+        );
+        ask(&mut app, blank());
+        app.update();
+        app.update();
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        *app.world_mut().resource_mut::<StrokeInFlight>() = StrokeInFlight::Open {
+            last: Some(Pos::new(1, 1)),
+        };
+        seen.lock().unwrap().clear();
+
+        ask(&mut app, blank());
+        app.update();
+        assert_eq!(*seen.lock().unwrap(), [true]);
+    }
+
+    /// Counts the boards entered as the same match sent again: the times
+    /// what the board before carried is restored.
+    fn count_reloads(app: &mut App) -> Arc<std::sync::Mutex<usize>> {
+        let reloads = Arc::new(std::sync::Mutex::new(0));
+        let count = Arc::clone(&reloads);
+        app.add_systems(
+            OnEnter(AppState::InGame),
+            (move || *count.lock().unwrap() += 1).in_set(BoardEnter::Restore),
+        );
+        reloads
+    }
+
+    /// A match sent to keep its view after its board was left, or after
+    /// another kind of board was asked for, has no view to keep: it opens
+    /// fresh, whether the board between was asked for in the same frame,
+    /// taken a frame before, or entered.
+    #[test]
+    fn a_match_sent_to_keep_its_view_after_another_board_opens_fresh() {
+        let blank =
+            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(2, 2), AwbwTerrain::Plain));
+        for frames_between in [0, 1, 2] {
+            for between in [RequestedBoard::Leave, blank()] {
+                let case = format!("{between:?}, {frames_between} frames before");
+                let mut app = live_loading_app();
+                ask(&mut app, live_match(false));
+                for _ in 0..2 {
+                    app.update();
+                }
+                assert_eq!(states(&app).0, AppState::InGame, "{case}");
+                let reloads = count_reloads(&mut app);
+
+                ask(&mut app, between);
+                for _ in 0..frames_between {
+                    app.update();
+                }
+                ask(&mut app, live_match(true));
+                for _ in 0..2 {
+                    app.update();
+                }
+                assert_eq!(states(&app), (AppState::InGame, GameMode::Game), "{case}");
+                assert!(
+                    !app.world().resource::<BoardLoading>().is_reload(),
+                    "{case}"
+                );
+                assert_eq!(*reloads.lock().unwrap(), 0, "{case}");
+            }
+        }
+    }
+
+    /// A board asked for a frame after another kind was made ready takes
+    /// nothing of it: not the sight of a match nobody may see into, not the
+    /// editor's map, and, left, no board at all.
+    #[test]
+    fn a_board_asked_for_after_another_kind_was_made_ready_takes_nothing_of_it() {
+        let blank =
+            || RequestedBoard::Editor(AwbwMap::new(Dimensions::new(3, 3), AwbwTerrain::Plain));
+        let made_ready = |app: &mut App, board: RequestedBoard| {
+            ask(app, board);
+            app.update();
+            assert!(matches!(
+                app.world().get_resource::<BoardInFlight>(),
+                Some(BoardInFlight::Ready(_))
+            ));
+        };
+        let mut app = live_loading_app();
+
+        made_ready(&mut app, RequestedBoard::from(match_map(true)));
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(!app.world().resource::<ViewerVisibility>().fog_active());
+
+        made_ready(&mut app, blank());
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(!app.world().contains_resource::<LoadedEditorMap>());
+        assert_eq!(
+            app.world().resource::<GameMap>().dimensions(),
+            Dimensions::new(2, 1)
+        );
+
+        let entered = count_entries(&mut app);
+        made_ready(&mut app, blank());
+        ask(&mut app, RequestedBoard::Leave);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(states(&app).0, AppState::Menu);
+        assert_eq!(*entered.lock().unwrap(), 0);
+        assert!(!app.world().contains_resource::<BoardInFlight>());
+        assert!(!crate::modes::editor::editor_is_open(app.world()));
+    }
+
+    /// The board made ready is laid in place only as the game is entered:
+    /// until then the board on its way out is the one every system reads.
+    #[test]
+    fn a_board_is_laid_in_place_as_the_game_is_entered() {
+        let mut app = live_loading_app();
+        ask(&mut app, match_map(true));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert!(app.world().resource::<ViewerVisibility>().fog_active());
+
+        ask(
+            &mut app,
+            RequestedBoard::Editor(AwbwMap::new(Dimensions::new(4, 3), AwbwTerrain::Plain)),
+        );
+        app.update();
+        assert_eq!(states(&app).0, AppState::Loading);
+        assert_eq!(
+            app.world().resource::<GameMap>().dimensions(),
+            Dimensions::new(2, 1)
+        );
+        assert_eq!(
+            hq_owners(&app),
+            [hq(PlayerFaction::OrangeStar), hq(PlayerFaction::BlueMoon)]
+        );
+        assert!(app.world().resource::<ViewerVisibility>().fog_active());
+
+        app.update();
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Editor));
+        assert_eq!(
+            app.world().resource::<GameMap>().dimensions(),
+            Dimensions::new(4, 3)
+        );
+    }
+
+    /// An AWBW map from the repository's assets.
+    fn awbw_map_data(id: u32) -> AwbwMapData {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        serde_json::from_slice(&std::fs::read(root.join(format!("assets/maps/{id}.json"))).unwrap())
+            .unwrap()
+    }
+
+    /// An AWBW archive, played on map 162795.
+    fn archive_board() -> RequestedBoard {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        RequestedBoard::replay(&std::fs::read(root.join("assets/replays/1362397.zip")).unwrap())
+            .unwrap()
+    }
+
+    /// Ask for `board`, one whose map is fetched, and hand it `map` as though
+    /// that came back. Says the request's number.
+    fn ask_fetched(app: &mut App, board: RequestedBoard, map: AwbwMapData) -> u32 {
+        ask(app, board);
+        let generation = newest_request(app.world()).unwrap().generation;
+        app.update();
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<AwbwMapAsset>>()
+            .add(AwbwMapAsset(map));
+        let mut in_flight = app.world_mut().resource_mut::<BoardInFlight>();
+        let BoardInFlight::Fetched { map, .. } = &mut *in_flight else {
+            panic!("the map is fetched");
+        };
+        *map = handle;
+        generation
+    }
+
+    /// Collects the boards the engine says failed.
+    fn collect_failures(app: &mut App) -> Arc<std::sync::Mutex<Vec<BoardFailed>>> {
+        let failed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&failed);
+        app.insert_resource(EventSink::<BoardFailed>::new(move |failure| {
+            sink.lock().unwrap().push(failure);
+        }));
+        failed
+    }
+
+    /// A board fetched that then cannot be read fails, as one whose map does
+    /// not come does: an archive whose game its map cannot hold, and a map
+    /// that is no map.
+    #[test]
+    fn a_board_fetched_that_cannot_be_read_fails_and_says_so() {
+        let mut no_map = awbw_map_data(162795);
+        no_map.terrain_map.clear();
+        for (board, map, says) in [
+            (
+                archive_board(),
+                awbw_map_data(108806),
+                "the archive's game could not be read",
+            ),
+            (
+                RequestedBoard::Preview(162795),
+                no_map,
+                "the board's map could not be read",
+            ),
+        ] {
+            let mut app = live_loading_app();
+            let failed = collect_failures(&mut app);
+            ask(&mut app, live_match(false));
+            for _ in 0..2 {
+                app.update();
+            }
+            let entered = count_entries(&mut app);
+
+            let generation = ask_fetched(&mut app, board, map);
+            for _ in 0..2 {
+                app.update();
+            }
+
+            assert_eq!(states(&app).0, AppState::Menu, "{says}");
+            assert_eq!(*entered.lock().unwrap(), 0, "{says}");
+            assert!(!app.world().contains_resource::<BoardInFlight>(), "{says}");
+            assert!(!app.world().contains_resource::<LoadedReplay>(), "{says}");
+            let failures = failed.lock().unwrap().clone();
+            let [failure] = failures.as_slice() else {
+                panic!("expected one failure, got {failures:?}");
+            };
+            assert_eq!(failure.generation, generation, "{says}");
+            assert!(failure.reason.starts_with(says), "{}", failure.reason);
+        }
+    }
+
+    /// A board fetched after an archive is built from nothing of it: not its
+    /// game, its buildings, or the archive itself.
+    #[test]
+    fn a_board_fetched_after_an_archive_takes_nothing_of_it() {
+        use crate::modes::replay::presentation::ReplayTransitionSource;
+
+        let mut app = live_loading_app();
+        ask_fetched(&mut app, archive_board(), awbw_map_data(162795));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Replay));
+        assert!(app.world().contains_resource::<LoadedReplay>());
+        assert!(app.world().contains_resource::<ReplayTransitionSource>());
+
+        ask_fetched(
+            &mut app,
+            RequestedBoard::Preview(162795),
+            awbw_map_data(162795),
+        );
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert!(!app.world().contains_resource::<LoadedReplay>());
+        assert!(!app.world().contains_resource::<ReplayTransitionSource>());
+    }
+
+    /// A board taken that then cannot load, as a map no one has, fails: the
+    /// engine holds no board, and tells the host which request failed. The
+    /// match sent after it to keep its view has none to keep.
+    #[test]
+    fn a_board_that_cannot_load_fails_and_says_so() {
+        let mut app = live_loading_app();
+        let failed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&failed);
+        app.insert_resource(EventSink::<BoardFailed>::new(move |failure| {
+            sink.lock().unwrap().push(failure);
+        }));
+        ask(&mut app, live_match(false));
+        for _ in 0..2 {
+            app.update();
+        }
+        let entered = count_entries(&mut app);
+
+        ask(&mut app, RequestedBoard::Preview(u32::MAX));
+        let generation = newest_request(app.world()).unwrap().generation;
+        for _ in 0..1000 {
+            app.update();
+            if states(&app).0 != AppState::Loading {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        assert_eq!(states(&app).0, AppState::Menu);
+        assert_eq!(*entered.lock().unwrap(), 0);
+        assert!(!app.world().contains_resource::<BoardInFlight>());
+        assert!(!app.world().resource::<BoardLoading>().is_loading());
+        let failures = failed.lock().unwrap().clone();
+        let [failure] = failures.as_slice() else {
+            panic!("expected one failure, got {failures:?}");
+        };
+        assert_eq!(failure.generation, generation);
+
+        let reloads = count_reloads(&mut app);
+        ask(&mut app, live_match(true));
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(states(&app), (AppState::InGame, GameMode::Game));
+        assert_eq!(*reloads.lock().unwrap(), 0);
+        assert_eq!(failed.lock().unwrap().len(), 1);
     }
 }

@@ -46,9 +46,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, DrawLayer, GameMode, LoadingState, VisualFootprint};
+use crate::core::{AppState, DrawLayer, GameMode, VisualFootprint};
 use crate::features::event_bus::{EventSink, js_player_id};
-use crate::loading::{LiveMatchPlayer, MapAssetHandle};
+use crate::loading::LiveMatchPlayer;
 use crate::modes::play::PendingCommandRejected;
 use crate::modes::play::inspect::InspectedUnit;
 use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanceLock};
@@ -203,20 +203,17 @@ impl Plugin for PlannerPlugin {
         app.add_message::<PlannerEdit>()
             .init_resource::<PlannerPresentations>()
             .add_systems(
-                OnEnter(LoadingState::Complete),
+                OnEnter(AppState::InGame),
                 open_planner_board
+                    .in_set(crate::core::board_scope::BoardEnter::Build)
                     .after(crate::modes::play::initialize_live_semantic_world)
                     .run_if(in_state(GameMode::Game))
                     .run_if(resource_exists::<PlannerToOpen>),
             )
             .add_systems(
-                Update,
-                report_failed_planner_map
-                    .run_if(in_state(LoadingState::LoadingAssets))
-                    .run_if(resource_exists::<PlannerToOpen>)
-                    .run_if(resource_exists::<MapAssetHandle>),
+                OnExit(AppState::InGame),
+                close_planner_board.in_set(crate::core::board_scope::BoardExit::Forget),
             )
-            .add_systems(OnExit(AppState::InGame), close_planner_board)
             // Orders and edits arrive between frames from the host, so the
             // board takes them before it reads new input.
             .add_systems(
@@ -330,28 +327,12 @@ pub(crate) fn open_planner_board(world: &mut World) {
     }
 }
 
-/// Report a planner board whose map does not load, for example because no
-/// map has its ID. Loading stops, and the board does not open.
-pub(crate) fn report_failed_planner_map(
-    mut commands: Commands,
-    map: Res<MapAssetHandle>,
-    asset_server: Res<AssetServer>,
-    planner: Res<PlannerToOpen>,
-    sink: Option<Res<EventSink<AreaStrikesPreviewed>>>,
-) {
-    if !asset_server.load_state(map.id()).is_failed() {
-        return;
-    }
-    let error = "the map of the planner board did not load".to_string();
-    error!("Could not open the planner board: {error}");
-    commands.remove_resource::<PlannerToOpen>();
-    commands.remove_resource::<MapAssetHandle>();
-    if let Some(sink) = sink {
-        sink.emit(not_opened(planner.previewed_player.as_ref(), error));
-    }
-}
-
 /// The report of a planner board that did not open.
+///
+/// A map that does not load fails the board as any board's does
+/// ([`crate::BoardFailed`]). This is the other way a planner board fails: its
+/// state is made from the world as the board is built, after it has opened,
+/// so the planner's own report says why.
 fn not_opened(previewed_player: Option<&PlayerId>, error: String) -> AreaStrikesPreviewed {
     AreaStrikesPreviewed {
         player_id: previewed_player.map(js_player_id),
@@ -1277,52 +1258,66 @@ mod tests {
         assert_eq!(report.strikes, reports[0].strikes);
     }
 
+    /// A planner board whose map does not load is reported as any board's
+    /// is, so the planner can say there is no board, and the board does not
+    /// open.
     #[test]
     fn a_map_that_does_not_load_is_reported() {
-        let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            AssetPlugin::default(),
-            crate::JsonAssetPlugin::<crate::loading::AwbwMapAsset>::new(),
-        ));
+        use crate::loading::BoardInFlight;
+
+        let mut app = crate::loading::tests::loading_app();
+        // Started, as a page asks only of a running engine.
+        app.update();
         let reports = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&reports);
-        app.insert_resource(EventSink::new(move |report: AreaStrikesPreviewed| {
+        app.insert_resource(EventSink::new(move |report: crate::BoardFailed| {
             sink.lock().unwrap().push(report);
         }));
         let handle = app
             .world()
             .resource::<AssetServer>()
             .load("maps/no-such-map.json");
-        app.insert_resource(MapAssetHandle::new(handle));
-        app.insert_resource(PlannerToOpen {
-            replay: AwbwReplay {
-                games: Vec::new(),
-                turns: Vec::new(),
-                turn_starts: Vec::new(),
-            },
-            previewed_player: Some(PlayerId::from("7")),
-            power_uses: Vec::new(),
+        app.insert_resource(BoardInFlight::Fetched {
+            map: handle,
+            planner: Some(PlannerToOpen {
+                replay: AwbwReplay {
+                    games: Vec::new(),
+                    turns: Vec::new(),
+                    turn_starts: Vec::new(),
+                },
+                previewed_player: Some(PlayerId::from("7")),
+                power_uses: Vec::new(),
+            }),
+            replay: None,
+            replay_loaded: None,
         });
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Loading);
 
         for _ in 0..500 {
             app.update();
-            app.world_mut()
-                .run_system_once(report_failed_planner_map)
-                .unwrap();
-            if !app.world().contains_resource::<PlannerToOpen>() {
+            if !app.world().contains_resource::<BoardInFlight>() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
 
-        assert!(!app.world().contains_resource::<MapAssetHandle>());
+        // Left as the next frame begins.
+        app.update();
+        assert!(!app.world().contains_resource::<BoardInFlight>());
+        assert!(!app.world().contains_resource::<PlannerToOpen>());
+        assert_eq!(
+            *app.world()
+                .resource::<bevy::state::state::State<AppState>>()
+                .get(),
+            AppState::Menu
+        );
         let reports = reports.lock().unwrap();
         let [report] = reports.as_slice() else {
             panic!("expected one report, got {reports:?}");
         };
-        assert_eq!(report.player_id, Some(7));
-        assert!(report.error.is_some());
+        assert!(!report.reason.is_empty());
     }
 
     #[test]

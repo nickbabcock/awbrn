@@ -54,16 +54,21 @@ export interface CanvasPoint {
  * The game in the worker. A command settles once the engine has taken it:
  * after the update that read it, with the page told what that update said.
  * One that draws at once settles after that frame; a load settles once the
- * board is handed over; a match's moves and the page's preferences settle as
- * they are handed over. A paused or hidden board takes no update, so its
- * commands wait for one, and a board whose canvas is detached holds them
- * until a canvas is attached again. A command still waiting when its runner
- * is disposed, as when the viewer goes to a page with no board, never
- * settles: the worker is ended, and nothing answers the calls it held.
+ * board is asked for, and the board says the load's `generation` back as it
+ * opens (a `BoardOpened` event), with every event of it; a match's moves and
+ * the page's preferences settle as they are handed over. A paused or hidden
+ * board takes no update, so its commands wait for one, and a board whose
+ * canvas is detached holds them until a canvas is attached again. A command
+ * still waiting when its runner is disposed, as when the viewer goes to a
+ * page with no board, never settles: the worker is ended, and nothing
+ * answers the calls it held.
  */
 export interface GameInstance {
-  newReplay: (source: File | FileSystemFileHandle | Uint8Array) => Promise<void>;
-  loadMovePlanner: (data: Uint8Array, setup: MovePlannerSetup) => Promise<void>;
+  newReplay: (
+    source: File | FileSystemFileHandle | Uint8Array,
+    generation: number,
+  ) => Promise<void>;
+  loadMovePlanner: (data: Uint8Array, setup: MovePlannerSetup, generation: number) => Promise<void>;
   plannerOrder: (command: PlayerCommand) => Promise<void>;
   plannerSetPreviewedPlayer: (playerId: number | null) => Promise<void>;
   plannerUndo: () => Promise<void>;
@@ -74,14 +79,20 @@ export interface GameInstance {
   plannerSetAfterStrikes: (on: boolean) => Promise<void>;
   plannerSetLuck: (luck: PlannerLuck) => Promise<void>;
   setReplayViewpoint: (playerId: number | null, followsActivePlayer: boolean) => Promise<void>;
-  loadMapPreview: (mapId: number) => Promise<void>;
-  leaveMatchBoard: () => Promise<void>;
-  loadMatchMap: (map: AwbrnMapDocument, players: MatchPlayers, isUnseen: boolean) => Promise<void>;
+  loadMapPreview: (mapId: number, generation: number) => Promise<void>;
+  leaveMatchBoard: (generation: number) => Promise<void>;
+  loadMatchMap: (
+    map: AwbrnMapDocument,
+    players: MatchPlayers,
+    isUnseen: boolean,
+    generation: number,
+  ) => Promise<void>;
   loadLiveMatch: (
     map: AwbrnMapDocument,
     players: MatchPlayers,
     observation: unknown,
     keepView: boolean,
+    generation: number,
   ) => Promise<void>;
   applyLiveTransition: (transition: ObservedTransition) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
@@ -111,8 +122,8 @@ export interface GameInstance {
   setReducedMotion: (reduced: boolean) => Promise<void>;
   setCoarsePointer: (coarse: boolean) => Promise<void>;
   setBoardCover: (bottom: number) => Promise<void>;
-  openEditor: (map: AwbrnMapDocument) => Promise<void>;
-  openBlankEditor: (width: number, height: number) => Promise<void>;
+  openEditor: (map: AwbrnMapDocument, generation: number) => Promise<void>;
+  openBlankEditor: (width: number, height: number, generation: number) => Promise<void>;
   editorCommand: (command: EditorCommand) => Promise<void>;
   readEditorDocument: (name: string, author: string) => Promise<AwbrnMapDocument>;
   /**
@@ -342,7 +353,7 @@ export const createGame = async (
   display: CanvasDisplay,
   assetPaths: ReadonlyMap<TextureKey, string>,
   inputConfig: SharedCanvasInputConfig,
-  onEvents: (events: GameEvent[]) => void,
+  onEvents: (generation: number, events: GameEvent[]) => void,
 ) => {
   // The engine needs absolute URLs. Vite gives the assets root-relative paths,
   // so resolving them against this module uses only its origin.
@@ -385,12 +396,20 @@ export const createGame = async (
     drawn.mode === "compare" && parity
       ? parity.compareFrames(parity.canvasParitySource(drawn.bevy, drawn.pixi))
       : undefined;
+  /** The newest board the engine has taken, by its generation. */
+  let newest = 0;
   /**
    * A board is put away, or another starts loading: the page hides it. Called
    * once the engine has taken the board asked for: one it refuses leaves the
-   * last board where it was, shown.
+   * last board where it was, shown. A board asked for before the newest, as
+   * an archive still read as the next board was asked for, hides nothing: the
+   * next may already be shown.
    */
-  const boardHidden = () => comparison?.hide();
+  const boardHidden = (generation: number) => {
+    if (generation < newest) return;
+    newest = generation;
+    comparison?.hide();
+  };
 
   const events = new EventPost(onEvents);
   const app: BevyApp = new glue.BevyApp(
@@ -419,37 +438,44 @@ export const createGame = async (
   const commands = boardCommands(app, loop, events);
   return proxy<GameInstance>({
     ...commands,
-    newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
+    newReplay: async (source: File | FileSystemFileHandle | Uint8Array, generation: number) => {
       const bytes = await replayBytes(source);
-      app.new_replay(bytes);
-      boardHidden();
+      app.new_replay(bytes, generation);
+      boardHidden(generation);
     },
-    loadMovePlanner: async (data: Uint8Array, setup: MovePlannerSetup) => {
-      app.load_move_planner(data, setup);
-      boardHidden();
+    loadMovePlanner: async (data: Uint8Array, setup: MovePlannerSetup, generation: number) => {
+      app.load_move_planner(data, setup, generation);
+      boardHidden(generation);
     },
-    loadMapPreview: async (mapId: number) => {
-      app.preview_map(mapId);
-      boardHidden();
+    loadMapPreview: async (mapId: number, generation: number) => {
+      app.preview_map(mapId, generation);
+      boardHidden(generation);
     },
-    leaveMatchBoard: async () => {
-      boardHidden();
-      await commands.leaveMatchBoard();
+    leaveMatchBoard: async (generation: number) => {
+      boardHidden(generation);
+      await commands.leaveMatchBoard(generation);
     },
-    loadMatchMap: async (map: AwbrnMapDocument, players: MatchPlayers, isUnseen: boolean) => {
-      app.load_match_map(map, players, isUnseen);
-      boardHidden();
+    loadMatchMap: async (
+      map: AwbrnMapDocument,
+      players: MatchPlayers,
+      isUnseen: boolean,
+      generation: number,
+    ) => {
+      app.load_match_map(map, players, isUnseen, generation);
+      boardHidden(generation);
     },
     loadLiveMatch: async (
       map: AwbrnMapDocument,
       players: MatchPlayers,
       observation: unknown,
       keepView: boolean,
+      generation: number,
     ) => {
       // The board sent again for the same match stays on the page as it
       // reloads, at the view it had.
-      app.load_live_match(map, players, observation, keepView);
-      if (!keepView) boardHidden();
+      app.load_live_match(map, players, observation, keepView, generation);
+      if (keepView) newest = Math.max(newest, generation);
+      else boardHidden(generation);
     },
     applyLiveTransition: async (transition: ObservedTransition) => {
       app.apply_live_transition(transition);
@@ -466,13 +492,13 @@ export const createGame = async (
     setBoardCover: async (bottom: number) => {
       app.set_board_cover(bottom);
     },
-    openEditor: async (map: AwbrnMapDocument) => {
-      app.open_editor(map);
-      boardHidden();
+    openEditor: async (map: AwbrnMapDocument, generation: number) => {
+      app.open_editor(map, generation);
+      boardHidden(generation);
     },
-    openBlankEditor: async (width: number, height: number) => {
-      app.open_blank_editor(width, height);
-      boardHidden();
+    openBlankEditor: async (width: number, height: number, generation: number) => {
+      app.open_blank_editor(width, height, generation);
+      boardHidden(generation);
     },
     readEditorDocument: async (name: string, author: string) =>
       app.editor_document(name, author) as AwbrnMapDocument,

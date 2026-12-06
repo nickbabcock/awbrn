@@ -2,15 +2,14 @@ use awbrn_client::features::event_bus::player_id_from_js;
 use awbrn_client::modes::replay::playback::ReplaySpeed;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
-    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardMoment,
-    BoardView, DeleteUnitCommandRequested, DestinationRefused, EditorCommand, EditorCommandQueue,
-    EditorSession, EditorStateChanged, EndTurnRequested, EventSink, MapAssetPathResolver,
-    MatchMapUnseen, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
-    PendingEditorMap, PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
-    PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayToLoad,
-    ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TurnReadinessChanged,
-    UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
+    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardFailed,
+    BoardMoment, BoardOpened, BoardView, DeleteUnitCommandRequested, DestinationRefused,
+    EditorCommand, EditorCommandQueue, EditorStateChanged, EndTurnRequested, EventSink, LiveMatch,
+    MapAssetPathResolver, MatchMap, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
+    PendingLiveTransitions, PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged,
+    PlayerRosterSnapshot, ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged,
+    ReplayViewpointChanged, RequestedBoard, StaticAssetPathResolver, TileHoverChanged,
+    TurnReadinessChanged, UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
     core::coords::LogicalPx,
     core::view::PointerInput,
     editor_document, editor_is_open,
@@ -87,6 +86,8 @@ game_events! {
     EndTurnRequested(EndTurnRequested),
     UnitInspectionChanged(UnitInspectionChanged),
     AttackPreviewChanged(AttackPreviewChanged),
+    BoardOpened(BoardOpened),
+    BoardFailed(BoardFailed),
     BoardView(BoardView),
     ReplayLoaded(ReplayLoaded),
     ReplayPositionChanged(ReplayPositionChanged),
@@ -300,16 +301,10 @@ fn add_board_rendering(app: &mut App) {
 }
 
 impl BevyApp {
-    /// Hands a board to the editor, and closes the board it had.
-    ///
-    /// The old session goes now, not when the new board loads. Until then,
-    /// a save must not read the old board as the new one, and the old board's
-    /// queued commands must not land on the new one.
-    fn open_editor_on(&mut self, map: AwbwMap) {
-        let world = self.app.world_mut();
-        world.remove_resource::<EditorSession>();
-        world.resource_mut::<EditorCommandQueue>().clear();
-        world.insert_resource(PendingEditorMap(map));
+    /// Ask the engine for `board`, as the host's request `generation`, which
+    /// every event of the board is told apart by (see [`BoardOpened`]).
+    fn request_board(&mut self, board: RequestedBoard, generation: u32) {
+        awbrn_client::request_board(self.app.world_mut(), board, generation);
     }
 }
 
@@ -760,11 +755,12 @@ impl BevyApp {
         let _ = self.app.world_mut().write_message(KeyboardFocusLost);
     }
 
+    /// Load a replay archive. An archive that cannot be read is refused,
+    /// and the board on screen stays.
     #[wasm_bindgen]
-    pub fn new_replay(&mut self, data: Vec<u8>) -> Result<(), JsError> {
-        awbrn_client::replay_archive::ReplayArchive::parse(&data)
-            .map_err(|error| JsError::new(&error))?;
-        self.app.world_mut().insert_resource(ReplayToLoad(data));
+    pub fn new_replay(&mut self, data: Vec<u8>, generation: u32) -> Result<(), JsError> {
+        let board = RequestedBoard::replay(&data).map_err(|error| JsError::new(&error))?;
+        self.request_board(board, generation);
 
         Ok(())
     }
@@ -777,11 +773,12 @@ impl BevyApp {
         &mut self,
         data: Vec<u8>,
         setup: Ts<move_planner::MovePlannerSetup>,
+        generation: u32,
     ) -> Result<(), JsError> {
         let setup = setup.to_rust()?;
         let planner = move_planner::parse(&data)?;
         let replay = move_planner::planner_replay(&planner, &setup)?;
-        self.app.world_mut().insert_resource(MovePlannerToLoad {
+        let planner = MovePlannerToLoad {
             replay,
             previewed_player: setup.previewed_player_id.map(player_id_from_js),
             power_uses: setup
@@ -789,7 +786,8 @@ impl BevyApp {
                 .iter()
                 .map(|seat| (player_id_from_js(seat.player_id), seat.power_uses))
                 .collect(),
-        });
+        };
+        self.request_board(RequestedBoard::Planner(planner), generation);
 
         Ok(())
     }
@@ -875,10 +873,8 @@ impl BevyApp {
     }
 
     #[wasm_bindgen]
-    pub fn preview_map(&mut self, map_id: u32) -> Result<(), JsError> {
-        self.app
-            .world_mut()
-            .insert_resource(PendingGameStart(map_id));
+    pub fn preview_map(&mut self, map_id: u32, generation: u32) -> Result<(), JsError> {
+        self.request_board(RequestedBoard::Preview(map_id), generation);
 
         Ok(())
     }
@@ -886,8 +882,8 @@ impl BevyApp {
     /// Put the board away while a page for another match waits for its own:
     /// nothing of the last match is drawn or reported until the next loads.
     #[wasm_bindgen]
-    pub fn leave_match_board(&mut self) {
-        awbrn_client::leave_match_board(self.app.world_mut());
+    pub fn leave_match_board(&mut self, generation: u32) {
+        self.request_board(RequestedBoard::Leave, generation);
     }
 
     /// Load a match's map with no observation behind it, its holdings drawn
@@ -900,21 +896,21 @@ impl BevyApp {
         map_data: JsValue,
         #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         unseen: bool,
+        generation: u32,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn match map: {error}")))?;
         let MatchPlayers(players) = serde_wasm_bindgen::from_value(players)
             .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
 
-        let world = self.app.world_mut();
-        if unseen {
-            world.insert_resource(MatchMapUnseen);
-        } else {
-            world.remove_resource::<MatchMapUnseen>();
-        }
-        // What was queued for the board before is no part of this one.
-        world.remove_resource::<PendingLiveTransitions>();
-        world.insert_resource(PendingMatchMap { map, players });
+        self.request_board(
+            RequestedBoard::MatchMap(MatchMap {
+                map,
+                players,
+                unseen,
+            }),
+            generation,
+        );
 
         Ok(())
     }
@@ -924,25 +920,28 @@ impl BevyApp {
     /// This is what forking a map is: the board arrives as it stands, and every
     /// edit from here belongs to whoever is drawing.
     #[wasm_bindgen]
-    pub fn open_editor(&mut self, map_data: JsValue) -> Result<(), JsError> {
+    pub fn open_editor(&mut self, map_data: JsValue, generation: u32) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn map: {error}")))?;
 
-        self.open_editor_on(map.into_map());
+        self.request_board(RequestedBoard::Editor(map.into_map()), generation);
         Ok(())
     }
 
     /// Opens a new board of plain ground.
     #[wasm_bindgen]
-    pub fn open_blank_editor(&mut self, width: u8, height: u8) -> Result<(), JsError> {
+    pub fn open_blank_editor(
+        &mut self,
+        width: u8,
+        height: u8,
+        generation: u32,
+    ) -> Result<(), JsError> {
         if width == 0 || height == 0 {
             return Err(JsError::new("a board has at least one tile on each side"));
         }
 
-        self.open_editor_on(AwbwMap::new(
-            Dimensions::new(width, height),
-            AwbwTerrain::Plain,
-        ));
+        let map = AwbwMap::new(Dimensions::new(width, height), AwbwTerrain::Plain);
+        self.request_board(RequestedBoard::Editor(map), generation);
         Ok(())
     }
 
@@ -985,6 +984,7 @@ impl BevyApp {
         #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         observation: JsValue,
         keep_view: bool,
+        generation: u32,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn live match map: {error}")))?;
@@ -994,22 +994,15 @@ impl BevyApp {
             serde_wasm_bindgen::from_value::<awvm::semantic::Observation>(observation)
                 .map_err(|error| JsError::new(&format!("Invalid live observation: {error}")))?;
 
-        let world = self.app.world_mut();
-        // The match sent again in place of a fresh board the engine has not
-        // started on is still that fresh board, and opens as one.
-        let keep_view = keep_view
-            && world
-                .get_resource::<PendingLiveMatch>()
-                .is_none_or(|pending| pending.keep_view);
-        // A new baseline supersedes anything queued before it: transitions from
-        // the previous connection no longer apply to this snapshot.
-        world.remove_resource::<PendingLiveTransitions>();
-        world.insert_resource(PendingLiveMatch {
+        // A new baseline supersedes anything queued before it: transitions
+        // from the previous connection no longer apply to this snapshot.
+        let live = LiveMatch {
             map,
             players,
             observation,
             keep_view,
-        });
+        };
+        self.request_board(live.into(), generation);
 
         Ok(())
     }
@@ -1364,10 +1357,11 @@ mod renderless_tests {
         ));
         app.finish();
         app.cleanup();
-        app.insert_resource(awbrn_client::PendingEditorMap(AwbwMap::new(
-            Dimensions::new(3, 3),
-            AwbwTerrain::Plain,
-        )));
+        awbrn_client::request_board(
+            app.world_mut(),
+            RequestedBoard::Editor(AwbwMap::new(Dimensions::new(3, 3), AwbwTerrain::Plain)),
+            1,
+        );
         let in_game =
             |app: &App| *app.world().resource::<State<AppState>>().get() == AppState::InGame;
         for _ in 0..10 {

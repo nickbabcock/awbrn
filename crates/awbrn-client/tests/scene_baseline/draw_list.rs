@@ -938,7 +938,7 @@ fn made_image(width: u32, height: u32, rgba8: Vec<u8>) -> Image {
 fn the_web_applier_fixture_is_up_to_date() {
     let mut app = scene_app();
     let map = AwbwMap::new(Dimensions::new(4, 3), AwbwTerrain::Plain);
-    app.insert_resource(PendingEditorMap(map));
+    ask(&mut app, RequestedBoard::Editor(map));
     load(&mut app);
 
     // A backend attaching late is sent the whole scene.

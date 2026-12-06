@@ -13,7 +13,7 @@
 //! every texel edge on one, so a pan moves the board rigidly.
 
 use crate::core::AppState;
-use crate::core::board_scope::BoardScopeExt;
+use crate::core::board_scope::{BoardCarry, BoardEnter, BoardExit, BoardScopeExt, KeptJump};
 use crate::core::coords::{
     TILE_SIZE, WorldPos, map_visual_world_size, tile_center_world_position, world_to_tile_grid,
 };
@@ -26,7 +26,6 @@ use crate::features::input::{
 };
 use crate::features::whole_map::WholeMap;
 use awbrn_bevy::MapPosition;
-use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
 use bevy::input::{
@@ -1575,54 +1574,36 @@ struct CameraMotion<'w> {
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 struct ViewToRestore(Option<ViewTransform>);
 
-/// The jump a board sent again for the same match takes over from the board
-/// it replaces: the whole map left open, and the view Back returns to.
-///
-/// The board keeps its view through such a reload, as after a reconnect, so
-/// a whole map it was showing is still showing, and Back still leads out of
-/// it. Every other load forgets it as it begins.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct JumpToReopen(Option<KeptJump>);
-
-/// What of a board's jump the same match's board, loaded again, takes over.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct KeptJump {
-    /// The view the whole map was opened from, when it is open.
-    whole_map_left: Option<Rect>,
-    /// The view Back returns to.
-    back_to: Option<ViewTransform>,
-    /// Whether the board was brought up to the touch floor already: the
-    /// view kept was, or was zoomed out from it since. Checked again, a
-    /// whole map kept open would be zoomed up off its fit, and closed.
-    touch_floor_checked: bool,
-}
-
-/// Keep the board's jump for the same match's board, loaded again.
-pub(crate) fn keep_jump_for_reload(world: &mut World) {
-    let kept = KeptJump {
-        whole_map_left: world.get_resource::<WholeMap>().and_then(WholeMap::left),
-        back_to: world
-            .get_resource::<ViewToRestore>()
-            .and_then(|pose| pose.0),
-        touch_floor_checked: world
-            .get_resource::<TouchFloorChecked>()
-            .is_some_and(|checked| checked.0),
+/// Leave the board's jump for the board after it: the whole map left open,
+/// and the view Back returns to. Only the same match sent again for the same
+/// seat takes it (see [`reopen_kept_jump`]).
+fn carry_jump(
+    whole_map: Res<WholeMap>,
+    view_to_restore: Res<ViewToRestore>,
+    floor: Res<TouchFloorChecked>,
+    mut carry: ResMut<BoardCarry>,
+) {
+    carry.jump = KeptJump {
+        whole_map_left: whole_map.left(),
+        back_to: view_to_restore.0,
+        touch_floor_checked: floor.0,
     };
-    if let Some(mut reopen) = world.get_resource_mut::<JumpToReopen>() {
-        reopen.0 = Some(kept);
-    }
 }
 
-/// Put back the jump the board loaded again took over.
+/// Put back the jump of the board this one replaces, the same match sent
+/// again for the same seat: it keeps its view, so a whole map it was showing
+/// is still showing, and Back still leads out of it.
 fn reopen_kept_jump(
-    mut reopen: ResMut<JumpToReopen>,
+    loading: Res<crate::loading::BoardLoading>,
+    carry: Res<BoardCarry>,
     mut whole_map: ResMut<WholeMap>,
     mut view_to_restore: ResMut<ViewToRestore>,
     mut floor: ResMut<TouchFloorChecked>,
 ) {
-    let Some(kept) = reopen.0.take() else {
+    if !loading.keeps_jump() {
         return;
-    };
+    }
+    let kept = carry.jump;
     if let Some(left) = kept.whole_map_left {
         whole_map.open(left);
     }
@@ -1643,8 +1624,9 @@ enum HeldFocus {
 struct HeldCameraRequests {
     commands: Vec<CameraCommand>,
     focus: Option<HeldFocus>,
-    /// The last opening asked for, with the board it was asked for, which
-    /// waits for that board and is dropped with it.
+    /// The last opening asked for, with the board it was asked for (see
+    /// [`crate::loading::BoardLoading::board`]), which waits for that board
+    /// and is dropped with it.
     opening: Option<(u32, f32)>,
 }
 
@@ -2398,7 +2380,7 @@ fn apply_camera_commands(
     mut home: ResMut<BoardHome>,
     drag: Option<Res<CameraDrag>>,
     coarse: Option<Res<PointerIsCoarse>>,
-    load: crate::loading::BoardLoad,
+    load: Option<Res<crate::loading::BoardLoading>>,
     mut taken: Option<ResMut<CameraTaken>>,
     time: Option<Res<Time>>,
 ) {
@@ -2410,10 +2392,17 @@ fn apply_camera_commands(
         mut whole_map,
     } = motion;
     let coarse = coarse.is_some_and(|coarse| coarse.0);
+    // The board asked for last, taken before anything of the frame reads it.
+    let latest = load
+        .as_deref()
+        .map_or(0, crate::loading::BoardLoading::board);
+    let loading = load
+        .as_deref()
+        .is_some_and(crate::loading::BoardLoading::is_loading);
     for request in requests.read().copied() {
         match request {
             CameraCommand::OpenView { scale } => {
-                held.opening = Some((load.board_asked_for(), scale));
+                held.opening = Some((latest, scale));
             }
             request => held.commands.push(request),
         }
@@ -2424,9 +2413,9 @@ fn apply_camera_commands(
     // An opening asked for as a board loads is that board's, and waits for
     // it: shown on the board being left, it would open nothing. One whose
     // board was itself replaced before it arrived has nothing to open.
-    if !load.is_pending()
-        && let Some((board, scale)) = held.opening.take()
-        && board == load.board()
+    if !loading
+        && let Some((asked_for, scale)) = held.opening.take()
+        && asked_for == latest
     {
         held.commands.insert(0, CameraCommand::OpenView { scale });
     }
@@ -3290,7 +3279,10 @@ fn init_board_views(app: &mut App) -> &mut App {
         .init_board_resource::<TouchFloorChecked>()
         .init_board_resource::<SentBoardView>()
         .init_resource::<HeldCameraRequests>()
-        .add_systems(OnExit(AppState::InGame), let_go_of_held_requests)
+        .add_systems(
+            OnExit(AppState::InGame),
+            let_go_of_held_requests.in_set(BoardExit::Forget),
+        )
 }
 
 impl Plugin for CameraPlugin {
@@ -3301,7 +3293,6 @@ impl Plugin for CameraPlugin {
             .init_resource::<CameraTaken>()
             .init_resource::<ReducedMotion>()
             .init_resource::<Prescale>()
-            .init_match_resource::<JumpToReopen>()
             .init_resource::<BoardCover>()
             .init_resource::<KeepClearOfCover>()
             .insert_resource(ClearColor(BOARD_CLEAR_COLOR))
@@ -3369,8 +3360,18 @@ impl Plugin for CameraPlugin {
                         .in_set(CameraSystems::Settle),
                 ),
             )
-            .add_systems(OnEnter(AppState::InGame), reopen_kept_jump)
-            .add_systems(OnExit(AppState::InGame), draw_straight)
+            .add_systems(
+                OnExit(AppState::InGame),
+                carry_jump.in_set(BoardExit::Carry),
+            )
+            .add_systems(
+                OnEnter(AppState::InGame),
+                reopen_kept_jump.in_set(BoardEnter::Restore),
+            )
+            .add_systems(
+                OnExit(AppState::InGame),
+                draw_straight.in_set(BoardExit::Forget),
+            )
             .add_systems(
                 Update,
                 choose_prescale
@@ -4491,7 +4492,7 @@ mod tests {
 
     #[test]
     fn an_opening_asked_for_as_a_board_loads_waits_for_that_board() {
-        use crate::loading::{BoardLoading, PendingGameStart};
+        use crate::loading::BoardLoading;
         let opened_on = |loads: usize| {
             let mut app = camera_command_app(test_viewport(400, 300), test_map(40, 40));
             init_board_views(&mut app).init_resource::<BoardLoading>();
@@ -4500,17 +4501,20 @@ mod tests {
                 scale: 2.0,
             };
             app.insert_resource(looking);
-            // The page has handed a board over, which has not been noticed
-            // yet, and asked for its opening.
-            app.insert_resource(PendingGameStart(1));
+            // The page has asked for a board, which the frame took before
+            // anything read it, and for its opening.
+            app.world_mut()
+                .resource_mut::<BoardLoading>()
+                .begin(0, false, false);
             send(&mut app, CameraCommand::OpenView { scale: 3.0 });
             assert_eq!(camera_pose(&mut app), looking);
 
-            // The board starts loading, as many times as it is asked for,
-            // the board being left is let go of, and the last one arrives.
-            app.world_mut().remove_resource::<PendingGameStart>();
-            for _ in 0..loads {
-                app.world_mut().resource_mut::<BoardLoading>().begin();
+            // Any other board asked for after it begins loading, the board
+            // being left is let go of, and the last one arrives.
+            for _ in 1..loads {
+                app.world_mut()
+                    .resource_mut::<BoardLoading>()
+                    .begin(0, false, false);
             }
             app.update();
             assert_eq!(camera_pose(&mut app), looking);
@@ -4520,8 +4524,7 @@ mod tests {
             app.update();
             camera_pose(&mut app)
         };
-        // A match sent again before its board arrives is loaded again as
-        // that same board, and starts once.
+        // The board the opening was asked with opens at it.
         assert_eq!(opened_on(1), test_view(3.0));
         // A different board asked for before the first arrived: the opening
         // was the first's, and opens nothing.
@@ -5131,7 +5134,8 @@ mod tests {
     fn camera_plugin_app(viewport: Viewport) -> App {
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
-            .init_state::<AppState>()
+            .init_state::<AppState>();
+        crate::core::board_scope::configure_board_phases(&mut app)
             .insert_resource(test_map(40, 40))
             .insert_resource(viewport)
             .init_resource::<ViewTransform>()
@@ -5148,24 +5152,37 @@ mod tests {
         app
     }
 
-    /// The jump kept for the same match's board, loaded again, is not
-    /// another match's to take over.
+    /// The jump a board leaves is taken up by the same match's board for
+    /// the same seat, loaded again, and by no other board.
     #[test]
-    fn a_jump_kept_for_a_reload_is_forgotten_with_the_match() {
-        let mut app = camera_plugin_app(test_viewport(400, 300));
-        app.insert_resource(ViewToRestore(Some(test_view(2.0))));
-        keep_jump_for_reload(app.world_mut());
-        assert_ne!(
-            *app.world().resource::<JumpToReopen>(),
-            JumpToReopen::default()
-        );
-
-        app.world_mut()
-            .run_schedule(awbrn_bevy::match_scope::ForgetMatch);
-        assert_eq!(
-            *app.world().resource::<JumpToReopen>(),
-            JumpToReopen::default()
-        );
+    fn a_jump_carried_is_reopened_only_by_the_same_seats_reload() {
+        use crate::loading::BoardLoading;
+        let reopened = |reload: bool, same_seat: bool| {
+            let mut app = camera_plugin_app(test_viewport(400, 300));
+            app.init_resource::<BoardLoading>();
+            let enter = |app: &mut App, state| {
+                app.world_mut()
+                    .resource_mut::<NextState<AppState>>()
+                    .set(state);
+                app.update();
+            };
+            enter(&mut app, AppState::InGame);
+            app.insert_resource(ViewToRestore(Some(test_view(2.0))));
+            app.insert_resource(TouchFloorChecked(true));
+            enter(&mut app, AppState::Loading);
+            assert_eq!(app.world().resource::<ViewToRestore>().0, None);
+            app.world_mut()
+                .resource_mut::<BoardLoading>()
+                .begin(0, reload, same_seat);
+            enter(&mut app, AppState::InGame);
+            (
+                app.world().resource::<ViewToRestore>().0,
+                app.world().resource::<TouchFloorChecked>().0,
+            )
+        };
+        assert_eq!(reopened(true, true), (Some(test_view(2.0)), true));
+        assert_eq!(reopened(true, false), (None, false), "another seat");
+        assert_eq!(reopened(false, true), (None, false), "another board");
     }
 
     fn touch_at(app: &mut App, id: u64, phase: TouchPhase, x: f32) {

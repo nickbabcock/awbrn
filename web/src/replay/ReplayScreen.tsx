@@ -103,6 +103,8 @@ export function ReplayScreen({
   views: ArmyView[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
+  // The archive was read, but its game could not be put on a board.
+  const boardFailure = useGameStore((state) => state.boardFailure);
   const nameOf = (playerId: number | null) =>
     views.find((view) => view.army.entry.playerId === playerId)?.army.name ?? null;
   useReplayAnnouncer(outline, nameOf);
@@ -273,10 +275,10 @@ export function ReplayScreen({
   const seekLine = (index: number) => stepReplay(jumpMove((game) => game.replaySeek(index)));
   const mover = views.find((view) => view.army.isActive) ?? null;
   const locator = locatorSrc ? <Locator mapName={title} runner={runner} src={locatorSrc} /> : null;
-  const shownError = error ?? stepError;
+  const shownError = error ?? boardFailure ?? stepError;
   // Read the file again, or retry the step that failed.
   const retry =
-    error !== null
+    error !== null || boardFailure !== null
       ? onRetry
       : () => {
           const step = lastStepRef.current;

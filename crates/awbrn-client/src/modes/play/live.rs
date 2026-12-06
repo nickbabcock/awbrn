@@ -3,10 +3,11 @@ use super::{
     PlayUnitSelectionParams, ReturningTransport, SelectedUnit, clear_selection_state,
     propose_in_place, select_unit, selectable_unit_at, unit_unloads,
 };
+use crate::core::board_scope::BoardCarry;
 use crate::features::camera::CameraTaken;
 use crate::features::event_bus::{EventSink, UnloadCommandRequested, player_id_from_js};
 use crate::features::input::{BoardCursor, PointerGesture, PointerGestureKind};
-use crate::loading::{LiveMatchBootstrap, PendingLiveTransitions, ReloadedLiveMatch};
+use crate::loading::{LiveMatchBootstrap, PendingLiveTransitions};
 use crate::modes::replay::presentation::{LiveTransitionCommand, ReplayAdvanceLock};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::ReplayViewpoint;
@@ -97,20 +98,11 @@ impl LiveFollow {
     }
 }
 
-/// Start following the moves on a board opened at `observation`.
-///
-/// The seats already gone are not taken to leave again, and a follow the
-/// player stopped on the board this one replaces stays stopped for the rest
-/// of that seat's turn.
+/// Start following the moves on a board opened at `observation`: the seats
+/// already gone are not taken to leave again.
 fn take_up_follow(world: &mut World, observation: &awvm::semantic::Observation) {
-    let turn = &observation.turn.active_player;
-    let stopped = world
-        .get_resource::<ReloadedLiveMatch>()
-        .and_then(|reloaded| reloaded.follow_stopped.clone())
-        .filter(|stopped| stopped == turn);
     if let Some(mut follow) = world.get_resource_mut::<LiveFollow>() {
         follow.newly_withdrawn(observation);
-        follow.stopped = stopped;
     }
 }
 
@@ -357,17 +349,25 @@ pub(crate) fn stop_follow_on_press(
     commands.queue(crate::modes::replay::beats::forget_pending_follow);
 }
 
-/// Forget how the last board's camera followed its moves. When the same
-/// match is loaded again, a follow the player stopped goes with it, to stay
-/// stopped for the rest of that seat's turn.
-pub(crate) fn forget_live_follow(
+/// Leave the seat whose moves the player stopped following for the board
+/// after it, to stay stopped there for the rest of that seat's turn should
+/// it be the same match sent again.
+pub(crate) fn carry_follow(follow: Res<LiveFollow>, mut carry: ResMut<BoardCarry>) {
+    carry.follow_stopped = follow.stopped.clone();
+}
+
+/// Keep the follow the player stopped on the board this one replaces, the
+/// same match sent again, stopped while the same seat's turn goes on.
+pub(crate) fn restore_follow(
+    carry: Res<BoardCarry>,
+    state: Option<Res<awbrn_bevy::replay::ReplayState>>,
     mut follow: ResMut<LiveFollow>,
-    reloaded: Option<ResMut<ReloadedLiveMatch>>,
 ) {
-    if let Some(mut reloaded) = reloaded {
-        reloaded.follow_stopped = follow.stopped.take();
-    }
-    *follow = LiveFollow::default();
+    let turn = state.and_then(|state| state.active_player_id.clone());
+    follow.stopped = carry
+        .follow_stopped
+        .clone()
+        .filter(|stopped| Some(stopped) == turn.as_ref());
 }
 
 /// Hand the transport of an accepted unload back to the player.
@@ -1103,14 +1103,14 @@ mod tests {
         seen.post.turn.day = 7;
         play(&mut board.app, seen);
 
-        board.app.init_resource::<ReloadedLiveMatch>();
+        board.app.init_resource::<BoardCarry>();
         board
             .app
             .world_mut()
-            .run_system_cached(super::super::turn_view::hand_turn_to_reload)
+            .run_system_cached(super::super::turn_view::carry_turn)
             .unwrap();
         assert_eq!(
-            board.app.world().resource::<ReloadedLiveMatch>().day_before,
+            board.app.world().resource::<BoardCarry>().turn.day_before,
             Some(7)
         );
     }
@@ -1125,36 +1125,29 @@ mod tests {
             stopped: Some(board.mover.clone()),
             ..LiveFollow::default()
         });
-        world.init_resource::<ReloadedLiveMatch>();
-        world.run_system_cached(forget_live_follow).unwrap();
-        assert_eq!(world.resource::<LiveFollow>().stopped, None);
-        // The turn goes with the board too, whichever is handed over first.
-        let mut turn_view = super::super::turn_view::TurnView::default();
-        turn_view.open();
-        world.insert_resource(turn_view);
-        world.init_resource::<crate::features::camera::CameraTaken>();
-        world
-            .run_system_cached(super::super::turn_view::hand_turn_to_reload)
-            .unwrap();
+        world.init_resource::<BoardCarry>();
+        world.run_system_cached(carry_follow).unwrap();
         assert_eq!(
-            world.resource::<ReloadedLiveMatch>().follow_stopped,
+            world.resource::<BoardCarry>().follow_stopped,
             Some(board.mover.clone())
         );
 
         // Back on the same turn, it is stopped again.
-        let mut on_turn = board.seen.post.clone();
-        on_turn.turn.active_player = board.mover.clone();
-        take_up_follow(&mut world, &on_turn);
+        let restored = |world: &mut World, turn: PlayerId| {
+            world.insert_resource(LiveFollow::default());
+            world.insert_resource(awbrn_bevy::replay::ReplayState {
+                active_player_id: Some(turn),
+                ..Default::default()
+            });
+            world.run_system_cached(restore_follow).unwrap();
+            world.resource::<LiveFollow>().stopped.clone()
+        };
         assert_eq!(
-            world.resource::<LiveFollow>().stopped,
+            restored(&mut world, board.mover.clone()),
             Some(board.mover.clone())
         );
-
         // On another turn, it is over.
-        world.insert_resource(LiveFollow::default());
-        on_turn.turn.active_player = PlayerId::from("somebody else");
-        take_up_follow(&mut world, &on_turn);
-        assert_eq!(world.resource::<LiveFollow>().stopped, None);
+        assert_eq!(restored(&mut world, PlayerId::from("somebody else")), None);
     }
 
     #[test]

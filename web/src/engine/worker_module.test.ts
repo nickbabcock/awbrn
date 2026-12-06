@@ -3,9 +3,11 @@ import { editorFixture, fixtureDrain } from "../../test/draw_list_fixture.ts";
 import { ModelBackend } from "./render/draw_list/applier.ts";
 import type { EngineBuild } from "./render/engine_loader.ts";
 import { engine } from "./render/engine_loader.ts";
+import { compareFrames } from "./render/parity/control.ts";
 import { PixiBackend } from "./render/pixi/backend.ts";
 import { createGame } from "./worker_module.ts";
 import type { GameSurfaces } from "./worker_module.ts";
+import type { GameEvent } from "#/wasm/awbrn_wasm.js";
 
 vi.mock("./render/engine_loader.ts", () => ({ engine: vi.fn(), selectBuild: vi.fn() }));
 vi.mock("./render/pixi/backend.ts", () => ({ PixiBackend: { create: vi.fn() } }));
@@ -13,6 +15,10 @@ vi.mock("./render/pixi/sheet_loader.ts", () => ({
   loadSheets: () => new Map(),
   settleSheets: async () => new Map(),
 }));
+vi.mock("./render/parity/control.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./render/parity/control.ts")>();
+  return { ...actual, compareFrames: vi.fn(actual.compareFrames) };
+});
 
 /**
  * The engine, as the worker sees it: an app that records what it was made
@@ -30,6 +36,9 @@ function fakeEngine(build: EngineBuild) {
     update() {}
     set_frame_time() {}
     set_reduced_motion() {}
+    new_replay() {}
+    preview_map() {}
+    load_live_match() {}
     drain_draw_list() {
       const { drain, memory: drained } = frames[Math.min(this.#next++, frames.length - 1)]!;
       memory.buffer = drained.buffer;
@@ -141,4 +150,56 @@ describe("createGame", () => {
       expect((await game.parity()) !== null).toBe(compared);
     },
   );
+
+  it("shows the comparison of a board opened as an archive asked for before it was read", async () => {
+    const made = fakeEngine("bevy");
+    fakeBackend();
+    const comparison = { show: vi.fn(), hide: vi.fn(), attach: () => null };
+    vi.mocked(compareFrames).mockReturnValueOnce(comparison as never);
+    let read!: (file: File) => void;
+    vi.stubGlobal(
+      "FileSystemFileHandle",
+      class {
+        getFile = () => new Promise<File>((resolve) => (read = resolve));
+      },
+    );
+    const { game } = await start({ mode: "compare", pixi, bevy });
+    const said = made[0]![4] as (event: GameEvent) => void;
+
+    const archive = game.newReplay(new FileSystemFileHandle(), 1);
+    await game.loadMapPreview(7, 2);
+    said({ type: "BoardView" } as GameEvent);
+    read({ arrayBuffer: async () => new ArrayBuffer(0) } as File);
+    await archive;
+    const last = (spy: typeof comparison.show) => Math.max(...spy.mock.invocationCallOrder);
+    expect(last(comparison.show)).toBeGreaterThan(last(comparison.hide));
+  });
+
+  it("shows the comparison of a match reloaded in place after an archive asked for before it was read", async () => {
+    const made = fakeEngine("bevy");
+    fakeBackend();
+    const comparison = { show: vi.fn(), hide: vi.fn(), attach: () => null };
+    vi.mocked(compareFrames).mockReturnValueOnce(comparison as never);
+    let read!: (file: File) => void;
+    vi.stubGlobal(
+      "FileSystemFileHandle",
+      class {
+        getFile = () => new Promise<File>((resolve) => (read = resolve));
+      },
+    );
+    const { game } = await start({ mode: "compare", pixi, bevy });
+    const said = made[0]![4] as (event: GameEvent) => void;
+
+    const archive = game.newReplay(new FileSystemFileHandle(), 1);
+    // Kept on the page at its view, the reload hides nothing.
+    await game.loadLiveMatch({} as never, [], {}, true, 2);
+    expect(comparison.hide).not.toHaveBeenCalled();
+    said({ type: "BoardView" } as GameEvent);
+    read({ arrayBuffer: async () => new ArrayBuffer(0) } as File);
+    await archive;
+    const last = (spy: typeof comparison.show) => Math.max(...spy.mock.invocationCallOrder);
+    expect(last(comparison.show)).toBeGreaterThan(
+      Math.max(0, ...comparison.hide.mock.invocationCallOrder),
+    );
+  });
 });

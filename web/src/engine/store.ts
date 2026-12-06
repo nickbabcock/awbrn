@@ -47,6 +47,11 @@ interface BoardState {
   /** What the camera shows of the board, or null before a board has drawn. */
   boardView: BoardView | null;
   /**
+   * Why the board asked for last could not be loaded, as the engine said
+   * after it took it, or null. The engine then holds no board.
+   */
+  boardFailure: string | null;
+  /**
    * Whether a press of Whole map waits for the engine to take it. It is the
    * board's, and goes with it: the next match's board opens as a fresh load
    * would, not still asking for the whole map.
@@ -119,14 +124,17 @@ interface GameActions {
   refuse: (refusal: Omit<BoardRefusal, "count">) => void;
   markMoment: (moment: BoardMoment) => void;
   /**
-   * Another board is loading: forget what the last one left that the next
-   * does not say again, its strikes, its planner selection and its moment.
+   * A board has opened: forget everything the last one said, which this one
+   * says again of itself. A board that keeps the view, the same match sent
+   * again, keeps the view the page was told of until it says its own.
    */
-  newBoard: () => void;
-  /** Forget the last moment: the board it was marked on is gone. */
-  clearMoment: () => void;
+  beginBoard: (opened: { keepView: boolean }) => void;
+  /** The board asked for could not be loaded: nothing of the last is shown. */
+  failBoard: (reason: string) => void;
+  /** Another board is asked for, so the last one's failure is no longer news. */
+  forgetBoardFailure: () => void;
   stepBack: (letGo: InspectedUnitReadout | null) => void;
-  /** Forget the board altogether, as for another match's. */
+  /** Forget the board altogether, as for another match's, until one opens. */
   reset: () => void;
 }
 
@@ -145,6 +153,7 @@ const BOARD_STATE = {
   areaStrikes: null,
   plannerSelection: null,
   boardView: null,
+  boardFailure: null,
   wholeMapAsked: false,
   refusal: null,
   moment: null,
@@ -187,10 +196,10 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
         const count = state.momentCount + 1;
         return { moment: { ...moment, count }, momentCount: count };
       }),
-    // The count goes on, so a moment on the next board is told apart from
-    // one a page saw on the last.
-    newBoard: () => set({ areaStrikes: null, plannerSelection: null, moment: null }),
-    clearMoment: () => set((state) => (state.moment === null ? state : { moment: null })),
+    // The moments' count goes on, so a moment on the next board is told
+    // apart from one a page saw on the last.
+    beginBoard: ({ keepView }) =>
+      set(({ boardView }) => ({ ...BOARD_STATE, boardView: keepView ? boardView : null })),
     // The counts go on across boards, as the moments' does.
     stepBack: (letGo) =>
       set(({ stepBacks }) => ({
@@ -199,6 +208,8 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
             ? { ...stepBacks, orders: stepBacks.orders + 1 }
             : { ...stepBacks, units: stepBacks.units + 1, letGo },
       })),
+    failBoard: (reason) => set({ ...BOARD_STATE, boardFailure: reason }),
+    forgetBoardFailure: () => set({ boardFailure: null }),
     reset: () => set(BOARD_STATE),
   },
 }));

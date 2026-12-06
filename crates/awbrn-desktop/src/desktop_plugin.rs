@@ -52,7 +52,11 @@ impl Plugin for AwbrnDesktopPlugin {
     }
 }
 
-fn handle_file_drop(mut commands: Commands, mut file_drop_events: MessageReader<FileDragAndDrop>) {
+fn handle_file_drop(
+    mut commands: Commands,
+    mut file_drop_events: MessageReader<FileDragAndDrop>,
+    mut asked: Local<u32>,
+) {
     for event in file_drop_events.read() {
         let FileDragAndDrop::DroppedFile { path_buf, .. } = event else {
             continue;
@@ -66,6 +70,16 @@ fn handle_file_drop(mut commands: Commands, mut file_drop_events: MessageReader<
             }
         };
 
-        commands.insert_resource(awbrn_client::ReplayToLoad(data));
+        match awbrn_client::RequestedBoard::replay(&data) {
+            Ok(board) => {
+                // Each file dropped is a board asked for after the last.
+                *asked += 1;
+                let generation = *asked;
+                commands.queue(move |world: &mut World| {
+                    awbrn_client::request_board(world, board, generation);
+                });
+            }
+            Err(error) => error!("Failed to load replay: {error}"),
+        }
     }
 }

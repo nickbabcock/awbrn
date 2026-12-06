@@ -112,7 +112,6 @@ impl Plugin for CorePlugin {
         app.add_plugins(GameWorldPlugin)
             .init_state::<AppState>()
             .init_state::<GameMode>()
-            .add_sub_state::<LoadingState>()
             .init_resource::<view::Viewport>()
             // The next match opens at the view a first board opens at, its
             // scale as well as its place, rather than where, and as near, the
@@ -127,6 +126,7 @@ impl Plugin for CorePlugin {
                 view::track_pointer.in_set(view::ViewInputSystems),
             )
             .add_observer(on_map_position_insert);
+        board_scope::configure_board_phases(app);
 
         // Register visual required components for game types defined in awbrn-bevy
         app.world_mut()
@@ -152,9 +152,12 @@ impl Plugin for CorePlugin {
 
 #[derive(States, Debug, Clone, Copy, Eq, PartialEq, Hash, Default)]
 pub enum AppState {
+    /// No board: none asked for yet, or the last put away.
     #[default]
     Menu,
+    /// A board is loading. The board before it, if any, stays drawn.
     Loading,
+    /// The board is built and played on.
     InGame,
 }
 
@@ -166,15 +169,6 @@ pub enum GameMode {
     Game,
     /// A board that is being drawn on rather than played.
     Editor,
-}
-
-#[derive(bevy::state::state::SubStates, Debug, Clone, Copy, Eq, PartialEq, Hash, Default)]
-#[source(AppState = AppState::Loading)]
-pub enum LoadingState {
-    #[default]
-    LoadingReplay,
-    LoadingAssets,
-    Complete,
 }
 
 #[cfg(test)]

@@ -34,3 +34,39 @@ describe("a press of Whole map", () => {
     expect(asked()).toBe(false);
   });
 });
+
+describe("a board opening", () => {
+  const { beginBoard, markMoment, setBoardView, setCurrentDay } = useGameStore.getState().actions;
+  const view = { type: "BoardView", scale: 2 } as unknown as Parameters<typeof setBoardView>[0];
+
+  it("forgets what the last board said, and keeps the view only for the same match sent again", () => {
+    for (const keepView of [true, false]) {
+      setBoardView(view);
+      setCurrentDay(4);
+      markMoment({ type: "BoardMoment", kind: "power", day: 4, playerId: 1 } as never);
+      const counted = useGameStore.getState().momentCount;
+      beginBoard({ keepView });
+      expect(useGameStore.getState()).toMatchObject({
+        boardView: keepView ? view : null,
+        currentDay: 1,
+        moment: null,
+        // The moments' count goes on across boards.
+        momentCount: counted,
+      });
+    }
+  });
+
+  it("forgets the last board for one that failed, and the failure for the next", () => {
+    const { failBoard } = useGameStore.getState().actions;
+    setBoardView(view);
+    setCurrentDay(4);
+    failBoard("no map");
+    expect(useGameStore.getState()).toMatchObject({
+      boardFailure: "no map",
+      boardView: null,
+      currentDay: 1,
+    });
+    beginBoard({ keepView: false });
+    expect(useGameStore.getState().boardFailure).toBeNull();
+  });
+});

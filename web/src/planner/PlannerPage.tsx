@@ -146,6 +146,10 @@ export function PlannerPage() {
   const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const areaStrikes = useGameStore((state) => state.areaStrikes);
+  // The board was asked for, but its map did not load.
+  const boardFailure = useGameStore((state) => state.boardFailure);
+  // Why there is no board: it would not open, or would not load.
+  const noBoard = areaStrikes?.error ?? boardFailure;
   const plannerSelection = useGameStore((state) => state.plannerSelection);
   const productionOptions = useGameStore((state) => state.productionOptions);
   const boardMap = useBoardMap();
@@ -801,7 +805,7 @@ export function PlannerPage() {
                   tableRef={tableRef}
                   // Said over the table until the engine reports its view, as a
                   // match and a replay say it; an error that kept it away, instead.
-                  waiting={isBoardRequested ? (error ?? "Loading the board") : null}
+                  waiting={isBoardRequested ? (error ?? boardFailure ?? "Loading the board") : null}
                   xstyle={styles.boardTable}
                 />
                 {/* The orders and the builds stand over the board's foot on a
@@ -880,14 +884,9 @@ export function PlannerPage() {
               <Card padding={3}>{previewSelector}</Card>
             ) : null}
 
-            {areaStrikes?.error ? (
+            {noBoard ? (
               <Card padding={3}>
-                <Banner
-                  description={areaStrikes.error}
-                  role="alert"
-                  status="error"
-                  title="No board"
-                />
+                <Banner description={noBoard} role="alert" status="error" title="No board" />
               </Card>
             ) : !hasStrikes && isPreviewedTurn && previewedArmy?.activePower !== undefined ? (
               <Card padding={3}>
