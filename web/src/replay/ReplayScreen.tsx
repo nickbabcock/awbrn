@@ -239,7 +239,9 @@ export function ReplayScreen({
           canStepTurnBack: position.previousTurnIndex !== undefined,
           canStepTurnForward: position.nextTurnIndex !== undefined,
           latestLabel: "End",
-          isBusy: replayPosition === null,
+          // The keys wait while the archive is still being opened.
+          isBusy: false,
+          isOffline: replayPosition === null,
           onSeekStart: () => stepReplay(jumpMove((game) => game.replaySeek(0))),
           onStep: (delta) => stepReplay(stepMove("action", delta)),
           onTurnStep: (delta) => stepReplay(stepMove("turn", delta)),

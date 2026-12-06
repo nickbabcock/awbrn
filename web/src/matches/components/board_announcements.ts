@@ -1,4 +1,5 @@
 import type { RefusalReason, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { ReviewSaying } from "#/matches/match_session_machine.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { unitName } from "#/matches/unit_rules.ts";
 import {
@@ -37,6 +38,38 @@ export function backToLiveWords(
   return turn === null ? "Back to live." : `Back to live. ${turnWords(turn)}`;
 }
 
+/**
+ * The words for what the session says of a reading: the viewer's own turn
+ * come while they read, where they stay; a landing, after the action it
+ * played (`action`); or a jump back, naming the turn the match passed to
+ * meanwhile unless it is the viewer's, said as it came. `ownSlot` is the
+ * viewer's seat, or null where no turn is theirs alone.
+ */
+export function reviewSayingWords(
+  saying: ReviewSaying,
+  ownSlot: number | null,
+  nameOf: (slot: number) => string | null,
+  action: string | null = null,
+): string | null {
+  if (saying.kind === "turnCame") {
+    if (ownSlot === null) return null;
+    return `${turnWords({ day: saying.day, name: "", isViewer: true })} Back to live to act.`;
+  }
+  if (saying.kind === "landed") {
+    return action === null ? backToLiveWords(null) : `${action} ${backToLiveWords(null)}`;
+  }
+  const { turn } = saying;
+  const name = turn === null || turn.slot === ownSlot ? null : nameOf(turn.slot);
+  if (turn === null || name === null) return backToLiveWords(null);
+  return backToLiveWords({ day: turn.day, name, isViewer: false });
+}
+
+/** Said once as a reading of the past opens, before the moment it opens on. */
+export const REVIEW_OPENING = "Reviewing. Orders are off until you're back to live.";
+
+/** What the board is doing while it is read, said after its name, with its keys. */
+export const REVIEW_BOARD_HINT = "Reviewing an earlier moment. Press ? for its keys.";
+
 /** The turn passed from `from` to `to`; the viewer's own turn ending is said as such. */
 export function turnPassedWords(
   from: { name: string; isViewer: boolean } | null,
@@ -46,6 +79,20 @@ export function turnPassedWords(
   if (from === null) return now;
   const ended = `Ended the turn. ${now}`;
   return from.isViewer ? ended : `${from.name}: ${ended}`;
+}
+
+/**
+ * What is said as the turn settles on `now`, the turn said last being
+ * `previous`: a turn passing within the match, unless the viewer is reading
+ * the past (`isQuiet`), where it is the session's to say.
+ */
+export function turnChangeWords(
+  previous: { key: string; scope: string; name: string; isViewer: boolean } | null,
+  now: { key: string; scope: string; day: number; name: string; isViewer: boolean },
+  isQuiet: boolean,
+): string | null {
+  if (previous === null || previous.scope !== now.scope || previous.key === now.key) return null;
+  return isQuiet ? null : turnPassedWords(previous, now);
 }
 
 /**

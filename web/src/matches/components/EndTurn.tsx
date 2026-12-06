@@ -7,12 +7,15 @@ import * as stylex from "@stylexjs/stylex";
 import { useId, useState, type ReactNode } from "react";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { infantrySpriteStyle } from "#/components/game_sprites.ts";
+import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import type { TurnReadinessChanged } from "#/wasm/awbrn_wasm.js";
+import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
+import type { TapGuard } from "#/matches/components/tap_guard.ts";
 
 /** What ending the turn leaves: idle units, bases that can still build, a power. */
 function residueLabel(readiness: TurnReadinessChanged, isPowerReady: boolean): string {
@@ -88,6 +91,7 @@ export function EndTurnKey({
   const showResidue = !isSpent && readiness !== undefined && !isDisabled;
   return (
     <Button
+      {...{ [END_TURN_KEY]: "" }}
       isDisabled={isDisabled}
       isLoading={isLoading}
       label="End turn"
@@ -115,6 +119,7 @@ export function PaperDialog({
   footer,
   headEnd,
   headStart,
+  isFootStacked = false,
   isOpen,
   onOpenChange,
   title,
@@ -123,6 +128,8 @@ export function PaperDialog({
   footer: ReactNode;
   headEnd?: ReactNode;
   headStart?: ReactNode;
+  /** The foot's keys one over the other, the first of them last, across the foot. */
+  isFootStacked?: boolean;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   title: string;
@@ -139,7 +146,9 @@ export function PaperDialog({
         {headEnd}
       </header>
       {children ? <VStack xstyle={styles.dialogBody}>{children}</VStack> : null}
-      <footer {...stylex.props(styles.dialogFoot)}>{footer}</footer>
+      <footer {...stylex.props(styles.dialogFoot, isFootStacked && styles.dialogFootStacked)}>
+        {footer}
+      </footer>
     </VStack>
   );
 
@@ -175,7 +184,9 @@ export function PaperDialog({
 
 export function EndTurnDialog({
   factionCode,
+  guard = null,
   isEnding,
+  isGuarded = false,
   isOpen,
   isPowerReady,
   onConfirm,
@@ -184,7 +195,11 @@ export function EndTurnDialog({
   residue,
 }: {
   factionCode: string;
+  /** The page's {@link TapGuard}. */
+  guard?: { current: TapGuard } | null;
   isEnding: boolean;
+  /** Put for a press the guard held: "Keep playing" sits under the thumb. */
+  isGuarded?: boolean;
   isOpen: boolean;
   isPowerReady: boolean;
   onConfirm: () => void;
@@ -207,12 +222,28 @@ export function EndTurnDialog({
           <Button
             data-autofocus
             label="Keep playing"
-            onClick={() => onOpenChange(false)}
+            onClick={(event) => {
+              if (guard !== null) pressGuard(guard, "keepPlaying", event);
+              onOpenChange(false);
+            }}
             variant="secondary"
+            xstyle={isGuarded && styles.underThumb}
           />
-          <Button isLoading={isEnding} label="End turn" onClick={onConfirm} variant="primary" />
+          <Button
+            isLoading={isEnding}
+            label="End turn"
+            onClick={(event) => {
+              if (guard !== null && pressGuard(guard, "questionEndTurn", event) !== "act") {
+                return;
+              }
+              onConfirm();
+            }}
+            variant="primary"
+            xstyle={isGuarded && styles.overThumb}
+          />
         </>
       }
+      isFootStacked={isGuarded}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title="End your turn?"
@@ -334,6 +365,19 @@ const styles = stylex.create({
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: borderVars["--border-width"],
     backgroundColor: awbrnVars.paper,
+  },
+  // The foot's keys one over the other, the first last: in DOM order the
+  // safe key still comes first, for the keyboard and the focus it opens on.
+  dialogFootStacked: {
+    flexDirection: "column-reverse",
+    alignItems: "stretch",
+  },
+  underThumb: {
+    inlineSize: "100%",
+    blockSize: matchLayout.dockKeyHeight,
+  },
+  overThumb: {
+    inlineSize: "100%",
   },
   undone: {
     margin: 0,

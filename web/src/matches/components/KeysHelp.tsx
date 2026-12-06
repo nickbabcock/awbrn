@@ -2,15 +2,22 @@ import { Kbd } from "@astryxdesign/core/Kbd";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import {
+  colorVars,
+  fontWeightVars,
+  radiusVars,
+  spacingVars,
+  typeScaleVars,
+  typographyVars,
+} from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 
-/** Which board's keys: a match or the planner, or a replay. */
-export type KeysBoard = "play" | "replay";
+/** Which board's keys: a match or the planner, a match being reviewed, or a replay. */
+export type KeysBoard = "play" | "review" | "replay";
 
 /**
  * One line of the keys help: what it does, and the keys that do it. `join`
@@ -46,6 +53,13 @@ export const KEYS_LINES: Record<KeysBoard, readonly KeysLine[]> = {
     { action: "Take back a step of the route", keys: ["backspace"] },
     { action: "Cancel", keys: ["escape"] },
     { action: "End the turn", keys: ["ctrl+enter"] },
+    ...BOARD_VIEW,
+  ],
+  // The board under review takes no orders: the arrows that step through an
+  // archive step through the match, and the way out is the way out of a layer.
+  review: [
+    { action: "Next action / previous action", keys: ["right", "left"], join: "/" },
+    { action: "Back to live", keys: ["escape", "end"] },
     ...BOARD_VIEW,
   ],
   replay: [
@@ -109,6 +123,26 @@ export function KeysHelp({ board }: { board: KeysBoard }) {
   );
 }
 
+/**
+ * Keys named by a word, written as the word is, beside the Esc the keys
+ * component writes: it writes any key it has no symbol for in capitals.
+ */
+const WORD_KEYS = new Map([
+  ["end", "End"],
+  ["space", "Space"],
+]);
+
+/** A key named by a word, drawn as the keys component draws its own. */
+function WordKey({ word }: { word: string }) {
+  return (
+    <span aria-label={word} role="img" {...stylex.props(styles.wordKeys)}>
+      <kbd aria-hidden="true" {...stylex.props(styles.wordKey)}>
+        {word}
+      </kbd>
+    </span>
+  );
+}
+
 /** The keys of one line, on one line. */
 function LineKeys({ line }: { line: KeysLine }) {
   return (
@@ -120,7 +154,7 @@ function LineKeys({ line }: { line: KeysLine }) {
               {line.join ?? "or"}
             </Text>
           ) : null}
-          <Kbd keys={keys} />
+          {WORD_KEYS.has(keys) ? <WordKey word={WORD_KEYS.get(keys)!} /> : <Kbd keys={keys} />}
         </HStack>
       ))}
       {line.after ? (
@@ -140,5 +174,31 @@ const styles = stylex.create({
   // reads as two hints.
   join: {
     whiteSpace: "nowrap",
+  },
+  // As Astryx's Kbd draws a key.
+  wordKeys: {
+    display: "inline-flex",
+    alignItems: "center",
+    flexShrink: 0,
+  },
+  wordKey: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: spacingVars["--spacing-5"],
+    height: spacingVars["--spacing-5"],
+    minHeight: "1lh",
+    paddingInline: spacingVars["--spacing-1"],
+    borderRadius: radiusVars["--radius-inner"],
+    backgroundColor: colorVars["--color-neutral"],
+    borderBottomWidth: "2px",
+    borderBottomStyle: "solid",
+    borderBottomColor: colorVars["--color-border-emphasized"],
+    color: colorVars["--color-text-primary"],
+    fontFamily: typographyVars["--font-family-body"],
+    fontSize: typeScaleVars["--text-supporting-size"],
+    fontWeight: fontWeightVars["--font-weight-medium"],
+    lineHeight: typeScaleVars["--text-supporting-leading"],
+    userSelect: "none",
   },
 });

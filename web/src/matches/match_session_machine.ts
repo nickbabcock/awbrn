@@ -95,14 +95,30 @@ interface OutOfPlay {
    * the outline comes rather than lost under a key that did nothing.
    */
   heldStep: HeldStep | null;
+  /** The turn the live match last passed to while the board was out of play. */
+  turnPassed: TurnPassed | null;
 }
+
+/** A turn of the live match: whose, and the day it is on. */
+export interface TurnPassed {
+  slot: number;
+  day: number;
+}
+
+/**
+ * What the page says of a reading, each once, as it happens: the viewer's
+ * turn come, a jump back to live with the turn passed to meanwhile, or a
+ * landing on the newest action ({@link reviewSayingWords}).
+ */
+export type ReviewSaying =
+  | { kind: "turnCame"; day: number }
+  | { kind: "back"; turn: TurnPassed | null }
+  | { kind: "landed"; index: number };
 
 /**
  * Where a reading of the match's past stands. Its phases, in order:
  *
- * - `live`: the board is in play. `returnDay` is the day of the live board
- *   the last reading went back to: until that board reaches the engine, the
- *   roster it reports is still the moment left.
+ * - `live`: the board is in play.
  * - `entering`: the board is out of play, and no moment has been put on it
  *   yet, so it shows what it showed when the reading began.
  * - `reading`: a moment is on the board.
@@ -110,7 +126,7 @@ interface OutOfPlay {
  *   shows the moment it was on, if any.
  */
 export type ReviewState =
-  | { phase: "live"; returnDay: number | null }
+  | { phase: "live" }
   | ({ phase: "entering" } & OutOfPlay)
   | ({ phase: "reading"; position: ReviewPosition } & OutOfPlay)
   | ({ phase: "returning"; position: ReviewPosition | null } & OutOfPlay);
@@ -271,6 +287,8 @@ export interface MatchSessionState {
   /** An order refused, or one that never left. */
   matchError: string | null;
   review: ReviewState;
+  /** How many readings have come back to live on this page: the dock's guard opens on each. */
+  reviewReturns: number;
   /**
    * What went wrong reaching into the past, said until dismissed. It outlives
    * the reading it came from: a reading that could not go on is put back, and
@@ -279,7 +297,7 @@ export interface MatchSessionState {
   reviewError: string | null;
 }
 
-const LIVE: ReviewState = { phase: "live", returnDay: null };
+const LIVE: ReviewState = { phase: "live" };
 
 /** A session that has heard nothing yet; each is its own, maps and all. */
 export function createInitialSession(): MatchSessionState {
@@ -307,6 +325,7 @@ export function createInitialSession(): MatchSessionState {
     pending: NO_ORDERS,
     matchError: null,
     review: LIVE,
+    reviewReturns: 0,
     reviewError: null,
   };
 }
@@ -354,7 +373,7 @@ export type SessionIntent =
  */
 export type SessionEvent =
   | Exclude<MatchWebSocketMessage, ReviewStateMessage | ReviewFailedMessage>
-  | (ReviewStateMessage & { isScrub: boolean })
+  | (ReviewStateMessage & { isScrub: boolean; lands?: number })
   | (ReviewFailedMessage & { isAnswerComing: boolean })
   | SessionIntent;
 
@@ -387,9 +406,13 @@ export type SessionEffect =
    * board is the match as it stands.
    */
   | { type: "exitReading"; ticket: number }
+  /** End the reading by playing out the newest action ({@link putBack}). */
+  | { type: "landReading"; ticket: number; transition: SeenAction }
   /** Put a refused order's unit back where it was picked up. */
   | { type: "restoreOrder" }
   | { type: "announce"; seen: SeenLiveAction }
+  /** Say what a reading heard of the live match, or its way back. */
+  | { type: "sayReview"; saying: ReviewSaying }
   /**
    * The pacing of seeks: settle the one an answer says it answers, or drop
    * every seek out. An answer to a seek dropped is passed over as it comes,
@@ -454,14 +477,42 @@ export function boardToLoad(state: MatchSessionState): Observation | null {
 }
 
 /**
- * Whether the review keys wait: a step goes from the board as it stands, so
- * it waits for every question a drag still has out, and for a connection
- * and a board to read with.
+ * Whether a question a reading waits on is out. The keys stay live
+ * meanwhile, as each press is taken newest wins.
  */
 export function isReviewBusy(state: MatchSessionState): boolean {
   const { review } = state;
-  const isWaiting = isReading(review) && (review.isBusy || review.isSeeking);
-  return isWaiting || !isConnected(state) || !hasBoard(state);
+  return isReading(review) && (review.isBusy || review.isSeeking);
+}
+
+/** Whether the viewer's turn came while they read, and is theirs still. */
+export function isTurnCameInReview(state: MatchSessionState): boolean {
+  const { review } = state;
+  if (review.phase === "live" || review.turnPassed === null) return false;
+  const { slot } = review.turnPassed;
+  return slot === state.viewerSlot && slot === state.activeSlot;
+}
+
+/** The day the live match stands on, which the board does not show while read. */
+export function liveDay(state: MatchSessionState): number | null {
+  return state.livePost?.turn.day ?? null;
+}
+
+/** Whether the review keys have no connection to ask with, or no board to show on. */
+export function isReviewOffline(state: MatchSessionState): boolean {
+  return !isConnected(state) || !hasBoard(state);
+}
+
+/**
+ * How many actions the match has taken: the one total every count of a
+ * reading is out of. Null until the outline or a reading has said.
+ */
+export function reviewTotal(state: MatchSessionState): number | null {
+  // An answer can count further than an outline asked for again, as after
+  // a missed action, until the new one comes.
+  const said = reviewPosition(state.review)?.total ?? null;
+  if (state.outline === null) return said;
+  return Math.max(state.outline.length - 1, said ?? 0);
 }
 
 /** The moment a reading has on the board, if it has one. */
@@ -539,7 +590,14 @@ function settleOrders(state: MatchSessionState, post: Observation): PendingOrder
 
 /** The reading moved on to `review`, the rest of the state as it was. */
 function withReview(state: MatchSessionState, review: ReviewState): MatchSessionState {
-  return { ...state, review };
+  // A reading that ends through here is a return the dock counts; a dropped
+  // connection ends one without it, as the dock is not live until it is back.
+  const isReturn = state.review.phase !== "live" && review.phase === "live";
+  return {
+    ...state,
+    review,
+    reviewReturns: isReturn ? state.reviewReturns + 1 : state.reviewReturns,
+  };
 }
 
 /** A reading out of play, with what it waits on changed. */
@@ -590,6 +648,7 @@ function onBoard(
   effect:
     | { type: "enterReading" }
     | { type: "exitReading" }
+    | { type: "landReading"; transition: SeenAction }
     | { type: "showMoment"; transition: SeenAction },
 ): SessionEffect[] {
   const { ticket } = state.boardAsk;
@@ -646,12 +705,28 @@ function boardFailed(state: MatchSessionState, words: string, boardAsk: BoardAsk
 
 /**
  * The reading ended and the board goes back to play, with the newest live
- * board the page holds put on it.
+ * board the page holds put on it: at once, or once the newest action a last
+ * step forward reached (`landing`) has played out. The way back is said
+ * here, once.
  */
-function putBack(state: MatchSessionState): SessionStep {
+function putBack(
+  state: MatchSessionState,
+  landing: { index: number; transition: SeenAction } | null = null,
+): SessionStep {
+  const { review } = state;
+  const turn = review.phase === "live" ? null : review.turnPassed;
   return {
-    state: withReview(state, { phase: "live", returnDay: state.livePost?.turn.day ?? null }),
-    effects: onBoard(state, { type: "exitReading" }),
+    state: withReview(state, LIVE),
+    effects:
+      landing === null
+        ? [
+            ...onBoard(state, { type: "exitReading" }),
+            { type: "sayReview", saying: { kind: "back", turn } },
+          ]
+        : [
+            ...onBoard(state, { type: "landReading", transition: landing.transition }),
+            { type: "sayReview", saying: { kind: "landed", index: landing.index } },
+          ],
   };
 }
 
@@ -695,6 +770,21 @@ function liveAction(
   // moves, once an action, rather than left stale until a reconnect.
   if (outlineStatus === "failed") outlineStatus = "unasked";
 
+  // A turn that passes while the board is out of play is kept by the
+  // reading: the viewer's own is said at once, another's with the way back.
+  const day = transition.post.turn.day;
+  const isTurnPassing =
+    state.livePost !== null &&
+    (message.activePlayerSlot !== state.activeSlot || day !== state.livePost.turn.day);
+  let { review } = state;
+  const sayings: SessionEffect[] = [];
+  if (review.phase !== "live" && isTurnPassing) {
+    review = waiting(review, { turnPassed: { slot: message.activePlayerSlot, day } });
+    if (message.activePlayerSlot === state.viewerSlot) {
+      sayings.push({ type: "sayReview", saying: { kind: "turnCame", day } });
+    }
+  }
+
   let seen = state.seen;
   if (summary !== null) {
     // A line measured against the board before it can name what the action
@@ -715,6 +805,7 @@ function liveAction(
       livePost: transition.post,
       liveIndex: index,
       pending: settleOrders(state, transition.post),
+      review,
     },
     // Handed over to the engine, which plays it on the board that stands at
     // the action before it. A failed board takes none: the board loaded in
@@ -722,15 +813,15 @@ function liveAction(
     // them already, and the engine need not keep them meanwhile.
     effects:
       state.boardLoad.status === "failed"
-        ? [announce]
-        : [announce, { type: "applyLive", index, transition }],
+        ? [announce, ...sayings]
+        : [announce, ...sayings, { type: "applyLive", index, transition }],
   };
 }
 
 /** An answer to a seek: a moment of the reading, or the way back from it. */
 function reviewAnswered(
   state: MatchSessionState,
-  message: ReviewStateMessage & { isScrub: boolean },
+  message: ReviewStateMessage & { isScrub: boolean; lands?: number },
 ): SessionStep {
   const { review } = state;
   switch (review.phase) {
@@ -755,32 +846,31 @@ function reviewAnswered(
       effects: [{ type: "resetSeeks" }],
     };
   }
+  // A dragged scrubber passes over moments rather than watching them, so even
+  // the one action after the last is shown as a position. So does a jump
+  // back to live; a step forward to it watches the newest action.
+  const transition = message.isScrub ? null : message.transition;
+  const seen = seenRead(state, message.index, transition);
   if (settled.phase === "returning") {
-    // The match as it stands goes on the board. A step pressed during the
-    // trip back waits behind it, and goes out after: it takes the board out
-    // of play again before the live board reaches it.
-    const back = putBack({ ...state, livePost: observation });
+    // The match as it stands goes on the board; a step pressed during the
+    // trip back waits behind it. The newest action plays out only as the
+    // step asked: onto the action it expected (`lands`), from the moment
+    // before it. Any other board would play it twice or skip actions, and
+    // jumps instead.
+    const isStep =
+      transition !== null &&
+      message.lands === message.index &&
+      settled.position?.index === message.index - 1;
+    const back = putBack(
+      { ...state, seen, livePost: observation },
+      isStep ? { index: message.index, transition } : null,
+    );
     return {
       state: back.state,
       effects: [...back.effects, { type: "settleSeek", seek: message.seek }],
     };
   }
-  // A dragged scrubber passes over moments rather than watching them, so even
-  // the one action after the last is shown as a position.
-  const transition = message.isScrub ? null : message.transition;
-  let seen = state.seen;
-  if (transition !== null) {
-    const pre = state.readPost?.index === message.index - 1 ? state.readPost.post : null;
-    const summary = seenLogLine(transition, pre, viewerType(state));
-    // The line the page saw land says at least as much as the same action
-    // read back.
-    if (summary !== null && !seen.get(message.index)?.isMeasured) {
-      const next = new Map(seen);
-      next.set(message.index, { summary, isMeasured: pre !== null });
-      seen = next;
-    }
-  }
-  const { isBusy, isSeeking, heldStep } = settled;
+  const { isBusy, isSeeking, heldStep, turnPassed } = settled;
   return {
     state: {
       ...withReview(state, {
@@ -789,6 +879,7 @@ function reviewAnswered(
         isBusy,
         isSeeking,
         heldStep,
+        turnPassed,
       }),
       seen,
       readPost: { index: message.index, post: observation },
@@ -801,6 +892,24 @@ function reviewAnswered(
       { type: "settleSeek", seek: message.seek },
     ],
   };
+}
+
+/**
+ * The log as a reading watched the action numbered `index`: the line the
+ * page saw land says at least as much as the same action read back.
+ */
+function seenRead(
+  state: MatchSessionState,
+  index: number,
+  transition: SeenAction | null,
+): ReadonlyMap<number, SeenLine> {
+  if (transition === null) return state.seen;
+  const pre = state.readPost?.index === index - 1 ? state.readPost.post : null;
+  const summary = seenLogLine(transition, pre, viewerType(state));
+  if (summary === null || state.seen.get(index)?.isMeasured) return state.seen;
+  const next = new Map(state.seen);
+  next.set(index, { summary, isMeasured: pre !== null });
+  return next;
 }
 
 /**
@@ -1011,7 +1120,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
           outline: null,
           outlineStatus: "unasked",
           isToldAsking: false,
-          // A drop is no return to live: nothing is said of the day.
+          // A drop is no return to live: nothing is said, and none counted.
           review: isReading ? LIVE : state.review,
         },
         [{ type: "resetSeeks" }, ...(isReading ? onBoard(state, { type: "exitReading" }) : [])],
@@ -1057,6 +1166,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
               isBusy: false,
               isSeeking: false,
               heldStep: null,
+              turnPassed: null,
             }),
             onBoard(state, { type: "enterReading" }),
           );
@@ -1084,8 +1194,15 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
           return ignored(state);
         case "entering":
         case "reading":
+          // Leaving cancels a step still held for the outline: the board
+          // must not enter the reading after the viewer asked to leave it.
           return step(
-            withReview(state, { ...review, phase: "returning", position: reviewPosition(review) }),
+            withReview(state, {
+              ...review,
+              phase: "returning",
+              position: reviewPosition(review),
+              heldStep: null,
+            }),
           );
         default:
           return review satisfies never;
@@ -1252,4 +1369,6 @@ export interface ReviewSeek {
   index: number | null;
   /** A scrubbed one is passed over rather than watched. */
   isScrub: boolean;
+  /** For the way back asked as a step, the newest action as it was pressed. */
+  lands?: number;
 }

@@ -892,7 +892,7 @@ describe("GameRunner board request findings", () => {
 /** A match page's session over `runner`, bound to a socket that is open. */
 function pageSession(runner: GameRunner, matchId = "m1") {
   const session = new MatchSession(runner, { matchId }, { players: [], isFogged: false });
-  session.bind({ send: () => true, closeMenus: () => {}, announce: () => {} });
+  session.bind({ send: () => true, closeMenus: () => {}, announce: () => {}, sayReview: () => {} });
   session.claim();
   session.setSocket("connected", null);
   return session;

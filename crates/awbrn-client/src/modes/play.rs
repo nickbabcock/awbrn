@@ -21,6 +21,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
+/// The systems that play a board: its selection, orders, keys and marks.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct PlayOrders;
+
 mod actions;
 pub mod feed;
 pub mod inspect;
@@ -1233,6 +1237,28 @@ impl Plugin for PlayPlugin {
                             .and_then(review::board_is_under_review),
                     ),
             )
+            // A unit read before the reading began is let go of by Escape,
+            // before the readout is told who is being read. The play systems
+            // that answer Escape never run in the same frame (a board under
+            // review, a board in play), but it is ordered before them anyway;
+            // the world-wide systems beside it touch neither the unit read
+            // nor the keys.
+            .add_systems(
+                Update,
+                review::let_go_on_escape
+                    .in_set(PointerSet::Consume)
+                    .before(inspect::follow_selection)
+                    .before(PlayOrders)
+                    .ambiguous_with(crate::modes::replay::switch_viewpoint)
+                    .ambiguous_with(crate::features::player_roster::emit_player_roster_updated)
+                    .ambiguous_with(crate::modes::replay::beats::run_action_beats)
+                    .ambiguous_with(crate::features::camera::follow_after_skimming)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(review::board_is_under_review),
+                    ),
+            )
             // A drag is claimed before anything can act on it, so the camera
             // never pans a unit and a unit never rides a pan.
             .add_systems(
@@ -1337,6 +1363,7 @@ impl Plugin for PlayPlugin {
                 )
                     .chain()
                     .in_set(PointerSet::Consume)
+                    .in_set(PlayOrders)
                     // A board under review is a board the match has moved on
                     // from. Nothing may be selected on it, and the live match
                     // waits at the edge rather than landing on top of it.

@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import staticFavicon from "../../public/favicon.svg?raw";
-import { brandMarkSvg, countLabel, faviconDataUrl, tabTitle } from "./tab_badge.ts";
+import { brandMarkSvg, countLabel, faviconDataUrl, tabTitle, yourTurnTitle } from "./tab_badge.ts";
+
+describe("yourTurnTitle", () => {
+  it("puts the turn after any count, once, and takes it out again", () => {
+    expect(yourTurnTitle("AWBRN", true)).toBe("Your turn · AWBRN");
+    expect(yourTurnTitle("(3) AWBRN", true)).toBe("(3) Your turn · AWBRN");
+    expect(yourTurnTitle("(3) Your turn · AWBRN", true)).toBe("(3) Your turn · AWBRN");
+    expect(yourTurnTitle("(9+) Your turn · AWBRN", false)).toBe("(9+) AWBRN");
+    expect(yourTurnTitle("AWBRN", false)).toBe("AWBRN");
+  });
+
+  it("keeps the turn when the count in front of it changes", () => {
+    const base = "(2) Your turn · AWBRN".replace(/^\(\d+\+?\)\s+/, "");
+    expect(tabTitle(base, 5)).toBe("(5) Your turn · AWBRN");
+  });
+});
 
 describe("tabTitle", () => {
   it("leaves the title alone when nothing is waiting", () => {

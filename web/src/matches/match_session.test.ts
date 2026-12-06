@@ -1,20 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { shallow } from "zustand/vanilla/shallow";
-import type { BoardHandle, BoardOutcome, MatchBoardKey } from "#/engine/game_runner.ts";
 import type { Observation, ObservedEvent } from "#/wasm/awbrn_server.js";
-import type {
-  InitialBoardMessage,
-  MatchWebSocketMessage,
-  PlayerCommand,
-  ReviewBoundary,
-  ReviewRequest,
-  ReviewSeekRequest,
-  ReviewStateMessage,
-} from "./match_protocol.ts";
 import type { MatchArmy } from "./match_armies.ts";
 import { matchConnection } from "./match_websocket.ts";
 import { REVIEW_FAILED_WORDS } from "./match_review.ts";
-import { MatchSession, type SessionEngine } from "./match_session.ts";
+import {
+  board,
+  boundary,
+  connect,
+  harness,
+  opening,
+  settled,
+  update,
+  type Run,
+} from "./session_harness.ts";
 import {
   FOG_REVIEW_WORDS,
   createInitialSession,
@@ -24,7 +23,10 @@ import {
   isConnected,
   isReading,
   isReviewBusy,
+  isReviewOffline,
+  isTurnCameInReview,
   reduceSession,
+  reviewTotal,
   REVIEW_UNREACHABLE,
   reviewPosition,
   summariesQuestion,
@@ -43,68 +45,10 @@ import {
   reviewKeysSlice,
 } from "./match_session_slices.ts";
 
-/** A board as the session reads it: the day, and each seat's standing. */
-function board(day = 1, players: { status?: string; power?: string }[] = [{}, {}]): Observation {
-  return {
-    turn: { day },
-    players: players.map((player, slot) => ({
-      id: String(slot),
-      status: player.status ?? "active",
-      power_state: { type: player.power ?? "none" },
-    })),
-    units: [],
-    board: { tiles: [] },
-    settings: { fog: false },
-  } as unknown as Observation;
-}
-
 /** A power going up, which every log line says. */
 const POWER: ObservedEvent[] = [
   { type: "public-event", kind: "power-activated" } as unknown as ObservedEvent,
 ];
-
-function boundary(day: number, actingSlot: number | null, activeSlot: number): ReviewBoundary {
-  return { day, actingSlot, activeSlot };
-}
-
-/** One action as a seat is sent it, reaching boundary `index`. */
-function update(
-  index: number,
-  options: { post?: Observation; events?: ObservedEvent[]; acting?: number; active?: number } = {},
-): Extract<MatchWebSocketMessage, { type: "playerUpdate" }> {
-  const acting = options.acting ?? 0;
-  const active = options.active ?? 0;
-  return {
-    type: "playerUpdate",
-    index,
-    boundary: boundary(1, acting, active),
-    activePlayerSlot: active,
-    phase: "PlayerTurn",
-    players: [],
-    transition: { post: options.post ?? board(), events: options.events ?? [] },
-  };
-}
-
-function opening(observation: Observation | null = board(), latestIndex = 0): InitialBoardMessage {
-  return {
-    type: "initialBoard",
-    mapId: "map",
-    revision: 1,
-    map: {} as InitialBoardMessage["map"],
-    gameState:
-      observation === null
-        ? null
-        : ({
-            viewerSlotIndex: 0,
-            latestIndex,
-            day: 1,
-            activePlayerSlot: 0,
-            phase: "PlayerTurn",
-            players: [],
-            observation,
-          } as unknown as InitialBoardMessage["gameState"]),
-  };
-}
 
 const OPENED: SessionEvent = { type: "socket", status: "connected", stopped: null };
 const DROPPED: SessionEvent = { type: "socket", status: "disconnected", stopped: null };
@@ -254,7 +198,7 @@ describe("an action landing in a live match", () => {
     expect(still.pending).toEqual({ endTurn: false, resign: true, power: "cop" });
 
     const done = after(
-      [update(2, { post: board(1, [{ status: "resigned", power: "power" }, {}]) })],
+      [update(2, { post: board(1, [{ status: "resigned", power: "cop" }, {}]) })],
       still,
     ).state;
     expect(done.pending).toEqual({ endTurn: false, resign: false, power: undefined });
@@ -382,17 +326,17 @@ describe("a reading, phase by phase", () => {
     ["live", "answered", "live", ["settleSeek"]],
     ["entering", "answered", "reading", ["showMoment", "settleSeek"]],
     ["reading", "answered", "reading", ["showMoment", "settleSeek"]],
-    ["returning", "answered", "live", ["exitReading", "settleSeek"]],
-    ["returningBare", "answered", "live", ["exitReading", "settleSeek"]],
+    ["returning", "answered", "live", ["exitReading", "sayReview", "settleSeek"]],
+    ["returningBare", "answered", "live", ["exitReading", "sayReview", "settleSeek"]],
     ["live", "fogged", "live", ["settleSeek"]],
     ["entering", "fogged", "entering", ["resetSeeks"]],
     ["reading", "fogged", "reading", ["resetSeeks"]],
     ["returning", "fogged", "reading", ["resetSeeks"]],
     ["returningBare", "fogged", "entering", ["resetSeeks"]],
     ["live", "refused", "live", []],
-    ["entering", "refused", "live", ["exitReading"]],
+    ["entering", "refused", "live", ["exitReading", "sayReview"]],
     ["reading", "refused", "reading", []],
-    ["returning", "refused", "live", ["exitReading"]],
+    ["returning", "refused", "live", ["exitReading", "sayReview"]],
     ["entering", "refusedAnswerComing", "entering", []],
     ["reading", "refusedAnswerComing", "reading", []],
     ["returning", "refusedAnswerComing", "returning", []],
@@ -428,6 +372,12 @@ describe("a reading, phase by phase", () => {
     const out = returning();
     expect(reduceSession(out, events.begun).state).toBe(out);
     expect(reduceSession(out, events.back).state).toBe(out);
+  });
+
+  it("counts a reading that comes back to live as a return, and one a drop ended as none", () => {
+    const out = returning();
+    expect(reduceSession(out, events.answered).state.reviewReturns).toBe(out.reviewReturns + 1);
+    expect(reduceSession(out, events.dropped).state.reviewReturns).toBe(out.reviewReturns);
   });
 
   it("keeps the moment a reading was on, on the way back and when the way back fails", () => {
@@ -474,18 +424,89 @@ describe("a reading, phase by phase", () => {
     const held = after([events.held], returning()).state;
     expect(held.review).toMatchObject({ phase: "returning", heldStep: { delta: -1 } });
     const { state, effects } = after([events.answered], held);
-    expect(state.review).toEqual({ phase: "live", returnDay: 4 });
-    expect(effects.map((effect) => effect.type)).toEqual(["exitReading", "settleSeek"]);
+    expect(state.review).toEqual({ phase: "live" });
+    expect(effects.map((effect) => effect.type)).toEqual([
+      "exitReading",
+      "sayReview",
+      "settleSeek",
+    ]);
   });
 
-  it("puts the day of the board it went back to on the live phase, and a drop no day", () => {
-    const back = reduceSession(returning(), answer(board(5))).state;
-    expect(back.review).toEqual({ phase: "live", returnDay: 5 });
-    expect(reduceSession(back, DROPPED).state.review).toEqual({ phase: "live", returnDay: 5 });
-    expect(reduceSession(shown(), DROPPED).state.review).toEqual({
-      phase: "live",
-      returnDay: null,
-    });
+  /** The way back asked as a step onto action `lands`, answered with action `index` played. */
+  const stepAnswer = (index: number, lands: number) =>
+    ({
+      type: "reviewState",
+      seek: 1,
+      index,
+      latestIndex: index,
+      observation: board(5),
+      transition: { post: board(5), events: [] },
+      isScrub: false,
+      lands,
+    }) satisfies SessionEvent;
+  const back = { type: "sayReview", saying: { kind: "back", turn: null } } as const;
+
+  it("lands on the newest action when the way back was a step onto it", () => {
+    // The board stands on moment 0; the step plays action 1 out.
+    const landing = stepAnswer(1, 1);
+    const { state, effects } = reduceSession(returning(), landing);
+    expect(state.review).toEqual({ phase: "live" });
+    expect(state.livePost).toEqual(board(5));
+    // Said once, as it lands, with the action it plays.
+    expect(effects).toEqual([
+      { type: "landReading", ticket: 1, transition: landing.transition },
+      { type: "sayReview", saying: { kind: "landed", index: 1 } },
+      { type: "settleSeek", seek: 1 },
+    ]);
+    // A jump back plays nothing out, lands on no action, and says the way back.
+    const jump = reduceSession(returning(), { ...landing, isScrub: true });
+    expect(jump.state.review).toEqual({ phase: "live" });
+    expect(jump.effects).toEqual([
+      { type: "exitReading", ticket: 1 },
+      back,
+      { type: "settleSeek", seek: 1 },
+    ]);
+  });
+
+  it("jumps, playing nothing twice, when the board already shows the moment a step would land on", () => {
+    // The board stands on moment 0, as a drag let go at the end leaves it.
+    const { state, effects } = reduceSession(returning(), stepAnswer(0, 0));
+    expect(state.review).toEqual({ phase: "live" });
+    expect(effects).toEqual([
+      { type: "exitReading", ticket: 1 },
+      back,
+      { type: "settleSeek", seek: 1 },
+    ]);
+  });
+
+  it("jumps when an action landed while the step onto the newest was out", () => {
+    // The step expected action 1; the host answers with action 2, the newest by then.
+    const { state, effects } = reduceSession(returning(), stepAnswer(2, 1));
+    expect(state.review).toEqual({ phase: "live" });
+    expect(effects).toEqual([
+      { type: "exitReading", ticket: 1 },
+      back,
+      { type: "settleSeek", seek: 1 },
+    ]);
+  });
+
+  it("jumps for an answer it did not ask for, though the board stands just before it", () => {
+    // Asked from the newest moment, 0; action 1 landed meanwhile and is what
+    // comes back. It is the live match's, not the step's.
+    const { state, effects } = reduceSession(returning(), stepAnswer(1, 0));
+    expect(state.review).toEqual({ phase: "live" });
+    expect(effects).toEqual([
+      { type: "exitReading", ticket: 1 },
+      back,
+      { type: "settleSeek", seek: 1 },
+    ]);
+  });
+
+  it("lets go of a step held for the outline when the viewer leaves", () => {
+    const held = after([events.held], entering()).state;
+    expect(held.review).toMatchObject({ phase: "entering", heldStep: { delta: -1 } });
+    const { state } = after([events.back], held);
+    expect(state.review).toMatchObject({ phase: "returning", heldStep: null });
   });
 });
 
@@ -583,7 +604,7 @@ describe("a board the session asks for", () => {
 
   it("ends a reading, which has no board left to hand back to", () => {
     const { state, effects } = after([failed], reading(seated(3), 2));
-    expect(state.review).toEqual({ phase: "live", returnDay: null });
+    expect(state.review).toEqual({ phase: "live" });
     expect(boardFailure(state)).toBe("no board");
     expect(effects).toEqual([{ type: "resetSeeks" }]);
   });
@@ -626,17 +647,17 @@ describe("a board the session asks for", () => {
   it("offers no reading from the failure until the board loaded in its place is taken", () => {
     const down = after([failed], seated(3)).state;
     expect(reduceSession(down, { type: "readingBegun" }).state).toBe(down);
-    expect(isReviewBusy(down)).toBe(true);
+    expect(isReviewOffline(down)).toBe(true);
 
     const again = after([reloading, asked(2)], down).state;
     expect(boardFailure(again)).toBeNull();
     expect(hasBoard(again)).toBe(false);
-    expect(isReviewBusy(again)).toBe(true);
+    expect(isReviewOffline(again)).toBe(true);
     expect(reduceSession(again, { type: "readingBegun" }).state).toBe(again);
 
     const open = after([taken(2)], again).state;
     expect(hasBoard(open)).toBe(true);
-    expect(isReviewBusy(open)).toBe(false);
+    expect(isReviewOffline(open)).toBe(false);
     expect(reduceSession(open, { type: "readingBegun" }).state.review.phase).toBe("entering");
   });
 
@@ -706,7 +727,7 @@ describe("a board the session asks for", () => {
     const open = after([OPENED, { type: "connected", slotIndex: 0 }]).state;
     expect(open.boardLoad).toEqual({ status: "waiting" });
     expect(hasBoard(open)).toBe(false);
-    expect(isReviewBusy(open)).toBe(true);
+    expect(isReviewOffline(open)).toBe(true);
     expect(reduceSession(open, { type: "readingBegun" }).state).toBe(open);
     // Asked for, not yet taken: still waiting.
     const asked = after([opening(), BOARD_ONE[0]!], open).state;
@@ -1122,9 +1143,13 @@ describe("an answer to a reading", () => {
       returning,
     );
     expect(state.review.phase).toBe("live");
-    expect(state.review).toEqual({ phase: "live", returnDay: 4 });
+    expect(state.review).toEqual({ phase: "live" });
     expect(state.livePost).toBe(live);
-    expect(effects.map((effect) => effect.type)).toEqual(["exitReading", "settleSeek"]);
+    expect(effects.map((effect) => effect.type)).toEqual([
+      "exitReading",
+      "sayReview",
+      "settleSeek",
+    ]);
   });
 
   it("with no board says a fogged match is read by its seats alone", () => {
@@ -1187,8 +1212,8 @@ describe("a question about the past that went unanswered", () => {
       ],
       held,
     );
-    expect(state.review).toEqual({ phase: "live", returnDay: 1 });
-    expect(effects.map((effect) => effect.type)).toEqual(["exitReading"]);
+    expect(state.review).toEqual({ phase: "live" });
+    expect(effects.map((effect) => effect.type)).toEqual(["exitReading", "sayReview"]);
   });
 });
 
@@ -1292,184 +1317,6 @@ describe("the lines the host is asked for", () => {
 });
 
 /** What was already due has run: a board's news has reached the session. */
-const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-/** A session over a fake socket and engine, recording what it does. */
-/** A board the fake engine was asked for, which the test settles. */
-interface AskedOfEngine {
-  ticket: number;
-  /** The live board asked for, or null for the map only. */
-  live: { observation: unknown; index: number } | null;
-  /** The view kept, or the map drawn in fog, as asked. */
-  isAgain: boolean;
-  isUnseen: boolean;
-  take(isTaken?: boolean): void;
-  end(outcome: BoardOutcome): void;
-}
-
-function harness({
-  isTaken = true,
-  isFogged = false,
-}: {
-  /** Whether the engine takes each board as it is asked for. */
-  isTaken?: boolean;
-  isFogged?: boolean;
-} = {}) {
-  const sent: (PlayerCommand | ReviewRequest)[] = [];
-  const calls: string[] = [];
-  /** The day of each board put on as live, in the order it went on. */
-  const liveDays: number[] = [];
-  /** The number of each action handed to the engine, in order. */
-  const liveIndices: number[] = [];
-  /** What each moment of a reading was shown with. */
-  const shown: unknown[] = [];
-  /** Boards asked for, actions handed over and readings left, in order. */
-  const sequence: string[] = [];
-  /** The board each step of a reading named, in order. */
-  const tickets: number[] = [];
-  /** Whether the engine refuses a step of a reading, as one for a board replaced. */
-  let refuses = false;
-  /** The boards asked for, in order, numbered on from 1. */
-  const boards: AskedOfEngine[] = [];
-  /** An error the engine throws as a board is asked for, if any. */
-  let throws: Error | null = null;
-  const askBoard = (
-    live: AskedOfEngine["live"],
-    isAgain: boolean,
-    isUnseen: boolean,
-  ): BoardHandle => {
-    sequence.push("askBoard");
-    if (throws) throw throws;
-    const ticket = boards.length + 2;
-    let take!: (isTaken: boolean) => void;
-    let end!: (outcome: BoardOutcome) => void;
-    const accepted = new Promise<boolean>((resolve) => (take = resolve));
-    const outcome = new Promise<BoardOutcome>((resolve) => (end = resolve));
-    boards.push({ ticket, live, isAgain, isUnseen, take: (taken = true) => take(taken), end });
-    if (isTaken) take(true);
-    return { ticket, accepted, outcome };
-  };
-  /** Whether a step is taken, recorded as the engine would take it, at once. */
-  const reviewStep = (name: string, ticket: number) => {
-    tickets.push(ticket);
-    if (refuses) return false;
-    calls.push(name);
-    return true;
-  };
-  const refused = () =>
-    Promise.reject(new Error("The review step was for a board no longer asked for"));
-  let isOpen = true;
-  /** How many of the seeks sent the host has answered, in order, or will not. */
-  let answered = 0;
-  const seeksSent = () =>
-    sent.filter((message): message is ReviewSeekRequest => message.type === "reviewSeek");
-  const engine: SessionEngine = {
-    claimBoard: () => void calls.push("claim"),
-    loadLiveMatch: (_board, _map, _players, observation, index, keepView = false) =>
-      askBoard({ observation, index }, keepView, false),
-    loadMatchMap: (_board, _map, _players, isUnseen = false) => askBoard(null, false, isUnseen),
-    applyLiveTransition: async (_board, index, transition) => {
-      calls.push("applyLive");
-      sequence.push("applyLive");
-      liveIndices.push(index);
-      liveDays.push(transition.post.turn.day);
-    },
-    applyReviewState: (_board, ticket, transition) => {
-      if (!reviewStep("applyReview", ticket)) return refused();
-      shown.push(transition);
-      return Promise.resolve();
-    },
-    enterBoardReview: (_board, ticket) =>
-      reviewStep("enterReview", ticket) ? Promise.resolve() : refused(),
-    exitBoardReview: (_board, ticket) => {
-      sequence.push("exitReview");
-      return reviewStep("exitReview", ticket) ? Promise.resolve() : refused();
-    },
-    rejectPendingCommand: async () => void calls.push("reject"),
-  };
-  const session = new MatchSession(engine, { matchId: "m" } as MatchBoardKey, {
-    players: [],
-    isFogged,
-  });
-  const announce = vi.fn();
-  session.bind({
-    send: (message) => {
-      if (!isOpen) return false;
-      sent.push(message);
-      return true;
-    },
-    closeMenus: () => calls.push("closeMenus"),
-    announce,
-  });
-  return {
-    session,
-    sent,
-    calls,
-    liveDays,
-    liveIndices,
-    shown,
-    tickets,
-    sequence,
-    boards,
-    refuse() {
-      refuses = true;
-    },
-    /** The engine throws as the next board is asked for. */
-    throwOnAsk(error: Error | null) {
-      throws = error;
-    },
-    /** The board asked for last fails, as the engine says once it is laid. */
-    async failBoard(reason = "no board") {
-      boards.at(-1)!.end({ kind: "failed", reason });
-      await settled();
-    },
-    /** The board asked for last is taken by the engine. */
-    async takeBoard() {
-      boards.at(-1)!.take();
-      await settled();
-    },
-    announce,
-    asked: (type: string) => sent.filter((message) => message.type === type),
-    /** The seek numbers sent, in order. */
-    seekIds: () => seeksSent().map((message) => message.seek),
-    /**
-     * Answer a seek as the host would: the oldest sent and not yet answered,
-     * or the one numbered `seek`.
-     */
-    answer(fields: Omit<ReviewStateMessage, "type" | "seek">, seek?: number) {
-      const id = seek ?? seeksSent()[answered++]?.seek ?? -1;
-      session.receive({ type: "reviewState", ...fields, seek: id });
-    },
-    /** The socket closing, before the page has heard that it closed. */
-    closing() {
-      isOpen = false;
-    },
-    close() {
-      isOpen = false;
-      // A socket that closed answers none of what it was asked.
-      answered = seeksSent().length;
-      session.setSocket("disconnected", null);
-    },
-    open() {
-      isOpen = true;
-      session.setSocket("connected", null);
-    },
-  };
-}
-
-/** Connect `run` as seat 0 to a match `length` boundaries long, on its newest board. */
-async function connect(run: ReturnType<typeof harness>, length: number) {
-  run.open();
-  run.session.receive(opening(board(), length - 1));
-  run.session.receive({ type: "connected", slotIndex: 0 });
-  run.session.receive({
-    type: "reviewOutline",
-    boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
-  });
-  // The engine takes the board, and the keys are free.
-  await settled();
-}
-
 describe("a match session over its socket", () => {
   it("asks for the outline once a connection, however many actions land", async () => {
     const run = harness();
@@ -1522,7 +1369,7 @@ describe("a match session over its socket", () => {
     await connect(run, 1);
     run.session.step("action", -1);
     run.session.step("turn", -1);
-    expect(run.session.getState().review).toEqual({ phase: "live", returnDay: null });
+    expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.calls).not.toContain("enterReview");
     expect(run.asked("reviewSeek")).toEqual([]);
   });
@@ -1719,6 +1566,198 @@ describe("a match session over its socket", () => {
     expect(run.liveIndices).toEqual([3]);
   });
 
+  it("ends a reading with the step forward that reaches the newest moment, played out", async () => {
+    const run = harness();
+    await connect(run, 3);
+    run.session.step("action", -1);
+    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    // From the moment before the newest, the next step is the way back.
+    run.session.step("action", 1);
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
+    const step = { post: board(2), events: [] };
+    run.answer({ index: 2, latestIndex: 2, observation: board(2), transition: step });
+    expect(run.session.getState().review).toEqual({ phase: "live" });
+    expect(run.calls.at(-1)).toBe("landReview");
+    expect(run.sayings).toEqual([{ kind: "landed", index: 2 }]);
+    expect(run.shown.at(-1)).toEqual(step);
+  });
+
+  it.each([
+    [
+      "the next turn, with no turn after the moment read",
+      () => (run: Run) => run.session.step("turn", 1),
+    ],
+    ["the newest line of the log", () => (run: Run) => run.session.readLine(2)],
+  ])("takes %s as the way back too", async (_name, press) => {
+    const run = harness();
+    await connect(run, 3);
+    run.session.step("action", -1);
+    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    press()(run);
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
+    expect(run.session.getState().review.phase).toBe("returning");
+  });
+
+  it("sends the way back at once, in place of the steps still out, and passes over their answers", async () => {
+    const run = harness();
+    await connect(run, 6);
+    run.session.step("action", -1);
+    run.session.step("action", -1);
+    const [first] = run.seekIds();
+    run.session.returnToLive();
+    // Not held behind the step still out: it goes now.
+    const back = run.asked("reviewSeek").at(-1)!;
+    const backSeek = run.seekIds().at(-1);
+    expect(back).toMatchObject({ index: null });
+    expect(run.session.getState().review.phase).toBe("returning");
+    // The step's answer, when it comes, is not shown.
+    run.answer({ index: 4, latestIndex: 5, observation: board(4), transition: null }, first);
+    expect(run.shown).toEqual([]);
+    run.answer({ index: 5, latestIndex: 5, observation: board(5), transition: null }, backSeek);
+    expect(run.session.getState().review).toEqual({ phase: "live" });
+    expect(run.calls.at(-1)).toBe("exitReview");
+  });
+
+  it("lets go of a step held for the outline when the viewer leaves before it comes", async () => {
+    const run = harness();
+    await connect(run, 3);
+    // A missed action leaves the outline stale, and asked for again.
+    run.session.receive(update(4));
+    run.session.step("action", -1);
+    expect(run.session.getState().review).toMatchObject({ heldStep: { delta: -1 } });
+    run.session.returnToLive();
+    run.session.receive({
+      type: "reviewOutline",
+      boundaries: Array.from({ length: 5 }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+    });
+    // The held step never goes: the only seek out is the way back.
+    expect(run.asked("reviewSeek")).toMatchObject([{ index: null }]);
+  });
+
+  it("counts a step pressed while a step onto the newest is out from that newest action", async () => {
+    const run = harness();
+    await connect(run, 5);
+    run.session.step("action", -1);
+    run.answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    // Next, then Previous before its answer: one forward and one back.
+    run.session.step("action", 1);
+    run.session.step("action", -1);
+    const step = { post: board(4), events: [] };
+    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: step });
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: 3 });
+  });
+
+  it("takes a step forward held for the outline onto the newest moment as the way back", async () => {
+    const run = harness();
+    await connect(run, 5);
+    run.session.step("action", -1);
+    run.answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    // A connection come back asks for the outline again; the step waits on it.
+    run.session.receive({ type: "connected", slotIndex: 0 });
+    run.session.step("action", 1);
+    expect(run.session.getState().review).toMatchObject({ heldStep: { delta: 1 } });
+    run.session.receive({
+      type: "reviewOutline",
+      boundaries: Array.from({ length: 5 }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+    });
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
+    const step = { post: board(4), events: [] };
+    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: step });
+    expect(run.session.getState().review).toEqual({ phase: "live" });
+    expect(run.sayings).toEqual([{ kind: "landed", index: 4 }]);
+    expect(run.shown.at(-1)).toEqual(step);
+  });
+
+  it("lets a drag go at the end as a step onto the newest action, never showing it on the way", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.scrub(2);
+    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    // The end of the scrubber is live: crossing it asks nothing.
+    run.session.scrub(3);
+    expect(run.asked("reviewSeek")).toHaveLength(1);
+    run.session.seekEnd();
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
+    const step = { post: board(3), events: [] };
+    run.answer({ index: 3, latestIndex: 3, observation: board(3), transition: step });
+    expect(run.session.getState().review).toEqual({ phase: "live" });
+    expect(run.calls.at(-1)).toBe("landReview");
+    // Said once, with the action.
+    expect(run.sayings).toEqual([{ kind: "landed", index: 3 }]);
+  });
+
+  it("jumps from a moment further back, said once, as a drag let go at the end from there", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.scrub(1);
+    run.answer({ index: 1, latestIndex: 3, observation: board(1), transition: null });
+    run.session.seekEnd();
+    run.answer({
+      index: 3,
+      latestIndex: 3,
+      observation: board(3),
+      transition: { post: board(3), events: [] },
+    });
+    expect(run.session.getState().review).toEqual({ phase: "live" });
+    expect(run.calls.at(-1)).toBe("exitReview");
+    expect(run.sayings).toEqual([{ kind: "back", turn: null }]);
+  });
+
+  it("says the viewer's turn come during a reading at once, and the way back after it once", async () => {
+    const run = harness();
+    await connect(run, 3);
+    // The turn passes to the rival at live: the page's turn announcer says that.
+    run.session.receive(update(3, { active: 1 }));
+    run.session.step("action", -1);
+    run.answer({ index: 2, latestIndex: 3, observation: board(), transition: null });
+    expect(isTurnCameInReview(run.session.getState())).toBe(false);
+    run.session.receive(update(4, { active: 0, post: board(2) }));
+    expect(run.sayings).toEqual([{ kind: "turnCame", day: 2 }]);
+    expect(isTurnCameInReview(run.session.getState())).toBe(true);
+    const returns = run.session.getState().reviewReturns;
+    run.session.returnToLive();
+    run.answer({ index: 4, latestIndex: 4, observation: board(2), transition: null });
+    expect(run.sayings.at(-1)).toEqual({ kind: "back", turn: { slot: 0, day: 2 } });
+    expect(run.session.getState().reviewReturns).toBe(returns + 1);
+  });
+
+  it("keeps the review keys free while a step is out, and holds them only offline", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.step("action", -1);
+    // The step is out and unanswered: busy, but not offline.
+    expect(isReviewBusy(run.session.getState())).toBe(true);
+    expect(isReviewOffline(run.session.getState())).toBe(false);
+  });
+
+  it("counts a reading out of one total, kept current by the actions that land", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.step("action", -1);
+    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.session.receive(update(4));
+    const state = run.session.getState();
+    // The answer said 3; the match has moved on to 4, and every count says so.
+    expect(reviewPosition(state.review)).toEqual({ index: 2, total: 3 });
+    expect(reviewTotal(state)).toBe(4);
+    expect(reviewKeysSlice(state).total).toBe(4);
+    expect(readingLog(state)?.total).toBe(4);
+    expect(momentSlice(state).total).toBe(4);
+  });
+
+  it("counts a reading out of an answer that says more than an outline asked for again", async () => {
+    const run = harness();
+    await connect(run, 5);
+    run.session.step("action", -1);
+    // An action missed: the outline stands as it was until it is told again.
+    run.session.receive(update(7));
+    run.answer({ index: 3, latestIndex: 7, observation: board(3), transition: null });
+    const state = run.session.getState();
+    expect(state.outline).toHaveLength(5);
+    expect(reviewTotal(state)).toBe(7);
+    expect(momentSlice(state).total).toBe(7);
+  });
+
   it("asks for a long day's lines one run at a time, each as the last is answered", async () => {
     const run = harness();
     await connect(run, 600);
@@ -1771,6 +1810,54 @@ describe("a match session over its socket", () => {
       transition: null,
     });
     expect(run.asked("reviewSeek")).toMatchObject([{ type: "reviewSeek", index: 2 }]);
+  });
+
+  it("asks for the moment a drag let go on, when an action moved the end on past it first", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.scrub(2);
+    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    // The thumb rests on the end, which asks nothing, and an action comes.
+    run.session.scrub(3);
+    run.session.receive(update(4));
+    run.session.releaseScrub(3);
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: 3 });
+  });
+
+  it("asks nothing more for a drag let go on the moment it asked for", async () => {
+    const run = harness();
+    await connect(run, 5);
+    run.session.scrub(1);
+    run.session.scrub(2);
+    run.session.releaseScrub(2);
+    run.answer({ index: 1, latestIndex: 4, observation: board(1), transition: null });
+    run.answer({ index: 2, latestIndex: 4, observation: board(2), transition: null });
+    run.session.releaseScrub(2);
+    expect(run.asked("reviewSeek")).toHaveLength(2);
+  });
+
+  it("goes back to live for a drag let go at the end", async () => {
+    const run = harness();
+    await connect(run, 4);
+    run.session.scrub(2);
+    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.session.releaseScrub(3);
+    expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
+  });
+
+  it("stays live for a drag the way out ended before its moment was answered", async () => {
+    const run = harness();
+    await connect(run, 5);
+    run.session.scrub(2);
+    run.answer({ index: 2, latestIndex: 4, observation: board(2), transition: null });
+    run.session.scrub(1);
+    // Escape mid-drag: the way out is asked, and the scrubber, losing focus, lets go.
+    run.session.returnToLive();
+    run.session.releaseScrub(1);
+    run.answer({ index: 1, latestIndex: 4, observation: board(1), transition: null });
+    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: null });
+    expect(run.asked("reviewSeek")).toHaveLength(3);
+    expect(run.session.getState().review.phase).toBe("live");
   });
 
   it("shows a scrubbed answer as a position, not as the action played", async () => {

@@ -14,6 +14,21 @@ export function tabTitle(baseTitle: string, count: number): string {
   return count > 0 ? `(${countLabel(count)}) ${baseTitle}` : baseTitle;
 }
 
+/** What a tab says, after any count, while it is the viewer's turn. */
+const YOUR_TURN = "Your turn · ";
+
+/**
+ * The title with "Your turn" in it, after the count of what is waiting, or
+ * without it: a viewer reading the past in another window is told their turn
+ * came, as they are on the page.
+ */
+export function yourTurnTitle(title: string, isYourTurn: boolean): string {
+  const count = /^\(\d+\+?\)\s+/.exec(title)?.[0] ?? "";
+  let rest = title.slice(count.length);
+  if (rest.startsWith(YOUR_TURN)) rest = rest.slice(YOUR_TURN.length);
+  return `${count}${isYourTurn ? YOUR_TURN : ""}${rest}`;
+}
+
 /** A count as the tab draws it, kept to two characters. */
 export function countLabel(count: number): string {
   return count > MAX_DRAWN_COUNT ? `${MAX_DRAWN_COUNT}+` : String(count);

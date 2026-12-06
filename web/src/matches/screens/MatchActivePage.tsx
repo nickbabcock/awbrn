@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Grid } from "@astryxdesign/core/Grid";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -19,7 +19,20 @@ import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.t
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
-import { ReviewFoot, PhoneReviewBar, type ReviewModel } from "#/components/StepControls.tsx";
+import {
+  ReviewFoot,
+  PhoneReviewBar,
+  type LiveExit,
+  type ReviewModel,
+} from "#/components/StepControls.tsx";
+import { BOARD_HINT } from "#/canvas_courier/host.ts";
+import { useReviewEscape, useReviewKeys } from "#/matches/components/review_keys.ts";
+import { REVIEW_BOARD_HINT } from "#/matches/components/board_announcements.ts";
+import { SessionMomentAnnouncer } from "#/matches/components/SessionMomentAnnouncer.tsx";
+import { reviewSaying } from "#/matches/components/session_moment.ts";
+import { useReviewTapGuard } from "#/matches/components/dock_settle.ts";
+import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { useYourTurnTitle } from "#/players/player_notifications.ts";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
@@ -34,25 +47,27 @@ import type {
   MatchSocketStop,
   MatchWebSocketStatus,
 } from "#/matches/match_protocol.ts";
-import { nextTurnStart, previousTurnStart } from "#/matches/match_review.ts";
+import { previousTurnStart } from "#/matches/match_review.ts";
 import { useShallow } from "zustand/react/shallow";
 import type { MatchSession } from "#/matches/match_session.ts";
 import type { Viewer } from "#/matches/components/transition_summary.ts";
 import {
   currentIndex,
   isReading,
-  isReviewBusy,
+  isReviewOffline,
+  isTurnCameInReview,
+  liveDay,
   REVIEW_RESTORE_FAILED,
   reviewPosition as readingPosition,
   sessionTurnLog,
   viewerType,
   type MatchSessionState,
+  type ReviewSaying,
   type SeenLiveAction,
 } from "#/matches/match_session_machine.ts";
 import { useMatchSession, useSession } from "#/matches/use_match_session.ts";
 import { installLiveDebug } from "#/matches/live_debug.ts";
 import {
-  momentSlice,
   outlineFallDays,
   pageSlice,
   readingLog,
@@ -149,7 +164,11 @@ import {
   WatchingTag,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
-import { describeTurnResidue, isEndTurnAskSettled } from "#/matches/turn_residue.ts";
+import {
+  describeTurnResidue,
+  type EndTurnAsk,
+  isEndTurnAskSettled,
+} from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { Dismissal, MatchPlayers, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
@@ -161,7 +180,7 @@ import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
-  useMomentAnnouncer,
+  isScrubberFocused,
   useSeenActionAnnouncer,
   useBackToLive,
   useTurnAnnouncer,
@@ -244,12 +263,29 @@ export function MatchActivePage({
     [match.participants, userId],
   );
   const seatSlot = viewerSlotIndex === undefined ? recordSeat : viewerSlotIndex;
+  // The army the build menu speaks for. Its treasury pays for the order, and
+  // its sprites are the ones the menu shows, in whatever depiction the viewer
+  // has chosen for it.
+  const viewerArmy = armies.find((army) => army.entry.playerId === seatSlot);
+  // One account in more than one seat, as in hotseat: "your" tells none of
+  // them apart, and each is named by its army in what is read back.
+  const isHotseat = holdsSeveralSeats(viewerArmy?.userId ?? null, armies);
+  // A watcher, or one account in several seats, has no turn of its own.
+  const ownSlot = isHotseat ? null : (viewerSlotIndex ?? null);
   const sayAction = useSeenActionAnnouncer();
+  const announceReview = useAnnounce({ hasReplace: true });
   // An action is said by the name its army is called by, as the line's own
   // prefix names it: its player's, or in hotseat its own. The session says
-  // it from the socket's frame, so it reads the names of the last render.
+  // it, and what it says of a reading, from the socket's frame, so each
+  // reads the names of the last render.
   const announceRef = useRef((_seen: SeenLiveAction) => {});
+  const sayReviewRef = useRef((_saying: ReviewSaying) => {});
   useLayoutEffect(() => {
+    sayReviewRef.current = (saying) => {
+      const state = matchSession.getState();
+      const words = reviewSaying(saying, state, armies, ownSlot, !isScrubberFocused());
+      if (words !== null) announceReview(words);
+    };
     announceRef.current = (seen) =>
       sayAction(
         seen.summary,
@@ -281,6 +317,7 @@ export function MatchActivePage({
           setUnitActions(null);
         },
         announce: (seen) => announceRef.current(seen),
+        sayReview: (saying) => sayReviewRef.current(saying),
       }),
     [matchSession, sendMessage, setProductionOptions, setUnitActions],
   );
@@ -298,13 +335,8 @@ export function MatchActivePage({
     runner.setLiveCommandHandler((command) => matchSession.order(command));
     return () => runner.setLiveCommandHandler(undefined);
   }, [matchSession, runner]);
-  // The army the build menu speaks for. Its treasury pays for the order, and
-  // its sprites are the ones the menu shows, in whatever depiction the viewer
-  // has chosen for it.
-  const viewerArmy = armies.find((army) => army.entry.playerId === seatSlot);
-  // One account in more than one seat, as in hotseat: "your" tells none of
-  // them apart, and each is named by its army in what is read back.
-  const isHotseat = holdsSeveralSeats(viewerArmy?.userId ?? null, armies);
+  const reviewReturns = useSession(matchSession, (state) => state.reviewReturns);
+  const tapGuard = useReviewTapGuard(reviewReturns);
 
   const handleActivatePower = useCallback(
     (level: ActivatablePowerLevel) => {
@@ -328,7 +360,7 @@ export function MatchActivePage({
    * Why the end-turn question is open: something is left to do, or the board's
    * chord asked, which is always put as a question. Null while it is closed.
    */
-  const [endTurnAsk, setEndTurnAsk] = useState<"residue" | "chord" | null>(null);
+  const [endTurnAsk, setEndTurnAsk] = useState<EndTurnAsk | null>(null);
   const isConfirmingEndTurn = endTurnAsk !== null;
   const setIsConfirmingEndTurn = useCallback((isOpen: boolean) => {
     if (!isOpen) setEndTurnAsk(null);
@@ -351,7 +383,7 @@ export function MatchActivePage({
    * hand that meant Enter.
    */
   const requestEndTurn = useCallback(
-    (from: "button" | "chord" = "button") => {
+    (from: "button" | "chord" | "guarded" = "button") => {
       if (turnReadiness === undefined) {
         return;
       }
@@ -359,7 +391,7 @@ export function MatchActivePage({
         handleEndTurn();
         return;
       }
-      setEndTurnAsk(turnResidue === null ? "chord" : "residue");
+      setEndTurnAsk(from === "guarded" ? "guarded" : turnResidue === null ? "chord" : "residue");
     },
     [handleEndTurn, turnReadiness, turnResidue],
   );
@@ -474,11 +506,7 @@ export function MatchActivePage({
       {/* A reading of the past says each step as the replay does; out of a
           reading it follows the match quietly. Seats held alike are each
           named, the seat up now too. */}
-      <SessionMomentAnnouncer
-        armies={armies}
-        matchSession={matchSession}
-        viewerSlot={isHotseat ? null : (viewerSlotIndex ?? null)}
-      />
+      <SessionMomentAnnouncer armies={armies} matchSession={matchSession} viewerSlot={ownSlot} />
       <ActiveMatchScreen
         activatingPower={pending.power}
         activePlayerSlot={activePlayerSlot}
@@ -504,13 +532,15 @@ export function MatchActivePage({
         onActivatePower={handleActivatePower}
         onBuildUnit={handleBuildUnit}
         onEndTurn={() => requestEndTurn("button")}
+        onEndTurnAsk={() => requestEndTurn("guarded")}
+        reviewReturns={reviewReturns}
+        tapGuard={tapGuard}
         onResign={handleResign}
         onDismissMatchError={() => matchSession.dismissMatchError()}
         onReturnToLive={() => matchSession.returnToLive()}
         players={livePlayers}
         reconnect={reconnect}
         matchSession={matchSession}
-        returnDay={reviewState.phase === "live" ? reviewState.returnDay : null}
         reviewError={reviewError}
         runner={runner}
         spectatorFogActive={spectatorFogActive}
@@ -526,7 +556,9 @@ export function MatchActivePage({
           it, so the question is never a habit. */}
       <EndTurnDialog
         factionCode={viewerArmy?.entry.displayFactionCode ?? "os"}
+        guard={tapGuard}
         isEnding={pending.endTurn}
+        isGuarded={endTurnAsk === "guarded"}
         isOpen={isConfirmingEndTurn}
         isPowerReady={isPowerReady}
         onConfirm={() => {
@@ -567,8 +599,11 @@ export function MatchActivePage({
  * The model the review keys are drawn from, read from the session: made
  * again as the reading, the outline or the connection moves.
  */
-function useReviewModel(matchSession: MatchSession): ReviewModel {
-  const { outline, review, at, isBusy } = useSession(matchSession, reviewKeysSlice);
+function useReviewModel(matchSession: MatchSession, exit: LiveExit): ReviewModel {
+  const { outline, review, at, total, isBusy, isOffline } = useSession(
+    matchSession,
+    reviewKeysSlice,
+  );
   return useMemo<ReviewModel>(() => {
     const isReviewing = isReading(review);
     const position = readingPosition(review);
@@ -576,8 +611,7 @@ function useReviewModel(matchSession: MatchSession): ReviewModel {
     // outline, so a drag that began the reading is not cut short under the
     // pointer.
     const shown =
-      position ??
-      (outline === null ? null : { index: outline.length - 1, total: outline.length - 1 });
+      total === null ? null : { index: Math.min(position?.index ?? total, total), total };
     return {
       position: shown,
       isAtLatest: !isReviewing,
@@ -585,49 +619,71 @@ function useReviewModel(matchSession: MatchSession): ReviewModel {
         ? (position?.index ?? 1) > 0
         : // A match nobody has played yet has nothing behind it.
           outline === null || outline.length > 1,
-      canStepForward: isReviewing && (position === null || position.index < position.total),
+      // In a reading the last step forward is the way back to live.
+      canStepForward: isReviewing,
       canStepTurnBack:
         outline === null || at === null ? !isReviewing : previousTurnStart(outline, at) !== null,
-      canStepTurnForward:
-        isReviewing && (outline === null || at === null || nextTurnStart(outline, at) !== null),
+      canStepTurnForward: isReviewing,
       latestLabel: "Live",
       isBusy,
+      isOffline,
       onSeekStart: () => matchSession.seek({ index: 0, isScrub: false }),
       onStep: (delta: number) => matchSession.step("action", delta),
       onTurnStep: (delta: number) => matchSession.step("turn", delta),
-      onSeekLatest: () => matchSession.seek({ index: null, isScrub: false }),
+      onSeekLatest: exit.onExit,
       onSeek: outline === null ? undefined : (index: number) => matchSession.scrub(index),
       isSeeking: isReviewing && review.isSeeking,
-      onSeekRelease: (index: number) => {
-        // Let go at the end is back to the match as it stands. That end
-        // moves, so it is named rather than counted to.
-        if (shown !== null && index >= shown.total) {
-          matchSession.seek({ index: null, isScrub: true });
-        }
-      },
+      onSeekRelease: (index: number) => matchSession.releaseScrub(index),
       dayStarts: outline === null ? undefined : dayStarts(outline),
       hasLastKey: false,
+      exit,
     };
-  }, [at, isBusy, matchSession, outline, review]);
+  }, [at, exit, isBusy, isOffline, matchSession, outline, review, total]);
 }
 
 /** The review keys at the foot of the board. */
 const SessionReviewFoot = memo(function SessionReviewFoot({
+  exit,
   matchSession,
 }: {
+  exit: LiveExit;
   matchSession: MatchSession;
 }) {
-  return <ReviewFoot review={useReviewModel(matchSession)} />;
+  return <ReviewFoot review={useReviewModel(matchSession, exit)} />;
 });
 
 /** The review keys a phone docks while it reads. */
 const SessionPhoneReviewBar = memo(function SessionPhoneReviewBar({
+  exit,
   matchSession,
 }: {
+  exit: LiveExit;
   matchSession: MatchSession;
 }) {
-  return <PhoneReviewBar review={useReviewModel(matchSession)} />;
+  return <PhoneReviewBar review={useReviewModel(matchSession, exit)} />;
 });
+
+/** Escape's way out of a review ({@link useReviewEscape}), rendered first. */
+function ReviewEscape({
+  isReviewing,
+  onLeave,
+  runner,
+}: {
+  isReviewing: boolean;
+  onLeave: () => void;
+  runner: GameRunner;
+}) {
+  useReviewEscape({
+    isReviewing,
+    hasUnitRead: () => useGameStore.getState().inspectedUnit !== null,
+    onLetGo: () => {
+      const canvas = runner.host.canvas;
+      if (canvas) pressBoardKey(canvas, "Escape");
+    },
+    onLeave,
+  });
+  return null;
+}
 
 /** The key that steps back out of a live match into a reading. */
 const SessionReviewKey = memo(function SessionReviewKey({
@@ -636,11 +692,11 @@ const SessionReviewKey = memo(function SessionReviewKey({
   matchSession: MatchSession;
 }) {
   const canStepBack = useSession(matchSession, canReadBack);
-  const isBusy = useSession(matchSession, isReviewBusy);
+  const isOffline = useSession(matchSession, isReviewOffline);
   return (
     <InkIconKey
       icon={IconReplay}
-      isDisabled={isBusy || !canStepBack}
+      isDisabled={isOffline || !canStepBack}
       label="Review earlier moments"
       onPress={() => matchSession.step("action", -1)}
     />
@@ -654,42 +710,6 @@ const SessionReviewKey = memo(function SessionReviewKey({
 function canReadBack(state: MatchSessionState): boolean {
   return state.outline === null || state.outline.length > 1;
 }
-
-/**
- * Says where a reading of the past has got to, as the replay does. Out of a
- * reading it follows the match quietly, so the first step back is a step.
- * It reads the log and the position itself, so the page around it does not
- * render with each action.
- */
-const SessionMomentAnnouncer = memo(function SessionMomentAnnouncer({
-  armies,
-  matchSession,
-  viewerSlot,
-}: {
-  armies: readonly MatchArmy[];
-  matchSession: MatchSession;
-  viewerSlot: number | null;
-}) {
-  const { log, outline, at, isLive } = useSession(matchSession, momentSlice);
-  const viewer = useSession(matchSession, viewerType);
-  const momentIndex = isLive ? (log?.length ?? 0) - 1 : at;
-  useMomentAnnouncer(
-    log === null || momentIndex === null || momentIndex < 0
-      ? null
-      : {
-          index: momentIndex,
-          total: log.length - 1,
-          day: log[momentIndex]?.day ?? 1,
-          activePlayerId: outline?.[momentIndex]?.activeSlot ?? null,
-        },
-    log,
-    (playerId) => callNameOf(armies, playerId),
-    isLive,
-    viewerSlot,
-    viewer,
-  );
-  return null;
-});
 
 /**
  * The connection's word, read from the session alone: an action landing,
@@ -725,7 +745,8 @@ const SessionTurnLog = memo(function SessionTurnLog({
 }) {
   const boundaries = useSession(matchSession, sessionTurnLog);
   const at = useSession(matchSession, currentIndex);
-  const isDisabled = useSession(matchSession, isReviewBusy);
+  // A row waits only for a connection and a board, as a step is newest wins.
+  const isDisabled = useSession(matchSession, isReviewOffline);
   // A row is read the way a step is, so the next action plays out rather
   // than being jumped to as the scrubber does.
   const onSeek = useCallback((index: number) => matchSession.readLine(index), [matchSession]);
@@ -848,12 +869,14 @@ function ActiveMatchScreen({
   onActivatePower,
   onBuildUnit,
   onEndTurn,
+  onEndTurnAsk,
+  reviewReturns,
+  tapGuard,
   onResign,
   onDismissMatchError,
   onReturnToLive,
   players,
   reconnect,
-  returnDay,
   reviewError,
   runner,
   spectatorFogActive,
@@ -895,6 +918,10 @@ function ActiveMatchScreen({
   onActivatePower: (level: ActivatablePowerLevel) => void;
   onBuildUnit: (unit: UnitKind, x: number, y: number) => void;
   onEndTurn: () => void;
+  /** Put the end-turn question for a press the {@link TapGuard} held. */
+  onEndTurnAsk: () => void;
+  reviewReturns: number;
+  tapGuard: { current: TapGuard };
   onResign: () => void;
   /** Leave a reading of the past that failed, back to the match as it stands. */
   onReturnToLive: () => void;
@@ -902,8 +929,6 @@ function ActiveMatchScreen({
   onDismissMatchError: () => void;
   players: MatchPlayers;
   reconnect: () => void;
-  /** The live day a reading went back to, which the board may not show yet. */
-  returnDay: number | null;
   reviewError: string | null;
   runner: GameRunner;
   spectatorFogActive: boolean | null;
@@ -1058,30 +1083,51 @@ function ActiveMatchScreen({
         (slot) => callNameOf(armies, slot),
         // The phone's review bar says how far in, under a heading with no room.
         !isPhone,
+        reviewed.total,
       )
     : title;
   const headingDay = reviewed
     ? (actionDay(reviewed.boundaries, reviewed.currentIndex) ?? day)
     : day;
+  // The live turn, followed while the viewer reads too, on the host's day:
+  // the board's is the moment read until the live board reaches it.
+  const matchDay = useSession(matchSession, liveDay) ?? day;
   const liveTurn =
-    !isReviewing && day !== null && mover !== null
+    matchDay !== null && mover !== null
       ? {
           key: String(mover.entry.playerId),
           scope: match.matchId,
-          day,
+          day: matchDay,
           name: callName(mover, armies),
           isViewer: isPlayer && !isHotseat && viewerSlotIndex === mover.entry.playerId,
         }
       : null;
-  useTurnAnnouncer(liveTurn);
-  // The board still reads the moment left as the reading ends, its day
-  // included, until the live board reaches it: the return says the live day.
-  useBackToLive(
-    isReviewing,
-    isConnected,
-    liveTurn && { ...liveTurn, day: returnDay ?? liveTurn.day },
-    focus,
+  useTurnAnnouncer(liveTurn, isReviewing);
+  useBackToLive(isReviewing, focus);
+  // The tab says "Your turn" while it is theirs, read back or live; the way
+  // back is lit only for a turn that came while they read. No turn is a
+  // watcher's, an out seat's, or one account's in several seats.
+  const isTurnTheirs = isPlayer && !isViewerOut && !isHotseat;
+  useYourTurnTitle(isViewerTurn && isTurnTheirs);
+  const isTurnWaiting = useSession(matchSession, isTurnCameInReview) && isTurnTheirs;
+  // The board says it is being read, after its name.
+  useEffect(() => {
+    runner.host.setDescription(isReviewing ? REVIEW_BOARD_HINT : BOARD_HINT);
+  }, [isReviewing, runner]);
+  /** Back to the match as it stands, and the board takes the keyboard. */
+  const leaveReview = useCallback(() => {
+    matchSession.returnToLive();
+    focus();
+  }, [focus, matchSession]);
+  const liveExit = useMemo<LiveExit>(
+    () => ({ isYourTurn: isTurnWaiting, onExit: leaveReview }),
+    [isTurnWaiting, leaveReview],
   );
+  useReviewKeys({
+    isReviewing: isReviewing && isReviewOffered,
+    onStep: (delta) => matchSession.step("action", delta),
+    onLeave: leaveReview,
+  });
   const factionCode = viewerArmy?.entry.displayFactionCode ?? "os";
   const labUnits = match.settings.labUnits ?? [];
   const labReadout =
@@ -1349,11 +1395,7 @@ function ActiveMatchScreen({
   // on a phone the dock says the word, so the turn line keeps only the dot.
   const subLine = (
     <>
-      {isReviewing && isPlayer && isViewerTurn && !isViewerOut ? (
-        <b {...stylex.props(styles.matchName)}>Your turn waits: back to live to act</b>
-      ) : title === match.name ? null : (
-        <b {...stylex.props(styles.matchName)}>{match.name}</b>
-      )}
+      {title === match.name ? null : <b {...stylex.props(styles.matchName)}>{match.name}</b>}
       {/* Every watcher is told so, in fog or not: the server sends its
           notice only for a match in fog. A watcher's socket drops as a
           player's does, and is said the same way. */}
@@ -1540,9 +1582,9 @@ function ActiveMatchScreen({
 
   const dock =
     isReviewing && isReviewOffered ? (
-      <SessionPhoneReviewBar matchSession={matchSession} />
+      <SessionPhoneReviewBar exit={liveExit} matchSession={matchSession} />
     ) : (
-      <DockRow>
+      <DockRow guard={tapGuard} onEndTurnAsk={onEndTurnAsk} returns={reviewReturns}>
         {viewerEntry && strongestPower ? (
           <PowerKey
             isArmed={armedPower !== null}
@@ -1637,10 +1679,20 @@ function ActiveMatchScreen({
 
   return (
     <>
+      {/* First, so the review is the bottom of the page's Escape stack. */}
+      <ReviewEscape
+        isReviewing={isReviewing && isReviewOffered}
+        onLeave={leaveReview}
+        runner={runner}
+      />
       <MatchFrame
         dock={dock}
         orders={isPhone ? ordersMenu : null}
-        foot={isReviewOffered ? <SessionReviewFoot matchSession={matchSession} /> : undefined}
+        foot={
+          isReviewOffered ? (
+            <SessionReviewFoot exit={liveExit} matchSession={matchSession} />
+          ) : undefined
+        }
         fullscreenMode={fullscreenMode}
         label={match.name}
         phoneArmies={phoneArmies}
@@ -1751,7 +1803,7 @@ function ActiveMatchScreen({
           <LabUnitsList lab={labReadout} />
         </ModalSheet>
       ) : null}
-      <KeysHelp board="play" />
+      <KeysHelp board={isReviewing && isReviewOffered ? "review" : "play"} />
     </>
   );
 }

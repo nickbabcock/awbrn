@@ -25,6 +25,7 @@ export class CanvasCourierHost {
   private container: HTMLElement | null = null;
   private transport = new CanvasCourierTransport();
   private cursor = "";
+  private description = BOARD_HINT;
 
   constructor(
     private className: string,
@@ -54,6 +55,12 @@ export class CanvasCourierHost {
     if (this.element !== null) {
       this.element.style.cursor = cursor;
     }
+  }
+
+  /** What a screen reader adds after the board's name, kept for later canvases too. */
+  setDescription(description: string): void {
+    this.description = description;
+    this.element?.setAttribute("aria-description", description);
   }
 
   /** The page moved the canvas in a way its events do not report. */
@@ -128,7 +135,7 @@ export class CanvasCourierHost {
     // is said after it, as a description.
     canvas.setAttribute("role", "application");
     canvas.setAttribute("aria-label", BOARD_LABEL);
-    canvas.setAttribute("aria-description", BOARD_HINT);
+    canvas.setAttribute("aria-description", this.description);
     canvas.style.cursor = this.cursor;
 
     let root: HTMLElement = canvas;

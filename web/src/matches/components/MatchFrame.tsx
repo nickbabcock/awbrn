@@ -20,6 +20,9 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Postmark } from "#/ui/Postmark.tsx";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
+import { useDockSettle } from "#/matches/components/dock_settle.ts";
+import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { useQuietTip } from "#/components/tip_quiet.ts";
 
 const INSET_TOP = "env(safe-area-inset-top, 0px)";
 const INSET_BOTTOM = "env(safe-area-inset-bottom, 0px)";
@@ -478,17 +481,21 @@ export function DockKey({
   label: string;
   onPress: () => void;
 }) {
+  const { ref, tip } = useQuietTip(label, label);
   return (
-    <Button
-      icon={<Icon icon={icon} xstyle={styles.dockGlyph} />}
-      isDisabled={isDisabled}
-      isIconOnly
-      label={label}
-      onClick={onPress}
-      tooltip={label}
-      variant="on-ink"
-      xstyle={styles.dockKey}
-    />
+    <>
+      <Button
+        icon={<Icon icon={icon} xstyle={styles.dockGlyph} />}
+        isDisabled={isDisabled}
+        isIconOnly
+        label={label}
+        onClick={onPress}
+        ref={ref}
+        variant="on-ink"
+        xstyle={styles.dockKey}
+      />
+      {tip}
+    </>
   );
 }
 
@@ -508,24 +515,46 @@ export function InkIconKey({
   label: string;
 } & ({ href: string; onPress?: never } | { href?: never; onPress: () => void })) {
   const link = href === undefined ? {} : ({ as: "a", href } as const);
+  // A key a closing sheet hands the focus back to keeps its tooltip shut.
+  const { ref, tip } = useQuietTip(label, label);
   return (
-    <Button
-      {...link}
-      icon={<Icon icon={icon} />}
-      isDisabled={isDisabled}
-      isIconOnly
-      label={label}
-      onClick={onPress}
-      tooltip={label}
-      variant="on-ink"
-      xstyle={styles.iconKey}
-    />
+    <>
+      <Button
+        {...link}
+        icon={<Icon icon={icon} />}
+        isDisabled={isDisabled}
+        isIconOnly
+        label={label}
+        onClick={onPress}
+        ref={ref}
+        variant="on-ink"
+        xstyle={styles.iconKey}
+      />
+      {tip}
+    </>
   );
 }
 
-export function DockRow({ children }: { children: ReactNode }) {
+export function DockRow({
+  children,
+  guard = null,
+  onEndTurnAsk = () => {},
+  returns = 0,
+}: {
+  children: ReactNode;
+  /** The page's {@link TapGuard}, with what it is told ({@link useDockSettle}). */
+  guard?: { current: TapGuard } | null;
+  onEndTurnAsk?: () => void;
+  returns?: number;
+}) {
+  const { settleMs, onClickCapture } = useDockSettle(guard, returns, onEndTurnAsk);
   return (
-    <HStack align="stretch" gap={2} xstyle={styles.dockRow}>
+    <HStack
+      align="stretch"
+      gap={2}
+      onClickCapture={onClickCapture}
+      xstyle={[styles.dockRow, settleMs > 0 && styles.dockSettling(`${Math.round(settleMs)}ms`)]}
+    >
       {children}
     </HStack>
   );
@@ -575,6 +604,11 @@ export function WaitCell({
     </HStack>
   );
 }
+
+const dockFadeIn = stylex.keyframes({
+  from: { opacity: 0 },
+  to: { opacity: 1 },
+});
 
 const styles = stylex.create({
   screen: {
@@ -982,6 +1016,16 @@ const styles = stylex.create({
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: borderVars["--border-width"],
   },
+  /** The dock coming back after a review fades in over what is left of its window. */
+  dockSettling: (duration: string) => ({
+    animationName: {
+      default: dockFadeIn,
+      [pageLayout.reducedMotionMedia]: "none",
+    },
+    animationDuration: duration,
+    animationTimingFunction: "ease-out",
+    animationFillMode: "both",
+  }),
   /** A dock key that takes the room the connection or the mover would. */
   dockFill: {
     flexGrow: 1,

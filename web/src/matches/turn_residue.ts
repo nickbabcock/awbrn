@@ -43,6 +43,12 @@ export function describeTurnResidue(
 }
 
 /**
+ * Why the end-turn question is open: something is left to do, the board's
+ * chord asked, or the dock's guard held the press (tap_guard.ts).
+ */
+export type EndTurnAsk = "residue" | "chord" | "guarded";
+
+/**
  * Whether an open end-turn question has been answered by the board: the
  * readiness is gone, the turn it was put in has passed (by the clock, or from
  * another tab), or it asked about what was left and nothing is. A question
@@ -51,7 +57,7 @@ export function describeTurnResidue(
 export function isEndTurnAskSettled(question: {
   readiness: TurnReadinessChanged | undefined;
   residue: string | null | undefined;
-  ask: "residue" | "chord" | null;
+  ask: EndTurnAsk | null;
   viewerSlot: number | null | undefined;
   activeSlot: number | null;
 }): boolean {

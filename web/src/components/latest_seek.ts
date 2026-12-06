@@ -15,6 +15,8 @@ export interface LatestSeekOptions<T> {
    * with it rather than in place of it.
    */
   merge?: (waiting: T, next: T) => T | null;
+  /** A target that goes at once, in place of every seek out and the one waiting. */
+  supersedes?: (target: T) => boolean;
 }
 
 /**
@@ -42,6 +44,7 @@ export class LatestSeek<T> {
   private readonly window: number;
   private readonly overlaps: (target: T) => boolean;
   private readonly merge: (waiting: T, next: T) => T | null;
+  private readonly supersedes: (target: T) => boolean;
 
   /**
    * `send` reports whether the seek got out, and so whether an answer is
@@ -55,12 +58,14 @@ export class LatestSeek<T> {
       window = 1,
       overlaps = () => false,
       merge = () => null,
+      supersedes = () => false,
     }: LatestSeekOptions<T> = {},
   ) {
     this.isSame = isSame;
     this.window = window;
     this.overlaps = overlaps;
     this.merge = merge;
+    this.supersedes = supersedes;
   }
 
   /** The oldest seek that is out, whose answer comes back next. */
@@ -83,6 +88,22 @@ export class LatestSeek<T> {
   }
 
   request(target: T): void {
+    if (this.flight.length > 0 && this.supersedes(target)) {
+      // The seeks out are let go, still counted as in flight: this one takes
+      // their place before anyone hears the flight end.
+      this.flight.length = 0;
+      this.waiting = null;
+      this.sent = null;
+      this.lastId += 1;
+      const id = this.lastId;
+      if (this.send(target, id)) {
+        this.flight.push({ id, target });
+        this.sent = { target };
+      } else {
+        this.onInFlight(false);
+      }
+      return;
+    }
     if (!this.canSend(target)) {
       const waiting = this.waiting;
       this.waiting = { target: (waiting && this.merge(waiting.target, target)) ?? target };

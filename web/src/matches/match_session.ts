@@ -26,6 +26,7 @@ import {
   summariesQuestion,
   type BoardEnd,
   type MatchSessionState,
+  type ReviewSaying,
   type ReviewSeek,
   type SeenLiveAction,
   type SessionEffect,
@@ -48,10 +49,29 @@ import {
  * read as the question it belongs to.
  */
 const REVIEW_SEEKS: LatestSeekOptions<ReviewSeek> = {
-  isSame: (a, b) => a.index === b.index && a.isScrub === b.isScrub,
+  isSame: (a, b) => a.index === b.index && a.isScrub === b.isScrub && a.lands === b.lands,
   window: 3,
   overlaps: (seek) => seek.isScrub && seek.index !== null,
+  // The way out of a reading never waits: it goes in place of every
+  // question still out, whose answers are passed over as they come.
+  supersedes: isLeaving,
 };
+
+/** The way back to live as a jump, in place of any question still out. */
+const LEAVE: ReviewSeek = { index: null, isScrub: true };
+
+/**
+ * The way back to live as a step onto the newest action the outline holds:
+ * the host is asked for the match as it stands, as its end moves, and the
+ * answer plays that action out only if it is still the newest (`lands`).
+ */
+function land(outline: readonly unknown[]): ReviewSeek {
+  return { index: null, isScrub: false, lands: outline.length - 1 };
+}
+
+function isLeaving(seek: ReviewSeek): boolean {
+  return seek.index === null && seek.isScrub;
+}
 
 /**
  * What the session drives: the board, by the page's key on it. The session
@@ -83,6 +103,7 @@ export interface SessionEngine {
   applyReviewState(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void>;
   enterBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
   exitBoardReview(board: MatchBoardKey, ticket: number): Promise<void>;
+  landBoardReview(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void>;
   rejectPendingCommand(): Promise<void>;
 }
 
@@ -94,6 +115,8 @@ export interface SessionPorts {
   closeMenus: () => void;
   /** Say an action that landed. */
   announce: (seen: SeenLiveAction) => void;
+  /** Say what a reading heard of the live match, or the way back from it. */
+  sayReview: (saying: ReviewSaying) => void;
 }
 
 /**
@@ -105,6 +128,11 @@ export interface SessionMatch {
   players: MatchPlayers;
   /** Whether the match is fogged: its watcher is sent the map only, drawn wholly in fog. */
   isFogged: boolean;
+}
+
+/** Whether a step's `target` is the newest moment, or no moment at all. */
+function isNewest(outline: readonly unknown[], target: number | null): boolean {
+  return target === null || target >= outline.length - 1;
 }
 
 /** How a board ended, as the session's state says it. */
@@ -130,6 +158,7 @@ const UNBOUND: SessionPorts = {
   send: () => false,
   closeMenus: () => {},
   announce: () => {},
+  sayReview: () => {},
 };
 
 /**
@@ -200,7 +229,7 @@ export class MatchSession {
         // took with it when it ended, is passed over.
         const target = this.seeks.target(message.seek);
         if (target === undefined) return;
-        this.dispatch({ ...message, isScrub: target.isScrub });
+        this.dispatch({ ...message, isScrub: target.isScrub, lands: target.lands });
         return;
       }
       case "reviewFailed": {
@@ -298,30 +327,59 @@ export class MatchSession {
   }
 
   /**
-   * A dragged scrubber passing a moment. The end of a live match is no moment
-   * to read unless a reading is open.
+   * A dragged scrubber passing a moment. Its end is the live match, which a
+   * drag reaches only as it is let go there ({@link seekEnd}): a board shown
+   * the newest moment on the way would play it again on the way back.
    */
   scrub(index: number): void {
     if (!hasBoard(this.state)) return;
-    const { outline, review } = this.state;
-    if (outline === null || (index >= outline.length - 1 && !isReading(review))) return;
+    const { outline } = this.state;
+    if (outline === null || index >= outline.length - 1) return;
     // A step still waiting on the outline is older than the drag. One frame,
     // so the store never hears the step dropped without what follows it.
     this.inFrame(() => this.seekInPlaceOfHeld({ index, isScrub: true }));
   }
 
-  /** A log line, read the way a step is: the action after it plays out. */
+  /** A log line, read the way a step is: the newest is the way back ({@link land}). */
   readLine(index: number): void {
     if (!hasBoard(this.state)) return;
     const { outline, review } = this.state;
     if (outline === null || (index >= outline.length - 1 && !isReading(review))) return;
-    this.requestSeek({ index, isScrub: false });
+    this.requestSeek(index >= outline.length - 1 ? land(outline) : { index, isScrub: false });
   }
 
-  /** Leave a reading that failed, back to the match as it stands. */
+  /** The scrubber let go at its end: back to live as a step is ({@link land}). */
+  seekEnd(): void {
+    if (!hasBoard(this.state)) return;
+    const { outline, review } = this.state;
+    if (outline === null || !isReading(review)) return;
+    this.requestSeek(land(outline));
+  }
+
+  /**
+   * The scrubber let go at `index`: at its end, back to live ({@link seekEnd});
+   * short of it, that moment, if nothing has asked it, as when an action
+   * moved the end on past where the drag rested.
+   */
+  releaseScrub(index: number): void {
+    const { outline, review } = this.state;
+    if (outline === null) return;
+    if (index >= outline.length - 1) {
+      this.seekEnd();
+      return;
+    }
+    const newest = this.seeks.newest?.target;
+    // The way out ends the drag (the exit or Escape takes the scrubber's
+    // focus), so the moment it rested on is not asked again behind it.
+    if (newest !== undefined && isLeaving(newest)) return;
+    const going = newest?.index ?? reviewPosition(review)?.index;
+    if (going !== index) this.scrub(index);
+  }
+
+  /** Leave a reading, or one that failed, back to the match as it stands ({@link LEAVE}). */
   returnToLive(): void {
     this.dispatch({ type: "reviewErrorDismissed" });
-    if (isReading(this.state.review)) this.requestSeek({ index: null, isScrub: false });
+    if (isReading(this.state.review)) this.requestSeek(LEAVE);
   }
 
   /**
@@ -349,8 +407,14 @@ export class MatchSession {
     // A step pressed before the last one was answered counts from where that
     // one is going, so quick presses are each a step.
     const going = this.seeks.newest?.target;
-    const from = going !== undefined && going.index !== null && !going.isScrub ? going.index : at;
+    const to = going === undefined || going.isScrub ? null : (going.index ?? going.lands ?? null);
+    const from = to ?? at;
     const target = stepTarget(state.outline!, from, kind, delta);
+    // A step forward that reaches the newest moment, or nothing, is the way back.
+    if (delta > 0 && isReading(state.review) && isNewest(state.outline!, target)) {
+      this.requestSeek(land(state.outline!));
+      return;
+    }
     if (target === null) {
       // Nothing further that way: a live board stays in play, and a step
       // still going keeps its busy key.
@@ -493,7 +557,11 @@ export class MatchSession {
       const { kind, delta } = review.heldStep;
       const from = reviewPosition(review)?.index ?? outline.length - 1;
       const target = stepTarget(outline, from, kind, delta);
-      this.seekInPlaceOfHeld(target === null ? null : { index: target, isScrub: false });
+      // A held step forward from a moment shown lands as one pressed now would.
+      const isLanding = delta > 0 && reviewPosition(review) !== null && isNewest(outline, target);
+      this.seekInPlaceOfHeld(
+        isLanding ? land(outline) : target === null ? null : { index: target, isScrub: false },
+      );
     }
   }
 
@@ -577,6 +645,16 @@ export class MatchSession {
           this.dispatch({ type: "readingFailed" });
         });
         return;
+      case "landReading":
+        // The newest action plays out, and the engine gives the board back
+        // once it is under way.
+        void engine
+          .landBoardReview(board, effect.ticket, effect.transition)
+          .catch((error: unknown) => {
+            console.error("Error returning to the live match:", error);
+            this.dispatch({ type: "handBackFailed" });
+          });
+        return;
       case "exitReading":
         // The engine plays what landed during the reading, and puts the
         // newest live board it holds on: what the page was sent, it was sent.
@@ -595,6 +673,9 @@ export class MatchSession {
         return;
       case "announce":
         this.ports.announce(effect.seen);
+        return;
+      case "sayReview":
+        this.ports.sayReview(effect.saying);
         return;
       case "settleSeek":
         this.seeks.settle(effect.seek);

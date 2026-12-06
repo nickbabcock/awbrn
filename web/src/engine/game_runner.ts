@@ -1077,6 +1077,11 @@ export class GameRunner {
     return this.reviewStep(board, (game) => game.reviewShow(ticket, transition));
   }
 
+  /** A reading's last step forward: the newest action plays out on the way back to live. */
+  landBoardReview(board: MatchBoardKey, ticket: number, transition: unknown): Promise<void> {
+    return this.reviewStep(board, (game) => game.reviewLand(ticket, transition));
+  }
+
   /**
    * A step of `board`'s reading. A page whose place another has taken reads
    * nothing back onto the next one's board, and hears nothing of it: it is

@@ -3,10 +3,8 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import stylex from "@stylexjs/unplugin";
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
-
-const srcDir = fileURLToPath(new URL("./src", import.meta.url));
+import { stylexOptions } from "./stylex_options.ts";
 
 // The build's name (src/build_id.ts), shared by the page and the worker: one
 // build makes both. A deploy may name it. Otherwise it is the commit built, so
@@ -44,22 +42,7 @@ export default defineConfig(({ command }) => ({
     tsconfigPaths: true,
   },
   plugins: [
-    stylex.vite({
-      // Temporary workaround for StyleX theme-file alias resolution.
-      // Upstream: https://github.com/facebook/stylex/issues/40
-      aliases: {
-        "#/*": `${srcDir}/*`,
-      },
-      useCSSLayers: true,
-      // Astryx ships its own precompiled atomic classes ("x" + hash). StyleX
-      // hashes by property and value, so an app rule identical to one of them
-      // would share its class name, land in the app's later layers and outrank
-      // the theme's component overrides. A distinct prefix keeps the two sets
-      // of classes apart.
-      classNamePrefix: "a",
-      dev: process.env.NODE_ENV === "development",
-      runtimeInjection: false,
-    }),
+    stylex.vite(stylexOptions({ dev: process.env.NODE_ENV === "development" })),
     cloudflare({ viteEnvironment: { name: "ssr" } }),
     tanstackStart(),
     react(),

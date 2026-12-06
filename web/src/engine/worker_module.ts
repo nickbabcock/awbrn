@@ -117,6 +117,8 @@ export interface GameInstance {
   /** The steps of a reading of the board the page numbered `ticket`, in order. */
   reviewEnter: (ticket: number) => Promise<void>;
   reviewShow: (ticket: number, transition: unknown) => Promise<void>;
+  /** The last step forward of a reading, played out, and then the board back to play. */
+  reviewLand: (ticket: number, transition: unknown) => Promise<void>;
   reviewExit: (ticket: number) => Promise<void>;
   replayStep: (delta: number) => Promise<void>;
   replayStepTurn: (delta: number) => Promise<void>;
@@ -487,6 +489,9 @@ export const createGame = async (
     },
     reviewShow: async (ticket: number, transition: unknown) => {
       app.review_show(ticket, transition);
+    },
+    reviewLand: async (ticket: number, transition: unknown) => {
+      app.review_land(ticket, transition);
     },
     setReducedMotion: async (reduced: boolean) => {
       app.set_reduced_motion(reduced);

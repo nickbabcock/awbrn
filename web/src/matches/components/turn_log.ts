@@ -68,11 +68,15 @@ export function reviewHeading(
   nameOf: (slot: number) => string | null,
   /** Leave out `k/n` where the review's own bar says it beside the heading. */
   isPositionShown = true,
+  /**
+   * What the count is out of: the reading's one total, which the keys and
+   * the scrubber show too. The log's own length by default.
+   */
+  total = Math.max(boundaries.length - 1, 0),
 ): string {
   const day = actionDay(boundaries, index);
   const slot = boundaries[index]?.actingSlot ?? null;
   const name = slot === null ? null : nameOf(slot);
-  const total = Math.max(boundaries.length - 1, 0);
   return [
     "Reviewing",
     day === null ? null : `Day ${day}`,

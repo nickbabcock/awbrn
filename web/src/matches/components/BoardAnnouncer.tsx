@@ -4,26 +4,32 @@ import { useShallow } from "zustand/react/shallow";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
 import {
-  backToLiveWords,
   cursorWords,
   isSaidByBoard,
   letGoWords,
   playbackWords,
   readerName,
-  replayMomentWords,
   refusalWords,
   scaleWords,
   seenActionWords,
   selectionWords,
   touchAimWords,
-  turnBegan,
-  turnPassedWords,
+  turnChangeWords,
   turnWords,
 } from "#/matches/components/board_announcements.ts";
-import type { SeenOutcome, Viewer } from "#/matches/components/transition_summary.ts";
+import {
+  hearMoment,
+  momentWords,
+  NOTHING_HEARD,
+  REPLAY_SETTLE_MS,
+  type MomentEvent,
+  type MomentPosition,
+  type MomentVoice,
+} from "#/matches/components/moment_announcer.ts";
+import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
 import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
-import { passesTurn, type LineReader, type LogLine } from "#/matches/log_line.ts";
+import type { LineReader, LogLine } from "#/matches/log_line.ts";
 import { restingScale } from "#/matches/components/board_motion.ts";
 import { ZoomNews } from "#/matches/components/zoom_news.ts";
 
@@ -392,50 +398,40 @@ const TURN_SETTLE_MS = 250;
 /**
  * Says each turn change of a live match. The turn the page opened on is in
  * its heading already, so only a change is said.
+ * One that passes while the viewer reads is followed quietly
+ * ({@link turnChangeWords}), as of the render it changed in.
  */
-export function useTurnAnnouncer(turn: TurnNow | null) {
+export function useTurnAnnouncer(turn: TurnNow | null, isReviewing = false): void {
   const announce = useAnnounce({ hasReplace: true });
   const said = useRef<TurnNow | null>(null);
   const key = turn?.key ?? null;
   const latest = useRef(turn);
   latest.current = turn;
   const scope = turn?.scope ?? null;
+  const wasReviewing = useEffectEvent(() => isReviewing);
   useEffect(() => {
     if (key === null) return;
+    const isQuiet = wasReviewing();
     const timer = window.setTimeout(() => {
       const now = latest.current;
       if (now === null) return;
-      const previous = said.current;
+      const words = turnChangeWords(said.current, now, isQuiet);
       said.current = now;
-      if (previous === null || previous.scope !== now.scope || previous.key === now.key) return;
-      announce(turnPassedWords(previous, now));
+      if (words !== null) announce(words);
     }, TURN_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [announce, key, scope]);
 }
 
 /**
- * Says the return from a review to the live match, with whose turn it is
- * there: the board changes back without a word otherwise. The review's keys
- * go with the review, and the key that came back with them took the focus
- * along; the board takes the keyboard instead.
- *
- * A review a dropped connection ended is not a return to live: the board is
- * not live until the match comes back, and the connection's own status says
- * so.
+ * The way back from a review takes the keyboard to the board when the key
+ * that held it went with the review. The session says the return (`sayReview`).
  */
-export function useBackToLive(
-  isReviewing: boolean,
-  isConnected: boolean,
-  turn: { day: number; name: string; isViewer: boolean } | null,
-  focusBoard: () => void,
-) {
-  const announce = useAnnounce({ hasReplace: true });
+export function useBackToLive(isReviewing: boolean, focusBoard: () => void) {
   const was = useRef(isReviewing);
   const onReturn = useEffectEvent(() => {
     const active = document.activeElement;
     if (active === null || active === document.body) focusBoard();
-    if (isConnected) announce(backToLiveWords(turn));
   });
   useEffect(() => {
     const wasReviewing = was.current;
@@ -473,28 +469,6 @@ export function useSeenActionAnnouncer(): (
 }
 
 /**
- * How long a replay must hold still before a run of moves is said. A held
- * key or a dragged scrubber passes many moments; only where it stops is news.
- */
-const REPLAY_SETTLE_MS = 300;
-
-interface ReplayAt {
-  index: number;
-  day: number;
-  activePlayerId: number | null;
-}
-
-/** Where a reading of the past stands, as the replay and a match's review report it. */
-export interface MomentPosition {
-  index: number;
-  total: number;
-  day: number;
-  activePlayerId?: number | null;
-  playing?: boolean;
-  speed?: number;
-}
-
-/**
  * Says where a replay has got to. A single step is said at once, as its log
  * line says it. Steps that keep coming, or a jump, are said once they stop:
  * the last moment only, and the turn that began on the way, in one sentence.
@@ -504,7 +478,7 @@ export function useReplayAnnouncer(
   nameOf: (playerId: number | null) => string | null,
 ) {
   const position = useGameStore((state) => state.replayPosition);
-  useMomentAnnouncer(position, outline, nameOf);
+  useMomentAnnouncer(position, { outline, nameOf });
 }
 
 /**
@@ -515,96 +489,46 @@ export function useReplayAnnouncer(
  */
 export function useMomentAnnouncer(
   position: MomentPosition | null,
-  outline: readonly LogBoundary[] | null,
-  nameOf: (playerId: number | null) => string | null,
+  voice: MomentVoice,
   isQuiet = false,
-  /** The seat reading back, whose own actions and turns are said as its own. */
-  viewerSlot: number | null = null,
-  /** Who the lines are said to: an archive's, to somebody watching. */
-  viewer: Viewer = "watcher",
 ) {
   const announce = useAnnounce({ hasReplace: true });
-  const last = useRef<ReplayAt | null>(null);
-  /** Where the moves being waited out began, and the wait, while one runs. */
-  const pending = useRef<{ from: ReplayAt; timer: number } | null>(null);
-  /** When the last move came. */
-  const movedAt = useRef(-Infinity);
-  const latest = useRef({ outline, nameOf, position });
-  latest.current = { outline, nameOf, position };
+  const heard = useRef(NOTHING_HEARD);
+  /** The wait for a run of moves to stop, while one runs. */
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef({ voice, position });
+  latest.current = { voice, position };
 
-  const say = useEffectEvent((from: ReplayAt) => {
-    const { outline: lines, nameOf: name, position: now } = latest.current;
-    if (now === null) return;
-    const boundary = lines?.[now.index];
-    // A turn began on the way if the seat changed, or the day did. A step
-    // that passes the turn always says whose it became, however it was come
-    // to, so the same step always reads the same.
-    const holder = now.activePlayerId ?? null;
-    const isPassed = boundary?.summary ? passesTurn(boundary.summary) : false;
-    const holderName = isPassed || turnBegan(from, now) ? name(holder) : null;
-    const isOwn = (slot: number | null) => viewerSlot !== null && slot === viewerSlot;
-    announce(
-      replayMomentWords({
-        index: now.index,
-        total: now.total,
-        day: now.day,
-        summary: boundary?.summary ?? null,
-        actor: boundary && !isOwn(boundary.actingSlot) ? name(boundary.actingSlot) : null,
-        // A unit's owner is the engine's player id, which spells the seat.
-        reader: { viewer, names: (owner) => name(Number(owner)) },
-        turnHolder: holderName === null ? null : { name: holderName, isViewer: isOwn(holder) },
-        isDaySaid: now.index !== from.index + 1,
-        isPositionSaid: !isScrubberFocused(),
-      }),
-    );
+  /** Hears `event`, and says or waits as it tells. */
+  const hear = useEffectEvent((event: MomentEvent) => {
+    const { state, news } = hearMoment(heard.current, event);
+    heard.current = state;
+    if (news.kind === "none") return;
+    if (news.kind === "turn") {
+      const now = latest.current.position;
+      const holder = now === null ? null : latest.current.voice.nameOf(now.activePlayerId ?? null);
+      if (now !== null && holder !== null) {
+        announce(turnWords({ day: now.day, name: holder, isViewer: false }));
+      }
+      return;
+    }
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    if (news.kind === "wait") {
+      timer.current = window.setTimeout(() => hear({ type: "waited" }), REPLAY_SETTLE_MS);
+    } else if (news.kind === "say") {
+      const { voice: said, position: now } = latest.current;
+      if (now !== null) {
+        announce(momentWords(news.from, now, said, !isScrubberFocused(), news.isOpening));
+      }
+    }
   });
 
-  useEffect(() => () => window.clearTimeout(pending.current?.timer), []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const index = position?.index ?? null;
   useEffect(() => {
-    const now = latest.current.position;
-    if (now === null || index === null) {
-      last.current = null;
-      if (pending.current) window.clearTimeout(pending.current.timer);
-      pending.current = null;
-      return;
-    }
-    const previous = last.current;
-    last.current = { index, day: now.day, activePlayerId: now.activePlayerId ?? null };
-    if (isQuiet) {
-      if (pending.current) window.clearTimeout(pending.current.timer);
-      pending.current = null;
-      return;
-    }
-    // The archive opening is the page's own news.
-    if (previous === null || previous.index === index) return;
-    const at = performance.now();
-    const isRun = at - movedAt.current < REPLAY_SETTLE_MS;
-    movedAt.current = at;
-    // An archive playing itself would say every action over the last; it
-    // says each turn as it begins instead, by the same test as a step.
-    if (now.playing) {
-      const holder = turnBegan(previous, now)
-        ? latest.current.nameOf(now.activePlayerId ?? null)
-        : null;
-      if (holder !== null) announce(turnWords({ day: now.day, name: holder, isViewer: false }));
-      return;
-    }
-    const waiting = pending.current;
-    if (waiting === null && !isRun && index === previous.index + 1) {
-      say(previous);
-      return;
-    }
-    if (waiting) window.clearTimeout(waiting.timer);
-    const from = waiting?.from ?? previous;
-    pending.current = {
-      from,
-      timer: window.setTimeout(() => {
-        pending.current = null;
-        say(from);
-      }, REPLAY_SETTLE_MS),
-    };
+    hear({ type: "moved", position: latest.current.position, isQuiet, now: performance.now() });
   }, [announce, index, isQuiet]);
 
   // Playing, pausing and the pace, once the archive is open.
@@ -619,10 +543,7 @@ export function useMomentAnnouncer(
     const previous = playback.current;
     playback.current = { playing, speed };
     // A step still settling when play starts is passed: the play is the news.
-    if (playing && pending.current) {
-      window.clearTimeout(pending.current.timer);
-      pending.current = null;
-    }
+    if (playing) hear({ type: "played" });
     if (previous === null) return;
     const words = playbackWords(previous, { playing, speed });
     if (words !== null) announce(words);
@@ -630,7 +551,7 @@ export function useMomentAnnouncer(
 }
 
 /** Whether the replay's scrubber has the keyboard, which says `k of n` itself. */
-function isScrubberFocused(): boolean {
+export function isScrubberFocused(): boolean {
   const focused = document.activeElement;
   return (
     (focused instanceof HTMLInputElement && focused.type === "range") ||

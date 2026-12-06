@@ -143,6 +143,17 @@ describe("CanvasCourierHost", () => {
     host.dispose();
   });
 
+  it("says what the board is doing after its name", () => {
+    const host = new CanvasCourierHost("board", vi.fn());
+    const first = new TestContainer();
+    host.attach(containerElement(first));
+    host.setDescription("Reviewing. Press ? for its keys.");
+    expect(first.child!.attributes.get("aria-description")).toBe(
+      "Reviewing. Press ? for its keys.",
+    );
+    host.dispose();
+  });
+
   it("keeps one transfer across effect cleanup and a move to another container", () => {
     const onSurface = vi.fn();
     const host = new CanvasCourierHost("board", onSurface);

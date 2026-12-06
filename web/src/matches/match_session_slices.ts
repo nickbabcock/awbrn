@@ -7,6 +7,8 @@ import {
   currentIndex,
   isReading,
   isReviewBusy,
+  isReviewOffline,
+  reviewTotal,
   sessionTurnLog,
   type MatchSessionState,
 } from "./match_session_machine.ts";
@@ -67,7 +69,9 @@ export const reviewKeysSlice = shallowSlice((state: MatchSessionState) => ({
   outline: state.outline,
   review: state.review,
   at: currentIndex(state),
+  total: reviewTotal(state),
   isBusy: isReviewBusy(state),
+  isOffline: isReviewOffline(state),
 }));
 
 /** What the moment announcer says a reading's place from. */
@@ -75,6 +79,7 @@ export const momentSlice = shallowSlice((state: MatchSessionState) => ({
   log: sessionTurnLog(state),
   outline: state.outline,
   at: currentIndex(state),
+  total: reviewTotal(state),
   isLive: !isReading(state.review),
 }));
 
@@ -85,11 +90,14 @@ export const momentSlice = shallowSlice((state: MatchSessionState) => ({
 export const readingLog = shallowSlice(
   (
     state: MatchSessionState,
-  ): { boundaries: readonly LogBoundary[]; currentIndex: number } | null => {
+  ): { boundaries: readonly LogBoundary[]; currentIndex: number; total: number } | null => {
     if (!isReading(state.review)) return null;
     const boundaries = sessionTurnLog(state);
     const at = currentIndex(state);
-    return boundaries === null || at === null ? null : { boundaries, currentIndex: at };
+    const total = reviewTotal(state);
+    return boundaries === null || at === null || total === null
+      ? null
+      : { boundaries, currentIndex: at, total };
   },
 );
 

@@ -113,7 +113,7 @@ impl Plugin for ReplayPlugin {
 /// reticles, explosions and marks would go on showing the new seat places it
 /// cannot see. It is finished first, with its action's state applied, as a
 /// press during it finishes it.
-fn switch_viewpoint(world: &mut World) {
+pub(crate) fn switch_viewpoint(world: &mut World) {
     controls::finish_presentation(world);
     refresh_viewer_visibility(world);
 }

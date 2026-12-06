@@ -407,8 +407,12 @@ const LogRow = memo(function LogRow({
       <button
         aria-current={isNow ? "step" : undefined}
         aria-label={`${number}. ${label}`}
-        disabled={isDisabled}
-        onClick={() => onSeek(index)}
+        // Marked rather than disabled, so a row pressed keeps the focus
+        // while it waits.
+        aria-disabled={isDisabled || undefined}
+        onClick={() => {
+          if (!isDisabled) onSeek(index);
+        }}
         type="button"
         {...stylex.props(
           styles.row,
@@ -526,8 +530,11 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: {
       default: "transparent",
-      ":hover:not(:disabled)": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink850 },
-      ":active:not(:disabled)": awbrnVars.ink850,
+      ":hover:not([aria-disabled='true'])": {
+        default: null,
+        [pageLayout.hoverMedia]: awbrnVars.ink850,
+      },
+      ":active:not([aria-disabled='true'])": awbrnVars.ink850,
     },
     color: awbrnVars.textOnInk,
     fontFamily: "inherit",
@@ -535,7 +542,7 @@ const styles = stylex.create({
     textAlign: "start",
     cursor: {
       default: "pointer",
-      ":disabled": "default",
+      ":is([aria-disabled='true'])": "default",
     },
     transitionProperty: "background-color",
     transitionDuration: {
@@ -557,8 +564,11 @@ const styles = stylex.create({
     paddingInline: awbrnVars.spacing2_5,
     backgroundColor: {
       default: "transparent",
-      ":hover:not(:disabled)": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
-      ":active:not(:disabled)": awbrnVars.paperWell,
+      ":hover:not([aria-disabled='true'])": {
+        default: null,
+        [pageLayout.hoverMedia]: awbrnVars.paperWell,
+      },
+      ":active:not([aria-disabled='true'])": awbrnVars.paperWell,
     },
     color: awbrnVars.ink900,
     fontSize: awbrnVars.text14_5,
@@ -567,16 +577,22 @@ const styles = stylex.create({
   now: {
     backgroundColor: {
       default: awbrnVars.ink800,
-      ":hover:not(:disabled)": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink800 },
-      ":active:not(:disabled)": awbrnVars.ink800,
+      ":hover:not([aria-disabled='true'])": {
+        default: null,
+        [pageLayout.hoverMedia]: awbrnVars.ink800,
+      },
+      ":active:not([aria-disabled='true'])": awbrnVars.ink800,
     },
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ink600}`,
   },
   nowPaper: {
     backgroundColor: {
       default: awbrnVars.paper,
-      ":hover:not(:disabled)": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active:not(:disabled)": awbrnVars.paper,
+      ":hover:not([aria-disabled='true'])": {
+        default: null,
+        [pageLayout.hoverMedia]: awbrnVars.paper,
+      },
+      ":active:not([aria-disabled='true'])": awbrnVars.paper,
     },
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ink900}`,
     fontWeight: 650,

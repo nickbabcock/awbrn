@@ -22,6 +22,9 @@ use crate::modes::replay::presentation::LiveTransitionCommand;
 #[derive(Resource, Debug, Default)]
 pub struct BoardReview {
     active: bool,
+    /// The newest moment is being played out, and the board comes back to
+    /// the match as it stands once it is under way ([`ReviewStep::Land`]).
+    landing: bool,
 }
 
 impl BoardReview {
@@ -32,7 +35,10 @@ impl BoardReview {
     /// A board being read, as a test finds one.
     #[cfg(test)]
     pub(crate) fn reading() -> Self {
-        Self { active: true }
+        Self {
+            active: true,
+            landing: false,
+        }
     }
 }
 
@@ -46,6 +52,9 @@ pub enum ReviewStep {
     Show(Box<ObservedTransition>),
     /// Come back to the match as it stands.
     Exit,
+    /// Play out the newest action, the last step forward of a reading, and
+    /// come back to the match as it stands once it is under way.
+    Land(Box<ObservedTransition>),
 }
 
 /// The steps of a reading the host sent and the board has not taken yet, in
@@ -109,7 +118,8 @@ pub(crate) struct ReviewEffects<'w> {
 /// Coming back gives the board back at the match as it stands: the moves
 /// made while the viewer read are on it at once, rather than played out one
 /// by one, since each describes a step from a position the viewer never saw
-/// (see [`LiveFeed::give_back`]).
+/// (see [`LiveFeed::give_back`]). A landing comes back once its moment is
+/// under way, so the board takes the match as it stands after that moment.
 pub(crate) fn take_review_steps(
     mut steps: ResMut<ReviewSteps>,
     loading: Res<BoardLoading>,
@@ -117,6 +127,11 @@ pub(crate) fn take_review_steps(
     mut effects: ReviewEffects,
     mut commands: Commands,
 ) {
+    // A landing comes back a frame after its moment set off, so the moment
+    // is under way, and the match as it stands waits for it to finish.
+    if review.landing && effects.pending.0.is_none() {
+        come_back(&mut review, &mut effects);
+    }
     if steps.0.is_empty() {
         return;
     }
@@ -132,6 +147,9 @@ pub(crate) fn take_review_steps(
         match step {
             ReviewStep::Enter => {
                 if review.active {
+                    // A reading begun again before a landing came back goes
+                    // on from the moment the landing shows.
+                    review.bypass_change_detection().landing = false;
                     continue;
                 }
                 review.active = true;
@@ -147,24 +165,53 @@ pub(crate) fn take_review_steps(
                 // An answer taken after the viewer came back is never shown.
                 if review.active {
                     effects.pending.0 = Some(*transition);
+                    review.bypass_change_detection().landing = false;
+                }
+            }
+            ReviewStep::Land(transition) => {
+                if review.active {
+                    effects.pending.0 = Some(*transition);
+                    review.bypass_change_detection().landing = true;
                 }
             }
             ReviewStep::Exit => {
                 if !review.active {
                     continue;
                 }
-                review.active = false;
-                effects.pending.0 = None;
-                // A backlog being caught up on is caught up on at once.
-                if let Some(follow) = effects.follow.as_deref_mut() {
-                    follow.forget_queue();
-                }
-                if let Some(feed) = effects.feed.as_deref_mut() {
-                    feed.give_back();
-                }
+                come_back(&mut review, &mut effects);
             }
         }
     }
+}
+
+/// End the reading: the board is the match's again, given back as it stands.
+fn come_back(review: &mut BoardReview, effects: &mut ReviewEffects) {
+    review.active = false;
+    review.landing = false;
+    effects.pending.0 = None;
+    // A backlog being caught up on is caught up on at once.
+    if let Some(follow) = effects.follow.as_deref_mut() {
+        follow.forget_queue();
+    }
+    if let Some(feed) = effects.feed.as_deref_mut() {
+        feed.give_back();
+    }
+}
+
+/// Escape lets go of a unit being read while the board is under review, as
+/// it does on a board in play: a reading of a unit opened before the review
+/// would otherwise stay up with no key to put it down, the play systems that
+/// answer Escape being stopped.
+pub(crate) fn let_go_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut inspected: ResMut<super::inspect::InspectedUnit>,
+    mut stepped_back: MessageWriter<super::SteppedBack>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) || inspected.0.is_none() {
+        return;
+    }
+    inspected.0 = None;
+    stepped_back.write(super::SteppedBack::Unit);
 }
 
 /// Show the position the host answered with.
@@ -393,6 +440,114 @@ mod tests {
             send(&mut app, 1, steps);
             assert_eq!((reading(&app), shown(&app)), (is_reading, day), "{case}");
         }
+    }
+
+    /// A frame with no step sent.
+    fn frame(app: &mut App) {
+        app.world_mut().run_system_once(take_review_steps).unwrap();
+    }
+
+    fn land(day: u64) -> ReviewStep {
+        ReviewStep::Land(Box::new(on_day(day)))
+    }
+
+    /// The moment set off on the board, as `apply_pending_review_transition`
+    /// takes it once the board is still.
+    fn set_off(app: &mut App) {
+        app.world_mut().resource_mut::<PendingReviewTransition>().0 = None;
+    }
+
+    /// The last step forward plays its moment out, and the board comes back
+    /// to the match a frame after it set off, never before: given back
+    /// earlier, the match as it stands would cut the moment short.
+    #[test]
+    fn a_landing_plays_its_moment_out_and_then_comes_back() {
+        let mut app = app();
+        let opening = on_day(3);
+        app.world_mut().resource_mut::<LiveFeed>().play(
+            crate::modes::play::feed::LiveKey::of("m", &opening.post),
+            4,
+            opening.post.clone(),
+        );
+        send(&mut app, 1, [ReviewStep::Enter, show(1), land(4)]);
+        assert!(
+            reading(&app),
+            "still read while the moment waits to set off"
+        );
+        assert_eq!(shown(&app), Some(4));
+
+        frame(&mut app);
+        assert!(
+            reading(&app),
+            "a moment that has not set off holds the board"
+        );
+
+        set_off(&mut app);
+        frame(&mut app);
+        assert!(!reading(&app));
+        let mut feed = app.world_mut().resource_mut::<LiveFeed>();
+        assert_eq!(feed.next().map(|board| board.post.turn.day), Some(3));
+    }
+
+    /// A reading begun again before a landing came back goes on from the
+    /// moment the landing shows; an exit cuts the landing short.
+    #[test]
+    fn a_landing_gives_way_to_a_step_sent_after_it() {
+        let mut app = app();
+        send(&mut app, 1, [ReviewStep::Enter, land(4), ReviewStep::Enter]);
+        set_off(&mut app);
+        frame(&mut app);
+        assert!(reading(&app), "entered again");
+
+        let mut app = self::app();
+        send(&mut app, 1, [ReviewStep::Enter, land(4), show(2)]);
+        set_off(&mut app);
+        frame(&mut app);
+        assert!(reading(&app), "shown another moment");
+
+        let mut app = self::app();
+        send(&mut app, 1, [ReviewStep::Enter, land(4), ReviewStep::Exit]);
+        assert_eq!((reading(&app), shown(&app)), (false, None), "cut short");
+
+        let mut app = self::app();
+        send(&mut app, 1, [land(4)]);
+        assert_eq!(
+            (reading(&app), shown(&app)),
+            (false, None),
+            "no reading to land"
+        );
+    }
+
+    /// Escape lets go of a unit read before the reading began, and says it
+    /// was a step back; with nothing read, it does nothing.
+    #[test]
+    fn escape_lets_go_of_a_unit_read_under_review() {
+        use crate::modes::play::inspect::InspectedUnit;
+        let mut app = App::new();
+        app.add_message::<crate::modes::play::SteppedBack>();
+        let unit = app.world_mut().spawn_empty().id();
+        app.insert_resource(InspectedUnit(Some(unit)));
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Escape);
+        app.insert_resource(keys);
+
+        app.world_mut().run_system_once(let_go_on_escape).unwrap();
+        assert_eq!(app.world().resource::<InspectedUnit>().0, None);
+        let steps = app
+            .world()
+            .resource::<Messages<crate::modes::play::SteppedBack>>();
+        assert_eq!(steps.len(), 1);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.insert_resource(InspectedUnit(Some(unit)));
+        app.world_mut().run_system_once(let_go_on_escape).unwrap();
+        assert_eq!(
+            app.world().resource::<InspectedUnit>().0,
+            Some(unit),
+            "a key held, not pressed"
+        );
     }
 
     /// A step sent for a board another has been asked in place of is for a

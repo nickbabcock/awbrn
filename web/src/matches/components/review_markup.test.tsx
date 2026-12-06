@@ -1,0 +1,107 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { END_TURN_KEY } from "#/matches/components/dock_settle.ts";
+import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
+import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { TurnLog } from "#/matches/components/TurnLog.tsx";
+import { attr, button, buttons, textOf } from "../../../test/markup.ts";
+
+const ignore = () => {};
+
+/** The end-turn question, open, laid out for the thumb (`isGuarded`) or not. */
+function question(isGuarded: boolean): string {
+  return renderToStaticMarkup(
+    <EndTurnDialog
+      factionCode="os"
+      isEnding={false}
+      isGuarded={isGuarded}
+      isOpen
+      isPowerReady={false}
+      onConfirm={ignore}
+      onOpenChange={ignore}
+      readiness={undefined}
+      residue={null}
+    />,
+  );
+}
+
+/** The opening tag of the question's foot. */
+const footOf = (html: string) => /<footer\b[^>]*>/.exec(html)?.[0] ?? "";
+
+describe("the end-turn question the dock asks", () => {
+  it("lays Keep playing across its foot, under the thumb, first for the keyboard", () => {
+    const guarded = question(true);
+    // Keep playing comes first, for the keyboard and the focus the question
+    // opens on, and is drawn last, at the foot.
+    expect(buttons(guarded).map((key) => key.name)).toEqual(["Keep playing", "End turn"]);
+    expect(attr(button(guarded, "Keep playing").tag, "data-autofocus")).toBe("true");
+    expect(attr(footOf(guarded), "class")).not.toBe(attr(footOf(question(false)), "class"));
+    expect(attr(button(guarded, "Keep playing").tag, "class")).not.toBe(
+      attr(button(question(false), "Keep playing").tag, "class"),
+    );
+  });
+});
+
+describe("the dock's End turn", () => {
+  function endTurnKey(isDisabled: boolean) {
+    const html = renderToStaticMarkup(
+      <EndTurnKey
+        factionCode="os"
+        isDisabled={isDisabled}
+        isLoading={false}
+        isSpent
+        onPress={ignore}
+        readiness={undefined}
+        size="dock"
+      />,
+    );
+    return button(html, "End turn").tag;
+  }
+
+  it("is known to the guard, and marked when disabled, which refuses a press itself", () => {
+    expect(attr(endTurnKey(false), END_TURN_KEY)).toBe("");
+    expect(attr(endTurnKey(false), "aria-disabled")).toBeNull();
+    expect(attr(endTurnKey(true), "aria-disabled")).toBe("true");
+  });
+});
+
+describe("a log line picked while a step is answered", () => {
+  it("is marked rather than disabled, so it keeps the focus", () => {
+    const boundaries = [
+      { day: 1, actingSlot: null },
+      { day: 1, actingSlot: 0 },
+      { day: 1, actingSlot: 0 },
+    ];
+    const props = {
+      armies: [],
+      boundaries,
+      currentIndex: 2,
+      onSeek: ignore,
+      viewer: "watcher",
+    } as const;
+    const waiting = buttons(renderToStaticMarkup(<TurnLog {...props} isDisabled />));
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const row of waiting) {
+      expect(attr(row.tag, "aria-disabled")).toBe("true");
+      expect(attr(row.tag, "disabled")).toBeNull();
+    }
+    for (const row of buttons(renderToStaticMarkup(<TurnLog {...props} />))) {
+      expect(attr(row.tag, "aria-disabled")).toBeNull();
+    }
+  });
+});
+
+describe("keys help in a review", () => {
+  it("writes the way back as Esc or End, in one casing", () => {
+    openKeysHelp();
+    const html = renderToStaticMarkup(<KeysHelp board="review" />);
+    const line = /<li\b[^>]*>(?:(?!<\/li>)[\s\S])*Back to live(?:(?!<\/li>)[\s\S])*<\/li>/.exec(
+      html,
+    );
+    expect(line).not.toBeNull();
+    const words = textOf(line![0]);
+    expect(words).toContain("Escor");
+    expect(words).toContain("End");
+    expect(words).not.toContain("END");
+  });
+});

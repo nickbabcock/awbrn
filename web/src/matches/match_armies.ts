@@ -24,19 +24,24 @@ export interface MatchArmy {
   userId: string | null;
 }
 
+/** What an army is called by: its seat, its player, and its names. */
+export type CalledArmy = Pick<MatchArmy, "name" | "userId"> & {
+  entry: Pick<PlayerRosterEntry, "playerId" | "displayFactionName">;
+};
+
 /**
  * The name an army is called by in what is said of it: its player's, unless
  * that player holds more than one seat, as in a hotseat match, where the
  * player's name tells none of them apart and the army's own name does.
  */
-export function callName(army: MatchArmy, armies: readonly MatchArmy[]): string {
+export function callName(army: CalledArmy, armies: readonly CalledArmy[]): string {
   return holdsSeveralSeats(army.userId, armies)
     ? army.entry.displayFactionName || army.name
     : army.name;
 }
 
 /** {@link callName} for the army in `slot`, or null when there is none. */
-export function callNameOf(armies: readonly MatchArmy[], slot: number | null): string | null {
+export function callNameOf(armies: readonly CalledArmy[], slot: number | null): string | null {
   const army = armies.find((candidate) => candidate.entry.playerId === slot);
   return army ? callName(army, armies) : null;
 }
@@ -63,7 +68,10 @@ export function yourSeat(
 }
 
 /** Whether one account holds more than one of the seats. */
-export function holdsSeveralSeats(userId: string | null, armies: readonly MatchArmy[]): boolean {
+export function holdsSeveralSeats(
+  userId: string | null,
+  armies: readonly Pick<MatchArmy, "userId">[],
+): boolean {
   return userId !== null && armies.filter((army) => army.userId === userId).length > 1;
 }
 

@@ -6,6 +6,8 @@ import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
+import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
+import { useQuietTip } from "#/components/tip_quiet.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -46,8 +48,10 @@ export interface ReviewModel {
   canStepTurnForward: boolean;
   /** `Live` for a match still being played, `End` for an archive. */
   latestLabel: string;
-  /** True while the game is answering the last step it was asked for. */
+  /** True while the game is answering; the keys stay live, each press newest wins. */
   isBusy: boolean;
+  /** True while there is nothing to read with: no connection, or no board. */
+  isOffline?: boolean;
   onSeekStart: () => void;
   onStep: (delta: number) => void;
   onTurnStep: (delta: number) => void;
@@ -66,8 +70,18 @@ export interface ReviewModel {
   dayStarts?: number[];
   /** An archive has an end to jump to; a live match ends at Live. */
   hasLastKey: boolean;
+  /** A live match's way back to live, the last key of the row; absent for an archive. */
+  exit?: LiveExit;
   /** An archive can play itself; a live match cannot. */
   playback?: PlaybackModel;
+}
+
+/** The way back to live, as the keys show it. */
+export interface LiveExit {
+  /** The viewer's turn came while they read: the key says so. */
+  isYourTurn: boolean;
+  /** Back to the match as it stands; the board takes the keyboard. */
+  onExit: () => void;
 }
 
 /** The speed after `speed`, back to the slowest after the fastest. */
@@ -106,7 +120,8 @@ function SpeedKey({ playback, size }: { playback: PlaybackModel; size: "foot" | 
 
 function positionLabel(review: ReviewModel, held: number | null): ReactNode {
   if (review.position === null || (review.isAtLatest && held === null)) {
-    return <b>{review.latestLabel}</b>;
+    // A live match's exit key says Live; the count's slot waits empty.
+    return review.exit ? null : <b>{review.latestLabel}</b>;
   }
   return (
     <>
@@ -116,8 +131,8 @@ function positionLabel(review: ReviewModel, held: number | null): ReactNode {
 }
 
 function Position({ held, review }: { held: number | null; review: ReviewModel }) {
-  // Room for the widest label this total can show, so crossing 9 to 10 does
-  // not narrow the scrubber beside it and shift the thumb.
+  // Room for the widest label this total can show, held whether it shows or
+  // not, so the scrubber beside it keeps its length.
   const total = String(review.position?.total ?? "");
   return (
     <Text
@@ -228,17 +243,21 @@ const StepKey = memo(function StepKey({
   size: "foot" | "dock";
   isLit?: boolean;
 }) {
+  const { ref, tip } = useQuietTip(label, label);
   return (
-    <Button
-      icon={<Icon icon={icon} xstyle={size === "dock" && styles.dockGlyph} />}
-      isDisabled={isDisabled}
-      isIconOnly
-      label={label}
-      onClick={onPress}
-      tooltip={label}
-      variant="on-ink"
-      xstyle={[size === "foot" ? styles.footKey : styles.dockKey, isLit && styles.litKey]}
-    />
+    <>
+      <Button
+        icon={<Icon icon={icon} xstyle={size === "dock" && styles.dockGlyph} />}
+        isDisabled={isDisabled}
+        isIconOnly
+        label={label}
+        onClick={onPress}
+        ref={ref}
+        variant="on-ink"
+        xstyle={[size === "foot" ? styles.footKey : styles.dockKey, isLit && styles.litKey]}
+      />
+      {tip}
+    </>
   );
 });
 
@@ -254,34 +273,35 @@ const TurnAndActionKeys = memo(function TurnAndActionKeys({
   review: ReviewModel;
   size: "foot" | "dock";
 }) {
-  const busy = review.isBusy;
+  const off = review.isOffline ?? false;
   return (
     <>
       <StepKey
         icon={IconTurnBack}
-        isDisabled={busy || !review.canStepTurnBack}
+        isDisabled={off || !review.canStepTurnBack}
         label="Previous turn"
         onPress={() => review.onTurnStep(-1)}
         size={size}
       />
       <StepKey
         icon={IconBack}
-        isDisabled={busy || !review.canStepBack}
+        isDisabled={off || !review.canStepBack}
         label="Previous action"
         onPress={() => review.onStep(-1)}
         size={size}
       />
       <StepKey
         icon={IconNext}
-        isDisabled={busy || !review.canStepForward}
-        isLit={size === "dock"}
+        isDisabled={off || !review.canStepForward}
+        // The phone's Next is lit, unless the exit has its turn to show.
+        isLit={size === "dock" && !review.exit?.isYourTurn}
         label="Next action"
         onPress={() => review.onStep(1)}
         size={size}
       />
       <StepKey
         icon={IconTurnNext}
-        isDisabled={busy || !review.canStepTurnForward}
+        isDisabled={off || !review.canStepTurnForward}
         label="Next turn"
         onPress={() => review.onTurnStep(1)}
         size={size}
@@ -307,12 +327,63 @@ export function ReviewBarKey({
   );
 }
 
+/**
+ * A live match's way back, the last key of the desktop row, lit for a turn
+ * come while the viewer reads. At live it is marked disabled, as the step
+ * keys with nowhere to go are, and stays in the Tab order, so a key that
+ * holds the focus as the reading ends keeps it.
+ */
+function LiveKey({ exit, isLive }: { exit: LiveExit; isLive: boolean }) {
+  const isYourTurn = exit.isYourTurn && !isLive;
+  // The name, which the words on the key show a shorter form of.
+  const name = isLive ? "Live" : isYourTurn ? "Your turn: back to live" : "Back to live";
+  const { ref, describedBy, tip } = useQuietTip(
+    isLive ? "You're live" : "Back to live (Esc)",
+    name,
+  );
+  return (
+    <>
+      <Button
+        aria-describedby={describedBy}
+        aria-keyshortcuts={isLive ? undefined : "Escape"}
+        icon={<Icon icon={IconLast} />}
+        isDisabled={isLive}
+        label={name}
+        onClick={exit.onExit}
+        ref={ref}
+        variant="on-ink"
+        xstyle={[styles.footKey, styles.liveKey, isYourTurn && styles.litKey]}
+      >
+        <LiveWords isYourTurn={isYourTurn} live="Live" />
+      </Button>
+      {tip}
+    </>
+  );
+}
+
+/** The exit's words: `live`, under "Your turn" when the turn came. */
+function LiveWords({ isYourTurn, live }: { isYourTurn: boolean; live: string }) {
+  return isYourTurn ? (
+    <Stack as="span" xstyle={styles.liveWords}>
+      <b {...stylex.props(styles.yourTurn)}>Your turn</b>
+      <span>{live}</span>
+    </Stack>
+  ) : (
+    <span>{live}</span>
+  );
+}
+
 /** The desktop stage foot: step keys, the scrubber, the position. */
 export function ReviewFoot({ review }: { review: ReviewModel }) {
-  const busy = review.isBusy;
+  const off = review.isOffline ?? false;
   const scrub = useScrubDraft(review);
   return (
-    <section aria-label="Review" {...stylex.props(styles.foot)}>
+    <section
+      aria-busy={review.isBusy || undefined}
+      aria-label="Review"
+      {...{ [REVIEW_BAR]: "" }}
+      {...stylex.props(styles.foot)}
+    >
       <HStack
         as="span"
         aria-label="Step through the match"
@@ -322,16 +393,17 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
       >
         <StepKey
           icon={IconFirst}
-          isDisabled={busy || !review.canStepBack}
+          isDisabled={off || !review.canStepBack}
           label="Go to the first turn"
           onPress={review.onSeekStart}
           size="foot"
         />
         <TurnAndActionKeys review={review} size="foot" />
+        {review.exit ? <LiveKey exit={review.exit} isLive={review.isAtLatest} /> : null}
         {review.hasLastKey ? (
           <StepKey
             icon={IconLast}
-            isDisabled={busy || review.isAtLatest}
+            isDisabled={off || review.isAtLatest}
             label={`Go to the ${review.latestLabel.toLowerCase()}`}
             onPress={review.onSeekLatest}
             size="foot"
@@ -353,15 +425,6 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
       ) : null}
       <Scrubber review={review} scrub={scrub} />
       <Position held={scrub.held} review={review} />
-      {review.isAtLatest || review.hasLastKey ? null : (
-        <Button
-          isDisabled={busy}
-          label="Back to live"
-          onClick={review.onSeekLatest}
-          size="sm"
-          variant="on-ink"
-        />
-      )}
     </section>
   );
 }
@@ -383,7 +446,9 @@ function PhoneBar({
   const scrub = useScrubDraft(review);
   return (
     <section
+      aria-busy={review.isBusy || undefined}
       aria-label="Review"
+      {...{ [REVIEW_BAR]: "" }}
       ref={barRef}
       tabIndex={barRef ? -1 : undefined}
       {...stylex.props(styles.phoneBar)}
@@ -407,6 +472,7 @@ function PhoneBar({
 
 /** Reviewing a live match on a phone, in place of the dock. */
 export function PhoneReviewBar({ review }: { review: ReviewModel }) {
+  const isYourTurn = review.exit?.isYourTurn ?? false;
   // The key that began the review goes as the bar comes, and takes the focus
   // with it: the bar takes it instead, so the next Tab is among its keys.
   const barRef = useRef<HTMLElement>(null);
@@ -417,12 +483,13 @@ export function PhoneReviewBar({ review }: { review: ReviewModel }) {
   return (
     <PhoneBar barRef={barRef} keysXstyle={styles.phoneKeysReview} review={review}>
       <Button
-        isDisabled={review.isBusy}
-        label="Back to live"
-        onClick={review.onSeekLatest}
+        label={isYourTurn ? "Your turn: back to live" : "Back to live"}
+        onClick={review.exit?.onExit ?? review.onSeekLatest}
         variant="on-ink"
-        xstyle={styles.dockWide}
-      />
+        xstyle={[styles.dockWide, isYourTurn && styles.litKey]}
+      >
+        <LiveWords isYourTurn={isYourTurn} live="Back to live" />
+      </Button>
     </PhoneBar>
   );
 }
@@ -505,6 +572,23 @@ const styles = stylex.create({
   dockWide: {
     blockSize: "52px",
     minInlineSize: 0,
+  },
+  // Room for "Your turn" over "Live", so the scrubber keeps its length.
+  liveKey: {
+    inlineSize: "96px",
+    minInlineSize: "96px",
+    gap: spacingVars["--spacing-1-5"],
+    paddingInline: spacingVars["--spacing-2"],
+    fontSize: awbrnVars.text13,
+    fontWeight: 650,
+  },
+  liveWords: {
+    alignItems: "start",
+    lineHeight: 1.1,
+  },
+  yourTurn: {
+    fontSize: awbrnVars.text12,
+    fontWeight: 700,
   },
   scrub: {
     position: "relative",
@@ -594,6 +678,7 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   positionFits: (chars: number) => ({
+    inlineSize: `${chars}ch`,
     minInlineSize: `${chars}ch`,
   }),
   phoneBar: {

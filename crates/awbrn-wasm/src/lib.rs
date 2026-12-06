@@ -1151,6 +1151,19 @@ impl BevyApp {
         review_taken(ask_review(self.app.world_mut(), ticket, ReviewStep::Exit))
     }
 
+    /// [`ReviewStep::Land`] on the board the host numbered `ticket`.
+    #[wasm_bindgen]
+    pub fn review_land(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
+        let transition =
+            serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
+                .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
+        review_taken(ask_review(
+            self.app.world_mut(),
+            ticket,
+            ReviewStep::Land(Box::new(transition)),
+        ))
+    }
+
     /// Where the live board stands, for a tool that drives the page: being
     /// read or not, the action the live board in play stands at, and the
     /// moves held for each match and viewer.
