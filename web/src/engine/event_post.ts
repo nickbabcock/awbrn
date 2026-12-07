@@ -29,6 +29,11 @@ export type BoardNews = { board: number; events: GameEvent[] } | { asked: number
  * fails to (a `BoardFailed` event). Every batch is of one board: a board
  * opening or failing sends what came before first, and starts a batch of
  * its own, with the host's number for the request it was loaded for.
+ *
+ * A board that failed, before it opened or after, as a live match whose
+ * position could not be set up on it, says nothing more: the engine holds
+ * no board, and what the failed one said on its way out is dropped too,
+ * until the next board opens.
  */
 export class EventPost {
   #pending: GameEvent[] | null = null;
@@ -37,6 +42,8 @@ export class EventPost {
   #asked = 0;
   /** The newest board that opened or failed, by the page's number. */
   #settled = 0;
+  /** The board settled last failed: nothing is heard until the next opens. */
+  #isFailed = false;
   #heard: Promise<unknown> = Promise.resolve();
   readonly #deliver: (news: BoardNews) => unknown;
 
@@ -72,8 +79,10 @@ export class EventPost {
       this.#flush();
       this.#generation = event.generation;
       this.#settled = event.generation;
-    } else if (this.#settled < this.#asked) {
-      // Said by the board on its way out, after another was taken.
+      this.#isFailed = event.type === "BoardFailed";
+    } else if (this.#settled < this.#asked || this.#isFailed) {
+      // Said by the board on its way out, after another was taken or as it
+      // failed.
       return;
     }
     if (this.#pending === null) {

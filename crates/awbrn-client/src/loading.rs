@@ -480,9 +480,11 @@ impl BoardStates<'_> {
         self.app_state.set(AppState::Loading);
     }
 
-    /// Leave the game, if it is on, for no board at all.
+    /// Leave the game, if it is on, for no board at all, and so for no mode:
+    /// what the last board's mode drew over it goes with it.
     fn leave(&mut self) {
         self.app_state.set(AppState::Menu);
+        self.game_mode_state.set(GameMode::None);
     }
 }
 
@@ -963,6 +965,30 @@ fn fail_board(
             generation: loading.generation,
             reason: reason.clone(),
         });
+    }
+}
+
+/// The board entered could not be built: a live match whose position cannot
+/// be set up on its map. It fails as a board that could not load does, after
+/// the page was told it opened: the engine leaves it for no board, plays no
+/// move on it, and tells the host why, with its number for the request.
+pub(crate) fn fail_entered_board(world: &mut World, reason: String) {
+    error!("The board could not be built: {reason}");
+    if let Some(mut feed) = world.get_resource_mut::<LiveFeed>() {
+        feed.stop();
+    }
+    let mut loading = world.resource_mut::<BoardLoading>();
+    loading.fail();
+    let generation = loading.generation;
+    // As `BoardStates::leave` does.
+    world
+        .resource_mut::<NextState<AppState>>()
+        .set(AppState::Menu);
+    world
+        .resource_mut::<NextState<GameMode>>()
+        .set(GameMode::None);
+    if let Some(sink) = world.get_resource::<EventSink<BoardFailed>>() {
+        sink.emit(BoardFailed { generation, reason });
     }
 }
 

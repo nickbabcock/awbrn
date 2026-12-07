@@ -440,6 +440,18 @@ export function MatchNotice({
   );
 }
 
+/** The way out of a notice of something that failed: ask for it again. */
+export function TryAgainKey({ onPress }: { onPress: () => void }) {
+  return (
+    <Button
+      icon={<Icon icon={IconRefresh} />}
+      label="Try again"
+      onClick={onPress}
+      variant="on-ink"
+    />
+  );
+}
+
 export function ReconnectKey({ onPress }: { onPress: () => void }) {
   return (
     <Button

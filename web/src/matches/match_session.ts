@@ -611,6 +611,12 @@ export class MatchSession {
       if (outcome.kind === "refused") console.error("Error loading match map:", outcome.error);
       this.dispatch({ type: "boardEnded", ticket, outcome: boardEnd(outcome) });
     });
+    // A board that opened can still fail, as a live match whose position
+    // the engine cannot set up on it: it fails as one that never opened.
+    void handle.broken.then((words) => {
+      console.error("Error opening the match:", words);
+      this.dispatch({ type: "boardEnded", ticket, outcome: { kind: "broken", words } });
+    });
   }
 
   private run(effect: SessionEffect): void {

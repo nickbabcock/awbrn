@@ -9,7 +9,7 @@
 //!         InGame --> Loading : BoardRequest
 //!         Loading --> Loading : BoardRequest
 //!         Loading --> InGame : Board loaded<br/>(built as it is entered)
-//!         InGame --> Menu : BoardRequest Leave
+//!         InGame --> Menu : BoardRequest Leave,<br/>or the board could not be built
 //!         Loading --> Menu : BoardRequest Leave,<br/>or the board failed to load
 //!     }
 //!
@@ -17,9 +17,12 @@
 //!         None --> Replay : Replay requested
 //!         None --> Game : Match, planner or map requested
 //!         None --> Editor : Editor requested
+//!         Replay --> None : No board, as Menu
+//!         Game --> None : No board, as Menu
+//!         Editor --> None : No board, as Menu
 //!     }
 //!
-//!     note right of GameMode : Independent state, set by each request<br/>and never put back to None;<br/>determines active systems in InGame
+//!     note right of GameMode : Independent state, set by each request<br/>and put back to None with Menu;<br/>determines active systems in InGame
 //! ```
 
 use crate::core::board_scope::BoardEnter;
@@ -113,6 +116,10 @@ impl Plugin for AwbrnPlugin {
             )
                 .in_set(BoardEnter::Build),
         );
+        // With no board to follow, the last one's terrain and units go:
+        // they would be drawn as though it were still in play. A board
+        // replaced by another keeps them until it is built, instead.
+        app.add_systems(OnEnter(AppState::Menu), awbrn_bevy::world::despawn_board);
     }
 }
 

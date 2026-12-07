@@ -134,6 +134,8 @@ interface AskedOfEngine {
   isUnseen: boolean;
   take(isTaken?: boolean): void;
   end(outcome: BoardOutcome): void;
+  /** The board opened, and failed since, for `reason`. */
+  breaks(reason: string): void;
 }
 
 export function harness({
@@ -175,11 +177,21 @@ export function harness({
     const ticket = boards.length + 2;
     let take!: (isTaken: boolean) => void;
     let end!: (outcome: BoardOutcome) => void;
+    let breaks!: (reason: string) => void;
     const accepted = new Promise<boolean>((resolve) => (take = resolve));
     const outcome = new Promise<BoardOutcome>((resolve) => (end = resolve));
-    boards.push({ ticket, live, isAgain, isUnseen, take: (taken = true) => take(taken), end });
+    const broken = new Promise<string>((resolve) => (breaks = resolve));
+    boards.push({
+      ticket,
+      live,
+      isAgain,
+      isUnseen,
+      take: (taken = true) => take(taken),
+      end,
+      breaks,
+    });
     if (isTaken) take(true);
-    return { ticket, accepted, outcome };
+    return { ticket, accepted, outcome, broken };
   };
   /** Whether a step is taken, recorded as the engine would take it, at once. */
   const reviewStep = (name: string, ticket: number) => {

@@ -1,4 +1,3 @@
-import { Banner } from "@astryxdesign/core/Banner";
 import { Card } from "@astryxdesign/core/Card";
 import { Center } from "@astryxdesign/core/Center";
 import { FileInput } from "@astryxdesign/core/FileInput";
@@ -28,6 +27,7 @@ import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
+import { PlannerErrorNotice, PlannerNoBoardNotice } from "#/components/FailureNotices.tsx";
 import { coRoster } from "#/co_roster.ts";
 import { loadCoPortraitCatalog } from "#/components/co_portraits.ts";
 import {
@@ -781,9 +781,7 @@ export function PlannerPage() {
       <VStack gap={6}>
         <PageHeader title="Plan a turn" />
 
-        {error ? (
-          <Banner description={error} role="alert" status="error" title="Planner error" />
-        ) : null}
+        {error ? <PlannerErrorNotice words={error} /> : null}
 
         <Grid align="start" gap={4} xstyle={styles.layout}>
           <Card
@@ -896,7 +894,7 @@ export function PlannerPage() {
 
             {noBoard ? (
               <Card padding={3}>
-                <Banner description={noBoard} role="alert" status="error" title="No board" />
+                <PlannerNoBoardNotice words={noBoard} />
               </Card>
             ) : !hasStrikes && isPreviewedTurn && previewedArmy?.activePower !== undefined ? (
               <Card padding={3}>

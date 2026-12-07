@@ -61,6 +61,7 @@ import {
   reviewPosition as readingPosition,
   sessionTurnLog,
   viewerType,
+  type BoardFailure,
   type MatchSessionState,
   type ReviewSaying,
   type SeenLiveAction,
@@ -156,6 +157,7 @@ import {
   MatchNotice,
   ReconnectKey,
   SignInKey,
+  TryAgainKey,
   type MatchConnection,
   StripClock,
   TurnLine,
@@ -164,6 +166,7 @@ import {
   WatchingTag,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
+import { BoardFailedNotice } from "#/components/FailureNotices.tsx";
 import {
   describeTurnResidue,
   type EndTurnAsk,
@@ -891,7 +894,7 @@ function ActiveMatchScreen({
   activePlayerSlot: number | null;
   alertsOffer: ReturnType<typeof useTurnAlertsOffer>;
   armies: MatchArmy[];
-  boardError: string | null;
+  boardError: BoardFailure | null;
   connection: MatchConnection;
   day: number | null;
   initialBoard: InitialBoardMessage | null;
@@ -1172,25 +1175,13 @@ function ActiveMatchScreen({
       />
     );
 
-  const tryAgainKey = (onPress: () => void) => (
-    <Button
-      icon={<Icon icon={IconRefresh} />}
-      label="Try again"
-      onClick={onPress}
-      variant="on-ink"
-    />
-  );
   // Each notice carries the way out of what failed, and stays until its cause
   // clears: there is no close key.
   const notices = (
     <>
       {boardError ? (
-        <MatchNotice
-          // The keys wait until the board loaded in its place opens.
-          action={tryAgainKey(() => matchSession.reloadBoard())}
-          description={boardError}
-          title="The board could not be loaded"
-        />
+        // The keys wait until the board loaded in its place opens.
+        <BoardFailedNotice failure={boardError} onRetry={() => matchSession.reloadBoard()} />
       ) : null}
       {isFogWatch ? (
         // Nothing on the board says why it is empty, so this does. The
@@ -1211,11 +1202,14 @@ function ActiveMatchScreen({
         />
       ) : null}
       {connection === "refused" ? (
-        <MatchNotice action={tryAgainKey(reconnect)} title="The match could not be reached" />
+        <MatchNotice
+          action={<TryAgainKey onPress={reconnect} />}
+          title="The match could not be reached"
+        />
       ) : null}
       {stopped === "superseded" ? (
         <MatchNotice
-          action={tryAgainKey(reconnect)}
+          action={<TryAgainKey onPress={reconnect} />}
           description="It was closed here because it is open in too many other tabs."
           title="The match is open elsewhere"
         />
@@ -1236,7 +1230,7 @@ function ActiveMatchScreen({
       ) : null}
       {stopped === "failed" ? (
         <MatchNotice
-          action={tryAgainKey(reconnect)}
+          action={<TryAgainKey onPress={reconnect} />}
           description="The page could not show the match's last update."
           title="The match stopped updating"
         />

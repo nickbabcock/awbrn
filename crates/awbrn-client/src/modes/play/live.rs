@@ -147,7 +147,14 @@ pub(crate) fn initialize_live_semantic_world(world: &mut World) {
         events: Vec::new(),
     };
     if let Err(error) = awbrn_bevy::replay::apply_observed_transition(world, &transition) {
-        error!("Could not initialize live typed presentation state: {error}");
+        // The page was told the board opened; it is told now that the board
+        // failed, and the engine holds none, rather than one that never
+        // comes alive.
+        crate::loading::fail_entered_board(
+            world,
+            format!("the match's position could not be set up on its map: {error}"),
+        );
+        return;
     }
     crate::features::player_roster::emit_player_roster_updated(world);
 }

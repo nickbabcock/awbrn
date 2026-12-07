@@ -1953,6 +1953,183 @@ fn a_match_left_for_another_forgets_its_reading_and_its_seats() {
     assert!(!app.world().contains_resource::<PlayerRosterConfig>());
 }
 
+/// What is drawn, by what each sprite Bevy shows is, once each; and how many
+/// nodes the draw list shows, which draw the same.
+fn drawn(app: &mut App) -> (Vec<String>, usize) {
+    let world = app.world_mut();
+    let sprites: Vec<_> = world
+        .query_filtered::<(Entity, &InheritedVisibility), With<Sprite>>()
+        .iter(world)
+        .filter(|(_, visible)| visible.get())
+        .map(|(entity, _)| entity)
+        .collect();
+    let mut kinds: Vec<_> = sprites.into_iter().map(|e| path(world, e)).collect();
+    kinds.sort();
+    kinds.dedup();
+    (kinds, draw_list::shown(app).len())
+}
+
+/// Nothing drawn.
+const NOTHING: (Vec<String>, usize) = (Vec::new(), 0);
+
+/// The failures `app` tells the host of, as they are told.
+fn told_failures(app: &mut App) -> Arc<std::sync::Mutex<Vec<ev::BoardFailed>>> {
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&told);
+    app.insert_resource(EventSink::<ev::BoardFailed>::new(move |failed| {
+        sink.lock().unwrap().push(failed);
+    }));
+    told
+}
+
+/// Each board `app` tells the host opened or failed, by its number, in the
+/// order told.
+fn told_boards(app: &mut App) -> Arc<std::sync::Mutex<Vec<(&'static str, u32)>>> {
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let opened = Arc::clone(&told);
+    app.insert_resource(EventSink::<ev::BoardOpened>::new(move |board| {
+        opened.lock().unwrap().push(("opened", board.generation));
+    }));
+    let failed = Arc::clone(&told);
+    app.insert_resource(EventSink::<ev::BoardFailed>::new(move |board| {
+        failed.lock().unwrap().push(("failed", board.generation));
+    }));
+    told
+}
+
+/// Updates until the game is left for no board.
+fn update_until_in_menu(app: &mut App) {
+    for _ in 0..5000 {
+        app.update();
+        if *app.world().resource::<State<AppState>>().get() == AppState::Menu {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the game was never left");
+}
+
+/// The boards a page can put away, each with what it draws on screen: a
+/// fogged live match, an archive with a unit read, a planner board lit under
+/// the mouse, and a map being drawn.
+fn boards_on_screen() -> Vec<(&'static str, App)> {
+    let mut live = scene_app();
+    ask(&mut live, d_day_live(0, false));
+    load(&mut live);
+
+    let mut read = replay_app(D_DAY);
+    set_replay_viewpoint(read.world_mut(), None, true);
+    navigate(&mut read, ReplayTarget::Jump(340));
+    tap(&mut read, Pos::new(15, 6));
+    assert_eq!(inspection_marks(&mut read), [45, 64, 120]);
+
+    let mut lit = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
+    frames(&mut lit, 2);
+    hover(&mut lit, Some(Pos::new(2, 11)));
+    assert_eq!(play_marks(&mut lit), [5, 0, 0, 0, 0, 0, 0, 0]);
+
+    vec![
+        ("live", live),
+        ("replay", read),
+        ("planner", lit),
+        ("editor", editor_app()),
+    ]
+}
+
+/// A board put away draws nothing of itself, whether the page left it for
+/// another match or a board asked for in its place failed: the engine holds
+/// no board, and the desktop shell, with no page over it, would otherwise
+/// show the last one as though it were still in play.
+#[test]
+fn a_board_put_away_draws_nothing() {
+    for (board, mut app) in boards_on_screen() {
+        assert_ne!(drawn(&mut app), NOTHING, "{board}: the board is drawn");
+        leave_match_board(&mut app);
+        frames(&mut app, 2);
+        assert_eq!(drawn(&mut app), NOTHING, "{board}: left for another match");
+    }
+    for (board, mut app) in boards_on_screen() {
+        // A map that does not load, in place of the board shown.
+        ask(&mut app, RequestedBoard::Preview(999_999_999));
+        update_until_in_menu(&mut app);
+        frames(&mut app, 2);
+        assert_eq!(
+            drawn(&mut app),
+            NOTHING,
+            "{board}: replaced by one that did not load"
+        );
+    }
+}
+
+/// A live match whose position cannot be set up on its map fails as it is
+/// built, after the page was told it opened: the page is told it failed, by
+/// its number, and nothing of it, or of the board before it, is drawn.
+#[test]
+fn a_live_board_that_cannot_be_set_up_fails() {
+    let mut app = scene_app();
+    let told = told_failures(&mut app);
+    ask(&mut app, d_day_live(0, false));
+    load(&mut app);
+    assert_ne!(drawn(&mut app), NOTHING, "the board is drawn");
+
+    // A seat in an army the engine does not know is no player it can set
+    // the position up for.
+    let mut broken = d_day_live(1, false);
+    broken.players[0].faction_id = u8::MAX;
+    let ticket = ask(&mut app, broken);
+    update_until_in_game(&mut app);
+    let failed = told.lock().unwrap().clone();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].generation, ticket);
+    assert!(
+        failed[0].reason.contains("could not be set up"),
+        "{}",
+        failed[0].reason
+    );
+    app.update();
+    assert_eq!(
+        *app.world().resource::<State<AppState>>().get(),
+        AppState::Menu,
+        "the board is left for none"
+    );
+    assert_eq!(
+        *app.world().resource::<State<GameMode>>().get(),
+        GameMode::None,
+        "in no mode"
+    );
+    frames(&mut app, 2);
+    assert_eq!(drawn(&mut app), NOTHING, "a board that could not be set up");
+
+    // Try again: the match as it stands opens, drawn as a first board is.
+    let shown = drawn(&mut app);
+    ask(&mut app, d_day_live(1, false));
+    load(&mut app);
+    assert_ne!(drawn(&mut app), shown, "the match is drawn again");
+    assert_eq!(told.lock().unwrap().len(), 1, "and did not fail");
+    let mut first = scene_app();
+    ask(&mut first, d_day_live(1, false));
+    load(&mut first);
+    assert_eq!(drawn(&mut app), drawn(&mut first));
+}
+
+/// The page is told a board that could not be set up opened, and then that
+/// it failed, by the same number: it takes the failure back from the board
+/// it was told opened.
+#[test]
+fn a_live_board_that_cannot_be_set_up_opens_and_then_fails() {
+    let mut app = scene_app();
+    let told = told_boards(&mut app);
+    let mut broken = d_day_live(0, false);
+    broken.players[0].faction_id = u8::MAX;
+    let ticket = ask(&mut app, broken);
+    update_until_in_game(&mut app);
+    app.update();
+    assert_eq!(
+        *told.lock().unwrap(),
+        [("opened", ticket), ("failed", ticket)]
+    );
+}
+
 /// A reading open on a match's board is no part of the same match's board
 /// loaded again, as after a reconnect: the reading is the board's, and the
 /// page lets go of it before it asks.

@@ -1,5 +1,4 @@
 import { Grid } from "@astryxdesign/core/Grid";
-import { Icon } from "@astryxdesign/core/Icon";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -15,6 +14,7 @@ import {
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { useLatestSeek } from "#/components/use_latest_seek.ts";
+import { ReplayFailedNotice } from "#/components/FailureNotices.tsx";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
@@ -54,15 +54,13 @@ import {
   FullscreenKey,
   InkIconKey,
   MatchFrame,
-  MatchNotice,
   TurnLine,
   TurnStrip,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { Button } from "#/ui/Button.tsx";
-import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
+import { IconCalculator, IconLog } from "#/ui/icons.tsx";
 import { PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
@@ -288,22 +286,7 @@ export function ReplayScreen({
           const step = lastStepRef.current;
           if (step !== null) stepReplay(step);
         };
-  const notice = shownError ? (
-    <MatchNotice
-      action={
-        retry ? (
-          <Button
-            icon={<Icon icon={IconRefresh} />}
-            label="Try again"
-            onClick={retry}
-            variant="on-ink"
-          />
-        ) : undefined
-      }
-      description={shownError}
-      title="The replay could not be read"
-    />
-  ) : null;
+  const notice = shownError ? <ReplayFailedNotice onRetry={retry} words={shownError} /> : null;
   // The phone sheet stays while it leaves, so its exit plays.
   const calculatorSheet = useLeaving(isCalculatorOpen && isCalculatorCompact ? true : null);
   const calculator =

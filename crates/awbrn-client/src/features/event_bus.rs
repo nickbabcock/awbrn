@@ -751,6 +751,10 @@ pub struct BoardOpened {
 /// The board the host asked for, numbered `generation`, could not be loaded,
 /// after it was taken: its map did not load, or the archive's game could not
 /// be read from it. The engine holds no board, and the host says why.
+///
+/// A live match fails after it opens, too, should its position not be set up
+/// on its map as the board is built: this then follows the [`BoardOpened`] of
+/// the same number, and takes it back.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
