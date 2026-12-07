@@ -1,223 +1,426 @@
 {
   "size": {
-    "width": 160,
-    "height": 160
+    "width": 241,
+    "height": 439
   },
   "sprites": [
     {
       "name": "Ammo.png",
-      "x": 140,
-      "y": 31,
+      "x": 233,
+      "y": 222,
       "width": 7,
       "height": 5
     },
     {
       "name": "Arrow_Body.png",
-      "x": 130,
-      "y": 122,
+      "x": 205,
+      "y": 177,
       "width": 16,
       "height": 16
     },
     {
       "name": "Arrow_Curved.png",
-      "x": 130,
-      "y": 140,
+      "x": 223,
+      "y": 177,
       "width": 16,
       "height": 16
     },
     {
       "name": "Arrow_Tip.png",
-      "x": 92,
-      "y": 104,
+      "x": 216,
+      "y": 101,
       "width": 16,
       "height": 16
     },
     {
       "name": "BuildingsCaptured.png",
-      "x": 148,
-      "y": 140,
+      "x": 171,
+      "y": 122,
       "width": 11,
       "height": 11
     },
     {
       "name": "CO/Power.png",
-      "x": 128,
-      "y": 104,
+      "x": 215,
+      "y": 1,
       "width": 14,
       "height": 14
     },
     {
       "name": "CO/SuperPower.png",
-      "x": 144,
-      "y": 104,
+      "x": 157,
+      "y": 198,
       "width": 14,
       "height": 14
     },
     {
       "name": "Capturing.png",
-      "x": 151,
-      "y": 20,
+      "x": 218,
+      "y": 122,
       "width": 8,
       "height": 8
     },
     {
       "name": "Clock.png",
-      "x": 110,
-      "y": 104,
+      "x": 197,
+      "y": 1,
       "width": 16,
       "height": 16
     },
     {
       "name": "Coin.png",
-      "x": 148,
+      "x": 184,
       "y": 122,
       "width": 10,
       "height": 10
     },
     {
       "name": "Dive.png",
-      "x": 102,
-      "y": 150,
+      "x": 228,
+      "y": 122,
       "width": 8,
       "height": 8
     },
     {
+      "name": "Effects/Explosion-Air-0.png",
+      "x": 67,
+      "y": 20,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-1.png",
+      "x": 101,
+      "y": 20,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-2.png",
+      "x": 135,
+      "y": 20,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-3.png",
+      "x": 169,
+      "y": 20,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-4.png",
+      "x": 203,
+      "y": 20,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-5.png",
+      "x": 1,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-6.png",
+      "x": 1,
+      "y": 101,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-7.png",
+      "x": 1,
+      "y": 135,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Air-8.png",
+      "x": 1,
+      "y": 169,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-0.png",
+      "x": 1,
+      "y": 203,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-1.png",
+      "x": 35,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-2.png",
+      "x": 35,
+      "y": 101,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-3.png",
+      "x": 35,
+      "y": 135,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-4.png",
+      "x": 35,
+      "y": 169,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-5.png",
+      "x": 35,
+      "y": 203,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-6.png",
+      "x": 69,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-7.png",
+      "x": 103,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-8.png",
+      "x": 137,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Land-9.png",
+      "x": 171,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-0.png",
+      "x": 205,
+      "y": 67,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-1.png",
+      "x": 69,
+      "y": 101,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-2.png",
+      "x": 69,
+      "y": 135,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-3.png",
+      "x": 69,
+      "y": 169,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-4.png",
+      "x": 69,
+      "y": 203,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-5.png",
+      "x": 103,
+      "y": 101,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Explosion-Sea-6.png",
+      "x": 137,
+      "y": 101,
+      "width": 32,
+      "height": 32
+    },
+    {
+      "name": "Effects/Hit-0.png",
+      "x": 173,
+      "y": 198,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "Effects/Hit-1.png",
+      "x": 189,
+      "y": 198,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "name": "Effects/Hit-2.png",
+      "x": 205,
+      "y": 198,
+      "width": 14,
+      "height": 14
+    },
+    {
       "name": "Effects/Select.png",
-      "x": 46,
-      "y": 122,
+      "x": 149,
+      "y": 214,
       "width": 26,
       "height": 26
     },
     {
       "name": "Effects/Supplied.png",
-      "x": 46,
-      "y": 104,
+      "x": 103,
+      "y": 214,
       "width": 44,
       "height": 16
     },
     {
       "name": "Effects/Target.png",
-      "x": 74,
-      "y": 122,
+      "x": 177,
+      "y": 214,
       "width": 26,
       "height": 26
     },
     {
       "name": "Effects/TileCursor.png",
-      "x": 102,
-      "y": 122,
+      "x": 205,
+      "y": 214,
       "width": 26,
       "height": 26
     },
     {
       "name": "Fuel.png",
-      "x": 84,
-      "y": 150,
+      "x": 113,
+      "y": 232,
       "width": 7,
       "height": 8
     },
     {
       "name": "HP.png",
-      "x": 152,
-      "y": 77,
+      "x": 233,
+      "y": 214,
       "width": 7,
       "height": 6
     },
     {
       "name": "HasCargo.png",
-      "x": 112,
-      "y": 150,
+      "x": 231,
+      "y": 1,
       "width": 8,
       "height": 8
     },
     {
       "name": "Healthv2/0.png",
-      "x": 151,
-      "y": 30,
+      "x": 122,
+      "y": 232,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/1.png",
-      "x": 46,
-      "y": 150,
+      "x": 132,
+      "y": 232,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/2.png",
-      "x": 56,
-      "y": 150,
+      "x": 231,
+      "y": 11,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/3.png",
-      "x": 1,
-      "y": 151,
+      "x": 203,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/4.png",
-      "x": 11,
-      "y": 151,
+      "x": 213,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/5.png",
-      "x": 21,
-      "y": 151,
+      "x": 223,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/6.png",
-      "x": 31,
-      "y": 151,
+      "x": 169,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/7.png",
-      "x": 135,
-      "y": 1,
+      "x": 179,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/8.png",
-      "x": 135,
-      "y": 10,
+      "x": 189,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/9.png",
-      "x": 145,
-      "y": 1,
+      "x": 135,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "Healthv2/Question.png",
       "x": 145,
-      "y": 10,
+      "y": 54,
       "width": 8,
       "height": 7
     },
     {
       "name": "LowAmmo.png",
-      "x": 93,
-      "y": 150,
+      "x": 155,
+      "y": 54,
       "width": 7,
       "height": 8
     },
     {
       "name": "LowFuel.png",
-      "x": 152,
-      "y": 67,
+      "x": 233,
+      "y": 54,
       "width": 7,
       "height": 8
     },
@@ -237,108 +440,171 @@
     },
     {
       "name": "Stun.png",
-      "x": 74,
-      "y": 150,
+      "x": 103,
+      "y": 232,
       "width": 8,
       "height": 8
     },
     {
       "name": "SuperPower.png",
-      "x": 67,
-      "y": 20,
+      "x": 135,
+      "y": 1,
       "width": 60,
       "height": 17
     },
     {
       "name": "Team-A.png",
-      "x": 67,
-      "y": 39,
+      "x": 171,
+      "y": 101,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-B.png",
-      "x": 112,
-      "y": 39,
+      "x": 103,
+      "y": 135,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-C.png",
-      "x": 1,
-      "y": 67,
+      "x": 148,
+      "y": 135,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-D.png",
-      "x": 46,
-      "y": 67,
+      "x": 193,
+      "y": 135,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-E.png",
-      "x": 91,
-      "y": 67,
+      "x": 103,
+      "y": 156,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-F.png",
-      "x": 1,
-      "y": 88,
+      "x": 148,
+      "y": 156,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-G.png",
-      "x": 1,
-      "y": 109,
+      "x": 193,
+      "y": 156,
       "width": 43,
       "height": 19
     },
     {
       "name": "Team-H.png",
-      "x": 1,
-      "y": 130,
+      "x": 103,
+      "y": 177,
       "width": 43,
       "height": 19
     },
     {
       "name": "TerrainStar.png",
-      "x": 140,
-      "y": 20,
+      "x": 207,
+      "y": 122,
       "width": 9,
       "height": 9
     },
     {
       "name": "commtowericon.png",
-      "x": 129,
-      "y": 20,
+      "x": 196,
+      "y": 122,
       "width": 9,
       "height": 11
     },
     {
       "name": "fire.png",
-      "x": 136,
-      "y": 67,
+      "x": 221,
+      "y": 198,
       "width": 14,
       "height": 13
     },
     {
       "name": "supply_right.png",
-      "x": 46,
-      "y": 88,
+      "x": 148,
+      "y": 177,
       "width": 55,
       "height": 14
     },
     {
       "name": "trap_right.png",
       "x": 103,
-      "y": 88,
+      "y": 198,
       "width": 52,
       "height": 14
+    },
+    {
+      "name": "Effects/PowerSelect-0.png",
+      "x": 1,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-1.png",
+      "x": 67,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-2.png",
+      "x": 133,
+      "y": 242,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-3.png",
+      "x": 1,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-4.png",
+      "x": 67,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-5.png",
+      "x": 133,
+      "y": 308,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-6.png",
+      "x": 1,
+      "y": 374,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-7.png",
+      "x": 67,
+      "y": 374,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "Effects/PowerSelect-Circle.png",
+      "x": 133,
+      "y": 374,
+      "width": 64,
+      "height": 64
     }
   ]
 }

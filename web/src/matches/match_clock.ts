@@ -35,6 +35,20 @@ export interface MatchClockState {
   deadlineAt: number;
 }
 
+/**
+ * Whether two readings say the same to a seat: the same seat on the move, the
+ * same deadline, and the same time left in every bank. An order that leaves
+ * the turn open reads the same as before it.
+ */
+export function isSameClock(a: MatchClockState, b: MatchClockState): boolean {
+  const slots = new Set([...Object.keys(a.banksMs), ...Object.keys(b.banksMs)]);
+  return (
+    a.activeSlot === b.activeSlot &&
+    a.deadlineAt === b.deadlineAt &&
+    [...slots].every((slot) => a.banksMs[Number(slot)] === b.banksMs[Number(slot)])
+  );
+}
+
 /** The commands that close a turn, and so settle a seat's bank. */
 export function commandEndsTurn(command: GameCommand): boolean {
   return command.type === "endTurn" || command.type === "timeout";

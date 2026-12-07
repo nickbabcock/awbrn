@@ -1,0 +1,10 @@
+---
+source: crates/awbrn-client/tests/scene_baseline.rs
+expression: "strike_scene(&mut app, &FOUGHT)"
+---
+BoardEffect | textures/ui.png#42:Effects/Target.png[177,214,26,26] white shown at=(-80,-90,7.515)
+Unit u187895871 @4,14 | textures/units.png white shown at=(-83.5,-84,4.014)
+Unit u187895871 @4,14 > Health | textures/ui.png#53:Healthv2/6.png[169,54,8,7] white shown at=(-76,-92.5,5.0145)
+Unit u187895871 @4,14 > StatusCorner | textures/ui.png#7:Capturing.png[218,122,8,8] white shown at=(-83,-92,5.014)
+Unit u187941036 @4,15 | textures/units.png white shown at=(-83.5,-100,4.015)
+Unit u187941036 @4,15 > Health | textures/ui.png#54:Healthv2/7.png[179,54,8,7] white shown at=(-76,-108.5,5.0155)

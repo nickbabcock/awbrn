@@ -1,31 +1,152 @@
 use std::num::NonZeroU8;
 
-use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos, Tile};
 use awbrn_types::{
     Faction as TerrainFaction, GraphicalTerrain, MissileSiloStatus, PlayerFaction, Property,
     SeaDirection, ShoalDirection, Unit, UnitExt, VisualHp,
 };
 
 use awbrn_server::{
-    CaptureEvent, Co, CommandError, GameCommand, GameServer, GameSetup, PlayerId, PlayerSetup,
+    Co, CommandError, GameCommand, GameServer, GameSetup, ObservedStep, PlayerId, PlayerSetup,
     PostMoveAction, PowerLevel, ReplayError, ReplayEventError, SeatOutcome, SeatResultReason,
     ServerUnitId, SetupError, StoredActionEvent, reconstruct_from_events, state_from_setup,
 };
 use awvm::ruleset::VictoryReason;
-use awvm::semantic::{ObservedEvent, ObservedUnitRef, PlayerStatus};
+use awvm::semantic::{
+    Concealment, Location, Observation, ObservedEvent, ObservedTransition, ObservedUnit,
+    ObservedUnitRef, PlayerStatus, UnitId,
+};
+
+/// A server unit id as an observation names one of the recipient's own units.
+fn vm_unit(id: ServerUnitId) -> UnitId {
+    UnitId::new(u32::try_from(id.0).expect("server unit ids fit the VM's"))
+}
+
+/// The server unit id of one of the recipient's own units.
+fn server_id(unit: &ObservedUnit) -> ServerUnitId {
+    match unit.reference {
+        ObservedUnitRef::Friendly { unit } => ServerUnitId(u64::from(unit.get())),
+        ObservedUnitRef::Enemy { .. } => panic!("an enemy unit carries no id: {unit:?}"),
+    }
+}
+
+/// One seat's share of a command.
+fn seat_share(step: &ObservedStep, player: PlayerId) -> &ObservedTransition {
+    step.seats
+        .iter()
+        .find(|(seat, _)| *seat == player)
+        .map(|(_, transition)| transition)
+        .expect("every seat has a share of every command")
+}
+
+/// A seat's own board, which every seat of the match has.
+fn board_of(server: &GameServer, player: PlayerId) -> Observation {
+    server
+        .player_observation(player)
+        .expect("every seat has a board")
+}
+
+/// The unit an observation shows standing at `position`.
+fn unit_at(observation: &Observation, position: Pos) -> Option<&ObservedUnit> {
+    observation
+        .units
+        .iter()
+        .find(|unit| unit.location == Location::Board { position })
+}
+
+/// One of the recipient's own units, wherever it is.
+fn own_unit(observation: &Observation, id: ServerUnitId) -> Option<&ObservedUnit> {
+    observation
+        .units
+        .iter()
+        .find(|unit| unit.reference == ObservedUnitRef::Friendly { unit: vm_unit(id) })
+}
+
+/// Where one of the recipient's own units stands, or `None` for one that is
+/// carried or gone.
+fn position_of(observation: &Observation, id: ServerUnitId) -> Option<Pos> {
+    match own_unit(observation, id)?.location {
+        Location::Board { position } => Some(position),
+        Location::Cargo { .. } => None,
+    }
+}
+
+/// The HP an observed unit shows, on the 1-10 scale, or `None` where it is
+/// hidden from the recipient.
+fn shown_hp(unit: &ObservedUnit) -> Option<u8> {
+    unit.hp
+        .exact()
+        .map(|hp| awbrn_types::ExactHp::new(hp).visual().get())
+}
+
+/// Whether a seat's share of a command shows it a combat engagement.
+fn engaged(share: &ObservedTransition) -> bool {
+    share
+        .events
+        .iter()
+        .any(|event| matches!(event, ObservedEvent::CombatEngaged { .. }))
+}
+
+/// Whether a seat's share of a command shows it a unit removed.
+fn removed(share: &ObservedTransition) -> bool {
+    share
+        .events
+        .iter()
+        .any(|event| matches!(event, ObservedEvent::UnitRemoved { .. }))
+}
+
+/// The capture points a property at `position` has left, as the recipient
+/// sees it: 20 on one nobody has started to capture.
+fn capture_points(observation: &Observation, position: Pos) -> Option<u8> {
+    observation.board.get(position)?.capture_points
+}
+
+/// Who holds the property at `position`, as the recipient sees it.
+fn holder(observation: &Observation, position: Pos) -> Option<&str> {
+    observation
+        .board
+        .get(position)?
+        .owner
+        .player()
+        .map(awvm::semantic::PlayerId::as_str)
+}
+
+/// Whether a seat's share of a command changed the tile at `position`.
+fn tile_changed(share: &ObservedTransition, position: Pos) -> bool {
+    share.events.iter().any(
+        |event| matches!(event, ObservedEvent::TileChanged { position: at, .. } if *at == position),
+    )
+}
+
+/// Whether a seat's share of a command signals this public fact.
+fn signals(share: &ObservedTransition, kind: awvm::event::PublicEventKind) -> bool {
+    share.events.contains(&ObservedEvent::PublicEvent { kind })
+}
+
+/// The funds the recipient may know `player` holds.
+fn funds_of(observation: &Observation, player: PlayerId) -> Option<u64> {
+    let id = awvm::semantic::PlayerId::from(player.0.to_string().as_str());
+    observation
+        .players
+        .iter()
+        .find(|candidate| *candidate.id() == id)
+        .and_then(|candidate| candidate.funds())
+}
 
 fn attack_command(unit_id: ServerUnitId, path: Vec<Pos>, target: Pos) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path,
-        action: Some(PostMoveAction::Attack { target }),
+        path: tiles(path),
+        action: Some(PostMoveAction::Attack {
+            target: target.into(),
+        }),
     }
 }
 
 fn capture_command(unit_id: ServerUnitId, position: Pos) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path: vec![position],
+        path: vec![position.into()],
         action: Some(PostMoveAction::Capture),
     }
 }
@@ -33,9 +154,14 @@ fn capture_command(unit_id: ServerUnitId, position: Pos) -> GameCommand {
 fn action_command(unit_id: ServerUnitId, path: Vec<Pos>, action: PostMoveAction) -> GameCommand {
     GameCommand::MoveUnit {
         unit_id,
-        path,
+        path: tiles(path),
         action: Some(action),
     }
+}
+
+/// A path as the wire spells it.
+fn tiles(path: Vec<Pos>) -> Vec<Tile> {
+    path.into_iter().map(Tile::from).collect()
 }
 
 fn unload_command(
@@ -46,13 +172,13 @@ fn unload_command(
     GameCommand::Unload {
         transport_id,
         cargo_id,
-        position,
+        position: position.into(),
     }
 }
 
 fn build_command(position: Pos, unit_type: Unit) -> GameCommand {
     GameCommand::Build {
-        position,
+        position: position.into(),
         unit_type,
     }
 }
@@ -62,7 +188,7 @@ fn submit_and_store(
     events: &mut Vec<StoredActionEvent>,
     player: PlayerId,
     command: GameCommand,
-) -> awbrn_server::CommandResult {
+) -> ObservedStep {
     let result = server.submit_command(player, command.clone()).unwrap();
     events.push(StoredActionEvent {
         player,
@@ -324,15 +450,16 @@ fn create_server_and_spawn_unit() {
 
     assert_eq!(id, ServerUnitId(1));
 
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(view.units.len(), 1);
-    assert_eq!(view.units[0].unit_type, awbrn_types::Unit::Infantry);
-    assert_eq!(view.units[0].position, Pos::new(2, 2));
-    assert_eq!(view.units[0].hp, Some(10));
-    assert_eq!(view.units[0].fuel, Some(99)); // Infantry max fuel
-    assert_eq!(view.my_funds, 1000);
-    assert_eq!(view.state.day, 1);
-    assert_eq!(view.state.active_player, p1());
+    let board = board_of(&server, p1());
+    assert_eq!(board.units.len(), 1);
+    let unit = unit_at(&board, Pos::new(2, 2)).expect("the spawned unit");
+    assert_eq!(server_id(unit), id);
+    assert_eq!(unit.kind, awbrn_types::Unit::Infantry);
+    assert_eq!(shown_hp(unit), Some(10));
+    assert_eq!(unit.fuel, 99); // Infantry max fuel
+    assert_eq!(funds_of(&board, p1()), Some(1000));
+    assert_eq!(board.turn.day, 1);
+    assert_eq!(board.turn.active_player.as_str(), "0");
 }
 
 #[test]
@@ -341,54 +468,39 @@ fn sonja_unit_hp_is_hidden_only_from_opponents() {
     setup.players[0].co = Co::Sonja;
     let mut server = GameServer::new(setup).unwrap();
     let unit = server.spawn_unit(Pos::new(1, 0), Unit::Infantry, PlayerFaction::OrangeStar);
-    let opponent = server.spawn_unit(Pos::new(2, 0), Unit::Infantry, PlayerFaction::BlueMoon);
+    server.spawn_unit(Pos::new(2, 0), Unit::Infantry, PlayerFaction::BlueMoon);
 
-    let own_hp = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|candidate| candidate.position == Pos::new(1, 0))
-        .unwrap()
-        .hp;
-    let opponent_hp = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|candidate| candidate.position == Pos::new(1, 0))
-        .unwrap()
-        .hp;
+    let own_hp = shown_hp(unit_at(&board_of(&server, p1()), Pos::new(1, 0)).unwrap());
+    let opponent_hp = shown_hp(unit_at(&board_of(&server, p2()), Pos::new(1, 0)).unwrap());
 
     assert_eq!(own_hp, Some(10));
     assert_eq!(opponent_hp, None);
 
-    let result = server
+    let step = server
         .submit_command(
             p1(),
             attack_command(unit, vec![Pos::new(1, 0)], Pos::new(2, 0)),
         )
         .unwrap();
-    let event = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .and_then(|(_, update)| update.combat_event.as_ref())
-        .expect("the opponent sees the adjacent combat");
-    assert_eq!(event.attacker_hp_after, awbrn_types::GraphicalHp::Hidden);
+    let seen = seat_share(&step, p2());
+    assert!(
+        seen.events
+            .iter()
+            .any(|event| matches!(event, ObservedEvent::CombatEngaged { .. })),
+        "the opponent sees the adjacent combat: {:?}",
+        seen.events
+    );
+    let attacker = unit_at(&seen.post, Pos::new(1, 0)).expect("the attacker survives");
+    assert_eq!(shown_hp(attacker), None, "Sonja's attacker stays hidden");
+    let defender = unit_at(&seen.post, Pos::new(2, 0)).expect("the defender survives");
+    assert!(
+        shown_hp(defender).is_some_and(|hp| hp < 10),
+        "the opponent sees its own unit's damage: {defender:?}"
+    );
     assert_eq!(
-        event
-            .defender_hp_after
-            .visible()
-            .map(awbrn_types::VisualHp::get),
-        server
-            .player_view(p2())
-            .unwrap()
-            .units
-            .into_iter()
-            .find(|candidate| candidate.id == opponent)
-            .unwrap()
-            .hp
+        Some(defender),
+        unit_at(&board_of(&server, p2()), Pos::new(2, 0)),
+        "the share's post-state is the seat's board"
     );
 }
 
@@ -416,9 +528,8 @@ fn delete_unit_rejects_an_owned_unit_after_it_acts() {
         .submit_command(p1(), GameCommand::DeleteUnit { unit_id: deleted })
         .unwrap_err();
 
-    let view = server.player_view(p1()).unwrap();
     assert_eq!(error, CommandError::UnitAlreadyActed(deleted));
-    assert!(view.units.iter().any(|unit| unit.id == deleted));
+    assert!(own_unit(&board_of(&server, p1()), deleted).is_some());
 }
 
 #[test]
@@ -435,21 +546,21 @@ fn delete_unit_removes_a_ready_owned_unit() {
         PlayerFaction::OrangeStar,
     );
 
-    let result = server
+    let step = server
         .submit_command(p1(), GameCommand::DeleteUnit { unit_id: deleted })
         .unwrap();
 
-    let view = server.player_view(p1()).unwrap();
-    assert!(!view.units.iter().any(|unit| unit.id == deleted));
-    let (_, update) = result.updates.iter().find(|(id, _)| *id == p1()).unwrap();
-    assert!(update.units_removed.contains(&deleted));
+    assert!(own_unit(&board_of(&server, p1()), deleted).is_none());
+    let share = seat_share(&step, p1());
+    assert!(own_unit(&share.post, deleted).is_none());
+    assert!(!share.events.is_empty(), "the owner is told the unit went");
 }
 
 #[test]
-fn player_view_returns_none_for_unknown_player() {
-    let mut server = GameServer::new(two_player_setup(2, 2)).unwrap();
+fn player_observation_returns_none_for_unknown_player() {
+    let server = GameServer::new(two_player_setup(2, 2)).unwrap();
 
-    assert!(server.player_view(PlayerId(99)).is_none());
+    assert!(server.player_observation(PlayerId(99)).is_none());
 }
 
 #[test]
@@ -463,48 +574,31 @@ fn build_infantry_from_owned_base_deducts_funds_and_spawns_unit() {
     );
     let mut server = GameServer::new(setup).unwrap();
 
-    let result = server
+    let step = server
         .submit_command(p1(), build_command(base, Unit::Infantry))
         .unwrap();
 
-    let p1_update = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
+    let p1_share = seat_share(&step, p1());
     // The base pays 1,000 of day-one income on top of the starting purse, so
     // the 1,000 the infantry costs leaves the starting purse behind.
-    assert_eq!(p1_update.my_funds, Some(1000));
-    let built = p1_update
-        .units_revealed
-        .iter()
-        .find(|unit| unit.position == base && unit.unit_type == Unit::Infantry)
-        .expect("owner should see the built unit");
-    assert_eq!(built.hp, Some(10));
-    assert_eq!(built.fuel, Some(Unit::Infantry.max_fuel()));
-    assert_eq!(built.ammo, Some(Unit::Infantry.max_ammo()));
+    assert_eq!(funds_of(&p1_share.post, p1()), Some(1000));
+    let built = unit_at(&p1_share.post, base).expect("owner should see the built unit");
+    assert_eq!(built.kind, Unit::Infantry);
+    assert_eq!(shown_hp(built), Some(10));
+    assert_eq!(built.fuel, u64::from(Unit::Infantry.max_fuel()));
+    assert_eq!(built.ammo, u64::from(Unit::Infantry.max_ammo()));
+    assert!(
+        p1_share
+            .events
+            .iter()
+            .any(|event| matches!(event, ObservedEvent::UnitAppeared { .. })),
+        "the owner is told of the build: {:?}",
+        p1_share.events
+    );
 
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(view.my_funds, 1000);
-    let built = view
-        .units
-        .iter()
-        .find(|unit| unit.position == base && unit.unit_type == Unit::Infantry)
-        .expect("built unit should appear in player_view");
-    assert_eq!(built.hp, Some(10));
-    assert_eq!(built.fuel, Some(Unit::Infantry.max_fuel()));
-    assert_eq!(built.ammo, Some(Unit::Infantry.max_ammo()));
-
-    let p2_update = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-    assert_eq!(p2_update.my_funds, None);
+    let board = board_of(&server, p1());
+    assert_eq!(funds_of(&board, p1()), Some(1000));
+    assert_eq!(unit_at(&board, base), Some(built));
 }
 
 #[test]
@@ -518,27 +612,19 @@ fn built_unit_cannot_act_until_next_turn_and_id_is_registered() {
     );
     let mut server = GameServer::new(setup).unwrap();
 
-    let result = server
+    let step = server
         .submit_command(p1(), build_command(base, Unit::Infantry))
         .unwrap();
-    let built_id = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .units_revealed
-        .iter()
-        .find(|unit| unit.position == base && unit.unit_type == Unit::Infantry)
-        .unwrap()
-        .id;
+    let built_id = server_id(
+        unit_at(&seat_share(&step, p1()).post, base).expect("owner should see the built unit"),
+    );
 
     let err = server
         .submit_command(
             p1(),
             GameCommand::MoveUnit {
                 unit_id: built_id,
-                path: vec![base, Pos::new(1, 0)],
+                path: vec![base.into(), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -553,7 +639,7 @@ fn built_unit_cannot_act_until_next_turn_and_id_is_registered() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: built_id,
-                path: vec![base, Pos::new(1, 0)],
+                path: vec![base.into(), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -698,22 +784,20 @@ fn build_supports_airport_and_port_domains() {
         .submit_command(p1(), build_command(port, Unit::Lander))
         .unwrap();
 
-    let view = server.player_view(p1()).unwrap();
-    assert!(
-        view.units
-            .iter()
-            .any(|unit| unit.position == airport && unit.unit_type == Unit::TCopter)
+    let board = board_of(&server, p1());
+    assert_eq!(
+        unit_at(&board, airport).map(|unit| unit.kind),
+        Some(Unit::TCopter)
     );
-    assert!(
-        view.units
-            .iter()
-            .any(|unit| unit.position == port && unit.unit_type == Unit::Lander)
+    assert_eq!(
+        unit_at(&board, port).map(|unit| unit.kind),
+        Some(Unit::Lander)
     );
     // AWVM applies the normative turn-start income hook twice before the
     // second build, once at match initialization for day one and once at the
     // boundary that opens day two: the airport and port contribute 2,000 funds
     // each time.
-    assert_eq!(view.my_funds, 7000);
+    assert_eq!(funds_of(&board, p1()), Some(7000));
 }
 
 #[test]
@@ -729,23 +813,19 @@ fn build_fog_update_reveals_unit_only_when_opponent_has_vision() {
     let mut visible_server = GameServer::new(visible_setup).unwrap();
     visible_server.spawn_unit(Pos::new(2, 0), Unit::Infantry, PlayerFaction::BlueMoon);
 
-    let visible_result = visible_server
+    let visible_step = visible_server
         .submit_command(p1(), build_command(base, Unit::Infantry))
         .unwrap();
-    let p2_visible_update = visible_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-    assert!(
-        p2_visible_update
-            .units_revealed
-            .iter()
-            .any(|unit| unit.position == base && unit.unit_type == Unit::Infantry)
+    let p2_visible = seat_share(&visible_step, p2());
+    assert!(p2_visible.events.iter().any(|event| matches!(
+        event,
+        ObservedEvent::UnitAppeared { unit, position }
+            if *position == base && unit.kind == Unit::Infantry
+    )));
+    assert_eq!(
+        unit_at(&p2_visible.post, base).map(|unit| unit.kind),
+        Some(Unit::Infantry)
     );
-    assert_eq!(p2_visible_update.my_funds, None);
 
     let mut hidden_setup = two_player_setup(8, 8);
     hidden_setup.fog_enabled = true;
@@ -757,181 +837,24 @@ fn build_fog_update_reveals_unit_only_when_opponent_has_vision() {
     let mut hidden_server = GameServer::new(hidden_setup).unwrap();
     hidden_server.spawn_unit(Pos::new(7, 7), Unit::Infantry, PlayerFaction::BlueMoon);
 
-    let hidden_result = hidden_server
+    let hidden_step = hidden_server
         .submit_command(p1(), build_command(base, Unit::Infantry))
         .unwrap();
-    let p2_hidden_update = hidden_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-    assert!(p2_hidden_update.units_revealed.is_empty());
-    assert_eq!(p2_hidden_update.my_funds, None);
-}
-
-#[test]
-fn fogged_enemy_gets_new_id_after_leaving_and_returning_to_vision() {
-    let mut setup = two_player_setup(5, 1);
-    setup.fog_enabled = true;
-    let mut server = GameServer::new(setup).unwrap();
-    let enemy = server.spawn_unit(Pos::new(2, 0), Unit::Infantry, PlayerFaction::OrangeStar);
-    server.spawn_unit(Pos::new(4, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-
-    let first_id = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(2, 0))
-        .expect("the enemy starts in vision")
-        .id;
-    assert_ne!(first_id, enemy);
-
-    let repeated_id = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(2, 0))
-        .expect("the enemy remains in vision")
-        .id;
-    assert_eq!(repeated_id, first_id);
-
-    let disappeared = server
-        .submit_command(
-            p1(),
-            action_command(
-                enemy,
-                vec![Pos::new(2, 0), Pos::new(1, 0), Pos::new(0, 0)],
-                PostMoveAction::Wait,
-            ),
-        )
-        .unwrap();
-    let p2_update = &disappeared
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1;
-    assert!(p2_update.units_removed.contains(&first_id));
-
-    server.submit_command(p1(), GameCommand::EndTurn).unwrap();
-    server.submit_command(p2(), GameCommand::EndTurn).unwrap();
-    let appeared = server
-        .submit_command(
-            p1(),
-            action_command(
-                enemy,
-                vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)],
-                PostMoveAction::Wait,
-            ),
-        )
-        .unwrap();
-    let second_id = appeared
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .units_revealed
-        .iter()
-        .find(|unit| unit.position == Pos::new(2, 0))
-        .expect("the enemy reappears in vision")
-        .id;
-    assert_ne!(second_id, first_id);
-    assert_ne!(second_id, enemy);
-}
-
-#[test]
-fn friendly_movement_reconciles_stationary_enemy_ids() {
-    let mut setup = two_player_setup(5, 1);
-    setup.fog_enabled = true;
-    let mut server = GameServer::new(setup).unwrap();
-    let mover = server.spawn_unit(Pos::new(2, 0), Unit::Infantry, PlayerFaction::OrangeStar);
-    let lost_enemy = server.spawn_unit(Pos::new(0, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-    server.spawn_unit(Pos::new(4, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-
-    let initial = server.player_view(p1()).unwrap();
-    let lost_id = initial
-        .units
-        .iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .expect("the first enemy starts in vision")
-        .id;
-    let retained_id = initial
-        .units
-        .iter()
-        .find(|unit| unit.position == Pos::new(4, 0))
-        .expect("the second enemy starts in vision")
-        .id;
-
-    let result = server
-        .submit_command(
-            p1(),
-            action_command(
-                mover,
-                vec![Pos::new(2, 0), Pos::new(3, 0)],
-                PostMoveAction::Wait,
-            ),
-        )
-        .unwrap();
-    let update = &result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1;
-    assert!(update.units_removed.contains(&lost_id));
-    assert!(!update.units_removed.contains(&retained_id));
-
-    let post = server.player_view(p1()).unwrap();
+    let p2_hidden = seat_share(&hidden_step, p2());
     assert!(
-        !post
-            .units
+        !p2_hidden
+            .events
             .iter()
-            .any(|unit| unit.position == Pos::new(0, 0))
+            .any(|event| matches!(event, ObservedEvent::UnitAppeared { .. })),
+        "{:?}",
+        p2_hidden.events
     );
+    assert_eq!(unit_at(&p2_hidden.post, base), None);
     assert_eq!(
-        post.units
-            .iter()
-            .find(|unit| unit.position == Pos::new(4, 0))
-            .expect("the second enemy remains in vision")
-            .id,
-        retained_id
+        funds_of(&p2_hidden.post, p1()),
+        None,
+        "the builder's funds stay hidden under fog"
     );
-
-    server.submit_command(p1(), GameCommand::EndTurn).unwrap();
-    server
-        .submit_command(
-            p2(),
-            GameCommand::DeleteUnit {
-                unit_id: lost_enemy,
-            },
-        )
-        .unwrap();
-    server.spawn_unit(Pos::new(0, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-    server.submit_command(p2(), GameCommand::EndTurn).unwrap();
-    server
-        .submit_command(
-            p1(),
-            action_command(
-                mover,
-                vec![Pos::new(3, 0), Pos::new(2, 0)],
-                PostMoveAction::Wait,
-            ),
-        )
-        .unwrap();
-    let replacement_id = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .expect("the replacement enemy enters vision")
-        .id;
-    assert_ne!(replacement_id, lost_id);
 }
 
 #[test]
@@ -943,32 +866,33 @@ fn move_unit_updates_position() {
         PlayerFaction::OrangeStar,
     );
 
-    let result = server
+    let step = server
         .submit_command(
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0), Tile::new(2, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
         .unwrap();
 
     // Verify unit moved.
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(view.units[0].position, Pos::new(2, 0));
+    let board = board_of(&server, p1());
+    let unit = own_unit(&board, unit_id).unwrap();
+    assert_eq!(
+        unit.location,
+        Location::Board {
+            position: Pos::new(2, 0)
+        }
+    );
 
     // Verify fuel consumed (2 tiles moved).
-    assert_eq!(view.units[0].fuel, Some(97));
+    assert_eq!(unit.fuel, 97);
 
     // Verify the update was sent to both players.
-    assert_eq!(result.updates.len(), 2);
-    assert_eq!(result.observed_transitions.len(), 2);
-    let (_, transition) = result
-        .observed_transitions
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap();
+    assert_eq!(step.seats.len(), 2);
+    let transition = seat_share(&step, p1());
     assert!(transition.events.iter().any(|event| {
         matches!(
             event,
@@ -982,8 +906,7 @@ fn move_unit_updates_position() {
         )
     }));
     assert_eq!(
-        server.player_observation(p1()).unwrap(),
-        transition.post,
+        board, transition.post,
         "the websocket bootstrap and incremental transition must use the same projection"
     );
 }
@@ -1002,7 +925,7 @@ fn move_unit_deactivates_it() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1014,7 +937,7 @@ fn move_unit_deactivates_it() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(1, 0), Pos::new(2, 0)],
+                path: vec![Tile::new(1, 0), Tile::new(2, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1038,7 +961,7 @@ fn not_your_turn_rejected() {
             p2(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1062,7 +985,7 @@ fn cannot_move_enemy_unit() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: enemy_unit,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1075,20 +998,18 @@ fn cannot_move_enemy_unit() {
 fn end_turn_switches_active_player() {
     let mut server = GameServer::new(two_player_setup(5, 5)).unwrap();
 
-    let result = server.submit_command(p1(), GameCommand::EndTurn).unwrap();
+    let step = server.submit_command(p1(), GameCommand::EndTurn).unwrap();
 
     // Check turn changed.
-    let view = server.player_view(p2()).unwrap();
-    assert_eq!(view.state.active_player, p2());
-    assert_eq!(view.state.day, 1); // Still day 1 (player 2's first turn).
+    let board = board_of(&server, p2());
+    assert_eq!(board.turn.active_player.as_str(), "1");
+    assert_eq!(board.turn.day, 1); // Still day 1 (player 2's first turn).
 
     // Check the update indicates a turn change.
-    let (_, p2_update) = result.updates.iter().find(|(id, _)| *id == p2()).unwrap();
-    assert!(p2_update.turn_change.is_some());
-    assert_eq!(
-        p2_update.turn_change.as_ref().unwrap().new_active_player,
-        p2()
-    );
+    let share = seat_share(&step, p2());
+    assert!(signals(share, awvm::event::PublicEventKind::TurnSelected));
+    assert!(!signals(share, awvm::event::PublicEventKind::DayAdvanced));
+    assert_eq!(share.post.turn.active_player.as_str(), "1");
 }
 
 #[test]
@@ -1099,14 +1020,15 @@ fn full_round_increments_day() {
     server.submit_command(p1(), GameCommand::EndTurn).unwrap();
 
     // Player 2 ends turn → wraps around to player 1, new day.
-    let result = server.submit_command(p2(), GameCommand::EndTurn).unwrap();
+    let step = server.submit_command(p2(), GameCommand::EndTurn).unwrap();
 
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(view.state.day, 2);
-    assert_eq!(view.state.active_player, p1());
+    let board = board_of(&server, p1());
+    assert_eq!(board.turn.day, 2);
+    assert_eq!(board.turn.active_player.as_str(), "0");
 
-    let (_, p1_update) = result.updates.iter().find(|(id, _)| *id == p1()).unwrap();
-    assert_eq!(p1_update.turn_change.as_ref().unwrap().new_day, Some(2));
+    let share = seat_share(&step, p1());
+    assert!(signals(share, awvm::event::PublicEventKind::DayAdvanced));
+    assert_eq!(share.post.turn.day, 2);
 }
 
 #[test]
@@ -1129,7 +1051,7 @@ fn end_turn_reactivates_next_player_units() {
             p2(),
             GameCommand::MoveUnit {
                 unit_id: p2_unit,
-                path: vec![Pos::new(3, 3), Pos::new(4, 3)],
+                path: vec![Tile::new(3, 3), Tile::new(4, 3)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1151,15 +1073,19 @@ fn move_with_no_displacement_still_deactivates() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(2, 2)],
+                path: vec![Tile::new(2, 2)],
                 action: Some(PostMoveAction::Wait),
             },
         )
         .unwrap();
 
     // Unit should be at the same position but deactivated.
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(view.units[0].position, Pos::new(2, 2));
+    assert_eq!(
+        own_unit(&board_of(&server, p1()), unit_id).map(|unit| unit.location),
+        Some(Location::Board {
+            position: Pos::new(2, 2)
+        })
+    );
 
     // Should not be able to act again.
     let err = server
@@ -1167,7 +1093,7 @@ fn move_with_no_displacement_still_deactivates() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(2, 2), Pos::new(3, 2)],
+                path: vec![Tile::new(2, 2), Tile::new(3, 2)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1190,7 +1116,7 @@ fn invalid_path_start_rejected() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id,
-                path: vec![Pos::new(1, 1), Pos::new(2, 1)],
+                path: vec![Tile::new(1, 1), Tile::new(2, 1)],
                 action: Some(PostMoveAction::Wait),
             },
         )
@@ -1220,15 +1146,15 @@ fn fog_hides_enemy_units() {
         PlayerFaction::BlueMoon,
     );
 
-    let p1_view = server.player_view(p1()).unwrap();
+    let p1_board = board_of(&server, p1());
     // Player 1 should see their own unit but not the enemy.
-    assert_eq!(p1_view.units.len(), 1);
-    assert_eq!(p1_view.units[0].faction, PlayerFaction::OrangeStar);
+    assert_eq!(p1_board.units.len(), 1);
+    assert!(unit_at(&p1_board, Pos::new(0, 0)).is_some());
 
-    let p2_view = server.player_view(p2()).unwrap();
+    let p2_board = board_of(&server, p2());
     // Player 2 should see their own unit but not player 1's.
-    assert_eq!(p2_view.units.len(), 1);
-    assert_eq!(p2_view.units[0].faction, PlayerFaction::BlueMoon);
+    assert_eq!(p2_board.units.len(), 1);
+    assert!(unit_at(&p2_board, Pos::new(5, 0)).is_some());
 }
 
 #[test]
@@ -1252,49 +1178,12 @@ fn fog_reveals_units_within_vision() {
         PlayerFaction::BlueMoon,
     );
 
-    let p1_view = server.player_view(p1()).unwrap();
     // Player 1 should see both units.
-    assert_eq!(p1_view.units.len(), 2);
+    assert_eq!(board_of(&server, p1()).units.len(), 2);
 }
 
 #[test]
-fn own_unit_fuel_visible_enemy_fuel_hidden() {
-    let mut server = GameServer::new(two_player_setup(5, 5)).unwrap();
-
-    server.spawn_unit(
-        Pos::new(0, 0),
-        awbrn_types::Unit::Infantry,
-        PlayerFaction::OrangeStar,
-    );
-    server.spawn_unit(
-        Pos::new(1, 0),
-        awbrn_types::Unit::Infantry,
-        PlayerFaction::BlueMoon,
-    );
-
-    let view = server.player_view(p1()).unwrap();
-    let own = view
-        .units
-        .iter()
-        .find(|u| u.faction == PlayerFaction::OrangeStar)
-        .unwrap();
-    let enemy = view
-        .units
-        .iter()
-        .find(|u| u.faction == PlayerFaction::BlueMoon)
-        .unwrap();
-
-    // Own unit shows fuel/ammo.
-    assert!(own.fuel.is_some());
-    assert!(own.ammo.is_some());
-
-    // Enemy unit hides fuel/ammo.
-    assert!(enemy.fuel.is_none());
-    assert!(enemy.ammo.is_none());
-}
-
-#[test]
-fn allied_units_share_fuel_and_ammo_visibility() {
+fn allied_units_are_friendly_to_each_seat_of_the_team() {
     let mut server = GameServer::new(GameSetup {
         map: AwbrnMap::new(Dimensions::new(5, 5), GraphicalTerrain::Plain),
         players: vec![
@@ -1323,21 +1212,22 @@ fn allied_units_share_fuel_and_ammo_visibility() {
         awbrn_types::Unit::Infantry,
         PlayerFaction::OrangeStar,
     );
-    server.spawn_unit(
+    let allied = server.spawn_unit(
         Pos::new(1, 0),
         awbrn_types::Unit::Tank,
         PlayerFaction::BlueMoon,
     );
 
-    let view = server.player_view(p1()).unwrap();
-    let allied = view
-        .units
-        .iter()
-        .find(|u| u.faction == PlayerFaction::BlueMoon)
-        .unwrap();
-
-    assert!(allied.fuel.is_some());
-    assert!(allied.ammo.is_some());
+    let board = board_of(&server, p1());
+    let shown = unit_at(&board, Pos::new(1, 0)).unwrap();
+    assert_eq!(
+        shown.reference,
+        ObservedUnitRef::Friendly {
+            unit: vm_unit(allied)
+        },
+        "a teammate's unit is the seat's own team's"
+    );
+    assert_eq!(shown_hp(shown), Some(10));
 }
 
 // ── Attack integration tests ──────────────────────────────────────────────────
@@ -1359,7 +1249,7 @@ fn attack_kills_defender() {
         PlayerFaction::BlueMoon,
     );
 
-    let result = server
+    let step = server
         .submit_command(
             p1(),
             attack_command(attacker, vec![Pos::new(0, 0)], Pos::new(1, 0)),
@@ -1367,24 +1257,102 @@ fn attack_kills_defender() {
         .unwrap();
 
     // Defender should no longer appear in p2's view.
-    let p2_view = server.player_view(p2()).unwrap();
     assert!(
-        !p2_view.units.iter().any(|u| u.id == defender),
+        own_unit(&board_of(&server, p2()), defender).is_none(),
         "defender should be destroyed"
     );
 
-    // The p2 update should include the defender in units_removed.
-    let (_, p2_update) = result.updates.iter().find(|(id, _)| *id == p2()).unwrap();
-    assert!(p2_update.units_removed.contains(&defender));
-    assert!(p2_update.combat_event.is_some());
-    let event = p2_update.combat_event.as_ref().unwrap();
+    // p2's share shows the fight, and the defender removed by it.
+    let share = seat_share(&step, p2());
+    assert!(engaged(share));
+    assert!(share.events.iter().any(|event| matches!(
+        event,
+        ObservedEvent::UnitRemoved { unit, .. }
+            if *unit == ObservedUnitRef::Friendly { unit: vm_unit(defender) }
+    )));
+    assert_eq!(unit_at(&share.post, Pos::new(1, 0)), None);
+}
+
+/// Under Sonja's Counter Break the defender fires first. The engagement each
+/// seat is shown still names the unit that attacked as the attacker.
+#[test]
+fn a_counter_fired_first_still_names_the_unit_that_attacked() {
+    let mut setup = two_player_setup(2, 4);
+    setup.players[1].co = Co::Sonja;
+    let mut server = GameServer::new(setup).unwrap();
+    let rows = (0..4u8)
+        .map(|y| {
+            let red = server.spawn_unit(Pos::new(0, y), Unit::MegaTank, PlayerFaction::OrangeStar);
+            let blue = server.spawn_unit(Pos::new(1, y), Unit::MegaTank, PlayerFaction::BlueMoon);
+            (red, blue)
+        })
+        .collect::<Vec<_>>();
+
+    // Day one: the hits Sonja's tanks take charge her Super Power.
+    for (y, (red, _)) in rows.iter().enumerate().skip(1) {
+        let y = y as u8;
+        server
+            .submit_command(
+                p1(),
+                attack_command(*red, vec![Pos::new(0, y)], Pos::new(1, y)),
+            )
+            .unwrap();
+    }
+    server.submit_command(p1(), GameCommand::EndTurn).unwrap();
+    server
+        .submit_command(
+            p2(),
+            GameCommand::ActivatePower {
+                level: PowerLevel::Scop,
+            },
+        )
+        .expect("three hits on Mega Tanks charge Sonja's Super Power");
+    server.submit_command(p2(), GameCommand::EndTurn).unwrap();
+
+    let (red, blue) = rows[0];
+    let step = server
+        .submit_command(
+            p1(),
+            attack_command(red, vec![Pos::new(0, 0)], Pos::new(1, 0)),
+        )
+        .unwrap();
+    let engagement = |player| {
+        seat_share(&step, player)
+            .events
+            .iter()
+            .find_map(|event| match event {
+                ObservedEvent::CombatEngaged {
+                    attacker,
+                    defender,
+                    counter_first,
+                } => Some((*attacker, *defender, *counter_first)),
+                _ => None,
+            })
+            .expect("both seats see the fight")
+    };
+    // Each seat knows its own unit by its id, and the other by where it is.
     assert_eq!(
-        event
-            .defender_hp_after
-            .visible()
-            .map(awbrn_types::VisualHp::get),
-        Some(0),
-        "defender should have 0 HP"
+        engagement(p1()),
+        (
+            ObservedUnitRef::Friendly { unit: vm_unit(red) },
+            ObservedUnitRef::Enemy {
+                position: Pos::new(1, 0)
+            },
+            true
+        ),
+        "the defender fired first, and the attacker is still red's"
+    );
+    assert_eq!(
+        engagement(p2()),
+        (
+            ObservedUnitRef::Enemy {
+                position: Pos::new(0, 0)
+            },
+            ObservedUnitRef::Friendly {
+                unit: vm_unit(blue)
+            },
+            true
+        )
     );
 }
 
@@ -1404,45 +1372,42 @@ fn attack_reduces_hp_without_killing() {
         PlayerFaction::BlueMoon,
     );
 
-    let result = server
+    let step = server
         .submit_command(
             p1(),
             attack_command(attacker, vec![Pos::new(0, 0)], Pos::new(1, 0)),
         )
         .unwrap();
 
-    let p1_view = server.player_view(p1()).unwrap();
+    let p1_board = board_of(&server, p1());
 
     // Both units should still exist.
-    assert_eq!(p1_view.units.len(), 2);
+    assert_eq!(p1_board.units.len(), 2);
 
     // Defender should have less than full HP.
-    let defender_unit = p1_view
-        .units
-        .iter()
-        .find(|unit| unit.position == Pos::new(1, 0))
-        .unwrap();
+    let defender_unit = unit_at(&p1_board, Pos::new(1, 0)).unwrap();
     assert!(
-        defender_unit.hp.is_some_and(|hp| hp < 10),
+        shown_hp(defender_unit).is_some_and(|hp| hp < 10),
         "defender should have taken damage"
     );
 
-    // combat_event should be present for both players.
-    let (_, p1_update) = result.updates.iter().find(|(id, _)| *id == p1()).unwrap();
-    assert!(p1_update.combat_event.is_some());
-    let event = p1_update.combat_event.as_ref().unwrap();
+    // The fight is shown to both players, and both units live through it.
+    for player in [p1(), p2()] {
+        let share = seat_share(&step, player);
+        assert!(engaged(share), "{player:?}");
+        assert!(!removed(share), "{player:?}");
+    }
+    let share = seat_share(&step, p1());
     assert!(
-        event
-            .defender_hp_after
-            .visible()
-            .is_some_and(|hp| hp.get() > 0),
+        unit_at(&share.post, Pos::new(1, 0))
+            .and_then(shown_hp)
+            .is_some_and(|hp| hp > 0),
         "defender should still have HP"
     );
     assert!(
-        event
-            .attacker_hp_after
-            .visible()
-            .is_some_and(|hp| hp.get() > 0),
+        own_unit(&share.post, attacker)
+            .and_then(shown_hp)
+            .is_some_and(|hp| hp > 0 && hp < 10),
         "attacker should still have HP after counterattack"
     );
     assert!(matches!(
@@ -1611,22 +1576,17 @@ fn fogged_indirect_attacker_is_not_disclosed_in_combat_event() {
         )
         .unwrap();
 
-    let p1_update = &result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1;
-    assert!(p1_update.combat_event.is_some());
-    let p2_update = &result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1;
+    assert!(engaged(seat_share(&result, p1())));
+    let p2_share = seat_share(&result, p2());
     assert!(
-        p2_update.combat_event.is_none(),
-        "the defender must not learn a fogged indirect attacker's id or HP"
+        !engaged(p2_share),
+        "the defender must not learn a fogged indirect attacker's position or HP"
+    );
+    assert_eq!(unit_at(&p2_share.post, Pos::new(0, 0)), None);
+    let told = serde_json::to_string(&p2_share.events).unwrap();
+    assert!(
+        !told.contains("[0,0]"),
+        "the defender was told where the rocket stands: {told}"
     );
 }
 
@@ -1668,16 +1628,8 @@ fn primary_weapon_attack_consumes_ammo() {
         PlayerFaction::BlueMoon,
     );
 
-    let initial_ammo = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|u| u.id == attacker)
-        .unwrap()
-        .ammo
-        .unwrap();
-    assert_eq!(initial_ammo, awbrn_types::Unit::Mech.max_ammo());
+    let initial_ammo = own_unit(&board_of(&server, p1()), attacker).unwrap().ammo;
+    assert_eq!(initial_ammo, u64::from(awbrn_types::Unit::Mech.max_ammo()));
 
     server
         .submit_command(
@@ -1686,15 +1638,7 @@ fn primary_weapon_attack_consumes_ammo() {
         )
         .unwrap();
 
-    let ammo_after = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|u| u.id == attacker)
-        .unwrap()
-        .ammo
-        .unwrap();
+    let ammo_after = own_unit(&board_of(&server, p1()), attacker).unwrap().ammo;
 
     assert_eq!(
         ammo_after,
@@ -1746,29 +1690,20 @@ fn special_post_move_actions_reach_awvm() {
                 infantry,
                 vec![Pos::new(0, 0)],
                 PostMoveAction::Launch {
-                    target: Pos::new(3, 3),
+                    target: Tile::new(3, 3),
                 },
             ),
         )
         .unwrap();
-    let launch_view = launch_server.player_view(p1()).unwrap();
+    let launch_board = board_of(&launch_server, p1());
     assert_eq!(
-        launch_view
-            .units
-            .iter()
-            .find(|unit| unit.position == Pos::new(3, 3))
-            .unwrap()
-            .hp,
+        shown_hp(unit_at(&launch_board, Pos::new(3, 3)).unwrap()),
         Some(7)
     );
     assert_eq!(
-        launch_view
-            .terrain
-            .iter()
-            .find(|tile| tile.position == Pos::new(0, 0))
-            .unwrap()
-            .terrain,
-        GraphicalTerrain::MissileSilo(MissileSiloStatus::Unloaded)
+        launch_board.board.get(Pos::new(0, 0)).unwrap().silo,
+        Some(awvm::semantic::Silo::Spent),
+        "the silo is spent"
     );
 
     // Explode removes the bomb after applying damage.
@@ -1784,15 +1719,10 @@ fn special_post_move_actions_reach_awvm() {
             action_command(bomb, vec![Pos::new(2, 2)], PostMoveAction::Explode),
         )
         .unwrap();
-    let explode_view = explode_server.player_view(p1()).unwrap();
-    assert!(!explode_view.units.iter().any(|unit| unit.id == bomb));
+    let explode_board = board_of(&explode_server, p1());
+    assert!(own_unit(&explode_board, bomb).is_none());
     assert_eq!(
-        explode_view
-            .units
-            .iter()
-            .find(|unit| unit.position == Pos::new(3, 2))
-            .unwrap()
-            .hp,
+        shown_hp(unit_at(&explode_board, Pos::new(3, 2)).unwrap()),
         Some(5)
     );
 }
@@ -1825,19 +1755,15 @@ fn supply_restores_self_owned_adjacent_fuel_and_ammo() {
         )
         .unwrap();
 
-    let before = server.player_view(p1()).unwrap();
-    let low_fuel = before
-        .units
-        .iter()
-        .find(|unit| unit.id == infantry)
-        .unwrap();
+    let before = board_of(&server, p1());
+    let low_fuel = own_unit(&before, infantry).unwrap();
     assert_eq!(
         low_fuel.fuel,
-        Some(Unit::Infantry.max_fuel()),
+        u64::from(Unit::Infantry.max_fuel()),
         "the adjacent APC automatically supplies at turn start"
     );
-    let low_ammo = before.units.iter().find(|unit| unit.id == mech).unwrap();
-    assert!(low_ammo.ammo.unwrap() < Unit::Mech.max_ammo());
+    let low_ammo = own_unit(&before, mech).unwrap();
+    assert!(low_ammo.ammo < u64::from(Unit::Mech.max_ammo()));
 
     server
         .submit_command(
@@ -1846,11 +1772,11 @@ fn supply_restores_self_owned_adjacent_fuel_and_ammo() {
         )
         .unwrap();
 
-    let after = server.player_view(p1()).unwrap();
-    let supplied_infantry = after.units.iter().find(|unit| unit.id == infantry).unwrap();
-    assert_eq!(supplied_infantry.fuel, Some(Unit::Infantry.max_fuel()));
-    let supplied_mech = after.units.iter().find(|unit| unit.id == mech).unwrap();
-    assert_eq!(supplied_mech.ammo, Some(Unit::Mech.max_ammo()));
+    let after = board_of(&server, p1());
+    let supplied_infantry = own_unit(&after, infantry).unwrap();
+    assert_eq!(supplied_infantry.fuel, u64::from(Unit::Infantry.max_fuel()));
+    let supplied_mech = own_unit(&after, mech).unwrap();
+    assert_eq!(supplied_mech.ammo, u64::from(Unit::Mech.max_ammo()));
 }
 
 #[test]
@@ -1859,12 +1785,8 @@ fn supply_without_adjacent_self_owned_units_is_a_valid_noop() {
     let apc = server.spawn_unit(Pos::new(0, 0), Unit::Apc, PlayerFaction::OrangeStar);
     let neighboring_ally =
         server.spawn_unit(Pos::new(1, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-    let before = server.player_view(p1()).unwrap();
-    let neighboring_ally_before = before
-        .units
-        .iter()
-        .find(|unit| unit.id == neighboring_ally)
-        .unwrap();
+    let before = board_of(&server, p1());
+    let neighboring_ally_before = own_unit(&before, neighboring_ally).unwrap();
     let resources_before = (neighboring_ally_before.fuel, neighboring_ally_before.ammo);
 
     server
@@ -1874,12 +1796,8 @@ fn supply_without_adjacent_self_owned_units_is_a_valid_noop() {
         )
         .unwrap();
 
-    let after = server.player_view(p1()).unwrap();
-    let neighboring_ally_after = after
-        .units
-        .iter()
-        .find(|unit| unit.id == neighboring_ally)
-        .unwrap();
+    let after = board_of(&server, p1());
+    let neighboring_ally_after = own_unit(&after, neighboring_ally).unwrap();
     assert_eq!(
         (neighboring_ally_after.fuel, neighboring_ally_after.ammo),
         resources_before
@@ -1907,15 +1825,10 @@ fn supply_does_not_restore_allied_teammate_units() {
         .unwrap();
     server.submit_command(p2(), GameCommand::EndTurn).unwrap();
 
-    let fuel_before = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|unit| unit.id == allied_infantry)
+    let fuel_before = own_unit(&board_of(&server, p1()), allied_infantry)
         .unwrap()
         .fuel;
-    assert_eq!(fuel_before, Some(Unit::Infantry.max_fuel() - 1));
+    assert_eq!(fuel_before, u64::from(Unit::Infantry.max_fuel() - 1));
 
     server
         .submit_command(
@@ -1924,12 +1837,7 @@ fn supply_does_not_restore_allied_teammate_units() {
         )
         .unwrap();
 
-    let fuel_after = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|unit| unit.id == allied_infantry)
+    let fuel_after = own_unit(&board_of(&server, p1()), allied_infantry)
         .unwrap()
         .fuel;
     assert_eq!(fuel_after, fuel_before);
@@ -1954,13 +1862,12 @@ fn load_removes_cargo_from_map_and_unload_restores_it() {
         )
         .unwrap();
 
-    assert!(
-        !server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .any(|unit| unit.id == cargo),
+    assert_eq!(
+        own_unit(&board_of(&server, p1()), cargo).map(|unit| unit.location),
+        Some(Location::Cargo {
+            transport: vm_unit(apc),
+            slot: 0
+        }),
         "loaded cargo should not occupy a map tile"
     );
 
@@ -1968,12 +1875,8 @@ fn load_removes_cargo_from_map_and_unload_restores_it() {
         .submit_command(p1(), unload_command(apc, cargo, Pos::new(2, 0)))
         .unwrap();
 
-    let view = server.player_view(p1()).unwrap();
     assert_eq!(
-        view.units
-            .iter()
-            .find(|unit| unit.id == cargo)
-            .map(|unit| unit.position),
+        position_of(&board_of(&server, p1()), cargo),
         Some(Pos::new(2, 0))
     );
 
@@ -2003,14 +1906,7 @@ fn spent_transport_can_unload_successive_cargo_units() {
     let second = server.spawn_unit(Pos::new(3, 1), Unit::Mech, PlayerFaction::OrangeStar);
 
     for cargo in [first, second] {
-        let origin = server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == cargo)
-            .unwrap()
-            .position;
+        let origin = position_of(&board_of(&server, p1()), cargo).unwrap();
         server
             .submit_command(
                 p1(),
@@ -2038,23 +1934,9 @@ fn spent_transport_can_unload_successive_cargo_units() {
         .submit_command(p1(), unload_command(transport, second, Pos::new(2, 2)))
         .unwrap();
 
-    let view = server.player_view(p1()).unwrap();
-    assert_eq!(
-        view.units
-            .iter()
-            .find(|unit| unit.id == first)
-            .unwrap()
-            .position,
-        Pos::new(2, 0)
-    );
-    assert_eq!(
-        view.units
-            .iter()
-            .find(|unit| unit.id == second)
-            .unwrap()
-            .position,
-        Pos::new(2, 2)
-    );
+    let board = board_of(&server, p1());
+    assert_eq!(position_of(&board, first), Some(Pos::new(2, 0)));
+    assert_eq!(position_of(&board, second), Some(Pos::new(2, 2)));
 }
 
 #[test]
@@ -2121,7 +2003,7 @@ fn post_move_unit_ids_outside_awvm_domain_are_invalid_actions() {
             GameCommand::Unload {
                 transport_id: ServerUnitId(0),
                 cargo_id: ServerUnitId(u64::from(u32::MAX) + 1),
-                position: Pos::new(1, 0),
+                position: Tile::new(1, 0),
             },
         )
         .unwrap_err();
@@ -2136,16 +2018,14 @@ fn load_does_not_leak_fogged_destination_coordinates() {
     let cargo = server.spawn_unit(Pos::new(1, 0), Unit::Infantry, PlayerFaction::OrangeStar);
     let transport = server.spawn_unit(Pos::new(2, 0), Unit::Apc, PlayerFaction::OrangeStar);
     server.spawn_unit(Pos::new(0, 0), Unit::Apc, PlayerFaction::BlueMoon);
-    let observed_cargo = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(1, 0))
-        .unwrap()
-        .id;
+    let p2_before = board_of(&server, p2());
+    assert!(unit_at(&p2_before, Pos::new(1, 0)).is_some());
+    assert!(
+        unit_at(&p2_before, Pos::new(2, 0)).is_none(),
+        "the transport stands in fog"
+    );
 
-    let result = server
+    let step = server
         .submit_command(
             p1(),
             action_command(
@@ -2158,18 +2038,20 @@ fn load_does_not_leak_fogged_destination_coordinates() {
         )
         .unwrap();
 
-    let p2_update = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-
-    assert!(p2_update.units_removed.contains(&observed_cargo));
+    let p2_share = seat_share(&step, p2());
     assert!(
-        p2_update.units_moved.is_empty(),
-        "load should not serialize a hidden destination coordinate"
+        p2_share.events.iter().any(|event| matches!(
+            event,
+            ObservedEvent::UnitDisappeared { position, .. } if *position == Pos::new(1, 0)
+        )),
+        "the cargo leaves the enemy's sight: {:?}",
+        p2_share.events
+    );
+    assert!(unit_at(&p2_share.post, Pos::new(1, 0)).is_none());
+    let told = serde_json::to_string(&p2_share.events).unwrap();
+    assert!(
+        !told.contains("[2,0]"),
+        "load should not serialize a hidden destination coordinate: {told}"
     );
 }
 
@@ -2202,15 +2084,8 @@ fn unload_rejects_occupied_or_impassable_target() {
         .unwrap_err();
     assert!(matches!(occupied_err, CommandError::InvalidAction { .. }));
     assert_eq!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == apc)
-            .unwrap()
-            .position,
-        Pos::new(1, 1),
+        position_of(&board_of(&server, p1()), apc),
+        Some(Pos::new(1, 1)),
         "a rejected compound move-plus-unload must roll back the move"
     );
 
@@ -2221,140 +2096,61 @@ fn unload_rejects_occupied_or_impassable_target() {
 }
 
 #[test]
-fn hide_and_unhide_change_enemy_player_view() {
+fn hide_and_unhide_change_what_the_enemy_sees() {
     let mut server = GameServer::new(two_player_setup(5, 1)).unwrap();
     let sub = server.spawn_unit(Pos::new(0, 0), Unit::Sub, PlayerFaction::OrangeStar);
     server.spawn_unit(Pos::new(4, 0), Unit::Infantry, PlayerFaction::BlueMoon);
+    assert!(unit_at(&board_of(&server, p2()), Pos::new(0, 0)).is_some());
 
-    let first_enemy_id = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .unwrap()
-        .id;
-    assert_ne!(first_enemy_id, sub);
-
-    let hide_result = server
+    let hide_step = server
         .submit_command(
             p1(),
             action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Hide),
         )
         .unwrap();
-    let p1_hide_update = hide_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
-    assert!(
-        p1_hide_update
-            .units_revealed
-            .iter()
-            .any(|unit| unit.id == sub && unit.hiding),
+    assert_eq!(
+        own_unit(&seat_share(&hide_step, p1()).post, sub).map(|unit| unit.concealment),
+        Some(Concealment::Hidden),
         "owner update should include the hidden state"
     );
-    assert!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .any(|unit| unit.id == sub && unit.hiding),
-        "owner view should keep hidden unit visible with hiding=true"
+    assert_eq!(
+        own_unit(&board_of(&server, p1()), sub).map(|unit| unit.concealment),
+        Some(Concealment::Hidden),
+        "owner view should keep the hidden unit, hidden"
     );
     assert!(
-        !server
-            .player_view(p2())
-            .unwrap()
-            .units
-            .iter()
-            .any(|unit| unit.position == Pos::new(0, 0)),
+        unit_at(&seat_share(&hide_step, p2()).post, Pos::new(0, 0)).is_none(),
         "hidden sub should disappear from enemy view when not detected"
     );
+    assert!(unit_at(&board_of(&server, p2()), Pos::new(0, 0)).is_none());
 
     server.submit_command(p1(), GameCommand::EndTurn).unwrap();
     server.submit_command(p2(), GameCommand::EndTurn).unwrap();
-    let unhide_result = server
+    let unhide_step = server
         .submit_command(
             p1(),
             action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Unhide),
         )
         .unwrap();
-    let p1_unhide_update = unhide_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
-    assert!(
-        p1_unhide_update
-            .units_revealed
-            .iter()
-            .any(|unit| unit.id == sub && !unit.hiding),
+    assert_eq!(
+        own_unit(&seat_share(&unhide_step, p1()).post, sub).map(|unit| unit.concealment),
+        Some(Concealment::Exposed),
         "owner update should include the unhidden state"
     );
-    assert!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .any(|unit| unit.id == sub && !unit.hiding),
-        "owner view should keep unit visible with hiding=false"
+    assert_eq!(
+        own_unit(&board_of(&server, p1()), sub).map(|unit| unit.concealment),
+        Some(Concealment::Exposed)
     );
-
-    let second_enemy_id = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .expect("unhidden sub should reappear")
-        .id;
-    assert_ne!(second_enemy_id, first_enemy_id);
-    assert_ne!(second_enemy_id, sub);
-}
-
-#[test]
-fn untracked_disappearance_does_not_allocate_enemy_id() {
-    let mut server = GameServer::new(two_player_setup(5, 1)).unwrap();
-    let sub = server.spawn_unit(Pos::new(0, 0), Unit::Sub, PlayerFaction::OrangeStar);
-
-    let hidden = server
-        .submit_command(
-            p1(),
-            action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Hide),
-        )
-        .unwrap();
-    let p2_update = &hidden
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1;
-    assert!(p2_update.units_removed.is_empty());
-
-    server.submit_command(p1(), GameCommand::EndTurn).unwrap();
-    server.submit_command(p2(), GameCommand::EndTurn).unwrap();
-    server
-        .submit_command(
-            p1(),
-            action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Unhide),
-        )
-        .unwrap();
-    let id = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .expect("the unhidden enemy is visible")
-        .id;
-    assert_eq!(id, ServerUnitId((1 << 53) - 1));
+    let p2_share = seat_share(&unhide_step, p2());
+    assert!(
+        p2_share.events.iter().any(|event| matches!(
+            event,
+            ObservedEvent::UnitAppeared { position, .. } if *position == Pos::new(0, 0)
+        )),
+        "unhidden sub should reappear: {:?}",
+        p2_share.events
+    );
+    assert!(unit_at(&board_of(&server, p2()), Pos::new(0, 0)).is_some());
 }
 
 #[test]
@@ -2362,66 +2158,49 @@ fn hide_and_unhide_refresh_detecting_enemy_visible_unit() {
     let mut server = GameServer::new(two_player_setup(3, 1)).unwrap();
     let sub = server.spawn_unit(Pos::new(0, 0), Unit::Sub, PlayerFaction::OrangeStar);
     server.spawn_unit(Pos::new(1, 0), Unit::Infantry, PlayerFaction::BlueMoon);
-    let observed_sub = server
-        .player_view(p2())
-        .unwrap()
-        .units
-        .into_iter()
-        .find(|unit| unit.position == Pos::new(0, 0))
-        .unwrap()
-        .id;
+    let changed_to = |step: &ObservedStep| {
+        seat_share(step, p2())
+            .events
+            .iter()
+            .find_map(|event| match event {
+                ObservedEvent::UnitChanged {
+                    unit: ObservedUnitRef::Enemy { position },
+                    state,
+                    ..
+                } if *position == Pos::new(0, 0) => Some(state.concealment),
+                _ => None,
+            })
+    };
 
-    let hide_result = server
+    let hide_step = server
         .submit_command(
             p1(),
             action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Hide),
         )
         .unwrap();
-    let p2_hide_update = hide_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-    assert!(
-        p2_hide_update
-            .units_revealed
-            .iter()
-            .any(|unit| unit.id == observed_sub && unit.hiding),
-        "detected hidden unit should refresh hiding=true for enemy viewer"
+    assert_eq!(
+        changed_to(&hide_step),
+        Some(Concealment::Hidden),
+        "detected hidden unit should refresh as hidden for the enemy viewer"
     );
-    assert!(
-        server
-            .player_view(p2())
-            .unwrap()
-            .units
-            .iter()
-            .any(|unit| unit.id == observed_sub && unit.hiding)
+    assert_eq!(
+        unit_at(&board_of(&server, p2()), Pos::new(0, 0)).map(|unit| unit.concealment),
+        Some(Concealment::Hidden)
     );
 
     server.submit_command(p1(), GameCommand::EndTurn).unwrap();
     server.submit_command(p2(), GameCommand::EndTurn).unwrap();
 
-    let unhide_result = server
+    let unhide_step = server
         .submit_command(
             p1(),
             action_command(sub, vec![Pos::new(0, 0)], PostMoveAction::Unhide),
         )
         .unwrap();
-    let p2_unhide_update = unhide_result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
-    assert!(
-        p2_unhide_update
-            .units_revealed
-            .iter()
-            .any(|unit| unit.id == observed_sub && !unit.hiding),
-        "detected unhidden unit should refresh hiding=false for enemy viewer"
+    assert_eq!(
+        changed_to(&unhide_step),
+        Some(Concealment::Exposed),
+        "detected unhidden unit should refresh as exposed for the enemy viewer"
     );
 }
 
@@ -2459,10 +2238,10 @@ fn join_rejects_a_target_already_at_full_visual_hp() {
         )
         .unwrap_err();
 
-    let view = server.player_view(p1()).unwrap();
+    let board = board_of(&server, p1());
     assert!(matches!(error, CommandError::InvalidAction { .. }));
-    assert!(view.units.iter().any(|unit| unit.id == source));
-    assert!(view.units.iter().any(|unit| unit.id == target));
+    assert!(own_unit(&board, source).is_some());
+    assert!(own_unit(&board, target).is_some());
 }
 
 #[test]
@@ -2509,94 +2288,40 @@ fn join_rejects_different_type_or_owner() {
 
 #[test]
 fn full_hp_infantry_captures_property_in_two_capture_actions() {
+    let city = Pos::new(0, 0);
     let mut setup = two_player_setup(3, 1);
     setup.map.set_terrain(
-        Pos::new(0, 0),
+        city,
         GraphicalTerrain::Property(Property::City(TerrainFaction::Neutral)),
     );
     let mut server = GameServer::new(setup).unwrap();
-    let infantry = server.spawn_unit(
-        Pos::new(0, 0),
-        awbrn_types::Unit::Infantry,
-        PlayerFaction::OrangeStar,
-    );
+    let infantry = server.spawn_unit(city, awbrn_types::Unit::Infantry, PlayerFaction::OrangeStar);
 
     let first = server
-        .submit_command(p1(), capture_command(infantry, Pos::new(0, 0)))
+        .submit_command(p1(), capture_command(infantry, city))
         .unwrap();
-    let p1_update = first
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
-    assert!(matches!(
-        p1_update.capture_event,
-        Some(CaptureEvent::CaptureContinued { progress: 10, .. })
-    ));
-    assert_eq!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == infantry)
-            .unwrap()
-            .capture_progress,
-        Some(10)
-    );
+    let p1_share = seat_share(&first, p1());
+    assert!(tile_changed(p1_share, city));
+    assert_eq!(capture_points(&p1_share.post, city), Some(10));
+    assert_eq!(capture_points(&board_of(&server, p1()), city), Some(10));
+    assert_eq!(holder(&board_of(&server, p1()), city), None);
 
     server.submit_command(p1(), GameCommand::EndTurn).unwrap();
     server.submit_command(p2(), GameCommand::EndTurn).unwrap();
 
     let second = server
-        .submit_command(p1(), capture_command(infantry, Pos::new(0, 0)))
+        .submit_command(p1(), capture_command(infantry, city))
         .unwrap();
-    let p1_update = second
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
-    assert!(matches!(
-        p1_update.capture_event,
-        Some(CaptureEvent::PropertyCaptured {
-            tile,
-            new_faction: PlayerFaction::OrangeStar
-        }) if tile == Pos::new(0, 0)
-    ));
-    assert_eq!(
-        p1_update.terrain_changed[0].terrain,
-        GraphicalTerrain::Property(Property::City(TerrainFaction::Player(
-            PlayerFaction::OrangeStar
-        )))
-    );
+    let p1_share = seat_share(&second, p1());
+    assert!(tile_changed(p1_share, city));
+    assert_eq!(holder(&p1_share.post, city), Some("0"));
 
-    let terrain = server
-        .player_view(p1())
-        .unwrap()
-        .terrain
-        .into_iter()
-        .find(|tile| tile.position == Pos::new(0, 0))
-        .unwrap();
+    let board = board_of(&server, p1());
+    assert_eq!(holder(&board, city), Some("0"));
     assert_eq!(
-        terrain.terrain,
-        GraphicalTerrain::Property(Property::City(TerrainFaction::Player(
-            PlayerFaction::OrangeStar
-        )))
-    );
-    assert_eq!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == infantry)
-            .unwrap()
-            .capture_progress,
-        None
+        capture_points(&board, city),
+        Some(20),
+        "a captured property starts over"
     );
 }
 
@@ -2657,21 +2382,14 @@ fn mech_can_initiate_capture_on_enemy_property() {
         PlayerFaction::OrangeStar,
     );
 
-    let result = server
+    let step = server
         .submit_command(p1(), capture_command(mech, Pos::new(0, 0)))
         .unwrap();
-    let p1_update = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p1())
-        .unwrap()
-        .1
-        .clone();
+    let p1_share = seat_share(&step, p1());
 
-    assert!(matches!(
-        p1_update.capture_event,
-        Some(CaptureEvent::CaptureContinued { progress: 10, .. })
-    ));
+    assert!(tile_changed(p1_share, Pos::new(0, 0)));
+    assert_eq!(capture_points(&p1_share.post, Pos::new(0, 0)), Some(10));
+    assert_eq!(holder(&p1_share.post, Pos::new(0, 0)), Some("1"));
 }
 
 #[test]
@@ -2699,22 +2417,16 @@ fn moving_away_loses_capture_progress() {
             p1(),
             GameCommand::MoveUnit {
                 unit_id: infantry,
-                path: vec![Pos::new(0, 0), Pos::new(1, 0)],
+                path: vec![Tile::new(0, 0), Tile::new(1, 0)],
                 action: Some(PostMoveAction::Wait),
             },
         )
         .unwrap();
 
     assert_eq!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == infantry)
-            .unwrap()
-            .capture_progress,
-        None
+        capture_points(&board_of(&server, p1()), Pos::new(0, 0)),
+        Some(20),
+        "the capture starts over"
     );
 }
 
@@ -2744,14 +2456,7 @@ fn damaged_infantry_takes_more_than_two_capture_actions() {
             attack_command(attacker, vec![Pos::new(1, 0)], Pos::new(0, 0)),
         )
         .unwrap();
-    let damaged_hp = server
-        .player_view(p1())
-        .unwrap()
-        .units
-        .iter()
-        .find(|unit| unit.id == infantry)
-        .unwrap()
-        .hp
+    let damaged_hp = shown_hp(own_unit(&board_of(&server, p1()), infantry).unwrap())
         .expect("a player sees the exact HP of its own unit");
     assert!(damaged_hp < 10, "test setup should damage the infantry");
 
@@ -2765,27 +2470,11 @@ fn damaged_infantry_takes_more_than_two_capture_actions() {
         .submit_command(p1(), capture_command(infantry, Pos::new(0, 0)))
         .unwrap();
 
-    let terrain = server
-        .player_view(p1())
-        .unwrap()
-        .terrain
-        .into_iter()
-        .find(|tile| tile.position == Pos::new(0, 0))
-        .unwrap();
+    let board = board_of(&server, p1());
+    assert_eq!(holder(&board, Pos::new(0, 0)), None, "still neutral");
     assert_eq!(
-        terrain.terrain,
-        GraphicalTerrain::Property(Property::City(TerrainFaction::Neutral))
-    );
-    assert_eq!(
-        server
-            .player_view(p1())
-            .unwrap()
-            .units
-            .iter()
-            .find(|unit| unit.id == infantry)
-            .unwrap()
-            .capture_progress,
-        Some(damaged_hp * 2)
+        capture_points(&board, Pos::new(0, 0)),
+        Some(20 - damaged_hp * 2)
     );
 }
 
@@ -2874,23 +2563,26 @@ fn fogged_opponent_does_not_receive_capture_event() {
     server.submit_command(p1(), GameCommand::EndTurn).unwrap();
     server.submit_command(p2(), GameCommand::EndTurn).unwrap();
 
-    let result = server
+    let step = server
         .submit_command(p1(), capture_command(infantry, Pos::new(0, 0)))
         .unwrap();
-    let p2_update = result
-        .updates
-        .iter()
-        .find(|(player, _)| *player == p2())
-        .unwrap()
-        .1
-        .clone();
+    assert_eq!(holder(&board_of(&server, p1()), Pos::new(0, 0)), Some("0"));
+    let p2_share = seat_share(&step, p2());
 
-    assert!(p2_update.capture_event.is_none());
-    assert!(p2_update.terrain_changed.is_empty());
+    assert!(
+        !tile_changed(p2_share, Pos::new(0, 0)),
+        "{:?}",
+        p2_share.events
+    );
+    let told = serde_json::to_string(&p2_share.events).unwrap();
+    assert!(
+        !told.contains("[0,0]"),
+        "the fogged opponent is told nothing of the capture: {told}"
+    );
 }
 
 #[test]
-fn reconstruct_replays_action_log_to_matching_player_views() {
+fn reconstruct_replays_action_log_to_matching_player_observations() {
     let setup = replay_combat_setup();
     let mut original = GameServer::new(setup.clone()).unwrap();
     let mut events = Vec::new();
@@ -2932,12 +2624,7 @@ fn reconstruct_replays_action_log_to_matching_player_views() {
             Pos::new(3, 0),
         ),
     );
-    assert!(
-        attack_result
-            .updates
-            .iter()
-            .any(|(_, update)| update.combat_event.is_some())
-    );
+    assert!(attack_result.seats.iter().any(|(_, share)| engaged(share)));
 
     submit_and_store(&mut original, &mut events, p1(), GameCommand::EndTurn);
     submit_and_store(&mut original, &mut events, p2(), GameCommand::EndTurn);
@@ -2956,12 +2643,12 @@ fn reconstruct_replays_action_log_to_matching_player_views() {
 
     let encoded = serde_json::to_string(&events).unwrap();
     let decoded: Vec<StoredActionEvent> = serde_json::from_str(&encoded).unwrap();
-    let mut reconstructed = reconstruct_from_events(setup, &decoded).unwrap();
+    let reconstructed = reconstruct_from_events(setup, &decoded).unwrap();
 
     for player in [p1(), p2()] {
         assert_eq!(
-            serde_json::to_value(original.player_view(player).unwrap()).unwrap(),
-            serde_json::to_value(reconstructed.player_view(player).unwrap()).unwrap()
+            original.player_observation(player),
+            reconstructed.player_observation(player)
         );
     }
 }
@@ -3299,12 +2986,10 @@ fn resigning_off_your_own_turn_leaves_the_turn_where_it_was() {
     // The cascade ran: what the leaving seat held is off the board, whoever
     // held the turn while it left.
     assert!(
-        server
-            .player_view(p1())
-            .expect("the seat holding the turn still has a view")
+        board_of(&server, p1())
             .units
             .iter()
-            .all(|visible| visible.faction != PlayerFaction::BlueMoon)
+            .all(|visible| visible.owner.as_str() != "1")
     );
 }
 

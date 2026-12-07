@@ -1,6 +1,11 @@
 import type { CanvasCourierDomSurface } from "./types";
 import { SharedCanvasEventAction, createSharedCanvasInputQueue } from "./ring_buffer";
-import type { CanvasSize, SharedCanvasInputConfig, SharedCanvasInputQueue } from "./ring_buffer";
+import type {
+  CanvasSize,
+  ClientPoint,
+  SharedCanvasInputConfig,
+  SharedCanvasInputQueue,
+} from "./ring_buffer";
 
 // Cached feature detection - Safari does not support devicePixelContentBoxSize.
 // See https://bugs.webkit.org/show_bug.cgi?id=219005
@@ -32,6 +37,8 @@ export class CanvasCourierTransport {
   private activeSurface: CanvasCourierDomSurface | undefined;
   private attachmentAbortController: AbortController | undefined;
   private canvasSize: CanvasSize | undefined;
+  /** Where the canvas stands while a press is held, for the attached surface. */
+  private pressOrigin: PressOrigin | undefined;
   // Lazily initialized on first attachSurface so that constructing a
   // CanvasCourierTransport is safe during server-side rendering.
   private _inputQueue: SharedCanvasInputQueue | undefined;
@@ -77,9 +84,32 @@ export class CanvasCourierTransport {
     this.syncSurfaceSize(surface);
     surface.canvas.style.touchAction = "none";
 
+    // Where the canvas stands while a press is held, so a drag's moves are
+    // placed without laying the page out (see `PressOrigin`).
+    const origin = new PressOrigin(() => {
+      const bounds = surface.canvas.getBoundingClientRect();
+      return {
+        x: bounds.left + surface.canvas.clientLeft,
+        y: bounds.top + surface.canvas.clientTop,
+      };
+    });
+    this.pressOrigin = origin;
+    const invalidateOrigin = () => origin.invalidate();
+    // Scrolls of the page and of anything the canvas sits in, which do not
+    // bubble.
+    document.addEventListener("scroll", invalidateOrigin, {
+      capture: true,
+      passive: true,
+      signal: abortController.signal,
+    });
+    window.addEventListener("resize", invalidateOrigin, listenerOptions);
+    document.addEventListener("fullscreenchange", invalidateOrigin, listenerOptions);
+    this.watchDevicePixelRatio(invalidateOrigin, abortController.signal);
+
     surface.canvas.addEventListener(
       "keydown",
       (event) => {
+        if (isPageKey(event)) return;
         if (boardOwnsKey(event)) {
           event.preventDefault();
         }
@@ -91,6 +121,7 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "keyup",
       (event) => {
+        if (isPageKey(event)) return;
         this.inputQueue.writer.enqueueKeyboard(event);
       },
       listenerOptions,
@@ -123,12 +154,13 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointermove",
       (event) => {
+        const at = origin.current();
         const coalesced = event.getCoalescedEvents();
         if (coalesced.length === 0) {
-          this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Move);
+          this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Move, at);
         } else {
           for (const e of coalesced) {
-            this.inputQueue.writer.enqueuePointer(e, SharedCanvasEventAction.Move);
+            this.inputQueue.writer.enqueuePointer(e, SharedCanvasEventAction.Move, at);
           }
         }
       },
@@ -138,9 +170,17 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerdown",
       (event) => {
-        surface.canvas.focus({ preventScroll: true });
+        // A press gives the board the keyboard without the keyboard's ring.
+        // Focus moved by a script inherits the ring from the element it left,
+        // so a Tab to a page key and then a drag on the board would ring it.
+        surface.canvas.focus({ preventScroll: true, focusVisible: false });
         surface.canvas.setPointerCapture(event.pointerId);
-        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Down);
+        origin.press(event.pointerId);
+        this.inputQueue.writer.enqueuePointer(
+          event,
+          SharedCanvasEventAction.Down,
+          origin.current(),
+        );
       },
       listenerOptions,
     );
@@ -148,7 +188,11 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerup",
       (event) => {
-        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Up);
+        // A release commits a tap or a drop, and a canvas moved by this
+        // frame's layout has not told the origin yet: it is read afresh.
+        origin.invalidate();
+        this.inputQueue.writer.enqueuePointer(event, SharedCanvasEventAction.Up, origin.current());
+        origin.release(event.pointerId);
       },
       listenerOptions,
     );
@@ -156,7 +200,7 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointerleave",
       (event) => {
-        this.inputQueue.writer.enqueuePointerLeave(event);
+        this.inputQueue.writer.enqueuePointerLeave(event, origin.current());
       },
       listenerOptions,
     );
@@ -164,7 +208,19 @@ export class CanvasCourierTransport {
     surface.canvas.addEventListener(
       "pointercancel",
       (event) => {
-        this.inputQueue.writer.enqueuePointerLeave(event);
+        origin.invalidate();
+        this.inputQueue.writer.enqueuePointerLeave(event, origin.current());
+        origin.release(event.pointerId);
+      },
+      listenerOptions,
+    );
+
+    // A press the canvas lost without a release, which it would otherwise
+    // hold for good.
+    surface.canvas.addEventListener(
+      "lostpointercapture",
+      (event) => {
+        origin.release(event.pointerId);
       },
       listenerOptions,
     );
@@ -196,6 +252,7 @@ export class CanvasCourierTransport {
 
       this.canvasSize = nextSize;
       this.inputQueue.writer.enqueueResize(nextSize);
+      origin.invalidate();
     });
 
     if (SUPPORTS_DEVICE_PIXEL_CONTENT_BOX) {
@@ -230,6 +287,15 @@ export class CanvasCourierTransport {
     this.releaseSurfaceBindings();
   }
 
+  /**
+   * The page moved the canvas in a way no event here reports, as full screen
+   * built out of CSS does: a press held now measures where the canvas stands
+   * again for its next move.
+   */
+  canvasMoved(): void {
+    this.pressOrigin?.invalidate();
+  }
+
   private syncSurfaceSize(surface: CanvasCourierDomSurface): void {
     const nextSize = this.measureSurface(surface);
     this.canvasSize = nextSize;
@@ -241,6 +307,23 @@ export class CanvasCourierTransport {
     this.attachmentAbortController = undefined;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
+    this.pressOrigin = undefined;
+  }
+
+  /**
+   * Call `changed` each time the device pixel ratio changes, as a browser zoom
+   * or a move to another screen changes it, until `signal` aborts.
+   */
+  private watchDevicePixelRatio(changed: () => void, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+      "change",
+      () => {
+        changed();
+        this.watchDevicePixelRatio(changed, signal);
+      },
+      { once: true, signal },
+    );
   }
 
   // Safari doesn't support devicePixelContentBoxSize, so DPR changes don't fire
@@ -263,17 +346,65 @@ export class CanvasCourierTransport {
 }
 
 /**
+ * Where the canvas's padding box stands in the viewport, read once a press
+ * and kept while one is held, so a drag places each move by its `clientX`
+ * and `clientY` alone.
+ *
+ * A pointer event's `offsetX` and `offsetY` are worked out from layout, and
+ * reading them after the page has changed anything lays the page out again
+ * there and then, on every move of a drag. The canvas does not move under a
+ * held press unless something moves it, and whatever does (a resize, a
+ * scroll, full screen, a new pixel ratio) calls {@link invalidate}: the next
+ * event reads the origin again. With no press held there is no move to save
+ * and no press to read the origin on, so a hovering mouse keeps `offsetX`,
+ * which no layout change can leave stale.
+ */
+export class PressOrigin {
+  private origin: ClientPoint | null = null;
+  private isStale = false;
+  private readonly pressed = new Set<number>();
+
+  constructor(private readonly measure: () => ClientPoint) {}
+
+  /** A pointer went down on the canvas: the origin is read afresh. */
+  press(pointerId: number): void {
+    this.pressed.add(pointerId);
+    this.origin = this.measure();
+    this.isStale = false;
+  }
+
+  /** A pointer let go of the canvas. The origin goes with the last one. */
+  release(pointerId: number): void {
+    this.pressed.delete(pointerId);
+    if (this.pressed.size === 0) {
+      this.origin = null;
+      this.isStale = false;
+    }
+  }
+
+  /** Something may have moved the canvas: read the origin again before using it. */
+  invalidate(): void {
+    if (this.origin !== null) this.isStale = true;
+  }
+
+  /** The origin to place a pointer event by, or null to read its offset instead. */
+  current(): ClientPoint | null {
+    if (this.origin !== null && this.isStale) {
+      this.origin = this.measure();
+      this.isStale = false;
+    }
+    return this.origin;
+  }
+}
+
+/**
  * Keys the board answers, so the page must not answer them first.
  *
- * The arrows scroll a page, Space scrolls it further, Backspace used to leave
- * it, and Tab walks the focus off the board. Each of those is a key the board
- * is listening for while it has the focus, so the page default is stopped.
- *
- * Shift+Tab is the exception, and deliberately so: it stays the way out of the
- * board for a player moving through the page by keyboard. `Q` cycles units
- * backwards for anyone who wanted the other meaning.
+ * The arrows scroll a page, Space scrolls it further and Backspace used to
+ * leave it. Each of those is a key the board is listening for while it has the
+ * focus, so the page default is stopped.
  */
-export function boardOwnsKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): boolean {
+export function boardOwnsKey(event: Pick<KeyboardEvent, "key">): boolean {
   switch (event.key) {
     case "ArrowUp":
     case "ArrowDown":
@@ -282,9 +413,19 @@ export function boardOwnsKey(event: Pick<KeyboardEvent, "key" | "shiftKey">): bo
     case " ":
     case "Backspace":
       return true;
-    case "Tab":
-      return !event.shiftKey;
     default:
       return false;
   }
+}
+
+/**
+ * Keys that are the page's even while the board has the focus, so the board
+ * never hears them.
+ *
+ * Tab and Shift+Tab walk the focus on to the page's next control and back to
+ * its last one, on every board alike. `E` and `Q` cycle the units, and the
+ * replay's viewpoint is picked by number or from its list.
+ */
+export function isPageKey(event: Pick<KeyboardEvent, "key">): boolean {
+  return event.key === "Tab";
 }

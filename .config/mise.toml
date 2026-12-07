@@ -8,51 +8,85 @@
 [env]
 _.path = ['{{config_root}}/.config/bin']
 
+# awbrn-wasm has two builds that export the same API: a renderless one that
+# streams a draw list for pixi.js to web/src/wasm, and one with Bevy's
+# renderer to web/src/wasm_bevy. The second has its own Cargo profile, so
+# neither invalidates the other.
 [tasks."build:wasm:compile"]
 hide = true
 run = [
-    "cargo build --release --target wasm32-unknown-unknown -p awbrn-wasm",
-    "cargo build --release --target wasm32-unknown-unknown -p awbrn-server"
+    "cargo build --locked --release --target wasm32-unknown-unknown -p awbrn-wasm --no-default-features --features draw-list",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release/awbrn_wasm.wasm --out-dir ./web/src/wasm",
+]
+
+[tasks."build:wasm:bevy:compile"]
+hide = true
+run = [
+    "cargo build --locked --profile release-bevy --target wasm32-unknown-unknown -p awbrn-wasm --features draw-list",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release-bevy/awbrn_wasm.wasm --out-dir ./web/src/wasm_bevy",
+]
+
+[tasks."build:wasm:server:compile"]
+hide = true
+run = [
+    "cargo build --locked --release --target wasm32-unknown-unknown -p awbrn-server",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
 
 [tasks."build:wasm:ci:compile"]
 hide = true
 run = [
-    "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-wasm",
-    "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-server"
+    "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-wasm --no-default-features --features draw-list",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_wasm.wasm --out-dir ./web/src/wasm",
+    "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-server",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
 
-[tasks."build:wasm:bindgen"]
+[tasks."build:wasm:ci:bevy:compile"]
 hide = true
-wait_for = ["build:wasm:compile"]
-usage = 'arg "<rust_package>"'
 run = [
-    'wasm-bindgen --target web ./target/wasm32-unknown-unknown/release/{{ usage.rust_package }}.wasm --out-dir ./web/src/wasm'
-]
-
-[tasks."build:wasm:ci:bindgen"]
-hide = true
-wait_for = ["build:wasm:ci:compile"]
-usage = 'arg "<rust_package>"'
-run = [
-    'wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/{{ usage.rust_package }}.wasm --out-dir ./web/src/wasm'
+    "cargo build --locked --profile ci-bevy --target wasm32-unknown-unknown --verbose -p awbrn-wasm --features draw-list",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci-bevy/awbrn_wasm.wasm --out-dir ./web/src/wasm_bevy",
 ]
 
 [tasks."build:wasm"]
 description = "Build the Wasm bundle"
-depends = ["build:wasm:compile", "build:wasm:bindgen awbrn_wasm", "build:wasm:bindgen awbrn_server", "build:wasm:opt awbrn_wasm", "build:wasm:opt awbrn_server"]
+depends = [
+    "build:wasm:engines",
+    "build:wasm:server:compile",
+    "build:wasm:opt wasm/awbrn_server",
+]
+
+[tasks."build:wasm:pixi"]
+description = "Build the Wasm bundle without the Bevy renderer build"
+depends = [
+    "build:wasm:compile",
+    "build:wasm:server:compile",
+    "build:wasm:opt wasm/awbrn_wasm",
+    "build:wasm:opt wasm/awbrn_server",
+]
+
+# Both optimized builds of awbrn-wasm, whose size CI checks.
+[tasks."build:wasm:engines"]
+hide = true
+depends = [
+    "build:wasm:compile",
+    "build:wasm:bevy:compile",
+    "build:wasm:opt wasm/awbrn_wasm",
+    "build:wasm:opt wasm_bevy/awbrn_wasm",
+]
 
 [tasks."build:wasm:ci"]
 description = "Build the Wasm bundle"
-depends = ["build:wasm:ci:compile", "build:wasm:ci:bindgen awbrn_wasm", "build:wasm:ci:bindgen awbrn_server"]
+depends = ["build:wasm:ci:compile", "build:wasm:ci:bevy:compile"]
 
 [tasks."build:wasm:opt"]
 hide = true
-wait_for = ["build:wasm:bindgen awbrn_wasm", "build:wasm:bindgen awbrn_server", "build:wasm:ci:bindgen awbrn_wasm", "build:wasm:ci:bindgen awbrn_server"]
+wait_for = ["build:wasm:compile", "build:wasm:bevy:compile", "build:wasm:server:compile"]
 dir = "web"
-usage = 'arg "<rust_package>"'
+usage = 'arg "<wasm>" help="The bound module under src, such as wasm/awbrn_wasm"'
 run = [
-    'wasm-opt --enable-bulk-memory-opt --enable-nontrapping-float-to-int -O2 ./src/wasm/{{ usage.rust_package }}_bg.wasm -o ./src/wasm/{{ usage.rust_package }}_bg.wasm'
+    'wasm-opt --enable-bulk-memory-opt --enable-nontrapping-float-to-int -O2 ./src/{{ usage.wasm }}_bg.wasm -o ./src/{{ usage.wasm }}_bg.wasm'
 ]
 
 [tasks."build:web"]

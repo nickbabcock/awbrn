@@ -10,14 +10,14 @@ use crate::{
 pub const TILE_SIZE: u32 = 16;
 pub const TERRAIN_SPRITE_WIDTH: u32 = 16;
 pub const TERRAIN_SPRITE_HEIGHT: u32 = 32;
-/// Opacity of the black fog overlay.
+/// How much of a fogged tile's light the fog takes away: the opacity of the
+/// black veil over its ground, and what the tint of its own sprite takes
+/// (see [`FOG_TINT_LINEAR`]).
 ///
 /// Both renderers must agree on it, and both must composite it in linear
 /// light: the GPU blends linear values, so blending the encoded sRGB bytes
 /// instead darkens a tile far more than the client shows.
 pub const FOG_OVERLAY_ALPHA: f32 = 0.75;
-/// The sRGB grey a unit that cannot act is tinted with.
-pub const INACTIVE_UNIT_TINT_SRGB: f32 = 0.67;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelSize {
@@ -165,17 +165,21 @@ pub struct UnitOverlaySpec {
 }
 
 pub fn unit_overlay_spec(overlay: UnitOverlay) -> Option<UnitOverlaySpec> {
+    // The unit sprite is 23 by 24, so its middle sits half a texel off the
+    // grid across. Each mark is placed so its own edges land on whole
+    // texels: an even width half a texel over, an odd height half a texel
+    // down. At a tie a renderer may round either way, and two renderers did.
     let (frame, offset) = match overlay {
         UnitOverlay::Health(GraphicalHp::Visible(health)) => (
             UiFrame::health_digit(health.get())?,
-            LogicalOffset::new(7.5, 8.0),
+            LogicalOffset::new(7.5, 8.5),
         ),
         UnitOverlay::Health(GraphicalHp::Hidden) => {
-            (UiFrame::HealthQuestion, LogicalOffset::new(7.5, 8.0))
+            (UiFrame::HealthQuestion, LogicalOffset::new(7.5, 8.5))
         }
-        UnitOverlay::Capturing => (UiFrame::Capturing, LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::Cargo => (UiFrame::HasCargo, LogicalOffset::new(0.0, 8.0)),
-        UnitOverlay::Dive => (UiFrame::Dive, LogicalOffset::new(0.0, 8.0)),
+        UnitOverlay::Capturing => (UiFrame::Capturing, LogicalOffset::new(0.5, 8.0)),
+        UnitOverlay::Cargo => (UiFrame::HasCargo, LogicalOffset::new(0.5, 8.0)),
+        UnitOverlay::Dive => (UiFrame::Dive, LogicalOffset::new(0.5, 8.0)),
         UnitOverlay::LowFuel => (UiFrame::LowFuel, LogicalOffset::new(0.0, 8.0)),
         UnitOverlay::LowAmmo => (UiFrame::LowAmmo, LogicalOffset::new(0.0, 8.0)),
     };
@@ -210,7 +214,7 @@ mod tests {
         let health =
             unit_overlay_spec(UnitOverlay::Health(GraphicalHp::Visible(VisualHp::new(9)))).unwrap();
         assert_eq!(health.frame, UiFrame::Health9);
-        assert_eq!(health.offset, LogicalOffset::new(7.5, 8.0));
+        assert_eq!(health.offset, LogicalOffset::new(7.5, 8.5));
         assert!(
             unit_overlay_spec(UnitOverlay::Health(GraphicalHp::Visible(VisualHp::new(10))))
                 .is_none()

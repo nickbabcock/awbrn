@@ -3,7 +3,7 @@ source: crates/awbrn-map/tests/snapshots.rs
 expression: formatted_map
 input_file: assets/maps/155801.txt
 ---
-MT AN WD DE DH TN BH WD CN DN BB BH DS MU RN RH Hs BN DS MT CN PL
+SM AN WD DE DH TN BH WD CN DN BB BH DS MU RN RH Hs BN DS SM CN PL
 MU PL CN DW PL WD RV PL PL WD RE RW DV SM CN MT H8 RS DV WD PL BB
 WD PL DV WD PL MT RV MT PL CN RV MT DN DH DW PL WD RN BV RH RS WD
 CN DH D2 MU PL CN RN RH BV RH R3 RS MT CN PL PL DE DH DW CN MT WD

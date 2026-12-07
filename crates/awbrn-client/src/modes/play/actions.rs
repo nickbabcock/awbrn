@@ -1,21 +1,24 @@
+use super::visuals::DestinationRefusals;
 use super::{
     CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, EmittedAttackPreview,
     EmittedUnitActions, MoveRange, OfferedActions, PendingAttackConfirmation,
     PendingCommandRejected, PendingMoveDestination, PendingMoveDestinationSelection,
     PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, ProposedMovePath, SelectedUnit,
-    SelectedUnitSelection, UnitActionChosen, UnitActionDismissed, UnitActionHighlighted,
-    UnitActionParams, UnitCommandSinks, clear_selection_state, frame_selection, pick_up,
-    return_to_unit_selected, screen_anchor, selectable_unit_at, unit_session,
+    SelectedUnitSelection, SteppedBack, UnitActionChosen, UnitActionDismissed,
+    UnitActionHighlighted, UnitActionParams, UnitCommandSinks, clear_selection_state,
+    frame_selection, pick_up, return_to_unit_selected, screen_anchor, selectable_unit_at,
+    unit_session,
 };
-use crate::features::camera::FocusBoardOn;
+use crate::features::camera::FrameBoardOn;
 use crate::features::event_bus::{
-    AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket, DeleteUnitCommandRequested,
-    Dismissal, DropAim, EventSink, ForecastTarget, MoveCommandRequested, PostMoveAction,
-    UnitActionOption, UnitActionsChanged, UnitBadge, UnitOrder, UnloadCommandRequested,
+    AttackAim, AttackForecast, AttackPreviewChanged, CargoBadge, DamageBracket,
+    DeleteUnitCommandRequested, Dismissal, DropAim, EventSink, ForecastTarget,
+    MoveCommandRequested, PostMoveAction, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
+    UnitBadge, UnitOrder, UnloadCommandRequested,
 };
 use crate::features::input::{BoardCursor, KeyboardCursor, PointerIsCoarse};
 use awbrn_bevy::world::GameMap;
-use awbrn_map::Pos;
+use awbrn_map::{Pos, Tile};
 use awbrn_types::UnitExt;
 use bevy::prelude::*;
 
@@ -29,7 +32,7 @@ fn lone_unload_row(offered: &[UnitActionOption]) -> Option<usize> {
 }
 
 /// The tiles an offered row may put its cargo on, when it is an Unload row.
-fn unload_tiles(offered: &[UnitActionOption], row: usize) -> Option<&[Pos]> {
+fn unload_tiles(offered: &[UnitActionOption], row: usize) -> Option<&[Tile]> {
     match offered.get(row).map(|option| &option.action) {
         Some(UnitOrder::Unload { tiles, .. }) => Some(tiles),
         _ => None,
@@ -56,7 +59,7 @@ pub(crate) fn relight_drop_targets(
         .flatten();
     let tiles = row
         .and_then(|row| unload_tiles(&offered.0, row))
-        .map(<[Pos]>::to_vec)
+        .map(|tiles| tiles.iter().copied().map(Pos::from).collect::<Vec<_>>())
         .unwrap_or_default();
     let aim = drop.aim.filter(|aim| tiles.contains(aim));
     if drop.row != row || drop.tiles != tiles || drop.aim != aim {
@@ -75,7 +78,7 @@ pub(crate) fn frame_drop_targets(
     coarse: Res<PointerIsCoarse>,
     pending: Res<PendingMoveDestination>,
     game_map: Res<GameMap>,
-    mut focus: MessageWriter<FocusBoardOn>,
+    mut focus: MessageWriter<FrameBoardOn>,
     mut framed: Local<Vec<Pos>>,
 ) {
     if !drop.is_changed() || *framed == drop.tiles {
@@ -118,17 +121,21 @@ pub(crate) fn emit_attack_preview(
         return;
     }
 
-    let forecast = aimed_forecast(&selected, &proposed, &phase, &unit_selection);
-    let attacker = selected
-        .0
-        .filter(|_| forecast.is_some())
-        .and_then(|selected| unit_badge(selected.entity, &unit_selection));
-    if emitted.forecast == forecast && emitted.attacker == attacker {
+    let aim = aimed_forecast(&selected, &proposed, &phase, &unit_selection)
+        .zip(proposed.attack_intent)
+        .map(|(forecast, target)| AttackAim {
+            forecast,
+            target: target.into(),
+            attacker: selected
+                .0
+                .and_then(|selected| unit_badge(selected.entity, &unit_selection)),
+        });
+    // Two targets can price the same: the tile still moves the panel.
+    if emitted.0 == aim {
         return;
     }
-    emitted.forecast = forecast.clone();
-    emitted.attacker = attacker.clone();
-    sink.emit(AttackPreviewChanged { forecast, attacker });
+    emitted.0.clone_from(&aim);
+    sink.emit(AttackPreviewChanged { aim });
 }
 
 /// The exchange the current aim would open, if it is aimed at anything.
@@ -156,18 +163,9 @@ fn aimed_forecast(
     describe_forecast(estimate, target, unit_selection)
 }
 
-fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
+fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>, stepped_back: bool) {
     if let Some(sink) = sink {
-        sink.emit(UnitActionsChanged {
-            destination: None,
-            options: Vec::new(),
-            preselected: None,
-            attacker: None,
-            anchor: None,
-            opens_with_caret: true,
-            armed: None,
-            aim: None,
-        });
+        sink.emit(UnitActionsChanged::closed(stepped_back));
     }
 }
 
@@ -176,6 +174,7 @@ fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>) {
 /// Nothing here decides whether an order is legal. The reducer answers against
 /// the recipient's own observation, and this only names and orders what came
 /// back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_unit_actions(
     pending: Res<PendingMoveDestination>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
@@ -184,7 +183,11 @@ pub(crate) fn emit_unit_actions(
     mut chosen: MessageWriter<UnitActionChosen>,
     mut offered: ResMut<OfferedActions>,
     mut drop: ResMut<DropTargets>,
+    mut refusals: ResMut<DestinationRefusals>,
+    mut stepped_back: MessageReader<SteppedBack>,
 ) {
+    // Read every frame, so a step back is never taken for a later close.
+    let stepped_back = stepped_back.read().any(|step| *step == SteppedBack::Orders);
     if !pending.is_changed() {
         return;
     }
@@ -193,11 +196,11 @@ pub(crate) fn emit_unit_actions(
     // attack on it cannot fire the next one.
     let confirmed_target = confirmation.0.take();
     drop.forget_menu();
-    actions.emitted.0 = None;
+    let was_open = actions.emitted.0.take().is_some();
 
     let Some(pending) = pending.0.as_ref() else {
         offered.0.clear();
-        close_unit_actions(actions.sink.as_deref());
+        close_unit_actions(actions.sink.as_deref(), stepped_back && was_open);
         return;
     };
     let (Some(observations), Some(viewpoint), Some(sink)) = (
@@ -208,21 +211,21 @@ pub(crate) fn emit_unit_actions(
         return;
     };
     let awbrn_bevy::replay::ReplayViewpoint::Player(player) = viewpoint else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let (Some(observation), Ok(unit_id)) = (
         observations.for_player(player),
         unit_selection.unit_ids.get(pending.unit),
     ) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let semantic_unit_id = unit_id.0;
     // One session answers the whole menu: what may be done here, what may be
     // put down, whether the unit may go, and what each strike would do.
     let Ok(mut session) = awvm::session::Session::from_observation(observation) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let destination = pending.destination;
@@ -231,7 +234,7 @@ pub(crate) fn emit_unit_actions(
         session.index_of(semantic_unit_id),
         dimensions.cell_index(destination),
     ) else {
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
         return;
     };
     let legal = session.legal();
@@ -263,7 +266,7 @@ pub(crate) fn emit_unit_actions(
         // would leave. Nothing is sent: the copy is this menu's alone.
         let moved = session.apply_command(
             awvm::transition::Command::MoveWait {
-                player: observation.recipient.clone(),
+                player: player.clone(),
                 unit: semantic_unit_id,
                 path: pending.path.clone(),
             },
@@ -290,7 +293,7 @@ pub(crate) fn emit_unit_actions(
                 option.action,
                 UnitOrder::Move {
                     action: PostMoveAction::Attack { target: at }
-                } if at == *target
+                } if Pos::from(at) == *target
             )
         })
     });
@@ -303,13 +306,17 @@ pub(crate) fn emit_unit_actions(
                 option.action,
                 UnitOrder::Move {
                     action: PostMoveAction::Attack { target: at }
-                } if at == target
+                } if Pos::from(at) == target
             )
         });
     }
     if options.is_empty() {
+        // Nothing can be done from here, so the destination is turned down
+        // rather than left proposed behind a menu that never opens.
         offered.0.clear();
-        close_unit_actions(Some(sink));
+        close_unit_actions(Some(sink), false);
+        let reason = super::refusal_reason(pending.unit, destination, &unit_selection);
+        refusals.0.push((destination, reason));
         return;
     }
 
@@ -320,7 +327,7 @@ pub(crate) fn emit_unit_actions(
                     option.action,
                     UnitOrder::Move {
                         action: PostMoveAction::Attack { target: at }
-                    } if at == target
+                    } if Pos::from(at) == target
                 )
             })
         })
@@ -342,8 +349,8 @@ pub(crate) fn emit_unit_actions(
     }
 
     offered.0 = options.clone();
-    let menu = UnitActionsChanged {
-        destination: Some(pending.destination),
+    let menu = UnitActionsMenu {
+        destination: pending.destination.into(),
         options,
         preselected,
         attacker: unit_badge(pending.unit, &unit_selection),
@@ -352,7 +359,7 @@ pub(crate) fn emit_unit_actions(
         armed: None,
         aim: None,
     };
-    sink.emit(menu.clone());
+    sink.emit(UnitActionsChanged::open(menu.clone()));
     actions.emitted.0 = Some(menu);
 }
 
@@ -390,7 +397,7 @@ fn unload_options(
             if seen.id == cargo.id
                 && let UnitOrder::Unload { tiles, .. } = &mut row.action
             {
-                tiles.push(tile);
+                tiles.push(tile.into());
             }
             continue;
         }
@@ -401,7 +408,7 @@ fn unload_options(
                 name: format!("Unload {}", cargo.kind.name()),
                 action: UnitOrder::Unload {
                     cargo_id: cargo.id.get(),
-                    tiles: vec![tile],
+                    tiles: vec![tile.into()],
                 },
                 forecast: None,
                 cargo: Some(CargoBadge {
@@ -466,7 +473,9 @@ fn build_options(
         options.push(UnitActionOption {
             name: "Fire".to_string(),
             action: UnitOrder::Move {
-                action: PostMoveAction::Attack { target: position },
+                action: PostMoveAction::Attack {
+                    target: position.into(),
+                },
             },
             forecast: forecast
                 .clone()
@@ -548,7 +557,9 @@ fn build_options(
         options.push(UnitActionOption::plain(
             "Launch",
             UnitOrder::Move {
-                action: PostMoveAction::Launch { target: *target },
+                action: PostMoveAction::Launch {
+                    target: (*target).into(),
+                },
             },
         ));
     }
@@ -607,7 +618,28 @@ fn describe_forecast(
         destroys: forecast.attack.low >= u16::from(forecast.target_hp),
         may_destroy: forecast.attack.low < u16::from(forecast.target_hp)
             && forecast.attack.high >= u16::from(forecast.target_hp),
+        counter_destroys: counter_destroys(&forecast),
+        counter_may_destroy: counter_may_destroy(&forecast),
         assumes_full_health,
+    })
+}
+
+/// Whether the reply finishes the unit that fires even at its weakest roll:
+/// the reply against the attacker's own health, read as the strike is read
+/// against the target's. A reply that comes first is read the same way, as it
+/// lands on the whole of the attacker.
+fn counter_destroys(forecast: &awvm::combat::Forecast) -> bool {
+    forecast
+        .counter
+        .is_some_and(|counter| counter.low >= u16::from(forecast.attacker_hp))
+}
+
+/// Whether the reply finishes the unit that fires at its strongest roll and
+/// not at its weakest.
+fn counter_may_destroy(forecast: &awvm::combat::Forecast) -> bool {
+    forecast.counter.is_some_and(|counter| {
+        counter.low < u16::from(forecast.attacker_hp)
+            && counter.high >= u16::from(forecast.attacker_hp)
     })
 }
 
@@ -712,7 +744,7 @@ pub(crate) fn handle_unit_action_chosen(
         UnitOrder::Move { action } => command_sinks.move_command.as_deref().map(|sink| {
             sink.emit(MoveCommandRequested {
                 unit_id,
-                path: pending.path.clone(),
+                path: pending.path.iter().copied().map(Tile::from).collect(),
                 action: action.clone(),
             });
             CommittedKind::Move
@@ -727,7 +759,7 @@ pub(crate) fn handle_unit_action_chosen(
                     sink.emit(UnloadCommandRequested {
                         transport_id: unit_id,
                         cargo_id: *cargo_id,
-                        position,
+                        position: position.into(),
                     });
                     CommittedKind::Unload
                 })
@@ -737,7 +769,7 @@ pub(crate) fn handle_unit_action_chosen(
                 command_sinks.move_command.as_deref().map(|sink| {
                     sink.emit(MoveCommandRequested {
                         unit_id,
-                        path: pending.path.clone(),
+                        path: pending.path.iter().copied().map(Tile::from).collect(),
                         action: PostMoveAction::Wait,
                     });
                     CommittedKind::MoveThenUnload {
@@ -754,7 +786,7 @@ pub(crate) fn handle_unit_action_chosen(
     command_sinks.committed.0 = Some(CommittedSnapshot {
         unit: pending.unit,
         origin: pending.origin,
-        range: selection.move_range.tiles.clone(),
+        range: selection.move_range.clone(),
         attack_targets: selection.attack_targets.approaches.clone(),
         path: pending.path.clone(),
         destination: pending.destination,
@@ -765,11 +797,11 @@ pub(crate) fn handle_unit_action_chosen(
     // The order is on its way. The board stops offering anything until the
     // server has spoken, but the unit stays selected so the ordinary
     // invalidation pass can retire the selection once it actually moves.
-    close_unit_actions(actions.sink.as_deref());
+    close_unit_actions(actions.sink.as_deref(), false);
     actions.emitted.0 = None;
     *selection.drop = DropTargets::default();
     selection.pending_destination.0 = None;
-    selection.move_range.tiles.clear();
+    *selection.move_range = MoveRange::default();
     selection.attack_targets.approaches.clear();
     selection.proposed_path.path.clear();
     selection.proposed_path.drawn_path.clear();
@@ -807,7 +839,7 @@ pub(crate) fn handle_pending_command_rejected(
         entity: snapshot.unit,
         origin: snapshot.origin,
     });
-    selection.move_range.tiles = snapshot.range;
+    *selection.move_range = snapshot.range;
     selection.attack_targets.approaches = snapshot.attack_targets;
     selection.proposed_path.path = snapshot.path;
     selection.proposed_path.drawn_path.clear();
@@ -823,6 +855,7 @@ pub(crate) fn handle_unit_action_dismissed(
     mut dismissed: MessageReader<UnitActionDismissed>,
     cursor: BoardCursor<'_>,
     mut selection: PlaySelectionState<'_>,
+    mut stepped_back: MessageWriter<SteppedBack>,
 ) {
     let Some(UnitActionDismissed(how)) = dismissed.read().last().copied() else {
         return;
@@ -833,10 +866,25 @@ pub(crate) fn handle_unit_action_dismissed(
             if cursor
                 .tile()
                 .is_some_and(|tile| selection.drop.tiles.contains(&tile)) => {}
+        // So is a press on the target these orders were opened on: it is the
+        // second press that fires.
+        Dismissal::PressOutside
+            if cursor.tile().is_some_and(|tile| {
+                selection
+                    .pending_destination
+                    .0
+                    .as_ref()
+                    .is_some_and(|pending| pending.attack_intent == Some(tile))
+            }) => {}
         Dismissal::Back | Dismissal::PressOutside if selection.drop.armed.is_some() => {
             selection.drop.disarm();
         }
-        _ => return_to_unit_selected(&mut selection),
+        // The press that dismissed them is answered by the board.
+        Dismissal::PressOutside => return_to_unit_selected(&mut selection),
+        Dismissal::Back | Dismissal::Close => {
+            return_to_unit_selected(&mut selection);
+            stepped_back.write(SteppedBack::Orders);
+        }
     }
 }
 
@@ -884,12 +932,42 @@ pub(crate) fn emit_drop_state(
     }
     menu.armed = drop.armed;
     menu.aim = aim;
-    sink.emit(menu.clone());
+    sink.emit(UnitActionsChanged::open(menu.clone()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reply is read against the attacker's own health: lethal when its
+    /// weakest roll finishes the unit, a risk when only its strongest does,
+    /// and neither when nothing answers.
+    #[test]
+    fn a_reply_that_finishes_the_unit_firing_is_flagged() {
+        // (reply's rolls, attacker's health, destroys, may destroy)
+        let cases = [
+            (Some((72, 81)), 70, true, false),
+            (Some((70, 78)), 70, true, false),
+            (Some((64, 73)), 70, false, true),
+            (Some((24, 30)), 70, false, false),
+            (None, 10, false, false),
+        ];
+        for (counter, attacker_hp, destroys, may_destroy) in cases {
+            let forecast = awvm::combat::Forecast {
+                attack: awvm::combat::DamageRange { low: 40, high: 48 },
+                counter: counter.map(|(low, high)| awvm::combat::DamageRange { low, high }),
+                counter_steps: Vec::new(),
+                counter_first: false,
+                attacker_hp,
+                target_hp: 100,
+            };
+            assert_eq!(
+                (counter_destroys(&forecast), counter_may_destroy(&forecast)),
+                (destroys, may_destroy),
+                "{counter:?} against {attacker_hp}"
+            );
+        }
+    }
     use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
     use crate::modes::play::SelectedMoveField;
     use crate::modes::play::test_support::*;
@@ -903,11 +981,15 @@ mod tests {
     use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use std::path::Path;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-    /// A press on a target the pointer is already aimed at fires: the crosshair
-    /// asked the question and the forecast answered it.
+    /// One click on a target never fires. A hover aims by passing, so the
+    /// click opens the orders on Fire at it, the same orders a click on a
+    /// destination opens, and a second click on the target answers them.
+    /// A pipe seam beside a road is a target a player can click meaning to
+    /// walk there; the menu is where they find out it is a shot.
     #[test]
-    fn a_confirmed_target_commits_without_a_menu() {
+    fn a_click_on_a_target_opens_the_orders_and_a_second_click_fires() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 3);
         app.world_mut()
@@ -947,37 +1029,89 @@ mod tests {
             Some(99),
         );
 
+        app.insert_resource(Time::<()>::default());
         click_tile(&mut app, origin);
         click_tile(&mut app, target);
+        app.update();
 
         assert!(
-            menus
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|menu| menu.destination.is_none()),
-            "the order goes instead of a menu the player has already answered"
+            commands.lock().unwrap().is_empty(),
+            "one click sends nothing"
         );
-        let offered = app.world().resource::<OfferedActions>().0.clone();
-        assert!(
-            offered.iter().all(|option| matches!(
-                option.action,
-                UnitOrder::Move {
-                    action: PostMoveAction::Attack { .. }
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        let menu = menus
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| event.menu.clone())
+            .expect("the click opened the orders");
+        assert_eq!(menu.destination, Tile::new(2, 1));
+        let preselected = menu.preselected.expect("the orders open on a row");
+        assert_eq!(
+            menu.options[preselected].action,
+            UnitOrder::Move {
+                action: PostMoveAction::Attack {
+                    target: target.into()
                 }
-            )),
-            "the only order on offer is the attack that was aimed"
+            },
+            "the orders open on Fire at the target that was clicked"
         );
 
+        // The page hears the press go down outside the orders and dismisses
+        // them, before the board hears the click. A press on the target the
+        // orders were opened on is the answer arriving, not a change of mind.
+        // The board's cursor stands where the press is: here, the keyboard's
+        // stands in for the pointer's.
+        app.insert_resource(crate::features::input::KeyboardCursor(Some(target)));
+        app.world_mut()
+            .write_message(UnitActionDismissed(Dismissal::PressOutside));
+        app.update();
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected,
+            "the orders stay open under the press on their target"
+        );
+        assert!(
+            crate::modes::play::unit_actions_open(app.world()),
+            "and the page is told they are kept"
+        );
+
+        // A double-click's second press comes too soon to be an answer to
+        // orders the player has not yet seen.
+        let advance = |app: &mut App, millis: u64| {
+            (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(millis));
+        };
+        advance(&mut app, 120);
+        click_tile(&mut app, target);
+        app.update();
+        assert!(
+            commands.lock().unwrap().is_empty(),
+            "a double-click is one click"
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+
+        // Frames pass, and a click once the orders have been seen answers
+        // them.
+        advance(&mut app, 300);
+        advance(&mut app, 16);
+        click_tile(&mut app, target);
         // The choice is read on the next frame, which is where the order is
         // sent and the board starts waiting on the server.
         app.update();
         let commands = commands.lock().unwrap();
-        let command = commands.last().expect("the aimed attack was sent");
+        let command = commands.last().expect("the second click fired");
         assert_eq!(
             command.action,
-            PostMoveAction::Attack { target },
-            "the order fires on the target the crosshair was on"
+            PostMoveAction::Attack {
+                target: target.into()
+            }
         );
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
@@ -1036,16 +1170,73 @@ mod tests {
         app.update();
 
         let previews = previews.lock().unwrap();
-        let forecast = previews
+        let aim = previews
             .last()
             .expect("aiming prices the exchange")
-            .forecast
+            .aim
             .as_ref()
             .expect("a tank can answer for what it would do to an infantry");
+        let forecast = &aim.forecast;
         assert!(forecast.damage.low > 0);
         assert!(!forecast.assumes_full_health, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
+        assert_eq!(aim.target, target.into());
+    }
+
+    /// The forecast names the tile it is aimed at, and moves with the aim
+    /// even to a target that prices the same.
+    #[test]
+    fn a_new_aim_that_prices_the_same_still_moves_the_forecast() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 3);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let previews_by_sink = Arc::clone(&previews);
+        app.world_mut()
+            .insert_resource(EventSink::<AttackPreviewChanged>::new(move |event| {
+                previews_by_sink.lock().unwrap().push(event);
+            }));
+
+        let origin = Pos::new(0, 1);
+        let targets = [Pos::new(3, 1), Pos::new(2, 2)];
+        spawn_unit(
+            &mut app,
+            origin,
+            awbrn_types::Unit::Tank,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        for target in targets {
+            spawn_unit(
+                &mut app,
+                target,
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::BlueMoon,
+                true,
+                Some(99),
+            );
+        }
+        click_tile(&mut app, origin);
+
+        for target in targets {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            proposed.attack_intent = Some(target);
+            app.update();
+        }
+
+        let previews = previews.lock().unwrap();
+        let [.., first, second] = previews.as_slice() else {
+            panic!("each aim is told: {previews:?}");
+        };
+        let (first, second) = (first.aim.as_ref().unwrap(), second.aim.as_ref().unwrap());
+        assert_eq!(first.forecast, second.forecast);
+        assert_eq!([first.target, second.target], targets.map(Tile::from));
     }
 
     #[test]
@@ -1207,8 +1398,11 @@ mod tests {
         click_tile(&mut app, Pos::new(0, 0));
 
         let received = received.lock().unwrap();
-        let menu = received.last().expect("unit action menu");
-        assert_eq!(menu.destination, Some(Pos::new(0, 0)));
+        let menu = received
+            .last()
+            .and_then(|event| event.menu.as_ref())
+            .expect("unit action menu");
+        assert_eq!(menu.destination, Tile::new(0, 0));
         assert!(menu.options.iter().any(|option| option.action
             == UnitOrder::Move {
                 action: PostMoveAction::Capture,
@@ -1271,7 +1465,7 @@ mod tests {
             received.lock().unwrap().as_slice(),
             &[MoveCommandRequested {
                 unit_id: 42,
-                path: vec![Pos::new(2, 2), Pos::new(2, 1)],
+                path: vec![Tile::new(2, 2), Tile::new(2, 1)],
                 action: PostMoveAction::Wait,
             }]
         );
@@ -1331,7 +1525,7 @@ mod tests {
                 "Unload #7",
                 UnitOrder::Unload {
                     cargo_id: 7,
-                    tiles: vec![Pos::new(1, 0), Pos::new(0, 1)],
+                    tiles: vec![Tile::new(1, 0), Tile::new(0, 1)],
                 },
             ));
 
@@ -1365,7 +1559,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: 42,
                 cargo_id: 7,
-                position: Pos::new(1, 0),
+                position: Tile::new(1, 0),
             }]
         );
     }
@@ -1413,10 +1607,12 @@ mod tests {
             .iter()
             .position(|option| option.action == UnitOrder::Delete)
             .expect("the current-tile menu must offer deletion");
-        assert!(menus.lock().unwrap().iter().any(|menu| {
-            menu.options
-                .iter()
-                .any(|option| option.action == UnitOrder::Delete)
+        assert!(menus.lock().unwrap().iter().any(|event| {
+            event.menu.as_ref().is_some_and(|menu| {
+                menu.options
+                    .iter()
+                    .any(|option| option.action == UnitOrder::Delete)
+            })
         }));
 
         app.world_mut()
@@ -1512,8 +1708,11 @@ mod tests {
         );
 
         let received = received.lock().unwrap();
-        let menu = received.last().expect("unload menu");
-        assert_eq!(menu.destination, Some(Pos::new(1, 0)));
+        let menu = received
+            .last()
+            .and_then(|event| event.menu.as_ref())
+            .expect("unload menu");
+        assert_eq!(menu.destination, Tile::new(1, 0));
         assert_eq!(
             menu.options,
             vec![UnitActionOption {
@@ -1529,7 +1728,7 @@ mod tests {
                     "Unload Infantry",
                     UnitOrder::Unload {
                         cargo_id: 1,
-                        tiles: vec![Pos::new(0, 0)],
+                        tiles: vec![Tile::new(0, 0)],
                     },
                 )
             }]
@@ -1560,7 +1759,9 @@ mod tests {
                 unloads[0],
                 (unit_id_of(&app, first), neighbors_of(Pos::new(2, 2)))
             );
-            let menu = menus.lock().unwrap().last().cloned().expect("orders");
+            let menu = (menus.lock().unwrap().last())
+                .and_then(|event| event.menu.clone())
+                .expect("orders");
             let badge = menu.options[0]
                 .cargo
                 .clone()
@@ -1623,7 +1824,9 @@ mod tests {
 
         tap_tile(&mut app, Pos::new(2, 1), true);
         assert!(sent.lock().unwrap().is_empty(), "the first tap only aims");
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(menu.armed, Some(unload_row(&app)));
         assert_eq!(menu.aim.map(|aim| (aim.x, aim.y)), Some((2, 1)));
 
@@ -1633,7 +1836,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: unit_id_of(&app, apc),
                 cargo_id: unit_id_of(&app, cargo),
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             }]
         );
         assert_eq!(
@@ -1938,5 +2141,111 @@ mod tests {
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::DestinationSelected
         );
+    }
+
+    /// Only a step back says it is one. Escape closes the orders, then lets
+    /// the unit go, and each report says the player stepped back. An order
+    /// chosen closes them and its unit is let go once it has acted, an
+    /// Escape pressed while it is out included, and neither report says so:
+    /// the order says itself.
+    #[test]
+    fn only_a_step_back_closes_the_orders_or_lets_the_unit_go_as_one() {
+        let mut app = friendly_board(5, 5);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let menus = capture::<UnitActionsChanged>(&mut app);
+        let readings = capture::<crate::features::event_bus::UnitInspectionChanged>(&mut app);
+        capture::<MoveCommandRequested>(&mut app);
+        let escape = |app: &mut App| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Escape);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Escape);
+            keys.clear();
+        };
+        let last_close = |menus: &Mutex<Vec<UnitActionsChanged>>| {
+            let menus = menus.lock().unwrap();
+            let close = menus.last().filter(|event| event.menu.is_none());
+            close.expect("the orders closed").stepped_back
+        };
+        let last_let_go =
+            |readings: &Mutex<Vec<crate::features::event_bus::UnitInspectionChanged>>| {
+                let readings = readings.lock().unwrap();
+                let end = readings.last().filter(|reading| reading.unit.is_none());
+                end.expect("the reading ended").stepped_back
+            };
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+        escape(&mut app);
+        assert!(last_close(&menus), "Escape closed the orders");
+        escape(&mut app);
+        assert!(last_let_go(&readings), "Escape let the unit go");
+
+        click_tile(&mut app, Pos::new(2, 2));
+        click_tile(&mut app, Pos::new(2, 1));
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionDismissed>>()
+            .write(UnitActionDismissed(Dismissal::Back));
+        app.update();
+        assert!(last_close(&menus), "Back closed the orders");
+        assert!(!crate::modes::play::unit_actions_open(app.world()));
+
+        click_tile(&mut app, Pos::new(2, 1));
+        let wait = app
+            .world()
+            .resource::<OfferedActions>()
+            .0
+            .iter()
+            .position(|option| {
+                option.action
+                    == UnitOrder::Move {
+                        action: PostMoveAction::Wait,
+                    }
+            })
+            .expect("the unit may wait there");
+        app.world_mut()
+            .resource_mut::<Messages<UnitActionChosen>>()
+            .write(UnitActionChosen { index: wait });
+        app.update();
+        assert!(!last_close(&menus), "an order closed the orders");
+
+        escape(&mut app);
+        app.world_mut().entity_mut(unit).remove::<UnitActive>();
+        app.update();
+        assert!(!last_let_go(&readings), "the order's unit was let go");
+
+        // A unit only read, the enemy's or one of ours that has moved, is let
+        // go by Escape as one in hand is.
+        for (at, faction, active) in [
+            (Pos::new(0, 0), PlayerFaction::BlueMoon, true),
+            (Pos::new(4, 4), PlayerFaction::OrangeStar, false),
+        ] {
+            spawn_unit(
+                &mut app,
+                at,
+                awbrn_types::Unit::Infantry,
+                faction,
+                active,
+                Some(99),
+            );
+            click_tile(&mut app, at);
+            assert!(
+                app.world()
+                    .resource::<crate::modes::play::inspect::InspectedUnit>()
+                    .0
+                    .is_some(),
+                "{faction:?} is read"
+            );
+            escape(&mut app);
+            assert!(last_let_go(&readings), "Escape let {faction:?}'s unit go");
+        }
     }
 }

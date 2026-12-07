@@ -126,7 +126,7 @@ fn ensure_every_player_is_represented(
         };
         if !transitions
             .iter()
-            .any(|transition| transition.post.recipient == *id)
+            .any(|transition| transition.post.recipient.as_ref() == Some(id))
         {
             return Err(TransitionApplyError::MissingPlayerTransition(
                 id.to_string(),
@@ -189,7 +189,7 @@ fn collect_owned_units(
             let ObservedUnitRef::Friendly { unit: id } = &unit.reference else {
                 continue;
             };
-            if unit.owner != transition.post.recipient {
+            if transition.post.recipient.as_ref() != Some(&unit.owner) {
                 continue;
             }
             let id = *id;
@@ -321,7 +321,13 @@ fn sync_weather(world: &mut World, post: &Observation) {
     // Unlike ReplayState, weather is optional: headless fixtures reconcile board
     // and unit facts without installing the presentation resource.
     match world.get_resource_mut::<CurrentWeather>() {
-        Some(mut weather) => weather.set(post.weather.kind),
+        // Only new weather marks the resource changed: that change redraws
+        // every tile and so restarts every building's animation.
+        Some(mut weather) => {
+            if weather.weather() != post.weather.kind {
+                weather.set(post.weather.kind);
+            }
+        }
         None => debug!("Skipping weather sync: CurrentWeather is not installed"),
     }
 }
@@ -626,6 +632,7 @@ pub enum TransitionApplyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use awbrn_types::Weather;
 
     #[test]
     fn sync_capture_progress_counts_down_from_the_authoritative_value() {
@@ -647,5 +654,42 @@ mod tests {
                 .map(|progress| progress.value()),
             Some(5)
         );
+    }
+
+    /// New weather redraws every tile, which restarts every building's
+    /// animation, so a step in the weather already shown leaves the resource
+    /// untouched.
+    #[test]
+    fn a_step_marks_the_weather_changed_only_when_it_changes() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../spec/fixtures/movement/infantry-plain-move.json"
+        ))
+        .unwrap();
+        let state: awvm::semantic::State =
+            serde_json::from_value(fixture["initial_state"].clone()).unwrap();
+        let mut post = awvm::semantic::observe(
+            &awvm::semantic::AwbwVisibility,
+            &state,
+            &state.turn.active_player,
+        )
+        .unwrap();
+        let mut world = World::new();
+        world.init_resource::<CurrentWeather>();
+
+        for (weather, changed) in [
+            (Weather::Clear, false),
+            (Weather::Snow, true),
+            (Weather::Snow, false),
+        ] {
+            post.weather.kind = weather;
+            world.clear_trackers();
+            sync_weather(&mut world, &post);
+            assert_eq!(world.resource::<CurrentWeather>().weather(), weather);
+            assert_eq!(
+                world.is_resource_changed::<CurrentWeather>(),
+                changed,
+                "{weather:?}"
+            );
+        }
     }
 }

@@ -1,24 +1,23 @@
+import { z } from "zod";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type {
-  CombatEventMessage,
   GameCommand as WasmGameCommand,
+  MatchReviewArrival,
   MatchReviewBoundary,
   MatchReviewOutline,
   MatchReviewState,
   MatchGameState as WasmMatchGameState,
   MatchResults,
+  Observation,
   ObservedTransition,
   PlayerUpdateMessage as WasmPlayerUpdateMessage,
   PublicPlayerState as WasmPublicPlayerState,
   SpectatorMessage,
-  TurnChangeMessage,
-  UnitMovedMessage,
   WasmActionResponse as GeneratedWasmActionResponse,
-  WireVisibleTerrain,
-  WireVisibleUnit,
 } from "#/wasm/awbrn_server.js";
 import type { MatchClockState } from "./match_clock.ts";
 import type { MatchSetup } from "./schemas.ts";
+import type { SeatSummaryAnswer } from "./seat_summaries.ts";
 
 export interface MatchError {
   code: string;
@@ -40,8 +39,6 @@ export interface MatchFailure {
 export type MatchResult<T> = MatchSuccess<T> | MatchFailure;
 
 export type PublicPlayerState = WasmPublicPlayerState;
-export type VisibleUnit = WireVisibleUnit;
-export type VisibleTerrain = WireVisibleTerrain;
 export type MatchGameState = WasmMatchGameState;
 export type LiveTransition = ObservedTransition;
 /** What the engine decided for every seat, once a match is over. */
@@ -88,18 +85,40 @@ export interface ReviewSeekRequest {
    * time the question arrives.
    */
   index: number | null;
+  /**
+   * Which of the page's seeks this is: a number the page gives each seek it
+   * sends, growing for as long as the page is open. The answer, or the
+   * refusal, says it back, so the page reads an answer as the seek it
+   * belongs to and passes over one to a seek it has stopped waiting on. It
+   * is opaque to the host, and said back only to the socket that asked.
+   */
+  seek: number;
+}
+
+/**
+ * A seat asking what the actions reaching boundaries `first` to `last` were,
+ * as its log says them: the lines a page that was open would have said.
+ *
+ * It names no seat. The host answers for the seat the connection was given
+ * when it signed in, and answers somebody holding no seat with nothing.
+ */
+export interface ReviewSummariesRequest {
+  type: "reviewSummaries";
+  first: number;
+  last: number;
 }
 
 /**
  * What a viewer may ask about a match's past.
  *
- * Neither of these is an order, so both are open to somebody watching as well
- * as to somebody playing. Neither names an action either: a viewer asks for a
- * moment and is answered with the board they are entitled to see at it, which
- * is what keeps a fogged match's history hidden while it is still being
- * played.
+ * None of these is an order, so all are open to somebody watching as well
+ * as to somebody playing. None names an action either: a viewer asks for a
+ * moment and is answered with the board they are entitled to see at it, or
+ * for a run of its log and is answered with what its own seat was shown,
+ * which is what keeps a fogged match's history hidden while it is still
+ * being played.
  */
-export type ReviewRequest = ReviewOutlineRequest | ReviewSeekRequest;
+export type ReviewRequest = ReviewOutlineRequest | ReviewSeekRequest | ReviewSummariesRequest;
 
 export type ReviewBoundary = MatchReviewBoundary;
 
@@ -107,31 +126,151 @@ export interface ReviewOutlineMessage extends MatchReviewOutline {
   type: "reviewOutline";
 }
 
-export interface ReviewStateMessage extends MatchReviewState {
-  type: "reviewState";
+/**
+ * How a seek reached the moment it answers, with the board there once: a
+ * step forward as the action, whose post-state is the board, and any other
+ * move as the board alone.
+ */
+export type ReviewArrival = MatchReviewArrival;
+
+/** The board a seek arrived at, wherever the arrival carries it. */
+export function arrivalBoard(arrival: ReviewArrival): Observation {
+  switch (arrival.kind) {
+    case "step":
+      return arrival.transition.post;
+    case "jump":
+      return arrival.observation;
+    default:
+      return arrival satisfies never;
+  }
 }
 
-/** Whether a websocket message from a viewer is a question about the past. */
-export function asReviewRequest(message: unknown): ReviewRequest | null {
-  if (typeof message !== "object" || message === null || !("type" in message)) {
-    return null;
+export interface ReviewStateMessage extends MatchReviewState {
+  type: "reviewState";
+  /** The seek this answers ({@link ReviewSeekRequest.seek}). */
+  seek: number;
+}
+
+/**
+ * Why a question about the past went unanswered: `refused` where the match
+ * will not answer it, as one with no log to read, or a watcher's question
+ * about a match that shows them nothing; `failed` where it could not.
+ */
+export type ReviewFailureReason = "refused" | "failed";
+
+/**
+ * A question about the past that was not answered: the outline, or a moment
+ * of the match. It names the question, so the page never reads it as its own
+ * order refused, as it reads an `error`.
+ */
+export interface ReviewFailedMessage {
+  type: "reviewFailed";
+  request: ReviewOutlineRequest["type"] | ReviewSeekRequest["type"];
+  reason: ReviewFailureReason;
+  /** What failed, for a log. Never shown as it is. */
+  detail?: string;
+  /**
+   * The seek this refuses ({@link ReviewSeekRequest.seek}), where the
+   * question was a seek that said which. The outline is asked once at a
+   * time, and says none.
+   */
+  seek?: number;
+}
+
+/**
+ * What a seat's log says of a run of actions. `slotIndex` is the seat the
+ * host answered for, so a page that has since been handed another seat drops
+ * it. The run is `said`, with its lines; `withheld` where the match will not
+ * say it, as to somebody watching a match that shows them nothing, or from a
+ * match with no log to read; or `failed`, where the host could not say it.
+ * Lines that are not said go on saying who acted, and the page does not ask
+ * about them again.
+ */
+export type ReviewSummariesMessage = { type: "reviewSummaries"; slotIndex: number | null } & (
+  | ({ outcome: "said" } & SeatSummaryAnswer)
+  | { outcome: "withheld" }
+  | { outcome: "failed" }
+);
+
+/**
+ * The answer to a question about the past that goes unanswered, typed as
+ * the question asked: a run of the log comes back withheld where it was
+ * refused and failed where it failed, and anything else as a
+ * {@link ReviewFailedMessage}.
+ */
+export function reviewRefusal(
+  question: ReviewQuestion,
+  slotIndex: number | null,
+  reason: ReviewFailureReason,
+  detail?: string,
+): ReviewFailedMessage | ReviewSummariesMessage {
+  if (question.type === "reviewSummaries") {
+    return {
+      type: "reviewSummaries",
+      slotIndex,
+      outcome: reason === "refused" ? "withheld" : "failed",
+    };
   }
-  if (message.type === "reviewOutline") {
-    return { type: "reviewOutline" };
-  }
-  if (message.type === "reviewSeek" && "index" in message) {
-    if (message.index === null) {
-      return { type: "reviewSeek", index: null };
-    }
-    if (
-      typeof message.index === "number" &&
-      Number.isInteger(message.index) &&
-      message.index >= 0
-    ) {
-      return { type: "reviewSeek", index: message.index };
-    }
-  }
-  return null;
+  return {
+    type: "reviewFailed",
+    request: question.type,
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+    ...(question.seek === undefined ? {} : { seek: question.seek }),
+  };
+}
+
+/** A question about the past as it is answered: its type, and the seek it was, if one. */
+export interface ReviewQuestion {
+  type: ReviewRequest["type"];
+  seek?: number;
+}
+
+/** The answer to a seek, which says back which seek it answers. */
+export function reviewAnswer(state: MatchReviewState, seek: number): ReviewStateMessage {
+  return { type: "reviewState", ...state, seek };
+}
+
+const reviewTypeSchema = z.enum(["reviewOutline", "reviewSeek", "reviewSummaries"]);
+
+/** A count of actions taken, which reaches the engine as an index into the log. */
+const actionCount = z.number().int().nonnegative();
+
+/** The page's number for one of its seeks, which the host only says back. */
+const seekId = z.number().int().nonnegative();
+
+const reviewRequestSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("reviewOutline") }),
+  z.object({ type: z.literal("reviewSeek"), index: actionCount.nullable(), seek: seekId }),
+  z
+    .object({ type: z.literal("reviewSummaries"), first: actionCount, last: actionCount })
+    .refine(({ first, last }) => last >= first),
+]) satisfies z.ZodType<ReviewRequest>;
+
+/**
+ * A websocket message from a viewer read as a question about the past.
+ *
+ * Null for anything that is not one, which is read as an order. A message
+ * meant as one, by its type, that is not well formed comes back with no
+ * `request`: it is refused as the question it was, and never read as an
+ * order. A well-formed one keeps only the fields the question has, so a seat
+ * a viewer writes into it never reaches the host.
+ */
+export function parseReviewRequest(
+  message: unknown,
+): (ReviewQuestion & { request: ReviewRequest | null }) | null {
+  const question = z.object({ type: reviewTypeSchema }).safeParse(message);
+  if (!question.success) return null;
+  const request = reviewRequestSchema.safeParse(message);
+  // A seek refused as malformed still says which it was, where it said, so
+  // the page is not left waiting on it.
+  const seek =
+    question.data.type === "reviewSeek" ? z.object({ seek: seekId }).safeParse(message) : null;
+  return {
+    type: question.data.type,
+    ...(seek?.success ? { seek: seek.data.seek } : {}),
+    request: request.success ? request.data : null,
+  };
 }
 
 export interface ErrorMessage {
@@ -173,9 +312,6 @@ export type ActivatePowerCommand = Extract<PlayerCommand, { type: "activatePower
 export type EndTurnCommand = Extract<PlayerCommand, { type: "endTurn" }>;
 export type ResignCommand = Extract<PlayerCommand, { type: "resign" }>;
 
-export type UnitMoved = UnitMovedMessage;
-export type TurnChange = TurnChangeMessage;
-export type CombatEvent = CombatEventMessage;
 export type PlayerUpdateMessage = WasmPlayerUpdateMessage;
 export type SpectatorNoticeMessage = Extract<SpectatorMessage, { type: "spectatorNotice" }>;
 export type SpectatorStateMessage = Extract<SpectatorMessage, { type: "spectatorState" }>;
@@ -207,6 +343,8 @@ export type MatchWebSocketMessage =
   | SpectatorStateMessage
   | ReviewOutlineMessage
   | ReviewStateMessage
+  | ReviewSummariesMessage
+  | ReviewFailedMessage
   | MatchOverMessage
   | MatchClockMessage;
 
@@ -276,6 +414,32 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
     reason: error instanceof Error ? error.message : String(error),
   });
 }
+
+/**
+ * The close code of a match socket closed because the same person opened
+ * too many others on the match. The page does not reconnect on its own after
+ * it, or two of their tabs would take turns closing each other.
+ */
+export const MATCH_SOCKET_SUPERSEDED = 4008;
+
+/**
+ * The close code of a match socket opened by a page of another build than
+ * the site's: a tab left open across a deploy. Retrying cannot help, so the
+ * page does not, and asks to be reloaded.
+ */
+export const MATCH_SOCKET_STALE = 4009;
+
+/** Where the page's socket to the match stands. */
+export type MatchWebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
+
+/**
+ * Why the socket closed for good, rather than to be retried:
+ * - `superseded`: the same person opened too many others on the match.
+ * - `stale`: the site has a new version, which this page is not.
+ * - `failed`: the page could not take a message the match sent, and stopped
+ *   rather than going on from a board it may have left half updated.
+ */
+export type MatchSocketStop = "superseded" | "stale" | "failed";
 
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,

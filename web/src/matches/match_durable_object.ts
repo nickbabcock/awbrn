@@ -6,42 +6,65 @@ import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
-  asReviewRequest,
   initialMatchConnectionMessages,
+  MATCH_SOCKET_STALE,
+  MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
   normalizeCaughtError,
   ok,
+  parseReviewRequest,
+  reviewAnswer,
+  reviewRefusal,
   type MatchGameState,
   type MatchResult,
   type WasmActionResponse,
 } from "./match_protocol";
 import { matchSetupSchema } from "./schemas";
 import type { MatchCreateResponse, MatchSetup } from "./schemas";
-import type { ReviewRequest } from "./match_protocol";
+import type {
+  ReviewRequest,
+  ReviewSummariesMessage,
+  ReviewSummariesRequest,
+} from "./match_protocol";
+import { SeatSummaries } from "./seat_summaries.ts";
 import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { matchResults, matches } from "#/db/global.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
+import { resolveActor } from "#/auth/actor.server.ts";
+import { matchViewAnyGrant } from "./match_authz.ts";
+import { canViewMatch } from "./match_visibility.ts";
 import { ownedSlotIndices, selectOwnedPerspectiveSlot } from "./hotseat.ts";
 import { matchResultRows } from "./match_completion.ts";
 import { uploadMatchReplay } from "./replay_archive.ts";
-import { requireRateLimit } from "#/rate_limit.ts";
 import { getMatchmakerStub } from "#/matchmaking/matchmaker_service.ts";
 import { getRatingsStub } from "#/matchmaking/ratings_service.ts";
 import {
   advanceClockProgress,
   commandEndsTurn,
   commandLeavesMatch,
+  isSameClock,
   readClockProgress,
   startClockProgress,
 } from "./match_clock.ts";
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
+import { BUILD_ID, BUILD_ID_PARAM, isSameBuild } from "#/build_id.ts";
 
 interface WebSocketAttachment {
   userId: string;
   slotIndex: number | null;
+  /** When the socket was opened, so a person's oldest can be told apart. */
+  openedAt: number;
+  /**
+   * The boundary this socket last read the match's past at, or `null` while
+   * it reads the match as it stands. Whether its next question is a step is
+   * asked from here, not from wherever another viewer left the review.
+   */
+  reviewIndex: number | null;
+  /** The build that accepted the socket, or `null` for one from before builds were kept. */
+  buildId: string | null;
 }
 
 type MatchEvent =
@@ -90,6 +113,13 @@ function clockActionFromPayload(payload: unknown, at: number): ClockAction | nul
  * next wake, which `nextWakeAt` asks for.
  */
 const MAX_AI_TURNS_PER_WAKE = 16;
+
+/**
+ * The most sockets one person keeps open on one match: enough for a few tabs.
+ * Every socket is answered on each broadcast and hibernates with the match,
+ * so a person who keeps opening more has their oldest closed.
+ */
+const MAX_SOCKETS_PER_USER = 4;
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -172,11 +202,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * One cursor serves every viewer. The position it holds is the true board,
    * which each answer is projected from for the viewer who asked, so two
    * people reading different moments never see each other's view and never
-   * cost more than the boundaries between them. It is built the first time
-   * somebody asks to read the past and is not built at all for a match nobody
-   * does.
+   * cost more than the boundaries between them. Where each viewer stands is
+   * their socket's own, so a step is one from where they stand. It is built
+   * the first time somebody asks to read the past and is not built at all for
+   * a match nobody does.
    */
   private review: WasmMatchReview | null = null;
+  /**
+   * Each seat's log lines said so far, for the review they were read from: a
+   * review rebuilt from the log starts them over.
+   */
+  private seatSummaries: SeatSummaries | null = null;
   /** Memo of the derived clock. `undefined` until a turn boundary is read. */
   private clock: MatchClockState | null | undefined = undefined;
   /**
@@ -195,6 +231,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * published turn, decide, and write over each other.
    */
   private publishing: Promise<void> = Promise.resolve();
+  /** The build this host runs, which a page has to match to be answered. */
+  private buildId = BUILD_ID;
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -202,27 +240,32 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
     });
+    this.closeStaleSockets();
+  }
+
+  /**
+   * A socket stays open while the object sleeps through a deploy, so one
+   * accepted by another build wakes here: it is told to reload before it
+   * hears anything in this build's shape.
+   */
+  private closeStaleSockets(): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.isStale(ws)) closeStale(ws);
+    }
+  }
+
+  private isStale(ws: WebSocket): boolean {
+    return !isSameBuild(this.buildId, deserializeAttachment(ws).buildId);
   }
 
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") === "websocket") {
+      // The worker has already limited this user's upgrades, before it
+      // looked the match up, so a limit reached here cannot say whether a
+      // match somebody may not watch exists.
       const session = await getRequestSession(request);
       if (!session) {
         return new Response("Unauthorized", { status: 401 });
-      }
-
-      try {
-        await Promise.all([
-          requireRateLimit(this.env.WS_UPGRADE_RATE_LIMITER, `user:${session.user.id}`, 10),
-          requireRateLimit(
-            this.env.WS_UPGRADE_RATE_LIMITER,
-            `match:${this.ctx.id.toString()}:user:${session.user.id}`,
-            10,
-          ),
-        ]);
-      } catch (response) {
-        if (response instanceof Response) return response;
-        throw response;
       }
 
       const setup = this.readSetupEvent();
@@ -230,7 +273,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return new Response("Match not initialized", { status: 503 });
       }
 
-      const response = this.handleWebSocketUpgrade(session.user.id, setup);
+      const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
+      if (response.status !== 101) {
+        // A refused upgrade costs the match nothing more.
+        return response;
+      }
       // Settle in the background because the event log is durable: an
       // unwritten result is retried, and a clock that ran out while the match
       // was asleep is enforced before anyone plays on.
@@ -241,13 +288,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const { slotIndex } = deserializeAttachment(ws);
-    const game = this.loadGame();
-    if (game === null) {
-      sendJson(ws, { type: "error", message: "match not initialized" });
+    if (this.isStale(ws)) {
+      closeStale(ws);
       return;
     }
-
+    const { slotIndex } = deserializeAttachment(ws);
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -258,15 +303,29 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
 
     // A question about the match's past is not an order, so it is open to
-    // somebody watching as well as to somebody playing.
-    const reviewRequest = asReviewRequest(command);
-    if (reviewRequest) {
+    // somebody watching as well as to somebody playing. It is refused as the
+    // question it was, never as a failed order: the page reads an untied
+    // error as its own move refused, and undoes it.
+    const question = parseReviewRequest(command);
+    const game = this.loadGame();
+    if (game === null) {
+      sendJson(
+        ws,
+        question
+          ? reviewRefusal(question, slotIndex, "refused")
+          : { type: "error", message: "match not initialized" },
+      );
+      return;
+    }
+    if (question) {
       const reviewSetup = this.readSetupEvent();
-      if (!reviewSetup) {
-        sendJson(ws, { type: "error", message: "match not initialized" });
-        return;
+      if (question.request === null) {
+        sendJson(ws, reviewRefusal(question, slotIndex, "failed", "invalid review request"));
+      } else if (!reviewSetup) {
+        sendJson(ws, reviewRefusal(question, slotIndex, "refused"));
+      } else {
+        this.handleReviewRequest(ws, question.request, reviewSetup, game, slotIndex);
       }
-      this.handleReviewRequest(ws, reviewRequest, reviewSetup, slotIndex);
       return;
     }
 
@@ -296,6 +355,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return;
       }
 
+      // The clock as the order found it, so it is sent on only if the order
+      // moved it.
+      const clockBefore = this.clockState(setup, game);
       // The engine validates the command it is given; the cast marks the edge
       // where a websocket message stops being untrusted text.
       const response = game.process_action(slotIndex, command as GameCommand);
@@ -306,7 +368,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         throw error;
       }
       this.broadcastActionResponse(response, setup, game);
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clockBefore);
       this.playPendingAiTurns(setup, game);
       // The badge that counts a player's waiting matches reads the global
       // database, and nothing here waits on that read, so the publish stays
@@ -371,15 +433,35 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
   }
 
-  private handleWebSocketUpgrade(userId: string, setup: MatchSetup): Response {
-    const game = this.loadGame();
-    if (game === null) {
-      return new Response("Match not initialized", { status: 503 });
+  private async handleWebSocketUpgrade(
+    request: Request,
+    userId: string,
+    setup: MatchSetup,
+  ): Promise<Response> {
+    const ownedSlots = ownedSlotIndices(setup, userId);
+    // The same answer the match's page gives somebody who may not read it,
+    // so a refusal does not say that the match exists.
+    if (ownedSlots.length === 0 && !(await this.mayWatch(request, userId, setup))) {
+      return new Response("match not found", { status: 404 });
     }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-    const ownedSlots = ownedSlotIndices(setup, userId);
+    // A page from another build would misread what this one sends. It is
+    // told so with a close code it can read, which a refused upgrade would
+    // not carry, and sent nothing else. After a deploy every open tab is
+    // such a page, so it is told before the match is loaded for it.
+    const pageBuild = new URL(request.url).searchParams.get(BUILD_ID_PARAM);
+    if (!isSameBuild(this.buildId, pageBuild)) {
+      server.accept();
+      server.close(MATCH_SOCKET_STALE, "a new version of the site is out");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    const game = this.loadGame();
+    if (game === null) {
+      return new Response("Match not initialized", { status: 503 });
+    }
     let playerSlotIndex: number | null = null;
     let gameState: MatchGameState | null = null;
     let spectatorNotice: Parameters<typeof initialMatchConnectionMessages>[3] = null;
@@ -388,8 +470,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       playerSlotIndex = this.resolveConnectionSlot(game, ownedSlots);
       if (playerSlotIndex !== null) {
         gameState = game.playerGameState(playerSlotIndex);
-      } else {
+      } else if (game.showsWatchers()) {
         gameState = game.spectatorGameState().gameState;
+      } else {
+        // A match that shows a watcher nothing sends them the map alone, and
+        // says why once, rather than with every action.
+        spectatorNotice = { type: "spectatorNotice", fogActive: true };
       }
     } catch (error) {
       const failure = normalizeCaughtError(error);
@@ -403,12 +489,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return new Response(failure.error.message, { status: failure.error.httpStatus });
     }
 
-    if (playerSlotIndex === null && gameState === null && setup.fogEnabled) {
-      spectatorNotice = { type: "spectatorNotice", fogActive: true };
-    }
-
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId, slotIndex: playerSlotIndex });
+    server.serializeAttachment({
+      userId,
+      slotIndex: playerSlotIndex,
+      openedAt: Date.now(),
+      reviewIndex: null,
+      buildId: this.buildId,
+    } satisfies WebSocketAttachment);
     for (const message of initialMatchConnectionMessages(
       setup,
       playerSlotIndex,
@@ -421,7 +509,63 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (clock) {
       sendJson(server, matchClockMessage(clock));
     }
+    this.closeExcessSockets(userId, server);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Close a person's oldest sockets on the match beyond
+   * {@link MAX_SOCKETS_PER_USER}, keeping `newest`, the one they just opened.
+   */
+  private closeExcessSockets(userId: string, newest: WebSocket): void {
+    const older = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws !== newest)
+      .map((ws) => ({ ws, attachment: deserializeAttachment(ws) }))
+      .filter(({ attachment }) => attachment.userId === userId)
+      .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
+    for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS_PER_USER - 1)))) {
+      try {
+        ws.close(MATCH_SOCKET_SUPERSEDED, "opened in too many places");
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  /**
+   * Whether somebody who holds no seat may watch, under the rule the match's
+   * page is read by: an open match, the invite link's join slug, the match's
+   * creator, or a moderator.
+   */
+  private async mayWatch(request: Request, userId: string, setup: MatchSetup): Promise<boolean> {
+    const row = await drizzleD1(this.env.DB)
+      .select({
+        isPrivate: matches.isPrivate,
+        joinSlug: matches.joinSlug,
+        phase: matches.phase,
+        pool: matches.pool,
+        creatorUserId: matches.creatorUserId,
+      })
+      .from(matches)
+      .where(eq(matches.id, setup.matchId))
+      .get();
+    if (!row) {
+      return false;
+    }
+    const match = {
+      ...row,
+      pool: row.pool ?? null,
+      joinSlug: row.joinSlug ?? null,
+      participants: setup.players.map((player) => ({ userId: player.userId ?? null })),
+    };
+    const joinSlug = new URL(request.url).searchParams.get("join");
+    if (canViewMatch(match, userId, joinSlug, null)) {
+      return true;
+    }
+    // Only a moderator's grant is left, and it is read from the database
+    // rather than from a session cookie that may have outlived the role.
+    return matchViewAnyGrant(await resolveActor(request)) !== null;
   }
 
   private resolveConnectionSlot(game: WasmMatch, ownedSlots: number[]): number | null {
@@ -443,34 +587,120 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     ws: WebSocket,
     request: ReviewRequest,
     setup: MatchSetup,
+    game: WasmMatch,
     slotIndex: number | null,
   ): void {
+    if (slotIndex === null && !game.showsWatchers()) {
+      // Somebody holding no seat in a match that shows watchers nothing was
+      // shown no board, so there is no earlier one to show them, nor anything
+      // their log could say; nor who acted when. The review refuses them by
+      // the same rule, outline, seek and log alike; this answers first, so
+      // the match is not rebuilt to say so.
+      sendJson(ws, reviewRefusal(request, null, "refused"));
+      return;
+    }
     const review = this.loadReview(setup);
     if (review === null) {
-      sendJson(ws, { type: "error", message: "this match cannot be reviewed" });
+      sendJson(ws, reviewRefusal(request, slotIndex, "refused"));
       return;
     }
 
     try {
+      if (!review.mayRead(slotIndex)) {
+        sendJson(ws, reviewRefusal(request, slotIndex, "refused"));
+        return;
+      }
       if (request.type === "reviewOutline") {
-        sendJson(ws, { type: "reviewOutline", ...review.outline() });
+        const outline = review.outline(slotIndex);
+        sendJson(
+          ws,
+          outline
+            ? { type: "reviewOutline", ...outline }
+            : reviewRefusal(request, slotIndex, "refused"),
+        );
+        return;
+      }
+      if (request.type === "reviewSummaries") {
+        sendJson(ws, this.reviewSummaries(review, request, slotIndex));
         return;
       }
       const latest = review.latestIndex();
       const index = request.index === null ? latest : Math.min(request.index, latest);
-      sendJson(ws, { type: "reviewState", ...review.seek(index, slotIndex) });
+      const attachment = deserializeAttachment(ws);
+      const from = attachment.reviewIndex ?? latest;
+      const state = review.seek(from, index, slotIndex);
+      if (state) {
+        // Asked for the end, the viewer is back on the match as it stands,
+        // wherever that end is when they next ask.
+        ws.serializeAttachment({
+          ...attachment,
+          reviewIndex: request.index === null ? null : state.index,
+        } satisfies WebSocketAttachment);
+      }
+      sendJson(
+        ws,
+        state ? reviewAnswer(state, request.seek) : reviewRefusal(request, slotIndex, "refused"),
+      );
     } catch (error) {
       // A cursor that could not answer is a cursor that may have stopped
       // part-way through a rebuild. Drop it rather than answering the next
       // question from a position nothing put it in.
-      this.review = null;
+      this.dropReview();
       const failure = normalizeCaughtError(error);
       console.error("Failed to answer a match review request:", {
         matchId: setup.matchId,
         request,
         error: failure.error,
       });
-      sendJson(ws, { type: "error", message: failure.error.message });
+      sendJson(ws, reviewRefusal(request, slotIndex, "failed", failure.error.message));
+    }
+  }
+
+  /**
+   * What the asking seat's log says of a run of actions, read from that
+   * seat's own projection alone. `slotIndex` is the seat the connection was
+   * given when it signed in; the request names none. Somebody holding no seat
+   * is answered from the board an open match shows everyone, each unit's
+   * owner left for the page to name; a fogged match shows them none, and they
+   * are told nothing.
+   */
+  private reviewSummaries(
+    review: WasmMatchReview,
+    request: ReviewSummariesRequest,
+    slotIndex: number | null,
+  ): ReviewSummariesMessage {
+    const { first, last } = request;
+    if (this.seatSummaries?.review !== review) {
+      this.seatSummaries = new SeatSummaries(review);
+    }
+    try {
+      const said = this.seatSummaries.read(slotIndex, first, last);
+      return said === null
+        ? { type: "reviewSummaries", slotIndex, outcome: "withheld" }
+        : { type: "reviewSummaries", slotIndex, outcome: "said", ...said };
+    } catch (error) {
+      // The run is replayed on a copy, so the review a viewer reads from is
+      // untouched and stays. The page is told the run failed, which it does
+      // not ask again, rather than an error it would take for its own move.
+      console.error("Failed to say a seat's log lines:", { slotIndex, first, last, error });
+      return { type: "reviewSummaries", slotIndex, outcome: "failed" };
+    }
+  }
+
+  /**
+   * Let the review cursor go, and the lines read from it, freeing what the
+   * engine holds for it now rather than whenever it is collected.
+   */
+  private dropReview(): void {
+    const review = this.review;
+    this.review = null;
+    this.seatSummaries = null;
+    try {
+      review?.free();
+    } catch (error) {
+      // Nothing reads it again, so a cursor the engine could not free is
+      // left to be collected.
+      console.error("Failed to free a match review:", error);
     }
   }
 
@@ -519,7 +749,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     this.clock = undefined;
     // The cursor may have taken an action the log did not keep. It is built
     // again from the log by the next viewer who asks to read the match.
-    this.review = null;
+    this.dropReview();
     // An append that failed may have left the running total ahead of the log.
     this.clockProgress = undefined;
     try {
@@ -529,19 +759,40 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
   }
 
+  /**
+   * Send everyone connected what they are shown of one action: a seat its
+   * own update, and somebody holding no seat the spectator state, which a
+   * match that shows watchers nothing does not have.
+   *
+   * Each message is written out once, however many sockets it goes to.
+   */
   private broadcastActionResponse(
     response: WasmActionResponse,
     setup: MatchSetup,
     game: WasmMatch,
   ): void {
     const activePlayerSlot = Object.values(response.playerMessagesBySlot)[0]?.activePlayerSlot;
+    const spectatorText = response.spectatorMessage
+      ? JSON.stringify(response.spectatorMessage)
+      : null;
+    const seatTexts = new Map<number, string | null>();
+    const seatText = (slotIndex: number): string | null => {
+      let text = seatTexts.get(slotIndex);
+      if (text === undefined) {
+        const message = response.playerMessagesBySlot[String(slotIndex)];
+        text = message ? JSON.stringify(message) : null;
+        seatTexts.set(slotIndex, text);
+      }
+      return text;
+    };
 
     for (const target of this.ctx.getWebSockets()) {
       try {
-        const { userId, slotIndex } = deserializeAttachment(target);
+        const attachment = deserializeAttachment(target);
+        const { userId, slotIndex } = attachment;
         if (slotIndex === null) {
-          if (response.spectatorMessage) {
-            sendJson(target, response.spectatorMessage);
+          if (spectatorText !== null) {
+            target.send(spectatorText);
           }
           continue;
         }
@@ -552,7 +803,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           ownedSlots.includes(activePlayerSlot) &&
           activePlayerSlot !== slotIndex
         ) {
-          target.serializeAttachment({ userId, slotIndex: activePlayerSlot });
+          // The seat handed to opens on its live board, read from nowhere.
+          target.serializeAttachment({
+            ...attachment,
+            slotIndex: activePlayerSlot,
+            reviewIndex: null,
+          } satisfies WebSocketAttachment);
           for (const message of initialMatchConnectionMessages(
             setup,
             activePlayerSlot,
@@ -563,9 +819,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           continue;
         }
 
-        const message = response.playerMessagesBySlot[String(slotIndex)];
-        if (message) {
-          sendJson(target, message);
+        const text = seatText(slotIndex);
+        if (text !== null) {
+          target.send(text);
         }
       } catch {
         // Ignore closed connections.
@@ -680,7 +936,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
       timedOut.push(clock.activeSlot);
       this.broadcastActionResponse(response, setup, game);
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clock);
     }
 
     return timedOut;
@@ -704,6 +960,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return true;
       }
 
+      const clockBefore = this.clockState(setup, game);
       let actions;
       try {
         actions = game.runAiTurn(slot).actions;
@@ -734,7 +991,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         }
         this.broadcastActionResponse(action, setup, game);
       }
-      this.broadcastClock(setup, game);
+      this.broadcastClock(setup, game, clockBefore);
     }
 
     return true;
@@ -841,19 +1098,21 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     return progress;
   }
 
-  /** Tell everyone watching how much time the seats have left. */
-  private broadcastClock(setup: MatchSetup, game: WasmMatch): void {
+  /**
+   * Tell everyone watching how much time the seats have left: send every
+   * connection the clock, unless it still reads as it did `before`.
+   *
+   * An order that leaves the turn open does not move the clock, and every
+   * connection already has it, so it is not sent again. Sent anyway, it would
+   * tell somebody watching a fogged match each time a seat acted, which is
+   * what the match keeps from them.
+   */
+  private broadcastClock(setup: MatchSetup, game: WasmMatch, before: MatchClockState | null): void {
     const clock = this.clockState(setup, game);
-    if (clock === null) {
+    if (clock === null || (before !== null && isSameClock(before, clock))) {
       return;
     }
-    for (const target of this.ctx.getWebSockets()) {
-      try {
-        sendJson(target, matchClockMessage(clock));
-      } catch {
-        // Ignore closed connections.
-      }
-    }
+    sendToAll(this.ctx.getWebSockets(), JSON.stringify(matchClockMessage(clock)));
   }
 
   /** When the setup event was written, which is when the first turn opened. */
@@ -1084,13 +1343,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
   /** Tell every open socket the match is over and how it ended. */
   private broadcastMatchOver(results: MatchResults): void {
-    for (const target of this.ctx.getWebSockets()) {
-      try {
-        sendJson(target, { type: "matchOver", results });
-      } catch {
-        // Ignore closed connections.
-      }
-    }
+    sendToAll(this.ctx.getWebSockets(), JSON.stringify({ type: "matchOver", results }));
   }
 
   /** Persist a result without reporting database errors to the player. */
@@ -1127,7 +1380,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         this.review.append(event.payload);
       } catch (error) {
         console.error("Failed to record an action for review:", error);
-        this.review = null;
+        this.dropReview();
       }
     }
 
@@ -1186,7 +1439,18 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
   return {
     userId: typeof value?.userId === "string" ? value.userId : "unknown",
     slotIndex: typeof value?.slotIndex === "number" ? value.slotIndex : null,
+    openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
+    reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
+    buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+function closeStale(ws: WebSocket): void {
+  try {
+    ws.close(MATCH_SOCKET_STALE, "a new version of the site is out");
+  } catch {
+    // Already closed.
+  }
 }
 
 function isTimeoutCommand(command: unknown): boolean {
@@ -1200,4 +1464,15 @@ function isTimeoutCommand(command: unknown): boolean {
 
 function sendJson(ws: WebSocket, message: unknown): void {
   ws.send(JSON.stringify(message));
+}
+
+/** Send every socket the same text, skipping one that has closed. */
+function sendToAll(targets: Iterable<WebSocket>, text: string): void {
+  for (const target of targets) {
+    try {
+      target.send(text);
+    } catch {
+      // Ignore closed connections.
+    }
+  }
 }

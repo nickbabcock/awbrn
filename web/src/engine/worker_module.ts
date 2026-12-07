@@ -1,26 +1,28 @@
-import init, {
-  battle_catalog,
-  battle_forecast,
-  move_planner_players,
-  editorPalette,
-  type BattleCatalog,
-  type BattleForecastResponse,
-  type BattleRequestWire,
-  type CanvasDisplay,
-  type Dismissal,
-  type EditorCommand,
-  type EditorPalette,
-  type GameEvent,
-  type MovePlannerSetup,
-  type MovePlannerSummary,
-  type TextureKey,
+import type {
+  BattleCatalog,
+  BattleForecastResponse,
+  BattleRequestWire,
   BevyApp,
+  CanvasDisplay,
+  CanvasSize,
+  Dismissal,
+  EditorCommand,
+  EditorPalette,
+  LiveFeedReport,
+  MatchPlayers,
+  MovePlannerSetup,
+  MovePlannerSummary,
+  ReplaySpeed,
+  TextureKey,
+  Tile,
 } from "#/wasm/awbrn_wasm.js";
 import type { ObservedTransition } from "#/wasm/awbrn_server.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import wasmPath from "#/wasm/awbrn_wasm_bg.wasm?url";
+import { boardCommands } from "./board_commands.ts";
+import { EventPost, type BoardNews } from "./event_post.ts";
 import { resolveGameAssets } from "./resolve_game_assets";
 import { proxy } from "comlink";
+import type { ProxyMarked } from "comlink";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import {
   SharedCanvasEventAction,
@@ -30,18 +32,17 @@ import {
   SharedCanvasWheelDeltaMode,
   type SharedCanvasInputConfig,
 } from "#/canvas_courier/index.ts";
-
-const initialized = init({ module_or_path: wasmPath });
-
-export type GameDisplay = CanvasDisplay;
+import { assertNodeLayout } from "./render/draw_list/protocol.ts";
+import { engine, selectBuild as selectEngineBuild } from "./render/engine_loader.ts";
+import type { EngineBuild } from "./render/engine_loader.ts";
+import { FrameLoop } from "./render/frame_loop.ts";
+import type { FrameTimingSummary } from "./render/frame_timings.ts";
+import type { ParityControl } from "./render/parity/control.ts";
+import { PixiBackend } from "./render/pixi/backend.ts";
+import { loadSheets, settleSheets } from "./render/pixi/sheet_loader.ts";
 
 /** Where each luck roll of a planner attack lands in its range. */
 export type PlannerLuck = "low" | "average" | "high";
-
-export interface LiveMatchPlayer {
-  playerId: number;
-  factionId: number;
-}
 
 /** A point on the board canvas, in CSS pixels from its top-left corner. */
 export interface CanvasPoint {
@@ -49,23 +50,25 @@ export interface CanvasPoint {
   y: number;
 }
 
-/** A tile on the map grid, from the top-left tile. */
-export interface BoardTile {
-  x: number;
-  y: number;
-}
-
-/** An sRGB color as CSS `rgba()` reads it: channels 0 to 255, alpha 0 to 1. */
-export interface BoardColor {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
-}
-
+/**
+ * The game in the worker. A command settles once the engine has taken it:
+ * after the update that read it, with the page told what that update said.
+ * One that draws at once settles after that frame; a load settles once the
+ * board is asked for, and is refused for a `generation` not newer than every
+ * board asked for before. As the engine takes it the page is told so, in
+ * order with the events (see {@link EventPost}), and the board says the
+ * load's `generation` back as it opens (a `BoardOpened` event), with every
+ * event of it; a match's moves and the page's preferences settle as they
+ * are handed over. A paused or hidden
+ * board takes no update, so its commands wait for one, and a board whose
+ * canvas is detached holds them until a canvas is attached again. A command
+ * still waiting when its runner is disposed, as when the viewer goes to a
+ * page with no board, never settles: the worker is ended, and nothing
+ * answers the calls it held.
+ */
 export interface GameInstance {
-  newReplay: (source: File | FileSystemFileHandle | Uint8Array) => Promise<void>;
-  loadMovePlanner: (data: Uint8Array, setup: MovePlannerSetup) => Promise<void>;
+  newReplay: (bytes: Uint8Array, generation: number) => Promise<void>;
+  loadMovePlanner: (data: Uint8Array, setup: MovePlannerSetup, generation: number) => Promise<void>;
   plannerOrder: (command: PlayerCommand) => Promise<void>;
   plannerSetPreviewedPlayer: (playerId: number | null) => Promise<void>;
   plannerUndo: () => Promise<void>;
@@ -76,55 +79,107 @@ export interface GameInstance {
   plannerSetAfterStrikes: (on: boolean) => Promise<void>;
   plannerSetLuck: (luck: PlannerLuck) => Promise<void>;
   setReplayViewpoint: (playerId: number | null, followsActivePlayer: boolean) => Promise<void>;
-  loadMapPreview: (mapId: number) => Promise<void>;
-  loadMatchMap: (map: AwbrnMapDocument) => Promise<void>;
+  loadMapPreview: (mapId: number, generation: number) => Promise<void>;
+  leaveMatchBoard: (generation: number) => Promise<void>;
+  loadMatchMap: (
+    map: AwbrnMapDocument,
+    players: MatchPlayers,
+    isUnseen: boolean,
+    generation: number,
+  ) => Promise<void>;
   loadLiveMatch: (
     map: AwbrnMapDocument,
-    players: LiveMatchPlayer[],
+    players: MatchPlayers,
     observation: unknown,
+    matchId: string,
+    index: number,
+    keepView: boolean,
+    generation: number,
   ) => Promise<void>;
-  applyLiveTransition: (transition: ObservedTransition) => Promise<void>;
+  /**
+   * Hand over `matchId`'s action numbered `index`, which the engine plays on
+   * that match's board for the viewer it was shown to, once, in order.
+   */
+  applyLiveTransition: (
+    matchId: string,
+    index: number,
+    transition: ObservedTransition,
+  ) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
-  dismissUnitAction: (how: Dismissal) => Promise<void>;
+  /**
+   * Let go of the orders. Settles true when the engine kept them open: the
+   * page may show again orders it put away at once.
+   */
+  dismissUnitAction: (how: Dismissal) => Promise<boolean>;
   highlightUnitAction: (index: number | null) => Promise<void>;
   rejectPendingCommand: () => Promise<void>;
-  enterBoardReview: () => Promise<void>;
-  exitBoardReview: () => Promise<void>;
-  applyReviewState: (transition: unknown) => Promise<void>;
+  /** The steps of a reading of the board the page numbered `ticket`, in order. */
+  reviewEnter: (ticket: number) => Promise<void>;
+  reviewShow: (ticket: number, transition: unknown) => Promise<void>;
+  /** The last step forward of a reading, played out, and then the board back to play. */
+  reviewLand: (ticket: number, transition: unknown) => Promise<void>;
+  reviewExit: (ticket: number) => Promise<void>;
   replayStep: (delta: number) => Promise<void>;
   replayStepTurn: (delta: number) => Promise<void>;
   replaySeek: (index: number) => Promise<void>;
   replayJump: (index: number) => Promise<void>;
   replaySeekEnd: () => Promise<void>;
-  zoomBy: (factor: number, anchor?: CanvasPoint) => Promise<void>;
+  replaySetPlaying: (playing: boolean) => Promise<void>;
+  replaySetSpeed: (speed: ReplaySpeed) => Promise<void>;
+  zoomStep: (steps: number, anchor?: CanvasPoint) => Promise<void>;
   fitBoard: () => Promise<void>;
-  zoomTo: (scale: number, tile?: BoardTile) => Promise<void>;
   restoreView: () => Promise<void>;
   openView: (scale: number) => Promise<void>;
-  centerOn: (tile: BoardTile, ease: boolean) => Promise<void>;
+  centerOn: (tile: Tile, ease: boolean) => Promise<void>;
   setReducedMotion: (reduced: boolean) => Promise<void>;
-  setClearColor: (color: BoardColor) => Promise<void>;
-  openEditor: (map: AwbrnMapDocument) => Promise<void>;
-  openBlankEditor: (width: number, height: number) => Promise<void>;
-  editorCommand: (command: EditorCommand) => Promise<void>;
-  readEditorDocument: (name: string, author: string) => Promise<AwbrnMapDocument>;
+  setCoarsePointer: (coarse: boolean) => Promise<void>;
+  setBoardCover: (bottom: number) => Promise<void>;
+  openEditor: (map: AwbrnMapDocument, generation: number) => Promise<void>;
+  openBlankEditor: (width: number, height: number, generation: number) => Promise<void>;
+  editorCommand: (command: EditorCommand, ticket: number) => Promise<void>;
+  readEditorDocument: (name: string, author: string, ticket: number) => Promise<AwbrnMapDocument>;
+  /**
+   * Frame stepping and frame timings, for tools that drive the page rather
+   * than for the page: the same handle each call, which a caller keeps.
+   */
+  debug: () => Promise<DebugTools & ProxyMarked>;
+  /**
+   * Comparing Bevy's frames with Pixi's, when both draw
+   * (`?renderer=compare`); null when only one renderer draws.
+   */
+  parity: () => Promise<(ParityControl & ProxyMarked) | null>;
+}
+
+/** Frame stepping and frame timings, for looking at frames closely. */
+export interface DebugTools {
+  /**
+   * Pauses, fixes the frame time (a 60th of a second unless given), and draws
+   * `count` frames, one per animation frame, each moving the clock on by it.
+   * Any other frame drawn while paused, such as a jump's, moves it on by the
+   * same, until `resume`.
+   */
+  stepFrames(count: number, options?: { frameTime?: number }): Promise<void>;
+  /** Runs again, on the real clock, after `stepFrames`. */
+  resume(): Promise<void>;
+  /** How long recent frames took to update and to draw. */
+  timings(): Promise<FrameTimingSummary>;
+  /**
+   * Where the live board stands: being read or not, the action the live
+   * board in play stands at, and the moves held for each match and viewer.
+   */
+  liveFeed(): Promise<LiveFeedReport>;
 }
 
 /**
- * The bytes of an archive, whichever way it arrived.
- *
- * A file the reader picked and a file the page fetched are the same archive to
- * the engine, so the difference is settled here rather than in a second entry
- * point beside the first.
+ * The canvases a game draws to, by the renderer that draws them: Pixi's,
+ * which draws the engine's draw list; Bevy's, which needs the build with its
+ * renderer; or both, the same size in device pixels, to compare.
  */
-async function replayBytes(source: File | FileSystemFileHandle | Uint8Array): Promise<Uint8Array> {
-  if (source instanceof Uint8Array) {
-    return source;
-  }
-  const file = source instanceof FileSystemFileHandle ? await source.getFile() : source;
-  return new Uint8Array(await file.arrayBuffer());
-}
+export type GameSurfaces =
+  | { mode: "pixi"; pixi: OffscreenCanvas }
+  | { mode: "bevy"; bevy: OffscreenCanvas }
+  | { mode: "compare"; pixi: OffscreenCanvas; bevy: OffscreenCanvas };
 
 class WorkerInputBridge {
   private readonly reader: SharedCanvasInputReader;
@@ -133,6 +188,7 @@ class WorkerInputBridge {
   constructor(
     config: SharedCanvasInputConfig,
     private readonly app: BevyApp,
+    private readonly onResize: (size: CanvasSize) => void,
   ) {
     this.reader = new SharedCanvasInputReader(config);
   }
@@ -199,11 +255,15 @@ class WorkerInputBridge {
           }
           return;
         case SharedCanvasEventType.Resize:
-          this.app.resize({
-            width: event.width,
-            height: event.height,
-            scaleFactor: event.scaleFactor,
-          });
+          {
+            const size = {
+              width: event.width,
+              height: event.height,
+              scaleFactor: event.scaleFactor,
+            };
+            this.app.resize(size);
+            this.onResize(size);
+          }
           return;
         case SharedCanvasEventType.Visibility:
           this.paused = event.action === SharedCanvasEventAction.Hidden;
@@ -231,8 +291,32 @@ class WorkerInputBridge {
 export const forecastBattle = async (
   request: BattleRequestWire,
 ): Promise<BattleForecastResponse> => {
-  await initialized;
-  return battle_forecast(request);
+  return (await engine()).glue.battle_forecast(request);
+};
+
+/** The name, game and players of a move planner file. */
+export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSummary> => {
+  return (await engine()).glue.move_planner_players(data);
+};
+
+/**
+ * A match's map as a smallmap, as a PNG, with each seat's holdings in the
+ * army it sat in. A top-level export: the picture needs the match, not a
+ * board.
+ *
+ * The engine draws the pixels and the browser encodes them, so the engine
+ * carries no image encoder.
+ */
+export const drawSeatedSmallMap = async (
+  map: AwbrnMapDocument,
+  players: MatchPlayers,
+): Promise<Blob> => {
+  const pixels = (await engine()).glue.seated_small_map(map, players);
+  const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("No 2D canvas to draw the minimap on.");
+  context.putImageData(pixels, 0, 0);
+  return await canvas.convertToBlob({ type: "image/png" });
 };
 
 /**
@@ -242,15 +326,8 @@ export const forecastBattle = async (
  * the same tables that resolve a shot, so a picker cannot offer a unit the
  * rules lack or disagree with them about what it costs.
  */
-/** The name, game and players of a move planner file. */
-export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSummary> => {
-  await initialized;
-  return move_planner_players(data);
-};
-
 export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
-  await initialized;
-  return battle_catalog();
+  return (await engine()).glue.battle_catalog();
 };
 
 /**
@@ -262,198 +339,178 @@ export const loadBattleCatalog = async (): Promise<BattleCatalog> => {
  * that is named, because that is what the picker has to show.
  */
 export const loadEditorPalette = async (factionCode: string | null): Promise<EditorPalette> => {
-  await initialized;
-  return editorPalette(factionCode);
+  return (await engine()).glue.editorPalette(factionCode);
+};
+
+/**
+ * Loads the engine build that draws with `build`'s renderer. The page asks
+ * before anything else, so the calculator's and the editor's helpers load
+ * the same build as the board.
+ */
+export const selectBuild = async (build: EngineBuild): Promise<void> => {
+  await selectEngineBuild(build);
 };
 
 export const createGame = async (
-  canvas: OffscreenCanvas,
+  surfaces: GameSurfaces,
   display: CanvasDisplay,
   assetPaths: ReadonlyMap<TextureKey, string>,
   inputConfig: SharedCanvasInputConfig,
-  onEvents: (events: GameEvent[]) => void,
+  onEvents: (news: BoardNews) => void,
 ) => {
-  await initialized;
   // The engine needs absolute URLs. Vite gives the assets root-relative paths,
   // so resolving them against this module uses only its origin.
   const assetConfig = resolveGameAssets(assetPaths, import.meta.url);
-  // One update reports its position, roster and day separately. Sent as one
-  // message, the page redraws once for them rather than once for each, which
-  // is what keeps it free to read a drag while the board follows it.
-  let pending: GameEvent[] | null = null;
-  const app = new BevyApp(canvas, display, assetConfig, (event) => {
-    if (pending === null) {
-      pending = [];
-      queueMicrotask(() => {
-        const events = pending!;
-        pending = null;
-        onEvents(events);
-      });
+  // Pixi decodes the sheets and makes its renderer while the engine loads.
+  let sheets: ReturnType<typeof loadSheets> | undefined;
+  // `compared` keeps the drawing buffer, since comparing reads the canvas
+  // after the frame that drew it.
+  const pixiBackend = (canvas: OffscreenCanvas, compared: boolean) =>
+    settleSheets((sheets ??= loadSheets(assetConfig.staticAssetUrls))).then((settled) =>
+      PixiBackend.create({
+        canvas,
+        width: display.width,
+        height: display.height,
+        sheets: settled,
+        preserveDrawingBuffer: compared,
+      }),
+    );
+  const comparing = surfaces.mode === "compare";
+  const [{ build, glue, memory }, pixi, parity] = await Promise.all([
+    engine(),
+    surfaces.mode === "bevy" ? undefined : pixiBackend(surfaces.pixi, comparing),
+    // Only a game that compares loads the comparisons.
+    comparing ? import("./render/parity/control.ts") : undefined,
+  ]);
+  let drawn = surfaces;
+  if (surfaces.mode !== "pixi" && build !== "bevy") {
+    // The page asked for Bevy, but this build has no Bevy renderer: Pixi
+    // draws on the canvas it was given, or alone when comparing.
+    console.warn(`Bevy cannot draw with the ${build} build: Pixi draws instead`);
+    drawn = { mode: "pixi", pixi: surfaces.mode === "compare" ? surfaces.pixi : surfaces.bevy };
+  }
+  const backend =
+    drawn.mode === "bevy" ? undefined : (pixi ?? (await pixiBackend(drawn.pixi, false)));
+  if (backend) assertNodeLayout(glue.drawNodeLayout());
+
+  // With both renderers drawing, their frames can be compared, while the
+  // page shows the board: from its first view until it is put away.
+  const comparison =
+    drawn.mode === "compare" && parity
+      ? parity.compareFrames(parity.canvasParitySource(drawn.bevy, drawn.pixi))
+      : undefined;
+  const events = new EventPost(onEvents);
+  /**
+   * Ask the engine for the board the page numbered `generation`, newer than
+   * any asked for before (the page's mailbox sends them in order). Once it
+   * is taken the page is told, in order with the events, and the comparison
+   * is hidden as the board on screen is put away: a match sent again to
+   * keep its view stays on the page as it reloads.
+   */
+  // The one check the page relies on that a board is asked for in the order
+  // numbered: the runner numbers and sends them in order, so a board out of
+  // it is refused here, to its request, and never reaches the engine (which
+  // drops one too, for a host of its own, in `request_board`).
+  const ask = (generation: number, load: () => void, keepView = false) => {
+    if (!events.isNewest(generation)) {
+      throw new Error(`Board ${generation} was asked for after a newer one`);
     }
-    pending.push(event);
+    load();
+    events.asked(generation);
+    if (!keepView) comparison?.hide();
+  };
+  const app: BevyApp = new glue.BevyApp(
+    drawn.mode === "pixi" ? null : drawn.bevy,
+    display,
+    assetConfig,
+    { drawList: backend !== undefined },
+    (event) => {
+      if (event.type === "BoardView") comparison?.show();
+      events.post(event);
+    },
+  );
+  const inputBridge = new WorkerInputBridge(inputConfig, app, ({ width, height }) =>
+    backend?.resize(width, height),
+  );
+
+  const loop = new FrameLoop({ engine: app, memory, input: inputBridge, presenter: backend });
+  const debug = proxy<DebugTools>({
+    stepFrames: async (count, { frameTime } = {}) => loop.stepFrames(count, frameTime),
+    resume: async () => loop.resume(),
+    timings: async () => loop.timings.summary(),
+    liveFeed: async () => app.live_feed_report(),
   });
-  const inputBridge = new WorkerInputBridge(inputConfig, app);
+  const parityControl = comparison?.attach(loop) ?? null;
+  loop.start();
 
-  // Calls answered by the next frame the engine draws, once it has shown them.
-  let awaitingFrame: (() => void)[] = [];
-  function drawFrame() {
-    app.update();
-    const shown = awaitingFrame;
-    awaitingFrame = [];
-    for (const resolve of shown) resolve();
-  }
-  function update() {
-    inputBridge.drain();
-    if (inputBridge.shouldUpdate()) drawFrame();
-    requestAnimationFrame(update);
-  }
-  // A jump still waiting for its frame was asked for before the move asked
-  // for now, so it is shown first and the move goes from where it landed.
-  function showWaitingJumps() {
-    if (awaitingFrame.length > 0) drawFrame();
-  }
-  requestAnimationFrame(update);
-
+  const commands = boardCommands(app, loop, events);
   return proxy<GameInstance>({
-    newReplay: async (source: File | FileSystemFileHandle | Uint8Array) => {
-      app.new_replay(await replayBytes(source));
+    ...commands,
+    newReplay: async (bytes: Uint8Array, generation: number) => {
+      ask(generation, () => app.new_replay(bytes, generation));
     },
-    loadMovePlanner: async (data: Uint8Array, setup: MovePlannerSetup) => {
-      app.load_move_planner(data, setup);
+    loadMovePlanner: async (data: Uint8Array, setup: MovePlannerSetup, generation: number) => {
+      ask(generation, () => app.load_move_planner(data, setup, generation));
     },
-    plannerOrder: async (command: PlayerCommand) => {
-      app.planner_order(command);
+    loadMapPreview: async (mapId: number, generation: number) => {
+      ask(generation, () => app.preview_map(mapId, generation));
     },
-    plannerSetPreviewedPlayer: async (playerId: number | null) => {
-      app.planner_set_previewed_player(playerId ?? undefined);
+    leaveMatchBoard: async (generation: number) => {
+      ask(generation, () => app.leave_match_board(generation));
+      // Settled as the next update takes it, as a board's command is.
+      await loop.nextFrame();
+      await events.heard();
     },
-    plannerUndo: async () => {
-      app.planner_undo();
-    },
-    plannerRedo: async () => {
-      app.planner_redo();
-    },
-    plannerReset: async () => {
-      app.planner_reset();
-    },
-    plannerSetHp: async (unitId: number, hp: number) => {
-      app.planner_set_hp(unitId, hp);
-    },
-    plannerDeleteUnit: async (unitId: number) => {
-      app.planner_delete_unit(unitId);
-    },
-    plannerSetAfterStrikes: async (on: boolean) => {
-      app.planner_set_after_strikes(on);
-    },
-    plannerSetLuck: async (luck: PlannerLuck) => {
-      app.planner_set_luck(luck);
-    },
-    setReplayViewpoint: async (playerId: number | null, followsActivePlayer: boolean) => {
-      app.set_replay_viewpoint(playerId ?? undefined, followsActivePlayer);
-    },
-    loadMapPreview: async (mapId: number) => {
-      app.preview_map(mapId);
-    },
-    loadMatchMap: async (map: AwbrnMapDocument) => {
-      app.load_match_map(map);
+    loadMatchMap: async (
+      map: AwbrnMapDocument,
+      players: MatchPlayers,
+      isUnseen: boolean,
+      generation: number,
+    ) => {
+      ask(generation, () => app.load_match_map(map, players, isUnseen, generation));
     },
     loadLiveMatch: async (
       map: AwbrnMapDocument,
-      players: LiveMatchPlayer[],
+      players: MatchPlayers,
       observation: unknown,
+      matchId: string,
+      index: number,
+      keepView: boolean,
+      generation: number,
     ) => {
-      app.load_live_match(map, players, observation);
+      ask(
+        generation,
+        () => app.load_live_match(map, players, observation, matchId, index, keepView, generation),
+        keepView,
+      );
     },
-    applyLiveTransition: async (transition: ObservedTransition) => {
-      app.apply_live_transition(transition);
+    applyLiveTransition: async (matchId: string, index: number, transition: ObservedTransition) => {
+      app.apply_live_transition(matchId, index, transition);
     },
-    setPlayerDisplayFaction: async (playerId: number, factionId: number | null) => {
-      app.set_player_display_faction(playerId, factionId);
+    reviewShow: async (ticket: number, transition: unknown) => {
+      app.review_show(ticket, transition);
     },
-    chooseUnitAction: async (index: number) => {
-      app.choose_unit_action(index);
-      app.update();
-    },
-    dismissUnitAction: async (how: Dismissal) => {
-      app.dismiss_unit_action(how);
-      app.update();
-    },
-    highlightUnitAction: async (index: number | null) => {
-      app.highlight_unit_action(index ?? undefined);
-      app.update();
-    },
-    rejectPendingCommand: async () => {
-      app.reject_pending_command();
-      app.update();
-    },
-    enterBoardReview: async () => {
-      app.enter_board_review();
-      app.update();
-    },
-    exitBoardReview: async () => {
-      app.exit_board_review();
-      app.update();
-    },
-    applyReviewState: async (transition: unknown) => {
-      app.apply_review_state(transition);
-    },
-    replayStep: async (delta: number) => {
-      showWaitingJumps();
-      app.replay_step(delta);
-    },
-    replayStepTurn: async (delta: number) => {
-      showWaitingJumps();
-      app.replay_step_turn(delta);
-    },
-    replaySeek: async (index: number) => {
-      showWaitingJumps();
-      app.replay_seek(index);
-    },
-    replayJump: (index: number) => {
-      app.replay_jump(index);
-      return new Promise<void>((resolve) => awaitingFrame.push(resolve));
-    },
-    replaySeekEnd: async () => {
-      showWaitingJumps();
-      app.replay_seek_end();
-    },
-    zoomBy: async (factor: number, anchor?: CanvasPoint) => {
-      app.zoom_by(factor, anchor?.x, anchor?.y);
-    },
-    fitBoard: async () => {
-      app.fit_board();
-    },
-    zoomTo: async (scale: number, tile?: BoardTile) => {
-      app.zoom_to(scale, tile?.x, tile?.y);
-    },
-    restoreView: async () => {
-      app.restore_view();
-    },
-    // Both commands land before the next frame, so the whole map never shows
-    // on the way.
-    openView: async (scale: number) => {
-      app.fit_board();
-      app.zoom_to(scale, undefined, undefined);
-    },
-    centerOn: async (tile: BoardTile, ease: boolean) => {
-      app.center_on(tile.x, tile.y, ease);
+    reviewLand: async (ticket: number, transition: unknown) => {
+      app.review_land(ticket, transition);
     },
     setReducedMotion: async (reduced: boolean) => {
       app.set_reduced_motion(reduced);
     },
-    setClearColor: async ({ r, g, b, a }: BoardColor) => {
-      app.set_clear_color(r, g, b, a);
+    setCoarsePointer: async (coarse: boolean) => {
+      app.set_coarse_pointer(coarse);
     },
-    openEditor: async (map: AwbrnMapDocument) => {
-      app.open_editor(map);
+    setBoardCover: async (bottom: number) => {
+      app.set_board_cover(bottom);
     },
-    openBlankEditor: async (width: number, height: number) => {
-      app.open_blank_editor(width, height);
+    openEditor: async (map: AwbrnMapDocument, generation: number) => {
+      ask(generation, () => app.open_editor(map, generation));
     },
-    editorCommand: async (command: EditorCommand) => {
-      app.editor_command(command);
+    openBlankEditor: async (width: number, height: number, generation: number) => {
+      ask(generation, () => app.open_blank_editor(width, height, generation));
     },
-    readEditorDocument: async (name: string, author: string) =>
-      app.editor_document(name, author) as AwbrnMapDocument,
+    readEditorDocument: async (name: string, author: string, ticket: number) =>
+      app.editor_document(name, author, ticket) as AwbrnMapDocument,
+    debug: async () => debug,
+    parity: async () => parityControl,
   });
 };

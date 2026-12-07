@@ -108,6 +108,22 @@ impl ReplayAdvanceLock {
         self.deferred_transitions = Some(DeferredTransitions::Recipient(Box::new(transition)));
     }
 
+    /// Hold the board for a beat, which applies `transitions` when it
+    /// commits.
+    pub(crate) fn hold(&mut self, entity: Entity, transitions: DeferredTransitions) {
+        self.active_entity = Some(entity);
+        self.deferred_transitions = Some(transitions);
+    }
+
+    /// The transitions `entity` holds the board for, taken without letting
+    /// the board go: a beat commits its action before its last effect ends.
+    pub(crate) fn take_deferred(&mut self, entity: Entity) -> Option<DeferredTransitions> {
+        if self.active_entity != Some(entity) {
+            return None;
+        }
+        self.deferred_transitions.take()
+    }
+
     /// Hold the board for an animation nothing is going to run.
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, entity: Entity) {
@@ -144,9 +160,9 @@ impl Command for ReplayFollowupCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        if let Some(transitions) = &self.transitions {
+        if let Some(transitions) = self.transitions {
             // The apply paths already emit the roster snapshot.
-            apply_deferred_transitions(transitions, world);
+            crate::modes::replay::beats::present_with_beat(transitions, world);
             return;
         }
         emit_player_roster_updated(world);
@@ -159,17 +175,40 @@ pub enum DeferredTransitions {
     Recipient(Box<ObservedTransition>),
 }
 
+impl DeferredTransitions {
+    pub fn as_slice(&self) -> &[ObservedTransition] {
+        match self {
+            Self::Complete(transitions) => transitions,
+            Self::Recipient(transition) => std::slice::from_ref(transition),
+        }
+    }
+}
+
 /// Apply one live server transition through the same typed presentation and
 /// animation path used by archived replay playback.
 #[derive(Debug)]
 pub struct LiveTransitionCommand {
     pub transition: ObservedTransition,
+    /// Whether the camera follows the move, as a replay's watched step: a
+    /// move by a seat other than the viewer's, played as it comes. The
+    /// player holding the camera or having taken it, or the whole map being
+    /// open, still keeps it where it is: the camera turns the follow down,
+    /// and keeps no step skimmed meanwhile (see
+    /// [`crate::features::camera::Hold`]).
+    pub follow: bool,
 }
 
 impl Command for LiveTransitionCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
+        if self.follow {
+            crate::modes::replay::beats::follow_action(
+                std::slice::from_ref(&self.transition),
+                None,
+                world,
+            );
+        }
         if start_typed_movement_animation(
             std::slice::from_ref(&self.transition),
             DeferredTransitions::Recipient(Box::new(self.transition.clone())),
@@ -177,7 +216,10 @@ impl Command for LiveTransitionCommand {
         ) {
             return;
         }
-        apply_recipient_transition(&self.transition, world);
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Recipient(Box::new(self.transition)),
+            world,
+        );
     }
 }
 
@@ -202,9 +244,10 @@ impl Command for CompleteTransitionCommand {
         ) {
             return;
         }
-        if let Err(error) = apply_typed_transitions(&self.transitions, world, true) {
-            log::error!("Could not apply a complete presentation transition: {error}");
-        }
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Complete(self.transitions),
+            world,
+        );
     }
 }
 
@@ -242,6 +285,9 @@ impl Command for ReplaySeekCommand {
     type Out = ();
 
     fn apply(self, world: &mut World) {
+        // A seek lands somewhere of its own; the camera does not go on to a
+        // step skimmed before it.
+        crate::features::camera::forget_stale_asks(world);
         if world
             .get_resource::<ReplayAdvanceLock>()
             .is_some_and(ReplayAdvanceLock::is_active)
@@ -327,6 +373,21 @@ impl ReplayTurnCommand {
             }
         }
 
+        let hint = world
+            .resource::<crate::loading::LoadedReplay>()
+            .0
+            .awbw()
+            .and_then(|replay| replay.turns.get(self.index))
+            .and_then(crate::modes::replay::beats::archived_strike);
+        if let Some(mut slot) =
+            world.get_resource_mut::<crate::modes::replay::beats::ArchivedStrike>()
+        {
+            slot.0 = hint;
+        }
+        // The step is watched, so the camera goes to it when it is off
+        // screen, before the walk sets out.
+        crate::modes::replay::beats::follow_action(&observed, hint, world);
+
         if start_typed_movement_animation(
             &observed,
             DeferredTransitions::Complete(observed.clone()),
@@ -335,14 +396,14 @@ impl ReplayTurnCommand {
             return;
         }
 
-        if let Err(error) = apply_typed_transitions(&observed, world, true) {
-            log::error!("Could not apply typed replay presentation transition: {error}");
-            world.insert_resource(ReplayTransitionFailed);
-        }
+        crate::modes::replay::beats::present_with_beat(
+            DeferredTransitions::Complete(observed),
+            world,
+        );
     }
 }
 
-fn apply_deferred_transitions(transitions: &DeferredTransitions, world: &mut World) {
+pub(crate) fn apply_deferred_transitions(transitions: &DeferredTransitions, world: &mut World) {
     match transitions {
         DeferredTransitions::Complete(transitions) => {
             if let Err(error) = apply_typed_transitions(transitions, world, true) {
@@ -539,9 +600,38 @@ fn start_typed_movement_animation(
     let Some(entity) = entity_for_observed_unit(unit, origin, world) else {
         return false;
     };
-    let Some(animation) = UnitPathAnimation::new(path.clone()) else {
+    let Some(mut animation) = UnitPathAnimation::new(path.clone()) else {
         return false;
     };
+    // An archive walks at the speed the viewer chose.
+    if world
+        .get_resource::<State<crate::core::GameMode>>()
+        .is_some_and(|mode| *mode.get() == crate::core::GameMode::Replay)
+        && let Some(playback) =
+            world.get_resource::<crate::modes::replay::playback::ReplayPlayback>()
+        && let Some(motion) = super::navigation::UnitPathMotion::with_speed(
+            path.len() - 1,
+            playback.speed.walk_factor(),
+        )
+    {
+        animation.total_duration = motion.duration();
+        animation.motion = motion;
+    }
+    // The walk waits for a camera still on its way to it (see
+    // `animate_unit_paths`). With less motion the route shows a moment with
+    // the unit at its start, as long as the archive's speed gives it, and
+    // the unit then stands at the end of it.
+    if world
+        .get_resource::<crate::features::ReducedMotion>()
+        .is_some_and(|reduced| reduced.0)
+    {
+        let shown = crate::modes::replay::beats::at_replay_speed(
+            world,
+            super::navigation::STILL_ROUTE_SHOWN,
+        );
+        animation.wait = shown;
+        animation.cut = true;
+    }
     // A move the viewer could watch nowhere reports an empty path and was
     // already rejected above, so the state change applies without motion.
     let arrow_path = typed_path_for_current_view(&path);
@@ -561,56 +651,87 @@ fn start_typed_movement_animation(
     true
 }
 
-fn movement_for_current_view<'a>(
+/// The transition the viewer sees the board through: the only one, or the
+/// selected viewpoint's. A spectator has none of their own.
+pub(crate) fn selected_transition<'a>(
     transitions: &'a [ObservedTransition],
     world: &World,
+) -> Option<&'a ObservedTransition> {
+    if transitions.len() == 1 {
+        return transitions.first();
+    }
+    match world.get_resource::<ReplayViewpoint>() {
+        Some(ReplayViewpoint::Player(player)) => transition_for_player(transitions, player),
+        Some(ReplayViewpoint::ActivePlayer) => world
+            .get_resource::<ReplayState>()
+            .and_then(|state| state.active_player_id.as_ref())
+            .and_then(|player| transition_for_player(transitions, player)),
+        Some(ReplayViewpoint::Spectator) | None => None,
+    }
+}
+
+fn movement_for_current_view(
+    transitions: &[ObservedTransition],
+    world: &World,
 ) -> Option<(ObservedUnitRef, awbrn_map::Pos, Vec<awbrn_map::Pos>)> {
-    let selected = if transitions.len() == 1 {
-        transitions.first()
-    } else {
-        match world.get_resource::<ReplayViewpoint>() {
-            Some(ReplayViewpoint::Player(player)) => transition_for_player(transitions, player),
-            Some(ReplayViewpoint::ActivePlayer) => world
-                .get_resource::<ReplayState>()
-                .and_then(|state| state.active_player_id.as_ref())
-                .and_then(|player| transition_for_player(transitions, player)),
-            Some(ReplayViewpoint::Spectator) | None => None,
-        }
+    // A viewer without a seat watches each army walk from its own seat.
+    let events: Vec<&ObservedEvent> = match selected_transition(transitions, world) {
+        Some(transition) => transition.events.iter().collect(),
+        None => transitions
+            .iter()
+            .flat_map(|transition| transition.events.iter())
+            .filter(|event| {
+                matches!(
+                    event,
+                    ObservedEvent::UnitMoved {
+                        unit: ObservedUnitRef::Friendly { .. },
+                        ..
+                    } | ObservedEvent::UnitChanged {
+                        unit: ObservedUnitRef::Friendly { .. },
+                        ..
+                    }
+                )
+            })
+            .collect(),
     };
-    let mut candidates: Box<dyn Iterator<Item = &'a ObservedEvent> + 'a> =
-        if let Some(transition) = selected {
-            Box::new(transition.events.iter())
-        } else {
-            Box::new(
-                transitions
-                    .iter()
-                    .flat_map(|transition| transition.events.iter())
-                    .filter(|event| {
-                        matches!(
-                            event,
-                            ObservedEvent::UnitMoved {
-                                unit: ObservedUnitRef::Friendly { .. },
-                                ..
-                            }
-                        )
-                    }),
-            )
-        };
-    candidates.find_map(|event| match event {
-        ObservedEvent::UnitMoved {
-            unit, from, path, ..
-        } => Some((*unit, *from, path.to_vec())),
-        ObservedEvent::UnitAppeared { .. }
-        | ObservedEvent::UnitDisappeared { .. }
-        | ObservedEvent::MovementStopped { .. }
-        | ObservedEvent::CombatEngaged { .. }
-        | ObservedEvent::UnitChanged { .. }
-        | ObservedEvent::UnitRemoved { .. }
-        | ObservedEvent::TileChanged { .. }
-        | ObservedEvent::PlayerChanged { .. }
-        | ObservedEvent::AreaStrikeResolved { .. }
-        | ObservedEvent::PublicEvent { .. } => None,
-    })
+    events
+        .iter()
+        .find_map(|event| match event {
+            ObservedEvent::UnitMoved {
+                unit, from, path, ..
+            } => Some((*unit, *from, path.to_vec())),
+            _ => None,
+        })
+        .or_else(|| {
+            events
+                .iter()
+                .find_map(|event| unloaded_course(event, world))
+        })
+}
+
+/// The step a unit takes off its transport onto the tile it is unloaded
+/// to, when `event` tells its own seat it was. An unload is no move to the
+/// rules, but on the board the unit steps out of its transport and onto
+/// its tile. Any other seat sees it only appear.
+pub(crate) fn unloaded_course(
+    event: &ObservedEvent,
+    world: &World,
+) -> Option<(ObservedUnitRef, awbrn_map::Pos, Vec<awbrn_map::Pos>)> {
+    let ObservedEvent::UnitChanged {
+        unit: unit @ ObservedUnitRef::Friendly { unit: id },
+        state,
+        reason: awvm::event::ObservedReason::Kind(awvm::event::EventKind::UnitUnloaded),
+    } = event
+    else {
+        return None;
+    };
+    let awvm::semantic::Location::Board { position: to } = state.location else {
+        return None;
+    };
+    let entity = world.resource::<StrongIdMap<UnitId>>().get(&UnitId(*id))?;
+    let transport = world.get::<awbrn_bevy::world::CarriedBy>(entity)?.0;
+    let from = world.get::<awbrn_bevy::MapPosition>(transport)?.0;
+    (from != to).then(|| (*unit, from, vec![from, to]))
 }
 
 fn transition_for_player<'a>(
@@ -619,7 +740,7 @@ fn transition_for_player<'a>(
 ) -> Option<&'a ObservedTransition> {
     transitions
         .iter()
-        .find(|transition| transition.post.recipient == *player)
+        .find(|transition| transition.post.recipient.as_ref() == Some(player))
 }
 
 fn entity_for_observed_unit(

@@ -92,16 +92,18 @@ export function useGameFullscreen({
     const previousOverflow = documentElement.style.overflow;
     documentElement.style.overflow = "hidden";
 
+    // It gives way to every layer over the board, a review included: they
+    // hear the press first, on the document, and one press does one thing.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       setMode("off");
     };
 
-    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       documentElement.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [mode]);
 

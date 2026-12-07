@@ -1024,7 +1024,7 @@ fn observed_unit(observation: &Observation, unit: UnitId) -> bool {
         matches!(
             observed.reference,
             ObservedUnitRef::Friendly { unit: observed_unit } if observed_unit == unit
-        ) && observed.owner == observation.recipient
+        ) && observation.recipient.as_ref() == Some(&observed.owner)
     })
 }
 
@@ -1037,7 +1037,7 @@ fn legal_observed_unit(observation: &Observation, unit: UnitId) -> bool {
         matches!(
             observed.reference,
             ObservedUnitRef::Friendly { unit: observed_unit } if observed_unit == unit
-        ) && observed.owner == observation.recipient
+        ) && observation.recipient.as_ref() == Some(&observed.owner)
             && matches!(observed.location, Location::Board { .. })
     })
 }

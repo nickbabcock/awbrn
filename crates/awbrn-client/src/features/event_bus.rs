@@ -1,7 +1,8 @@
 use crate::core::view::ViewTransform;
 use crate::features::camera::compute_map_dimensions;
+use crate::modes::replay::playback::ReplaySpeed;
 use awbrn_bevy::world::GameMap;
-use awbrn_map::Pos;
+use awbrn_map::Tile;
 pub use awbrn_protocol::PostMoveAction;
 use awvm::semantic::PlayerId;
 use bevy::prelude::*;
@@ -54,6 +55,34 @@ pub struct NewDay {
     pub day: u32,
 }
 
+/// What a board moment marks: a turn beginning, or a commander's power.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum BoardMomentKind {
+    Turn,
+    Power,
+    SuperPower,
+}
+
+/// A moment the board marks as it is shown: a turn beginning, or a power
+/// going up. The board rings the army's units for a power; the page names
+/// the moment over the board, and lets a press put it away.
+///
+/// Sent as the action is shown, never for a jump or a seek past it.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMoment {
+    pub kind: BoardMomentKind,
+    pub day: u32,
+    /// The seat whose turn begins, or whose commander's power goes up.
+    pub player_id: u32,
+    /// How long, in ms, the page's pill stands with less motion, when it
+    /// alone is the moment: as long as the moment holds a playing archive.
+    pub still_ms: u32,
+}
+
 /// Where the viewer is standing in an archive, and what is beside them.
 ///
 /// Everything the controls need to draw themselves: which steps are still
@@ -67,14 +96,18 @@ pub struct ReplayPositionChanged {
     pub total: u32,
     pub day: u32,
     /// The seat holding the turn, absent once the game is over.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub active_player_id: Option<u32>,
     /// Where a step back by a whole turn lands, absent in the first turn.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub previous_turn_index: Option<u32>,
     /// Where a step on by a whole turn lands, absent in the last turn.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub next_turn_index: Option<u32>,
+    /// Whether the archive is playing itself.
+    pub playing: bool,
+    /// How fast its moves go: 1, 2 or 4 times a unit's own pace.
+    pub speed: ReplaySpeed,
 }
 
 /// Whose eyes the archive is being watched through.
@@ -89,32 +122,10 @@ pub struct ReplayPositionChanged {
 pub struct ReplayViewpointChanged {
     /// The seat the board is drawn for, absent while watching every seat at
     /// once and while the followed turn belongs to nobody.
-    #[cfg_attr(target_family = "wasm", tsify(type = "number | null"))]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub player_id: Option<u32>,
     /// Whether the seat moves with the turn instead of staying where it was put.
     pub follows_active_player: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct UnitMoved {
-    pub unit_id: u32,
-    pub from_x: usize,
-    pub from_y: usize,
-    pub to_x: usize,
-    pub to_y: usize,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
-#[serde(rename_all = "camelCase")]
-pub struct UnitBuilt {
-    pub unit_id: u32,
-    pub unit_type: String,
-    pub x: u8,
-    pub y: u8,
-    pub player_id: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -225,6 +236,11 @@ pub struct HoveredTile {
 #[serde(rename_all = "camelCase")]
 pub struct UnitInspectionChanged {
     pub unit: Option<InspectedUnitReadout>,
+    /// Whether the reading ended because the player let the unit go with
+    /// Escape. A unit that acted is let go once its walk ends, and the turn
+    /// passing or the unit leaving the board end a reading too: each of
+    /// those says itself, so only this one is the page's to say.
+    pub stepped_back: bool,
 }
 
 /// The three answers a unit gives about itself.
@@ -254,6 +270,14 @@ pub struct InspectedUnitReadout {
     /// the field arrive and leave together, which is what lets the line be
     /// read as the field's legend rather than as a second opinion.
     pub sight: Option<InspectedSight>,
+    /// Whether the unit is in hand, picked up to be given orders now, rather
+    /// than only read: another army's, or one of the player's own that cannot
+    /// act, as off their turn or once it has moved.
+    pub commanded: bool,
+    /// The seat the unit belongs to, absent where the board has no roster.
+    /// Its army's colors are not enough to say whose it is, since a player can
+    /// show any army in any colors.
+    pub player_id: Option<u32>,
 }
 
 /// How far a unit sees, against how far its kind sees before anything moves it.
@@ -319,6 +343,42 @@ pub struct TurnReadinessChanged {
     pub idle_units: u32,
     /// Properties the viewer could still build from.
     pub free_sites: u32,
+}
+
+/// The board turned down a destination the player picked.
+///
+/// No order can end the move on that tile: the unit can cross it but not stop
+/// there, most often because another unit stands on it that it can neither
+/// join nor board. The unit stays in hand and the board marks the tile; this
+/// is for the page to say so in words, to a screen reader as much as anyone.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationRefused {
+    pub x: u8,
+    pub y: u8,
+    pub reason: RefusalReason,
+}
+
+/// Why no order could end the move on a tile.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum RefusalReason {
+    /// A unit of the player's side stands there, of a kind the mover can
+    /// neither join nor board.
+    OccupiedByAlly,
+    /// A unit of the mover's own kind stands there, but joining it is not
+    /// allowed: it is at full health, or one of the two carries cargo.
+    CannotJoin,
+    /// A transport that could carry the mover stands there, but has no room
+    /// for it.
+    CannotLoad,
+    /// Nothing the rules offer ends a move there, for any other reason: a
+    /// unit that cannot stay on its own tile, or a menu that came back empty.
+    NoOrders,
+    /// The tile is past where the unit can go this turn.
+    OutOfRange,
 }
 
 /// The player asked, from the board, to end the turn.
@@ -465,6 +525,11 @@ pub struct AttackForecast {
     pub destroys: bool,
     /// Whether the strongest roll finishes it, when the weakest does not.
     pub may_destroy: bool,
+    /// Whether even the weakest reply finishes the attacker.
+    pub counter_destroys: bool,
+    /// Whether the strongest reply finishes the attacker, when the weakest
+    /// does not.
+    pub counter_may_destroy: bool,
     /// Whether the target's health is hidden and was read as full. The
     /// damage is then the least the strike does and the counter the most.
     pub assumes_full_health: bool,
@@ -475,15 +540,26 @@ pub struct AttackForecast {
 /// It is the same arithmetic the destination menu prints, shown one step
 /// earlier: a player choosing a target is choosing between exchanges, and the
 /// choice is made while the crosshair is on the target rather than after the
-/// unit has been committed to a firing tile. `forecast: None` tells
-/// presentation clients that nothing is aimed at and the readout has nothing
-/// to say.
+/// unit has been committed to a firing tile.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct AttackPreviewChanged {
-    #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub forecast: Option<AttackForecast>,
+    /// What is aimed at, or `None` when nothing is and the readout has
+    /// nothing to say.
+    pub aim: Option<AttackAim>,
+}
+
+/// An exchange being aimed at: its forecast, where it stands, and who fires.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct AttackAim {
+    pub forecast: AttackForecast,
+    /// The tile aimed at, which the forecast stands beside. It is not the
+    /// readout's tile: a finger panning the board moves that, and leaves the
+    /// aim where it was.
+    pub target: Tile,
     /// The unit that would fire, so the readout can name the exchange from the
     /// seat the player is sitting in.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
@@ -537,23 +613,49 @@ pub enum UnitOrder {
     /// one row stands for every tile it may land on.
     Unload {
         cargo_id: u32,
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
-        tiles: Vec<Pos>,
+        tiles: Vec<Tile>,
     },
     Delete,
 }
 
-/// The destination menu implied by the current proposal.
-/// `destination: None` tells presentation clients to close any open menu.
+/// The destination menu implied by the current proposal, or its closing.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct UnitActionsChanged {
-    #[cfg_attr(
-        target_family = "wasm",
-        tsify(optional, type = "{ x: number; y: number }")
-    )]
-    pub destination: Option<Pos>,
+    /// The orders on offer, or `None` once they close.
+    pub menu: Option<UnitActionsMenu>,
+    /// Whether these orders closed because the player stepped back from them
+    /// with Escape, Back or the close key. An order chosen, a refusal put
+    /// back and a board that moved on close them too: each of those says
+    /// itself, so only this one is the page's to say.
+    pub stepped_back: bool,
+}
+
+impl UnitActionsChanged {
+    /// The orders closed, stepped back from or not.
+    pub fn closed(stepped_back: bool) -> Self {
+        Self {
+            menu: None,
+            stepped_back,
+        }
+    }
+
+    /// The orders open, or changed in place.
+    pub fn open(menu: UnitActionsMenu) -> Self {
+        Self {
+            menu: Some(menu),
+            stepped_back: false,
+        }
+    }
+}
+
+/// The orders a unit may be given where it is going.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct UnitActionsMenu {
+    pub destination: Tile,
     pub options: Vec<UnitActionOption>,
     /// Which order to highlight first. A drag released on an enemy is explicit
     /// attack intent, and the menu opens saying so.
@@ -600,8 +702,7 @@ pub enum Dismissal {
 #[serde(rename_all = "camelCase")]
 pub struct MoveCommandRequested {
     pub unit_id: u32,
-    #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }[]"))]
-    pub path: Vec<Pos>,
+    pub path: Vec<Tile>,
     pub action: PostMoveAction,
 }
 
@@ -612,8 +713,7 @@ pub struct MoveCommandRequested {
 pub struct UnloadCommandRequested {
     pub transport_id: u32,
     pub cargo_id: u32,
-    #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-    pub position: Pos,
+    pub position: Tile,
 }
 
 /// A voluntary unit-removal intent chosen on the live board.
@@ -632,11 +732,38 @@ pub struct MapDimensions {
     pub height: f32,
 }
 
+/// A board is on screen: the first word of it, before anything it says.
+///
+/// `generation` is the host's own number for the request the board was
+/// loaded for, said back: every event after this one, until the next board
+/// opens, is this board's. A host that has asked for a board since can drop
+/// them, as they are of a board it no longer shows. `keep_view` is set for
+/// the same match sent again, as after a reconnect, which keeps the view the
+/// board before it had.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardOpened {
+    pub generation: u32,
+    pub keep_view: bool,
+}
+
+/// The board the host asked for, numbered `generation`, could not be loaded,
+/// after it was taken: its map did not load, or the archive's game could not
+/// be read from it. The engine holds no board, and the host says why.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct BoardFailed {
+    pub generation: u32,
+    pub reason: String,
+}
+
 /// What the camera shows of the board, and how far it may zoom.
 ///
 /// Emitted at most once a frame, and only when one of these values moved, so
-/// the page can draw the scale readout, the zoom limits, the edge fades, the
-/// locator and the whole-map outline from it without polling.
+/// the page can draw the scale readout, the zoom limits, the edge fades and
+/// the locator from it without polling.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -649,6 +776,9 @@ pub struct BoardView {
     pub max_scale: f32,
     /// The scale below which a tap is too small to commit an order.
     pub touch_floor_scale: f32,
+    /// Whether the player has the whole map open: the view Back returns to is
+    /// outlined on it, and any zoom away from it closes it.
+    pub whole_map: bool,
     /// The canvas, in tiles from the top-left corner of tile (0, 0), y down.
     ///
     /// It is not bounded by the map. The row of terrain overhang above the
@@ -656,6 +786,40 @@ pub struct BoardView {
     pub view: TileRect,
     /// The map, in tiles.
     pub map: TileSize,
+    /// How the view moves, while anything moves it; absent at rest.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub motion: Option<ViewMotion>,
+    /// Who chose the scale the view shows or is heading for, so a zoom of
+    /// the viewer's can be said once it rests and the board's own are not.
+    pub scaled_by: ViewMover,
+}
+
+/// How the board's view is moving. Who moves it stays with the board.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct ViewMotion {
+    /// Whether the scale changes as it moves, as a zoom, the whole map or
+    /// Back does; a pan, a fling or a slide keeps it.
+    pub zooming: bool,
+}
+
+/// Who moved the board's view.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum ViewMover {
+    /// The viewer: a drag or a fling, the wheel, a pinch, the zoom keys,
+    /// the whole map, Back, the locator, or the cursor and a unit they
+    /// picked up taking the view along.
+    Viewer,
+    /// The board, bringing another seat's move or a replay's step into
+    /// view.
+    Follow,
+    /// The board on its own: opening, framing a turn, keeping clear of the
+    /// orders, or fitting itself to a new canvas.
+    #[default]
+    Board,
 }
 
 /// A rectangle on the tile grid, in fractional tiles.
@@ -695,6 +859,10 @@ pub struct ReplayLoadedPlayer {
     pub tag_co_name: Option<String>,
 }
 
+/// A new archive is on the board, and whether it was played in fog.
+///
+/// A native AWBRN archive has no AWBW game or map id, and its roster comes
+/// with the board: it sends zero ids and no players.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -776,4 +944,136 @@ pub(crate) fn emit_map_dimensions(
     sink: Res<EventSink<MapDimensions>>,
 ) {
     sink.emit(compute_map_dimensions(&game_map, view.scale));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use awbrn_map::Pos;
+    use serde_json::json;
+
+    fn badge() -> UnitBadge {
+        UnitBadge {
+            unit: awvm::ruleset::UnitKind::Tank,
+            name: "Tank".to_string(),
+            faction_code: "os".to_string(),
+            health: Some(10),
+        }
+    }
+
+    /// Every tile the page is sent arrives as the `{x, y}` its declarations
+    /// promise, not as the `[x, y]` pair the rules' own coordinate is
+    /// written as. Each is built from the rules' coordinate, as the board
+    /// builds it.
+    #[test]
+    fn tiles_go_to_the_page_as_points() {
+        let aim = AttackPreviewChanged {
+            aim: Some(AttackAim {
+                forecast: AttackForecast {
+                    target: ForecastTarget::Tile {
+                        name: "Pipe Seam".to_string(),
+                    },
+                    damage: DamageBracket { low: 10, high: 10 },
+                    counter: None,
+                    counter_first: false,
+                    destroys: false,
+                    may_destroy: false,
+                    counter_destroys: false,
+                    counter_may_destroy: false,
+                    assumes_full_health: false,
+                },
+                target: Pos::new(4, 1).into(),
+                attacker: Some(badge()),
+            }),
+        };
+        assert_eq!(
+            serde_json::to_value(&aim).unwrap()["aim"]["target"],
+            json!({ "x": 4, "y": 1 })
+        );
+
+        let menu = UnitActionsChanged::open(UnitActionsMenu {
+            destination: Pos::new(2, 5).into(),
+            options: vec![
+                UnitActionOption::plain(
+                    "Unload",
+                    UnitOrder::Unload {
+                        cargo_id: 7,
+                        tiles: vec![Pos::new(1, 5).into(), Pos::new(2, 6).into()],
+                    },
+                ),
+                UnitActionOption::plain(
+                    "Fire",
+                    UnitOrder::Move {
+                        action: PostMoveAction::Attack {
+                            target: Pos::new(3, 5).into(),
+                        },
+                    },
+                ),
+            ],
+            preselected: None,
+            attacker: Some(badge()),
+            anchor: None,
+            opens_with_caret: true,
+            armed: None,
+            aim: None,
+        });
+        let sent = serde_json::to_value(&menu).unwrap();
+        assert_eq!(sent["menu"]["destination"], json!({ "x": 2, "y": 5 }));
+        assert_eq!(
+            sent["menu"]["options"][0]["action"]["tiles"],
+            json!([{ "x": 1, "y": 5 }, { "x": 2, "y": 6 }])
+        );
+        assert_eq!(
+            sent["menu"]["options"][1]["action"]["action"]["target"],
+            json!({ "x": 3, "y": 5 })
+        );
+
+        let order = MoveCommandRequested {
+            unit_id: 3,
+            path: vec![Pos::new(0, 1).into(), Pos::new(1, 1).into()],
+            action: PostMoveAction::Capture,
+        };
+        assert_eq!(
+            serde_json::to_value(&order).unwrap()["path"],
+            json!([{ "x": 0, "y": 1 }, { "x": 1, "y": 1 }])
+        );
+        let unload = UnloadCommandRequested {
+            transport_id: 4,
+            cargo_id: 7,
+            position: Pos::new(3, 2).into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&unload).unwrap()["position"],
+            json!({ "x": 3, "y": 2 })
+        );
+    }
+
+    /// Orders that close, and an aim taken away, carry nothing else: the
+    /// page reads the one field for whether there is anything at all.
+    #[test]
+    fn a_closed_menu_and_a_lost_aim_send_nothing_but_saying_so() {
+        assert_eq!(
+            serde_json::to_value(UnitActionsChanged::closed(true)).unwrap(),
+            json!({ "menu": null, "steppedBack": true })
+        );
+        // Orders that open are no step back.
+        let opened = UnitActionsChanged::open(UnitActionsMenu {
+            destination: Tile::new(2, 5),
+            options: Vec::new(),
+            preselected: None,
+            attacker: None,
+            anchor: None,
+            opens_with_caret: false,
+            armed: None,
+            aim: None,
+        });
+        assert_eq!(
+            serde_json::to_value(opened).unwrap()["steppedBack"],
+            json!(false)
+        );
+        assert_eq!(
+            serde_json::to_value(AttackPreviewChanged { aim: None }).unwrap(),
+            json!({ "aim": null })
+        );
+    }
 }

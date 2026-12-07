@@ -11,6 +11,7 @@ import {
   formatClockSummary,
   formatTurnRemaining,
   isBankUncapped,
+  isSameClock,
   remainingMs,
   seatRemainingMs,
 } from "./match_clock.ts";
@@ -203,6 +204,24 @@ describe("match clock", () => {
     }
 
     expect(readClockProgress(progress, 0)).toEqual(computeMatchClock(clock, START, actions, 0, 2));
+  });
+
+  it("reads the same after an order within the turn, and not after the turn ends", () => {
+    const progress = startClockProgress(clock, START, 2);
+    advanceClockProgress(progress, endTurn(0, START + DAY));
+    const opened = readClockProgress(progress, 1);
+    advanceClockProgress(progress, {
+      slotIndex: 1,
+      endsTurn: false,
+      leavesMatch: false,
+      at: START + 2 * DAY,
+    });
+    const moved = readClockProgress(progress, 1);
+    expect(isSameClock(opened, moved)).toBe(true);
+
+    advanceClockProgress(progress, endTurn(1, START + 3 * DAY));
+    expect(isSameClock(moved, readClockProgress(progress, 0))).toBe(false);
+    expect(isSameClock(moved, { ...moved, banksMs: { ...moved.banksMs, 2: DAY } })).toBe(false);
   });
 
   it("counts the commands that close a turn", () => {

@@ -25,7 +25,7 @@
 //! case therefore rebuilds its server in setup, which both harnesses exclude
 //! from the measurement.
 
-use awbrn_map::{AwbrnMap, AwbwMap, Dimensions, Pos};
+use awbrn_map::{AwbrnMap, AwbwMap, Dimensions, Pos, Tile};
 use awbrn_server::{
     GameCommand, GameServer, GameSetup, PlayerId, PlayerSetup, PostMoveAction, state_from_setup,
 };
@@ -266,7 +266,7 @@ pub enum Kind {
 pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
     let mut server = server(players, fog);
     let player = PlayerId(0);
-    let path: Vec<Pos> = MOVER_PATH.iter().map(|(x, y)| Pos::new(*x, *y)).collect();
+    let path: Vec<Tile> = MOVER_PATH.iter().map(|&(x, y)| Tile::new(x, y)).collect();
 
     let command = match kind {
         Kind::Move => GameCommand::MoveUnit {
@@ -280,7 +280,9 @@ pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
             GameCommand::MoveUnit {
                 unit_id: awbrn_server::ServerUnitId(1),
                 path,
-                action: Some(PostMoveAction::Attack { target }),
+                action: Some(PostMoveAction::Attack {
+                    target: target.into(),
+                }),
             }
         }
         Kind::EndTurn => GameCommand::EndTurn,
@@ -293,24 +295,29 @@ pub fn submission(kind: Kind, players: usize, fog: bool) -> Submission {
     }
 }
 
-/// Submit the command, returning how many per-player updates came back so the
-/// result cannot be optimized away.
+/// Submit the command, returning how many seats were shown it so the result
+/// cannot be optimized away.
 pub fn run_submit(submission: &mut Submission) -> usize {
     let command = submission.command.clone();
     submission
         .server
         .submit_command(submission.player, command)
         .expect("benchmark command is accepted")
-        .updates
+        .seats
         .len()
 }
 
+/// The board a seat opens on.
 pub fn run_player_view(server: &mut GameServer) -> usize {
-    server.player_view(PlayerId(0)).unwrap().units.len()
+    server.player_observation(PlayerId(0)).unwrap().units.len()
 }
 
+/// The public board a watcher opens on. A fogged match has none, so it shows
+/// a watcher no units.
 pub fn run_spectator_view(server: &mut GameServer) -> usize {
-    server.spectator_view().units.len()
+    server
+        .spectator_observation()
+        .map_or(0, |observation| observation.units.len())
 }
 
 #[cfg(test)]
@@ -367,10 +374,11 @@ mod tests {
             .submit_command(submission.player, command)
             .expect("attack is accepted");
         assert!(
-            result
-                .updates
-                .iter()
-                .any(|(_, update)| update.combat_event.is_some()),
+            result.seats.iter().any(|(_, transition)| {
+                transition.events.iter().any(|event| {
+                    matches!(event, awvm::semantic::ObservedEvent::CombatEngaged { .. })
+                })
+            }),
             "the attack case did not resolve combat"
         );
     }
@@ -381,9 +389,10 @@ mod tests {
     fn the_views_are_populated() {
         for fog in [false, true] {
             let mut server = server(DUEL, fog);
-            assert!(
+            assert_eq!(
                 run_spectator_view(&mut server) > 0,
-                "spectator sees nothing"
+                !fog,
+                "a spectator sees the public board, which a fogged match does not have"
             );
             assert!(run_player_view(&mut server) > 0, "player sees nothing");
         }

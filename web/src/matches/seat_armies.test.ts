@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { seatArmies } from "./seat_armies.ts";
+import { matchPlayers, seatArmies } from "./seat_armies.ts";
 
 const OS = 1;
 const BM = 2;
@@ -42,5 +42,19 @@ describe("seatArmies", () => {
         ALL,
       ),
     ).toEqual([BM, GE, OS]);
+  });
+});
+
+describe("a match's players", () => {
+  it("reads the armies the seats sat in, by seat", () => {
+    expect(
+      matchPlayers([
+        { slotIndex: 1, factionId: 8 },
+        { slotIndex: 0, factionId: 1 },
+      ]),
+    ).toEqual([
+      { playerId: 0, factionId: 1 },
+      { playerId: 1, factionId: 8 },
+    ]);
   });
 });

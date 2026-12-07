@@ -37,6 +37,14 @@ pub trait Visibility {
 
     /// What `team` can see of `state`.
     fn view<'a>(&'a self, state: &'a State, team: &TeamId) -> Self::View<'a>;
+
+    /// What somebody on no team can see of `state`.
+    ///
+    /// This is a team with no members, so it has no vision source and detects
+    /// no hidden unit. It sees exactly what every team sees: the tiles fog
+    /// cannot cover, and, with fog off, every unit that has not hidden. Cargo
+    /// is always some other team's.
+    fn public_view<'a>(&'a self, state: &'a State) -> Self::View<'a>;
 }
 
 /// What one team can see of one state.
@@ -73,6 +81,10 @@ impl Visibility for AwbwVisibility {
 
     fn view<'a>(&'a self, state: &'a State, team: &TeamId) -> AwbwView<'a> {
         AwbwView::new(state, team)
+    }
+
+    fn public_view<'a>(&'a self, state: &'a State) -> AwbwView<'a> {
+        AwbwView::with_teammates(state, Vec::new())
     }
 }
 
@@ -238,7 +250,10 @@ fn sighting_level(
 
 impl<'a> AwbwView<'a> {
     pub(crate) fn new(state: &'a State, team: &TeamId) -> Self {
-        let teammates: Vec<PlayerIdx> = state.players.seats_on_team(team).collect();
+        Self::with_teammates(state, state.players.seats_on_team(team).collect())
+    }
+
+    fn with_teammates(state: &'a State, teammates: Vec<PlayerIdx>) -> Self {
         Self {
             state,
             fog: state.settings.fog,

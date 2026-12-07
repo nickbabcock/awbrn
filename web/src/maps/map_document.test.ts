@@ -75,9 +75,11 @@ describe("awbrn map documents", () => {
       startingFunds: 0,
     });
 
-    const state = match.playerGameState(0);
-    expect(state.myFunds).toBeGreaterThan(0);
-    expect(state.units.length).toBe(document.units.length);
+    const { observation } = match.playerGameState(0);
+    expect(observation.players.find((player) => player.relation === "self")?.funds).toBeGreaterThan(
+      0,
+    );
+    expect(observation.units).toHaveLength(document.units.length);
   });
 
   it("accepts a draft with no player seats", () => {

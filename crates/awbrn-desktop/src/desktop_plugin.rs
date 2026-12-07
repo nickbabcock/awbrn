@@ -1,7 +1,8 @@
 use crate::web_asset_plugin::WebMapAssetPathResolver;
+use awbrn_client::sharp_view::{SharpViewCamera, SharpViewPlugin};
 use awbrn_client::{
     AwbrnPlugin, BoardCamera, EventSink, MapDimensions, NewDay, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, TileSelected, UnitBuilt, UnitMoved,
+    ProductionOptionsChanged, ReplayLoaded, TileSelected,
 };
 use bevy::{asset::AssetMetaCheck, prelude::*};
 use std::{fs, sync::Arc};
@@ -21,20 +22,10 @@ impl Plugin for AwbrnDesktopPlugin {
         )
         .add_plugins(AwbrnPlugin::new(Arc::new(WebMapAssetPathResolver)))
         .register_required_components_with::<BoardCamera, Msaa>(|| Msaa::Off)
+        .register_required_components_with::<SharpViewCamera, Msaa>(|| Msaa::Off)
+        .add_plugins(SharpViewPlugin)
         .insert_resource(EventSink::<NewDay>::new(|e| {
             info!("New Day: Day {}", e.day);
-        }))
-        .insert_resource(EventSink::<UnitMoved>::new(|e| {
-            info!(
-                "Unit {} moved from ({}, {}) to ({}, {})",
-                e.unit_id, e.from_x, e.from_y, e.to_x, e.to_y
-            );
-        }))
-        .insert_resource(EventSink::<UnitBuilt>::new(|e| {
-            info!(
-                "Unit {} ({}) built at ({}, {}) by player {}",
-                e.unit_id, e.unit_type, e.x, e.y, e.player_id
-            );
         }))
         .insert_resource(EventSink::<TileSelected>::new(|e| {
             info!(
@@ -61,7 +52,11 @@ impl Plugin for AwbrnDesktopPlugin {
     }
 }
 
-fn handle_file_drop(mut commands: Commands, mut file_drop_events: MessageReader<FileDragAndDrop>) {
+fn handle_file_drop(
+    mut commands: Commands,
+    mut file_drop_events: MessageReader<FileDragAndDrop>,
+    mut asked: Local<u32>,
+) {
     for event in file_drop_events.read() {
         let FileDragAndDrop::DroppedFile { path_buf, .. } = event else {
             continue;
@@ -75,6 +70,16 @@ fn handle_file_drop(mut commands: Commands, mut file_drop_events: MessageReader<
             }
         };
 
-        commands.insert_resource(awbrn_client::ReplayToLoad(data));
+        match awbrn_client::RequestedBoard::replay(&data) {
+            Ok(board) => {
+                // Each file dropped is a board asked for after the last.
+                *asked += 1;
+                let generation = *asked;
+                commands.queue(move |world: &mut World| {
+                    awbrn_client::request_board(world, board, generation);
+                });
+            }
+            Err(error) => error!("Failed to load replay: {error}"),
+        }
     }
 }

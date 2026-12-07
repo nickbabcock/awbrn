@@ -1,4 +1,5 @@
-import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { LogLine } from "#/matches/log_line.ts";
+import type { Terrain } from "#/wasm/awbrn_wasm.js";
 
 /**
  * Reading a game's outline as a log.
@@ -14,28 +15,33 @@ export interface LogBoundary {
   /** The seat whose action reached this boundary; absent at the opening. */
   actingSlot: number | null;
   /** What the action was, where the outline can say. */
-  summary?: ActionSummary | null;
+  summary?: LogLine | null;
 }
 
-/**
- * One action in a line: the unit, the verb and the tile it happened on. An
- * action that happens nowhere on the board (ending a turn, a power) has no
- * tile.
- */
-export interface ActionSummary {
-  unit: UnitKind | null;
-  verb: string;
-  tile: { x: number; y: number } | null;
+/** A property's name as the tile readout says it. */
+const PROPERTY_NAMES: Partial<Record<Terrain, string>> = {
+  airport: "Airport",
+  base: "Base",
+  city: "City",
+  "com-tower": "Com Tower",
+  hq: "HQ",
+  lab: "Lab",
+  port: "Port",
+};
+
+export function propertyName(terrain: Terrain): string {
+  return PROPERTY_NAMES[terrain] ?? "property";
 }
 
-export interface LogLine {
+/** One action as the log lists it: a row of its day. */
+export interface DayLine {
   /** The boundary the action reached, which is where reading it lands. */
   index: number;
   /** Its number within its day, from 1. */
   number: number;
   day: number;
   actingSlot: number | null;
-  summary: ActionSummary | null;
+  summary: LogLine | null;
 }
 
 /**
@@ -51,9 +57,85 @@ export function actionDay(boundaries: readonly LogBoundary[], index: number): nu
   return before?.day ?? null;
 }
 
+/**
+ * Where a review of the past stands, for the heading that replaces whose turn
+ * it is: `Reviewing · Day 1 · Ash · 3/6`. The army is the one whose action
+ * is being read; the opening names none.
+ */
+export function reviewHeading(
+  boundaries: readonly LogBoundary[],
+  index: number,
+  nameOf: (slot: number) => string | null,
+  /** Leave out `k/n` where the review's own bar says it beside the heading. */
+  isPositionShown = true,
+  /**
+   * What the count is out of: the reading's one total, which the keys and
+   * the scrubber show too. The log's own length by default.
+   */
+  total = Math.max(boundaries.length - 1, 0),
+): string {
+  const day = actionDay(boundaries, index);
+  const slot = boundaries[index]?.actingSlot ?? null;
+  const name = slot === null ? null : nameOf(slot);
+  return [
+    "Reviewing",
+    day === null ? null : `Day ${day}`,
+    name,
+    isPositionShown ? `${Math.min(Math.max(index, 0), total)}/${total}` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/** What a live match's outline says of each moment: the turn it is, too. */
+export interface TurnBoundary {
+  day: number;
+  actingSlot: number | null;
+  /** The seat holding the turn here; absent once the match is over. */
+  activeSlot: number | null;
+}
+
+/**
+ * A live match's outline as a log. The match says who acted but not what they
+ * did, except that an action handing the turn on is plainly the turn's end,
+ * which the log says as a replay does.
+ */
+export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBoundary[] {
+  return boundaries.map((boundary, index) => {
+    const before = boundaries[index - 1];
+    const endsTurn =
+      before !== undefined &&
+      boundary.actingSlot !== null &&
+      // A match that ends has no next turn: its last action won it.
+      boundary.activeSlot !== null &&
+      boundary.activeSlot !== before.activeSlot;
+    return {
+      day: boundary.day,
+      actingSlot: boundary.actingSlot,
+      summary: endsTurn ? { kind: "endedTurn" } : null,
+    };
+  });
+}
+
+/**
+ * A live match's log with what this page saw each action do, where the
+ * outline itself does not say: a turn's end says itself, and an action the
+ * page never saw still says only who took it.
+ */
+export function withSeenActions(
+  boundaries: readonly LogBoundary[],
+  seen: ReadonlyMap<number, LogLine>,
+): LogBoundary[] {
+  if (seen.size === 0) return [...boundaries];
+  return boundaries.map((boundary, index) => {
+    const summary = boundary.summary ?? seen.get(index) ?? null;
+    return summary === (boundary.summary ?? null) ? boundary : { ...boundary, summary };
+  });
+}
+
 /** Every action taken on one day, in order. */
-export function dayLines(boundaries: readonly LogBoundary[], day: number): LogLine[] {
-  const lines: LogLine[] = [];
+export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLine[] {
+  const lines: DayLine[] = [];
   for (let index = 1; index < boundaries.length; index += 1) {
     if (boundaries[index - 1]?.day !== day) continue;
     const boundary = boundaries[index]!;

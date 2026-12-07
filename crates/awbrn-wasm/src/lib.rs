@@ -1,20 +1,20 @@
 use awbrn_client::features::event_bus::player_id_from_js;
+use awbrn_client::modes::play::review::{ReviewStep, ask_review};
+use awbrn_client::modes::replay::playback::ReplaySpeed;
 use awbrn_client::textures::{TextureKey, TextureSource};
 use awbrn_client::{
-    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardView,
-    DeleteUnitCommandRequested, EditorCommand, EditorCommandQueue, EditorSession,
-    EditorStateChanged, EndTurnRequested, EventSink, LiveMatchPlayer, MapAssetPathResolver,
-    MapDimensions, MoveCommandRequested, MovePlannerToLoad, NewDay, PendingEditorMap,
-    PendingGameStart, PendingLiveMatch, PendingLiveTransitions, PendingMatchMap,
+    AreaStrikePreview, AreaStrikesPreviewed, AttackPreviewChanged, AwbrnPlugin, BoardFailed,
+    BoardMoment, BoardOpened, BoardView, DeleteUnitCommandRequested, DestinationRefused,
+    EditorCommand, EditorStateChanged, EndTurnRequested, EventSink, LiveFeed, LiveMatch,
+    MapAssetPathResolver, MatchMap, MatchPlayers, MoveCommandRequested, MovePlannerToLoad, NewDay,
     PlannerAfterStrikes, PlannerEdit, PlannerLuck, PlannerSelectionChanged, PlayerRosterSnapshot,
-    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayToLoad,
-    ReplayViewpointChanged, StaticAssetPathResolver, TileHoverChanged, TileSelected,
-    TurnReadinessChanged, UnitActionsChanged, UnitBuilt, UnitInspectionChanged, UnitMoved,
-    UnloadCommandRequested,
+    ProductionOptionsChanged, ReplayLoaded, ReplayPositionChanged, ReplayViewpointChanged,
+    RequestedBoard, StaticAssetPathResolver, TileHoverChanged, TurnReadinessChanged,
+    UnitActionsChanged, UnitInspectionChanged, UnloadCommandRequested,
     core::coords::LogicalPx,
     core::view::PointerInput,
-    editor_document, editor_is_open,
-    features::{CameraCommand, ReducedMotion},
+    editor_document,
+    features::{BoardCover, CameraCommand, ReducedMotion, input::PointerIsCoarse},
 };
 use awbrn_map::editor::{Brush, PaletteGroup};
 use awbrn_map::{AwbwMap, Dimensions, Pos, ValidatedMapDocument};
@@ -40,6 +40,7 @@ pub mod calculator;
 mod keyboard;
 pub mod move_planner;
 mod offscreen_window_handle;
+pub mod small_map;
 mod web_key_code_generated;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
@@ -49,25 +50,45 @@ const ASSET_ROOT: &str = "../../assets";
 #[cfg(target_arch = "wasm32")]
 use bevy::asset::io::{AssetSourceBuilder, wasm::HttpWasmAssetReader};
 
-/// Discriminated union of all game events sent to JavaScript.
-#[derive(Debug, Serialize, tsify::Tsify)]
-#[serde(tag = "type")]
-pub enum GameEvent {
+/// Declares every event the page is sent, once: the [`GameEvent`] union and
+/// the sink that sends each, so an event cannot be declared and never sent.
+macro_rules! game_events {
+    ($($variant:ident($payload:ty)),* $(,)?) => {
+        /// Discriminated union of all game events sent to JavaScript.
+        #[derive(Debug, Serialize, tsify::Tsify)]
+        #[serde(tag = "type")]
+        pub enum GameEvent {
+            $($variant($payload),)*
+        }
+
+        /// Sends every event the engine reports to `callback`.
+        fn install_event_sinks(app: &mut App, callback: &Arc<WasmCallback>) {
+            $({
+                let callback = Arc::clone(callback);
+                app.insert_resource(EventSink::<$payload>::new(move |payload| {
+                    callback.call(GameEvent::$variant(payload));
+                }));
+            })*
+        }
+    };
+}
+
+game_events! {
     NewDay(NewDay),
-    UnitMoved(UnitMoved),
-    UnitBuilt(UnitBuilt),
-    TileSelected(TileSelected),
     TileHoverChanged(TileHoverChanged),
     ProductionOptionsChanged(ProductionOptionsChanged),
     MoveCommandRequested(MoveCommandRequested),
     UnloadCommandRequested(UnloadCommandRequested),
     DeleteUnitCommandRequested(DeleteUnitCommandRequested),
     UnitActionsChanged(UnitActionsChanged),
+    DestinationRefused(DestinationRefused),
+    BoardMoment(BoardMoment),
     TurnReadinessChanged(TurnReadinessChanged),
     EndTurnRequested(EndTurnRequested),
     UnitInspectionChanged(UnitInspectionChanged),
     AttackPreviewChanged(AttackPreviewChanged),
-    MapDimensions(MapDimensions),
+    BoardOpened(BoardOpened),
+    BoardFailed(BoardFailed),
     BoardView(BoardView),
     ReplayLoaded(ReplayLoaded),
     ReplayPositionChanged(ReplayPositionChanged),
@@ -194,6 +215,16 @@ pub struct MouseButtonEvent {
     button: i16,
 }
 
+/// What the app does beyond running the game. Every field may be left out.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, tsify::Tsify)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EngineOptions {
+    /// Stream what to draw for a renderer outside Bevy: see
+    /// `drain_draw_list`. Builds without the `draw-list` feature refuse it.
+    #[tsify(optional)]
+    draw_list: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, tsify::Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct GameAssetConfig {
@@ -256,19 +287,25 @@ fn register_awbw_asset_source(_app: &mut App) {}
 #[wasm_bindgen]
 pub struct BevyApp {
     app: App,
+    /// The virtual clock's own limit on a step, while frames step by hand.
+    real_max_delta: Option<std::time::Duration>,
+}
+
+/// The render settings of the board's cameras, and the sharp whole-map view
+/// that draws the board through a second one.
+#[cfg(feature = "bevy-render")]
+fn add_board_rendering(app: &mut App) {
+    use awbrn_client::sharp_view::{SharpViewCamera, SharpViewPlugin};
+    app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off)
+        .register_required_components_with::<SharpViewCamera, Msaa>(|| Msaa::Off)
+        .add_plugins(SharpViewPlugin);
 }
 
 impl BevyApp {
-    /// Hands a board to the editor, and closes the board it had.
-    ///
-    /// The old session goes now, not when the new board loads. Until then,
-    /// a save must not read the old board as the new one, and the old board's
-    /// queued commands must not land on the new one.
-    fn open_editor_on(&mut self, map: AwbwMap) {
-        let world = self.app.world_mut();
-        world.remove_resource::<EditorSession>();
-        world.resource_mut::<EditorCommandQueue>().clear();
-        world.insert_resource(PendingEditorMap(map));
+    /// Ask the engine for `board`, as the host's request `generation`, which
+    /// every event of the board is told apart by (see [`BoardOpened`]).
+    fn request_board(&mut self, board: RequestedBoard, generation: u32) {
+        awbrn_client::request_board(self.app.world_mut(), board, generation);
     }
 }
 
@@ -314,7 +351,12 @@ impl BevyApp {
     /// `memory.buffer`, as growth detaches an old one.
     #[wasm_bindgen]
     pub fn drain_draw_list(&mut self) -> Result<Ts<DrawListFrame<'static>>, JsError> {
-        let mut list = (self.app.world_mut()).resource_mut::<awbrn_client::draw_list::DrawList>();
+        let world = self.app.world_mut();
+        let Some(mut list) = world.get_resource_mut::<awbrn_client::draw_list::DrawList>() else {
+            return Err(JsError::new(
+                "No draw list: construct the app with `drawList: true`",
+            ));
+        };
         let frame = list.drain();
         let view = DrawListFrame {
             changes: frame.changes,
@@ -327,24 +369,19 @@ impl BevyApp {
         // Serializing copied the changes into JS, so nothing borrowed outlives the call.
         Ok(Ts::new_unchecked(js.js_value()))
     }
-
-    /// Makes the next drain a reset and the whole scene, for a backend that
-    /// lost or never had what came before.
-    #[wasm_bindgen]
-    pub fn request_draw_list_snapshot(&mut self) {
-        (self.app.world_mut())
-            .resource_mut::<awbrn_client::draw_list::DrawList>()
-            .request_snapshot();
-    }
 }
 
 #[wasm_bindgen]
 impl BevyApp {
+    /// Bevy draws to `canvas` when the build has its renderer, which then
+    /// needs one. Without a canvas, a renderer outside Bevy draws the board
+    /// from the draw list that `options` asks for.
     #[wasm_bindgen(constructor)]
     pub fn new(
-        canvas: web_sys::OffscreenCanvas,
+        canvas: Option<web_sys::OffscreenCanvas>,
         display: Ts<CanvasDisplay>,
         asset_config: Ts<GameAssetConfig>,
+        options: Ts<EngineOptions>,
         event_callback: Option<GameEventCallback>,
     ) -> Result<Self, JsError> {
         // JavaScript can hand over anything, so every value it passes is read
@@ -352,6 +389,17 @@ impl BevyApp {
         // being thrown out of the argument list, which leaks what it took.
         let display = display.to_rust()?;
         let asset_config = asset_config.to_rust()?;
+        let options = options.to_rust()?;
+        if cfg!(feature = "bevy-render") && canvas.is_none() {
+            return Err(JsError::new(
+                "This build draws with Bevy's renderer, which needs a canvas",
+            ));
+        }
+        if options.draw_list && !cfg!(feature = "draw-list") {
+            return Err(JsError::new(
+                "This build has no draw list: it lacks the draw-list feature",
+            ));
+        }
         let mut app = App::new();
         register_awbw_asset_source(&mut app);
 
@@ -380,57 +428,46 @@ impl BevyApp {
                 .set(bevy::asset::io::web::WebAssetPlugin {
                     silence_startup_warning: true,
                 }),
-        )
-        .add_systems(PreStartup, setup_added_window);
+        );
+        if canvas.is_some() {
+            app.add_systems(PreStartup, setup_added_window);
+        }
         #[cfg(feature = "bevy-render")]
-        app.register_required_components_with::<awbrn_client::BoardCamera, Msaa>(|| Msaa::Off);
+        add_board_rendering(&mut app);
 
         app.add_plugins(awbrn_plugin(asset_config.static_asset_urls));
         #[cfg(feature = "draw-list")]
-        app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
+        if options.draw_list {
+            app.add_plugins(awbrn_client::draw_list::DrawListPlugin);
+        }
 
         if let Some(callback) = event_callback {
             let js_value: JsValue = callback.into();
-            let js_function: js_sys::Function = js_value.into();
-            let cb = Arc::new(WasmCallback(js_function));
-
-            macro_rules! wasm_sink {
-                ($variant:ident, $payload:ty) => {{
-                    let cb = cb.clone();
-                    app.insert_resource(EventSink::<$payload>::new(move |p| {
-                        cb.call(GameEvent::$variant(p));
-                    }));
-                }};
-            }
-
-            wasm_sink!(NewDay, NewDay);
-            wasm_sink!(UnitMoved, UnitMoved);
-            wasm_sink!(UnitBuilt, UnitBuilt);
-            wasm_sink!(TileSelected, TileSelected);
-            wasm_sink!(TileHoverChanged, TileHoverChanged);
-            wasm_sink!(ProductionOptionsChanged, ProductionOptionsChanged);
-            wasm_sink!(MoveCommandRequested, MoveCommandRequested);
-            wasm_sink!(UnloadCommandRequested, UnloadCommandRequested);
-            wasm_sink!(DeleteUnitCommandRequested, DeleteUnitCommandRequested);
-            wasm_sink!(UnitActionsChanged, UnitActionsChanged);
-            wasm_sink!(TurnReadinessChanged, TurnReadinessChanged);
-            wasm_sink!(EndTurnRequested, EndTurnRequested);
-            wasm_sink!(UnitInspectionChanged, UnitInspectionChanged);
-            wasm_sink!(AttackPreviewChanged, AttackPreviewChanged);
-            wasm_sink!(MapDimensions, MapDimensions);
-            wasm_sink!(BoardView, BoardView);
-            wasm_sink!(ReplayLoaded, ReplayLoaded);
-            wasm_sink!(ReplayPositionChanged, ReplayPositionChanged);
-            wasm_sink!(ReplayViewpointChanged, ReplayViewpointChanged);
-            wasm_sink!(PlayerRosterUpdated, PlayerRosterSnapshot);
-            wasm_sink!(AreaStrikesPreviewed, AreaStrikesPreviewed);
-            wasm_sink!(PlannerSelectionChanged, PlannerSelectionChanged);
-            wasm_sink!(EditorStateChanged, EditorStateChanged);
+            let callback = Arc::new(WasmCallback(js_value.into()));
+            install_event_sinks(&mut app, &callback);
         }
 
-        app.insert_non_send(canvas);
+        if let Some(canvas) = canvas {
+            app.insert_non_send(canvas);
+        }
 
-        Ok(BevyApp { app })
+        Ok(BevyApp {
+            app,
+            real_max_delta: None,
+        })
+    }
+
+    /// Advance the game clock by `seconds` each update rather than by the
+    /// time that passed, so frames step the same on every run. A step may be
+    /// longer than the quarter second a frame of the real clock is held to,
+    /// up to one second; longer or negative steps are refused. `None` goes back to the real clock from now.
+    #[wasm_bindgen]
+    pub fn set_frame_time(&mut self, seconds: Option<f64>) -> Result<(), JsError> {
+        let step = seconds
+            .map(|seconds| frame_step(seconds).map_err(|error| JsError::new(&error)))
+            .transpose()?;
+        set_frame_step(self.app.world_mut(), step, &mut self.real_max_delta);
+        Ok(())
     }
 
     #[wasm_bindgen]
@@ -599,17 +636,20 @@ impl BevyApp {
         });
     }
 
-    /// Zoom by `factor`, keeping the board under the anchor still.
+    /// Step `steps` zoom stops in (positive) or out (negative), keeping the
+    /// board under the anchor still.
     ///
-    /// The anchor is in canvas CSS pixels, and the middle of the canvas when
-    /// either coordinate is absent. The scale stays between the fit scale and
-    /// the maximum that [`BoardView`] reports.
+    /// The stops are the scales that draw each map pixel on a whole number of
+    /// device pixels, from the fit scale to the maximum that [`BoardView`]
+    /// reports. The anchor is in canvas CSS pixels, and the middle of the
+    /// canvas when either coordinate is absent or not a number.
     #[wasm_bindgen]
-    pub fn zoom_by(&mut self, factor: f32, anchor_x: Option<f32>, anchor_y: Option<f32>) {
-        self.app.world_mut().write_message(CameraCommand::ZoomBy {
-            factor,
+    pub fn zoom_step(&mut self, steps: i32, anchor_x: Option<f32>, anchor_y: Option<f32>) {
+        self.app.world_mut().write_message(CameraCommand::ZoomStep {
+            steps,
             anchor: anchor_x
                 .zip(anchor_y)
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
                 .map(|(x, y)| LogicalPx::new(x, y).to_vec2()),
         });
     }
@@ -621,18 +661,18 @@ impl BevyApp {
         self.app.world_mut().write_message(CameraCommand::FitBoard);
     }
 
-    /// Zoom to exactly `scale`, centered on the tile when one is given.
-    /// [`Self::restore_view`] goes back to the view this left.
+    /// Show the board at `scale`, landing before the next frame. The first
+    /// time, as it opens, the view frames what the board opens on (the
+    /// player's own army in a match, else the middle of the map); after
+    /// that only the scale changes.
     #[wasm_bindgen]
-    pub fn zoom_to(&mut self, scale: f32, tile_x: Option<u8>, tile_y: Option<u8>) {
-        self.app.world_mut().write_message(CameraCommand::ZoomTo {
-            scale,
-            tile: tile_x.zip(tile_y).map(|(x, y)| Pos::new(x, y)),
-        });
+    pub fn open_view(&mut self, scale: f32) {
+        self.app
+            .world_mut()
+            .write_message(CameraCommand::OpenView { scale });
     }
 
-    /// Go back to the view the last [`Self::fit_board`] or [`Self::zoom_to`]
-    /// left.
+    /// Go back to the view the last [`Self::fit_board`] left.
     #[wasm_bindgen]
     pub fn restore_view(&mut self) {
         self.app
@@ -657,22 +697,43 @@ impl BevyApp {
         self.app.world_mut().insert_resource(ReducedMotion(reduced));
     }
 
-    /// Paint the canvas outside the map in this sRGB color, with `alpha`
-    /// from 0 to 1.
+    /// Say the page's primary pointer is coarse, a finger, before it is
+    /// used, so a board opens at a size a finger can work at and the first
+    /// touch acts. A finger the page did not report is seen on its first
+    /// touch instead.
+    ///
+    /// It is one-way: once coarse, the session stays a touch session, and a
+    /// fine answer later changes nothing. So an iPad that reports a finger
+    /// and then gets a trackpad stays a touch session: the tile cursor and
+    /// the hover readout show the tile last tapped or clicked, not the one
+    /// under the trackpad's pointer, and neither the route nor a drop's aim
+    /// follows hover. A click still answers as a click: one press fires.
     #[wasm_bindgen]
-    pub fn set_clear_color(&mut self, red: u8, green: u8, blue: u8, alpha: f32) {
+    pub fn set_coarse_pointer(&mut self, coarse: bool) {
+        if coarse {
+            self.app
+                .world_mut()
+                .resource_mut::<PointerIsCoarse>()
+                .set_if_neq(PointerIsCoarse(true));
+        }
+    }
+
+    /// Say how much of the canvas's foot the page covers, in logical
+    /// pixels, such as a phone's orders risen over the board. While it is
+    /// more than nothing, the board frames the destination being ordered,
+    /// and what it fires on, in the part left, and may rest that far past
+    /// its bottom edge to do it. Nothing covered (0) lets it back.
+    #[wasm_bindgen]
+    pub fn set_board_cover(&mut self, bottom: f32) {
+        let bottom = if bottom.is_finite() {
+            bottom.max(0.0)
+        } else {
+            0.0
+        };
         self.app
             .world_mut()
-            .insert_resource(ClearColor(Color::srgba(
-                f32::from(red) / 255.0,
-                f32::from(green) / 255.0,
-                f32::from(blue) / 255.0,
-                if alpha.is_finite() {
-                    alpha.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                },
-            )));
+            .resource_mut::<BoardCover>()
+            .set_if_neq(BoardCover { bottom });
     }
 
     fn write_touch_input(&mut self, id: u32, phase: TouchPhase, x: f32, y: f32) {
@@ -695,11 +756,12 @@ impl BevyApp {
         let _ = self.app.world_mut().write_message(KeyboardFocusLost);
     }
 
+    /// Load a replay archive. An archive that cannot be read is refused,
+    /// and the board on screen stays.
     #[wasm_bindgen]
-    pub fn new_replay(&mut self, data: Vec<u8>) -> Result<(), JsError> {
-        awbrn_client::replay_archive::ReplayArchive::parse(&data)
-            .map_err(|error| JsError::new(&error))?;
-        self.app.world_mut().insert_resource(ReplayToLoad(data));
+    pub fn new_replay(&mut self, data: Vec<u8>, generation: u32) -> Result<(), JsError> {
+        let board = RequestedBoard::replay(&data).map_err(|error| JsError::new(&error))?;
+        self.request_board(board, generation);
 
         Ok(())
     }
@@ -712,11 +774,12 @@ impl BevyApp {
         &mut self,
         data: Vec<u8>,
         setup: Ts<move_planner::MovePlannerSetup>,
+        generation: u32,
     ) -> Result<(), JsError> {
         let setup = setup.to_rust()?;
         let planner = move_planner::parse(&data)?;
         let replay = move_planner::planner_replay(&planner, &setup)?;
-        self.app.world_mut().insert_resource(MovePlannerToLoad {
+        let planner = MovePlannerToLoad {
             replay,
             previewed_player: setup.previewed_player_id.map(player_id_from_js),
             power_uses: setup
@@ -724,7 +787,8 @@ impl BevyApp {
                 .iter()
                 .map(|seat| (player_id_from_js(seat.player_id), seat.power_uses))
                 .collect(),
-        });
+        };
+        self.request_board(RequestedBoard::Planner(planner), generation);
 
         Ok(())
     }
@@ -810,20 +874,44 @@ impl BevyApp {
     }
 
     #[wasm_bindgen]
-    pub fn preview_map(&mut self, map_id: u32) -> Result<(), JsError> {
-        self.app
-            .world_mut()
-            .insert_resource(PendingGameStart(map_id));
+    pub fn preview_map(&mut self, map_id: u32, generation: u32) -> Result<(), JsError> {
+        self.request_board(RequestedBoard::Preview(map_id), generation);
 
         Ok(())
     }
 
+    /// Put the board away while a page for another match waits for its own:
+    /// nothing of the last match is drawn or reported until the next loads.
     #[wasm_bindgen]
-    pub fn load_match_map(&mut self, map_data: JsValue) -> Result<(), JsError> {
+    pub fn leave_match_board(&mut self, generation: u32) {
+        self.request_board(RequestedBoard::Leave, generation);
+    }
+
+    /// Load a match's map with no observation behind it, its holdings drawn
+    /// in the armies `players` sat in, as a live board draws them. `unseen`
+    /// draws it wholly in fog, as somebody watching a fogged match sees it:
+    /// they hold no seat, so no tile is in their sight.
+    #[wasm_bindgen]
+    pub fn load_match_map(
+        &mut self,
+        map_data: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
+        unseen: bool,
+        generation: u32,
+    ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn match map: {error}")))?;
+        let MatchPlayers(players) = serde_wasm_bindgen::from_value(players)
+            .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
 
-        self.app.world_mut().insert_resource(PendingMatchMap(map));
+        self.request_board(
+            RequestedBoard::MatchMap(MatchMap {
+                map,
+                players,
+                unseen,
+            }),
+            generation,
+        );
 
         Ok(())
     }
@@ -833,50 +921,59 @@ impl BevyApp {
     /// This is what forking a map is: the board arrives as it stands, and every
     /// edit from here belongs to whoever is drawing.
     #[wasm_bindgen]
-    pub fn open_editor(&mut self, map_data: JsValue) -> Result<(), JsError> {
+    pub fn open_editor(&mut self, map_data: JsValue, generation: u32) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn map: {error}")))?;
 
-        self.open_editor_on(map.into_map());
+        self.request_board(RequestedBoard::Editor(map.into_map()), generation);
         Ok(())
     }
 
     /// Opens a new board of plain ground.
     #[wasm_bindgen]
-    pub fn open_blank_editor(&mut self, width: u8, height: u8) -> Result<(), JsError> {
+    pub fn open_blank_editor(
+        &mut self,
+        width: u8,
+        height: u8,
+        generation: u32,
+    ) -> Result<(), JsError> {
         if width == 0 || height == 0 {
             return Err(JsError::new("a board has at least one tile on each side"));
         }
 
-        self.open_editor_on(AwbwMap::new(
-            Dimensions::new(width, height),
-            AwbwTerrain::Plain,
-        ));
+        let map = AwbwMap::new(Dimensions::new(width, height), AwbwTerrain::Plain);
+        self.request_board(RequestedBoard::Editor(map), generation);
         Ok(())
     }
 
-    /// Asks the editor to do something. The board reports back what changed.
+    /// Asks the editor the host numbered `ticket` to do something. The board
+    /// reports back what changed. A command for any board but the one asked
+    /// for last is refused: that board is not coming, or is being put away.
     #[wasm_bindgen]
-    pub fn editor_command(&mut self, command: JsValue) -> Result<(), JsError> {
+    pub fn editor_command(&mut self, command: JsValue, ticket: u32) -> Result<(), JsError> {
         let command = serde_wasm_bindgen::from_value::<EditorCommand>(command)
             .map_err(|error| JsError::new(&format!("Invalid editor command: {error}")))?;
 
-        let world = self.app.world_mut();
-        if !editor_is_open(world) {
+        if !awbrn_client::send_editor_command(self.app.world_mut(), ticket, command) {
             return Err(JsError::new("the editor is not open"));
         }
-        world.resource_mut::<EditorCommandQueue>().push(command);
 
         Ok(())
     }
 
-    /// The map document as the board now stands, ready to be saved.
+    /// The map document as the editor the host numbered `ticket` now stands,
+    /// ready to be saved.
     ///
     /// The player count is read off the board rather than asked for, because
     /// the number of armies a map seats is a fact about the map.
     #[wasm_bindgen]
-    pub fn editor_document(&mut self, name: String, author: String) -> Result<JsValue, JsError> {
-        let Some(document) = editor_document(self.app.world_mut(), name, author) else {
+    pub fn editor_document(
+        &mut self,
+        name: String,
+        author: String,
+        ticket: u32,
+    ) -> Result<JsValue, JsError> {
+        let Some(document) = editor_document(self.app.world_mut(), name, author, ticket) else {
             return Err(JsError::new("the editor is not open"));
         };
 
@@ -884,47 +981,66 @@ impl BevyApp {
             .map_err(|error| JsError::new(&format!("Could not read the map: {error}")))
     }
 
+    /// Load a live match from its map, seats and the viewer's observation,
+    /// which shows the match after `index` of its actions. The moves sent for
+    /// `match_id` and that viewer after `index` are played on it as it opens
+    /// (see [`Self::apply_live_transition`]). `keep_view` is for the board
+    /// already shown, sent again as after a reconnect: the view stays as the
+    /// player left it.
     #[wasm_bindgen]
+    #[allow(clippy::too_many_arguments)]
     pub fn load_live_match(
         &mut self,
         map_data: JsValue,
-        players: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "MatchPlayers")] players: JsValue,
         observation: JsValue,
+        match_id: String,
+        index: u32,
+        keep_view: bool,
+        generation: u32,
     ) -> Result<(), JsError> {
         let map = serde_wasm_bindgen::from_value::<ValidatedMapDocument>(map_data)
             .map_err(|error| JsError::new(&format!("Invalid awbrn live match map: {error}")))?;
-        let players = serde_wasm_bindgen::from_value::<Vec<LiveMatchPlayer>>(players)
-            .map_err(|error| JsError::new(&format!("Invalid live match players: {error}")))?;
+        let MatchPlayers(players) = serde_wasm_bindgen::from_value(players)
+            .map_err(|error| JsError::new(&format!("Invalid match players: {error}")))?;
         let observation =
             serde_wasm_bindgen::from_value::<awvm::semantic::Observation>(observation)
                 .map_err(|error| JsError::new(&format!("Invalid live observation: {error}")))?;
 
-        let world = self.app.world_mut();
-        // A new baseline supersedes anything queued before it: transitions from
-        // the previous connection no longer apply to this snapshot.
-        world.remove_resource::<PendingLiveTransitions>();
-        world.insert_resource(PendingLiveMatch {
+        // The moves held up to `index` are in this position already, and go
+        // as it is asked for.
+        let live = LiveMatch {
             map,
             players,
             observation,
-        });
+            match_id,
+            index,
+            keep_view,
+        };
+        self.request_board(live.into(), generation);
 
         Ok(())
     }
 
+    /// Hold the action of `match_id` numbered `index`, as the viewer its
+    /// board names was shown it, for the live board of that match and viewer.
+    /// It is played on that board once the board stands at the action before
+    /// it, and on no other board: whenever it was sent, it lands once and in
+    /// order (see [`LiveFeed`]).
     #[wasm_bindgen]
-    pub fn apply_live_transition(&mut self, transition: JsValue) -> Result<(), JsError> {
+    pub fn apply_live_transition(
+        &mut self,
+        match_id: &str,
+        index: u32,
+        transition: JsValue,
+    ) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid live transition: {error}")))?;
-        let world = self.app.world_mut();
-        if let Some(mut pending) = world.get_resource_mut::<PendingLiveTransitions>() {
-            pending.push(transition);
-        } else {
-            let mut pending = PendingLiveTransitions::default();
-            pending.push(transition);
-            world.insert_resource(pending);
-        }
+        self.app
+            .world_mut()
+            .resource_mut::<LiveFeed>()
+            .offer(match_id, index, transition);
 
         Ok(())
     }
@@ -950,6 +1066,12 @@ impl BevyApp {
         );
 
         Ok(())
+    }
+
+    /// Whether the page was last told the orders are open.
+    #[wasm_bindgen]
+    pub fn unit_actions_open(&self) -> bool {
+        awbrn_client::modes::play::unit_actions_open(self.app.world())
     }
 
     /// Send the order at this index on the menu the engine last offered.
@@ -991,51 +1113,64 @@ impl BevyApp {
             .write_message(awbrn_client::modes::play::PendingCommandRejected);
     }
 
-    /// Read an earlier moment of the match instead of playing on it.
+    /// Read an earlier moment of the live board the host numbered `ticket`
+    /// instead of playing on it.
     ///
     /// The board stops taking orders and the live match waits at the edge.
     /// Nothing is shown until a position arrives through
-    /// [`Self::apply_review_state`], because only the host can say what an
-    /// earlier board looked like to this viewer.
+    /// [`Self::review_show`], because only the host can say what an earlier
+    /// board looked like to this viewer. The steps of a reading are taken in
+    /// the order sent, and a step for any board but the one asked for last is
+    /// refused, so the host knows nothing of it is coming.
     #[wasm_bindgen]
-    pub fn enter_board_review(&mut self) {
-        self.app
-            .world_mut()
-            .write_message(awbrn_client::modes::play::review::BoardReviewEntered);
+    pub fn review_enter(&mut self, ticket: u32) -> Result<(), JsError> {
+        review_taken(ask_review(self.app.world_mut(), ticket, ReviewStep::Enter))
     }
 
-    /// Come back to the match as it stands.
-    #[wasm_bindgen]
-    pub fn exit_board_review(&mut self) {
-        self.app
-            .world_mut()
-            .write_message(awbrn_client::modes::play::review::BoardReviewExited);
-    }
-
-    /// Show a position the host answered a review request with.
+    /// Show a position the host answered a review request with, on the board
+    /// the host numbered `ticket`, while it is being read.
     ///
     /// Only the newest is shown. A viewer holding a step key down asks faster
     /// than the host answers, and every answer is a whole board.
     #[wasm_bindgen]
-    pub fn apply_review_state(&mut self, transition: JsValue) -> Result<(), JsError> {
+    pub fn review_show(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
         let transition =
             serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
                 .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
-        // An answer that arrives after the viewer has come back to the live
-        // match is dropped. Holding it would show a position the viewer left
-        // the next time they read the match.
-        if self
-            .app
-            .world()
-            .resource::<awbrn_client::modes::play::review::BoardReview>()
-            .is_active()
-        {
-            self.app
-                .world_mut()
-                .resource_mut::<awbrn_client::modes::play::review::PendingReviewTransition>()
-                .0 = Some(transition);
-        }
-        Ok(())
+        review_taken(ask_review(
+            self.app.world_mut(),
+            ticket,
+            ReviewStep::Show(Box::new(transition)),
+        ))
+    }
+
+    /// Come back to the match as it stands on the board the host numbered
+    /// `ticket`: the moves made while it was read are on it at once.
+    #[wasm_bindgen]
+    pub fn review_exit(&mut self, ticket: u32) -> Result<(), JsError> {
+        review_taken(ask_review(self.app.world_mut(), ticket, ReviewStep::Exit))
+    }
+
+    /// [`ReviewStep::Land`] on the board the host numbered `ticket`.
+    #[wasm_bindgen]
+    pub fn review_land(&mut self, ticket: u32, transition: JsValue) -> Result<(), JsError> {
+        let transition =
+            serde_wasm_bindgen::from_value::<awvm::semantic::ObservedTransition>(transition)
+                .map_err(|error| JsError::new(&format!("Invalid review state: {error}")))?;
+        review_taken(ask_review(
+            self.app.world_mut(),
+            ticket,
+            ReviewStep::Land(Box::new(transition)),
+        ))
+    }
+
+    /// Where the live board stands, for a tool that drives the page: being
+    /// read or not, the action the live board in play stands at, and the
+    /// moves held for each match and viewer.
+    #[wasm_bindgen(unchecked_return_type = "LiveFeedReport")]
+    pub fn live_feed_report(&mut self) -> Result<JsValue, JsError> {
+        serde_wasm_bindgen::to_value(&awbrn_client::LiveFeedReport::read(self.app.world()))
+            .map_err(|error| JsError::new(&format!("Could not read the live feed: {error}")))
     }
 
     /// Step through the loaded archive by actions.
@@ -1052,6 +1187,25 @@ impl BevyApp {
         self.navigate_replay(awbrn_client::modes::replay::timeline::ReplayTarget::Turn(
             delta,
         ));
+    }
+
+    /// Start or stop the loaded archive playing itself.
+    #[wasm_bindgen]
+    pub fn replay_set_playing(&mut self, playing: bool) {
+        awbrn_client::modes::replay::playback::set_replay_playing(self.app.world_mut(), playing);
+    }
+
+    /// Set how fast the archive's moves go: 1, 2 or 4 times a unit's own
+    /// pace. Any other number is refused.
+    #[wasm_bindgen]
+    pub fn replay_set_speed(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "ReplaySpeed")] speed: JsValue,
+    ) -> Result<(), JsError> {
+        let speed: ReplaySpeed = serde_wasm_bindgen::from_value(speed)
+            .map_err(|error| JsError::new(&format!("Invalid replay speed: {error}")))?;
+        awbrn_client::modes::replay::playback::set_replay_speed(self.app.world_mut(), speed);
+        Ok(())
     }
 
     /// Watch the archive through one seat's eyes, or through none.
@@ -1103,6 +1257,18 @@ impl BevyApp {
     }
 }
 
+/// A review step taken, or the error that tells the host it was refused: it
+/// was for a board other than the one asked for last, and will not be shown.
+fn review_taken(taken: bool) -> Result<(), JsError> {
+    if taken {
+        Ok(())
+    } else {
+        Err(JsError::new(
+            "The review step was for a board no longer asked for",
+        ))
+    }
+}
+
 fn primary_window_entity(world: &mut World) -> Option<Entity> {
     let mut query = world.query_filtered::<Entity, With<Window>>();
     let Ok(window) = query.single(world) else {
@@ -1134,6 +1300,58 @@ extern "C" {
     // `log(..)`
     #[wasm_bindgen(js_namespace = console)]
     pub(crate) fn log(s: &str);
+}
+
+/// The longest step [`BevyApp::set_frame_time`] takes. Each update runs the
+/// fixed schedule once per fixed timestep in the step, so a long one would
+/// stall the frame, and a vast one would overflow the clock.
+const MAX_FRAME_STEP: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Reads a frame step in seconds, from zero to [`MAX_FRAME_STEP`].
+fn frame_step(seconds: f64) -> Result<std::time::Duration, String> {
+    let step = std::time::Duration::try_from_secs_f64(seconds)
+        .map_err(|error| format!("Bad frame time {seconds}: {error}"))?;
+    if step > MAX_FRAME_STEP {
+        return Err(format!(
+            "Frame time {seconds} is over the {} second limit",
+            MAX_FRAME_STEP.as_secs_f64()
+        ));
+    }
+    Ok(step)
+}
+
+/// Steps the clock by `step` each update, or by the real clock for `None`.
+/// `real_max_delta` keeps the virtual clock's limit on a step while it is
+/// raised to let a long step through.
+fn set_frame_step(
+    world: &mut World,
+    step: Option<std::time::Duration>,
+    real_max_delta: &mut Option<std::time::Duration>,
+) {
+    let strategy = match step {
+        Some(step) => {
+            if let Some(mut virtual_time) = world.get_resource_mut::<Time<Virtual>>() {
+                let limit = *real_max_delta.get_or_insert(virtual_time.max_delta());
+                virtual_time.set_max_delta(limit.max(step));
+            }
+            bevy::time::TimeUpdateStrategy::ManualDuration(step)
+        }
+        None => {
+            if let Some(limit) = real_max_delta.take()
+                && let Some(mut virtual_time) = world.get_resource_mut::<Time<Virtual>>()
+            {
+                virtual_time.set_max_delta(limit);
+            }
+            // Manual steps move the real clock along their own timeline,
+            // which can run ahead of the wall clock. Restart it from now, or
+            // every frame until the wall clock catches up is zero long.
+            if let Some(mut real_time) = world.get_resource_mut::<Time<Real>>() {
+                real_time.update_with_instant(bevy::platform::time::Instant::now());
+            }
+            bevy::time::TimeUpdateStrategy::Automatic
+        }
+    };
+    world.insert_resource(strategy);
 }
 
 fn setup_added_window(
@@ -1185,10 +1403,11 @@ mod renderless_tests {
         ));
         app.finish();
         app.cleanup();
-        app.insert_resource(awbrn_client::PendingEditorMap(AwbwMap::new(
-            Dimensions::new(3, 3),
-            AwbwTerrain::Plain,
-        )));
+        awbrn_client::request_board(
+            app.world_mut(),
+            RequestedBoard::Editor(AwbwMap::new(Dimensions::new(3, 3), AwbwTerrain::Plain)),
+            1,
+        );
         let in_game =
             |app: &App| *app.world().resource::<State<AppState>>().get() == AppState::InGame;
         for _ in 0..10 {
@@ -1196,7 +1415,9 @@ mod renderless_tests {
         }
         assert!(in_game(&app));
 
-        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        let mut queue = app
+            .world_mut()
+            .resource_mut::<awbrn_client::EditorCommandQueue>();
         queue.push(EditorCommand::SetBrush {
             brush: Brush::Unit {
                 unit: Unit::Tank,
@@ -1206,7 +1427,7 @@ mod renderless_tests {
             },
         });
         queue.push(EditorCommand::Paint {
-            position: Pos::new(1, 1),
+            position: awbrn_map::Tile::new(1, 1),
         });
         // A frame to apply the edit, one to draw what it spawned.
         for _ in 0..2 {
@@ -1235,5 +1456,59 @@ mod renderless_tests {
                 (TextureKey::Ui, TextureFilter::Nearest, true),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_step_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin);
+        app.update();
+        app
+    }
+
+    fn virtual_delta(app: &App) -> Duration {
+        app.world().resource::<Time<Virtual>>().delta()
+    }
+
+    #[test]
+    fn a_long_step_is_not_cut_to_the_real_limit() {
+        let mut app = app();
+        let mut limit = None;
+        set_frame_step(app.world_mut(), Some(Duration::from_secs(1)), &mut limit);
+        app.update();
+        assert_eq!(virtual_delta(&app), Duration::from_secs(1));
+
+        set_frame_step(app.world_mut(), None, &mut limit);
+        let max_delta = app.world().resource::<Time<Virtual>>().max_delta();
+        assert_eq!(max_delta, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_frame_step_is_from_zero_to_a_second() {
+        assert_eq!(frame_step(0.0), Ok(Duration::ZERO));
+        assert_eq!(frame_step(1.0), Ok(MAX_FRAME_STEP));
+        for bad in [1.001, 3600.0, 1e19, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(frame_step(bad).is_err(), "{bad} was taken");
+        }
+    }
+
+    #[test]
+    fn the_real_clock_resumes_from_now() {
+        let mut app = app();
+        let mut limit = None;
+        // A few seconds ahead of the wall clock.
+        set_frame_step(app.world_mut(), Some(MAX_FRAME_STEP), &mut limit);
+        for _ in 0..3 {
+            app.update();
+        }
+        set_frame_step(app.world_mut(), None, &mut limit);
+        std::thread::sleep(Duration::from_millis(5));
+        app.update();
+        assert!(virtual_delta(&app) > Duration::ZERO);
     }
 }

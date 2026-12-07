@@ -1,8 +1,9 @@
 import { getCoAbilities } from "#/co_abilities.ts";
 import { getCoPortraitByAwbwId } from "#/components/co_portraits.ts";
-import type { ActionSummary, LogBoundary } from "#/matches/components/turn_log.ts";
+import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import type { LogLine } from "#/matches/log_line.ts";
 import { isUnitKind } from "#/matches/unit_rules.ts";
-import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { Terrain, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 /**
  * An archive's outline, read in the page while the engine loads the same file:
@@ -67,6 +68,7 @@ export function awbrnOutline(archive: unknown): LogBoundary[] | null {
   let day = 1;
   let holder = holderAfter(0) ?? 0;
   const boundaries: LogBoundary[] = [{ day, actingSlot: null }];
+  const board = new AwbrnBoard();
   actions.forEach((action, index) => {
     const type = action.command.type;
     if (type === "resign") out.add(action.player);
@@ -79,7 +81,11 @@ export function awbrnOutline(archive: unknown): LogBoundary[] | null {
     }
     const seat = players[action.player];
     const coId = isRecord(seat) && typeof seat.coId === "number" ? seat.coId : null;
-    boundaries.push({ day, actingSlot: action.player, summary: awbrnSummary(action, coId) });
+    boundaries.push({
+      day,
+      actingSlot: action.player,
+      summary: awbrnSummary(action, coId, board),
+    });
   });
   return boundaries;
 }
@@ -93,57 +99,182 @@ function isAwbrnAction(value: unknown): value is AwbrnAction {
   );
 }
 
-const AWBRN_MOVE_VERBS: Record<string, string> = {
-  attack: "Attacks",
-  capture: "Captures",
-  explode: "Explodes",
-  hide: "Hides",
-  join: "Joins",
-  launch: "Launches",
-  load: "Loads",
-  repair: "Repairs",
-  supply: "Supplies",
-  unhide: "Unhides",
-  unload: "Unloads",
-  wait: "Moves",
-};
+/** The full capture count, and the most one unit's step takes off it. */
+const CAPTURE_POINTS = 20;
+const FULL_HEALTH = 10;
 
-function awbrnSummary(action: AwbrnAction, coId: number | null): ActionSummary | null {
+/**
+ * What an AWBRN archive's commands say of the board, which the commands do
+ * not: which army's unit stands where, of what kind, and whether it is
+ * certainly whole, and how far each capture has got. A unit is known by the
+ * tile it stands on, since a move's path starts there. Anything a command
+ * leaves unsure (a fight, a power, a strike, cargo put down) is forgotten
+ * rather than guessed, so a capture is called finished only where it must be.
+ */
+class AwbrnBoard {
+  private readonly units = new Map<string, { kind: UnitKind | null; health: number | null }>();
+  private readonly captures = new Map<
+    string,
+    { player: number; unit: unknown; points: number | null }
+  >();
+
+  build(tile: { x: number; y: number } | null, kind: UnitKind | null): void {
+    if (tile) this.units.set(tileKey(tile), { kind, health: FULL_HEALTH });
+  }
+
+  kindAt(tile: { x: number; y: number } | null): UnitKind | null {
+    return tile ? (this.units.get(tileKey(tile))?.kind ?? null) : null;
+  }
+
+  /**
+   * A unit leaves its tile for the path's last one, which ends any capture it
+   * left. One that boards a transport or joins a unit is not set down there.
+   * One set down there takes the place of whatever was known there before,
+   * even when nothing is known of it.
+   */
+  move(
+    from: { x: number; y: number } | null,
+    to: { x: number; y: number } | null,
+    isSetDown: boolean,
+  ): { kind: UnitKind | null; health: number | null } | undefined {
+    if (from === null) return undefined;
+    const key = tileKey(from);
+    const unit = this.units.get(key);
+    if (to !== null && tileKey(to) === key) return unit;
+    this.units.delete(key);
+    this.captures.delete(key);
+    if (to !== null && isSetDown) {
+      if (unit) this.units.set(tileKey(to), unit);
+      else this.units.delete(tileKey(to));
+    }
+    return unit;
+  }
+
+  /** A unit whose health is no longer certain. */
+  doubt(tile: { x: number; y: number } | null, kind: UnitKind | null = null): void {
+    if (tile === null) return;
+    const key = tileKey(tile);
+    this.units.set(key, { kind: this.units.get(key)?.kind ?? kind, health: null });
+  }
+
+  doubtAll(): void {
+    for (const unit of this.units.values()) unit.health = null;
+  }
+
+  /**
+   * One step of a capture by `unit`: whether it was the first, and whether it
+   * finished. A count goes on only under the unit that began it, so one that
+   * takes over a property another unit left half taken starts again.
+   */
+  capture(
+    player: number,
+    unit: unknown,
+    tile: { x: number; y: number },
+  ): { isFirst: boolean; isDone: boolean } {
+    const key = tileKey(tile);
+    const health = this.units.get(key)?.health ?? null;
+    const before = this.captures.get(key);
+    const isFirst = before?.player !== player || before.unit !== unit;
+    const taken = isFirst ? 0 : before.points;
+    const points = taken === null || health === null ? null : taken + health;
+    if (points !== null && points >= CAPTURE_POINTS) {
+      this.captures.delete(key);
+      return { isFirst, isDone: true };
+    }
+    this.captures.set(key, { player, unit, points });
+    return { isFirst, isDone: false };
+  }
+}
+
+function tileKey(tile: { x: number; y: number }): string {
+  return `${tile.x},${tile.y}`;
+}
+
+function awbrnSummary(action: AwbrnAction, coId: number | null, board: AwbrnBoard): LogLine | null {
   const command = action.command;
   switch (command.type) {
-    case "build":
-      return {
-        unit: isUnitKind(command.unit_type) ? command.unit_type : null,
-        verb: "Built",
-        tile: readTile(command.position),
-      };
+    case "build": {
+      const kind = isUnitKind(command.unit_type) ? command.unit_type : null;
+      const tile = readTile(command.position);
+      board.build(tile, kind);
+      return { kind: "built", unit: kind, tile };
+    }
     case "moveUnit": {
       const path = Array.isArray(command.path) ? command.path : [];
-      const after = isRecord(command.action) ? command.action.type : "wait";
-      // An attack from where the unit stands is a unit firing, not moving in.
-      const verb =
-        after === "attack" && path.length <= 1
-          ? "Fires"
-          : (AWBRN_MOVE_VERBS[String(after)] ?? "Moves");
-      return { unit: null, verb, tile: readTile(path[path.length - 1]) };
+      const order = isRecord(command.action) ? command.action : { type: "wait" };
+      const end = readTile(path[path.length - 1]);
+      const there = board.kindAt(end);
+      const isBoarding = order.type === "load" || order.type === "join";
+      const kind = board.move(readTile(path[0]), end, !isBoarding)?.kind ?? null;
+      // An attack or a missile is placed where it lands; cargo, where it is put down.
+      const aimed = readTile(order.target) ?? readTile(order.position);
+      switch (order.type) {
+        case "capture": {
+          if (end === null) {
+            return { kind: "captured", stage: "began", unit: kind, property: null, tile: null };
+          }
+          const step = board.capture(action.player, command.unit_id, end);
+          const stage = step.isDone ? "done" : step.isFirst ? "began" : "kept";
+          return { kind: "captured", stage, unit: kind, property: null, tile: end };
+        }
+        case "attack": {
+          const target = board.kindAt(aimed);
+          board.doubt(aimed);
+          board.doubt(end);
+          return {
+            kind: "attacked",
+            unit: kind,
+            result: "damaged",
+            target: target ? { isOwn: false, unit: target, owner: null } : null,
+            tile: aimed ?? end,
+          };
+        }
+        case "load":
+          return { kind: "loaded", unit: kind, into: there, tile: end };
+        case "join":
+          board.doubt(end, kind);
+          return { kind: "joined", unit: kind, into: there, tile: end };
+        case "unload":
+          board.doubt(aimed);
+          return { kind: "unloaded", unit: kind, cargo: null, tile: aimed ?? end };
+        case "explode":
+          board.doubtAll();
+          return { kind: "exploded", unit: kind, tile: aimed ?? end };
+        case "launch":
+          board.doubtAll();
+          return { kind: "launched", unit: kind, tile: aimed ?? end };
+        case "hide":
+          return { kind: "hid", unit: kind, tile: aimed ?? end };
+        case "unhide":
+          return { kind: "unhid", unit: kind, tile: aimed ?? end };
+        case "repair":
+          return { kind: "repaired", unit: kind, target: null, tile: aimed ?? end };
+        case "supply":
+          return { kind: "resupplied", unit: kind, tile: aimed ?? end };
+      }
+      return { kind: path.length <= 1 ? "waited" : "moved", unit: kind, tile: end };
     }
-    case "unload":
-      return { unit: null, verb: "Unloads", tile: readTile(command.position) };
+    case "unload": {
+      const tile = readTile(command.position);
+      board.doubt(tile);
+      return { kind: "unloaded", unit: null, cargo: null, tile };
+    }
     case "deleteUnit":
-      return { unit: null, verb: "Deletes a unit", tile: null };
+      return { kind: "deleted", target: null, tile: null };
     case "activatePower": {
+      board.doubtAll();
       const coKey = coId === null ? undefined : getCoPortraitByAwbwId(coId)?.key;
       const abilities = coKey ? getCoAbilities(coKey) : null;
       const isSuper = command.level === "scop";
       const power = isSuper ? abilities?.superPower : abilities?.power;
-      return { unit: null, verb: power?.name ?? (isSuper ? "Super power" : "Power"), tile: null };
+      return { kind: "usedPower", name: power?.name ?? null, level: isSuper ? "scop" : "cop" };
     }
     case "endTurn":
-      return { unit: null, verb: "Ends turn", tile: null };
+      return { kind: "endedTurn" };
     case "resign":
-      return { unit: null, verb: "Resigns", tile: null };
+      return { kind: "resigned" };
     case "timeout":
-      return { unit: null, verb: "Runs out of time", tile: null };
+      return { kind: "timedOut" };
     default:
       return null;
   }
@@ -162,6 +293,7 @@ function awbwOutline(log: Uint8Array): LogBoundary[] | null {
   if (turns.length === 0) return null;
 
   const boundaries: LogBoundary[] = [{ day: turns[0]!.day, actingSlot: null }];
+  const known = new KnownUnits();
   turns.forEach((turn, turnIndex) => {
     const nextDay = turns[turnIndex + 1]?.day ?? turn.day;
     turn.actions.forEach((action, actionIndex) => {
@@ -169,7 +301,7 @@ function awbwOutline(log: Uint8Array): LogBoundary[] | null {
       boundaries.push({
         day: isLast ? nextDay : turn.day,
         actingSlot: turn.player,
-        summary: awbwSummary(action),
+        summary: awbwSummary(action, turn.player, known),
       });
     });
   });
@@ -248,76 +380,285 @@ function findStringMarker(line: Uint8Array, from: number): number {
   return -1;
 }
 
-const AWBW_VERBS: Record<string, string> = {
-  AttackSeam: "Attacks a pipe seam",
-  Build: "Built",
-  Capt: "Captures",
-  Delete: "Deletes a unit",
-  End: "Ends turn",
-  Explode: "Explodes",
-  Hide: "Hides",
-  Join: "Joins",
-  Launch: "Launches",
-  Load: "Loads",
-  Move: "Moves",
-  Repair: "Repairs",
-  Resign: "Resigns",
-  Supply: "Supplies",
-  Tag: "Tags",
-  Unhide: "Unhides",
-  Unload: "Unloads",
-};
+/** What an AWBW action says the army or the unit did, where the action alone says it. */
+/** The line of an AWBW action no case of {@link awbwSummary} reads more of. */
+function awbwPlainLine(
+  action: string,
+  unit: UnitKind | null,
+  tile: { x: number; y: number } | null,
+): LogLine {
+  switch (action) {
+    case "Build":
+      return { kind: "built", unit, tile };
+    case "Explode":
+      return { kind: "exploded", unit, tile };
+    case "End":
+      return { kind: "endedTurn" };
+    case "Resign":
+      return { kind: "resigned" };
+    case "Tag":
+      return { kind: "tagged" };
+    default:
+      return { kind: "awbwAction", action, unit, tile };
+  }
+}
 
-function awbwSummary(action: unknown): ActionSummary | null {
+/**
+ * The units an AWBW log has named so far, by id, and where each was last
+ * seen: a target is named only by its id, and a unit acting where it stands
+ * not at all. Kept in the order they were last seen.
+ */
+class KnownUnits {
+  private readonly units = new Map<number, { kind: UnitKind; tile: string | null }>();
+
+  see(id: number, kind: UnitKind, tile: { x: number; y: number } | null): void {
+    this.units.delete(id);
+    this.units.set(id, { kind, tile: tile && `${tile.x},${tile.y}` });
+  }
+
+  get(id: unknown): UnitKind | undefined {
+    return this.units.get(Number(id))?.kind;
+  }
+
+  private readonly captures = new Map<string, { player: number; left: number }>();
+
+  /**
+   * Whether a capture that leaves `left` points to take continues one the
+   * army had under way there: the count went down, by no more than a step.
+   */
+  continuesCapture(player: number, tile: { x: number; y: number } | null, left: number): boolean {
+    if (tile === null) return false;
+    const key = `${tile.x},${tile.y}`;
+    const before = this.captures.get(key);
+    if (left === 0 || left >= CAPTURE_POINTS) this.captures.delete(key);
+    else this.captures.set(key, { player, left });
+    return (
+      before !== undefined &&
+      before.player === player &&
+      left < before.left &&
+      before.left - left <= FULL_HEALTH
+    );
+  }
+
+  /** The unit last seen arriving on a tile. */
+  at(tile: { x: number; y: number } | null): UnitKind | null {
+    if (tile === null) return null;
+    const key = `${tile.x},${tile.y}`;
+    let found: UnitKind | null = null;
+    for (const unit of this.units.values()) if (unit.tile === key) found = unit.kind;
+    return found;
+  }
+}
+
+/**
+ * What one AWBW action did, said as the log says it: the unit that acted, by
+ * its kind where the log or an earlier action named it, what it did and to
+ * what, and the tile it happened on. The log keeps each unit as every viewer
+ * saw it; the first viewer shown it is read. Null for what is not an action.
+ */
+function awbwSummary(action: unknown, player: number, known: KnownUnits): LogLine | null {
   if (!isRecord(action) || typeof action.action !== "string") return null;
   const kind = action.action;
   if (kind === "Power") {
-    return {
-      unit: null,
-      verb: typeof action.powerName === "string" ? action.powerName : "Power",
-      tile: null,
-    };
+    const name = typeof action.powerName === "string" ? action.powerName : null;
+    return { kind: "usedPower", name, level: null };
   }
+  const move = isRecord(action.Move) ? action.Move : null;
+  const detail = isRecord(action[kind]) ? (action[kind] as Record<string, unknown>) : null;
   // The unit that acted: a new unit, the unit an action moved first, or the
   // unit a plain move or an unload names.
   const unit =
-    seenUnit(isRecord(action.newUnit) ? action.newUnit : null) ??
-    seenUnit(isRecord(action.Move) && isRecord(action.Move.unit) ? action.Move.unit : null) ??
-    seenUnit(isRecord(action.unit) ? action.unit : null);
-  const verb = kind === "Fire" ? (unit === null ? "Fires" : "Attacks") : (AWBW_VERBS[kind] ?? kind);
-  const tile =
-    unit?.tile ??
-    (kind === "Fire" ? attackerTile(action) : kind === "Capt" ? captureTile(action) : null);
-  return { unit: unit?.kind ?? null, verb, tile };
+    seenUnit(isRecord(action.newUnit) ? action.newUnit : null, known) ??
+    seenUnit(move && isRecord(move.unit) ? move.unit : null, known) ??
+    seenUnit(isRecord(action.unit) ? action.unit : null, known);
+  const actor = unit?.kind ?? null;
+  const tile = unit?.tile ?? null;
+
+  switch (kind) {
+    case "Move":
+      return { kind: hasMoved(action.paths) ? "moved" : "waited", unit: actor, tile };
+    case "Fire": {
+      const combat = fireInfo(detail);
+      const attacker = combat ? readCombatant(combat.attacker) : null;
+      const defender = combat ? readCombatant(combat.defender) : null;
+      const target = defender ? known.get(defender.id) : undefined;
+      return {
+        kind: "attacked",
+        unit: actor ?? (attacker ? (known.get(attacker.id) ?? null) : null),
+        result: defender?.hp === 0 ? "destroyed" : attacker?.hp === 0 ? "lost" : "damaged",
+        target: { isOwn: false, unit: target ?? null, owner: null },
+        tile: defender?.tile ?? attacker?.tile ?? tile,
+      };
+    }
+    case "AttackSeam": {
+      const seam = detail ? readTile({ x: detail.seamX, y: detail.seamY }) : null;
+      const shooter = readCombatant(seamShooter(detail));
+      return {
+        kind: "struckSeam",
+        unit: actor ?? (shooter ? (known.get(shooter.id) ?? null) : null),
+        isBroken: detail !== null && Number(detail.buildings_hit_points) <= 0,
+        tile: seam ?? tile,
+      };
+    }
+    case "Capt": {
+      const building = detail && isRecord(detail.buildingInfo) ? detail.buildingInfo : null;
+      const at = building ? readTile({ x: building.buildings_x, y: building.buildings_y }) : tile;
+      // A capture that is done leaves the count back at full, or at zero
+      // where it ends the match.
+      const left = building ? Number(building.buildings_capture) : Number.NaN;
+      const isDone = left === 0 || left >= CAPTURE_POINTS;
+      const isKept = Number.isFinite(left) && known.continuesCapture(player, at, left);
+      return {
+        kind: "captured",
+        stage: isDone ? "done" : isKept ? "kept" : "began",
+        unit: actor ?? known.at(at),
+        property: building ? awbwProperty(building.terrain_name) : null,
+        tile: at ?? tile,
+      };
+    }
+    case "Load": {
+      const transport = detail ? known.get(seenValue(detail.transport)) : undefined;
+      return { kind: "loaded", unit: actor, into: transport ?? null, tile };
+    }
+    case "Unload":
+      return {
+        kind: "unloaded",
+        unit: known.get(action.transportID) ?? null,
+        cargo: actor,
+        tile,
+      };
+    case "Join": {
+      const joined = seenUnit(detail && isRecord(detail.unit) ? detail.unit : null, known);
+      return { kind: "joined", unit: actor, into: joined?.kind ?? null, tile };
+    }
+    case "Repair": {
+      const repaired = detail && isRecord(detail.repaired) ? seenValue(detail.repaired) : null;
+      const target = isRecord(repaired) ? known.get(repaired.units_id) : undefined;
+      return {
+        kind: "repaired",
+        unit: actor ?? known.get(seenValue(detail?.unit)) ?? null,
+        target: target ?? null,
+        tile,
+      };
+    }
+    case "Supply":
+      return {
+        kind: "resupplied",
+        unit: actor ?? known.get(seenValue(detail?.unit)) ?? null,
+        tile,
+      };
+    case "Hide":
+    case "Unhide": {
+      const isSub = actor === "sub";
+      return {
+        kind: kind === "Hide" ? (isSub ? "dived" : "hid") : isSub ? "surfaced" : "unhid",
+        unit: actor,
+        tile,
+      };
+    }
+    case "Launch": {
+      // Placed where the missile lands, as a match places it.
+      const target = detail ? readTile({ x: detail.targetX, y: detail.targetY }) : null;
+      return { kind: "launched", unit: actor, tile: target ?? tile };
+    }
+    case "Delete": {
+      const gone = detail ? known.get(seenValue(detail.unitId)) : undefined;
+      return { kind: "deleted", target: gone ?? null, tile: null };
+    }
+    default:
+      return awbwPlainLine(kind, actor, tile);
+  }
 }
 
-/** A unit as an AWBW action reports it, keyed by who can see it. */
+/** The first of an AWBW value kept per viewer that some viewer was shown. */
+function seenValue(byViewer: unknown): unknown {
+  if (!isRecord(byViewer)) return byViewer;
+  return [byViewer.global, ...Object.values(byViewer)].find(
+    (value) => value !== undefined && value !== null && value !== "" && value !== "?",
+  );
+}
+
+/** Whether an AWBW move's path, as some viewer saw it, went anywhere. */
+function hasMoved(paths: unknown): boolean {
+  const path = seenValue(paths);
+  return !Array.isArray(path) || path.length > 1;
+}
+
+/** A unit as an AWBW action reports it, keyed by who can see it; remembered by its id. */
 function seenUnit(
   byViewer: Record<string, unknown> | null,
+  known: KnownUnits,
 ): { kind: UnitKind | null; tile: { x: number; y: number } | null } | null {
   if (byViewer === null) return null;
   const unit = [byViewer.global, ...Object.values(byViewer)].find(isRecord);
   if (!unit || typeof unit.units_name !== "string") return null;
+  const kind = awbwUnitKind(unit.units_name);
+  const tile = readTile({ x: unit.units_x, y: unit.units_y });
+  if (kind !== null && typeof unit.units_id === "number") known.see(unit.units_id, kind, tile);
+  return { kind, tile };
+}
+
+/**
+ * The exchange of fire the first viewer shown both sides of it saw. A viewer
+ * who saw only one side (`global` sees neither) has a "?" for the other.
+ */
+function fireInfo(detail: Record<string, unknown> | null): Record<string, unknown> | null {
+  return seenCombatInfo(
+    detail,
+    "combatInfoVision",
+    (info) => isRecord(info.attacker) && isRecord(info.defender),
+  );
+}
+
+/** The unit that fired on a pipe seam, as the first viewer shown it saw it. */
+function seamShooter(detail: Record<string, unknown> | null): Record<string, unknown> | null {
+  // A seam attack's combat info is the shooter itself.
+  return seenCombatInfo(detail, "unit", (info) => info.units_id !== undefined);
+}
+
+function seenCombatInfo(
+  detail: Record<string, unknown> | null,
+  key: string,
+  isWhole: (info: Record<string, unknown>) => boolean,
+): Record<string, unknown> | null {
+  const vision = detail && isRecord(detail[key]) ? detail[key] : null;
+  if (vision === null) return null;
+  for (const each of [vision.global, ...Object.values(vision)]) {
+    if (isRecord(each) && isRecord(each.combatInfo) && isWhole(each.combatInfo)) {
+      return each.combatInfo;
+    }
+  }
+  return null;
+}
+
+/** One side of an AWBW exchange: its id, where it stood, and its health after. */
+function readCombatant(
+  side: unknown,
+): { id: number; hp: number | null; tile: { x: number; y: number } | null } | null {
+  if (!isRecord(side)) return null;
   return {
-    kind: awbwUnitKind(unit.units_name),
-    tile: readTile({ x: unit.units_x, y: unit.units_y }),
+    id: Number(side.units_id),
+    hp: typeof side.units_hit_points === "number" ? side.units_hit_points : null,
+    tile: readTile({ x: side.units_x, y: side.units_y }),
   };
 }
 
-function attackerTile(action: Record<string, unknown>): { x: number; y: number } | null {
-  const fire = isRecord(action.Fire) ? action.Fire : null;
-  const vision = fire && isRecord(fire.combatInfoVision) ? fire.combatInfoVision : null;
-  const seen = vision ? [vision.global, ...Object.values(vision)].find(isRecord) : undefined;
-  const info = seen && isRecord(seen.combatInfo) ? seen.combatInfo : null;
-  const attacker = info && isRecord(info.attacker) ? info.attacker : null;
-  return attacker ? readTile({ x: attacker.units_x, y: attacker.units_y }) : null;
-}
+/** The properties an AWBW building's name ends in. */
+const AWBW_PROPERTIES: Record<string, Terrain> = {
+  City: "city",
+  Base: "base",
+  Airport: "airport",
+  Port: "port",
+  HQ: "hq",
+  Lab: "lab",
+};
 
-/** A capture made without a move names only the building it stands on. */
-function captureTile(action: Record<string, unknown>): { x: number; y: number } | null {
-  const capture = isRecord(action.Capt) ? action.Capt : null;
-  const building = capture && isRecord(capture.buildingInfo) ? capture.buildingInfo : null;
-  return building ? readTile({ x: building.buildings_x, y: building.buildings_y }) : null;
+/** `Neutral City` → `city`, `Green Earth Com Tower` → `com-tower`. */
+function awbwProperty(name: unknown): Terrain | null {
+  if (typeof name !== "string") return null;
+  const match = /(City|Base|Airport|Port|HQ|Com+ Tower|Lab)$/.exec(name);
+  if (!match) return null;
+  return match[1]!.startsWith("Com") ? "com-tower" : (AWBW_PROPERTIES[match[1]!] ?? null);
 }
 
 /** `Md.Tank` → `md-tank`, `Neotank` → `neo-tank`, `Black Boat` → `black-boat`. */

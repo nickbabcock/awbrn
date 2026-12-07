@@ -12,7 +12,7 @@
 //! | Arrows, WASD, numpad | Move the cursor one tile |
 //! | Shift + the above | Draw the route by hand, tile by tile |
 //! | Backspace | Take back the last hand-drawn tile |
-//! | Tab, `E` / `Q` | Next / previous unit that can still act, then the bases; next / previous drop tile while cargo's are lit |
+//! | `E` / `Q` | Next / previous unit that can still act, then the bases; next / previous drop tile while cargo's are lit |
 //! | Enter, Space | Answer the tile under the cursor |
 //! | Ctrl + Enter | Ask to end the turn |
 //! | Escape | Step back one stage |
@@ -36,12 +36,12 @@ use super::pointer::{TileAnswer, handle_tap};
 use super::production::{BuildableSites, close_production_options};
 use super::{
     BoardAnswers, PlaySelectionState, PlayUnitSelectionParams, PointerPolicy,
-    ProductionOptionsParams, clear_selection_state, select_unit, selectable_unit_at,
-    turn_readiness, unit_is_selectable,
+    ProductionOptionsParams, clear_selection_state, selectable_unit_at, turn_readiness,
+    unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
-use crate::core::view::{ViewTransform, Viewport};
-use crate::features::camera::FocusBoardOn;
+use crate::core::view::Viewport;
+use crate::features::camera::{CameraHeading, FocusBoardOn};
 use crate::features::event_bus::{EndTurnRequested, EventSink};
 use crate::features::input::{BoardProjection, KeyboardCursor};
 use awbrn_bevy::world::GameMap;
@@ -80,22 +80,20 @@ enum Cycle {
 /// Which of the board's keys this is, if it is one of them.
 ///
 /// Shift is a modifier the route drawing already owns, so it changes nothing
-/// here — except on Tab, which the page needs to keep: Shift+Tab is the way out
-/// of the board for anyone moving through the page by keyboard, and `Q` cycles
-/// backwards for anyone who wanted the other thing.
+/// here. Tab is not the board's: the page keeps Tab and Shift+Tab to move into
+/// and out of the board, so `E` and `Q` cycle instead.
 ///
 /// Control is only read on Enter, and it makes the one key that answers a tile
 /// into the one that asks about the turn. A chord, rather than a letter beside
 /// the movement keys, because it is the only question here worth a two-handed
 /// press.
-fn key_intent(key: KeyCode, shift: bool, control: bool) -> Option<KeyIntent> {
+fn key_intent(key: KeyCode, control: bool) -> Option<KeyIntent> {
     Some(match key {
         KeyCode::Enter | KeyCode::NumpadEnter if control => KeyIntent::EndTurn,
         KeyCode::ArrowUp | KeyCode::KeyW | KeyCode::Numpad8 => KeyIntent::Step(0, -1),
         KeyCode::ArrowDown | KeyCode::KeyS | KeyCode::Numpad2 => KeyIntent::Step(0, 1),
         KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::Numpad4 => KeyIntent::Step(-1, 0),
         KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::Numpad6 => KeyIntent::Step(1, 0),
-        KeyCode::Tab if !shift => KeyIntent::Cycle(Cycle::Next),
         KeyCode::KeyE => KeyIntent::Cycle(Cycle::Next),
         KeyCode::KeyQ => KeyIntent::Cycle(Cycle::Previous),
         KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => KeyIntent::Confirm,
@@ -169,8 +167,8 @@ fn actionable_positions(
     (positions, unit_count)
 }
 
-/// Walk the units from where the cursor stands, and pick up the first one that
-/// has an order to give.
+/// Walk the units from where the cursor stands, and bring the cursor to the
+/// first one that has an order to give.
 ///
 /// A unit that can neither move, unload, nor be deleted is one the cycle would
 /// stop on and answer nothing for, which is why the walk asks the rules rather
@@ -210,10 +208,14 @@ fn cycle_units(
         let position = positions[index];
         if index < unit_count {
             if let Some(selectable) = selectable_unit_at(position, unit_selection) {
-                let origin = selectable.origin;
+                // The walk brings the cursor to the unit and no further, as
+                // the next-unit button does in AW: Enter picks it up, as a
+                // click does, and Enter on it again opens its orders. A walk
+                // that picked units up would leave Enter on the unit nothing
+                // to do but open the orders, a stage past what was asked.
                 close_production_options(production_options.sink.as_deref());
-                select_unit(selectable, unit_selection, selection);
-                cursor.0 = Some(origin);
+                clear_selection_state(selection);
+                cursor.0 = Some(selectable.origin);
                 return;
             }
             continue;
@@ -224,6 +226,41 @@ fn cycle_units(
         clear_selection_state(selection);
         cursor.0 = Some(position);
         return;
+    }
+}
+
+/// The modifier keys, as they stood when a key was pressed.
+///
+/// The keys of a frame arrive together, and the board's held keys show how
+/// they stood after the last of them. A quick Ctrl+Enter, released before the
+/// frame ran, was read as a plain Enter. Each key is read with the modifiers
+/// as they stood at its own press instead, played forward through the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Modifiers([bool; MODIFIER_KEYS.len()]);
+
+const MODIFIER_KEYS: [KeyCode; 2] = [KeyCode::ControlLeft, KeyCode::ControlRight];
+
+impl Modifiers {
+    /// How the modifiers stood before the first of `events`: as held now,
+    /// with what the frame did to each undone.
+    fn before(events: &[&KeyboardInput], keys: &ButtonInput<KeyCode>) -> Self {
+        Self(MODIFIER_KEYS.map(|key| {
+            match events.iter().find(|event| event.key_code == key) {
+                // A fresh press finds it up, a release or a repeat down.
+                Some(first) => first.state == ButtonState::Released || first.repeat,
+                None => keys.pressed(key),
+            }
+        }))
+    }
+
+    fn apply(&mut self, event: &KeyboardInput) {
+        if let Some(index) = MODIFIER_KEYS.iter().position(|key| *key == event.key_code) {
+            self.0[index] = event.state == ButtonState::Pressed;
+        }
+    }
+
+    fn control(self) -> bool {
+        self.0[0] || self.0[1]
     }
 }
 
@@ -256,14 +293,15 @@ pub(crate) fn handle_play_keyboard(
         unit_selection,
         production_options,
     } = &mut board;
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let control = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let events: Vec<&KeyboardInput> = keyboard.read().collect();
+    let mut modifiers = Modifiers::before(&events, &keys);
 
-    for event in keyboard.read() {
+    for event in events {
+        modifiers.apply(event);
         if event.state != ButtonState::Pressed {
             continue;
         }
-        let Some(intent) = key_intent(event.key_code, shift, control) else {
+        let Some(intent) = key_intent(event.key_code, modifiers.control()) else {
             continue;
         };
         // A held key walks the cursor, because that is one answer being
@@ -339,6 +377,7 @@ pub(crate) fn handle_play_keyboard(
                         tile: standing_on,
                         world: None,
                         coarse: false,
+                        lets_go: false,
                     },
                     projection,
                     &mut answers,
@@ -357,7 +396,7 @@ pub(crate) fn follow_keyboard_cursor(
     cursor: Res<KeyboardCursor>,
     game_map: Res<GameMap>,
     viewport: Res<Viewport>,
-    view: Res<ViewTransform>,
+    heading: CameraHeading,
     mut focus: MessageWriter<FocusBoardOn>,
 ) {
     if !cursor.is_changed() {
@@ -367,6 +406,10 @@ pub(crate) fn follow_keyboard_cursor(
         return;
     };
 
+    // Measured from where the camera is heading: a zoom key pressed with the
+    // step starts its flight this frame, and the cursor must be in the view
+    // that flight lands on.
+    let view = heading.destination();
     let target = tile_center_world_position(tile, game_map.as_ref()).to_vec2();
     let half_view = viewport.size * 0.5 * view.world_units_per_pixel().max(f32::EPSILON);
     let margin = Vec2::splat(TILE_SIZE * CURSOR_KEEP_IN_VIEW_TILES);
@@ -381,8 +424,10 @@ pub(crate) fn follow_keyboard_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::view::ViewTransform;
     use crate::features::event_bus::{
-        Dismissal, ProductionOptionsChanged, UnitActionsChanged, UnloadCommandRequested,
+        DestinationRefused, Dismissal, ProductionOptionsChanged, RefusalReason, UnitActionsChanged,
+        UnloadCommandRequested,
     };
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
@@ -391,6 +436,7 @@ mod tests {
     };
     use awbrn_bevy::world::{BoardIndex, FriendlyFactions, UnitActive};
     use awbrn_map::Dimensions;
+    use awbrn_map::Tile;
     use awbrn_types::PlayerFaction;
     use awvm::semantic::{AwbwVisibility, PlayerId, State, observe};
     use bevy::ecs::system::RunSystemOnce;
@@ -484,7 +530,11 @@ mod tests {
         use bevy::input::keyboard::{Key, NativeKey};
 
         let mut app = camera_board();
-        // Over (10, 14) at 2x, and over (10, 15) once zoomed out to 1.6x.
+        // Over (10, 13) at 3x, and over (10, 14) once zoomed out to 2x.
+        app.insert_resource(ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 3.0,
+        });
         app.insert_resource(crate::core::view::PointerPosition(Some(Vec2::new(
             200.0, 266.0,
         ))));
@@ -502,14 +552,67 @@ mod tests {
             .press(KeyCode::Minus);
         app.update();
 
-        assert_eq!(keyboard_cursor(&app), Some(Pos::new(11, 15)));
-        // Toward (11, 15) at (24, -96), held inside the map and snapped to
-        // device pixels.
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(11, 14)));
+        // Toward (11, 14) at (24, -80), close enough to the edge to follow.
         let view = *app.world().resource::<ViewTransform>();
-        assert_eq!(view.scale, 1.6);
+        assert_eq!(view.scale, 2.0);
         assert!(
-            view.center.abs_diff_eq(Vec2::new(23.75, -74.375), 1e-4),
+            view.center.abs_diff_eq(Vec2::new(24.0, -80.0), 1e-4),
             "{view:?}"
+        );
+    }
+
+    /// A key pressed with a zoom that eases in is followed into the view the
+    /// zoom lands on, not the one it leaves.
+    #[test]
+    fn a_key_with_an_eased_zoom_is_followed_into_the_view_it_lands_on() {
+        use bevy::input::keyboard::{Key, NativeKey};
+
+        let mut app = camera_board();
+        app.insert_resource(crate::features::ReducedMotion(false));
+        let view = ViewTransform {
+            center: Vec2::new(8.0, -16.0),
+            scale: 1.0,
+        };
+        app.insert_resource(view);
+        let viewport = *app.world().resource::<Viewport>();
+        let over = |tile| {
+            let world = tile_center_world_position(tile, app.world().resource::<GameMap>());
+            view.world_to_viewport(&viewport, world.to_vec2())
+        };
+        let pointer = over(Pos::new(18, 10));
+        app.insert_resource(crate::core::view::PointerPosition(Some(pointer)));
+        sync_test_observation(&mut app);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::ArrowRight,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Equal);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(1));
+        app.update();
+
+        let tile = Pos::new(19, 10);
+        assert_eq!(keyboard_cursor(&app), Some(tile));
+        let landed = *app.world().resource::<ViewTransform>();
+        assert_eq!(landed.scale, 2.0);
+        let target = tile_center_world_position(tile, app.world().resource::<GameMap>()).to_vec2();
+        let half_view = viewport.size * 0.5 / landed.scale;
+        let offset = (target - landed.center).abs();
+        assert!(
+            offset.x < half_view.x && offset.y < half_view.y,
+            "{landed:?} leaves {target} out"
         );
     }
 
@@ -545,11 +648,11 @@ mod tests {
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 0)));
     }
 
-    /// Tab picks up the next unit that can still act, and wraps.
+    /// `E` brings the cursor to the next unit that can still act, and wraps.
     #[test]
-    fn tab_cycles_the_units_that_can_still_act() {
+    fn e_cycles_the_units_that_can_still_act() {
         let mut app = keyboard_board(6, 6);
-        let first = spawn_unit(
+        spawn_unit(
             &mut app,
             Pos::new(1, 1),
             awbrn_types::Unit::Infantry,
@@ -557,7 +660,7 @@ mod tests {
             true,
             Some(99),
         );
-        let second = spawn_unit(
+        spawn_unit(
             &mut app,
             Pos::new(4, 3),
             awbrn_types::Unit::Infantry,
@@ -583,36 +686,127 @@ mod tests {
             Some(99),
         );
 
-        press_key(&mut app, KeyCode::Tab);
-        assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(first)
-        );
+        press_key(&mut app, KeyCode::KeyE);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(1, 1)));
-        assert_eq!(
-            *app.world().resource::<PlayUiPhase>(),
-            PlayUiPhase::UnitSelected
-        );
 
-        press_key(&mut app, KeyCode::Tab);
-        assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(second)
-        );
+        press_key(&mut app, KeyCode::KeyE);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 3)));
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(first),
+            keyboard_cursor(&app),
+            Some(Pos::new(1, 1)),
             "the cycle wraps"
         );
 
         press_key(&mut app, KeyCode::KeyQ);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(second),
+            keyboard_cursor(&app),
+            Some(Pos::new(4, 3)),
             "and walks backwards"
         );
+    }
+
+    /// The keyboard answers a unit as a click does: `E` brings the cursor to
+    /// it, Enter picks it up with its range and a route to steer, and Enter
+    /// again on its own tile opens its orders. No pointer is needed at any
+    /// stage, and none of them is skipped.
+    #[test]
+    fn enter_picks_a_unit_up_and_enter_on_it_again_opens_its_orders() {
+        let mut app = keyboard_board(6, 6);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let menus = capture::<UnitActionsChanged>(&mut app);
+
+        press_key(&mut app, KeyCode::KeyE);
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(2, 2)));
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0,
+            None,
+            "the walk names the unit and picks nothing up"
+        );
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
+
+        press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
+            Some(unit)
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected,
+            "Enter picks the unit up, as a click does, and opens nothing"
+        );
+        assert!(
+            menus
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|event| event.menu.is_none()),
+            "no orders yet"
+        );
+
+        // In hand, the arrows steer its route straight away.
+        press_key(&mut app, KeyCode::ArrowRight);
+        assert_eq!(
+            app.world().resource::<ProposedMovePath>().path,
+            vec![Pos::new(2, 2), Pos::new(3, 2)]
+        );
+        press_key(&mut app, KeyCode::ArrowLeft);
+
+        press_key(&mut app, KeyCode::Enter);
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::DestinationSelected
+        );
+        assert_eq!(
+            menus
+                .lock()
+                .unwrap()
+                .last()
+                .and_then(|event| event.menu.as_ref())
+                .map(|menu| menu.destination),
+            Some(Tile::new(2, 2)),
+            "Enter on its own tile opens the orders where it stands"
+        );
+    }
+
+    /// The walk is a change of subject: the unit in hand is put down and the
+    /// cursor goes on to the next.
+    #[test]
+    fn e_with_a_unit_in_hand_puts_it_down_and_walks_on() {
+        let mut app = keyboard_board(6, 6);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
+        press_key(&mut app, KeyCode::ArrowDown);
+        press_key(&mut app, KeyCode::KeyE);
+
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 3)));
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+        assert_eq!(*app.world().resource::<PlayUiPhase>(), PlayUiPhase::Idle);
     }
 
     /// The walk stops on a base that can still build, and Enter opens it.
@@ -621,7 +815,7 @@ mod tests {
     /// only knew about units would walk the player past half of what they have
     /// left to do.
     #[test]
-    fn tab_stops_on_a_base_that_can_still_build() {
+    fn e_stops_on_a_base_that_can_still_build() {
         let fixture = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../spec/fixtures/commander/hachi-scop.json"),
@@ -654,7 +848,7 @@ mod tests {
                 received_by_sink.lock().unwrap().push(event);
             }));
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(0, 0)));
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
@@ -718,9 +912,90 @@ mod tests {
         );
     }
 
-    /// Shift+Tab is the page's, not the board's.
+    /// A chord let go of before the frame ran is still a chord: Ctrl was down
+    /// when Enter went down, though the held keys show it up by then.
     #[test]
-    fn shift_tab_leaves_the_board_alone() {
+    fn a_quick_ctrl_enter_is_still_the_chord() {
+        use bevy::input::keyboard::{Key, NativeKey};
+
+        let mut app = keyboard_board(5, 5);
+        spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_by_sink = std::sync::Arc::clone(&received);
+        app.world_mut()
+            .insert_resource(EventSink::<EndTurnRequested>::new(move |event| {
+                received_by_sink.lock().unwrap().push(event);
+            }));
+        sync_test_observation(&mut app);
+
+        let key = |key_code, state| KeyboardInput {
+            key_code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        };
+        for event in [
+            key(KeyCode::ControlLeft, ButtonState::Pressed),
+            key(KeyCode::Enter, ButtonState::Pressed),
+            key(KeyCode::ControlLeft, ButtonState::Released),
+            key(KeyCode::Enter, ButtonState::Released),
+        ] {
+            app.world_mut().write_message(event);
+        }
+        // How the held keys read once the frame's keys are in: nothing down.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release_all();
+        app.update();
+
+        assert_eq!(received.lock().unwrap().len(), 1);
+        assert_eq!(
+            app.world().resource::<SelectedUnit>().0,
+            None,
+            "not read as a plain Enter on the tile"
+        );
+    }
+
+    #[test]
+    fn modifiers_are_read_as_they_stood_at_each_press() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::ControlLeft);
+        let event = |key_code, state, repeat| KeyboardInput {
+            key_code,
+            logical_key: bevy::input::keyboard::Key::Unidentified(
+                bevy::input::keyboard::NativeKey::Unidentified,
+            ),
+            state,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        };
+        // The left Ctrl was down before the frame and let go in it; the right
+        // one came down in it and is down still.
+        let released = event(KeyCode::ControlLeft, ButtonState::Released, false);
+        let pressed = event(KeyCode::ControlRight, ButtonState::Pressed, false);
+        keys.release(KeyCode::ControlLeft);
+        keys.press(KeyCode::ControlRight);
+        let mut modifiers = Modifiers::before(&[&released, &pressed], &keys);
+        assert!(modifiers.control(), "down before the frame");
+        modifiers.apply(&released);
+        assert!(!modifiers.control(), "let go");
+        modifiers.apply(&pressed);
+        assert!(modifiers.control(), "down again");
+    }
+
+    /// Tab and Shift+Tab are the page's, not the board's.
+    #[test]
+    fn tab_leaves_the_board_alone() {
         let mut app = keyboard_board(5, 5);
         spawn_unit(
             &mut app,
@@ -731,11 +1006,13 @@ mod tests {
             Some(99),
         );
 
+        press_key(&mut app, KeyCode::Tab);
+        assert_eq!(app.world().resource::<SelectedUnit>().0, None);
+
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::ShiftLeft);
         press_key(&mut app, KeyCode::Tab);
-
         assert_eq!(app.world().resource::<SelectedUnit>().0, None);
     }
 
@@ -752,7 +1029,8 @@ mod tests {
             Some(99),
         );
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::ArrowRight);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(3, 2)));
         assert_eq!(
@@ -785,6 +1063,55 @@ mod tests {
         );
     }
 
+    /// Enter past the unit's reach keeps it in hand and says why it will not
+    /// go there: the keyboard lets go with Escape, and a cursor a step too
+    /// far is no reason to drop the unit and walk back to it.
+    #[test]
+    fn enter_out_of_reach_keeps_the_unit_and_refuses_the_tile() {
+        let mut app = keyboard_board(7, 7);
+        let refused = capture::<DestinationRefused>(&mut app);
+        let unit = spawn_unit(
+            &mut app,
+            Pos::new(1, 1),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
+        for key in [KeyCode::ArrowRight; 4]
+            .into_iter()
+            .chain([KeyCode::ArrowDown; 4])
+        {
+            press_key(&mut app, key);
+        }
+        assert_eq!(keyboard_cursor(&app), Some(Pos::new(5, 5)));
+        press_key(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.world()
+                .resource::<SelectedUnit>()
+                .0
+                .map(|selected| selected.entity),
+            Some(unit),
+            "still in hand"
+        );
+        assert_eq!(
+            *app.world().resource::<PlayUiPhase>(),
+            PlayUiPhase::UnitSelected
+        );
+        assert_eq!(
+            *refused.lock().unwrap(),
+            [DestinationRefused {
+                x: 5,
+                y: 5,
+                reason: RefusalReason::OutOfRange,
+            }]
+        );
+    }
+
     /// Armed, the arrows aim the cargo and send nothing; Enter drops it.
     /// Back and Escape still step back with the cursor on a drop tile, where
     /// only a press outside the menu is read as the aim arriving.
@@ -803,10 +1130,13 @@ mod tests {
         let sent = capture::<UnloadCommandRequested>(&mut app);
         let menus = capture::<UnitActionsChanged>(&mut app);
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::Enter);
         let row = unload_row(&app);
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(
             menu.preselected,
             Some(row),
@@ -824,7 +1154,9 @@ mod tests {
             app.world().resource::<DropTargets>().aim,
             Some(Pos::new(2, 1))
         );
-        let menu = menus.lock().unwrap().last().cloned().unwrap();
+        let menu = (menus.lock().unwrap().last())
+            .and_then(|event| event.menu.clone())
+            .unwrap();
         assert_eq!(menu.aim.map(|aim| aim.row), Some(row));
 
         for (how, armed) in [
@@ -851,7 +1183,7 @@ mod tests {
             &[UnloadCommandRequested {
                 transport_id: unit_id_of(&app, apc),
                 cargo_id: unit_id_of(&app, cargo),
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             }]
         );
     }
@@ -869,7 +1201,8 @@ mod tests {
             Some(99),
         );
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
+        press_key(&mut app, KeyCode::Enter);
         press_key(&mut app, KeyCode::ArrowRight);
         press_key_repeat(&mut app, KeyCode::ArrowRight, true);
         assert_eq!(keyboard_cursor(&app), Some(Pos::new(4, 2)));

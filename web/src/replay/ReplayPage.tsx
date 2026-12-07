@@ -1,9 +1,12 @@
+import { Banner } from "@astryxdesign/core/Banner";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Text } from "@astryxdesign/core/Text";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
@@ -12,7 +15,9 @@ import { useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
+import { useBoardMap } from "#/matches/components/BoardControls.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
+import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -20,6 +25,7 @@ import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconBack, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
 import { readArchiveOutline } from "./archive_outline.ts";
 import { ReplayScreen } from "./ReplayScreen.tsx";
 
@@ -49,15 +55,24 @@ async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
 /** The replay viewer for an AWBW .zip or AWBRN .json archive, read on this device. */
 export function ReplayPage() {
   const playerRoster = useGameStore((state) => state.playerRoster);
-  const boardMap = useGameStore((state) => state.boardView?.map ?? null);
+  const boardMap = useBoardMap();
+  const isFogged = useGameStore((state) => state.replayFog);
+  const replayViewpoint = useGameStore((state) => state.replayViewpoint);
   const gameActions = useGameActions();
   const runner = useReplayRunner();
   const fileRef = useRef<HTMLInputElement>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [replayError, setReplayError] = useState<string | null>(null);
+  // A move planner file chosen here, which the planner can open.
+  const [plannerFile, setPlannerFile] = useState<File | null>(null);
+  const navigate = useNavigate();
+  const announce = useAnnounce();
   const [isLoading, setIsLoading] = useState(false);
   const [outline, setOutline] = useState<LogBoundary[] | null>(null);
   const loadCount = useRef(0);
+  // Counts the files chosen, so a file read after a later one was chosen is
+  // let go of.
+  const fileChoices = useRef(0);
   const mapId = playerRoster?.mapId ?? null;
   const { data: awbwMap } = useQuery({
     queryKey: ["awbw", "map", mapId],
@@ -70,6 +85,33 @@ export function ReplayPage() {
     if (!file) return;
     gameActions.setPlayerRoster(null);
     setReplayError(null);
+    setPlannerFile(null);
+    const choice = ++fileChoices.current;
+    // A file chosen while an archive loads takes the page over; the archive
+    // let go of leaves the loading state to it.
+    setIsLoading(false);
+    // A planner file is JSON too, and the engine would say only which field
+    // of an archive it lacks. It is named for what it is instead.
+    if (file.name.toLowerCase().endsWith(".json")) {
+      let isPlanner: boolean;
+      try {
+        isPlanner = isMovePlannerText(await file.text());
+      } catch (error) {
+        if (choice !== fileChoices.current) return;
+        setReplayError(error instanceof Error ? error.message : "The file could not be read.");
+        console.error("Error reading file:", error);
+        if (fileRef.current) fileRef.current.value = "";
+        return;
+      }
+      // Another file was chosen while this one was read.
+      if (choice !== fileChoices.current) return;
+      if (isPlanner) {
+        setPlannerFile(file);
+        announce(plannerFileWords(file));
+        if (fileRef.current) fileRef.current.value = "";
+        return;
+      }
+    }
     setIsLoading(true);
     setOutline(null);
     // The outline is read beside the engine, not after it, so the day ticks
@@ -82,15 +124,30 @@ export function ReplayPage() {
       .then((read) => {
         if (load === loadCount.current) setOutline(read);
       });
+    // A file chosen after this one owns the page: this one is not sent once
+    // it is superseded, and does not report on its way out.
+    const isCurrent = () => choice === fileChoices.current;
     try {
-      await runner.loadReplay(file);
+      const board = runner.loadReplay(file);
+      // The archive was read, but its board could not be loaded: no board
+      // opens to show the replay on, so the file's own notice says why.
+      void board.outcome.then((outcome) => {
+        if (isCurrent() && outcome.kind === "failed") {
+          gameActions.setPlayerRoster(null);
+          setReplayError(outcome.reason);
+        }
+      });
+      await board.accepted;
     } catch (error) {
+      if (!isCurrent()) return;
       gameActions.setPlayerRoster(null);
       setReplayError(error instanceof Error ? error.message : "Replay failed to load.");
       console.error("Error loading replay:", error);
     } finally {
-      setIsLoading(false);
-      if (fileRef.current) fileRef.current.value = "";
+      if (isCurrent()) {
+        setIsLoading(false);
+        if (fileRef.current) fileRef.current.value = "";
+      }
     }
   }
 
@@ -197,6 +254,31 @@ export function ReplayPage() {
           outline={outline}
           runner={runner}
           title={awbwMap?.name ?? `Game ${playerRoster.matchId}`}
+          // In fog every seat saw a different board; any of them can be
+          // watched now.
+          viewingAs={
+            isFogged
+              ? viewpointLabel(
+                  replayViewpoint,
+                  views.map((view) => view.army),
+                )
+              : undefined
+          }
+          viewpoint={
+            isFogged ? (
+              <ViewpointSelector
+                armies={views.map((view) => view.army)}
+                onChange={(playerId, followsActivePlayer) => {
+                  void runner
+                    .setReplayViewpoint(playerId, followsActivePlayer)
+                    .catch((error: unknown) => {
+                      console.error("Error changing the replay viewpoint:", error);
+                    });
+                }}
+                viewpoint={replayViewpoint}
+              />
+            ) : undefined
+          }
           views={views}
         />
       </>
@@ -207,11 +289,35 @@ export function ReplayPage() {
     <Page>
       {fileInput}
       <StandbyBoard runner={runner} />
+      {plannerFile ? (
+        // A notice, not a problem: the file is fine, only for another page.
+        // The page's own key chooses another file.
+        <Banner
+          description={plannerFileWords(plannerFile)}
+          endContent={
+            <Button
+              label="Open in the planner"
+              onClick={() => {
+                handPlannerFile(plannerFile);
+                void navigate({ to: "/planner" });
+              }}
+              size="sm"
+              variant="secondary"
+            />
+          }
+          isDismissable
+          onDismiss={() => setPlannerFile(null)}
+          status="info"
+          title="This is a move planner file"
+          xstyle={styles.column}
+        />
+      ) : null}
       {replayError ? (
         <ProblemBanner
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
           description={replayError}
           title="The replay could not be read"
+          xstyle={styles.column}
         />
       ) : null}
       <section
@@ -221,7 +327,7 @@ export function ReplayPage() {
           event.preventDefault();
           void loadFile(event.dataTransfer.files[0] ?? null);
         }}
-        {...stylex.props(styles.empty)}
+        {...stylex.props(styles.column, styles.empty)}
       >
         <HStack as="span" aria-hidden="true" xstyle={styles.art}>
           {/* Raw span: the two units are inline atlas crops. */}
@@ -289,6 +395,13 @@ const styles = stylex.create({
     paddingInline: 0,
     color: awbrnVars.textOnInkStrong,
   },
+  // The drop zone and what is said about the file chosen in it share one
+  // column, centered in the page's.
+  column: {
+    inlineSize: "100%",
+    maxInlineSize: "560px",
+    marginInline: "auto",
+  },
   empty: {
     display: "grid",
     justifyItems: "center",
@@ -298,10 +411,6 @@ const styles = stylex.create({
       default: "260px",
       [pageLayout.phoneMedia]: "220px",
     },
-    // Centered in the page column.
-    inlineSize: "100%",
-    maxInlineSize: "560px",
-    marginInline: "auto",
     paddingBlock: "40px",
     paddingInline: spacingVars["--spacing-6"],
     borderColor: awbrnVars.ink600,
@@ -332,3 +441,8 @@ const styles = stylex.create({
     fontStretch: "87.5%",
   },
 });
+
+/** What a chosen move planner file is, and where it opens. */
+function plannerFileWords(file: File): string {
+  return `${file.name} is a move planner file, not a replay. The planner can open it.`;
+}

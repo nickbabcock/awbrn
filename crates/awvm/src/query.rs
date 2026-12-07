@@ -2329,10 +2329,11 @@ impl ActionSet {
 /// orders, in a match that is still running under a ruleset this crate models.
 ///
 /// Every observed-side query answers with nothing when this is false: an
-/// observation the recipient cannot act on offers no commands at all.
+/// observation the recipient cannot act on offers no commands at all. The
+/// public projection has no recipient, so it never may.
 pub(crate) fn recipient_may_command(observation: &Observation) -> bool {
     ruleset::supports(&observation.ruleset)
-        && observation.turn.active_player == observation.recipient
+        && observation.recipient.as_ref() == Some(&observation.turn.active_player)
         && observation.turn.phase == crate::semantic::Phase::UnitAction
         && matches!(observation.match_state, ObservedMatch::Active { .. })
 }

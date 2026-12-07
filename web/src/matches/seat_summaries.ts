@@ -1,0 +1,173 @@
+import {
+  seenLogLine,
+  type SeenAction,
+  type Viewer,
+} from "#/matches/components/transition_summary.ts";
+import type { LogLine } from "#/matches/log_line.ts";
+import type { MatchReviewTileChange, Observation, WasmMatchReview } from "#/wasm/awbrn_server.js";
+
+/**
+ * What a seat's log says of the actions it was not on the page to see.
+ *
+ * A page that was open as an action landed said what it was; a page loaded
+ * later is given only who acted. The host can say the rest: it replays the
+ * action and reads the seat's own share of it, the projection the match sent
+ * that seat as it happened, as the same log line the page reads it as. Only
+ * that share is read, so a line says nothing the seat was not shown. A line
+ * is data and holds no words, which the page alone makes. Somebody holding
+ * no seat is answered from the board an open match shows everyone, with each
+ * unit in a fight left for the page to name by its player rather than as
+ * "your"; a fogged match has no such board, and tells them nothing.
+ */
+
+/** The most actions one question may ask about: a busy day, and no more. */
+export const MAX_SUMMARY_SPAN = 256;
+
+/** One log line the host could say. */
+export interface SeatSummaryLine {
+  index: number;
+  summary: LogLine;
+}
+
+/** The answer to one seat's question about a run of its log. */
+export interface SeatSummaryAnswer {
+  /** The run answered, which may be shorter than the one asked about. */
+  first: number;
+  last: number;
+  /** The lines in the run that say something; the rest say who acted. */
+  lines: SeatSummaryLine[];
+}
+
+/** The part of a match review the summaries are read from. */
+export type SeatStepsSource = Pick<WasmMatchReview, "mayRead" | "latestIndex" | "seatSteps">;
+
+/**
+ * Each seat's lines, and a watcher's, kept once said: the log only grows, so
+ * a line said once stands for as long as the review it was read from.
+ */
+export class SeatSummaries {
+  readonly review: SeatStepsSource;
+  private readonly bySeat = new Map<number | null, Map<number, LogLine | null>>();
+
+  constructor(review: SeatStepsSource) {
+    this.review = review;
+  }
+
+  /**
+   * The lines from `first` to `last` as `slot` was shown them, or as an open
+   * match shows somebody holding no seat (`null`). The run is cut to the log
+   * and to {@link MAX_SUMMARY_SPAN}; only the lines not already known are
+   * replayed. `null` where the review refuses `slot` its past, asked before
+   * the run is cut, so the answer does not say how long the log is either.
+   */
+  read(slot: number | null, first: number, last: number): SeatSummaryAnswer | null {
+    if (!this.review.mayRead(slot)) return null;
+    const latest = this.review.latestIndex();
+    // A run past the end of the log is answered as the empty run just after
+    // it, so the echo never names boundaries the log is nowhere near.
+    const from = Math.min(Math.max(first, 1), latest + 1);
+    const to = Math.min(last, latest, from + MAX_SUMMARY_SPAN - 1);
+    if (to < from) return { first: from, last: from - 1, lines: [] };
+
+    let known = this.bySeat.get(slot);
+    if (known === undefined) {
+      known = new Map();
+      this.bySeat.set(slot, known);
+    }
+    let missingFrom: number | null = null;
+    let missingTo = from;
+    for (let index = from; index <= to; index += 1) {
+      if (known.has(index)) continue;
+      missingFrom ??= index;
+      missingTo = index;
+    }
+    if (missingFrom !== null) {
+      // The host knows no player's name: a line that names whose a unit is
+      // carries its owner for the page to name, as the page says it live.
+      const viewer: Viewer = slot === null ? "watcher" : "seat";
+      const said = summarizeSteps(this.review, slot, missingFrom, missingTo, viewer);
+      for (const [index, summary] of said) {
+        known.set(index, summary);
+      }
+    }
+
+    const lines: SeatSummaryLine[] = [];
+    for (let index = from; index <= to; index += 1) {
+      const summary = known.get(index);
+      if (summary) lines.push({ index, summary });
+    }
+    return { first: from, last: to, lines };
+  }
+}
+
+/**
+ * Say each action of a run as `slot` was shown it, each measured against the
+ * board the seat was shown just before it, as the live page measures it.
+ * `slot` null is somebody holding no seat, said to as `viewer`.
+ */
+export function summarizeSteps(
+  review: Pick<WasmMatchReview, "seatSteps">,
+  slot: number | null,
+  first: number,
+  last: number,
+  viewer: Viewer = "seat",
+): Map<number, LogLine | null> {
+  const said = new Map<number, LogLine | null>();
+  walkSeatSteps(review, slot, first, last, (index, action, pre) => {
+    said.set(index, seenLogLine(action, pre, viewer));
+  });
+  return said;
+}
+
+/**
+ * Each action of a run as `slot` was shown it, or, for `null`, as an open
+ * match shows everyone, with the board shown just before it. An action the
+ * seat was shown nothing of comes with no events.
+ *
+ * The host hands the run over one step at a time, the board as the tiles
+ * each action changed, so a run holds two boards here at most: the one
+ * before the step, and the one after it.
+ */
+export function walkSeatSteps(
+  review: Pick<WasmMatchReview, "seatSteps">,
+  slot: number | null,
+  first: number,
+  last: number,
+  visit: (index: number, action: SeenAction, pre: Observation) => void,
+): void {
+  let shown: Observation["board"] | null = null;
+  let pre: Observation | null = null;
+  review.seatSteps(slot, first, last, (step) => {
+    switch (step.type) {
+      case "before":
+        shown = step.observation.board;
+        pre = step.observation;
+        return;
+      case "action": {
+        if (shown === null || pre === null) throw new Error("a seat's run opens on its board");
+        shown = withChangedTiles(shown, step.changedTiles);
+        const post: Observation = { ...step.post, board: shown };
+        visit(step.index, { post, events: step.events }, pre);
+        pre = post;
+      }
+    }
+  });
+}
+
+/** A board with some of its tiles replaced, sharing the rows it left alone. */
+function withChangedTiles(
+  board: Observation["board"],
+  changes: readonly MatchReviewTileChange[],
+): Observation["board"] {
+  if (changes.length === 0) return board;
+  const tiles = [...board.tiles];
+  const copied = new Set<number>();
+  for (const { x, y, tile } of changes) {
+    if (!copied.has(y)) {
+      tiles[y] = [...tiles[y]!];
+      copied.add(y);
+    }
+    tiles[y]![x] = tile;
+  }
+  return { ...board, tiles };
+}

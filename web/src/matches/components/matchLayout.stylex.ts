@@ -11,6 +11,8 @@ export const matchLayout = stylex.defineConsts({
   screenMinHeightPhone: "480px",
   /** A key or a line a finger can hit: icon keys, board keys, the tile line. */
   target: "44px",
+  /** A step key in the desktop review foot. */
+  stepKey: "36px",
   dockKeyWidth: "64px",
   dockKeyHeight: "52px",
   dockGlyph: "22px",
@@ -53,6 +55,13 @@ export const matchLayout = stylex.defineConsts({
   /** The map outside the locator's view, dimmed. */
   locatorDim: "color-mix(in srgb, var(--color-ink-950) 45%, transparent)",
 });
+
+/**
+ * Marks the box a board's canvas is drawn in, so a ring over the box can show
+ * that the canvas has the keyboard: the canvas is drawn edge to edge and has
+ * no room for a ring of its own.
+ */
+export const boardCanvasMarker = stylex.defineMarker();
 
 /** The match screen's type sizes. */
 export const matchType = stylex.defineConsts({

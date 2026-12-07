@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1356213_sonja-masked-hp.zip
 ---
 {
-  "checksum": "0x37b13961c506a667a6dee69de4af3959833323b638a667d36030c38541207330",
+  "checksum": "0x195b529e76ef30c868f703e95f3eeef58e2f789b7a5dd3e914dda5ff0324c78c",
   "file_entries": [
     {
       "data": {

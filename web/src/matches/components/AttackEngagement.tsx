@@ -8,7 +8,7 @@ import {
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { uiAtlasSpriteStyle, unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
-import { formatBracket } from "#/matches/components/attack_forecast.ts";
+import { counterLoss, formatBracket, shownBound } from "#/matches/components/attack_forecast.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { AttackForecast, UnitBadge } from "#/wasm/awbrn_wasm.js";
 
@@ -39,7 +39,9 @@ import type { AttackForecast, UnitBadge } from "#/wasm/awbrn_wasm.js";
  *
  * Damage is in percentage points, uncapped, the way AWBW's own calculator
  * reports it: 160 against a whole unit is an overkill worth sending something
- * cheaper at, and clamping it to 100 would hide that.
+ * cheaper at, and clamping it to 100 would hide that. A bound against hidden
+ * health is another thing: `≤ 122%` of a unit says no more than the whole of
+ * it, so a bound is shown no higher than 100%.
  *
  * The same block serves the aim and the order: the numbers a player reads
  * while aiming must be the numbers they read while committing, in the same
@@ -47,20 +49,29 @@ import type { AttackForecast, UnitBadge } from "#/wasm/awbrn_wasm.js";
  */
 export function AttackEngagement({
   forecast,
+  isProminent = false,
+  isTargetShown = true,
   spriteScale,
 }: {
   forecast: AttackForecast;
+  /** The phone dock: the figures at the size of the order they belong to. */
+  isProminent?: boolean;
+  /** False where the row names the target itself, beside the order. */
+  isTargetShown?: boolean;
   spriteScale: 1 | 2;
 }) {
   const target = forecast.target;
   // Against hidden health the forecast is read at full health: the least the
   // strike deals and the most the reply takes hold whatever the health is.
   const isBound = forecast.assumesFullHealth;
+  const loss = counterLoss(forecast);
+  // The phone dock's word for a loss, in the figure's place.
+  const lossWord = !isProminent || loss === null ? null : loss === "lost" ? "Fatal" : "Fatal?";
 
   return (
     <HStack as="span" xstyle={styles.engagement}>
       <HStack as="span" xstyle={styles.exchangeLine}>
-        {target.type === "unit" ? (
+        {!isTargetShown ? null : target.type === "unit" ? (
           <UnitSprite
             badge={isBound ? { ...target, health: undefined } : target}
             scale={spriteScale}
@@ -72,18 +83,27 @@ export function AttackEngagement({
             {target.name}
           </Text>
         )}
-        <Text color="inherit" type="inherit" xstyle={styles.exchangeLabel}>
+        <Text
+          color="inherit"
+          type="inherit"
+          xstyle={[styles.exchangeLabel, isProminent && styles.exchangeLabelProminent]}
+        >
           Deal
         </Text>
         <Text
           color="inherit"
           type="inherit"
-          xstyle={[styles.exchangeValue, styles.dealValue, isBound && styles.boundValue]}
+          xstyle={[
+            styles.exchangeValue,
+            isProminent && styles.exchangeValueProminent,
+            styles.dealValue,
+            isBound && styles.boundValue,
+          ]}
         >
           {isBound ? (
             <>
               <Bound kind="min" />
-              {forecast.damage.low}%
+              {shownBound(forecast.damage.low)}%
             </>
           ) : (
             formatBracket(forecast.damage)
@@ -93,31 +113,57 @@ export function AttackEngagement({
 
       {forecast.counter ? (
         <HStack as="span" xstyle={styles.exchangeLine}>
-          <Stack
-            as="span"
-            width={unitSpriteSize(spriteScale).width}
-            xstyle={styles.exchangeIndent}
-          />
+          {isTargetShown ? (
+            <Stack
+              as="span"
+              width={unitSpriteSize(spriteScale).width}
+              xstyle={styles.exchangeIndent}
+            />
+          ) : null}
           {/* A commander who answers first inverts the exchange: this unit
               takes the hit before it fires, and what it deals then depends on
               surviving. The label is the only place that can be said, because
               the order of two lines is not something a reader is owed. */}
-          <Text color="inherit" type="inherit" xstyle={styles.exchangeLabel}>
-            {forecast.counterFirst ? "Take 1st" : "Take"}
-          </Text>
           <Text
             color="inherit"
             type="inherit"
-            xstyle={[styles.exchangeValue, isBound && styles.boundValue]}
+            xstyle={[styles.exchangeLabel, isProminent && styles.exchangeLabelProminent]}
           >
-            {isBound ? (
-              <>
-                <Bound kind="max" />
-                {forecast.counter.high}%
-              </>
-            ) : (
-              formatBracket(forecast.counter)
-            )}
+            {forecast.counterFirst ? "Take 1st" : "Take"}
+          </Text>
+          {/* A reply that can finish this unit says so in words, beside the
+              figure it reads in the danger color: the figure alone is a share
+              of a health the row does not show. The words name the unit, so
+              they cannot be read as the share of it that goes. The phone
+              dock has no width for them beside the figure, nor for a mark,
+              where the target's kind must stay whole: it says it in the
+              figure's place, in a word that is no share of anything, and the
+              aim a finger takes on the target shows the figure with the
+              words. */}
+          {loss !== null && !isProminent ? (
+            <Text color="inherit" type="inherit" xstyle={[styles.exchangeLabel, styles.lossTag]}>
+              {loss === "lost" ? "Loses unit" : "May lose unit"}
+            </Text>
+          ) : null}
+          <Text
+            color="inherit"
+            type="inherit"
+            xstyle={[
+              styles.exchangeValue,
+              isProminent && styles.exchangeValueProminent,
+              isBound && lossWord === null && styles.boundValue,
+              loss !== null && styles.lossValue,
+            ]}
+          >
+            {lossWord ??
+              (isBound ? (
+                <>
+                  <Bound kind="max" />
+                  {shownBound(forecast.counter.high)}%
+                </>
+              ) : (
+                formatBracket(forecast.counter)
+              ))}
           </Text>
         </HStack>
       ) : null}
@@ -240,6 +286,11 @@ const styles = stylex.create({
     letterSpacing: "0.06em",
     textTransform: "uppercase",
   },
+  // The phone dock's key has one engagement, so its labels need no column
+  // down a menu: they take their own width, and the target's name the rest.
+  exchangeLabelProminent: {
+    inlineSize: "auto",
+  },
   // The figures are the only thing on the key at full strength.
   exchangeValue: {
     flex: "0 0 auto",
@@ -250,6 +301,9 @@ const styles = stylex.create({
     fontWeight: 600,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
+  },
+  exchangeValueProminent: {
+    fontSize: awbrnVars.text16,
   },
   boundValue: {
     display: "inline-flex",
@@ -266,6 +320,15 @@ const styles = stylex.create({
     strokeLinecap: "round",
     strokeLinejoin: "round",
     strokeWidth: 1.6,
+  },
+  // The reply's warning: the label's face, in the danger color, set
+  // against the label rather than the figure.
+  lossTag: {
+    inlineSize: "auto",
+    color: awbrnVars.danger,
+  },
+  lossValue: {
+    color: awbrnVars.danger,
   },
   // What the strike deals reads green: the good half of the exchange.
   dealValue: {

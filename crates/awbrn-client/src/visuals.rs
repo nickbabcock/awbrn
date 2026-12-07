@@ -1,5 +1,6 @@
 pub mod animation;
 pub(crate) mod course_arrow;
+pub mod effects;
 pub mod fog_overlay;
 pub mod map;
 pub(crate) mod outline;
@@ -19,6 +20,15 @@ pub struct UiAtlasResource {
 /// Resource to store the unit sprite atlas for reuse.
 #[derive(Debug, Resource)]
 pub struct UnitAtlasResource {
+    pub texture: Handle<Image>,
+    pub layout: Handle<TextureAtlasLayout>,
+}
+
+/// The atlas units that cannot act are drawn from, laid out as the unit
+/// atlas but with one cell per kind and army: see
+/// [`awbrn_content::spent_unit_index`].
+#[derive(Debug, Resource)]
+pub struct SpentUnitAtlasResource {
     pub texture: Handle<Image>,
     pub layout: Handle<TextureAtlasLayout>,
 }
@@ -75,6 +85,7 @@ impl Plugin for VisualsPlugin {
             map::MapVisualsPlugin,
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,
+            effects::EffectsPlugin,
         ))
         .add_systems(Startup, setup_unit_atlas);
     }
@@ -86,13 +97,27 @@ fn setup_unit_atlas(
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
     let texture = textures.get(crate::textures::TextureKey::Units).clone();
-    let layout = TextureAtlasLayout::from_grid(
+    let layout = texture_atlas_layouts.add(unit_atlas_layout(awbrn_content::UNIT_SPRITESHEET_ROWS));
+    commands.insert_resource(UnitAtlasResource { texture, layout });
+
+    let texture = textures
+        .get(crate::textures::TextureKey::UnitsSpent)
+        .clone();
+    let layout = texture_atlas_layouts.add(unit_atlas_layout(
+        awbrn_content::SPENT_UNIT_SPRITESHEET_ROWS,
+    ));
+    commands.insert_resource(SpentUnitAtlasResource { texture, layout });
+}
+
+/// The unit sheet's grid, `rows` deep.
+fn unit_atlas_layout(rows: u32) -> TextureAtlasLayout {
+    TextureAtlasLayout::from_grid(
         UVec2::new(
             awbrn_content::UNIT_SPRITE_WIDTH,
             awbrn_content::UNIT_SPRITE_HEIGHT,
         ),
         awbrn_content::UNIT_SPRITESHEET_COLUMNS,
-        awbrn_content::UNIT_SPRITESHEET_ROWS,
+        rows,
         Some(UVec2::new(
             awbrn_content::UNIT_SPRITESHEET_PADDING_X,
             awbrn_content::UNIT_SPRITESHEET_PADDING_Y,
@@ -101,8 +126,5 @@ fn setup_unit_atlas(
             awbrn_content::UNIT_SPRITESHEET_OFFSET_X,
             awbrn_content::UNIT_SPRITESHEET_OFFSET_Y,
         )),
-    );
-    let layout = texture_atlas_layouts.add(layout);
-
-    commands.insert_resource(UnitAtlasResource { texture, layout });
+    )
 }

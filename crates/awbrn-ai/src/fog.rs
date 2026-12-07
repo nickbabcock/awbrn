@@ -255,20 +255,23 @@ impl FogMemory {
     /// start of each own turn and the view before each own command. Views of
     /// other players and views without fog are ignored.
     pub fn update(&mut self, view: &Observation) {
-        if !view.settings.fog || view.turn.active_player != view.recipient {
+        let Some(recipient) = view.recipient.as_ref() else {
+            return;
+        };
+        if !view.settings.fog || view.turn.active_player != *recipient {
             return;
         }
         if self
             .recipient
             .as_ref()
-            .is_some_and(|recipient| *recipient != view.recipient)
+            .is_some_and(|known| known != recipient)
         {
             *self = Self::new();
         }
         let Ok(state) = query::reify(view) else {
             return;
         };
-        let Some(us) = state.players.seat(&view.recipient) else {
+        let Some(us) = state.players.seat(recipient) else {
             return;
         };
         let dimensions = state.board.dimensions();
@@ -276,7 +279,7 @@ impl FogMemory {
             *self = Self::new();
         }
         let first = self.recipient.is_none();
-        self.recipient = Some(view.recipient.clone());
+        self.recipient = Some(recipient.clone());
         self.dimensions = Some(dimensions);
 
         let visible = sightings(view, &state);
@@ -920,7 +923,11 @@ impl FogMemory {
 /// The enemy units in one view, on the board.
 fn sightings(view: &Observation, state: &State) -> Vec<Sighting> {
     let dimensions = state.board.dimensions();
-    let Some(us) = state.players.seat(&view.recipient) else {
+    let Some(us) = view
+        .recipient
+        .as_ref()
+        .and_then(|recipient| state.players.seat(recipient))
+    else {
         return Vec::new();
     };
     view.units
@@ -953,7 +960,7 @@ fn own_funds(view: &Observation) -> f64 {
     view.players
         .iter()
         .find_map(|player| match player {
-            ObservedPlayer::Private { id, funds, .. } if *id == view.recipient => {
+            ObservedPlayer::Private { id, funds, .. } if view.recipient.as_ref() == Some(id) => {
                 Some(*funds as f64)
             }
             _ => None,

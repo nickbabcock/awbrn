@@ -1,7 +1,8 @@
+use crate::core::board_scope::BoardScopeExt;
 use crate::core::coords::{LogicalPx, TILE_SIZE, tile_center_world_position};
 use crate::core::view::{PointerMoved, PointerPosition, ViewTransform, Viewport};
 use crate::core::{DrawLayer, VisualFootprint};
-use crate::features::camera::CameraSystems;
+use crate::features::camera::CameraMotion;
 use crate::features::event_bus::{
     AmmoDisplay, EventSink, HoveredCargoUnit, HoveredTile, HoveredUnit, TileHoverChanged,
     TileSelected,
@@ -22,6 +23,7 @@ use awbrn_types::{GraphicalTerrain, UnitExt};
 use bevy::ecs::system::SystemParam;
 use bevy::input::{ButtonState, mouse::MouseButtonInput, touch::TouchPhase};
 use bevy::prelude::*;
+use std::time::Duration;
 
 /// Component to mark the currently selected tile
 #[derive(Component, Debug)]
@@ -81,6 +83,17 @@ impl PointerGesture {
     }
 }
 
+/// A tap on the canvas past the map's edge, where the board has no tile: the
+/// slack round a map, or the band either side of a whole map narrower than
+/// the canvas. Its [`PointerGesture`] carries no tile, as for any press off
+/// the board; this says where in the world it landed.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TapPastMap {
+    pub(crate) world: Vec2,
+    /// Whether the pointer is a finger rather than a mouse.
+    pub(crate) coarse: bool,
+}
+
 /// A point on the board and the tile it is in, measured together on the view
 /// the pointer saw, so a camera move later in the frame cannot split them.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,15 +136,19 @@ pub enum PointerGestureKind {
     DragCancel,
 }
 
-/// The order the three halves of pointer handling must run in.
+/// The order pointer handling runs in, and what reads the view it leaves.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerSet {
     /// Turn raw button, cursor, and touch events into gestures.
     Recognize,
     /// Decide what a drag is for, before anything acts on it.
     Claim,
-    /// Act on whatever was not claimed.
+    /// Act on whatever was not claimed. The camera moves and settles here.
     Consume,
+    /// Read the view the frame settled on: the tile under the pointer, and
+    /// what the page and the picture are told of the view. Each system here
+    /// says in which states it runs.
+    Present,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -145,25 +162,94 @@ struct ActivePointer {
     /// release so the release cannot be read as a tap.
     abandoned: bool,
     coarse: bool,
+    /// How long the press has rested before it began to drag; see
+    /// [`PointerState::rested`].
+    rested: Duration,
+    /// The board clock at the last frame that saw the press.
+    seen_at: Duration,
+    /// A press that came down on a board still visibly gliding, which stops
+    /// the glide and does nothing else unless it drags; see
+    /// [`PointerState::caught_a_glide`].
+    catching: bool,
+}
+
+/// The most of one frame that counts toward a press's rest. A frame that
+/// stalls (a resize, a layout change on the first touch) cannot pass for a
+/// rest the player never made, because the press and the drag after it may
+/// both land on either side of the one long frame.
+const REST_PER_FRAME: Duration = Duration::from_millis(100);
+
+/// A press resting where it came down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RestingPress {
+    /// Where on the board it came down, if on the board.
+    pub(crate) point: Option<BoardPoint>,
+    /// How long it has rested, counted frame by frame, each frame up to
+    /// [`REST_PER_FRAME`], so it is time the board saw the press still.
+    pub(crate) rested: Duration,
+    pub(crate) coarse: bool,
 }
 
 #[derive(Resource, Debug, Default)]
 pub(crate) struct PointerState {
     primary: Option<ActivePointer>,
+    /// How long the press rested before the last drag it began; kept past the
+    /// release, so a drag that starts and ends in one frame is read as well.
+    drag_rest: Duration,
+    /// Whether the last press caught a glide; kept past the release, as
+    /// `drag_rest` is.
+    caught: bool,
 }
 
-fn reset_pointer_state(
-    mut state: ResMut<PointerState>,
-    mut owner: ResMut<DragOwner>,
-    mut inspected: ResMut<InspectedTile>,
-    mut hovered: ResMut<HoveredTileState>,
-    mut keyboard_cursor: ResMut<KeyboardCursor>,
-) {
-    state.primary = None;
-    *owner = DragOwner::Camera;
-    inspected.0 = None;
-    *hovered = HoveredTileState::default();
-    keyboard_cursor.0 = None;
+impl PointerState {
+    /// The press under way while it rests: not once it drags or a second
+    /// contact abandons it.
+    pub(crate) fn resting(&self) -> Option<RestingPress> {
+        self.primary
+            .as_ref()
+            .filter(|active| !active.dragging && !active.abandoned && !active.catching)
+            .map(|active| RestingPress {
+                point: active.start,
+                rested: active.rested,
+                coarse: active.coarse,
+            })
+    }
+
+    /// Whether a press is under way at all.
+    pub(crate) fn pressing(&self) -> bool {
+        self.primary.is_some()
+    }
+
+    /// How long the press rested before the last drag began, counted as
+    /// [`PointerState::resting`] counts it.
+    pub(crate) fn drag_rest(&self) -> Duration {
+        self.drag_rest
+    }
+
+    /// Whether the last press came down on a board still visibly gliding from
+    /// a fling, to stop it: one gliding faster than the camera's catch speed
+    /// (see `CameraMotion::is_catchable`).
+    ///
+    /// Stopping the board is all such a press asks for. It is no tap, and a
+    /// press resting there picks nothing up: the player put a finger down to
+    /// stop the board moving, often on a tile they never meant to choose. A
+    /// drag from it pans, so nothing it starts on is carried or painted. A
+    /// press in the glide's last crawl, on a board that looks still, stops it
+    /// too but acts as on a still board.
+    pub(crate) fn caught_a_glide(&self) -> bool {
+        self.caught
+    }
+}
+
+#[cfg(test)]
+impl PointerState {
+    /// No press under way, the last having come down on a glide or not.
+    pub(crate) fn after_catching(caught: bool) -> Self {
+        Self {
+            caught,
+            ..Self::default()
+        }
+    }
 }
 
 /// Who owns the drag currently in flight.
@@ -351,25 +437,73 @@ struct HoverKey {
 #[derive(Resource, Debug, Default)]
 struct InspectedTile(Option<Pos>);
 
+/// Where on the canvas a finger panning the board stands, until the camera has
+/// moved the board for this frame's drag.
+///
+/// A drag is located on the view from before the camera follows it, which is
+/// a frame's travel behind the board: read there, the tile under a finger
+/// that holds the board still under it would flicker across every border the
+/// finger passes. It is read once the camera has moved instead, and stays the
+/// tile the finger grabbed unless the board stops following the finger, as
+/// it does past the map's edge.
+#[derive(Resource, Debug, Default)]
+struct PanningFinger(Option<Vec2>);
+
 /// Point a finger's readout at a tile the board chose, such as a transport
 /// picked up again after a drop, rather than at the tile last tapped.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InspectTile(pub Pos);
 
 /// Follow the finger, for the readout only. This commits nothing.
+///
+/// It runs once the drag has an owner. A drag the camera owns moves the board
+/// under the finger later in the frame, so its tile is left to
+/// [`read_tile_under_panning_finger`]; any other drag, a unit's route among
+/// them, reads the tile it reports. So does a release with no move in its
+/// frame: the drag moves the board no further, and a glide that sets off in
+/// that frame would carry another tile under the finger that let go. A brush
+/// gives its drag back to the camera as the drag ends, so a last move in the
+/// release's frame is read the camera's way; the camera has not moved the
+/// board under a brush, so the tile comes out the same.
 fn track_inspected_tile(
     mut gestures: MessageReader<PointerGesture>,
     mut chosen: MessageReader<InspectTile>,
+    owner: Res<DragOwner>,
+    projection: BoardProjection<'_>,
     mut inspected: ResMut<InspectedTile>,
+    mut panning: ResMut<PanningFinger>,
 ) {
     if let Some(InspectTile(tile)) = chosen.read().last() {
         inspected.0 = Some(*tile);
+        panning.0 = None;
     }
+    let mut moved = false;
     for gesture in gestures.read() {
         if !gesture.coarse {
             continue;
         }
         match gesture.kind {
+            PointerGestureKind::DragMove | PointerGestureKind::DragEnd
+                if *owner == DragOwner::Camera
+                    && (moved || gesture.kind == PointerGestureKind::DragMove) =>
+            {
+                moved = true;
+                // Off the board, the readout holds, as below. The point was
+                // located on the view the camera has not moved yet, so it
+                // goes back onto the canvas through that same view.
+                if let Some(point) = gesture.board {
+                    panning.0 = Some(
+                        projection
+                            .view
+                            .world_to_viewport(&projection.viewport, point.world()),
+                    );
+                } else if let Some(at) = panning.0.as_mut() {
+                    // An earlier move in this frame left a point to read. The
+                    // camera follows this move too, so the finger now stands
+                    // this move's travel past that point.
+                    *at += gesture.delta;
+                }
+            }
             PointerGestureKind::Tap
             | PointerGestureKind::DragStart
             | PointerGestureKind::DragMove
@@ -379,10 +513,26 @@ fn track_inspected_tile(
                 // the readout holds there rather than emptying.
                 if let Some(tile) = gesture.tile() {
                     inspected.0 = Some(tile);
+                    panning.0 = None;
                 }
             }
             PointerGestureKind::DragCancel => {}
         }
+    }
+}
+
+/// Read the tile under a finger panning the board, now the camera has moved
+/// the board for this frame (see [`PanningFinger`]).
+fn read_tile_under_panning_finger(
+    projection: BoardProjection<'_>,
+    mut panning: ResMut<PanningFinger>,
+    mut inspected: ResMut<InspectedTile>,
+) {
+    let Some(viewport) = panning.0.take() else {
+        return;
+    };
+    if let Some(tile) = projection.tile_at(viewport) {
+        inspected.0 = Some(tile);
     }
 }
 
@@ -640,6 +790,7 @@ impl BoardCursor<'_> {
 /// Both pointers commit on release and both must travel further than
 /// [`GESTURE_MOVE_THRESHOLD`] before a press becomes a drag, so neither can
 /// commit something the player was only reaching for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn recognize_pointer_gestures(
     projection: BoardProjection<'_>,
     mut button_reader: MessageReader<MouseButtonInput>,
@@ -648,9 +799,20 @@ pub(crate) fn recognize_pointer_gestures(
     mut state: ResMut<PointerState>,
     mut coarse: ResMut<PointerIsCoarse>,
     mut gestures: MessageWriter<PointerGesture>,
+    mut past_map: MessageWriter<TapPastMap>,
+    time: Option<Res<Time>>,
+    motion: Option<Res<CameraMotion>>,
 ) {
     let pointer = projection.pointer.0;
+    let catchable = motion.is_some_and(|motion| motion.is_catchable());
     let locate = |viewport: Vec2| projection.board_at(viewport);
+    let now = time.map(|time| time.elapsed()).unwrap_or_default();
+    // The time since the last frame counts toward a press's rest while it has
+    // not begun to drag, before this frame's movement is read.
+    if let Some(active) = state.primary.as_mut().filter(|active| !active.dragging) {
+        active.rested += now.saturating_sub(active.seen_at).min(REST_PER_FRAME);
+        active.seen_at = now;
+    }
 
     let press = |state: &mut PointerState,
                  gestures: &mut MessageWriter<PointerGesture>,
@@ -675,6 +837,12 @@ pub(crate) fn recognize_pointer_gestures(
             return;
         }
 
+        // A press stops the glide it lands on, which the camera does once
+        // this frame's presses reach it. While the board still visibly
+        // glides, that is all the press does; in the glide's last crawl it
+        // acts as on a still board.
+        let catching = catchable;
+        state.caught = catching;
         state.primary = Some(ActivePointer {
             id,
             start_viewport: viewport,
@@ -683,6 +851,9 @@ pub(crate) fn recognize_pointer_gestures(
             dragging: false,
             abandoned: false,
             coarse,
+            rested: Duration::ZERO,
+            seen_at: now,
+            catching,
         });
     };
 
@@ -704,6 +875,7 @@ pub(crate) fn recognize_pointer_gestures(
                 return;
             }
             active.dragging = true;
+            state.drag_rest = active.rested;
             gestures.write(PointerGesture {
                 kind: PointerGestureKind::DragStart,
                 delta: viewport - active.start_viewport,
@@ -722,6 +894,7 @@ pub(crate) fn recognize_pointer_gestures(
 
     let release = |state: &mut PointerState,
                    gestures: &mut MessageWriter<PointerGesture>,
+                   past_map: &mut MessageWriter<TapPastMap>,
                    id: PointerId,
                    viewport: Option<Vec2>,
                    cancelled: bool| {
@@ -734,7 +907,7 @@ pub(crate) fn recognize_pointer_gestures(
         state.primary = None;
 
         let viewport = viewport.unwrap_or(active.viewport);
-        let travelled =
+        let traveled =
             active.dragging || active.start_viewport.distance(viewport) > GESTURE_MOVE_THRESHOLD;
 
         if active.abandoned || cancelled {
@@ -748,17 +921,32 @@ pub(crate) fn recognize_pointer_gestures(
             }
             return;
         }
+        // The finger that stopped a glide and lifted where it landed has
+        // done what it came to do.
+        if active.catching && !traveled {
+            return;
+        }
 
+        let board = locate(viewport);
         gestures.write(PointerGesture {
-            kind: if travelled {
+            kind: if traveled {
                 PointerGestureKind::DragEnd
             } else {
                 PointerGestureKind::Tap
             },
             delta: Vec2::ZERO,
-            board: locate(viewport),
+            board,
             coarse: active.coarse,
         });
+        if !traveled
+            && board.is_none()
+            && let Some(world) = projection.world_at(viewport)
+        {
+            past_map.write(TapPastMap {
+                world,
+                coarse: active.coarse,
+            });
+        }
     };
 
     for event in button_reader.read() {
@@ -772,9 +960,14 @@ pub(crate) fn recognize_pointer_gestures(
                 };
                 press(&mut state, &mut gestures, PointerId::Mouse, viewport, false);
             }
-            ButtonState::Released => {
-                release(&mut state, &mut gestures, PointerId::Mouse, pointer, false)
-            }
+            ButtonState::Released => release(
+                &mut state,
+                &mut gestures,
+                &mut past_map,
+                PointerId::Mouse,
+                pointer,
+                false,
+            ),
         }
     }
 
@@ -805,6 +998,7 @@ pub(crate) fn recognize_pointer_gestures(
             TouchPhase::Ended => release(
                 &mut state,
                 &mut gestures,
+                &mut past_map,
                 PointerId::Touch(touch.id),
                 Some(touch.position),
                 false,
@@ -812,6 +1006,7 @@ pub(crate) fn recognize_pointer_gestures(
             TouchPhase::Canceled => release(
                 &mut state,
                 &mut gestures,
+                &mut past_map,
                 PointerId::Touch(touch.id),
                 None,
                 true,
@@ -882,14 +1077,18 @@ pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PointerState>();
         app.init_resource::<PointerIsCoarse>();
-        app.init_resource::<KeyboardCursor>();
-        app.init_resource::<DragOwner>();
-        app.init_resource::<HoveredTileState>();
-        app.init_resource::<InspectedTile>();
+        // A press, its drag and the tile it reads are the board's, as is the
+        // keyboard's cursor: the next board starts with none.
+        app.init_board_resource::<PointerState>()
+            .init_board_resource::<KeyboardCursor>()
+            .init_board_resource::<DragOwner>()
+            .init_board_resource::<HoveredTileState>()
+            .init_board_resource::<InspectedTile>()
+            .init_board_resource::<PanningFinger>();
         app.add_message::<TileClicked>();
         app.add_message::<PointerGesture>();
+        app.add_message::<TapPastMap>();
         app.add_message::<InspectTile>();
         app.add_message::<ReturnToTouchFloor>();
         app.add_observer(on_tile_selected);
@@ -903,28 +1102,39 @@ impl Plugin for InputPlugin {
                 .chain()
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
+        // The camera puts it after itself as well; this holds without it.
+        app.configure_sets(Update, PointerSet::Present.after(PointerSet::Consume));
         app.add_systems(
             Update,
             (
                 release_keyboard_cursor_to_pointer,
                 recognize_pointer_gestures,
-                track_inspected_tile,
             )
                 .chain()
                 .in_set(PointerSet::Recognize),
         );
+        // Once the play machine has claimed the drag or left it to the camera,
+        // and before either acts on it.
         app.add_systems(
             Update,
-            update_tile_cursor
-                .after(CameraSystems::Settle)
+            track_inspected_tile
+                .after(PointerSet::Claim)
+                .before(PointerSet::Consume)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
+        // The tile under a panning finger is read first, as the cursor and
+        // the readout show it.
         app.add_systems(
             Update,
-            emit_tile_hover_changed
-                .after(ClientProjectionSet::DerivePresentation)
-                .after(PointerSet::Recognize)
-                .after(CameraSystems::Settle)
+            (
+                read_tile_under_panning_finger,
+                (
+                    update_tile_cursor,
+                    emit_tile_hover_changed.after(ClientProjectionSet::DerivePresentation),
+                ),
+            )
+                .chain()
+                .in_set(PointerSet::Present)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
         app.add_systems(
@@ -934,10 +1144,6 @@ impl Plugin for InputPlugin {
                 .in_set(PointerSet::Consume)
                 .run_if(in_state(crate::core::GameMode::Replay)),
         );
-        app.add_systems(OnExit(crate::core::AppState::InGame), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Game), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Replay), reset_pointer_state);
-        app.add_systems(OnExit(crate::core::GameMode::Editor), reset_pointer_state);
     }
 }
 
@@ -1318,6 +1524,7 @@ mod tests {
             .add_message::<PointerMoved>()
             .add_message::<TouchInput>()
             .add_message::<PointerGesture>()
+            .add_message::<TapPastMap>()
             .insert_resource(Viewport::from_physical(400, 300, 1.0))
             .init_resource::<ViewTransform>()
             .insert_resource(PointerPosition(Some(Vec2::new(100.0, 100.0))))
@@ -1387,5 +1594,588 @@ mod tests {
         world.insert_resource(Viewport::default());
         let (world_at, _, tile_viewport, pointer_tile) = project(&mut world, Some(Vec2::ZERO));
         assert_eq!((world_at, tile_viewport, pointer_tile), (None, None, None));
+    }
+
+    /// A 40x40 board of plains with the input, camera and whole map plugins,
+    /// at a phone's scale with its middle in view, that has seen a finger.
+    fn panning_app() -> (App, std::sync::Arc<std::sync::Mutex<Vec<TileHoverChanged>>>) {
+        let dimensions = Dimensions::new(40, 40);
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            dimensions,
+            GraphicalTerrain::Plain,
+        ));
+        let middle = tile_center_world_position(Pos::new(20, 20), &game_map).to_vec2();
+
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(crate::core::AppState::InGame);
+        crate::core::board_scope::configure_board_phases(&mut app)
+            .insert_resource(BoardIndex::new(dimensions))
+            .insert_resource(game_map)
+            .init_resource::<CurrentWeather>()
+            .init_resource::<ViewerVisibility>()
+            .init_resource::<FriendlyFactions>()
+            .insert_resource(Viewport::from_physical(400, 300, 1.0))
+            .insert_resource(ViewTransform {
+                center: middle,
+                scale: 3.0,
+            })
+            .init_resource::<PointerPosition>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(Time::<()>::default())
+            .add_message::<MouseButtonInput>()
+            .add_message::<PointerMoved>()
+            .add_message::<TouchInput>()
+            .add_message::<bevy::input::mouse::MouseWheel>()
+            .add_plugins((
+                InputPlugin,
+                crate::features::camera::CameraPlugin,
+                crate::features::whole_map::WholeMapPlugin,
+            ))
+            .insert_resource(PointerIsCoarse(true));
+        for x in 0..40 {
+            for y in 0..40 {
+                let terrain = app
+                    .world_mut()
+                    .spawn(ProjectedTerrainRenderState(GraphicalTerrain::Plain))
+                    .id();
+                app.world_mut()
+                    .resource_mut::<BoardIndex>()
+                    .set_terrain(Pos::new(x, y), terrain)
+                    .unwrap();
+            }
+        }
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&events);
+        app.insert_resource(EventSink::<TileHoverChanged>::new(move |event| {
+            recorded.lock().unwrap().push(event);
+        }));
+        app.update();
+        (app, events)
+    }
+
+    fn finger(app: &mut App, phase: TouchPhase, position: Vec2) {
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id: 1,
+        });
+        app.update();
+    }
+
+    /// A press under way, the drag's owner, the tile a finger read and the
+    /// readout told of it, and the keyboard's cursor are the board's: none
+    /// of them outlives it.
+    #[test]
+    fn what_the_pointer_held_is_forgotten_with_the_board() {
+        let (mut app, _) = panning_app();
+        finger(&mut app, TouchPhase::Started, Vec2::new(200.0, 150.0));
+        app.world_mut().resource_mut::<InspectedTile>().0 = Some(Pos::new(2, 2));
+        app.update();
+        let world = app.world_mut();
+        *world.resource_mut::<DragOwner>() = DragOwner::Unit;
+        world.resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 1));
+        world.resource_mut::<PanningFinger>().0 = Some(Vec2::ONE);
+        assert!(world.resource::<PointerState>().pressing());
+        assert_ne!(
+            world.resource::<HoveredTileState>().current,
+            HoverKey::default()
+        );
+
+        world
+            .resource_mut::<NextState<crate::core::AppState>>()
+            .set(crate::core::AppState::Loading);
+        app.update();
+
+        let world = app.world();
+        assert!(!world.resource::<PointerState>().pressing());
+        assert_eq!(*world.resource::<DragOwner>(), DragOwner::Camera);
+        assert_eq!(world.resource::<KeyboardCursor>().0, None);
+        assert_eq!(world.resource::<PanningFinger>().0, None);
+        assert_eq!(world.resource::<InspectedTile>().0, None);
+        assert_eq!(
+            world.resource::<HoveredTileState>().current,
+            HoverKey::default()
+        );
+    }
+
+    /// The tile under a point on the canvas, as the board draws it now.
+    fn tile_under(app: &mut App, position: Vec2) -> Option<Pos> {
+        app.world_mut()
+            .run_system_once_with(
+                |In(position): In<Vec2>, projection: BoardProjection| projection.tile_at(position),
+                position,
+            )
+            .unwrap()
+    }
+
+    fn inspected(app: &App) -> Option<Pos> {
+        app.world().resource::<InspectedTile>().0
+    }
+
+    /// A finger panning the board holds the tile it grabbed under it, so the
+    /// readout stays on that tile, and says it once, however far the finger
+    /// goes. Read from where the finger was before the camera followed it,
+    /// the tile would be the next one along from the moment the finger
+    /// crossed a border it never crossed on the board.
+    #[test]
+    fn a_finger_panning_the_board_reads_the_tile_it_grabbed() {
+        let (mut app, events) = panning_app();
+        // Two pixels short of the next column's border at 48 px a tile.
+        let grabbed_at = Vec2::new(200.0, 150.0);
+        let grabbed = tile_under(&mut app, grabbed_at).unwrap();
+        let mut at = grabbed_at;
+        while tile_under(&mut app, at + Vec2::X * 2.0) == Some(grabbed) {
+            at.x += 1.0;
+        }
+        let grabbed_at = at;
+        let center = app.world().resource::<ViewTransform>().center;
+
+        finger(&mut app, TouchPhase::Started, grabbed_at);
+        // Past the slop a tap may travel, so the drag begins at once.
+        let mut at = grabbed_at + Vec2::new(10.0, 0.0);
+        for step in 0..24 {
+            if step > 0 {
+                at += Vec2::new(6.0, 1.0);
+            }
+            finger(&mut app, TouchPhase::Moved, at);
+            assert_eq!(inspected(&app), Some(grabbed), "finger at {at}");
+            assert_eq!(tile_under(&mut app, at), Some(grabbed), "finger at {at}");
+        }
+        finger(&mut app, TouchPhase::Ended, at);
+        assert_eq!(inspected(&app), Some(grabbed));
+
+        // The board did follow the finger.
+        let moved = app.world().resource::<ViewTransform>().center - center;
+        assert!(moved.x < -40.0, "the view moved by {moved}");
+        let said: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.tile.as_ref().map(|tile| Pos::new(tile.x, tile.y)))
+            .collect();
+        assert_eq!(said, vec![Some(grabbed)]);
+    }
+
+    /// Past the map's edge the board stops following the finger all the way,
+    /// and the readout reads the tile the finger has come to, said in the
+    /// frame it comes to it.
+    #[test]
+    fn a_finger_pulling_the_board_past_its_edge_reads_the_tile_under_it() {
+        let (mut app, events) = panning_app();
+        let said = || {
+            let events = events.lock().unwrap();
+            let last = events.last()?.tile.as_ref()?;
+            Some(Pos::new(last.x, last.y))
+        };
+        // The map's left edge just out of view.
+        let near_edge = {
+            let game_map = app.world().resource::<GameMap>();
+            tile_center_world_position(Pos::new(5, 20), game_map).to_vec2()
+        };
+        app.world_mut().resource_mut::<ViewTransform>().center = near_edge;
+        app.update();
+        let start = Vec2::new(40.0, 150.0);
+        finger(&mut app, TouchPhase::Started, start);
+        let mut at = start;
+        let mut tiles = std::collections::BTreeSet::new();
+        // Far enough to bring the left edge in and pull it on past.
+        for _ in 0..30 {
+            at.x += 10.0;
+            finger(&mut app, TouchPhase::Moved, at);
+            let under = tile_under(&mut app, at);
+            if under.is_some() {
+                assert_eq!(inspected(&app), under, "finger at {at}");
+                assert_eq!(said(), under, "said with the finger at {at}");
+            }
+            tiles.extend(inspected(&app));
+        }
+        assert!(tiles.len() > 1, "the finger stayed on {tiles:?}");
+    }
+
+    /// Two moves can reach one frame. When the last lies past the map's edge
+    /// on the board as it stood before the camera followed them, the board
+    /// still follows both, and the readout keeps the tile the finger grabbed,
+    /// not the tile under where the first move stood.
+    #[test]
+    fn a_frame_whose_last_move_is_off_the_board_reads_the_tile_grabbed() {
+        let (mut app, _) = panning_app();
+        // The map's left edge in view, in the slack a view may rest in.
+        let near_edge = {
+            let game_map = app.world().resource::<GameMap>();
+            tile_center_world_position(Pos::new(3, 20), game_map).to_vec2()
+        };
+        app.world_mut().resource_mut::<ViewTransform>().center = near_edge;
+        app.update();
+        let grabbed_at = Vec2::new(56.0, 150.0);
+        let (on, off) = (Vec2::new(40.0, 150.0), Vec2::new(8.0, 150.0));
+        let grabbed = tile_under(&mut app, grabbed_at);
+        assert_eq!(grabbed.map(|tile| tile.x), Some(0));
+        assert_eq!(tile_under(&mut app, on), grabbed);
+        assert_eq!(tile_under(&mut app, off), None);
+
+        finger(&mut app, TouchPhase::Started, grabbed_at);
+        for position in [on, off] {
+            app.world_mut().write_message(TouchInput {
+                phase: TouchPhase::Moved,
+                position,
+                window: Entity::PLACEHOLDER,
+                force: None,
+                id: 1,
+            });
+        }
+        app.update();
+        assert_eq!(tile_under(&mut app, off), grabbed, "the board followed");
+        assert_eq!(inspected(&app), grabbed);
+    }
+
+    /// A unit's route follows the finger across the board, and the readout
+    /// reads each tile the finger comes to, as the route does: the tile the
+    /// drag reports, located on the board as it stood when the finger moved.
+    /// The view moves a tile under each move here, as nothing in a unit drag
+    /// does today, so a readout taken from where the finger stands once the
+    /// board has moved would be a tile off.
+    #[test]
+    fn a_unit_drag_reads_the_tile_the_drag_reports() {
+        let (mut app, events) = panning_app();
+        app.add_systems(
+            Update,
+            (|mut gestures: MessageReader<PointerGesture>, mut owner: ResMut<DragOwner>| {
+                if gestures
+                    .read()
+                    .any(|gesture| gesture.kind == PointerGestureKind::DragStart)
+                {
+                    *owner = DragOwner::Unit;
+                }
+            })
+            .in_set(PointerSet::Claim),
+        );
+        app.add_systems(
+            Update,
+            (|mut gestures: MessageReader<PointerGesture>,
+              owner: Res<DragOwner>,
+              mut view: ResMut<ViewTransform>| {
+                let moved = gestures
+                    .read()
+                    .any(|gesture| gesture.kind == PointerGestureKind::DragMove);
+                if moved && *owner == DragOwner::Unit {
+                    view.center.x += crate::core::coords::TILE_SIZE;
+                }
+            })
+            .in_set(PointerSet::Consume)
+            .before(crate::features::camera::CameraSystems::Input),
+        );
+        let start = Vec2::new(200.0, 150.0);
+        finger(&mut app, TouchPhase::Started, start);
+        let mut at = start;
+        let mut said = Vec::new();
+        for _ in 0..12 {
+            at.x += 12.0;
+            // Where the drag is located: on the board before this frame.
+            let reported = tile_under(&mut app, at);
+            finger(&mut app, TouchPhase::Moved, at);
+            assert_ne!(tile_under(&mut app, at), reported, "the view moved");
+            assert_eq!(inspected(&app), reported, "finger at {at}");
+            if said.last() != Some(&reported) {
+                said.push(reported);
+            }
+        }
+        let reported = tile_under(&mut app, at);
+        finger(&mut app, TouchPhase::Ended, at);
+        assert_eq!(inspected(&app), reported);
+        if said.last() != Some(&reported) {
+            said.push(reported);
+        }
+
+        assert!(said.len() > 2, "the finger crossed {said:?}");
+        let told: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.tile.as_ref().map(|tile| Pos::new(tile.x, tile.y)))
+            .collect();
+        assert_eq!(told, said);
+    }
+
+    /// A finger's tap on the whole map, drawn too small to commit to, jumps,
+    /// and the cursor and the readout mark the tile it jumps to.
+    #[test]
+    fn a_tap_on_the_whole_map_reads_the_tile_it_jumps_to() {
+        let (mut app, _) = panning_app();
+        app.insert_resource(crate::features::ReducedMotion(true));
+        app.world_mut()
+            .write_message(crate::features::CameraCommand::FitBoard);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::features::whole_map::WholeMap>()
+                .is_open()
+        );
+        assert!(
+            app.world()
+                .resource::<ViewTransform>()
+                .is_below_touch_floor()
+        );
+        let at = Vec2::new(150.0, 150.0);
+        let tapped = tile_under(&mut app, at);
+        assert!(tapped.is_some());
+        assert_eq!(inspected(&app), None);
+
+        finger(&mut app, TouchPhase::Started, at);
+        finger(&mut app, TouchPhase::Ended, at);
+        assert_eq!(inspected(&app), tapped);
+    }
+
+    /// The gestures recognized, as they come.
+    #[derive(Resource, Default)]
+    struct Seen(Vec<PointerGestureKind>);
+
+    fn watch_gestures(app: &mut App) {
+        app.init_resource::<Seen>().add_systems(
+            Update,
+            (|mut gestures: MessageReader<PointerGesture>, mut seen: ResMut<Seen>| {
+                seen.0.extend(gestures.read().map(|gesture| gesture.kind));
+            })
+            .after(PointerSet::Recognize),
+        );
+    }
+
+    fn seen(app: &mut App) -> Vec<PointerGestureKind> {
+        std::mem::take(&mut app.world_mut().resource_mut::<Seen>().0)
+    }
+
+    /// A finger `id` doing `phase` at `position`, `secs` after the last frame.
+    fn finger_after(app: &mut App, secs: f32, id: u64, phase: TouchPhase, position: Vec2) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(secs));
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+        app.update();
+    }
+
+    fn frame_after(app: &mut App, secs: f32) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(secs));
+        app.update();
+    }
+
+    fn gliding(app: &App) -> bool {
+        app.world().resource::<CameraMotion>().is_gliding()
+    }
+
+    /// A finger flicked left from `from` at 1800 px a second, and let go.
+    fn flick(app: &mut App, from: Vec2) {
+        let frame = 1.0 / 120.0;
+        finger_after(app, frame, 1, TouchPhase::Started, from);
+        let mut at = from;
+        for _ in 0..12 {
+            at.x -= 15.0;
+            finger_after(app, frame, 1, TouchPhase::Moved, at);
+        }
+        finger_after(app, frame, 1, TouchPhase::Ended, at);
+    }
+
+    /// The board glides on after a flick with the readout where the finger
+    /// left it, telling the page nothing new; a finger put down to stop it
+    /// stops it and does nothing else, and the next tap is a tap again.
+    #[test]
+    fn a_glide_reads_no_new_tile_and_the_finger_that_stops_it_taps_nothing() {
+        let (mut app, events) = panning_app();
+        watch_gestures(&mut app);
+        flick(&mut app, Vec2::new(300.0, 150.0));
+        assert!(gliding(&app));
+        let read = inspected(&app);
+        assert!(read.is_some());
+        let told = events.lock().unwrap().len();
+        seen(&mut app);
+
+        let start = app.world().resource::<ViewTransform>().center;
+        for _ in 0..10 {
+            frame_after(&mut app, 1.0 / 60.0);
+            assert_eq!(inspected(&app), read);
+        }
+        assert!(gliding(&app));
+        assert!(app.world().resource::<ViewTransform>().center.x > start.x + 20.0);
+        assert_eq!(
+            events.lock().unwrap().len(),
+            told,
+            "the glide told the page"
+        );
+
+        // The finger that stops it, on a tile of its own.
+        let stop = Vec2::new(100.0, 100.0);
+        finger_after(&mut app, 1.0 / 60.0, 2, TouchPhase::Started, stop);
+        assert!(!gliding(&app));
+        let stopped = app.world().resource::<ViewTransform>().center;
+        let pointer = app.world().resource::<PointerState>();
+        assert!(pointer.caught_a_glide());
+        assert_eq!(pointer.resting(), None, "a rest picks nothing up");
+        frame_after(&mut app, 1.0);
+        finger_after(&mut app, 1.0 / 60.0, 2, TouchPhase::Ended, stop);
+        assert_eq!(seen(&mut app), Vec::new(), "no tap");
+        assert_eq!(inspected(&app), read);
+        assert_eq!(app.world().resource::<ViewTransform>().center, stopped);
+
+        // The board at rest, a tap is a tap.
+        finger_after(&mut app, 1.0 / 60.0, 3, TouchPhase::Started, stop);
+        assert!(!app.world().resource::<PointerState>().caught_a_glide());
+        finger_after(&mut app, 1.0 / 60.0, 3, TouchPhase::Ended, stop);
+        assert_eq!(seen(&mut app), vec![PointerGestureKind::Tap]);
+    }
+
+    /// A finger that stops a glide and goes on to drag pans the board.
+    #[test]
+    fn a_finger_that_stops_a_glide_may_drag_on() {
+        let (mut app, _) = panning_app();
+        watch_gestures(&mut app);
+        flick(&mut app, Vec2::new(300.0, 150.0));
+        frame_after(&mut app, 1.0 / 60.0);
+        assert!(gliding(&app));
+        seen(&mut app);
+
+        let stop = Vec2::new(200.0, 150.0);
+        finger_after(&mut app, 1.0 / 60.0, 2, TouchPhase::Started, stop);
+        let stopped = app.world().resource::<ViewTransform>().center;
+        finger_after(
+            &mut app,
+            0.2,
+            2,
+            TouchPhase::Moved,
+            stop + Vec2::new(0.0, 30.0),
+        );
+        finger_after(
+            &mut app,
+            0.2,
+            2,
+            TouchPhase::Ended,
+            stop + Vec2::new(0.0, 30.0),
+        );
+        assert_eq!(
+            seen(&mut app),
+            vec![
+                PointerGestureKind::DragStart,
+                PointerGestureKind::DragMove,
+                PointerGestureKind::DragEnd
+            ]
+        );
+        let center = app.world().resource::<ViewTransform>().center;
+        assert!(center.y > stopped.y + 5.0, "{center} from {stopped}");
+        // Slow: no glide.
+        assert!(!gliding(&app));
+    }
+
+    /// A finger that lifts a frame after its last move sets the board
+    /// gliding in the frame it lifts. The readout keeps the tile the finger
+    /// lifted from, not the one that first step carries under it.
+    #[test]
+    fn a_flick_let_go_a_frame_late_reads_the_tile_it_lifted_from() {
+        let (mut app, events) = panning_app();
+        // A pixel or two short of the next column's border, which the glide
+        // carries leftward under the finger.
+        let mut from = Vec2::new(300.0, 150.0);
+        let grabbed = tile_under(&mut app, from).unwrap();
+        while tile_under(&mut app, from + Vec2::X * 2.0) == Some(grabbed) {
+            from.x += 1.0;
+        }
+        flick(&mut app, from);
+        assert!(gliding(&app));
+        assert_eq!(inspected(&app), Some(grabbed));
+        let said: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| event.tile.as_ref().map(|tile| Pos::new(tile.x, tile.y)))
+            .collect();
+        assert_eq!(said, vec![Some(grabbed)]);
+    }
+
+    /// When a glide at the board's view slows below the catch speed.
+    fn catch_ends(app: &App) -> f32 {
+        let view = *app.world().resource::<ViewTransform>();
+        let glide = CameraMotion::gliding_from(view);
+        (0..1000)
+            .map(|ms| ms as f32 / 1000.0)
+            .find(|&t| !glide.at(t).is_catchable())
+            .unwrap()
+    }
+
+    /// A press where the board still visibly glides only stops it; one in
+    /// the glide's last crawl stops it and taps, by finger or by mouse.
+    #[test]
+    fn a_press_acts_once_the_glide_has_all_but_stopped() {
+        let press_at = |elapsed_from_crossing: f32, mouse: bool| {
+            let (mut app, _) = panning_app();
+            watch_gestures(&mut app);
+            let view = *app.world().resource::<ViewTransform>();
+            let elapsed = catch_ends(&app) + elapsed_from_crossing;
+            app.insert_resource(CameraMotion::gliding_from(view).at(elapsed));
+            let at = Vec2::new(200.0, 150.0);
+            let frame = 1.0 / 120.0;
+            if mouse {
+                app.insert_resource(PointerIsCoarse(false));
+                app.world_mut().resource_mut::<PointerPosition>().0 = Some(at);
+                for state in [ButtonState::Pressed, ButtonState::Released] {
+                    app.world_mut().write_message(MouseButtonInput {
+                        button: MouseButton::Left,
+                        state,
+                        window: Entity::PLACEHOLDER,
+                    });
+                    frame_after(&mut app, frame);
+                    assert!(!gliding(&app), "any press stops it");
+                }
+            } else {
+                finger_after(&mut app, frame, 4, TouchPhase::Started, at);
+                assert!(!gliding(&app), "any press stops it");
+                finger_after(&mut app, frame, 4, TouchPhase::Ended, at);
+            }
+            let caught = app.world().resource::<PointerState>().caught_a_glide();
+            (caught, seen(&mut app))
+        };
+        for mouse in [false, true] {
+            assert_eq!(press_at(-0.02, mouse), (true, Vec::new()), "mouse: {mouse}");
+            assert_eq!(
+                press_at(0.02, mouse),
+                (false, vec![PointerGestureKind::Tap]),
+                "mouse: {mouse}"
+            );
+        }
+    }
+
+    /// Letting go of a pinch flings nothing, however fast the fingers went.
+    #[test]
+    fn a_pinch_let_go_does_not_fling() {
+        let (mut app, _) = panning_app();
+        let frame = 1.0 / 120.0;
+        let (mut one, mut two) = (Vec2::new(300.0, 150.0), Vec2::new(300.0, 250.0));
+        finger_after(&mut app, frame, 1, TouchPhase::Started, one);
+        for _ in 0..4 {
+            one.x -= 15.0;
+            finger_after(&mut app, frame, 1, TouchPhase::Moved, one);
+        }
+        finger_after(&mut app, frame, 2, TouchPhase::Started, two);
+        for _ in 0..8 {
+            one.x -= 15.0;
+            two.x -= 25.0;
+            finger_after(&mut app, frame, 1, TouchPhase::Moved, one);
+            finger_after(&mut app, 0.0, 2, TouchPhase::Moved, two);
+        }
+        finger_after(&mut app, frame, 1, TouchPhase::Ended, one);
+        assert!(!gliding(&app));
+        for _ in 0..4 {
+            two.x -= 25.0;
+            finger_after(&mut app, frame, 2, TouchPhase::Moved, two);
+        }
+        finger_after(&mut app, frame, 2, TouchPhase::Ended, two);
+        assert!(!gliding(&app));
     }
 }

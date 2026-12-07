@@ -27,6 +27,7 @@ import {
 } from "#/components/game_sprites.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 const TERRAIN_STAR = uiAtlasSpriteStyle("TerrainStar.png");
@@ -78,7 +79,7 @@ export function TileInfoBar() {
   const inspected = useReachUnlessAiming();
   const isCoarsePointer = useMediaQuery(COARSE_POINTER_MEDIA);
   const windowRef = useRef<HTMLDivElement>(null);
-  const dock = useReadoutDock(windowRef);
+  const dock = useReadoutDock(windowRef, tile);
 
   // The window stays in the board's markup even with nothing to say, because
   // it is what the docking watch is measured against.
@@ -545,14 +546,42 @@ function Resource({
 /**
  * Which corner the readout stands in.
  *
- * The window keeps the leading corner and gives it up only while the pointer is
- * working in it, which is what the source game does with the same readout. The
- * decision is made from the pointer rather than from the readout's own bounds,
- * because a window that moves out of its own way would move straight back and
- * flicker between the two corners.
+ * The window keeps the leading corner and gives it up only while the pointer,
+ * or the tile being read, is in it, which is what the source game does with
+ * the same readout. A keyboard moves the tile without the pointer, and the
+ * window must not cover the tile it describes. The decision is made from the
+ * pointer and the tile rather than from the readout's own bounds, because a
+ * window that moves out of its own way would move straight back and flicker
+ * between the two corners. A drag or pinch holds the corner until it ends.
  */
-function useReadoutDock(windowRef: RefObject<HTMLElement | null>): "start" | "end" {
+function useReadoutDock(
+  windowRef: RefObject<HTMLElement | null>,
+  tile: { x: number; y: number } | null,
+): "start" | "end" {
   const [dock, setDock] = useState<"start" | "end">("start");
+  // A boolean, so the readout redraws when the tile crosses into the corner
+  // rather than on every frame the camera moves.
+  const isTileHome = useGameStore((state) => {
+    const view = state.boardView?.view;
+    return (
+      tile !== null &&
+      view !== undefined &&
+      view.width > 0 &&
+      view.height > 0 &&
+      isHomeCorner((tile.x + 0.5 - view.x) / view.width, (tile.y + 0.5 - view.y) / view.height)
+    );
+  });
+
+  // While a hand is on the board, dragging or pinching it, the window holds
+  // the corner it had when the hand went down: a pan carries the pointer and
+  // the tile across the corner, and a window that hopped each time would
+  // flicker beside the gesture. It settles once the hand lets go.
+  const [heldDock, setHeldDock] = useState<"start" | "end" | null>(null);
+  const shown = heldDock ?? (isTileHome ? "end" : dock);
+  const shownRef = useRef(shown);
+  useEffect(() => {
+    shownRef.current = shown;
+  });
 
   useEffect(() => {
     // The readout is positioned inside the board frame it was rendered into.
@@ -561,29 +590,59 @@ function useReadoutDock(windowRef: RefObject<HTMLElement | null>): "start" | "en
     const surface = windowRef.current?.parentElement;
     if (!surface) return;
 
-    const follow = (event: PointerEvent) => {
+    const down = new Set<number>();
+    const place = (event: PointerEvent) => {
       const bounds = surface.getBoundingClientRect();
       if (bounds.width === 0 || bounds.height === 0) return;
 
-      const inHomeCorner =
-        (event.clientX - bounds.left) / bounds.width < HOME_CORNER_INLINE &&
-        (event.clientY - bounds.top) / bounds.height > HOME_CORNER_BLOCK;
+      const inHomeCorner = isHomeCorner(
+        (event.clientX - bounds.left) / bounds.width,
+        (event.clientY - bounds.top) / bounds.height,
+      );
       setDock(inHomeCorner ? "end" : "start");
     };
-    const goHome = () => setDock("start");
+    const press = (event: PointerEvent) => {
+      down.add(event.pointerId);
+      place(event);
+    };
+    const follow = (event: PointerEvent) => {
+      if (down.size > 0 && event.buttons !== 0) {
+        setHeldDock((held) => held ?? shownRef.current);
+        return;
+      }
+      place(event);
+    };
+    const release = (event: PointerEvent) => {
+      if (!down.delete(event.pointerId) || down.size > 0) return;
+      setHeldDock(null);
+      if (event.type === "pointerup") place(event);
+    };
+    const goHome = () => {
+      if (down.size === 0) setDock("start");
+    };
 
     surface.addEventListener("pointermove", follow);
-    surface.addEventListener("pointerdown", follow);
+    surface.addEventListener("pointerdown", press);
     surface.addEventListener("pointerleave", goHome);
+    // A drag can end outside the board, so its end is heard on the window.
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
 
     return () => {
       surface.removeEventListener("pointermove", follow);
-      surface.removeEventListener("pointerdown", follow);
+      surface.removeEventListener("pointerdown", press);
       surface.removeEventListener("pointerleave", goHome);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
     };
   }, [windowRef]);
 
-  return dock;
+  return shown;
+}
+
+/** Whether a point, as fractions of the board across and down, is in the readout's corner. */
+function isHomeCorner(across: number, down: number): boolean {
+  return across < HOME_CORNER_INLINE && down > HOME_CORNER_BLOCK;
 }
 
 function terrainLabel(tile: HoveredTile): string {
@@ -1088,6 +1147,28 @@ function tileLineLabel(tile: HoveredTile | null, reach: InspectedUnitReadout | n
   return tile.unit === undefined
     ? `${tile.terrainName}: tile details`
     : `${tile.unit.name} on ${tile.terrainName}: tile details`;
+}
+
+/**
+ * The tile sheet, named for what stands on the tile: the unit, or else the
+ * terrain. It reads the name itself, so the page that holds it is not drawn
+ * again each time the tile under a finger or the mouse changes.
+ */
+export function TileSheet({
+  isOpen,
+  onOpenChange,
+}: {
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+}) {
+  const title = useGameStore(
+    (state) => state.hoveredTile?.unit?.name ?? state.hoveredTile?.terrainName ?? "Tile",
+  );
+  return (
+    <ModalSheet isOpen={isOpen} onOpenChange={onOpenChange} title={title}>
+      <TileDetails />
+    </ModalSheet>
+  );
 }
 
 /** The tile sheet's body: names, every stat, and the reach. */

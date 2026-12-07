@@ -49,7 +49,7 @@ impl RecipientObservations {
     pub fn for_player(&self, player: &PlayerId) -> Option<&Observation> {
         self.0
             .iter()
-            .find(|observation| observation.recipient == *player)
+            .find(|observation| observation.recipient.as_ref() == Some(player))
     }
 
     /// Every projection held, in the order they were stored.
@@ -195,6 +195,11 @@ impl ReplayPlayerRegistry {
     pub fn player_id_at_index(&self, index: usize) -> Option<&PlayerId> {
         self.players.get(index).map(|p| &p.player_id)
     }
+
+    /// Get the turn-order index (0-based) of the given player ID.
+    pub fn player_index(&self, player_id: &PlayerId) -> Option<usize> {
+        self.players.iter().position(|p| p.player_id == *player_id)
+    }
 }
 
 /// Restate the selected recipient projection as presentation state.
@@ -307,7 +312,7 @@ fn restore_spectator_hp(world: &mut World) {
                 .iter()
                 .filter_map(|unit| match (unit.reference, unit.hp) {
                     (ObservedUnitRef::Friendly { unit: id }, ObservedUnitHp::Exact(hp))
-                        if unit.owner == observation.recipient =>
+                        if observation.recipient.as_ref() == Some(&unit.owner) =>
                     {
                         Some((id, hp))
                     }

@@ -692,6 +692,38 @@ fn prepared_action_queries_propagate_movement_faults() {
     );
 }
 
+/// A watcher's public observation names no recipient, so a session built from
+/// it offers no orders, even on the active player's open turn, where that
+/// player's own observation offers them.
+#[test]
+fn a_public_observation_offers_no_orders() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/fixtures/commander/hachi-scop.json");
+    let case: Value =
+        serde_json::from_str(&std::fs::read_to_string(root).expect("read fixture")).unwrap();
+    let state: State = serde_json::from_value(case["initial_state"].clone()).unwrap();
+    let player = state.turn.active_player.clone();
+    let offered = |observation: &Observation| {
+        let session = Session::from_observation(observation).expect("the observation reifies");
+        let mut options = Vec::new();
+        session.legal().production_options(
+            cell_of(&session, Pos::new(0, 0)).expect("the site is on the board"),
+            &mut options,
+        );
+        (session.is_commandable(), options.len())
+    };
+
+    let (seat_commands, seat_options) =
+        offered(&observe(&AwbwVisibility, &state, &player).unwrap());
+    assert!(
+        seat_commands && seat_options > 0,
+        "the active seat may build"
+    );
+    let public = observe(&AwbwVisibility, &state, Audience::Public).unwrap();
+    assert_eq!(public.recipient, None);
+    assert_eq!(offered(&public), (false, 0), "a watcher may order nothing");
+}
+
 #[test]
 fn observed_production_options_include_hachi_scop_city_metadata() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -19,9 +19,10 @@ import { IconEye, IconFullScreen, IconRefresh } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Postmark } from "#/ui/Postmark.tsx";
 import { ShellMode } from "#/ui/ShellMode.tsx";
-
-/** Where the match is a phone screen; `pageLayout.phoneMedia` without `@media`. */
-const PHONE_QUERY = "(max-width: 720px)";
+import { PHONE_QUERY } from "#/ui/layout.ts";
+import { useDockSettle } from "#/matches/components/dock_settle.ts";
+import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { useQuietTip } from "#/components/tip_quiet.ts";
 
 const INSET_TOP = "env(safe-area-inset-top, 0px)";
 const INSET_BOTTOM = "env(safe-area-inset-bottom, 0px)";
@@ -196,9 +197,16 @@ export function FullscreenKey({
 
 /**
  * The match connection: the first one, a live one, one that dropped, a first
- * one the server refused, or none, because the viewer is signed out.
+ * one the server refused, one stopped for good (its notice says why and what
+ * to do), or none, because the viewer is signed out.
  */
-export type MatchConnection = "connected" | "connecting" | "reconnecting" | "refused" | "signedOut";
+export type MatchConnection =
+  | "connected"
+  | "connecting"
+  | "reconnecting"
+  | "refused"
+  | "signedOut"
+  | "stopped";
 
 /**
  * The live connection, as a dot, and a word when it is not live. On a phone
@@ -209,7 +217,7 @@ export type MatchConnection = "connected" | "connecting" | "reconnecting" | "ref
 export function ConnectionState({ status }: { status: MatchConnection }) {
   if (status === "signedOut") return null;
   const isLive = status === "connected";
-  const isFirst = status !== "reconnecting";
+  const isFirst = status !== "reconnecting" && status !== "stopped";
   // One status element across every state, so a drop is announced as a change
   // to it rather than lost in a freshly mounted region.
   return (
@@ -227,7 +235,7 @@ export function ConnectionState({ status }: { status: MatchConnection }) {
         <VisuallyHidden>Connected</VisuallyHidden>
       ) : (
         <Text color="inherit" type="inherit" xstyle={styles.connectionWord}>
-          {isFirst ? "Connecting" : "Reconnecting"}
+          {isFirst ? "Connecting" : status === "stopped" ? "Disconnected" : "Reconnecting"}
         </Text>
       )}
     </HStack>
@@ -473,17 +481,21 @@ export function DockKey({
   label: string;
   onPress: () => void;
 }) {
+  const { ref, tip } = useQuietTip(label, label);
   return (
-    <Button
-      icon={<Icon icon={icon} xstyle={styles.dockGlyph} />}
-      isDisabled={isDisabled}
-      isIconOnly
-      label={label}
-      onClick={onPress}
-      tooltip={label}
-      variant="on-ink"
-      xstyle={styles.dockKey}
-    />
+    <>
+      <Button
+        icon={<Icon icon={icon} xstyle={styles.dockGlyph} />}
+        isDisabled={isDisabled}
+        isIconOnly
+        label={label}
+        onClick={onPress}
+        ref={ref}
+        variant="on-ink"
+        xstyle={styles.dockKey}
+      />
+      {tip}
+    </>
   );
 }
 
@@ -503,24 +515,46 @@ export function InkIconKey({
   label: string;
 } & ({ href: string; onPress?: never } | { href?: never; onPress: () => void })) {
   const link = href === undefined ? {} : ({ as: "a", href } as const);
+  // A key a closing sheet hands the focus back to keeps its tooltip shut.
+  const { ref, tip } = useQuietTip(label, label);
   return (
-    <Button
-      {...link}
-      icon={<Icon icon={icon} />}
-      isDisabled={isDisabled}
-      isIconOnly
-      label={label}
-      onClick={onPress}
-      tooltip={label}
-      variant="on-ink"
-      xstyle={styles.iconKey}
-    />
+    <>
+      <Button
+        {...link}
+        icon={<Icon icon={icon} />}
+        isDisabled={isDisabled}
+        isIconOnly
+        label={label}
+        onClick={onPress}
+        ref={ref}
+        variant="on-ink"
+        xstyle={styles.iconKey}
+      />
+      {tip}
+    </>
   );
 }
 
-export function DockRow({ children }: { children: ReactNode }) {
+export function DockRow({
+  children,
+  guard = null,
+  onEndTurnAsk = () => {},
+  returns = 0,
+}: {
+  children: ReactNode;
+  /** The page's {@link TapGuard}, with what it is told ({@link useDockSettle}). */
+  guard?: { current: TapGuard } | null;
+  onEndTurnAsk?: () => void;
+  returns?: number;
+}) {
+  const { settleMs, onClickCapture } = useDockSettle(guard, returns, onEndTurnAsk);
   return (
-    <HStack align="stretch" gap={2} xstyle={styles.dockRow}>
+    <HStack
+      align="stretch"
+      gap={2}
+      onClickCapture={onClickCapture}
+      xstyle={[styles.dockRow, settleMs > 0 && styles.dockSettling(`${Math.round(settleMs)}ms`)]}
+    >
       {children}
     </HStack>
   );
@@ -535,9 +569,9 @@ export function WaitCell({
   clock?: ReactNode;
   /**
    * The connection, not a player, is what is being waited on: the first one
-   * (Text on ink 2) or one that dropped (warn).
+   * (Text on ink 2), or one that dropped or stopped (warn).
    */
-  line?: "connecting" | "reconnecting";
+  line?: "connecting" | "reconnecting" | "stopped";
   name: string;
 }) {
   return (
@@ -547,7 +581,7 @@ export function WaitCell({
         xstyle={[
           styles.waitName,
           line === "connecting" && styles.quiet,
-          line === "reconnecting" && styles.warn,
+          line !== undefined && line !== "connecting" && styles.warn,
         ]}
       >
         <Stack
@@ -570,6 +604,11 @@ export function WaitCell({
     </HStack>
   );
 }
+
+const dockFadeIn = stylex.keyframes({
+  from: { opacity: 0 },
+  to: { opacity: 1 },
+});
 
 const styles = stylex.create({
   screen: {
@@ -977,6 +1016,16 @@ const styles = stylex.create({
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: borderVars["--border-width"],
   },
+  /** The dock coming back after a review fades in over what is left of its window. */
+  dockSettling: (duration: string) => ({
+    animationName: {
+      default: dockFadeIn,
+      [pageLayout.reducedMotionMedia]: "none",
+    },
+    animationDuration: duration,
+    animationTimingFunction: "ease-out",
+    animationFillMode: "both",
+  }),
   /** A dock key that takes the room the connection or the mover would. */
   dockFill: {
     flexGrow: 1,

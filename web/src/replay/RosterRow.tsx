@@ -16,6 +16,7 @@ import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 import { PowerMeter } from "./PowerMeter.tsx";
 import type { ActivatablePowerLevel } from "./power_meter.ts";
 import { infantrySpriteStyle, uiAtlasSpriteStyle } from "#/components/game_sprites.ts";
+import { teamLabel } from "#/matches/teams.ts";
 
 const formatMoney = (value: number | null | undefined) =>
   value == null ? "--" : value.toLocaleString();
@@ -131,7 +132,7 @@ export function RosterRow({
 }) {
   // The army is not named here: the crest carries it, and the picker behind the
   // crest is where every army is spelled out.
-  const team = player.team ? `Team ${player.team}` : null;
+  const team = teamLabel(player.team);
 
   return (
     <VStack

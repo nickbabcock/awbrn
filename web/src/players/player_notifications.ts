@@ -4,7 +4,7 @@ import { matchKeys } from "#/matches/matches.keys.ts";
 import { playerKeys } from "./players.keys.ts";
 import { useRatingChanges } from "./rating_changes.ts";
 import { usePlayerSocket, type PlayerSocketStatus } from "./player_websocket.ts";
-import { faviconDataUrl, tabTitle } from "./tab_badge.ts";
+import { faviconDataUrl, tabTitle, yourTurnTitle } from "./tab_badge.ts";
 import type { PlayerSocketMessage } from "./player_protocol.ts";
 
 /**
@@ -73,6 +73,20 @@ export function useTabBadge(count: number, resetKey: string): void {
     icon.type = "image/svg+xml";
     icon.href = faviconDataUrl(count);
   }, [count, resetKey]);
+}
+
+/**
+ * "Your turn" in the tab's title while it holds, after any count: while it is
+ * the viewer's turn, read back or live. The count's own rewrites keep it.
+ */
+export function useYourTurnTitle(isYourTurn: boolean): void {
+  useEffect(() => {
+    if (typeof document === "undefined" || !isYourTurn) return;
+    document.title = yourTurnTitle(document.title, true);
+    return () => {
+      document.title = yourTurnTitle(document.title, false);
+    };
+  }, [isYourTurn]);
 }
 
 /**

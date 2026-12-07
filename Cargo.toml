@@ -11,7 +11,7 @@ criterion = { version = "0.8", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 gungraun = "0.20.0"
 highway = "1.3.0"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false }
 indexmap = { version = "2.14.2", features = ["serde"] }
 insta = { version = "1.49.0", features = ["glob", "serde", "json"] }
 jiff = { version = "0.2.45", default-features = false, features = ["std", "serde"] }
@@ -99,6 +99,14 @@ lto = "thin"
 # whether its JS glue can use multivalue returns. wasm-opt removes the symbol
 # names left in the wasm.
 strip = "debuginfo"
+
+# The Wasm build with Bevy's renderer. Its own profile keeps it apart from
+# the renderless build, so switching features does not rebuild either.
+[profile.release-bevy]
+inherits = "release"
+
+[profile.ci-bevy]
+inherits = "ci"
 
 # Optimize benchmarks for execution speed.
 # Keep function symbols so that Callgrind can find benchmark entry points.

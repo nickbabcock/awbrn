@@ -1069,8 +1069,11 @@ impl PlannerAgent {
                 self.stats.fallbacks += 1;
                 self.fallback.set_fog(fog);
                 self.fallback.set_power_hold(self.hold);
-                self.fallback
-                    .set_viewer(session.state().players.seat(&view.recipient));
+                self.fallback.set_viewer(
+                    view.recipient
+                        .as_ref()
+                        .and_then(|recipient| session.state().players.seat(recipient)),
+                );
                 if self.config.baseline.weights.uses_turn_log() {
                     self.fallback.set_turn_log(&self.played);
                 }

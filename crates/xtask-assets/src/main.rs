@@ -770,6 +770,7 @@ fn run_units() -> Result<()> {
     let units_path = assets_root.join("Json/Units.json");
     let textures_root = assets_root.join("Textures/Units");
     let unitsheet_path = repo_root.join("assets/textures/units.png");
+    let spent_unitsheet_path = repo_root.join("assets/textures/units_spent.png");
     let units_manifest_path = repo_root.join("assets/data/unit_atlas_manifest.json");
     let generated_dir = repo_root.join("crates/awbrn-content/src/generated");
 
@@ -787,14 +788,77 @@ fn run_units() -> Result<()> {
         SpriteRepair::FlattenedBackground,
     )?;
     optimize_png(&unitsheet_path)?;
+    let spent_rows = build_spent_unit_sheet(
+        &unitsheet_path,
+        unitsheet,
+        &unit_definitions,
+        &spent_unitsheet_path,
+    )?;
+    optimize_png(&spent_unitsheet_path)?;
 
     fs::create_dir_all(&generated_dir).context("Creating generated output directory")?;
     let units_rs = generated_dir.join("unit_animation_data.rs");
-    let units_contents = render_unit_animation_data(&unit_definitions, unitsheet);
+    let units_contents = render_unit_animation_data(&unit_definitions, unitsheet, spent_rows);
     fs::write(&units_rs, units_contents).context("Writing unit_animation_data.rs")?;
     write_unit_atlas_manifest(&unit_definitions, unitsheet, &units_manifest_path)?;
 
     Ok(())
+}
+
+/// The sheet a unit that cannot act is drawn from: each army's units in
+/// their first idle frame, the only pose a spent unit holds, in the unit
+/// sheet's cells and order, shaded as `spent_unit_texel` says.
+///
+/// Baked rather than tinted, as neither renderer has a shader of its own for
+/// it. Returns the sheet's rows; its cells are laid out as the unit sheet's.
+fn build_spent_unit_sheet(
+    unitsheet_path: &Path,
+    unitsheet: SpritesheetBuild,
+    units: &[UnitDefinition],
+    output_path: &Path,
+) -> Result<u32> {
+    let source = load_rgba_image(unitsheet_path)?;
+    let frames_per_faction: u32 = units
+        .iter()
+        .map(|unit| unit_definition_total_frames(unit) as u32)
+        .sum();
+    let idle_frames: Vec<u32> = (0..UNIT_FACTIONS.len() as u32)
+        .flat_map(|faction| {
+            compute_unit_base_offsets(units)
+                .into_iter()
+                .map(move |(_, offset)| faction * frames_per_faction + u32::from(offset))
+        })
+        .collect();
+
+    let columns = unitsheet.columns;
+    let rows = (idle_frames.len() as u32).div_ceil(columns);
+    // A cell with its bleed on every side.
+    let block_width = unitsheet.cell_width + unitsheet.padding_x;
+    let block_height = unitsheet.cell_height + unitsheet.padding_y;
+    let mut sheet = RgbaImage::new(columns * block_width, rows * block_height);
+    for (slot, frame) in idle_frames.into_iter().enumerate() {
+        let slot = slot as u32;
+        let block = image::imageops::crop_imm(
+            &source,
+            frame % columns * block_width,
+            frame / columns * block_height,
+            block_width,
+            block_height,
+        );
+        image::imageops::replace(
+            &mut sheet,
+            &*block,
+            i64::from(slot % columns * block_width),
+            i64::from(slot / columns * block_height),
+        );
+    }
+    for texel in sheet.pixels_mut() {
+        texel.0 = awbrn_content::spent_unit_texel(texel.0);
+    }
+    sheet
+        .save(output_path)
+        .with_context(|| format!("Saving spent unit sheet to {}", output_path.display()))?;
+    Ok(rows)
 }
 
 fn run_ui() -> Result<()> {
@@ -809,10 +873,22 @@ fn run_ui() -> Result<()> {
     let mut sprites = collect_ui_sprites(&ui_root)?;
     let effect_sprites = collect_ui_effect_sprites(&effects_root)?;
     sprites.extend(effect_sprites);
+    sprites.extend(collect_explosion_sprites(&effects_root.join("Explosion"))?);
+    sprites.extend(hit_spark_sprites());
     let power_sprites = collect_co_power_sprites(&assets_root.join("Textures/CO"))?;
     sprites.extend(power_sprites);
     sprites.sort_by(|a, b| a.name.cmp(&b.name));
-    let (atlas_width, atlas_height, placements) = pack_ui_sprites(&sprites)?;
+    let (atlas_width, atlas_height, packed) = pack_ui_sprites(&sprites)?;
+    let mut placements: HashMap<String, (u32, u32)> = packed
+        .into_iter()
+        .map(|(name, location)| (name, (location.x(), location.y())))
+        .collect();
+    // Frames added since the sheet was packed go in rows beneath it, so
+    // every frame already on it keeps its place and its index.
+    let appended = collect_power_select_sprites(&effects_root.join("PowerSelect"))?;
+    let (atlas_width, atlas_height) =
+        append_ui_rows(&appended, atlas_width, atlas_height, &mut placements);
+    sprites.extend(appended);
 
     build_ui_atlas(
         &sprites,
@@ -973,6 +1049,145 @@ fn collect_ui_effect_sprites(effects_root: &Path) -> Result<Vec<UiSprite>> {
     Ok(sprites)
 }
 
+/// The explosion flipbooks the board plays where a unit is destroyed, one per
+/// movement domain, as the source tool plays them (`GameMap.playExplosion`).
+///
+/// Packed as `Effects/Explosion-<Domain>-<frame>.png`, so a domain's frames
+/// sort together and in order, and their `UiFrame`s are contiguous.
+fn collect_explosion_sprites(explosion_root: &Path) -> Result<Vec<UiSprite>> {
+    const DOMAINS: [(&str, u32); 3] = [("Air", 9), ("Land", 10), ("Sea", 7)];
+    let mut sprites = Vec::new();
+
+    for (domain, frames) in DOMAINS {
+        for frame in 0..frames {
+            let file_name = format!("Explosion-{domain}-{frame}.png");
+            let rgba = load_rgba_image(&explosion_root.join(&file_name))?;
+            let (width, height) = rgba.dimensions();
+            sprites.push(UiSprite {
+                name: format!("Effects/{file_name}"),
+                image: rgba,
+                width,
+                height,
+            });
+        }
+    }
+
+    Ok(sprites)
+}
+
+/// The ring a CO power plays on each of its army's units: a circle, then the
+/// eight sparkle frames (`PowerAction.playEffectForUnitChange`).
+///
+/// Packed as `Effects/PowerSelect-<frame>.png` and
+/// `Effects/PowerSelect-Circle.png`, each 64 texels square.
+fn collect_power_select_sprites(root: &Path) -> Result<Vec<UiSprite>> {
+    let mut sprites = Vec::new();
+    let files = (0..8)
+        .map(|frame| {
+            (
+                format!("Select-{frame}.png"),
+                format!("PowerSelect-{frame}.png"),
+            )
+        })
+        .chain([(
+            "SelectCircle.png".to_string(),
+            "PowerSelect-Circle.png".to_string(),
+        )]);
+    for (source, packed) in files {
+        let rgba = load_rgba_image(&root.join(&source))?;
+        let (width, height) = rgba.dimensions();
+        sprites.push(UiSprite {
+            name: format!("Effects/{packed}"),
+            image: rgba,
+            width,
+            height,
+        });
+    }
+    Ok(sprites)
+}
+
+/// The impact spark: a white burst that cools to yellow sparks, drawn where a
+/// shot lands, a building changes hands or a unit is built.
+///
+/// The source tool has no such mark (it tints the unit, which a sprite atlas
+/// cannot), so it is drawn here, a texel at a time. Each frame is 13 texels
+/// square, padded to 14 so that it centers on a tile without a half texel.
+const HIT_SPARK_FRAMES: [[&str; 13]; 3] = [
+    [
+        "......y......",
+        "......w......",
+        "..y...w...y..",
+        "...w.ywy.w...",
+        "....wwwww....",
+        "...ywwwwwy...",
+        "ywwwwwwwwwwwy",
+        "...ywwwwwy...",
+        "....wwwww....",
+        "...w.ywy.w...",
+        "..y...w...y..",
+        "......w......",
+        "......y......",
+    ],
+    [
+        "......o......",
+        "......y......",
+        ".o.........o.",
+        "..y.......y..",
+        ".....yyy.....",
+        "....y...y....",
+        "oy..y.w.y..yo",
+        "....y...y....",
+        ".....yyy.....",
+        "..y.......y..",
+        ".o.........o.",
+        "......y......",
+        "......o......",
+    ],
+    [
+        ".............",
+        "......o......",
+        ".............",
+        "...o.....o...",
+        ".............",
+        ".............",
+        ".o.........o.",
+        ".............",
+        ".............",
+        "...o.....o...",
+        ".............",
+        "......o......",
+        ".............",
+    ],
+];
+
+fn hit_spark_sprites() -> Vec<UiSprite> {
+    const SIZE: u32 = 14;
+    HIT_SPARK_FRAMES
+        .iter()
+        .enumerate()
+        .map(|(frame, rows)| {
+            let mut image = RgbaImage::new(SIZE, SIZE);
+            for (y, row) in rows.iter().enumerate() {
+                for (x, texel) in row.bytes().enumerate() {
+                    let color = match texel {
+                        b'w' => [255, 255, 255, 255],
+                        b'y' => [255, 236, 112, 255],
+                        b'o' => [248, 160, 48, 255],
+                        _ => continue,
+                    };
+                    image.put_pixel(x as u32, y as u32, image::Rgba(color));
+                }
+            }
+            UiSprite {
+                name: format!("Effects/Hit-{frame}.png"),
+                image,
+                width: SIZE,
+                height: SIZE,
+            }
+        })
+        .collect()
+}
+
 /// The two power stars the CO meter fills with.
 ///
 /// They live under `Textures/CO` rather than `Textures/UI`, but they are
@@ -1122,9 +1337,35 @@ fn pack_ui_sprites(sprites: &[UiSprite]) -> Result<(u32, u32, HashMap<String, Pa
     }
 }
 
+/// Lay `sprites` out in rows beneath a sheet `width` by `height`, as wide
+/// as the sheet allows, and return the sheet's new size.
+fn append_ui_rows(
+    sprites: &[UiSprite],
+    width: u32,
+    height: u32,
+    placements: &mut HashMap<String, (u32, u32)>,
+) -> (u32, u32) {
+    let p = UI_ATLAS_PADDING * 2;
+    let (mut x, mut y, mut row) = (0, height, 0);
+    let mut width = width;
+    for sprite in sprites {
+        let (w, h) = (sprite.width + p, sprite.height + p);
+        if x > 0 && x + w > width {
+            x = 0;
+            y += row;
+            row = 0;
+        }
+        placements.insert(sprite.name.clone(), (x, y));
+        x += w;
+        row = row.max(h);
+        width = width.max(x);
+    }
+    (width, y + row)
+}
+
 fn build_ui_atlas(
     sprites: &[UiSprite],
-    placements: &HashMap<String, PackedLocation>,
+    placements: &HashMap<String, (u32, u32)>,
     output_path: &Path,
     width: u32,
     height: u32,
@@ -1138,8 +1379,8 @@ fn build_ui_atlas(
         image::imageops::overlay(
             &mut atlas,
             &sprite.image,
-            (placement.x() + UI_ATLAS_PADDING).into(),
-            (placement.y() + UI_ATLAS_PADDING).into(),
+            (placement.0 + UI_ATLAS_PADDING).into(),
+            (placement.1 + UI_ATLAS_PADDING).into(),
         );
     }
 
@@ -1156,7 +1397,7 @@ fn build_ui_atlas(
 
 fn ui_atlas_data(
     sprites: &[UiSprite],
-    placements: &HashMap<String, PackedLocation>,
+    placements: &HashMap<String, (u32, u32)>,
     width: u32,
     height: u32,
 ) -> Result<UiAtlasData> {
@@ -1169,15 +1410,15 @@ fn ui_atlas_data(
 
         entries.push(UiAtlasSprite {
             name: sprite.name.clone(),
-            x: placement.x() + UI_ATLAS_PADDING,
-            y: placement.y() + UI_ATLAS_PADDING,
+            x: placement.0 + UI_ATLAS_PADDING,
+            y: placement.1 + UI_ATLAS_PADDING,
             width: sprite.width,
             height: sprite.height,
         });
     }
 
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-
+    // In the order given: sorted by name, then any appended frames, so an
+    // appended frame never moves the index of one before it.
     Ok(UiAtlasData {
         size: UiAtlasSize { width, height },
         sprites: entries,
@@ -1545,7 +1786,11 @@ fn unit_atlas_key(unit: Unit) -> String {
     }
 }
 
-fn render_unit_animation_data(units: &[UnitDefinition], spritesheet: SpritesheetBuild) -> String {
+fn render_unit_animation_data(
+    units: &[UnitDefinition],
+    spritesheet: SpritesheetBuild,
+    spent_rows: u32,
+) -> String {
     let mut output = String::new();
     output.push_str("// This file is @generated by xtask-assets.\n\n");
     output.push_str(&format!(
@@ -1580,6 +1825,9 @@ fn render_unit_animation_data(units: &[UnitDefinition], spritesheet: Spritesheet
         "pub const UNIT_SPRITESHEET_OFFSET_Y: u32 = {};\n\n",
         spritesheet.offset_y
     ));
+    output.push_str(&format!(
+        "pub const SPENT_UNIT_SPRITESHEET_ROWS: u32 = {spent_rows};\n\n"
+    ));
     output.push_str("fn get_animation_data(unit: Unit) -> (u16, UnitAnimationData) {\n");
     output.push_str("    match unit {\n");
 
@@ -1601,6 +1849,13 @@ fn render_unit_animation_data(units: &[UnitDefinition], spritesheet: Spritesheet
     }
 
     output.push_str("    }\n}\n\n");
+    output.push_str("fn unit_slot(unit: Unit) -> u16 {\n");
+    output.push_str("    match unit {\n");
+    for (slot, unit) in units.iter().enumerate() {
+        output.push_str(&format!("        Unit::{:?} => {slot},\n", unit.unit));
+    }
+    output.push_str("    }\n}\n\n");
+    output.push_str(&format!("const UNIT_SLOTS: u16 = {};\n\n", units.len()));
     output.push_str("fn faction_index(faction: PlayerFaction) -> u16 {\n");
     output.push_str("    match faction {\n");
     for (index, entry) in UNIT_FACTIONS.iter().enumerate() {
@@ -2193,24 +2448,36 @@ enum SpriteRepair {
 /// Some upstream unit frames arrive with no transparency: the art sits in a
 /// solid block of background colour, which draws as a box around the unit. A
 /// unit frame never fills its own frame, so a fully opaque border identifies
-/// these frames and nothing else — as of AWBW-Replay-Player v0.13.1 it selects
-/// the 47 damaged Silver Claw frames and the three damaged Bomber frames,
-/// leaving the other 5698 frames untouched.
+/// these frames and nothing else. The border is that of the frame's opaque
+/// block, which spans the frame one way: a few frames keep a clear row along
+/// one edge. As of AWBW-Replay-Player v0.13.1 it selects the 47 damaged Silver
+/// Claw frames and both idle Bomber frames of Amber Blossom, Black Hole and
+/// Red Fire (the first with a clear top row), leaving the other 5695 frames
+/// untouched.
 ///
 /// Only background colour that touches the border is removed. An enclosed
 /// pixel of the same colour is part of the art — a cockpit window, a hull
 /// highlight — and stays. Terrain does fill its frame, which is why this is a
 /// unit-frame repair.
 fn repair_flattened_background(image: &mut RgbaImage) -> bool {
-    let (width, height) = image.dimensions();
-    if width == 0 || height == 0 || !border_is_opaque(image) {
+    let Some((left, top, width, height)) = opaque_bounds(image) else {
+        return false;
+    };
+    // The block spans the frame one way, cleared at most along its edges.
+    if width != image.width() && height != image.height() {
+        return false;
+    }
+    let border = || border_positions(width, height).map(move |(x, y)| (left + x, top + y));
+    if !border().all(|(x, y)| image.get_pixel(x, y).0[3] == u8::MAX) {
         return false;
     }
 
-    let background = *image.get_pixel(0, 0);
-    let mut pending = border_positions(width, height)
+    let background = *image.get_pixel(left, top);
+    let mut pending = border()
         .filter(|(x, y)| *image.get_pixel(*x, *y) == background)
         .collect::<Vec<_>>();
+    let inside =
+        |x: u32, y: u32| (left..left + width).contains(&x) && (top..top + height).contains(&y);
 
     // Clearing a pixel also marks it as visited: the cleared alpha can no
     // longer equal the opaque background colour.
@@ -2229,16 +2496,25 @@ fn repair_flattened_background(image: &mut RgbaImage) -> bool {
             ]
             .into_iter()
             .filter_map(|(x, y)| Some((x?, y?)))
-            .filter(|(x, y)| *x < width && *y < height),
+            .filter(|&(x, y)| inside(x, y)),
         );
     }
 
     true
 }
 
-fn border_is_opaque(image: &RgbaImage) -> bool {
-    let (width, height) = image.dimensions();
-    border_positions(width, height).all(|(x, y)| image.get_pixel(x, y).0[3] == u8::MAX)
+/// The smallest rectangle holding every texel that is not fully clear, as
+/// left, top, width and height.
+fn opaque_bounds(image: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    for (x, y, texel) in image.enumerate_pixels() {
+        if texel.0[3] == 0 {
+            continue;
+        }
+        let (left, top, right, bottom) = bounds.unwrap_or((x, y, x, y));
+        bounds = Some((left.min(x), top.min(y), right.max(x), bottom.max(y)));
+    }
+    bounds.map(|(left, top, right, bottom)| (left, top, right - left + 1, bottom - top + 1))
 }
 
 fn border_positions(width: u32, height: u32) -> impl Iterator<Item = (u32, u32)> {
@@ -2625,6 +2901,35 @@ mod tests {
     const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
     const BODY: Rgba<u8> = Rgba([40, 60, 90, 255]);
 
+    /// Every spark frame is drawn on the full grid, in the three inks the
+    /// palette names, and is symmetric about its middle texel, so it centers
+    /// on the tile it marks.
+    #[test]
+    fn spark_frames_are_square_symmetric_and_in_palette() {
+        for rows in HIT_SPARK_FRAMES {
+            for row in rows {
+                assert_eq!(row.len(), rows.len());
+                assert!(row.bytes().all(|texel| b".wyo".contains(&texel)));
+                assert!(row.bytes().eq(row.bytes().rev()), "{row}");
+            }
+            assert!(rows.iter().eq(rows.iter().rev()));
+        }
+        let sprites = hit_spark_sprites();
+        assert_eq!(
+            sprites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            [
+                "Effects/Hit-0.png",
+                "Effects/Hit-1.png",
+                "Effects/Hit-2.png"
+            ]
+        );
+        assert_eq!(ui_frame_variant(&sprites[0].name), "EffectsHit0");
+        assert_eq!(
+            ui_frame_variant("Effects/Explosion-Land-9.png"),
+            "EffectsExplosionLand9"
+        );
+    }
+
     /// A flattened frame keeps its art and loses only its background.
     #[test]
     fn repairing_a_flattened_frame_spares_an_enclosed_pixel() {
@@ -2685,5 +2990,121 @@ mod tests {
 
         assert_eq!(*image.get_pixel(0, 0), CLEAR);
         assert_eq!(*image.get_pixel(1, 1), WHITE);
+    }
+
+    /// Every army's every unit is baked into the cell the client draws it
+    /// from when spent: the shaded first idle frame of the unit sheet.
+    #[test]
+    fn each_spent_cell_is_its_units_first_idle_frame_shaded() {
+        use awbrn_content::{
+            UnitAnimationData, get_unit_animation_frames, spent_unit_index, spent_unit_texel,
+        };
+        use awbrn_types::GraphicalMovement;
+
+        // The unit definitions the generated data was made from, in sheet
+        // order, with as many frames each as the sheet gives it.
+        let first = UNIT_FACTIONS[0].faction;
+        let mut starts: Vec<(Unit, u16)> = Unit::ALL
+            .into_iter()
+            .map(|unit| {
+                let idle = get_unit_animation_frames(GraphicalMovement::Idle, unit, first);
+                (unit, idle.start_index())
+            })
+            .collect();
+        starts.sort_by_key(|&(_, start)| start);
+        let total = UnitAnimationData::TOTAL_FRAMES as u16;
+        let units: Vec<UnitDefinition> = starts
+            .iter()
+            .enumerate()
+            .map(|(at, &(unit, start))| {
+                let end = starts.get(at + 1).map_or(total, |&(_, next)| next);
+                let entry = |frames: u16| UnitAnimationEntry {
+                    texture: String::new(),
+                    frames: vec![1; usize::from(frames)],
+                };
+                UnitDefinition {
+                    unit,
+                    idle: entry(end - start),
+                    move_up: entry(0),
+                    move_down: entry(0),
+                    move_side: entry(0),
+                }
+            })
+            .collect();
+
+        // A unit sheet whose every block says which frame it is: in the
+        // alpha of its first two texels, which shading keeps.
+        let build = SpritesheetBuild {
+            columns: UNITSHEET_COLUMNS,
+            rows: (u32::from(total) * UNIT_FACTIONS.len() as u32).div_ceil(UNITSHEET_COLUMNS),
+            cell_width: 23,
+            cell_height: 24,
+            padding_x: 2 * UNIT_SPRITESHEET_BLEED,
+            padding_y: 2 * UNIT_SPRITESHEET_BLEED,
+            offset_x: UNIT_SPRITESHEET_BLEED,
+            offset_y: UNIT_SPRITESHEET_BLEED,
+        };
+        let (block_width, block_height) = (
+            build.cell_width + build.padding_x,
+            build.cell_height + build.padding_y,
+        );
+        let sheet = RgbaImage::from_fn(
+            build.columns * block_width,
+            build.rows * block_height,
+            |x, y| {
+                let frame = (y / block_height) * build.columns + x / block_width;
+                let (u, v) = (x % block_width, y % block_height);
+                let alpha = match (u, v) {
+                    (0, 0) => frame as u8,
+                    (1, 0) => (frame >> 8) as u8,
+                    _ => 255,
+                };
+                Rgba([(u * 10) as u8, (v * 10) as u8, (frame % 251) as u8, alpha])
+            },
+        );
+        let dir = env::temp_dir().join(format!("xtask-assets-spent-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (source, output) = (dir.join("units.png"), dir.join("units_spent.png"));
+        sheet.save(&source).unwrap();
+        let rows = build_spent_unit_sheet(&source, build, &units, &output).unwrap();
+        let spent = load_rgba_image(&output).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(rows, awbrn_content::SPENT_UNIT_SPRITESHEET_ROWS);
+        let block = |image: &RgbaImage, index: u32| {
+            let (x, y) = (
+                index % build.columns * block_width,
+                index / build.columns * block_height,
+            );
+            image::imageops::crop_imm(image, x, y, block_width, block_height).to_image()
+        };
+        for faction in UNIT_FACTIONS.map(|entry| entry.faction) {
+            for unit in Unit::ALL {
+                let idle = get_unit_animation_frames(GraphicalMovement::Idle, unit, faction);
+                let mut expected = block(&sheet, u32::from(idle.start_index()));
+                for texel in expected.pixels_mut() {
+                    texel.0 = spent_unit_texel(texel.0);
+                }
+                let actual = block(&spent, u32::from(spent_unit_index(unit, faction)));
+                assert!(actual == expected, "{unit:?} of {faction:?}");
+            }
+        }
+    }
+
+    /// A block kept off one edge by a clear row is still a flattened frame,
+    /// read from the block's own border.
+    #[test]
+    fn repairing_a_flattened_frame_looks_past_a_clear_edge() {
+        let mut image = RgbaImage::from_pixel(4, 4, WHITE);
+        for x in 0..4 {
+            image.put_pixel(x, 0, CLEAR);
+        }
+        image.put_pixel(1, 2, BODY);
+
+        assert!(repair_flattened_background(&mut image));
+
+        assert_eq!(*image.get_pixel(0, 1), CLEAR);
+        assert_eq!(*image.get_pixel(3, 3), CLEAR);
+        assert_eq!(*image.get_pixel(1, 2), BODY);
     }
 }

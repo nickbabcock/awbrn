@@ -1,8 +1,9 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
 import {
-  asReviewRequest,
   initialMatchConnectionMessages,
+  parseReviewRequest,
+  reviewRefusal,
   type ActivatePowerCommand,
   type EndTurnCommand,
   type ResignCommand,
@@ -70,9 +71,9 @@ const observation: LiveTransition["post"] = {
     lab_units: [],
     unit_bans: [],
     commander_bans: { lead: [], backup: [] },
-    capture_limit: undefined,
-    day_limit: undefined,
-    unit_limit: undefined,
+    capture_limit: null,
+    day_limit: null,
+    unit_limit: null,
   },
   board: {
     width: 1,
@@ -105,13 +106,11 @@ const observation: LiveTransition["post"] = {
 
 const gameState: MatchGameState = {
   viewerSlotIndex: 0,
+  latestIndex: 0,
   day: 1,
   activePlayerSlot: 0,
   phase: "PlayerTurn",
-  myFunds: 1000,
   players: [{ slotIndex: 0, funds: 1000 }],
-  units: [],
-  terrain: [],
   observation,
 };
 
@@ -185,89 +184,134 @@ describe("wasm action responses", () => {
       playerMessagesBySlot: {
         "0": {
           type: "playerUpdate",
-          day: 2,
+          index: 1,
+          boundary: { day: 2, actingSlot: 0, activeSlot: 1 },
           activePlayerSlot: 1,
           phase: "PlayerTurn",
           players: [{ slotIndex: 0, funds: 900 }],
-          unitsRevealed: [],
-          unitsMoved: [
-            {
-              id: 7,
-              path: [
-                { x: 0, y: 0 },
-                { x: 1, y: 0 },
-              ],
-              from: { x: 0, y: 0 },
-              to: { x: 1, y: 0 },
-            },
-          ],
-          unitsRemoved: [8],
-          terrainRevealed: [],
-          terrainChanged: [],
-          combatEvents: [],
-          captureEvents: [],
-          turnChange: { newActivePlayerSlot: 1, newDay: null },
-          fundsChanged: 900,
           transition: { post: observation, events: [] },
         },
-      },
-      spectatorMessage: {
-        type: "spectatorNotice",
-        fogActive: true,
       },
     };
 
     expect(response.playerMessagesBySlot["0"]).toMatchObject({
       type: "playerUpdate",
-      day: 2,
+      boundary: { day: 2 },
       activePlayerSlot: 1,
       players: [{ slotIndex: 0, funds: 900 }],
-      unitsMoved: [{ id: 7, from: { x: 0, y: 0 }, to: { x: 1, y: 0 } }],
-      unitsRemoved: [8],
-      turnChange: { newActivePlayerSlot: 1, newDay: null },
-      fundsChanged: 900,
-    });
-    expect(response.spectatorMessage).toEqual({
-      type: "spectatorNotice",
-      fogActive: true,
     });
   });
 });
 
 describe("questions about a match's past", () => {
+  const read = (message: unknown) => parseReviewRequest(message)?.request;
+
   it("reads a request for the outline", () => {
-    expect(asReviewRequest({ type: "reviewOutline" })).toEqual({ type: "reviewOutline" });
+    expect(read({ type: "reviewOutline" })).toEqual({ type: "reviewOutline" });
   });
 
   it("reads a request for one boundary", () => {
-    expect(asReviewRequest({ type: "reviewSeek", index: 12 })).toEqual({
+    expect(read({ type: "reviewSeek", index: 12, seek: 4 })).toEqual({
       type: "reviewSeek",
       index: 12,
+      seek: 4,
     });
   });
 
   it("reads a request for the match as it stands", () => {
-    expect(asReviewRequest({ type: "reviewSeek", index: null })).toEqual({
+    expect(read({ type: "reviewSeek", index: null, seek: 5 })).toEqual({
       type: "reviewSeek",
       index: null,
+      seek: 5,
     });
   });
 
-  it("refuses a boundary that is not a count of actions", () => {
+  it("refuses a boundary that is not a count of actions, as the question it was", () => {
     // A websocket carries whatever the far end writes, and the count reaches
     // the engine as an index into the log.
     for (const index of [-1, 1.5, Number.NaN, "3", undefined]) {
-      expect(asReviewRequest({ type: "reviewSeek", index })).toBeNull();
+      // It still says which seek it was, so the page hears its refusal.
+      expect(parseReviewRequest({ type: "reviewSeek", index, seek: 2 })).toEqual({
+        type: "reviewSeek",
+        seek: 2,
+        request: null,
+      });
+    }
+  });
+
+  it("refuses a seek that does not say which it is", () => {
+    for (const seek of [-1, 1.5, "2", null, undefined]) {
+      expect(parseReviewRequest({ type: "reviewSeek", index: 1, seek })).toEqual({
+        type: "reviewSeek",
+        request: null,
+      });
+    }
+  });
+
+  it("reads a request for a run of the log, and never the seat it names", () => {
+    // The seat is the one the connection signed in as. A seat written into
+    // the message is not carried on to the host at all.
+    expect(read({ type: "reviewSummaries", first: 3, last: 9, slotIndex: 1, slot: 1 })).toEqual({
+      type: "reviewSummaries",
+      first: 3,
+      last: 9,
+    });
+  });
+
+  it("refuses a run that is not two counts of actions in order, as the question it was", () => {
+    for (const [first, last] of [
+      [-1, 3],
+      [4, 3],
+      [1.5, 3],
+      [1, "3"],
+      [Number.NaN, 3],
+      [undefined, 3],
+    ]) {
+      expect(parseReviewRequest({ type: "reviewSummaries", first, last })).toEqual({
+        type: "reviewSummaries",
+        request: null,
+      });
     }
   });
 
   it("leaves every order alone", () => {
-    expect(asReviewRequest({ type: "endTurn" })).toBeNull();
+    expect(parseReviewRequest({ type: "endTurn" })).toBeNull();
     expect(
-      asReviewRequest({ type: "build", position: { x: 1, y: 1 }, unit_type: "infantry" }),
+      parseReviewRequest({ type: "build", position: { x: 1, y: 1 }, unit_type: "infantry" }),
     ).toBeNull();
-    expect(asReviewRequest(null)).toBeNull();
-    expect(asReviewRequest("reviewOutline")).toBeNull();
+    expect(parseReviewRequest(null)).toBeNull();
+    expect(parseReviewRequest("reviewOutline")).toBeNull();
+  });
+
+  it("answers an unanswered question as the question it was", () => {
+    expect(
+      reviewRefusal({ type: "reviewSeek", seek: 3 }, 1, "failed", "the log does not replay"),
+    ).toEqual({
+      type: "reviewFailed",
+      request: "reviewSeek",
+      reason: "failed",
+      detail: "the log does not replay",
+      seek: 3,
+    });
+    expect(reviewRefusal({ type: "reviewOutline" }, null, "refused")).toEqual({
+      type: "reviewFailed",
+      request: "reviewOutline",
+      reason: "refused",
+    });
+    // A run the match will not say is withheld, which is no failure; a run
+    // it could not say failed.
+    expect(reviewRefusal({ type: "reviewSummaries" }, null, "refused")).toEqual({
+      type: "reviewSummaries",
+      slotIndex: null,
+      outcome: "withheld",
+    });
+    expect(
+      reviewRefusal({ type: "reviewSummaries" }, 1, "failed", "the log does not replay"),
+    ).toEqual({
+      type: "reviewSummaries",
+      slotIndex: 1,
+      outcome: "failed",
+    });
   });
 });
 

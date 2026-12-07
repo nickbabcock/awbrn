@@ -33,7 +33,7 @@ use crate::setup::{MatchSetup, PlayerSetup, UnitDeployment};
 
 pub use grid::{Cell, CellIdx, Dimensions, Grid};
 pub use observe::{
-    HiddenUnitHp, Observation, ObserveError, ObservedBoard, ObservedEvent, ObservedMatch,
+    Audience, HiddenUnitHp, Observation, ObserveError, ObservedBoard, ObservedEvent, ObservedMatch,
     ObservedPlayer, ObservedTile, ObservedTileOwner, ObservedTransition, ObservedUnit,
     ObservedUnitHp, ObservedUnitRef, PublicCommander, Relation, TileVisibility, observe,
     observe_events, observe_into, observe_transition,
@@ -308,8 +308,12 @@ pub struct Settings {
     pub lab_units: Vec<crate::ruleset::UnitKind>,
     pub unit_bans: Vec<crate::ruleset::UnitKind>,
     pub commander_bans: CommanderBans,
+    /// `null` on the wire where there is no limit, as the schema has it.
+    #[cfg_attr(feature = "typescript", tsify(type = "number | null"))]
     pub capture_limit: Option<u64>,
+    #[cfg_attr(feature = "typescript", tsify(type = "number | null"))]
     pub day_limit: Option<u64>,
+    #[cfg_attr(feature = "typescript", tsify(type = "number | null"))]
     pub unit_limit: Option<u64>,
 }
 

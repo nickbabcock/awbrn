@@ -1,5 +1,6 @@
-use crate::core::INACTIVE_UNIT_COLOR;
+use crate::features::ReducedMotion;
 use crate::modes::replay::navigation;
+use crate::visuals::units::DrawnSpent;
 use awbrn_bevy::world::{Faction, Unit};
 use awbrn_content::get_unit_animation_frames;
 use awbrn_types::GraphicalMovement;
@@ -32,6 +33,14 @@ pub struct UnitPathAnimation {
     pub total_duration: Duration,
     pub elapsed: Duration,
     pub current_movement: GraphicalMovement,
+    /// How long the walk waits at its start before it sets out, once no
+    /// camera is still on its way to it: as long as a route shown with less
+    /// motion stands.
+    pub wait: Duration,
+    /// Whether the unit goes to the end of its path in one step once the
+    /// wait is over, rather than walking it, for a viewer who asked for less
+    /// motion.
+    pub cut: bool,
 }
 
 impl UnitPathAnimation {
@@ -49,6 +58,8 @@ impl UnitPathAnimation {
             motion,
             total_duration,
             elapsed: Duration::ZERO,
+            wait: Duration::ZERO,
+            cut: false,
         })
     }
 }
@@ -109,8 +120,20 @@ pub(crate) fn set_unit_animation_state(
     set_unit_pose(sprite, visual_state, movement);
     let (_, new_animation) = unit_animation_for(visual_state.unit, visual_state.faction, movement);
     sprite.color = Color::WHITE;
+    // The pose just set is on the unit sheet.
+    commands.entity(entity).remove::<DrawnSpent>();
 
     if let Some(mut animation) = animation {
+        if animation.start_index == new_animation.start_index
+            && animation.frame_durations == new_animation.frame_durations
+        {
+            // The same loop goes on where it was: a step that refreshes the
+            // unit without changing its pose must not restart it.
+            if let Some(atlas) = &mut sprite.texture_atlas {
+                atlas.index = animation.start_index as usize + animation.current_frame as usize;
+            }
+            return;
+        }
         animation.start_index = new_animation.start_index;
         animation.frame_durations = new_animation.frame_durations;
         animation.current_frame = 0;
@@ -146,17 +169,41 @@ pub(crate) fn restore_unit_visual_state(
             GraphicalMovement::Idle,
         );
     } else {
-        sprite.color = INACTIVE_UNIT_COLOR;
-        commands.entity(entity).remove::<Animation>();
+        // The spent sheet shades it.
+        sprite.color = Color::WHITE;
+        commands
+            .entity(entity)
+            .remove::<Animation>()
+            .insert(DrawnSpent);
     }
 }
 
-pub(crate) fn ease_out_quint(progress: f32) -> f32 {
-    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(5)
-}
-
-pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &mut Sprite)>) {
+/// Step every unit's loop. With less motion a unit holds the first frame
+/// of its loop: an idle loop is motion that says nothing.
+pub(crate) fn animate_units(
+    time: Res<Time>,
+    reduced_motion: Option<Res<ReducedMotion>>,
+    mut query: Query<(&mut Animation, &mut Sprite)>,
+) {
+    let still = reduced_motion.is_some_and(|reduced| reduced.0);
     for (mut animation, mut sprite) in query.iter_mut() {
+        if still {
+            let first = animation.start_index as usize;
+            if animation.current_frame != 0 {
+                animation.current_frame = 0;
+                let lasts = u64::from(animation.frame_durations[0]);
+                animation.frame_timer = Timer::new(Duration::from_millis(lasts), TimerMode::Once);
+            }
+            if sprite
+                .texture_atlas
+                .as_ref()
+                .is_some_and(|atlas| atlas.index != first)
+                && let Some(atlas) = &mut sprite.texture_atlas
+            {
+                atlas.index = first;
+            }
+            continue;
+        }
         animation.frame_timer.tick(time.delta());
 
         if animation.frame_timer.just_finished() {
@@ -187,11 +234,34 @@ pub(crate) fn animate_units(time: Res<Time>, mut query: Query<(&mut Animation, &
     }
 }
 
+/// Step every animated tile: a factory's smoke, a silo's glint. With less
+/// motion a tile holds its first frame, as a unit does: the board is still
+/// unless something on it happens.
 pub(crate) fn animate_terrain(
     time: Res<Time>,
+    reduced_motion: Option<Res<ReducedMotion>>,
     mut query: Query<(&mut TerrainAnimation, &mut Sprite)>,
 ) {
+    let still = reduced_motion.is_some_and(|reduced| reduced.0);
     for (mut animation, mut sprite) in query.iter_mut() {
+        if still {
+            let first = animation.start_index as usize;
+            if animation.current_frame != 0 {
+                animation.current_frame = 0;
+                let lasts = animation
+                    .frame_durations
+                    .as_ref()
+                    .map_or(300, |frames| frames.get_duration(0));
+                animation.frame_timer =
+                    Timer::new(Duration::from_millis(u64::from(lasts)), TimerMode::Once);
+            }
+            if let Some(atlas) = &mut sprite.texture_atlas
+                && atlas.index != first
+            {
+                atlas.index = first;
+            }
+            continue;
+        }
         animation.frame_timer.tick(time.delta());
 
         if animation.frame_timer.just_finished() {
@@ -219,7 +289,182 @@ impl Plugin for AnimationPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (animate_units, animate_terrain).run_if(in_state(crate::core::AppState::InGame)),
+            (
+                animate_units,
+                // A tile painted this frame animates from this frame.
+                animate_terrain.after(crate::features::input::PointerSet::Present),
+            )
+                .run_if(in_state(crate::core::AppState::InGame)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown_frame(app: &App, unit: Entity) -> usize {
+        let sprite = app.world().get::<Sprite>(unit).unwrap();
+        sprite.texture_atlas.as_ref().unwrap().index
+    }
+
+    fn advance(app: &mut App, ms: u64) {
+        (app.world_mut().resource_mut::<Time>()).advance_by(Duration::from_millis(ms));
+        app.update();
+    }
+
+    fn refresh_unit(app: &mut App, movement: Option<GraphicalMovement>) {
+        use bevy::ecs::system::RunSystemOnce;
+        let unit = Unit(awbrn_types::Unit::Infantry);
+        let faction = Faction(awbrn_types::PlayerFaction::OrangeStar);
+        app.world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut units: Query<(Entity, &mut Sprite, Option<&mut Animation>)>| {
+                    for (entity, mut sprite, animation) in &mut units {
+                        match movement {
+                            None => restore_unit_visual_state(
+                                &mut commands,
+                                entity,
+                                &mut sprite,
+                                animation,
+                                unit,
+                                faction,
+                                true,
+                            ),
+                            Some(movement) => set_unit_animation_state(
+                                &mut commands,
+                                entity,
+                                &mut sprite,
+                                animation,
+                                UnitVisualState {
+                                    unit,
+                                    faction,
+                                    flip_x: false,
+                                },
+                                movement,
+                            ),
+                        }
+                    }
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_refresh_in_the_same_pose_keeps_the_loop_going() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, animate_units);
+        let (frames, animation) = unit_animation_for(
+            Unit(awbrn_types::Unit::Infantry),
+            Faction(awbrn_types::PlayerFaction::OrangeStar),
+            GraphicalMovement::Idle,
+        );
+        let first = frames.start_index() as usize;
+        let first_lasts = u64::from(animation.frame_durations[0]);
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: first,
+            }),
+            ..default()
+        };
+        let unit = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, first_lasts + 1);
+        let playing = shown_frame(&app, unit);
+        assert_ne!(playing, first, "the loop moved on");
+
+        // A step re-projects the unit, still idle and still ready.
+        refresh_unit(&mut app, None);
+        assert_eq!(shown_frame(&app, unit), playing, "the loop goes on");
+        assert_eq!(
+            app.world().get::<Animation>(unit).unwrap().current_frame as usize,
+            playing - first
+        );
+
+        // A new pose is a new loop, which starts from its first frame.
+        refresh_unit(&mut app, Some(GraphicalMovement::Lateral));
+        let animation = app.world().get::<Animation>(unit).unwrap();
+        assert_eq!(animation.current_frame, 0);
+        assert_eq!(shown_frame(&app, unit), animation.start_index as usize);
+    }
+
+    #[test]
+    fn with_less_motion_a_unit_holds_the_first_frame_of_its_loop() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(ReducedMotion(false))
+            .add_systems(Update, animate_units);
+        let animation = Animation {
+            start_index: 10,
+            frame_durations: [100, 100, 100, 0],
+            current_frame: 0,
+            frame_timer: Timer::new(Duration::from_millis(100), TimerMode::Once),
+        };
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: 10,
+            }),
+            ..default()
+        };
+        let unit = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, 150);
+        assert_eq!(shown_frame(&app, unit), 11, "the loop plays");
+
+        app.insert_resource(ReducedMotion(true));
+        advance(&mut app, 16);
+        assert_eq!(shown_frame(&app, unit), 10, "back to the first frame");
+        for _ in 0..5 {
+            advance(&mut app, 150);
+            assert_eq!(shown_frame(&app, unit), 10, "and held there");
+        }
+
+        app.insert_resource(ReducedMotion(false));
+        advance(&mut app, 16);
+        advance(&mut app, 100);
+        assert_eq!(shown_frame(&app, unit), 11, "the loop plays again");
+    }
+
+    #[test]
+    fn with_less_motion_a_tile_holds_its_first_frame() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(ReducedMotion(false))
+            .add_systems(Update, animate_terrain);
+        let animation = TerrainAnimation {
+            start_index: 20,
+            frame_count: 3,
+            current_frame: 0,
+            frame_timer: Timer::new(Duration::from_millis(300), TimerMode::Once),
+            frame_durations: None,
+        };
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: 20,
+            }),
+            ..default()
+        };
+        let tile = app.world_mut().spawn((animation, sprite)).id();
+
+        advance(&mut app, 350);
+        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays");
+
+        app.insert_resource(ReducedMotion(true));
+        advance(&mut app, 16);
+        assert_eq!(shown_frame(&app, tile), 20, "back to the first frame");
+        for _ in 0..5 {
+            advance(&mut app, 350);
+            assert_eq!(shown_frame(&app, tile), 20, "and held there");
+        }
+
+        app.insert_resource(ReducedMotion(false));
+        advance(&mut app, 16);
+        advance(&mut app, 300);
+        assert_eq!(shown_frame(&app, tile), 21, "the smoke plays again");
     }
 }

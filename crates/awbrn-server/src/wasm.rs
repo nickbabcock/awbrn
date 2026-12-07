@@ -12,8 +12,6 @@ use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
 use crate::subscriber::LoggingConfig;
-use crate::view::{VisibleTerrain, VisibleUnit};
-use crate::{CaptureEvent, PlayerUpdate, PlayerView, SpectatorView};
 use crate::{GameServer, GameSetup, PlayerSetup, StoredActionEvent};
 use awbrn_ai::{AiProfile, AiTier};
 use awbrn_types::{Co, CoExt};
@@ -123,7 +121,7 @@ pub struct AiProfileRoster {
 
 /// One turn the server played, as the host has to write it down and send it.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(hashmap_as_object)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct WasmAiTurnResponse {
     /// Every accepted command, in the order it was accepted.
@@ -476,7 +474,6 @@ impl TryFrom<AwbrnMapUnitWire> for AwbrnMapUnit {
 #[derive(Debug)]
 pub struct WasmMatch {
     server: GameServer,
-    fog_enabled: bool,
     /// The opponent seated in each slot, by slot index. `None` is a person.
     seats: Vec<Option<&'static AiProfile>>,
     /// What the match is seeded with, which is where a seat's own seed comes
@@ -508,7 +505,6 @@ impl WasmMatch {
     #[wasm_bindgen(constructor)]
     pub fn new(setup: Ts<MatchSetupInput>) -> Result<Self, JsError> {
         let setup = read_input("setup", setup)?;
-        let fog_enabled = setup.fog_enabled;
         let seats = seated_opponents(&setup)?;
         let setup: GameSetup = setup
             .try_into()
@@ -517,7 +513,6 @@ impl WasmMatch {
         let server = GameServer::new(setup).map_err(setup_error)?;
         Ok(Self {
             server,
-            fog_enabled,
             seats,
             rng_seed,
         })
@@ -529,7 +524,6 @@ impl WasmMatch {
         events: Vec<Ts<StoredActionEvent>>,
     ) -> Result<Self, JsError> {
         let setup = read_input("setup", setup)?;
-        let fog_enabled = setup.fog_enabled;
         let seats = seated_opponents(&setup)?;
         let setup: GameSetup = setup
             .try_into()
@@ -542,7 +536,6 @@ impl WasmMatch {
         let server = crate::reconstruct_from_events(setup, &events).map_err(replay_error)?;
         Ok(Self {
             server,
-            fog_enabled,
             seats,
             rng_seed,
         })
@@ -638,58 +631,46 @@ impl WasmMatch {
         command: crate::GameCommand,
     ) -> Result<WasmActionResponse, crate::CommandError> {
         let stored_command = command.clone();
-        let result = self.server.submit_command(player, command)?;
-        let typed_transitions = result
-            .observed_transitions
-            .into_iter()
-            .map(|(player, transition)| (player.0.to_string(), transition))
-            .collect::<BTreeMap<_, _>>();
+        let step = self.server.submit_command(player, command)?;
+        let header = TurnHeader::of(self.server.state());
+        // Where the action sits in the log, which every audience shown it is
+        // told: a seat reads the outline anyway, and a match that shows
+        // watchers nothing sends them no action, and so no index either.
+        let index = self.server.action_count();
+        let boundary = MatchReviewBoundary::from(self.server.boundary());
 
-        let spectator_view = if self.fog_enabled {
-            None
-        } else {
-            Some(self.server.spectator_view())
-        };
-        let public_players = spectator_view
-            .as_ref()
-            .map(public_player_states)
-            .unwrap_or_default();
-        let spectator_message = if self.fog_enabled {
-            SpectatorMessage::SpectatorNotice { fog_active: true }
-        } else {
-            SpectatorMessage::SpectatorState {
-                game_state: Box::new(spectator_game_state(
-                    spectator_view
-                        .as_ref()
-                        .expect("non-fog matches should build spectator state"),
-                    self.server
-                        .spectator_observation()
-                        .expect("a live match has a spectator observation"),
-                )),
-                transition: self
-                    .server
-                    .spectator_player()
-                    .and_then(|player| typed_transitions.get(&player.0.to_string()))
-                    .cloned()
-                    .map(Box::new),
-            }
-        };
+        // A watcher is sent the public projection, whose post-state is the
+        // public board, so the board goes once. A match that shows watchers
+        // nothing has neither, and sends a watcher nothing: they were told so
+        // once, as they connected, and a notice for each action would tell
+        // them how many actions each seat takes, and when.
+        let spectator_message = step
+            .public
+            .map(|transition| SpectatorMessage::SpectatorState {
+                index,
+                boundary,
+                active_player_slot: header.active_player_slot,
+                phase: header.phase.clone(),
+                players: public_player_states(&transition.post),
+                transition: Box::new(transition),
+            });
 
-        let player_messages_by_slot = result
-            .updates
+        let player_messages_by_slot = step
+            .seats
             .into_iter()
-            .map(|(id, update)| {
-                (
-                    id.0.to_string(),
-                    player_update_message(
-                        &update,
-                        public_players.clone(),
-                        typed_transitions
-                            .get(&id.0.to_string())
-                            .cloned()
-                            .expect("every player update has a typed transition"),
-                    ),
-                )
+            .map(|(seat, transition)| {
+                // Each seat is told the funds its own board shows it: its
+                // own always, and another seat's only where fog is off.
+                let message = PlayerUpdateMessage {
+                    message_type: "playerUpdate",
+                    index,
+                    boundary,
+                    active_player_slot: header.active_player_slot,
+                    phase: header.phase.clone(),
+                    players: public_player_states(&transition.post),
+                    transition,
+                };
+                (seat.0.to_string(), message)
             })
             .collect();
 
@@ -724,57 +705,36 @@ impl WasmMatch {
             ));
         }
 
-        let view = self.server.player_view(player).ok_or_else(|| {
-            invalid_input("player_slot", format!("unknown player slot {player_slot}"))
-        })?;
         let observation = self.server.player_observation(player).ok_or_else(|| {
             invalid_input("player_slot", format!("unknown player slot {player_slot}"))
         })?;
-        player_game_state(&view, player_slot, observation)
+        match_game_state(&self.server, Some(player_slot), observation)
             .into_ts()
             .map_err(write_error)
+    }
+
+    /// Whether somebody who holds no seat sees this match's board. A match
+    /// that does not show them its board answers every question a watcher
+    /// asks with nothing, so a host may answer one without asking the engine.
+    #[wasm_bindgen(js_name = showsWatchers)]
+    pub fn shows_watchers(&self) -> bool {
+        self.server.shows_watchers()
     }
 
     #[wasm_bindgen(js_name = spectatorGameState)]
     pub fn spectator_game_state(&mut self) -> Result<Ts<SpectatorGameStateResponse>, JsError> {
-        let game_state = if self.fog_enabled {
-            None
-        } else {
-            Some(spectator_game_state(
-                &self.server.spectator_view(),
-                self.server
-                    .spectator_observation()
-                    .expect("a live match has a spectator observation"),
-            ))
-        };
+        let game_state = self
+            .server
+            .spectator_observation()
+            .map(|observation| match_game_state(&self.server, None, observation));
         SpectatorGameStateResponse { game_state }
             .into_ts()
             .map_err(write_error)
     }
-
-    pub fn player_view(&mut self, player_slot: u8) -> Result<JsValue, JsError> {
-        let player = crate::PlayerId(player_slot);
-        if !self.server.has_player(player) {
-            return Err(invalid_input(
-                "player_slot",
-                format!("unknown player slot {player_slot}"),
-            ));
-        }
-
-        serde_wasm_bindgen::to_value(&self.server.player_view(player).ok_or_else(|| {
-            invalid_input("player_slot", format!("unknown player slot {player_slot}"))
-        })?)
-        .map_err(|error| JsError::new(&error.to_string()))
-    }
-
-    pub fn spectator_view(&mut self) -> Result<JsValue, JsError> {
-        serde_wasm_bindgen::to_value(&self.server.spectator_view())
-            .map_err(|error| JsError::new(&error.to_string()))
-    }
 }
 
 /// Where a match stood at one boundary, as a viewer's controls read it.
-#[derive(Debug, Tsify, Serialize)]
+#[derive(Debug, Clone, Copy, Tsify, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewBoundary {
     pub day: u32,
@@ -787,33 +747,121 @@ pub struct MatchReviewBoundary {
     pub active_slot: Option<u8>,
 }
 
+impl From<crate::Boundary> for MatchReviewBoundary {
+    fn from(boundary: crate::Boundary) -> Self {
+        Self {
+            day: u32::try_from(boundary.day).unwrap_or(u32::MAX),
+            acting_slot: boundary.acting_slot,
+            active_slot: boundary.active_slot,
+        }
+    }
+}
+
 /// Every boundary a match can be read at, opening included.
 ///
 /// This is what turn-by-turn navigation is spelled against, so it carries no
 /// board: a whole match's outline stays smaller than one board would be.
+///
+/// An absent seat is sent as `null`, as its boundaries' types say, and not
+/// left out: the outline goes on to the page as JSON, which drops the
+/// `undefined` a missing value would otherwise be.
 #[derive(Debug, Tsify, Serialize)]
+#[tsify(missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewOutline {
     pub boundaries: Vec<MatchReviewBoundary>,
 }
 
 /// The board at one boundary, as one viewer is entitled to see it.
+///
+/// What is absent is sent as `null`, as the fields' types say.
 #[derive(Debug, Tsify, Serialize)]
+#[tsify(missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReviewState {
     pub index: usize,
     /// The end of the log, so a viewer knows how far the match has gone on
     /// while they were reading an earlier part of it.
     pub latest_index: usize,
-    /// Absent when the match shows this viewer nothing, which is what a
+    /// How the viewer reached this boundary, which carries the board there
+    /// once. `null` when the match shows this viewer nothing, which is what a
     /// fogged match shows somebody who holds no seat in it.
-    #[tsify(type = "Observation | null")]
-    pub observation: Option<awvm::semantic::Observation>,
-    /// The action that reached this boundary, present only when the viewer
-    /// stepped onto it one action at a time. It is what lets the step be
-    /// watched rather than merely arrived at.
-    #[tsify(type = "ObservedTransition | null")]
-    pub transition: Option<ObservedTransition>,
+    #[tsify(type = "MatchReviewArrival | null")]
+    pub arrival: Option<MatchReviewArrival>,
+}
+
+/// How a viewer reached the boundary a seek answers, with the board there
+/// sent once: a step's board is its action's post-state, and is not sent
+/// beside it again.
+#[derive(Debug, Tsify, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MatchReviewArrival {
+    /// A single step forward from where the viewer stood: the action that
+    /// reached the boundary, which is what lets the step be watched rather
+    /// than merely arrived at. The board is `transition.post`.
+    Step {
+        #[tsify(type = "ObservedTransition")]
+        transition: ObservedTransition,
+    },
+    /// Any other move: the board at the boundary, and no action.
+    Jump {
+        #[tsify(type = "Observation")]
+        observation: awvm::semantic::Observation,
+    },
+}
+
+impl From<crate::Arrival> for MatchReviewArrival {
+    fn from(arrival: crate::Arrival) -> Self {
+        match arrival {
+            crate::Arrival::Step(transition) => Self::Step { transition },
+            crate::Arrival::Jump(observation) => Self::Jump { observation },
+        }
+    }
+}
+
+/// One step of a seat's run, as the host is handed it to say what each action
+/// was in that seat's log.
+///
+/// The run opens on the seat's whole board. After that a step carries the
+/// board only as the tiles its action changed, by column and row: the board
+/// is nearly all of an observation, and an action changes little of it.
+#[derive(Debug, Tsify, Serialize)]
+#[tsify(missing_as_null)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum MatchReviewSeatStep {
+    /// The seat's board just before the run.
+    Before {
+        observation: Box<awvm::semantic::Observation>,
+    },
+    /// The action reaching boundary `index`, as the seat was shown it.
+    #[serde(rename_all = "camelCase")]
+    Action {
+        index: usize,
+        #[tsify(type = "ObservedEvent[]")]
+        events: Vec<awvm::semantic::ObservedEvent>,
+        /// The seat's board after it, all but its tiles.
+        #[serde(serialize_with = "serialize_boardless")]
+        #[tsify(type = "Omit<Observation, \"board\">")]
+        post: Box<awvm::semantic::Observation>,
+        /// The tiles that differ from the board the seat was last shown.
+        changed_tiles: Vec<MatchReviewTileChange>,
+    },
+}
+
+/// One tile an action changed, as the seat now sees it.
+#[derive(Debug, Tsify, Serialize)]
+pub struct MatchReviewTileChange {
+    pub x: u8,
+    pub y: u8,
+    #[tsify(type = "ObservedTileWire")]
+    pub tile: awvm::semantic::ObservedTile,
+}
+
+fn serialize_boardless<S: serde::Serializer>(
+    observation: &awvm::semantic::Observation,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::review::BoardlessObservation(observation).serialize(serializer)
 }
 
 /// A match a viewer may move around inside.
@@ -855,64 +903,156 @@ impl WasmMatchReview {
         self.review.append(event).map_err(replay_error)
     }
 
+    /// Whether `viewer_slot` may read this match's past at all: a seat the
+    /// match has, or somebody holding no seat (`viewer_slot` absent) in a
+    /// match that shows watchers its board.
+    #[wasm_bindgen(js_name = mayRead)]
+    pub fn may_read(&self, viewer_slot: Option<u8>) -> bool {
+        self.review.may_read(crate::Viewer::from(viewer_slot))
+    }
+
     /// The end of the log.
     #[wasm_bindgen(js_name = latestIndex)]
     pub fn latest_index(&self) -> usize {
         self.review.latest_index()
     }
 
-    pub fn outline(&self) -> Result<Ts<MatchReviewOutline>, JsError> {
+    /// Every boundary, opening included, as `viewer_slot` may read it:
+    /// nothing (`undefined`) for a seat the match does not have, and for somebody holding no seat
+    /// (`viewer_slot` absent) in a match that shows watchers nothing, as the
+    /// outline says who acted when.
+    pub fn outline(
+        &self,
+        viewer_slot: Option<u8>,
+    ) -> Result<Option<Ts<MatchReviewOutline>>, JsError> {
+        let Some(outline) = self.review.outline(crate::Viewer::from(viewer_slot)) else {
+            return Ok(None);
+        };
         MatchReviewOutline {
-            boundaries: self
-                .review
-                .outline()
+            boundaries: outline
                 .iter()
-                .map(|boundary| MatchReviewBoundary {
-                    day: u32::try_from(boundary.day).unwrap_or(u32::MAX),
-                    acting_slot: boundary.acting_slot,
-                    active_slot: boundary.active_slot,
-                })
+                .copied()
+                .map(MatchReviewBoundary::from)
                 .collect(),
         }
         .into_ts()
+        .map(Some)
         .map_err(write_error)
     }
 
-    /// Move to a boundary and report the board there.
+    /// Move a viewer standing at boundary `from` to boundary `index`, and
+    /// report the board there.
     ///
-    /// `viewer_slot` is the seat asking. A viewer who holds no seat is shown
-    /// the public board, which a fogged match does not have.
+    /// `from` is where this viewer last stood, not where the last viewer left
+    /// the review: the action comes with the answer when the move is a single
+    /// step on from it. `viewer_slot` is the seat asking. A viewer who holds
+    /// no seat is shown the public board. A seat the match does not have, and
+    /// a watcher of a match that shows watchers nothing, are answered
+    /// `undefined`, without moving, and so without saying how long its log
+    /// is.
     pub fn seek(
         &mut self,
+        from: usize,
         index: usize,
         viewer_slot: Option<u8>,
-    ) -> Result<Ts<MatchReviewState>, JsError> {
-        let viewer = viewer_slot.map(crate::PlayerId);
-        if let Some(player) = viewer
-            && self.review.recipient(Some(player)).is_none()
-        {
-            return Err(invalid_input(
-                "viewer_slot",
-                format!("unknown player slot {}", player.0),
-            ));
-        }
-
-        let observed = self.review.seek(index).map_err(replay_error)?;
-        let transition = observed
-            .as_deref()
-            .zip(self.review.recipient(viewer))
-            .and_then(|(observed, recipient)| {
-                crate::review::transition_for(observed, recipient).cloned()
-            });
+    ) -> Result<Option<Ts<MatchReviewState>>, JsError> {
+        let viewer = crate::Viewer::from(viewer_slot);
+        let arrival = match self.review.seek(from, index, viewer) {
+            Ok(arrival) => arrival,
+            Err(crate::ReviewError::Refused) => return Ok(None),
+            Err(crate::ReviewError::Replay(error)) => return Err(replay_error(error)),
+        };
 
         MatchReviewState {
             index: self.review.index(),
             latest_index: self.review.latest_index(),
-            observation: self.review.observation(viewer),
-            transition,
+            arrival: arrival.map(MatchReviewArrival::from),
         }
         .into_ts()
+        .map(Some)
         .map_err(write_error)
+    }
+
+    /// What one seat was shown of the actions reaching boundaries `first` to
+    /// `last`, from its own projection alone, handed to `visit` one step at a
+    /// time: the board before the run, then each action. Somebody holding no
+    /// seat (`viewer_slot` absent) is answered from the public projection,
+    /// which a fogged match does not have. Returns
+    /// `false`, having visited nothing, when the run is empty, the seat does
+    /// not play in the match, or the match shows a watcher nothing. The cursor
+    /// does not move.
+    ///
+    /// `visit` runs while the review is borrowed for the run: it may read the
+    /// review, as `latestIndex` does, but a call that changes it, as `seek` or
+    /// `append` does, throws. If `visit` throws, the replay stops at that step
+    /// and the error is thrown from here.
+    #[wasm_bindgen(js_name = seatSteps)]
+    pub fn seat_steps(
+        &self,
+        viewer_slot: Option<u8>,
+        first: usize,
+        last: usize,
+        #[wasm_bindgen(unchecked_param_type = "(step: MatchReviewSeatStep) => void")]
+        visit: js_sys::Function,
+    ) -> Result<bool, JsError> {
+        let viewer = crate::Viewer::from(viewer_slot);
+        let mut board: Option<awvm::semantic::ObservedBoard> = None;
+        let mut failure: Option<JsError> = None;
+        let mut send = |step: MatchReviewSeatStep| {
+            let sent = step.into_ts().map_err(write_error).and_then(|value| {
+                visit
+                    .call1(&JsValue::NULL, &value.into())
+                    .map(|_| ())
+                    .map_err(|error| JsError::new(&format!("{error:?}")))
+            });
+            match sent {
+                Ok(()) => std::ops::ControlFlow::Continue(()),
+                Err(error) => {
+                    failure = Some(error);
+                    std::ops::ControlFlow::Break(())
+                }
+            }
+        };
+        let visited = self
+            .review
+            .visit_seat_steps(viewer, first, last, |step| {
+                match step {
+                    crate::review::SeatStep::Before(observation) => {
+                        board = Some(observation.board.clone());
+                        send(MatchReviewSeatStep::Before {
+                            observation: Box::new(observation),
+                        })
+                    }
+                    crate::review::SeatStep::Action { index, transition } => {
+                        let mut post = transition.post;
+                        let last_shown = board.as_ref().expect("a run opens on its board");
+                        let changed_tiles = crate::review::changed_tiles(last_shown, &post.board)
+                            .map(|(position, tile)| MatchReviewTileChange {
+                                x: position.x,
+                                y: position.y,
+                                tile: tile.clone(),
+                            })
+                            .collect();
+                        // The board shown now is the one the next step is
+                        // measured against; the one it replaces goes out
+                        // with the step, which does not send it.
+                        if let Some(shown) = board.as_mut() {
+                            std::mem::swap(shown, &mut post.board);
+                        }
+                        send(MatchReviewSeatStep::Action {
+                            index,
+                            events: transition.events,
+                            post: Box::new(post),
+                            changed_tiles,
+                        })
+                    }
+                }
+            })
+            .map_err(replay_error)?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(visited),
+        }
     }
 }
 
@@ -930,37 +1070,49 @@ where
     details: T,
 }
 
+/// What is absent is sent as `null`, as the fields' types say: the host sends
+/// the messages on as JSON, which would drop the `undefined` a missing value
+/// is otherwise.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(hashmap_as_object)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct WasmActionResponse {
     pub player_messages_by_slot: BTreeMap<String, PlayerUpdateMessage>,
     pub stored_action_event: StoredActionEvent,
-    pub spectator_message: SpectatorMessage,
+    /// What somebody holding no seat is sent of the action: the board an open
+    /// match shows everyone, and nothing for a fogged match.
+    #[tsify(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spectator_message: Option<SpectatorMessage>,
 }
 
+/// The board a watcher opens on, or `null` where the match shows them none.
 #[derive(Debug, Tsify, Serialize)]
+#[tsify(missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct SpectatorGameStateResponse {
     #[tsify(type = "MatchGameState | null")]
     pub game_state: Option<MatchGameState>,
 }
 
+/// A board a connection opens on, with whose turn it is and the funds each
+/// seat may be shown. What is absent is sent as `null`, as the fields' types
+/// say.
 #[derive(Debug, Tsify, Serialize)]
-#[tsify(hashmap_as_object)]
+#[tsify(hashmap_as_object, missing_as_null)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchGameState {
     #[tsify(type = "number | null")]
     pub viewer_slot_index: Option<u8>,
+    /// How many actions the board holds: the boundary it stands at, which
+    /// the next action's `index` follows. An action at or below it is on the
+    /// board already.
+    pub latest_index: usize,
     pub day: u32,
     pub active_player_slot: u8,
     #[tsify(type = "unknown")]
     pub phase: Value,
-    #[tsify(type = "number | null")]
-    pub my_funds: Option<u32>,
     pub players: Vec<PublicPlayerState>,
-    pub units: Vec<WireVisibleUnit>,
-    pub terrain: Vec<WireVisibleTerrain>,
     #[tsify(type = "Observation")]
     pub observation: awvm::semantic::Observation,
 }
@@ -974,42 +1126,6 @@ pub struct PublicPlayerState {
 }
 
 #[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WireVisibleUnit {
-    pub id: u64,
-    #[tsify(type = "string")]
-    pub unit_type: Value,
-    #[tsify(type = "unknown")]
-    pub faction: Value,
-    pub position: WirePosition,
-    #[tsify(type = "number | null")]
-    pub hp: Option<u8>,
-    #[tsify(type = "number | null")]
-    pub fuel: Option<u32>,
-    #[tsify(type = "number | null")]
-    pub ammo: Option<u32>,
-    pub capturing: bool,
-    #[tsify(type = "number | null")]
-    pub capture_progress: Option<u8>,
-    pub hiding: bool,
-}
-
-#[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WireVisibleTerrain {
-    pub position: WirePosition,
-    #[tsify(type = "unknown")]
-    pub terrain: Value,
-}
-
-#[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WirePosition {
-    pub x: u8,
-    pub y: u8,
-}
-
-#[derive(Debug, Tsify, Serialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -1019,251 +1135,124 @@ pub enum SpectatorMessage {
     SpectatorNotice {
         fog_active: bool,
     },
+    /// One action as an open match shows everyone, with whose turn it is
+    /// after it and where it sits in the log, as a seat's
+    /// [`PlayerUpdateMessage`] spells them. The board is the transition's
+    /// post-state, and is sent only there.
     SpectatorState {
-        game_state: Box<MatchGameState>,
-        transition: Option<Box<ObservedTransition>>,
+        index: usize,
+        boundary: MatchReviewBoundary,
+        active_player_slot: u8,
+        #[tsify(type = "unknown")]
+        phase: Value,
+        players: Vec<PublicPlayerState>,
+        transition: Box<ObservedTransition>,
     },
 }
 
+/// One action as one seat was shown it, with whose turn it is after it.
 #[derive(Debug, Tsify, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerUpdateMessage {
     #[serde(rename = "type")]
     #[tsify(type = "\"playerUpdate\"")]
     pub message_type: &'static str,
-    pub day: u32,
+    /// The boundary the action reached: how many actions the match has taken
+    /// with it. A page holding the outline appends `boundary` there, and one
+    /// sent an index past the end of its outline missed an action.
+    pub index: usize,
+    /// The outline's entry for that boundary, as a review would read it,
+    /// which holds the day too.
+    pub boundary: MatchReviewBoundary,
+    /// The seat whose turn it is. Unlike `boundary.active_slot`, it still
+    /// names a seat once the match is over: the last one to have had a turn.
     pub active_player_slot: u8,
     #[tsify(type = "unknown")]
     pub phase: Value,
     pub players: Vec<PublicPlayerState>,
-    pub units_revealed: Vec<WireVisibleUnit>,
-    pub units_moved: Vec<UnitMovedMessage>,
-    pub units_removed: Vec<u64>,
-    pub terrain_revealed: Vec<WireVisibleTerrain>,
-    pub terrain_changed: Vec<WireVisibleTerrain>,
-    pub combat_events: Vec<CombatEventMessage>,
-    pub capture_events: Vec<CaptureEventMessage>,
-    #[tsify(type = "TurnChangeMessage | null")]
-    pub turn_change: Option<TurnChangeMessage>,
-    #[tsify(type = "number | null")]
-    pub funds_changed: Option<u32>,
     pub transition: ObservedTransition,
 }
 
-#[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnitMovedMessage {
-    pub id: u64,
-    pub path: Vec<WirePosition>,
-    pub from: WirePosition,
-    pub to: WirePosition,
-}
-
-#[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CombatEventMessage {
-    pub attacker_id: u64,
-    pub defender_id: u64,
-    #[tsify(type = "number | null")]
-    pub attacker_visual_hp_after: Option<u8>,
-    #[tsify(type = "number | null")]
-    pub defender_visual_hp_after: Option<u8>,
-}
-
-#[derive(Debug, Tsify, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnChangeMessage {
-    pub new_active_player_slot: u8,
-    #[tsify(type = "number | null")]
-    pub new_day: Option<u32>,
-}
-
-#[derive(Debug, Tsify, Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum CaptureEventMessage {
-    CaptureContinued {
-        tile: WirePosition,
-        unit_id: u64,
-        progress: u8,
-    },
-    PropertyCaptured {
-        tile: WirePosition,
-        #[tsify(type = "unknown")]
-        new_faction: Value,
-    },
-}
-
-fn player_game_state(
-    view: &PlayerView,
-    viewer_slot_index: u8,
+/// A board a connection opens on: a seat's own (`viewer_slot_index`), or the
+/// public one for somebody who holds no seat.
+fn match_game_state(
+    server: &GameServer,
+    viewer_slot_index: Option<u8>,
     observation: awvm::semantic::Observation,
 ) -> MatchGameState {
+    let header = TurnHeader::of(server.state());
     MatchGameState {
-        viewer_slot_index: Some(viewer_slot_index),
-        day: view.state.day,
-        active_player_slot: view.state.active_player.0,
-        phase: serialized_value(&view.state.phase),
-        my_funds: Some(view.my_funds),
-        players: view
-            .players
-            .iter()
-            .map(|player| PublicPlayerState {
-                slot_index: player.slot_index,
-                funds: player.funds,
-            })
-            .collect(),
-        units: visible_units(&view.units),
-        terrain: visible_terrain(&view.terrain),
+        viewer_slot_index,
+        latest_index: server.action_count(),
+        day: header.day,
+        active_player_slot: header.active_player_slot,
+        phase: header.phase,
+        players: public_player_states(&observation),
         observation,
     }
 }
 
-fn spectator_game_state(
-    view: &SpectatorView,
-    observation: awvm::semantic::Observation,
-) -> MatchGameState {
-    MatchGameState {
-        viewer_slot_index: None,
-        day: view.state.day,
-        active_player_slot: view.state.active_player.0,
-        phase: serialized_value(&view.state.phase),
-        my_funds: None,
-        players: public_player_states(view),
-        units: visible_units(&view.units),
-        terrain: visible_terrain(&view.terrain),
-        observation,
-    }
+/// Whose turn it is and how the match stands, as every message spells it.
+struct TurnHeader {
+    day: u32,
+    active_player_slot: u8,
+    phase: Value,
 }
 
-fn public_player_states(view: &SpectatorView) -> Vec<PublicPlayerState> {
-    view.players
-        .iter()
-        .map(|player| PublicPlayerState {
-            slot_index: player.slot_index,
-            funds: player.funds,
-        })
-        .collect()
-}
-
-fn player_update_message(
-    update: &PlayerUpdate,
-    players: Vec<PublicPlayerState>,
-    transition: ObservedTransition,
-) -> PlayerUpdateMessage {
-    PlayerUpdateMessage {
-        message_type: "playerUpdate",
-        day: update.state.day,
-        active_player_slot: update.state.active_player.0,
-        phase: serialized_value(&update.state.phase),
-        players,
-        units_revealed: visible_units(&update.units_revealed),
-        units_moved: update
-            .units_moved
-            .iter()
-            .map(|unit| UnitMovedMessage {
-                id: unit.id.0,
-                path: unit.path.iter().map(wire_position).collect(),
-                from: wire_position(&unit.from),
-                to: wire_position(&unit.to),
-            })
-            .collect(),
-        units_removed: update.units_removed.iter().map(|id| id.0).collect(),
-        terrain_revealed: visible_terrain(&update.terrain_revealed),
-        terrain_changed: visible_terrain(&update.terrain_changed),
-        combat_events: update
-            .combat_event
-            .as_ref()
-            .map(|event| {
-                vec![CombatEventMessage {
-                    attacker_id: event.attacker_id.0,
-                    defender_id: event.defender_id.0,
-                    attacker_visual_hp_after: graphical_hp_value(event.attacker_hp_after),
-                    defender_visual_hp_after: graphical_hp_value(event.defender_hp_after),
-                }]
-            })
-            .unwrap_or_default(),
-        capture_events: update
-            .capture_event
-            .as_ref()
-            .map(|event| vec![capture_event_message(event)])
-            .unwrap_or_default(),
-        turn_change: update
-            .turn_change
-            .as_ref()
-            .map(|turn_change| TurnChangeMessage {
-                new_active_player_slot: turn_change.new_active_player.0,
-                new_day: turn_change.new_day,
-            }),
-        funds_changed: update.my_funds,
-        transition,
-    }
-}
-
-fn visible_units(units: &[VisibleUnit]) -> Vec<WireVisibleUnit> {
-    units
-        .iter()
-        .map(|unit| WireVisibleUnit {
-            id: unit.id.0,
-            unit_type: serialized_value(&unit.unit_type),
-            faction: serialized_value(&unit.faction),
-            position: wire_position(&unit.position),
-            hp: unit.hp,
-            fuel: unit.fuel,
-            ammo: unit.ammo,
-            capturing: unit.capturing,
-            capture_progress: unit.capture_progress,
-            hiding: unit.hiding,
-        })
-        .collect()
-}
-
-fn visible_terrain(terrain: &[VisibleTerrain]) -> Vec<WireVisibleTerrain> {
-    terrain
-        .iter()
-        .map(|tile| WireVisibleTerrain {
-            position: wire_position(&tile.position),
-            terrain: serialized_value(&tile.terrain),
-        })
-        .collect()
-}
-
-fn graphical_hp_value(hp: awbrn_types::GraphicalHp) -> Option<u8> {
-    if hp.is_destroyed() {
-        None
-    } else {
-        hp.visible().map(awbrn_types::VisualHp::get)
-    }
-}
-
-fn capture_event_message(event: &CaptureEvent) -> CaptureEventMessage {
-    match event {
-        CaptureEvent::CaptureContinued {
-            tile,
-            unit_id,
-            progress,
-        } => CaptureEventMessage::CaptureContinued {
-            tile: wire_position(tile),
-            unit_id: unit_id.0,
-            progress: *progress,
-        },
-        CaptureEvent::PropertyCaptured { tile, new_faction } => {
-            CaptureEventMessage::PropertyCaptured {
-                tile: wire_position(tile),
-                new_faction: serialized_value(new_faction),
+impl TurnHeader {
+    fn of(state: &awvm::semantic::State) -> Self {
+        let phase = if state.turn.phase == awvm::semantic::Phase::Finished {
+            crate::state::TurnPhase::GameOver {
+                winner: winner(state),
             }
+        } else {
+            crate::state::TurnPhase::PlayerTurn
+        };
+        Self {
+            day: narrow_u32(state.turn.day),
+            active_player_slot: slot_of(&state.turn.active_player),
+            phase: serialized_value(&phase),
         }
     }
 }
 
-fn wire_position(position: &awbrn_map::Pos) -> WirePosition {
-    WirePosition {
-        x: position.x,
-        y: position.y,
-    }
+fn winner(state: &awvm::semantic::State) -> Option<crate::PlayerId> {
+    let awvm::semantic::Match::Finished {
+        outcome: awvm::semantic::Outcome::Victory { winners, .. },
+    } = &state.match_state
+    else {
+        return None;
+    };
+    state
+        .players
+        .iter()
+        .find(|player| winners.contains(&player.team))
+        .map(|player| crate::PlayerId(slot_of(player.id())))
+}
+
+/// The funds each seat shows one observation's recipient: `null` for one it
+/// may not know, as an opponent's under fog.
+fn public_player_states(observation: &awvm::semantic::Observation) -> Vec<PublicPlayerState> {
+    observation
+        .players
+        .iter()
+        .map(|player| PublicPlayerState {
+            slot_index: slot_of(player.id()),
+            funds: player.funds().map(narrow_u32),
+        })
+        .collect()
+}
+
+/// A server player's slot, which is what its AWVM id spells.
+fn slot_of(player: &awvm::semantic::PlayerId) -> u8 {
+    player
+        .as_str()
+        .parse()
+        .expect("server player ids are numeric slots")
+}
+
+fn narrow_u32(value: u64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 fn serialized_value<T: Serialize>(value: &T) -> Value {

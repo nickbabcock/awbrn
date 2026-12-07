@@ -1,6 +1,8 @@
+pub mod beats;
 pub mod bootstrap;
 pub mod controls;
 pub mod navigation;
+pub mod playback;
 pub mod presentation;
 pub(crate) mod roster;
 pub(crate) mod state;
@@ -17,20 +19,53 @@ pub struct ReplayPlugin;
 impl Plugin for ReplayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<presentation::ReplayAdvanceLock>()
+            .init_resource::<beats::ArchivedStrike>()
+            .init_resource::<playback::ReplayPlayback>()
+            .init_resource::<playback::StepShown>()
             .init_resource::<timeline::ReplayOutline>()
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)
             .add_observer(presentation::on_new_day)
+            // What one board was showing is not the next board's.
+            .add_systems(
+                OnExit(AppState::InGame),
+                beats::drop_presentation.in_set(crate::core::board_scope::BoardExit::Forget),
+            )
+            // A beat plays in every mode that presents actions: a replay, a
+            // planned order, a live one. Its walk is over before it starts.
+            .add_systems(
+                Update,
+                (
+                    beats::run_action_beats,
+                    crate::features::camera::follow_after_skimming,
+                )
+                    .after(navigation::animate_unit_paths)
+                    .run_if(resource_exists::<crate::visuals::effects::EffectsEnabled>)
+                    .run_if(in_state(AppState::InGame)),
+            )
             .add_systems(
                 Update,
                 (
                     controls::handle_replay_controls,
                     // A jump that cuts a walk short has its transitions
                     // applied before the walk is ended, so the unit's
-                    // projected state is synced once the walk is gone.
-                    timeline::handle_replay_navigation.before(navigation::animate_unit_paths),
+                    // projected state is synced once the walk is gone. The
+                    // camera reads a line picked in the log in the update it
+                    // is picked, so a seek after it finds it waiting and
+                    // drops it (see `camera::forget_stale_asks`).
+                    timeline::handle_replay_navigation
+                        .before(navigation::animate_unit_paths)
+                        .before(crate::features::camera::CameraSystems::Input),
                 )
                     .chain()
+                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
+            )
+            // A playing archive steps on its own once the board is free.
+            .add_systems(
+                Update,
+                playback::autoplay
+                    .after(timeline::handle_replay_navigation)
+                    .before(navigation::animate_unit_paths)
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
             // The controls redraw from the position, so the position is
@@ -42,15 +77,17 @@ impl Plugin for ReplayPlugin {
                     .run_if(resource_exists::<EventSink<ReplayPositionChanged>>)
                     .run_if(
                         resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>
-                            .or_else(resource_exists_and_changed::<timeline::ReplayOutline>),
+                            .or_else(resource_exists_and_changed::<timeline::ReplayOutline>)
+                            .or_else(resource_changed::<playback::ReplayPlayback>),
                     )
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
             // Switching viewpoint re-selects a recipient projection the ECS
-            // was already reconciled from; nothing recomputes vision.
+            // was already reconciled from; nothing recomputes vision. What
+            // the board was showing is finished first (see `switch_viewpoint`).
             .add_systems(
                 Update,
-                refresh_viewer_visibility
+                switch_viewpoint
                     .run_if(resource_changed::<ReplayViewpoint>)
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             )
@@ -68,4 +105,15 @@ impl Plugin for ReplayPlugin {
                     .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
             );
     }
+}
+
+/// Draw the board through the newly selected seat.
+///
+/// A beat or a walk under way was planned from the last seat's sight: its
+/// reticles, explosions and marks would go on showing the new seat places it
+/// cannot see. It is finished first, with its action's state applied, as a
+/// press during it finishes it.
+pub(crate) fn switch_viewpoint(world: &mut World) {
+    controls::finish_presentation(world);
+    refresh_viewer_visibility(world);
 }

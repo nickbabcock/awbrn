@@ -65,8 +65,9 @@ export interface ArmyView {
   /** Changes how this army is drawn (its depicted faction). */
   onFactionChange?: (factionId: number) => void;
   /**
-   * The page will never read this army's state (a signed-out viewer), so it
-   * holds no room for a meter or figures that are not coming.
+   * The page will never read this army's state (a signed-out viewer, or
+   * somebody watching a fogged match), so it holds no room for a meter or
+   * figures that are not coming.
    */
   isRecordOnly?: boolean;
   /**
@@ -408,7 +409,34 @@ function MovingDot() {
   return <Stack as="span" aria-label="On the move" role="img" xstyle={chipStyles.dot} />;
 }
 
-function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: "sm" | "md" }) {
+/** A stamp's size: small, medium, or, in the rail, medium until the window is short. */
+type StampSize = "sm" | "md" | "rail";
+
+function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: StampSize }) {
+  // The stamp draws at a whole scale of its portrait, which CSS cannot set, so
+  // the rail draws both sizes and CSS shows the one the window's height calls
+  // for: a page drawn before it is shown keeps the size it painted. The other
+  // leaves the layout and what a screen reader reads.
+  if (size === "rail") {
+    return (
+      <>
+        <ArmyStampAt entry={entry} size="md" xstyle={stampStyles.tall} />
+        <ArmyStampAt entry={entry} size="sm" xstyle={stampStyles.short} />
+      </>
+    );
+  }
+  return <ArmyStampAt entry={entry} size={size} />;
+}
+
+function ArmyStampAt({
+  entry,
+  size,
+  xstyle,
+}: {
+  entry: PlayerRosterEntry;
+  size: "sm" | "md";
+  xstyle?: stylex.StyleXStyles;
+}) {
   return (
     <CoStamp
       coKey={entry.coKey}
@@ -416,6 +444,7 @@ function ArmyStamp({ entry, size }: { entry: PlayerRosterEntry; size: "sm" | "md
       label={coName(entry)}
       size={size}
       state={entry.eliminated ? "canceled" : "default"}
+      xstyle={xstyle}
     />
   );
 }
@@ -430,7 +459,7 @@ function StampKey({
   entry: PlayerRosterEntry;
   name: string;
   onOpen?: () => void;
-  size: "sm" | "md";
+  size: StampSize;
 }) {
   if (!onOpen) return <ArmyStamp entry={entry} size={size} />;
   return (
@@ -505,6 +534,12 @@ function Purse({
   );
 }
 
+/** Whether the engine has reported any of an army's four figures. */
+function hasArmyStats(entry: PlayerRosterEntry): boolean {
+  const { funds, income, unitCount, unitValue } = entry.stats;
+  return [funds, income, unitCount, unitValue].some((value) => value !== undefined);
+}
+
 /** The four figures as tiles. A figure the engine has not reported is left out. */
 function ArmyStats({ entry, tone = "ink" }: { entry: PlayerRosterEntry; tone?: "ink" | "paper" }) {
   const { funds, income, unitCount, unitValue } = entry.stats;
@@ -568,7 +603,7 @@ export function ArmyCard({
     >
       {isOwed ? <AirmailBand isOverlay thickness={4} /> : null}
       <Stack as="span" xstyle={cardStyles.top}>
-        <StampKey entry={entry} name={army.name} onOpen={onOpen} size="md" />
+        <StampKey entry={entry} name={army.name} onOpen={onOpen} size="rail" />
         <Stack as="span" xstyle={cardStyles.identity}>
           <HStack as="span" xstyle={cardStyles.name}>
             {army.isActive ? <MovingDot /> : null}
@@ -736,8 +771,9 @@ export function Ledger({
                     <PowerOn entry={entry} isLive={view.isLive}>
                       {/* A key says the power is ready, so the readout goes beside one;
                           the super key means a full meter, and two keys leave no room
-                          for a 7 to 10 star one, so the stars go too. */}
-                      {keys.includes("scop") ? null : (
+                          for a 7 to 10 star one, so the stars go too. A meter
+                          the page will never read is not held a place. */}
+                      {keys.includes("scop") || view.isRecordOnly ? null : (
                         <StarMeter entry={entry} hasReadout={keys.length === 0} size="sm" />
                       )}
                     </PowerOn>
@@ -1109,23 +1145,25 @@ export function ArmySheet({
           </Text>
         ) : null}
       </HStack>
-      {entry.activePower === undefined ? (
+      {/* A meter or a figure the viewer is not told, as somebody watching a
+          fogged match is told none, leaves no empty row in its place. */}
+      {entry.activePower === undefined && meter ? (
         <HStack as="span" xstyle={sheetStyles.meterRow}>
           <StarMeter entry={entry} tone="paper" />
-          {meter ? (
-            <Text
-              color="inherit"
-              type="inherit"
-              xstyle={[figureStyles.figure, sheetStyles.meterReadout]}
-            >
-              {formatStars(meter.charged)} / {meter.totalStars}
-            </Text>
-          ) : null}
+          <Text
+            color="inherit"
+            type="inherit"
+            xstyle={[figureStyles.figure, sheetStyles.meterReadout]}
+          >
+            {formatStars(meter.charged)} / {meter.totalStars}
+          </Text>
         </HStack>
       ) : null}
-      <Stack as="span" xstyle={sheetStyles.stats}>
-        <ArmyStats entry={entry} tone="paper" />
-      </Stack>
+      {hasArmyStats(entry) ? (
+        <Stack as="span" xstyle={sheetStyles.stats}>
+          <ArmyStats entry={entry} tone="paper" />
+        </Stack>
+      ) : null}
       {meter ? (
         <Stack as="span" xstyle={sheetStyles.powers}>
           {(["cop", "scop"] as const).map((level) => {
@@ -1484,12 +1522,27 @@ const chipStyles = stylex.create({
   },
 });
 
+// The rail's two stamp sizes: a short window takes the stamp down a size, with
+// the card's spacing, so two cards, the view block and a line of the log fit
+// the rail unscrolled.
+const stampStyles = stylex.create({
+  tall: {
+    display: { default: "inline-grid", [pageLayout.railShortMedia]: "none" },
+  },
+  short: {
+    display: { default: "none", [pageLayout.railShortMedia]: "inline-grid" },
+  },
+});
+
 const cardStyles = stylex.create({
   card: {
     position: "relative",
     display: "grid",
-    gap: awbrnVars.spacing2_5,
-    paddingBlock: awbrnVars.spacing3_5,
+    gap: { default: awbrnVars.spacing2_5, [pageLayout.railShortMedia]: spacingVars["--spacing-2"] },
+    paddingBlock: {
+      default: awbrnVars.spacing3_5,
+      [pageLayout.railShortMedia]: awbrnVars.spacing2_5,
+    },
     paddingInline: spacingVars["--spacing-4"],
     borderBlockEndColor: awbrnVars.ink800,
     borderBlockEndStyle: "solid",
@@ -1555,7 +1608,10 @@ const cardStyles = stylex.create({
     alignItems: "center",
     gap: spacingVars["--spacing-2"],
     minInlineSize: 0,
-    paddingBlock: spacingVars["--spacing-2"],
+    paddingBlock: {
+      default: spacingVars["--spacing-2"],
+      [pageLayout.railShorterMedia]: spacingVars["--spacing-1-5"],
+    },
     paddingInline: spacingVars["--spacing-2"],
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: `color-mix(in srgb, ${awbrnVars.ink950} 45%, transparent)`,

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { nextTurnStart, previousTurnStart, stepTarget, turnStart } from "./match_review";
+import {
+  afterReviewFailed,
+  nextTurnStart,
+  previousTurnStart,
+  REVIEW_FAILED_WORDS,
+  REVIEW_REFUSED_WORDS,
+  stepTarget,
+  turnStart,
+  type ReviewFailedState,
+} from "./match_review";
 import type { ReviewBoundary } from "./match_protocol";
 
 /** Two seats, three actions each, over two days. */
@@ -89,5 +98,85 @@ describe("stepping through a match", () => {
   it("has no turn to cross to at either end", () => {
     expect(stepTarget(outline(), 0, "turn", -1)).toBeNull();
     expect(stepTarget(outline(), 11, "turn", 1)).toBeNull();
+  });
+});
+
+describe("a question about the past that went unanswered", () => {
+  const at = (state: Partial<ReviewFailedState>): ReviewFailedState => ({
+    isReviewing: true,
+    hasHeldStep: false,
+    wasReturning: false,
+    isReviewShown: true,
+    isAnswerComing: false,
+    ...state,
+  });
+  const plan = (
+    dropHeldStep: boolean,
+    releaseKeys: boolean,
+    putBack: boolean,
+    words = REVIEW_FAILED_WORDS,
+  ) => ({ dropHeldStep, releaseKeys, putBack, words });
+
+  it.each([
+    // The outline the page asked for on its own: nothing waits on it.
+    ["an outline nobody waits on, live", "reviewOutline", at({ isReviewing: false }), null],
+    ["an outline nobody waits on, reading", "reviewOutline", at({}), null],
+    [
+      "an outline a step waits on, outside a reading",
+      "reviewOutline",
+      at({ isReviewing: false, hasHeldStep: true }),
+      null,
+    ],
+    // A step held for the outline: the reading that could not begin ends.
+    [
+      "an outline a step waits on, before any moment",
+      "reviewOutline",
+      at({ hasHeldStep: true, isReviewShown: false }),
+      plan(true, true, true),
+    ],
+    [
+      "an outline a step waits on, with a moment shown",
+      "reviewOutline",
+      at({ hasHeldStep: true }),
+      plan(true, true, false),
+    ],
+    [
+      "an outline a step waits on, with a seek still out",
+      "reviewOutline",
+      at({ hasHeldStep: true, isReviewShown: false, isAnswerComing: true }),
+      plan(true, false, false),
+    ],
+    // A seek: the keys come back once nothing more is coming.
+    ["a seek with a moment shown", "reviewSeek", at({}), plan(false, true, false)],
+    [
+      "a seek before any moment",
+      "reviewSeek",
+      at({ isReviewShown: false }),
+      plan(false, true, true),
+    ],
+    [
+      "a seek back to the live board",
+      "reviewSeek",
+      at({ wasReturning: true }),
+      plan(false, true, true),
+    ],
+    [
+      "a seek with another still out",
+      "reviewSeek",
+      at({ wasReturning: true, isReviewShown: false, isAnswerComing: true }),
+      plan(false, false, false),
+    ],
+  ] as const)("%s", (_, request, state, expected) => {
+    expect(afterReviewFailed({ request, reason: "failed" }, state)).toEqual(expected);
+  });
+
+  it("says a match that will not be read back apart from a moment it could not show", () => {
+    expect(afterReviewFailed({ request: "reviewSeek", reason: "refused" }, at({}))?.words).toBe(
+      REVIEW_REFUSED_WORDS,
+    );
+    expect(afterReviewFailed({ request: "reviewSeek", reason: "failed" }, at({}))?.words).toBe(
+      REVIEW_FAILED_WORDS,
+    );
+    expect(REVIEW_REFUSED_WORDS).not.toBe(REVIEW_FAILED_WORDS);
   });
 });

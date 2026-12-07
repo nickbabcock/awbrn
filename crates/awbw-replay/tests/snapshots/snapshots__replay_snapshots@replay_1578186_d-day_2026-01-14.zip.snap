@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1578186_d-day_2026-01-14.zip
 ---
 {
-  "checksum": "0x243acd1fc384532520e7ef95955dbbc33f26d021ca800e47570b1701c7be363f",
+  "checksum": "0x4000f00197b6dc3dbf00bea356207f8bd2911b4bfe120e86acfb8b0d2c464d7f",
   "file_entries": [
     {
       "data": {

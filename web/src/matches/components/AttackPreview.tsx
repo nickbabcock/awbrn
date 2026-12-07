@@ -5,10 +5,15 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useGameStore } from "#/engine/store.ts";
 import { AttackEngagement, Attacker } from "#/matches/components/AttackEngagement.tsx";
-import { BoardAnchoredPanel, boardMenuStyles } from "#/matches/components/BoardMenu.tsx";
+import { TILE_PX } from "#/matches/components/BoardControls.tsx";
+import {
+  BoardAnchoredPanel,
+  boardMenuStyles,
+  type BoardTileBox,
+} from "#/matches/components/BoardMenu.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import type { AttackPreviewChanged } from "#/wasm/awbrn_wasm.js";
+import type { AttackAim } from "#/wasm/awbrn_wasm.js";
 
 /**
  * What the shot under the crosshair would cost, while the crosshair is on it.
@@ -30,14 +35,19 @@ import type { AttackPreviewChanged } from "#/wasm/awbrn_wasm.js";
 export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElement | null> }) {
   const preview = useGameStore((state) => state.attackPreview);
   const anchor = useAimAnchor(surfaceRef, preview);
-  if (preview === null || preview.forecast === undefined) {
+  const target = useTargetTile(surfaceRef, preview);
+  const isTouchAim = useIsTouchAim(preview);
+  if (preview === null) {
     return null;
   }
 
   return (
     <BoardAnchoredPanel
       anchor={anchor}
-      inlineSize={boardMenuLayout.actionForecastInlineSize}
+      target={target}
+      inlineSize={boardMenuLayout.actionForecastFitInlineSize}
+      maxInlineSize={boardMenuLayout.actionForecastMaxInlineSize}
+      minInlineSize={boardMenuLayout.actionForecastInlineSize}
       xstyle={styles.panel}
     >
       <VStack gap={0} xstyle={boardMenuStyles.body}>
@@ -62,6 +72,7 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
         <HStack as="span" xstyle={styles.engagement}>
           <AttackEngagement forecast={preview.forecast} spriteScale={2} />
         </HStack>
+        {isTouchAim ? <TapAgain /> : null}
       </VStack>
     </BoardAnchoredPanel>
   );
@@ -74,7 +85,8 @@ export function AttackPreview({ surfaceRef }: { surfaceRef: RefObject<HTMLElemen
 export function DockedAttackPreview() {
   const preview = useGameStore((state) => state.attackPreview);
   const hasOrders = useGameStore((state) => state.unitActions !== null);
-  if (preview === null || preview.forecast === undefined || hasOrders) return null;
+  const isTouchAim = useIsTouchAim(preview);
+  if (preview === null || hasOrders) return null;
 
   return (
     <section aria-label="Forecast" {...stylex.props(styles.docked)}>
@@ -88,22 +100,66 @@ export function DockedAttackPreview() {
       <HStack as="span" xstyle={[styles.engagement, styles.dockedEngagement]}>
         <AttackEngagement forecast={preview.forecast} spriteScale={2} />
       </HStack>
+      {isTouchAim ? <TapAgain isDocked /> : null}
     </section>
   );
 }
 
 /**
- * Where the panel stands: beside the pointer that took the aim.
+ * How a finger fires: a cursor fires with the press that aims, and a key
+ * with Enter, but a finger's first tap only aims, and nothing else on the
+ * screen says a second one fires. Said in words to a screen reader too, by
+ * the board's announcer.
+ */
+function TapAgain({ isDocked = false }: { isDocked?: boolean }) {
+  return (
+    <Text
+      color="inherit"
+      type="inherit"
+      xstyle={[styles.tapAgain, isDocked && styles.tapAgainDocked]}
+    >
+      Tap again to fire.
+    </Text>
+  );
+}
+
+/**
+ * Whether the aim being shown was taken by a finger: the last press before
+ * it was a touch, and no key has been pressed since. A pen is read by the
+ * engine as a mouse is, and its press on a target opens the orders.
+ */
+function useIsTouchAim(preview: AttackAim | null): boolean {
+  const byRef = useRef<"touch" | "other">("other");
+  const [isTouch, setIsTouch] = useState(false);
+  useEffect(() => {
+    const onPointer = (event: PointerEvent) => {
+      byRef.current = event.pointerType === "touch" ? "touch" : "other";
+    };
+    const onKey = () => (byRef.current = "other");
+    window.addEventListener("pointerdown", onPointer, { capture: true, passive: true });
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, { capture: true });
+      window.removeEventListener("keydown", onKey, { capture: true });
+    };
+  }, []);
+  // Before paint, as the panel's anchor is: the hint lands with the aim.
+  useLayoutEffect(() => {
+    setIsTouch(preview !== null && byRef.current === "touch");
+  }, [preview]);
+  return isTouch;
+}
+
+/**
+ * Where the panel stands without a target tile: beside the pointer that took
+ * the aim.
  *
  * The pointer is remembered without a render, and read only when the engine
  * reports a different exchange. A panel that chased the cursor across a tile it
  * is already reporting on would be a moving target for the eye that came to
  * read it, and the aim only changes when the tile under the pointer does.
  */
-function useAimAnchor(
-  surfaceRef: RefObject<HTMLElement | null>,
-  preview: AttackPreviewChanged | null,
-) {
+function useAimAnchor(surfaceRef: RefObject<HTMLElement | null>, preview: AttackAim | null) {
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
 
@@ -111,9 +167,10 @@ function useAimAnchor(
     const surface = surfaceRef.current;
     if (!surface) return;
 
+    // Where on the screen, not yet where on the surface: measuring the surface
+    // here would lay the page out on every move of a drag.
     const remember = (event: PointerEvent) => {
-      const bounds = surface.getBoundingClientRect();
-      pointerRef.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      pointerRef.current = { x: event.clientX, y: event.clientY };
     };
 
     // A finger has no hover: the tap that takes the aim is the only thing that
@@ -130,10 +187,59 @@ function useAimAnchor(
   // and a frame spent at the old anchor is a frame of the panel in the wrong
   // place.
   useLayoutEffect(() => {
-    setAnchor(pointerRef.current);
-  }, [preview]);
+    const pointer = pointerRef.current;
+    const surface = surfaceRef.current;
+    if (pointer === null || surface === null) {
+      setAnchor(null);
+      return;
+    }
+    const bounds = surface.getBoundingClientRect();
+    const x = pointer.x - bounds.left;
+    const y = pointer.y - bounds.top;
+    setAnchor((last) => (last !== null && last.x === x && last.y === y ? last : { x, y }));
+  }, [preview, surfaceRef]);
 
   return anchor;
+}
+
+/**
+ * The tile being aimed at, in surface pixels, as the forecast names it. The
+ * panel stands a tile clear of it, so the target and what stands around it
+ * stay in view. It is not the readout's tile: a finger panning the board
+ * moves that, and leaves the aim where it was.
+ */
+function useTargetTile(
+  surfaceRef: RefObject<HTMLElement | null>,
+  preview: AttackAim | null,
+): BoardTileBox | null {
+  const isAiming = preview !== null;
+  const tile = preview?.target ?? null;
+  // Read only while aiming: the view changes on every frame of a drag, and
+  // with no aim there is no panel to move.
+  const bv = useGameStore((state) => (isAiming ? state.boardView : null));
+  const [canvasAt, setCanvasAt] = useState<{ x: number; y: number } | null>(null);
+
+  // Where the canvas starts in the surface: the planner's board is boxed
+  // inside its surface, a phone's fills it.
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const canvas = surface?.querySelector("canvas");
+    if (!isAiming || !surface || !canvas) return;
+    const outer = surface.getBoundingClientRect();
+    const inner = canvas.getBoundingClientRect();
+    const next = { x: inner.left - outer.left, y: inner.top - outer.top };
+    setCanvasAt((previous) =>
+      previous && previous.x === next.x && previous.y === next.y ? previous : next,
+    );
+  }, [bv, isAiming, surfaceRef]);
+
+  if (!isAiming || tile === null || bv === null || canvasAt === null) return null;
+  const size = TILE_PX * bv.scale;
+  return {
+    left: canvasAt.x + (tile.x - bv.view.x) * size,
+    top: canvasAt.y + (tile.y - bv.view.y) * size,
+    size,
+  };
 }
 
 const styles = stylex.create({
@@ -172,5 +278,19 @@ const styles = stylex.create({
     display: "flex",
     paddingBlock: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-2"],
+  },
+  // The way to fire, under what firing would cost, receding as the figures'
+  // labels do.
+  tapAgain: {
+    display: "block",
+    paddingInline: spacingVars["--spacing-2"],
+    paddingBlockEnd: spacingVars["--spacing-2"],
+    color: colorVars["--color-text-secondary"],
+    fontSize: awbrnVars.text13,
+    fontWeight: 600,
+  },
+  tapAgainDocked: {
+    paddingInline: awbrnVars.spacing3_5,
+    paddingBlockEnd: spacingVars["--spacing-3"],
   },
 });

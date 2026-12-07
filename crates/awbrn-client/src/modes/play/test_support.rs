@@ -1,11 +1,11 @@
 use crate::core::{AppState, GameMode};
-use crate::features::camera::FocusBoardOn;
+use crate::features::camera::{FocusBoardOn, FrameBoardOn};
 use crate::features::event_bus::{EventSink, UnitOrder};
 use crate::features::input::{
     BoardPoint, DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, ReturnToTouchFloor,
 };
 use crate::modes::play::inspect;
-use crate::modes::play::{OfferedActions, PlayPlugin, orthogonal_neighbors};
+use crate::modes::play::{OfferedActions, PlayPlugin, SelectedUnit, orthogonal_neighbors};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::StrongIdMap;
 use awbrn_bevy::world::UnitId;
@@ -23,6 +23,10 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Resource, Default)]
 struct TestNextUnitId(u32);
+
+/// A board unit's health out of 100, where it is not full.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct TestHp(pub(super) u32);
 
 #[derive(Resource)]
 pub(super) struct TestObservationSync;
@@ -56,10 +60,13 @@ fn test_app(mode: GameMode) -> App {
     app.add_plugins(bevy::state::app::StatesPlugin);
     app.insert_state(AppState::InGame);
     app.insert_state(mode);
+    crate::core::board_scope::configure_board_phases(&mut app);
     app.add_message::<PointerGesture>();
     app.add_message::<crate::features::input::TileClicked>();
     app.add_message::<crate::features::input::InspectTile>();
     app.add_message::<ReturnToTouchFloor>();
+    // The board the host numbered 0 on screen, and asked for last.
+    app.init_resource::<crate::loading::BoardLoading>();
     app.init_resource::<BoardIndex>();
     app.init_resource::<GameMap>();
     app.init_resource::<FriendlyFactions>();
@@ -76,6 +83,7 @@ fn test_app(mode: GameMode) -> App {
     app.init_resource::<crate::core::view::ViewTransform>();
     app.init_resource::<crate::core::view::PointerPosition>();
     app.add_message::<FocusBoardOn>();
+    app.add_message::<FrameBoardOn>();
     app.add_plugins((PlayPlugin, inspect::InspectionPlugin));
     app
 }
@@ -126,12 +134,14 @@ pub(super) fn sync_test_observation(app: &mut App) {
         Option<&Fuel>,
         Has<UnitActive>,
         &UnitId,
+        Option<&TestHp>,
     )>();
     let unit_json = |unit: &Unit,
                      faction: &Faction,
                      fuel: Option<&Fuel>,
                      active: bool,
                      id: &UnitId,
+                     hp: Option<&TestHp>,
                      location: serde_json::Value| {
         let owner = if faction.0 == PlayerFaction::OrangeStar {
             "0"
@@ -142,7 +152,7 @@ pub(super) fn sync_test_observation(app: &mut App) {
             "id": id.0.get(),
             "kind": unit.0,
             "owner": owner,
-            "hp": 100,
+            "hp": hp.map_or(100, |hp| hp.0),
             "fuel": fuel.map_or_else(|| awvm::ruleset::profile(unit.0).max_fuel, |fuel| u64::from(fuel.value())),
             "ammo": awvm::ruleset::profile(unit.0).max_ammo,
             "action": if active && owner == "0" { "ready" } else { "spent" },
@@ -152,12 +162,12 @@ pub(super) fn sync_test_observation(app: &mut App) {
     };
     let mut units: Vec<_> = query
         .iter(app.world())
-        .map(|(position, unit, faction, fuel, active, id)| {
+        .map(|(position, unit, faction, fuel, active, id, hp)| {
             let location = serde_json::json!({
                 "type": "board",
                 "position": [position.position().x, position.position().y]
             });
-            unit_json(unit, faction, fuel, active, id, location)
+            unit_json(unit, faction, fuel, active, id, hp, location)
         })
         .collect();
     let mut cargo = app.world_mut().query::<(
@@ -180,7 +190,7 @@ pub(super) fn sync_test_observation(app: &mut App) {
             "slot": *slot
         });
         *slot += 1;
-        units.push(unit_json(unit, faction, fuel, active, id, location));
+        units.push(unit_json(unit, faction, fuel, active, id, None, location));
     }
     let value = serde_json::json!({
         "ruleset": { "id": "awbw", "revision": "2026-07-10" },
@@ -231,8 +241,17 @@ pub(super) fn sync_test_observation(app: &mut App) {
     }
 }
 
-/// Drag a unit from where it stands to a tile, the way a finger would.
+/// Pick up the unit on `from` and drag it, the way a finger would: a drag
+/// carries the unit already in hand, so the unit is selected first.
 pub(super) fn drag_unit(app: &mut App, from: Pos, over: &[Pos], release: Pos) {
+    let in_hand = app
+        .world()
+        .resource::<SelectedUnit>()
+        .0
+        .is_some_and(|selected| selected.origin == from);
+    if !in_hand {
+        click_tile(app, from);
+    }
     send(app, PointerGestureKind::DragStart, Some(from));
     for step in over {
         send(app, PointerGestureKind::DragMove, Some(*step));
@@ -359,7 +378,7 @@ pub(super) fn offered_unloads(app: &App) -> Vec<(u32, Vec<Pos>)> {
         .iter()
         .filter_map(|option| match &option.action {
             UnitOrder::Unload { cargo_id, tiles } => {
-                let mut tiles = tiles.clone();
+                let mut tiles: Vec<_> = tiles.iter().copied().map(Pos::from).collect();
                 tiles.sort();
                 Some((*cargo_id, tiles))
             }
@@ -439,7 +458,10 @@ pub(super) fn camera_board() -> App {
             Update,
             recognize_pointer_gestures.in_set(PointerSet::Recognize),
         )
-        .add_plugins(crate::features::camera::CameraPlugin);
+        .add_plugins((
+            crate::features::camera::CameraPlugin,
+            crate::features::whole_map::WholeMapPlugin,
+        ));
     app
 }
 

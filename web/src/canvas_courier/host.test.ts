@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CanvasCourierHost } from "./host";
+import { BOARD_HINT, BOARD_LABEL, CanvasCourierHost } from "./host";
 import type { CanvasCourierTransport } from "./dom_transport";
 import {
   SharedCanvasEventAction,
@@ -21,14 +21,25 @@ class TestContainer {
 class TestCanvas extends EventTarget {
   className = "";
   tabIndex = -1;
+  attributes = new Map<string, string>();
   width = 300;
   height = 150;
   style = { cursor: "", touchAction: "" };
   parentElement: TestContainer | null = null;
   transferControlToOffscreen = vi.fn(() => ({ width: 300, height: 150 }));
+  setPointerCapture = vi.fn();
+  /** Where the canvas's border box stands in the viewport. */
+  left = 0;
+  top = 0;
+  clientLeft = 0;
+  clientTop = 0;
 
   getBoundingClientRect() {
-    return { width: 480, height: 320 };
+    return { left: this.left, top: this.top, width: 480, height: 320 };
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
   }
 
   focus() {
@@ -73,6 +84,13 @@ class TestResizeObserver {
 }
 
 let testDocument: TestDocument;
+/** Every media query the page watches, until its change is fired. */
+let mediaQueries: EventTarget[];
+
+/** Fires a change on each of `queries`, as a new pixel ratio does. */
+function changeEach(queries: EventTarget[]) {
+  for (const query of queries) query.dispatchEvent(new Event("change"));
+}
 
 function containerElement(container: TestContainer): HTMLElement {
   return container as unknown as HTMLElement;
@@ -86,12 +104,20 @@ function drain(reader: SharedCanvasInputReader): SharedCanvasDecodedEvent[] {
 
 beforeEach(() => {
   testDocument = new TestDocument();
+  mediaQueries = [];
   vi.stubGlobal("crossOriginIsolated", true);
   vi.stubGlobal("document", testDocument);
-  vi.stubGlobal("window", {
-    devicePixelRatio: 2,
-    matchMedia: () => new EventTarget(),
-  });
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      devicePixelRatio: 2,
+      matchMedia: () => {
+        const query = new EventTarget();
+        mediaQueries.push(query);
+        return query;
+      },
+    }),
+  );
   vi.stubGlobal("ResizeObserver", TestResizeObserver);
 });
 
@@ -103,6 +129,28 @@ describe("CanvasCourierHost", () => {
     vi.stubGlobal("window", undefined);
     const host = new CanvasCourierHost("board", vi.fn());
     expect(host.canvas).toBeNull();
+    host.dispose();
+  });
+
+  it("names the board for a screen reader and points it at the keys", () => {
+    const host = new CanvasCourierHost("board", vi.fn());
+    const container = new TestContainer();
+    host.attach(containerElement(container));
+    const canvas = container.child!;
+    expect(canvas.attributes.get("role")).toBe("application");
+    expect(canvas.attributes.get("aria-label")).toBe(BOARD_LABEL);
+    expect(canvas.attributes.get("aria-description")).toBe(BOARD_HINT);
+    host.dispose();
+  });
+
+  it("says what the board is doing after its name", () => {
+    const host = new CanvasCourierHost("board", vi.fn());
+    const first = new TestContainer();
+    host.attach(containerElement(first));
+    host.setDescription("Reviewing. Press ? for its keys.");
+    expect(first.child!.attributes.get("aria-description")).toBe(
+      "Reviewing. Press ? for its keys.",
+    );
     host.dispose();
   });
 
@@ -213,4 +261,215 @@ describe("CanvasCourierHost", () => {
     ]);
     host.dispose();
   });
+
+  it("lays a companion canvas out beside the first, sized and transferred with it", () => {
+    const onSurface = vi.fn();
+    const frames: TestFrame[] = [];
+    const dispose = vi.fn();
+    const host = new CanvasCourierHost("board", onSurface, {
+      companion: () => ({
+        frame(primary, companion) {
+          const frame = new TestFrame(
+            primary as unknown as TestCanvas,
+            companion as unknown as TestCanvas,
+          );
+          frames.push(frame);
+          return frame as unknown as HTMLElement;
+        },
+        dispose,
+      }),
+    });
+    const container = new TestContainer();
+    host.attach(containerElement(container));
+    const [frame] = frames;
+    expect(container.child).toBe(frame);
+    const surface = onSurface.mock.calls[0]![0];
+    expect(surface.canvas).toBe(frame!.primary);
+    expect(host.canvas).toBe(frame!.primary);
+    expect(surface.companion.canvas).toBe(frame!.companion);
+    expect(frame!.companion.transferControlToOffscreen).toHaveBeenCalledOnce();
+    expect(frame!.companion.tabIndex).toBe(-1);
+    host.setClassName("board wide");
+    expect(frame!.companion.className).toBe("board wide");
+
+    host.detach(containerElement(container));
+    expect(container.child).toBeNull();
+    host.attach(containerElement(container));
+    expect(container.child).toBe(frame);
+
+    host.renew();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(container.child).toBe(frames[1]);
+    host.dispose();
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(container.child).toBeNull();
+  });
 });
+
+describe("CanvasCourierTransport pointer placement", () => {
+  /**
+   * A pointer event at a client position. While `offsetOf` is null its offset
+   * throws, as a read that could lay the page out; otherwise it is the offset
+   * the browser would give against that canvas position.
+   */
+  function pointer(
+    type: string,
+    clientX: number,
+    clientY: number,
+    offsetOf: { x: number; y: number } | null,
+  ): Event {
+    const event = new Event(type);
+    const offset = (key: string, value: number) => () => {
+      if (offsetOf === null) throw new Error(`read ${key}`);
+      return value;
+    };
+    Object.defineProperties(event, {
+      button: { value: 0 },
+      clientX: { value: clientX },
+      clientY: { value: clientY },
+      pointerId: { value: 1 },
+      pointerType: { value: "touch" },
+      getCoalescedEvents: { value: () => [] },
+      offsetX: { get: offset("offsetX", clientX - (offsetOf?.x ?? 0)) },
+      offsetY: { get: offset("offsetY", clientY - (offsetOf?.y ?? 0)) },
+    });
+    return event;
+  }
+
+  function placements(reader: SharedCanvasInputReader) {
+    return drain(reader)
+      .filter((event) => event.type === SharedCanvasEventType.Pointer)
+      .map((event) => [event.action, event.x, event.y]);
+  }
+
+  function attached() {
+    let transport!: CanvasCourierTransport;
+    const host = new CanvasCourierHost("board", (_, next) => {
+      transport = next;
+    });
+    const container = new TestContainer();
+    host.attach(containerElement(container));
+    const canvas = container.child!;
+    const reader = new SharedCanvasInputReader(transport.inputConfig);
+    drain(reader);
+    canvas.left = 10.5;
+    canvas.top = 120.25;
+    canvas.clientLeft = 1;
+    canvas.clientTop = 1;
+    const measure = vi.spyOn(canvas, "getBoundingClientRect");
+    return { host, canvas, reader, measure };
+  }
+
+  it("places a held press by its client position, measured on press and after a scroll", () => {
+    const { host, canvas, reader, measure } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    canvas.dispatchEvent(pointer("pointermove", 131.5, 241.25, null));
+    expect(measure).toHaveBeenCalledOnce();
+
+    // The page scrolls the canvas up under the held finger.
+    canvas.top = 40.25;
+    testDocument.dispatchEvent(new Event("scroll"));
+    canvas.dispatchEvent(pointer("pointermove", 131.5, 241.25, null));
+    expect(measure).toHaveBeenCalledTimes(2);
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Move, 120, 120],
+      [SharedCanvasEventAction.Move, 120, 200],
+    ]);
+    host.dispose();
+  });
+
+  it.each([
+    ["the window resizes", () => window.dispatchEvent(new Event("resize"))],
+    [
+      "full screen opens or closes",
+      () => testDocument.dispatchEvent(new Event("fullscreenchange")),
+    ],
+    ["the pixel ratio changes", () => changeEach(mediaQueries.splice(0))],
+    ["the canvas changes size", () => TestResizeObserver.latest.resize(480, 320)],
+  ])("measures a held press again each time %s", (_, moveCanvas) => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Twice, so a listener that fires once must have listened again.
+    for (const top of [80.25, 40.25]) {
+      canvas.top = top;
+      moveCanvas();
+      canvas.dispatchEvent(pointer("pointermove", 111.5, 221.25, null));
+    }
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Move, 100, 140],
+      [SharedCanvasEventAction.Move, 100, 180],
+    ]);
+    host.dispose();
+  });
+
+  it("measures again for a cancelled press, then lets go of it", () => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Layout moved the canvas in this frame, and nothing has said so yet.
+    canvas.left = 50.5;
+    canvas.dispatchEvent(pointer("pointercancel", 111.5, 221.25, null));
+    canvas.dispatchEvent(pointer("pointermove", 21.5, 131.25, { x: 0, y: 0 }));
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Leave, 60, 100],
+      [SharedCanvasEventAction.Move, 21.5, 131.25],
+    ]);
+    host.dispose();
+  });
+
+  it("measures again for a release and leaves hover to the offset", () => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Layout moved the canvas in this frame, and nothing has said so yet.
+    canvas.left = 50.5;
+    canvas.dispatchEvent(pointer("pointerup", 111.5, 221.25, null));
+    canvas.dispatchEvent(pointer("pointermove", 81.5, 201.25, { x: 51.5, y: 121.25 }));
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Up, 60, 100],
+      [SharedCanvasEventAction.Move, 30, 80],
+    ]);
+    host.dispose();
+  });
+
+  it("measures a held press again once the page says the canvas moved", () => {
+    const { host, canvas, reader, measure } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    // Full screen built out of CSS ends: the canvas moves and keeps its size.
+    canvas.left = 50.5;
+    host.canvasMoved();
+    canvas.dispatchEvent(pointer("pointermove", 111.5, 221.25, null));
+    expect(measure).toHaveBeenCalledTimes(2);
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Move, 60, 100],
+    ]);
+    host.dispose();
+  });
+
+  it("lets go of a press whose capture was lost", () => {
+    const { host, canvas, reader } = attached();
+    canvas.dispatchEvent(pointer("pointerdown", 111.5, 221.25, null));
+    const lost = new Event("lostpointercapture");
+    Object.defineProperty(lost, "pointerId", { value: 1 });
+    canvas.dispatchEvent(lost);
+    canvas.dispatchEvent(pointer("pointermove", 21.5, 131.25, { x: 0, y: 0 }));
+    expect(placements(reader)).toEqual([
+      [SharedCanvasEventAction.Down, 100, 100],
+      [SharedCanvasEventAction.Move, 21.5, 131.25],
+    ]);
+    host.dispose();
+  });
+});
+
+/** What a companion layout puts in the container: both canvases. */
+class TestFrame extends TestCanvas {
+  constructor(
+    readonly primary: TestCanvas,
+    readonly companion: TestCanvas,
+  ) {
+    super();
+  }
+}

@@ -4,12 +4,12 @@ expression: render_scene(&mut app)
 ---
 camera at=(0,0,0) scale=0.25 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
-layout textures/ui.png 160x160 frames=48
+layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
 drawn=221
-fog at=(-88,48,2)
+fog at=(-88,48,0)
 fog ............ x8
-MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(192,128) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,0)
+MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(192,128) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,-1)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-56,48,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(-8,48,3.5)
 Sprite | texture:128x128:Rgba8UnormSrgb:Linear/Linear/Linear/ClampToEdge,ClampToEdge:ed3ea7886fbc5b25 white size=(16,16) shown at=(24,48,3.5)
@@ -38,7 +38,7 @@ terrain y=4 at=(-88,-8,1.004)     1    1    1   53    1    1    1    1   71    1
 terrain y=5 at=(-88,-24,1.005)    1    1    1    1    1    1    1    1    1    1    1    1
 terrain y=6 at=(-88,-40,1.006)    1    1    1   34    1    1    1    1    1    1    1    1
 terrain y=7 at=(-88,-56,1.007)    1    1    1    1   34    1   34    1    1    1    1    1
-TileCursor | textures/ui.png#14:Effects/TileCursor.png[102,122,26,26] white shown at=(8,-48,10)
+TileCursor | textures/ui.png#43:Effects/TileCursor.png[205,214,26,26] white shown at=(8,-48,10)
 Unit @3,5 | textures/units.png#3135[1576,1249,23,24] white shown at=(-43.5,-28,4.005)
 Unit @4,1 | textures/units.png#3135[1576,1249,23,24] white shown at=(-27.5,36,4.001)
 Unit @4,6 | textures/units.png#3135[1576,1249,23,24] white shown at=(-27.5,-44,4.006)

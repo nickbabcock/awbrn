@@ -4,6 +4,7 @@ use crate::features::event_bus::{
 };
 use crate::features::player_display::{PlayerDisplayFactionOverrides, display_faction_for_player};
 use crate::loading::LiveMatchPlayer;
+use awbrn_bevy::match_scope::{ForgetMatch, MatchScopeExt};
 use awbrn_bevy::replay::ReplayState;
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{Faction, GraphicalHp, TerrainTile, Unit, ViewerVisibility};
@@ -99,6 +100,27 @@ impl PlayerUnitCosts {
     pub fn get(&self, unit_id: UnitId) -> Option<u32> {
         self.0.get(&unit_id).copied()
     }
+}
+
+/// Forgets the roster with the match: the seats, their funds, their units'
+/// costs and their power meters. A match's load sets these up, not a plugin,
+/// so this one only puts them back.
+#[derive(Debug)]
+pub struct PlayerRosterScopePlugin;
+
+impl Plugin for PlayerRosterScopePlugin {
+    fn build(&self, app: &mut App) {
+        app.forget_with_match::<PlayerFunds>()
+            .forget_with_match::<PlayerUnitCosts>()
+            .forget_with_match::<PlayerPowerMeters>()
+            .add_systems(ForgetMatch, forget_seats);
+    }
+}
+
+/// Let go of the last match's seats: with none, nothing is drawn or told of
+/// the next match's seats until it sets its own.
+fn forget_seats(mut commands: Commands) {
+    commands.remove_resource::<PlayerRosterConfig>();
 }
 
 /// Seed the roster for a live match from its bootstrap observation.
@@ -521,6 +543,33 @@ pub fn player_id_for_faction(
         .iter()
         .find(|player| player.faction == faction)
         .map(|player| &player.player_id)
+}
+
+/// A roster of `seats`, each a player id and its army, and nothing else.
+#[cfg(test)]
+pub(crate) fn seated_roster(seats: &[(&str, PlayerFaction)]) -> PlayerRosterConfig {
+    PlayerRosterConfig {
+        match_id: 1,
+        map_id: 1,
+        funds_per_property: 1000,
+        players: seats
+            .iter()
+            .map(|&(player_id, faction)| PlayerRosterPlayer {
+                player_id: PlayerId::from(player_id),
+                user_id: None,
+                turn_order: 0,
+                team: None,
+                eliminated: false,
+                faction,
+                faction_code: String::new(),
+                faction_name: String::new(),
+                co_key: None,
+                co_name: None,
+                tag_co_key: None,
+                tag_co_name: None,
+            })
+            .collect(),
+    }
 }
 
 #[cfg(test)]

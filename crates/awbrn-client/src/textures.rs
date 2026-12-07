@@ -14,17 +14,21 @@ pub enum TextureKey {
     Tiles,
     #[serde(rename = "textures/units.png")]
     Units,
+    /// Units that cannot act, in their idle pose, shaded as spent.
+    #[serde(rename = "textures/units_spent.png")]
+    UnitsSpent,
     #[serde(rename = "textures/ui.png")]
     Ui,
 }
 
 impl TextureKey {
-    pub const ALL: [Self; 3] = [Self::Tiles, Self::Units, Self::Ui];
+    pub const ALL: [Self; 4] = [Self::Tiles, Self::Units, Self::UnitsSpent, Self::Ui];
 
     pub const fn path(self) -> &'static str {
         match self {
             Self::Tiles => "textures/tiles.png",
             Self::Units => "textures/units.png",
+            Self::UnitsSpent => "textures/units_spent.png",
             Self::Ui => "textures/ui.png",
         }
     }
@@ -51,6 +55,7 @@ pub enum TextureSource {
 pub struct KeyedTextures {
     tiles: Handle<Image>,
     units: Handle<Image>,
+    units_spent: Handle<Image>,
     ui: Handle<Image>,
 }
 
@@ -59,6 +64,7 @@ impl KeyedTextures {
         Self {
             tiles: image(TextureKey::Tiles),
             units: image(TextureKey::Units),
+            units_spent: image(TextureKey::UnitsSpent),
             ui: image(TextureKey::Ui),
         }
     }
@@ -67,6 +73,7 @@ impl KeyedTextures {
         match key {
             TextureKey::Tiles => &self.tiles,
             TextureKey::Units => &self.units,
+            TextureKey::UnitsSpent => &self.units_spent,
             TextureKey::Ui => &self.ui,
         }
     }
@@ -96,6 +103,7 @@ mod tests {
         let paths = [
             "textures/tiles.png",
             "textures/units.png",
+            "textures/units_spent.png",
             "textures/ui.png",
         ];
         assert_eq!(serde_json::to_value(TextureKey::ALL).unwrap(), json!(paths));
@@ -111,7 +119,7 @@ mod tests {
             made.push((key, handle.clone()));
             handle
         });
-        assert_eq!(made.len(), 3);
+        assert_eq!(made.len(), 4);
         for (key, handle) in made {
             assert_eq!(textures.get(key), &handle);
             assert_eq!(textures.key(handle.id()), Some(key));

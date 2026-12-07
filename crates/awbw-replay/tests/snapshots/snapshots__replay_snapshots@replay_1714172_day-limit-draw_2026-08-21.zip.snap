@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1714172_day-limit-draw_2026-08-21.zip
 ---
 {
-  "checksum": "0x8f5bdc06b6825c1e8e9f96f758a8fbfaa0f1e62d3a225dbb7c82e8e21b80a636",
+  "checksum": "0x55160a79813ac182a1ff88911ff7a0de06c72ca271a93fcb2e4fa2f59b9da69b",
   "file_entries": [
     {
       "data": {

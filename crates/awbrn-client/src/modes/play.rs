@@ -1,10 +1,12 @@
+use crate::core::board_scope::{BoardEnter, BoardExit, BoardScopeExt};
 use crate::core::coords::tile_center_world_position;
-use crate::core::{AppState, GameMode};
-use crate::features::camera::{CameraSystems, FocusBoardOn};
+use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
+use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackForecast, DeleteUnitCommandRequested, Dismissal, EventSink, MoveCommandRequested,
-    ProductionOptionsChanged, ScreenPoint, TurnReadinessChanged, UnitActionOption,
-    UnitActionsChanged, UnitBadge, UnloadCommandRequested,
+    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
+    TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
+    UnloadCommandRequested,
 };
 use crate::features::input::{BoardProjection, DragOwner, PointerSet, ReturnToTouchFloor};
 use crate::modes::replay::presentation::ReplayAdvanceLock;
@@ -17,9 +19,14 @@ use awbrn_bevy::world::{
 use awbrn_map::Pos;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// The systems that play a board: its selection, orders, keys and marks.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct PlayOrders;
 
 mod actions;
+pub mod feed;
 pub mod inspect;
 mod keyboard;
 mod live;
@@ -28,6 +35,7 @@ mod production;
 pub mod review;
 #[cfg(test)]
 mod test_support;
+mod turn_view;
 mod visuals;
 
 use actions::{
@@ -36,13 +44,14 @@ use actions::{
     handle_unit_action_highlighted, relight_drop_targets,
 };
 use live::{apply_pending_live_transition, return_to_transport, send_chained_unload};
-use pointer::{aim_drop_at_cursor, claim_unit_drag, update_proposed_move_path};
+use pointer::{aim_drop_at_cursor, claim_unit_drag, pick_up_on_rest, update_proposed_move_path};
 use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
-    SelectionMarks, animate_attack_target_reticle, sync_attack_target_highlights,
-    sync_attack_target_reticle, sync_buildable_site_highlight, sync_destination_ghost,
-    sync_drop_aim_ghost, sync_drop_target_highlights, sync_move_range_highlights,
-    sync_proposed_path_arrows,
+    CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
+    animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk, hide_the_walked_route,
+    show_refused_destinations, sync_attack_target_highlights, sync_attack_target_reticle,
+    sync_buildable_site_highlight, sync_destination_ghost, sync_drop_aim_ghost,
+    sync_drop_target_highlights, sync_move_range_highlights, sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -52,7 +61,7 @@ pub(crate) use pointer::handle_play_pointer_gestures;
 pub use production::BuildableSites;
 pub use visuals::{
     AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow,
+    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +76,9 @@ pub struct SelectedUnit(pub Option<SelectedUnitSelection>);
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub struct MoveRange {
     pub tiles: HashMap<Pos, u8>,
+    /// Tiles of `tiles` the unit can cross but not stop on, and why: a unit
+    /// of its side stands there that it can neither join nor board.
+    pub pass_through: HashMap<Pos, RefusalReason>,
 }
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -118,10 +130,11 @@ pub enum PlayUiPhase {
 
 /// A target the player has already answered for, waiting to be fired on.
 ///
-/// Aiming and firing are two separate answers on a touch screen and one answer
-/// with a mouse, but both end here: the destination is proposed the ordinary
-/// way, and the menu that would ask which order to give commits the attack
-/// instead of drawing itself.
+/// Aiming and firing are two separate answers with any pointer: a finger's
+/// second tap on the target it aimed at, or a mouse's second click on the
+/// target whose orders its first click opened. Both end here: the destination
+/// is proposed the ordinary way, and the menu that would ask which order to
+/// give commits the attack instead of drawing itself.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PendingAttackConfirmation(pub Option<Pos>);
 
@@ -165,7 +178,14 @@ impl DropTargets {
 /// The menu last sent, so a change of aim can be sent without asking the
 /// rules again.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct EmittedUnitActions(Option<UnitActionsChanged>);
+pub(crate) struct EmittedUnitActions(Option<UnitActionsMenu>);
+
+/// Whether the page was last told the orders are open.
+pub fn unit_actions_open(world: &World) -> bool {
+    world
+        .get_resource::<EmittedUnitActions>()
+        .is_some_and(|emitted| emitted.0.is_some())
+}
 
 /// A transport whose drop was accepted, to be picked up again once the board
 /// shows the cargo standing beside it.
@@ -185,9 +205,19 @@ pub struct CanUnload;
 /// The firing unit is kept beside the forecast because the two can move apart:
 /// a different unit can offer the same exchange, and the readout names the unit.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct EmittedAttackPreview {
-    forecast: Option<AttackForecast>,
-    attacker: Option<UnitBadge>,
+pub(crate) struct EmittedAttackPreview(Option<AttackAim>);
+
+/// Take back an exchange the page was told of as the board is left, telling
+/// it so.
+fn withdraw_attack_preview(
+    mut preview: ResMut<EmittedAttackPreview>,
+    sink: Option<Res<EventSink<AttackPreviewChanged>>>,
+) {
+    if preview.0.take().is_some()
+        && let Some(sink) = sink
+    {
+        sink.emit(AttackPreviewChanged { aim: None });
+    }
 }
 
 /// The readiness the page was last told about, so an unchanged turn is not
@@ -247,6 +277,7 @@ pub(crate) struct PlaySelectionState<'w> {
     phase: ResMut<'w, PlayUiPhase>,
     inspected: ResMut<'w, inspect::InspectedUnit>,
     drop: ResMut<'w, DropTargets>,
+    refusals: ResMut<'w, DestinationRefusals>,
 }
 
 type UnitSelectionQueryItem<'a> = (
@@ -294,20 +325,23 @@ pub(crate) struct PointerPolicy<'w> {
     view: Res<'w, crate::core::view::ViewTransform>,
     owner: ResMut<'w, DragOwner>,
     floor: MessageWriter<'w, ReturnToTouchFloor>,
-    focus: MessageWriter<'w, FocusBoardOn>,
+    frame: ResMut<'w, pointer::FrameWhenHandFree>,
+    time: Option<Res<'w, Time>>,
+    opened: ResMut<'w, pointer::ClickOpenedOrders>,
 }
 
 /// Bring the selected unit and everywhere it can go into view.
 ///
 /// A selection whose consequences are off screen is a selection the player
 /// cannot act on, and on a phone at a workable zoom that is most of them. The
-/// middle of the range, rather than the unit, is what needs to be centered: the
-/// unit is at the edge of its own reach as often as not.
+/// whole range, rather than the unit, is what needs to be in view: the unit is
+/// at the edge of its own reach as often as not. A range already in view
+/// leaves the board where it is, so the unit stays under the finger.
 fn frame_selection(
     origin: Pos,
     range: impl IntoIterator<Item = Pos>,
     game_map: &GameMap,
-    focus: &mut MessageWriter<FocusBoardOn>,
+    focus: &mut MessageWriter<FrameBoardOn>,
 ) {
     let (mut min, mut max) = (origin, origin);
     for tile in range {
@@ -315,11 +349,47 @@ fn frame_selection(
         max = Pos::new(max.x.max(tile.x), max.y.max(tile.y));
     }
 
-    let low = tile_center_world_position(min, game_map).to_vec2();
-    let high = tile_center_world_position(max, game_map).to_vec2();
-    focus.write(FocusBoardOn {
-        world: (low + high) * 0.5,
+    let at = |tile| tile_center_world_position(tile, game_map).to_vec2();
+    focus.write(FrameBoardOn {
+        low: at(min),
+        high: at(max),
+        unit: at(origin),
     });
+}
+
+/// Name the tiles a phone's orders are about, which the camera keeps clear
+/// of the orders while they cover the board's foot: the destination they are
+/// for, with the enemy aimed at from it, or, while a finger has only aimed,
+/// the target and the tile the unit would fire from.
+fn name_tiles_kept_clear_of_orders(
+    pending: Res<PendingMoveDestination>,
+    proposed: Res<ProposedMovePath>,
+    game_map: Res<GameMap>,
+    mut clear: ResMut<KeepClearOfCover>,
+) {
+    let tiles = match pending.0.as_ref() {
+        Some(pending) => Some((
+            pending.destination,
+            proposed.attack_intent.or(pending.attack_intent),
+        )),
+        None => proposed
+            .attack_intent
+            .and_then(|target| Some((*proposed.path.last()?, Some(target)))),
+    };
+    let frame = tiles.map(|(unit, target)| {
+        let target = target.unwrap_or(unit);
+        let at = |tile| tile_center_world_position(tile, &game_map).to_vec2();
+        let (min, max) = (
+            Pos::new(unit.x.min(target.x), unit.y.min(target.y)),
+            Pos::new(unit.x.max(target.x), unit.y.max(target.y)),
+        );
+        FrameBoardOn {
+            low: at(min),
+            high: at(max),
+            unit: at(unit),
+        }
+    });
+    clear.set_if_neq(KeepClearOfCover(frame));
 }
 
 /// The read-only view of a selection that the hover preview needs.
@@ -406,17 +476,100 @@ fn friendly_unit_at(position: Pos, unit_selection: &PlayUnitSelectionParams<'_, 
 }
 
 fn move_range(
+    entity: Entity,
     field: &awvm::query::MoveField,
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
-) -> HashMap<Pos, u8> {
-    field
+) -> MoveRange {
+    let tiles: HashMap<Pos, u8> = field
         .reach()
         .filter(|(position, _)| *position != field.origin())
         .filter(|(position, _)| {
             field.can_stop_at(*position) || friendly_unit_at(*position, unit_selection)
         })
         .filter_map(|(position, cost)| Some((position, u8::try_from(cost).ok()?)))
+        .collect();
+    let pass_through = pass_through_tiles(field, session, index, tiles.keys().copied())
+        .into_iter()
+        .map(|tile| (tile, refusal_reason(entity, tile, unit_selection)))
+        .collect();
+    MoveRange {
+        tiles,
+        pass_through,
+    }
+}
+
+/// The tiles of a reach the unit can only cross: it cannot stop there, and
+/// no order would end its move there, so the menu a press would open is
+/// empty.
+///
+/// Asked once a selection, of the few tiles in reach that a unit of the same
+/// army stands on, through the session the selection already opened.
+fn pass_through_tiles(
+    field: &awvm::query::MoveField,
+    session: &awvm::session::Session,
+    index: awvm::session::UnitIdx,
+    tiles: impl Iterator<Item = Pos>,
+) -> HashSet<Pos> {
+    let legal = session.legal();
+    let dimensions = session.state().board.dimensions();
+    let mut orders = Vec::new();
+    tiles
+        .filter(|tile| !field.can_stop_at(*tile))
+        .filter(|tile| {
+            // Off the board: no tile there to hatch.
+            let Some(cell) = dimensions.cell_index(*tile) else {
+                return false;
+            };
+            orders.clear();
+            legal.orders_at(index, cell, &mut orders);
+            orders.is_empty()
+        })
         .collect()
+}
+
+/// Why `mover` cannot end its move on `tile`, from the unit standing there.
+///
+/// The occupant is friendly, or the tile would not be passable. A unit of the
+/// mover's kind is one it could join (the rules join across a team), so it
+/// cannot join this one. A transport that carries the mover's kind is one it
+/// could board only if it is the mover's own player's, so only then is it full.
+/// Anything else, a teammate's transport included, is simply in the way.
+fn refusal_reason(
+    mover: Entity,
+    tile: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+) -> RefusalReason {
+    let unit = |entity| {
+        unit_selection
+            .units
+            .get(entity)
+            .ok()
+            .map(|(unit, faction, ..)| (unit.0, faction.0))
+    };
+    let occupant = unit_selection
+        .board_index
+        .unit_entity(tile)
+        .ok()
+        .flatten()
+        .filter(|occupant| *occupant != mover);
+    let (Some((mover, owner)), Some((occupant, occupant_owner))) =
+        (unit(mover), occupant.and_then(unit))
+    else {
+        return RefusalReason::NoOrders;
+    };
+    if occupant == mover {
+        RefusalReason::CannotJoin
+    } else if occupant_owner == owner
+        && awvm::ruleset::profile(occupant)
+            .transport
+            .is_some_and(|transport| transport.cargo.contains(mover))
+    {
+        RefusalReason::CannotLoad
+    } else {
+        RefusalReason::OccupiedByAlly
+    }
 }
 
 /// The session a rules question about `entity` is asked through, and the seat
@@ -530,7 +683,7 @@ fn unit_can_delete(session: &awvm::session::Session, index: awvm::session::UnitI
 
 fn clear_selection_state(selection: &mut PlaySelectionState<'_>) {
     selection.selected.0 = None;
-    selection.move_range.tiles.clear();
+    *selection.move_range = MoveRange::default();
     selection.move_field.0 = None;
     selection.attack_targets.approaches.clear();
     selection.pending_destination.0 = None;
@@ -568,11 +721,11 @@ fn select_unit(
     } = selectable;
     let range = field
         .as_ref()
-        .map(|field| move_range(field, unit_selection))
+        .map(|field| move_range(entity, field, &session, index, unit_selection))
         .unwrap_or_default();
     let attack_targets = unit_attack_targets(&session, index, field.as_ref());
     selection.selected.0 = Some(SelectedUnitSelection { entity, origin });
-    selection.move_range.tiles = range;
+    *selection.move_range = range;
     selection.move_field.0 = field;
     selection.attack_targets.approaches = attack_targets;
     selection.pending_destination.0 = None;
@@ -611,14 +764,15 @@ fn confirm_selected_destination(
     *selection.drop = DropTargets::default();
     if destination == selected_unit.origin {
         // A unit that cannot stay here has no orders to offer. Keep it in hand
-        // instead of moving to a menu that would come up empty.
+        // instead of moving to a menu that would come up empty, and say so, as
+        // for any tile it can only pass.
         if !can_act_in_place(
             selected_unit.entity,
             selected_unit.origin,
             selection.move_field.0.as_ref(),
             unit_selection,
         ) {
-            return_to_unit_selected(selection);
+            refuse_destination(destination, selection);
             return;
         }
 
@@ -632,6 +786,16 @@ fn confirm_selected_destination(
     };
     if field.step(destination).is_none() {
         clear_selection_state(selection);
+        return;
+    }
+    // A tile the unit can only pass has no orders to offer. The press was
+    // heard, so it is answered, and the unit stays in hand. The range was
+    // read when the unit was picked up; a blocker that has left since (a move
+    // from another session) leaves the orders to judge the tile.
+    if selection.move_range.pass_through.contains_key(&destination)
+        && friendly_unit_at(destination, unit_selection)
+    {
+        refuse_destination(destination, selection);
         return;
     }
     let path = if proposed_path.first() == Some(&selected_unit.origin)
@@ -649,6 +813,9 @@ fn confirm_selected_destination(
         return;
     };
 
+    // A press that proposes a destination answers for itself: a refusal an
+    // earlier press left this frame is not this proposal's.
+    selection.refusals.0.clear();
     selection.proposed_path.path = path.clone();
     selection.proposed_path.hovered = Some(destination);
     selection.pending_destination.0 = Some(PendingMoveDestinationSelection {
@@ -663,6 +830,7 @@ fn confirm_selected_destination(
 
 /// Open the orders the unit can give where it stands.
 fn propose_in_place(selected: SelectedUnitSelection, selection: &mut PlaySelectionState<'_>) {
+    selection.refusals.0.clear();
     let path = vec![selected.origin];
     selection.proposed_path.path = path.clone();
     selection.proposed_path.hovered = Some(selected.origin);
@@ -732,6 +900,19 @@ fn selectable_unit_at(
     })
 }
 
+/// Turn a destination down: the unit stays in hand with its range, and the
+/// board marks the tile.
+fn refuse_destination(destination: Pos, selection: &mut PlaySelectionState<'_>) {
+    let reason = selection
+        .move_range
+        .pass_through
+        .get(&destination)
+        .copied()
+        .unwrap_or(RefusalReason::NoOrders);
+    return_to_unit_selected(selection);
+    selection.refusals.0.push((destination, reason));
+}
+
 /// Step back to the unit with its range still shown.
 ///
 /// This is what cancelling means everywhere: the menu's Cancel, a press outside
@@ -756,6 +937,7 @@ pub(crate) fn clear_selection_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
     production_sink: Option<Res<EventSink<ProductionOptionsChanged>>>,
     mut selection: PlaySelectionState<'_>,
+    mut stepped_back: MessageWriter<SteppedBack>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) {
         return;
@@ -768,8 +950,16 @@ pub(crate) fn clear_selection_on_escape(
         selection.drop.disarm();
     } else if *selection.phase == PlayUiPhase::DestinationSelected {
         return_to_unit_selected(&mut selection);
+        stepped_back.write(SteppedBack::Orders);
     } else {
+        // A unit only being read is let go as one in hand is.
+        if selection.selected.0.is_some() || selection.inspected.0.is_some() {
+            stepped_back.write(SteppedBack::Unit);
+        }
         clear_selection_state(&mut selection);
+        if selection.inspected.0.is_some() {
+            selection.inspected.0 = None;
+        }
     }
     close_production_options(production_sink.as_deref());
 }
@@ -821,10 +1011,21 @@ pub(crate) fn clear_invalid_selection(
 pub(crate) fn cleanup_play_selection(
     mut commands: Commands,
     mut selection: PlaySelectionState<'_>,
+    mut committed: ResMut<CommittedCommand>,
+    mut returning: ResMut<ReturningTransport>,
+    mut walk: ResMut<CommittedWalk>,
     marks: Query<Entity, SelectionMarks>,
     droppable: Query<Entity, With<CanUnload>>,
 ) {
     clear_selection_state(&mut selection);
+    // An order on its way, the transport it is to pick up again and the walk
+    // it set out on name units of the board being left, or of the moment
+    // before the one now being read.
+    *committed = default();
+    *returning = default();
+    *walk = default();
+    // A refusal not yet shown belongs to the board being left.
+    selection.refusals.0.clear();
     for entity in &marks {
         commands.entity(entity).try_despawn();
     }
@@ -848,6 +1049,20 @@ pub struct UnitActionDismissed(pub Dismissal);
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingCommandRejected;
 
+/// The player stepped back a stage with Escape, Back or the close key, and
+/// what that put away.
+///
+/// The reports that close the orders and end a reading carry it, so a page
+/// that names what a step back put away never names what an order, a
+/// refusal or the board took instead.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteppedBack {
+    /// The orders, back to the unit.
+    Orders,
+    /// The unit, let go.
+    Unit,
+}
+
 /// The orders last put on offer, so a chosen index means something.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct OfferedActions(pub Vec<UnitActionOption>);
@@ -862,7 +1077,7 @@ pub struct OfferedActions(pub Vec<UnitActionOption>);
 pub struct CommittedSnapshot {
     pub unit: Entity,
     pub origin: Pos,
-    pub range: HashMap<Pos, u8>,
+    pub range: MoveRange,
     pub attack_targets: HashMap<Pos, Vec<Pos>>,
     pub path: Vec<Pos>,
     pub destination: Pos,
@@ -946,46 +1161,70 @@ pub struct PlayPlugin;
 
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SelectedUnit>()
+        // What the page was last told of the board is forgotten with it, and
+        // told again: were the engine still to hold it, a board telling the
+        // same, such as a turn with every unit moved in both matches, would
+        // tell the page nothing, and End Turn waits on the readiness. An
+        // exchange the page was told of is ended by telling it so, as "none"
+        // is a message of its own: a board loaded again for the same match
+        // keeps the page's, and would show the last seat's aim.
+        run_sprite_update(app)
+            .init_board_resource::<EmittedUnitActions>()
+            .init_board_resource::<EmittedTurnReadiness>()
+            .init_resource::<EmittedAttackPreview>()
+            .add_systems(
+                OnExit(AppState::InGame),
+                withdraw_attack_preview.in_set(BoardExit::Forget),
+            )
+            .init_resource::<SelectedUnit>()
             .init_resource::<MoveRange>()
             .init_resource::<SelectedMoveField>()
             .init_resource::<AttackTargets>()
             .init_resource::<PendingMoveDestination>()
             .init_resource::<PendingAttackConfirmation>()
-            .init_resource::<EmittedAttackPreview>()
             .init_resource::<ProposedMovePath>()
+            .init_resource::<pointer::PickedUpByRest>()
+            .init_resource::<pointer::FrameWhenHandFree>()
+            .init_resource::<pointer::ClickOpenedOrders>()
             .init_resource::<PlayUiPhase>()
             .init_resource::<BuildableSites>()
-            .init_resource::<EmittedTurnReadiness>()
             .init_resource::<OfferedActions>()
             .init_resource::<DropTargets>()
-            .init_resource::<EmittedUnitActions>()
+            .init_resource::<KeepClearOfCover>()
             .init_resource::<ReturningTransport>()
             .init_resource::<CommittedCommand>()
+            .init_resource::<CommittedWalk>()
+            .init_resource::<DestinationRefusals>()
             .init_resource::<ReplayAdvanceLock>()
-            .init_resource::<review::BoardReview>()
-            .init_resource::<review::PendingReviewTransition>()
-            .add_message::<review::BoardReviewEntered>()
-            .add_message::<review::BoardReviewExited>()
+            // A reading left open, and the position it was still to show, are
+            // of the board read: shown on the next, even the same match's
+            // loaded again, they would put a moment the page has let go of on
+            // it. The steps sent for a board wait for it, and go with it.
+            .init_board_resource::<review::BoardReview>()
+            .init_board_resource::<review::PendingReviewTransition>()
+            .init_resource::<review::ReviewSteps>()
             .add_message::<UnitActionChosen>()
             .add_message::<crate::features::input::InspectTile>()
             .add_message::<UnitActionDismissed>()
             .add_message::<UnitActionHighlighted>()
             .add_message::<PendingCommandRejected>()
+            .add_message::<SteppedBack>()
             // Whether the board is being read or played is settled before
             // anything reads the board, so no frame is half of each. The
             // selection goes on the frame the reading starts, cleared by the
             // play systems' own cleanup before those systems stop running: a
             // unit left lit up would be lit up on a board it is no longer on.
+            // A skimmed move is not gone to in the frame the reading starts.
             .add_systems(
                 Update,
                 (
-                    review::handle_board_review_entered,
-                    review::handle_board_review_exited,
+                    review::take_review_steps,
                     cleanup_play_selection.run_if(review::board_review_started),
                 )
                     .chain()
+                    .after(crate::loading::BoardLoad)
                     .before(PointerSet::Claim)
+                    .before(crate::features::camera::follow_after_skimming)
                     .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
             )
             .add_systems(
@@ -998,15 +1237,56 @@ impl Plugin for PlayPlugin {
                             .and_then(review::board_is_under_review),
                     ),
             )
+            // A unit read before the reading began is let go of by Escape,
+            // before the readout is told who is being read. The play systems
+            // that answer Escape never run in the same frame (a board under
+            // review, a board in play), but it is ordered before them anyway;
+            // the world-wide systems beside it touch neither the unit read
+            // nor the keys.
+            .add_systems(
+                Update,
+                review::let_go_on_escape
+                    .in_set(PointerSet::Consume)
+                    .before(inspect::follow_selection)
+                    .before(PlayOrders)
+                    .ambiguous_with(crate::modes::replay::switch_viewpoint)
+                    .ambiguous_with(crate::features::player_roster::emit_player_roster_updated)
+                    .ambiguous_with(crate::modes::replay::beats::run_action_beats)
+                    .ambiguous_with(crate::features::camera::follow_after_skimming)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(review::board_is_under_review),
+                    ),
+            )
             // A drag is claimed before anything can act on it, so the camera
             // never pans a unit and a unit never rides a pan.
             .add_systems(
                 Update,
-                claim_unit_drag.in_set(PointerSet::Claim).run_if(
-                    in_state(GameMode::Game)
-                        .and_then(in_state(AppState::InGame))
-                        .and_then(not(review::board_is_under_review)),
-                ),
+                // A press resting on a unit picks it up before a drag from it
+                // is claimed, so the drag carries what the rest picked up.
+                (pick_up_on_rest, claim_unit_drag)
+                    .chain()
+                    .in_set(PointerSet::Claim)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(not(review::board_is_under_review)),
+                    ),
+            )
+            // A press reaching for a unit where the board stood before it
+            // slid is read on that board, from its first gesture on.
+            .add_systems(
+                Update,
+                pointer::recall_the_board_under_a_press
+                    .in_set(PointerSet::Recognize)
+                    .before(crate::features::input::recognize_pointer_gestures)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(not(review::board_is_under_review))
+                            .and_then(pointer::a_slide_is_remembered),
+                    ),
             )
             .add_systems(
                 Update,
@@ -1026,20 +1306,27 @@ impl Plugin for PlayPlugin {
                     // After the camera pans with the drag this releases, and
                     // before it takes focus requests, so one lands in the
                     // frame it is made.
-                    handle_play_pointer_gestures
+                    (handle_play_pointer_gestures, pointer::frame_when_hand_free)
+                        .chain()
                         .after(CameraSystems::Input)
                         .before(CameraSystems::Focus),
                     handle_unit_action_chosen,
                     handle_pending_command_rejected,
-                    clear_selection_on_escape,
+                    // Before Escape steps back, so it reads what was in hand.
+                    (live::stop_follow_on_press, clear_selection_on_escape).chain(),
                     // A move carrying an unload is finished before the pass
                     // that retires a moved unit's selection reads it.
                     send_chained_unload,
                     clear_invalid_selection,
                     return_to_transport,
-                    emit_unit_actions.after(CameraSystems::Settle),
+                    // Orders that come back empty turn the destination down.
+                    (
+                        emit_unit_actions.after(CameraSystems::Settle),
+                        show_refused_destinations,
+                    )
+                        .chain(),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
-                    emit_attack_preview,
+                    (emit_attack_preview, name_tiles_kept_clear_of_orders),
                     (
                         sync_move_range_highlights,
                         sync_buildable_site_highlight,
@@ -1047,22 +1334,36 @@ impl Plugin for PlayPlugin {
                         sync_drop_target_highlights,
                     ),
                     (
-                        sync_destination_ghost,
-                        sync_drop_aim_ghost
-                            .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
-                    ),
+                        follow_committed_walk,
+                        (
+                            sync_destination_ghost,
+                            sync_drop_aim_ghost
+                                .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                        ),
+                    )
+                        .chain(),
                     sync_proposed_path_arrows
                         .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
                     (
                         sync_attack_target_reticle
                             .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
-                        animate_attack_target_reticle.run_if(resource_exists::<Time>),
+                        (animate_attack_target_reticle, animate_refusal_marks)
+                            .run_if(resource_exists::<Time>),
                     )
                         .chain(),
-                    (emit_turn_readiness, apply_pending_live_transition).chain(),
+                    (
+                        emit_turn_readiness,
+                        // A backlog found forgets a skimmed move before the
+                        // camera can go to it in the same frame.
+                        live::notice_backlog.before(crate::features::camera::follow_after_skimming),
+                        apply_pending_live_transition,
+                        live::watch_while_others_play,
+                    )
+                        .chain(),
                 )
                     .chain()
                     .in_set(PointerSet::Consume)
+                    .in_set(PlayOrders)
                     // A board under review is a board the match has moved on
                     // from. Nothing may be selected on it, and the live match
                     // waits at the edge rather than landing on top of it.
@@ -1072,7 +1373,43 @@ impl Plugin for PlayPlugin {
                             .and_then(not(review::board_is_under_review)),
                     ),
             )
-            .add_systems(OnExit(GameMode::Game), cleanup_play_selection);
+            // After the frame's walks have laid their courses down and its
+            // poses have been set, which draw a unit solid.
+            .add_systems(
+                SpriteUpdate,
+                (hide_the_walked_route, fade_the_unit_left_behind).run_if(in_state(GameMode::Game)),
+            )
+            .add_systems(OnExit(GameMode::Game), cleanup_play_selection)
+            // The player's army is framed as the board opens and as their
+            // turn begins, before the camera reads this frame's requests. A
+            // planner board is everybody's, so it opens as it is.
+            .init_board_resource::<turn_view::TurnView>()
+            .init_board_resource::<live::LiveFollow>()
+            .init_board_resource::<crate::features::camera::CameraTaken>()
+            .add_systems(
+                Update,
+                turn_view::frame_army_on_turn
+                    .in_set(PointerSet::Consume)
+                    .after(CameraSystems::Limits)
+                    .before(CameraSystems::Input)
+                    .run_if(
+                        in_state(GameMode::Game)
+                            .and_then(in_state(AppState::InGame))
+                            .and_then(crate::core::view::viewport_has_area)
+                            .and_then(not(review::board_is_under_review))
+                            .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
+                    ),
+            )
+            // The same match sent again takes up the turn and the follow the
+            // board before it left.
+            .add_systems(
+                OnExit(AppState::InGame),
+                (turn_view::carry_turn, live::carry_follow).in_set(BoardExit::Carry),
+            )
+            .add_systems(
+                OnEnter(AppState::InGame),
+                (turn_view::take_over_turn, live::restore_follow).in_set(BoardEnter::Restore),
+            );
     }
 }
 
@@ -1090,10 +1427,116 @@ fn screen_anchor(projection: &BoardProjection<'_>, tile: Pos) -> Option<ScreenPo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loading::PendingLiveTransitions;
+    use crate::modes::play::feed::LiveFeed;
     use crate::modes::play::test_support::*;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use awvm::semantic::PlayerId;
+
+    /// A board sent again to keep its view, in the very frame a reload
+    /// would open: the request is taken as the frame begins, so the game is
+    /// left before the reload can open, and it hands on what it was handed,
+    /// whole. The board after it opens with what the player had: their turn
+    /// framed, or, for a watcher, the camera they took.
+    #[test]
+    fn a_board_sent_again_as_a_reload_opens_keeps_its_view() {
+        use crate::core::board_scope::{BoardCarry, HandedTurn};
+        use crate::features::camera::{CameraCommand, CameraTaken};
+        use crate::loading::BoardLoading;
+        use crate::modes::replay::presentation::ReplayAdvanceLock;
+        use awbrn_bevy::replay::{ReplayPlayerRegistry, ReplayState, ReplayViewpoint};
+
+        let sent_again_as_it_opens = |watching: bool| {
+            let mut app = play_test_app();
+            app.add_message::<CameraCommand>();
+            app.init_resource::<crate::features::camera::BoardHome>();
+            app.init_resource::<crate::features::camera::CameraMotion>();
+            app.init_resource::<ReplayAdvanceLock>();
+            app.init_resource::<BoardLoading>();
+            set_plain_map(&mut app, 5, 5);
+            spawn_unit(
+                &mut app,
+                Pos::new(1, 1),
+                awbrn_types::Unit::Infantry,
+                PlayerFaction::OrangeStar,
+                true,
+                Some(1),
+            );
+            let me = PlayerId::from("me");
+            let mut registry = ReplayPlayerRegistry::default();
+            registry.add_player(me.clone(), PlayerFaction::OrangeStar, 0);
+            let viewpoint = if watching {
+                ReplayViewpoint::Spectator
+            } else {
+                ReplayViewpoint::Player(me.clone())
+            };
+            let state = ReplayState {
+                active_player_id: Some(me.clone()),
+                ..ReplayState::default()
+            };
+            let day = u64::from(state.day);
+            app.insert_resource(registry)
+                .insert_resource(viewpoint)
+                .insert_resource(state)
+                .insert_resource(crate::core::view::Viewport::from_physical(320, 240, 1.0));
+            // The reload about to open was handed the other seat's turn with
+            // the camera taken as the player's came, so that it would frame
+            // nothing; or, for a watcher, this same turn with the camera
+            // taken, which stays theirs.
+            let handed = if watching {
+                HandedTurn {
+                    turn_before: Some(me.clone()),
+                    day_before: Some(day),
+                    camera_taken: true,
+                    ..HandedTurn::default()
+                }
+            } else {
+                HandedTurn {
+                    turn_before: Some(PlayerId::from("rival")),
+                    camera_taken: true,
+                    taken_as_turn_came: true,
+                    ..HandedTurn::default()
+                }
+            };
+            app.world_mut().resource_mut::<turn_view::TurnView>().handed = Some(handed.clone());
+            // The board sent again is taken as the frame begins.
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::Loading);
+            app.update();
+            assert_eq!(
+                app.world().resource::<BoardCarry>().turn,
+                handed,
+                "watching: {watching}: the reload, never opened, hands on what it was handed"
+            );
+
+            // The board sent again is entered, and opens.
+            app.world_mut()
+                .resource_mut::<BoardLoading>()
+                .begin(0, true, true);
+            app.world_mut().resource_mut::<BoardLoading>().finish();
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::InGame);
+            app.update();
+            app.update();
+            app
+        };
+
+        // The player's turn came while the camera was taken: left alone.
+        let mut app = sent_again_as_it_opens(false);
+        let framed = app
+            .world_mut()
+            .resource_mut::<Messages<CameraCommand>>()
+            .drain()
+            .filter(|command| matches!(command, CameraCommand::Frame { .. }))
+            .count();
+        assert_eq!(framed, 0);
+        assert!(app.world().resource::<turn_view::TurnView>().has_opened());
+
+        // A watcher keeps the camera they took for the rest of the turn.
+        let app = sent_again_as_it_opens(true);
+        assert!(app.world().resource::<CameraTaken>().is_taken());
+    }
 
     #[test]
     fn spent_and_enemy_units_are_not_selectable() {
@@ -1173,13 +1616,14 @@ mod tests {
         app.update();
         assert!(app.world().get::<CanUnload>(apc).is_some());
 
-        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::KeyE);
         assert_eq!(
-            app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-            Some(apc),
+            app.world()
+                .resource::<crate::features::input::KeyboardCursor>()
+                .0,
+            Some(Pos::new(1, 1)),
             "the walk stops on a transport that can still drop"
         );
-        press_key(&mut app, KeyCode::Escape);
         click_tile(&mut app, Pos::new(1, 1));
         assert_eq!(
             *app.world().resource::<PlayUiPhase>(),
@@ -1326,7 +1770,7 @@ mod tests {
         );
         click_tile(&mut app, Pos::new(2, 2));
         *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
-        let range = app.world().resource::<MoveRange>().tiles.clone();
+        let range = app.world().resource::<MoveRange>().clone();
         app.world_mut().resource_mut::<CommittedCommand>().0 = Some(CommittedSnapshot {
             unit,
             origin: Pos::new(2, 2),
@@ -1366,7 +1810,7 @@ mod tests {
         );
         click_tile(&mut app, Pos::new(2, 2));
         *app.world_mut().resource_mut::<PlayUiPhase>() = PlayUiPhase::AwaitingServer;
-        let range = app.world().resource::<MoveRange>().tiles.clone();
+        let range = app.world().resource::<MoveRange>().clone();
         let snapshot = CommittedSnapshot {
             unit,
             origin: Pos::new(2, 2),
@@ -1385,13 +1829,12 @@ mod tests {
             .for_player(&PlayerId::from("0"))
             .unwrap()
             .clone();
-        app.world_mut()
-            .insert_resource(PendingLiveTransitions(std::collections::VecDeque::from([
-                awvm::semantic::ObservedTransition {
-                    post: observation,
-                    events: Vec::new(),
-                },
-            ])));
+        let mut feed = LiveFeed::default();
+        feed.push_next(awvm::semantic::ObservedTransition {
+            post: observation,
+            events: Vec::new(),
+        });
+        app.world_mut().insert_resource(feed);
         app.update();
 
         assert_eq!(app.world().resource::<CommittedCommand>().0, Some(snapshot));

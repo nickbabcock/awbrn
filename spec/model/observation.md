@@ -23,11 +23,30 @@ normative.
 Throughout, `t` is `p`'s team, `pre` is `observe(R,S,p)`, and `post` is
 `observe(R,S',p)`.
 
+### Public projection
+
+`observe-public(R,S)` is the same projection for a recipient who holds no seat,
+such as somebody watching a match, and a command's events are filtered for that
+recipient the same way. Both are defined by taking `t` to be a team with no
+members, and the observation omits `recipient`: it is the only observation that
+may. So:
+
+- no unit is friendly. Every unit is an enemy reference, all cargo is omitted,
+  and `hp` is `hidden` wherever the owner's active commander hides HP;
+- no team has a vision source, so a submerged Sub or hidden Stealth is never
+  included, and under fog only `always-visible` tiles are visible;
+- every player entry is `opponent`, carrying `funds` exactly when fog is
+  disabled, and `match.own_team_offers` is empty.
+
+The result is the same whichever seat's opponents are asking, so it favors
+neither side. A host that shows a match to somebody without a seat MUST answer
+them with this projection rather than with any seat's own.
+
 ## Canonical state projection
 
 The observation contains:
 
-- the ruleset reference and recipient;
+- the ruleset reference and recipient (absent from the public projection);
 - settings, complete immutable terrain layout, board dimensions, public teams,
   public turn and weather, and the public match result;
 - every tile, row-major. `visibility` says whether its mutable fields are
@@ -328,12 +347,24 @@ even when fog hides one or more affected units. Each subsequent
 impact coordinate does not reveal a hidden unit.
 
 For the first `attack-resolved` between two units in one engagement, emit
-`combat-engaged{attacker, defender}` only when both endpoints are visible to the
-recipient in the pre-view or the post-view. Use a friendly reference for a
-team-owned endpoint. Use the endpoint's applicable board position for an enemy
-reference. A counterattack between the same pair does not emit a second
-`combat-engaged`. This event discloses only the pairing. It does not disclose
-the weapon, damage, HP, or an authoritative enemy identifier.
+`combat-engaged{attacker, defender, counter_first?}` only when both endpoints are
+visible to the recipient in the pre-view or the post-view. Use a friendly
+reference for a team-owned endpoint. Use the endpoint's applicable board
+position for an enemy reference. A counterattack between the same pair does not
+emit a second `combat-engaged`.
+
+`attacker` is the unit that initiated the engagement and `defender` the unit it
+attacked, whichever fired first. The first `attack-resolved` is the defender's
+counter, fired first under a counter-first commander power, exactly when the
+`unit-damaged` it reports for its target carries reason `combat-counter`. Its
+`attacker` is then the defender, so the event names that strike's target as
+`attacker` and its striker as `defender`, and carries `counter_first: true`.
+Otherwise `counter_first` is omitted, which means `false`.
+
+This event discloses only the pairing and which side fired first: the side that
+initiated is the active player's, and the order of fire is the order of the
+`combat` and `combat-counter` reasons the recipient is shown. It does not
+disclose the weapon, damage, HP, or an authoritative enemy identifier.
 
 `phase-changed`, `turn-selected`, `day-advanced`, `weather-changed`,
 `power-activated`, `power-ended`, `commander-swapped`,

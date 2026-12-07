@@ -10,6 +10,8 @@ pub const UNIT_SPRITESHEET_PADDING_Y: u32 = 2;
 pub const UNIT_SPRITESHEET_OFFSET_X: u32 = 1;
 pub const UNIT_SPRITESHEET_OFFSET_Y: u32 = 1;
 
+pub const SPENT_UNIT_SPRITESHEET_ROWS: u32 = 8;
+
 fn get_animation_data(unit: Unit) -> (u16, UnitAnimationData) {
     match unit {
         Unit::Infantry => (0, UnitAnimationData::new(
@@ -164,6 +166,38 @@ fn get_animation_data(unit: Unit) -> (u16, UnitAnimationData) {
         )),
     }
 }
+
+fn unit_slot(unit: Unit) -> u16 {
+    match unit {
+        Unit::Infantry => 0,
+        Unit::Mech => 1,
+        Unit::MdTank => 2,
+        Unit::Tank => 3,
+        Unit::Recon => 4,
+        Unit::Apc => 5,
+        Unit::Artillery => 6,
+        Unit::Rocket => 7,
+        Unit::AntiAir => 8,
+        Unit::Missile => 9,
+        Unit::Fighter => 10,
+        Unit::Bomber => 11,
+        Unit::BCopter => 12,
+        Unit::TCopter => 13,
+        Unit::Battleship => 14,
+        Unit::Cruiser => 15,
+        Unit::Lander => 16,
+        Unit::Sub => 17,
+        Unit::BlackBoat => 18,
+        Unit::Carrier => 19,
+        Unit::Stealth => 20,
+        Unit::NeoTank => 21,
+        Unit::Piperunner => 22,
+        Unit::BlackBomb => 23,
+        Unit::MegaTank => 24,
+    }
+}
+
+const UNIT_SLOTS: u16 = 25;
 
 fn faction_index(faction: PlayerFaction) -> u16 {
     match faction {

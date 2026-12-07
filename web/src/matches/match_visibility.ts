@@ -19,6 +19,8 @@
  * read the other pick could wait for it and answer with the CO that beats it.
  */
 
+import type { Actor } from "#/auth/actor.ts";
+import { matchViewAnyGrant } from "./match_authz.ts";
 import type { MatchParticipantSnapshot, MatchSnapshot } from "./schemas.ts";
 
 export const HIDDEN_OPPONENT_NAME = "Opponent";
@@ -51,6 +53,45 @@ export function isOpenToWatch(snapshot: Pick<MatchSnapshot, "isPrivate" | "phase
     !snapshot.isPrivate ||
     (snapshot.pool !== null && snapshot.phase !== "pending" && snapshot.phase !== "cancelled")
   );
+}
+
+/** What decides who may read a match, which is less than a whole snapshot. */
+export type MatchReadAccess = Pick<
+  MatchSnapshot,
+  "isPrivate" | "phase" | "pool" | "creatorUserId" | "joinSlug"
+> & {
+  participants: readonly Pick<MatchParticipantSnapshot, "userId">[];
+};
+
+/**
+ * Whether a viewer may read a match: its page, and its board as a watcher.
+ *
+ * A private match stays unreadable to somebody who takes no part in it unless
+ * they hold its join slug, which the invite link carries.
+ */
+export function canViewMatch(
+  match: MatchReadAccess,
+  viewerUserId: string | null,
+  joinSlug: string | null,
+  viewer: Actor | null,
+): boolean {
+  if (isOpenToWatch(match)) {
+    return true;
+  }
+  // Taking part is checked below. This is the grant that reaches past it.
+  if (matchViewAnyGrant(viewer) !== null) {
+    return true;
+  }
+  if (viewerUserId !== null && match.creatorUserId === viewerUserId) {
+    return true;
+  }
+  if (
+    viewerUserId !== null &&
+    match.participants.some((participant) => participant.userId === viewerUserId)
+  ) {
+    return true;
+  }
+  return match.joinSlug !== null && match.joinSlug === joinSlug;
 }
 
 /** Whether this snapshot withholds the commanders of the seats a viewer does not hold. */

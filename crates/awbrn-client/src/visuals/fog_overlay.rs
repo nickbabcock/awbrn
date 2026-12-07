@@ -1,10 +1,21 @@
+//! Fog of war: each fogged tile's terrain sprite is tinted, and a black veil
+//! darkens the ground under it, which shows where the sprite is clear.
+//!
+//! The sprite is tinted rather than covered so a tall one (a city, a
+//! mountain) at the fog's edge is shaded whole by its own tile, not split
+//! where it reaches over the row above.
+
 use awbrn_map::{Dimensions, Pos};
 use bevy::prelude::*;
 
-use crate::core::{AppState, DrawLayer, GameMode, VisualFootprint};
+use crate::core::{
+    AppState, DrawLayer, GameMode, SpriteUpdate, VisualFootprint, run_sprite_update,
+};
 use crate::features::visibility::ViewerVisibility;
-use awbrn_bevy::world::GameMap;
-use awbrn_content::FOG_OVERLAY_ALPHA;
+use crate::projection::ClientProjectionSet;
+use awbrn_bevy::MapPosition;
+use awbrn_bevy::world::{GameMap, TerrainTile};
+use awbrn_content::{FOG_OVERLAY_ALPHA, FOG_TINT_LINEAR};
 
 #[derive(Component, Debug)]
 pub struct FogOverlayTile;
@@ -79,30 +90,74 @@ fn update_fog_overlay(
     }
 }
 
+/// The tint a fogged tile's terrain sprite takes: the light the veil leaves
+/// of the ground beside it.
+pub const FOG_TINT: Color = Color::linear_rgb(FOG_TINT_LINEAR, FOG_TINT_LINEAR, FOG_TINT_LINEAR);
+
+/// Tints each terrain sprite by its own tile's fog: every one when the fog
+/// changes, otherwise those drawn anew, which come untinted.
+fn tint_fogged_terrain(
+    visibility: Res<ViewerVisibility>,
+    mut terrain: Query<(&MapPosition, &mut Sprite), With<TerrainTile>>,
+) {
+    let all = visibility.is_changed();
+    for (position, mut sprite) in &mut terrain {
+        if !all && !sprite.is_changed() {
+            continue;
+        }
+        let color = if visibility.is_fogged(position.position()) {
+            FOG_TINT
+        } else {
+            Color::WHITE
+        };
+        if sprite.color != color {
+            sprite.color = color;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct FogOverlayPlugin;
 
 impl Plugin for FogOverlayPlugin {
     fn build(&self, app: &mut App) {
         // After the mode's bootstrap has set the board.
-        app.add_systems(OnEnter(AppState::InGame), respawn_fog_overlay_tiles)
+        run_sprite_update(app)
+            // On the board built as the game is entered.
+            .add_systems(
+                OnEnter(AppState::InGame),
+                respawn_fog_overlay_tiles.after(crate::core::board_scope::BoardEnter::Build),
+            )
             .add_systems(
                 Update,
-                // Short-circuited, so a board that sets its fog while loading
-                // still reads as changed once it is in game.
-                update_fog_overlay.run_if(
-                    in_state(AppState::InGame)
-                        .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay)))
-                        .and_then(resource_changed::<ViewerVisibility>),
-                ),
+                // Fogged from the board as this frame's edits left it.
+                update_fog_overlay
+                    .after(crate::features::input::PointerSet::Present)
+                    // Short-circuited, so a board that sets its fog while
+                    // loading still reads as changed once it is in game.
+                    .run_if(
+                        in_state(AppState::InGame)
+                            .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay)))
+                            .and_then(resource_changed::<ViewerVisibility>),
+                    ),
+            )
+            .add_systems(
+                Update,
+                // After the terrain sprites are drawn anew, which come
+                // untinted.
+                tint_fogged_terrain
+                    .after(ClientProjectionSet::SyncRender)
+                    .run_if(
+                        in_state(AppState::InGame)
+                            .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay))),
+                    ),
             )
             // After every Update write to the board, so several resizes in one
-            // frame lay the overlay out once.
+            // frame lay the overlay out once, and Bevy draws it that frame.
             .add_systems(
-                PostUpdate,
+                SpriteUpdate,
                 respawn_fog_overlay_tiles
-                    .run_if(in_state(AppState::InGame).and_then(fog_grid_stale))
-                    .before(TransformSystems::Propagate),
+                    .run_if(in_state(AppState::InGame).and_then(fog_grid_stale)),
             );
     }
 }
@@ -238,5 +293,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A terrain sprite takes its own tile's fog as the fog comes and goes,
+    /// and again when it is drawn anew under fog, as weather or a capture
+    /// draws it.
+    #[test]
+    fn a_terrain_sprite_follows_its_own_tiles_fog() {
+        let mut app = fog_overlay_test_app();
+        app.add_systems(Update, tint_fogged_terrain);
+        let tile = |app: &mut App, x| {
+            app.world_mut()
+                .spawn((
+                    MapPosition(Pos::new(x, 0)),
+                    TerrainTile {
+                        terrain: GraphicalTerrain::Plain,
+                    },
+                    Sprite::default(),
+                ))
+                .id()
+        };
+        let (seen, fogged) = (tile(&mut app, 0), tile(&mut app, 1));
+        let colors = |app: &App| {
+            [seen, fogged].map(|entity| app.world().get::<Sprite>(entity).unwrap().color)
+        };
+
+        fog_everything(&mut app, 2, 1);
+        app.world_mut()
+            .resource_mut::<ViewerVisibility>()
+            .set_tile_visible(Pos::new(0, 0));
+        app.update();
+        assert_eq!(colors(&app), [Color::WHITE, FOG_TINT]);
+
+        app.world_mut()
+            .resource_mut::<ViewerVisibility>()
+            .set_tile_visible(Pos::new(1, 0));
+        app.update();
+        assert_eq!(colors(&app), [Color::WHITE; 2], "cleared");
+
+        fog_everything(&mut app, 2, 1);
+        app.update();
+        assert_eq!(colors(&app), [FOG_TINT; 2], "fogged again");
+
+        app.world_mut().entity_mut(fogged).insert(Sprite::default());
+        app.update();
+        assert_eq!(colors(&app), [FOG_TINT; 2], "redrawn under fog");
     }
 }

@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_799996_legacy-turn-start.zip
 ---
 {
-  "checksum": "0x8c996b8694a996c20c61c396258e58998bc20ad5683ab68f9199ca3ae76b0aa5",
+  "checksum": "0x2fbb524c6232f72bfb277112bdad37f3d4797cb0bf486521ba035c7865f5fc70",
   "file_entries": [
     {
       "data": {

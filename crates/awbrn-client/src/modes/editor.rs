@@ -12,11 +12,13 @@
 mod marks;
 
 use crate::core::coords::tile_center_world_position;
-use crate::core::{AppState, GameMode, LoadingState};
+use crate::core::{AppState, GameMode};
 use crate::features::CameraCommand;
 use crate::features::camera::{FitCeiling, FocusBoardOn};
 use crate::features::event_bus::EventSink;
-use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind, PointerSet};
+use crate::features::input::{
+    DragOwner, PointerGesture, PointerGestureKind, PointerSet, PointerState,
+};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{
     BoardIndex, BoardOf, Faction, GameMap, GraphicalHp, TerrainTile, Unit, UnitActive, board_root,
@@ -24,7 +26,7 @@ use awbrn_bevy::world::{
 };
 use awbrn_map::editor::{ArmyRoster, BoardChanges, Brush, MapEditor, ResizeAnchor, Symmetry};
 use awbrn_map::rules::{DEFAULT_INCOME_PER_PROPERTY, pays_income};
-use awbrn_map::{AwbrnMapMetadata, AwbwMap, Dimensions, Pos};
+use awbrn_map::{AwbrnMapMetadata, AwbwMap, Dimensions, Pos, Tile};
 use awbrn_types::{AwbwTerrain, FactionCode, PlayerFaction, Property, VisualHp};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,9 @@ use std::collections::VecDeque;
 /// The map that is open, and the brush that is loaded.
 #[derive(Debug, Resource)]
 pub struct EditorSession {
+    /// The host's number for the request the board was opened for, which
+    /// every command the host sends for it names.
+    ticket: u32,
     editor: MapEditor,
     brush: Brush,
     /// The tiles of the problem the page has in focus, ringed on the board.
@@ -40,8 +45,9 @@ pub struct EditorSession {
 }
 
 impl EditorSession {
-    fn new(map: AwbwMap) -> EditorSession {
+    pub(crate) fn new(map: AwbwMap) -> EditorSession {
         EditorSession {
+            ticket: 0,
             editor: MapEditor::open(map),
             brush: Brush::Terrain {
                 terrain: AwbwTerrain::Plain,
@@ -99,17 +105,13 @@ pub enum EditorCommand {
     // this is the only variant here with a field of two words.
     #[serde(rename_all = "camelCase")]
     PickBrush {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
         #[serde(default)]
         ground_only: bool,
     },
     /// Put the loaded brush on one tile, without the pointer.
     Paint {
-        #[cfg_attr(target_family = "wasm", tsify(type = "{ x: number; y: number }"))]
-        #[serde(with = "awbrn_map::xy")]
-        position: Pos,
+        position: Tile,
     },
     Undo,
     Redo,
@@ -135,29 +137,59 @@ pub enum EditorCommand {
     },
 }
 
-/// The commands that arrived since the last frame.
+/// The commands that arrived since the last frame: the board's own, from
+/// the pointer and the keys, and the host's, each with the host's number for
+/// the board it was sent for.
 #[derive(Debug, Resource, Default)]
-pub struct EditorCommandQueue(VecDeque<EditorCommand>);
+pub struct EditorCommandQueue(VecDeque<(Option<u32>, EditorCommand)>);
 
 impl EditorCommandQueue {
+    /// A command of the board's own, for the board on screen.
     pub fn push(&mut self, command: EditorCommand) {
-        self.0.push_back(command);
+        self.0.push_back((None, command));
     }
 
-    /// Drops commands meant for a board that is being replaced.
-    pub fn clear(&mut self) {
-        self.0.clear();
+    /// A command the host sent for the board it numbered `ticket`: run on
+    /// that board, which may still be coming, and on no other.
+    pub fn push_for(&mut self, ticket: u32, command: EditorCommand) {
+        self.0.push_back((Some(ticket), command));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The commands for the board numbered `ticket`, in the order they
+    /// came. Those for a board still coming wait for it; those for a board
+    /// this one replaced go.
+    fn take_for(&mut self, ticket: u32) -> Vec<EditorCommand> {
+        let (taken, coming) = std::mem::take(&mut self.0)
+            .into_iter()
+            .filter(|(sent_for, _)| sent_for.is_none_or(|sent_for| sent_for >= ticket))
+            .partition::<VecDeque<_>, _>(|(sent_for, _)| {
+                sent_for.is_none_or(|sent_for| sent_for == ticket)
+            });
+        self.0 = coming;
+        taken.into_iter().map(|(_, command)| command).collect()
     }
 }
 
-/// Whether the editor holds a board, or is loading one.
-///
-/// A command sent while a board loads waits in the queue for that board. The
-/// queue itself always exists, so it does not show whether the editor is open.
-pub fn editor_is_open(world: &World) -> bool {
-    world.contains_resource::<EditorSession>()
-        || world.contains_resource::<crate::loading::LoadedEditorMap>()
-        || world.contains_resource::<crate::loading::PendingEditorMap>()
+/// Take `command`, which the host sent for the board it numbered `ticket`,
+/// if that is the board asked for last: it waits for that board if it is
+/// still coming, and is run on it alone. A command for any other board is
+/// for one that is not coming, or is being put away, and is refused. Says
+/// whether it was taken.
+pub fn send_editor_command(world: &mut World, ticket: u32, command: EditorCommand) -> bool {
+    if !world
+        .get_resource::<crate::loading::BoardLoading>()
+        .is_some_and(|loading| loading.is_asked(ticket))
+    {
+        return false;
+    }
+    world
+        .resource_mut::<EditorCommandQueue>()
+        .push_for(ticket, command);
+    true
 }
 
 /// One army on the board, and what it holds.
@@ -253,8 +285,8 @@ pub(crate) enum StrokeInFlight {
 /// A stroke that was open when the mode closed would otherwise carry on into
 /// the next drag. The session goes too, so that nothing reads or saves the old
 /// board while the next one loads. The queue is not cleared here: reopening the
-/// editor passes through this, after the new board's first commands arrived.
-/// [`EditorCommandQueue::clear`] runs where a board is opened instead.
+/// editor passes through this, after the new board's first commands arrived,
+/// and each command the host sends names the board it is for.
 pub(crate) fn cleanup_editor_input(
     mut commands: Commands,
     mut stroke: ResMut<StrokeInFlight>,
@@ -276,10 +308,13 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
         return;
     };
 
-    // The loading step gives `GameMap` this board before loading completes,
-    // so other systems that run then read the right shape. It is set again
-    // here so that this system does not depend on that step.
-    let session = EditorSession::new(pending.0);
+    // The board is laid in `GameMap` as the game is entered, before it is
+    // built. It is set again here so that this system does not depend on
+    // that step.
+    let mut session = EditorSession::new(pending.0);
+    session.ticket = world
+        .get_resource::<crate::loading::BoardLoading>()
+        .map_or(0, crate::loading::BoardLoading::ticket);
     world
         .resource_mut::<GameMap>()
         .set(session.editor.drawn().clone());
@@ -292,7 +327,7 @@ pub(crate) fn initialize_editor_world(world: &mut World) {
 
     rebuild_board(world);
     report_state(world);
-    world.write_message(CameraCommand::FitBoard);
+    world.write_message(CameraCommand::FitNewBoard);
 }
 
 /// Rebuilds every tile and unit from the open map.
@@ -346,10 +381,8 @@ fn spawn_editor_unit(
 /// board, and rebuilding the board is not something a queue of deferred
 /// commands can be trusted to interleave with a stroke.
 pub(crate) fn run_editor_commands(world: &mut World) {
-    let commands: Vec<EditorCommand> = {
-        let mut queue = world.resource_mut::<EditorCommandQueue>();
-        queue.0.drain(..).collect()
-    };
+    let ticket = world.resource::<EditorSession>().ticket;
+    let commands = world.resource_mut::<EditorCommandQueue>().take_for(ticket);
     if commands.is_empty() {
         return;
     }
@@ -366,15 +399,25 @@ pub(crate) fn run_editor_commands(world: &mut World) {
     report_state(world);
 }
 
-/// The map document for the open board, once every queued command has landed.
+/// The map document for the board the host numbered `ticket`, once every
+/// queued command has landed, or `None` unless that board is the editor on
+/// screen and the board asked for last: a save never reads one board as
+/// another.
 ///
 /// A save can arrive in the same frame as the last edits, before they run.
 pub fn editor_document(
     world: &mut World,
     name: String,
     author: String,
+    ticket: u32,
 ) -> Option<awbrn_map::AwbrnMapDocument> {
-    world.get_resource::<EditorSession>()?;
+    if !world
+        .get_resource::<crate::loading::BoardLoading>()
+        .is_some_and(|loading| loading.is_asked(ticket))
+        || world.get_resource::<EditorSession>()?.ticket != ticket
+    {
+        return None;
+    }
     run_editor_commands(world);
     Some(world.resource::<EditorSession>().document(name, author))
 }
@@ -410,14 +453,14 @@ fn apply_command(world: &mut World, command: EditorCommand) -> BoardChanges {
         } => {
             // A pick off an empty tile is not an error; it is a pointer that
             // ended up past the edge of the board, and the loaded brush stays.
-            if let Some(brush) = session.editor.brush_at(position, ground_only) {
+            if let Some(brush) = session.editor.brush_at(position.into(), ground_only) {
                 session.brush = brush;
             }
             BoardChanges::default()
         }
         EditorCommand::Paint { position } => {
             let brush = session.brush;
-            session.editor.paint(position, brush)
+            session.editor.paint(position.into(), brush)
         }
         EditorCommand::Undo => session.editor.undo(),
         EditorCommand::Redo => session.editor.redo(),
@@ -464,7 +507,7 @@ fn apply_changes(world: &mut World, changes: &BoardChanges) {
         world.resource_mut::<GameMap>().set(drawn);
         rebuild_board(world);
         // A board of a new shape opens fitted, as the first one did.
-        world.write_message(CameraCommand::FitBoard);
+        world.write_message(CameraCommand::FitNewBoard);
         return;
     }
 
@@ -626,16 +669,19 @@ fn read_state(session: &EditorSession) -> EditorStateChanged {
 ///
 /// Holding space gives the drag back to the camera, which is the gesture every
 /// drawing tool uses and the only way to reach a board larger than the window
-/// without putting the brush down.
+/// without putting the brush down. A finger that stopped the board gliding
+/// pans too, rather than painting where it landed to stop it.
 pub(crate) fn claim_drag_for_brush(
     mut gestures: MessageReader<PointerGesture>,
     keys: Res<ButtonInput<KeyCode>>,
+    pointer: Option<Res<PointerState>>,
     mut owner: ResMut<DragOwner>,
 ) {
+    let caught = pointer.is_some_and(|pointer| pointer.caught_a_glide());
     for gesture in gestures.read() {
         match gesture.kind {
             PointerGestureKind::DragStart => {
-                if !keys.pressed(KeyCode::Space) && gesture.tile().is_some() {
+                if !keys.pressed(KeyCode::Space) && !caught && gesture.tile().is_some() {
                     *owner = DragOwner::Brush;
                 }
             }
@@ -678,10 +724,12 @@ pub(crate) fn paint_from_pointer(
                 };
                 queue.push(match picking {
                     Some(ground_only) => EditorCommand::PickBrush {
-                        position,
+                        position: position.into(),
                         ground_only,
                     },
-                    None => EditorCommand::Paint { position },
+                    None => EditorCommand::Paint {
+                        position: position.into(),
+                    },
                 });
             }
             PointerGestureKind::DragStart => {
@@ -694,7 +742,7 @@ pub(crate) fn paint_from_pointer(
                 if let Some(ground_only) = picking {
                     if let Some(position) = gesture.tile() {
                         queue.push(EditorCommand::PickBrush {
-                            position,
+                            position: position.into(),
                             ground_only,
                         });
                     }
@@ -702,7 +750,9 @@ pub(crate) fn paint_from_pointer(
                 }
                 queue.push(EditorCommand::BeginStroke);
                 if let Some(position) = gesture.tile() {
-                    queue.push(EditorCommand::Paint { position });
+                    queue.push(EditorCommand::Paint {
+                        position: position.into(),
+                    });
                 }
                 *stroke = StrokeInFlight::Open {
                     last: gesture.tile(),
@@ -720,10 +770,14 @@ pub(crate) fn paint_from_pointer(
                 match *last {
                     Some(from) => {
                         for position in tiles_between(from, position) {
-                            queue.push(EditorCommand::Paint { position });
+                            queue.push(EditorCommand::Paint {
+                                position: position.into(),
+                            });
                         }
                     }
-                    None => queue.push(EditorCommand::Paint { position }),
+                    None => queue.push(EditorCommand::Paint {
+                        position: position.into(),
+                    }),
                 }
                 *last = Some(position);
             }
@@ -811,15 +865,16 @@ impl Plugin for EditorPlugin {
                     .run_if(in_state(GameMode::Editor)),
             )
             .add_systems(
-                OnEnter(LoadingState::Complete),
+                OnEnter(AppState::InGame),
                 marks::create_mark_art
+                    .in_set(crate::core::board_scope::BoardEnter::Build)
                     .before(initialize_editor_world)
                     .run_if(in_state(GameMode::Editor)),
             )
             .add_systems(
                 Update,
                 marks::draw_landings
-                    .after(crate::features::camera::CameraSystems::Settle)
+                    .in_set(PointerSet::Present)
                     .before(crate::projection::ClientProjectionSet::SyncRender)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor))
@@ -829,6 +884,9 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 undo_from_keyboard
+                    // An undo pressed in the frame of a stroke undoes what was
+                    // already on the board, and lands in that frame.
+                    .before(paint_from_pointer)
                     .run_if(in_state(AppState::InGame))
                     .run_if(in_state(GameMode::Editor)),
             )
@@ -841,9 +899,22 @@ impl Plugin for EditorPlugin {
                 Update,
                 run_editor_commands
                     .after(PointerSet::Consume)
+                    // Before the board is projected and the cursor drawn, so
+                    // an edit shows in the frame it is sent.
+                    .before(crate::projection::ClientProjectionSet::RebuildKnowledge)
+                    .before(PointerSet::Present)
                     .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>),
             );
+    }
+}
+
+#[cfg(test)]
+impl EditorSession {
+    /// The session of the board the host numbered `ticket`, as a test lays
+    /// one.
+    pub(crate) fn ticket_for_test(&mut self, ticket: u32) {
+        self.ticket = ticket;
     }
 }
 
@@ -873,7 +944,9 @@ mod tests {
     }
 
     fn open_editor(mut app: App, width: u8, height: u8) -> App {
-        app.init_resource::<EditorCommandQueue>()
+        // The board the host numbered 0, asked for last.
+        app.init_resource::<crate::loading::BoardLoading>()
+            .init_resource::<EditorCommandQueue>()
             .add_message::<CameraCommand>()
             .add_message::<FocusBoardOn>();
         app.world_mut()
@@ -963,6 +1036,50 @@ mod tests {
         assert_eq!(app.world().resource::<EditorCommandQueue>().0.len(), 1);
     }
 
+    /// The editor on screen runs the commands sent for it, and the board's
+    /// own; one sent for the editor asked for after it waits for that
+    /// board, and one sent for a board it replaced is dropped.
+    #[test]
+    fn the_editor_runs_only_the_commands_sent_for_its_board() {
+        let mut app = editor_world(3, 3);
+        app.world_mut()
+            .resource_mut::<EditorSession>()
+            .ticket_for_test(2);
+        let fill = |terrain| EditorCommand::Fill { terrain };
+        let mut queue = app.world_mut().resource_mut::<EditorCommandQueue>();
+        queue.push_for(1, fill(AwbwTerrain::Sea));
+        queue.push_for(3, fill(AwbwTerrain::Mountain));
+        queue.push_for(2, fill(AwbwTerrain::Wood));
+        app.insert_resource(crate::loading::BoardLoading::on_screen(2));
+        run_editor_commands(app.world_mut());
+
+        let document = editor_document(app.world_mut(), "a".into(), "b".into(), 2)
+            .expect("the editor numbered 2 is on screen, and asked for last");
+        assert!(
+            document
+                .terrain
+                .iter()
+                .all(|terrain| *terrain == AwbwTerrain::Wood)
+        );
+        let queue = app.world().resource::<EditorCommandQueue>();
+        assert_eq!(queue.0.len(), 1, "the next board's command waits for it");
+        assert_eq!(queue.0[0].0, Some(3));
+
+        // The replaced board's fill never ran: undoing the Wood fill finds
+        // the blank board beneath it, not Sea.
+        app.world_mut()
+            .resource_mut::<EditorCommandQueue>()
+            .push_for(2, EditorCommand::Undo);
+        let document = editor_document(app.world_mut(), "a".into(), "b".into(), 2)
+            .expect("the editor numbered 2 is still on screen");
+        assert!(
+            document
+                .terrain
+                .iter()
+                .all(|terrain| *terrain == AwbwTerrain::Plain)
+        );
+    }
+
     #[test]
     fn a_save_reads_the_edits_still_in_the_queue() {
         let mut app = editor_world(3, 3);
@@ -977,11 +1094,11 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
         );
 
-        let document = editor_document(app.world_mut(), "Draft".into(), "Map maker".into())
+        let document = editor_document(app.world_mut(), "Draft".into(), "Map maker".into(), 0)
             .expect("the editor is open");
 
         assert_eq!(document.terrain[4], AwbwTerrain::Mountain);
@@ -1017,7 +1134,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 2),
+                position: Tile::new(1, 2),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1051,7 +1168,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1072,7 +1189,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         run_editor_commands(app.world_mut());
@@ -1115,7 +1232,7 @@ mod tests {
             queue(
                 &mut app,
                 EditorCommand::Paint {
-                    position: Pos::new(x, 3),
+                    position: Tile::new(x, 3),
                 },
             );
         }
@@ -1133,7 +1250,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(3, 3),
+                position: Tile::new(3, 3),
                 ground_only: false,
             },
         );
@@ -1161,7 +1278,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(40, 40),
+                position: Tile::new(40, 40),
                 ground_only: false,
             },
         );
@@ -1266,7 +1383,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
             },
         );
         queue(&mut app, unit(awbrn_types::Unit::Infantry));
@@ -1310,7 +1427,7 @@ mod tests {
             },
         };
         let paint = EditorCommand::Paint {
-            position: Pos::new(2, 2),
+            position: Tile::new(2, 2),
         };
         queue(&mut app, unit(awbrn_types::Unit::Mech));
         queue(&mut app, paint.clone());
@@ -1351,7 +1468,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
             },
         );
         queue(
@@ -1395,7 +1512,7 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::PickBrush {
-                position: Pos::new(2, 2),
+                position: Tile::new(2, 2),
                 ground_only: false,
             },
         );
@@ -1420,13 +1537,13 @@ mod tests {
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(1, 1),
+                position: Tile::new(1, 1),
             },
         );
         queue(
             &mut app,
             EditorCommand::Paint {
-                position: Pos::new(2, 1),
+                position: Tile::new(2, 1),
             },
         );
         queue(&mut app, EditorCommand::EndStroke);
@@ -1804,7 +1921,7 @@ mod tests {
             .world_mut()
             .resource_mut::<Messages<CameraCommand>>()
             .drain()
-            .filter(|command| matches!(command, CameraCommand::FitBoard))
+            .filter(|command| matches!(command, CameraCommand::FitNewBoard))
             .count();
         assert_eq!(fits, 2);
     }
@@ -1816,5 +1933,35 @@ mod tests {
 
         let square = read_state(&session(8, 8));
         assert!(square.available_symmetries.contains(&Symmetry::Rotate90));
+    }
+
+    /// A finger that stopped the board gliding pans if it drags, rather than
+    /// painting the tile it landed on to stop it.
+    #[test]
+    fn a_drag_from_the_finger_that_stopped_a_glide_paints_nothing() {
+        let claim = |caught: bool| {
+            let mut game_map = GameMap::default();
+            game_map.set(awbrn_map::AwbrnMap::new(
+                Dimensions::new(4, 4),
+                GraphicalTerrain::Plain,
+            ));
+            let board = crate::features::input::BoardPoint::tile_center(Pos::new(1, 1), &game_map);
+            let mut app = App::new();
+            app.init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<DragOwner>()
+                .insert_resource(PointerState::after_catching(caught))
+                .add_message::<PointerGesture>()
+                .add_systems(Update, claim_drag_for_brush);
+            app.world_mut().write_message(PointerGesture {
+                kind: PointerGestureKind::DragStart,
+                delta: Vec2::new(10.0, 0.0),
+                board: Some(board),
+                coarse: true,
+            });
+            app.update();
+            *app.world().resource::<DragOwner>()
+        };
+        assert_eq!(claim(false), DragOwner::Brush);
+        assert_eq!(claim(true), DragOwner::Camera);
     }
 }

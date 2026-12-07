@@ -20,11 +20,13 @@
 //! and the backend brings its own pixels; an image made in memory is sent as
 //! pixels; an image loaded by path without a key is hidden.
 //!
+//! The web applier replays frames that `tests/scene_baseline/draw_list.rs`
+//! drains into `web/test/fixtures/draw_list`, and must end on the same model.
+//!
 //! Left for later: as in Bevy, atlas layouts are read when a sprite changes,
-//! not when they do; and the wasm export is tested from Rust only, until a JS
-//! applier has a fixture.
+//! not when they do.
 
-use crate::core::view::{ViewTransform, Viewport};
+use crate::core::view::{Prescale, PrescaledTarget, ViewTransform, Viewport, canvas_origin};
 use crate::textures::{KeyedTextures, TextureKey};
 use bevy::asset::AssetEventSystems;
 use bevy::camera::visibility::VisibilitySystems;
@@ -54,6 +56,7 @@ impl Plugin for DrawListPlugin {
         app.init_resource::<DrawList>()
             .init_resource::<ViewTransform>()
             .init_resource::<Viewport>()
+            .init_resource::<Prescale>()
             .init_resource::<ClearColor>()
             .add_observer(remove_node)
             .configure_sets(
@@ -98,6 +101,22 @@ pub struct TextureId(pub u32);
 impl TextureId {
     /// One white texel, never registered.
     pub const WHITE: Self = Self(0);
+
+    /// The id `key`'s sheet always has, whatever was drawn first. Each is
+    /// set here, so reordering [`TextureKey::ALL`] renumbers nothing. Images
+    /// made in memory take the ids after the sheets' (see [`Self::SHEETS`]).
+    pub const fn keyed(key: TextureKey) -> Self {
+        match key {
+            TextureKey::Tiles => Self(1),
+            TextureKey::Units => Self(2),
+            TextureKey::UnitsSpent => Self(3),
+            TextureKey::Ui => Self(4),
+        }
+    }
+
+    /// How many ids the sheets keep, from 1: the highest of
+    /// [`Self::keyed`].
+    pub const SHEETS: u32 = 4;
 
     fn index(self) -> usize {
         self.0 as usize - 1
@@ -283,17 +302,68 @@ impl From<ImageFilterMode> for TextureFilter {
     }
 }
 
-/// Where the board sits on the canvas.
+/// Where the board sits on the canvas, in the canvas's device pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 pub struct DrawView {
-    /// Logical pixels from the canvas's top left to world (0, 0).
-    pub origin: [f32; 2],
-    /// Logical pixels per world unit.
+    /// Device pixels from the canvas's top left to world (0, 0): whole, so
+    /// texels land on pixels as they do in Bevy.
+    pub origin: [i32; 2],
+    /// Device pixels per world unit.
     pub scale: f32,
-    /// Device pixels per logical pixel.
-    pub scale_factor: f32,
+    /// Where the board is drawn first when it is resampled, then filtered
+    /// onto the canvas in linear light (see [`Prescale`]); absent, it is
+    /// drawn straight onto the canvas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub prescaled: Option<DrawTarget>,
+}
+
+impl DrawView {
+    /// The board as `view` places it on `viewport`, drawn into the target
+    /// `prescale` asks for: the very target Bevy draws into.
+    pub fn new(view: &ViewTransform, viewport: &Viewport, prescale: Prescale) -> Self {
+        let origin = canvas_origin(view, viewport);
+        Self {
+            origin: [origin.x as i32, origin.y as i32],
+            scale: view.scale * viewport.scale_factor,
+            prescaled: (prescale.target(view, viewport))
+                .map(|target| DrawTarget::new(target, prescale)),
+        }
+    }
+}
+
+/// A target of its own a resampled board is drawn into: see
+/// [`PrescaledTarget`], which this is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+pub struct DrawTarget {
+    /// The target's size in its pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Target pixels per world unit.
+    pub scale: f32,
+    /// Target pixels from its top left to world (0, 0), y down: whole.
+    pub origin: [i32; 2],
+    /// Target pixels per canvas device pixel.
+    pub ratio: f32,
+    /// Canvas device pixels from the canvas's top left to the target's.
+    pub offset: [f32; 2],
+}
+
+impl DrawTarget {
+    fn new(target: PrescaledTarget, prescale: Prescale) -> Self {
+        Self {
+            width: target.size.x,
+            height: target.size.y,
+            scale: prescale.0 as f32,
+            origin: [target.origin.x as i32, target.origin.y as i32],
+            ratio: target.ratio,
+            offset: target.offset.to_array(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -397,8 +467,10 @@ pub struct DrawList {
     drained: Vec<NodeId>,
     changes: Vec<DrawChange>,
     drained_changes: Vec<DrawChange>,
-    /// Texture id `n` is `textures[n - 1]`.
-    textures: Vec<Texture>,
+    /// Texture id `n` is `textures[n - 1]`: the keyed sheets first, each at
+    /// its own place whether drawn yet or not (see [`TextureId::keyed`]),
+    /// then the images made in memory.
+    textures: Vec<Option<Texture>>,
     by_image: HashMap<AssetId<Image>, TextureId>,
     default_filter: TextureFilter,
     view: Option<DrawView>,
@@ -440,6 +512,11 @@ impl DrawList {
 
     /// Makes the next drain a [`DrawChange::Reset`] and the whole scene as
     /// last brought up to date, for a backend that lost what came before.
+    ///
+    /// The page asks for none: Pixi keeps every texture's source, and loads
+    /// them again itself after a lost context. It is kept for a backend that
+    /// cannot, and the web applier's fixture is recorded from one, so the
+    /// applier is held to a whole scene arriving over one it holds.
     pub fn request_snapshot(&mut self) {
         self.snapshot = true;
     }
@@ -456,7 +533,7 @@ impl DrawList {
     fn fill_snapshot(&mut self) {
         self.changes.clear();
         self.changes.push(DrawChange::Reset);
-        let registrations = self.textures.iter().filter_map(|t| t.registration.clone());
+        let registrations = (self.textures.iter().flatten()).filter_map(|t| t.registration.clone());
         self.changes.extend(registrations);
         self.changes.extend(self.view.map(DrawChange::View));
         self.changes.extend(self.globals.map(DrawChange::Globals));
@@ -499,6 +576,13 @@ impl DrawList {
         if held {
             return;
         }
+        self.rewrite(id, node);
+    }
+
+    /// Write `node` even when the backend holds it as it is, because what it
+    /// draws from has changed under it.
+    fn rewrite(&mut self, id: NodeId, node: DrawNode) {
+        let i = id.index();
         self.nodes[i] = node;
         if !std::mem::replace(&mut self.dirty[i], true) {
             self.changed.push(id);
@@ -527,12 +611,31 @@ impl DrawList {
                     self.warn_once("an image loaded by path rather than by key");
                     return None;
                 }
-                self.textures.push(Texture {
+                let texture = Texture {
                     image,
                     key,
                     registration: None,
-                });
-                let id = TextureId(self.textures.len() as u32);
+                };
+                // The sheets' places are kept for them, so an id does not
+                // hang on which sprite happened to be drawn first.
+                let sheets = TextureId::SHEETS as usize;
+                if self.textures.len() < sheets {
+                    self.textures.resize_with(sheets, || None);
+                }
+                let id = match key {
+                    Some(key) => TextureId::keyed(key),
+                    None => {
+                        self.textures.push(None);
+                        TextureId(self.textures.len() as u32)
+                    }
+                };
+                // A sheet's image is set once. Were another to take its id,
+                // the old image going would take the id from the new one.
+                debug_assert!(
+                    (self.textures[id.index()].as_ref()).is_none_or(|held| held.image == image),
+                    "the {key:?} sheet's id already holds another image",
+                );
+                self.textures[id.index()] = Some(texture);
                 self.by_image.insert(image, id);
                 id
             }
@@ -542,19 +645,32 @@ impl DrawList {
 
     /// Registers `id` unless the backend holds it; false while it cannot.
     fn send_texture(&mut self, id: TextureId, sources: &TextureSources) -> bool {
-        if self.textures[id.index()].registration.is_some() {
+        if self.entry(id).registration.is_some() {
             return true;
         }
         let Some(change) = self.texture_change(id, sources) else {
             return false;
         };
         self.changes.push(change.clone());
-        self.textures[id.index()].registration = Some(change);
+        self.entry_mut(id).registration = Some(change);
         true
     }
 
+    /// The texture handed out as `id`.
+    fn entry(&self, id: TextureId) -> &Texture {
+        self.textures[id.index()]
+            .as_ref()
+            .expect("an id handed out has its texture")
+    }
+
+    fn entry_mut(&mut self, id: TextureId) -> &mut Texture {
+        self.textures[id.index()]
+            .as_mut()
+            .expect("an id handed out has its texture")
+    }
+
     fn texture_change(&mut self, id: TextureId, sources: &TextureSources) -> Option<DrawChange> {
-        let texture = &self.textures[id.index()];
+        let texture = self.entry(id);
         let (image, key) = (sources.images.get(texture.image), texture.key);
         let Some(image) = image else {
             // A sheet still loading is not worth a warning.
@@ -598,7 +714,9 @@ impl DrawList {
     }
 
     /// Follows an image as it appears, changes and goes. Returns the image
-    /// when the nodes drawing it must be written again.
+    /// when the nodes drawing it must be written again: as it comes to be
+    /// drawn or stops, and as a made image is remade at another size, which
+    /// a backend places each node by.
     fn image_event(
         &mut self,
         event: &AssetEvent<Image>,
@@ -612,8 +730,9 @@ impl DrawList {
             return None;
         };
         let &texture = self.by_image.get(&id)?;
-        let entry = &self.textures[texture.index()];
+        let entry = self.entry(texture);
         let (sent, made) = (entry.registration.is_some(), entry.key.is_none());
+        let sent_size = pixel_size(entry.registration.as_ref());
         let change = match event {
             AssetEvent::Removed { .. } => None,
             AssetEvent::Modified { .. } if made => self.texture_change(texture, sources),
@@ -625,9 +744,12 @@ impl DrawList {
             None if sent => self.changes.push(DrawChange::TextureRemove { id: texture }),
             None => return None,
         }
+        let resized = sent_size
+            .zip(pixel_size(change.as_ref()))
+            .is_some_and(|(before, after)| before != after);
         let now = change.is_some();
-        self.textures[texture.index()].registration = change;
-        (now != sent).then_some(id)
+        self.entry_mut(texture).registration = change;
+        (now != sent || resized).then_some(id)
     }
 
     fn node(
@@ -727,6 +849,14 @@ impl DrawList {
     }
 }
 
+/// The size of a made image as it was sent.
+fn pixel_size(change: Option<&DrawChange>) -> Option<(u32, u32)> {
+    match change? {
+        DrawChange::TexturePixels { width, height, .. } => Some((*width, *height)),
+        _ => None,
+    }
+}
+
 /// A sprite without every part a node is made from leaves the list until it
 /// has them again.
 fn remove_node(
@@ -748,6 +878,7 @@ struct TextureSources<'w> {
 struct Board<'w> {
     view: Res<'w, ViewTransform>,
     viewport: Res<'w, Viewport>,
+    prescale: Res<'w, Prescale>,
     clear_color: Res<'w, ClearColor>,
 }
 
@@ -786,13 +917,7 @@ fn update_draw_list(
         .filter_map(|event| list.image_event(event, &sources))
         .collect();
 
-    let current = DrawView {
-        origin: (board.view)
-            .world_to_viewport(&board.viewport, Vec2::ZERO)
-            .to_array(),
-        scale: board.view.scale,
-        scale_factor: board.viewport.scale_factor,
-    };
+    let current = DrawView::new(&board.view, &board.viewport, *board.prescale);
     if list.view != Some(current) {
         list.view = Some(current);
         list.changes.push(DrawChange::View(current));
@@ -805,20 +930,24 @@ fn update_draw_list(
         list.changes.push(DrawChange::Globals(current));
     }
 
-    let mut write = |(entity, sprite, anchor, global, visibility): NodeItem| {
+    let mut write = |(entity, sprite, anchor, global, visibility): NodeItem, again: bool| {
         let id = list.id(entity).unwrap_or_else(|| list.add(entity));
         let node = list.node((sprite, anchor, global, visibility), &sources);
-        list.write(id, node);
+        if again {
+            list.rewrite(id, node);
+        } else {
+            list.write(id, node);
+        }
     };
     if everything {
-        all.iter().for_each(write);
+        all.iter().for_each(|item| write(item, false));
         return;
     }
-    changed.iter().for_each(&mut write);
+    changed.iter().for_each(|item| write(item, false));
     if !stale.is_empty() {
         (all.iter())
             .filter(|(_, sprite, ..)| stale.contains(&sprite.image.id()))
-            .for_each(write);
+            .for_each(|item| write(item, true));
     }
 }
 
@@ -1303,6 +1432,37 @@ mod tests {
         images.insert(&handle, image).unwrap();
     }
 
+    /// The id the first image made in memory is given, after the sheets'.
+    const MADE: TextureId = TextureId(1 + TextureId::SHEETS);
+
+    #[test]
+    fn the_sheets_ids_are_one_each_and_fill_their_range() {
+        let mut ids: Vec<u32> = TextureKey::ALL.map(|key| TextureId::keyed(key).0).into();
+        ids.sort();
+        let all: Vec<u32> = (1..=TextureId::SHEETS).collect();
+        assert_eq!(ids, all);
+    }
+
+    #[test]
+    fn a_sheets_id_is_its_own_whatever_is_drawn_first() {
+        let mut app = app();
+        reserve_keyed(&mut app);
+        for key in [TextureKey::Ui, TextureKey::Tiles] {
+            make_keyed(&mut app, key);
+            let image = keyed(&app, key);
+            app.world_mut().spawn(Sprite::from_image(image));
+        }
+        let mut sent = textures(&drain(&mut app));
+        sent.sort();
+        assert_eq!(
+            sent,
+            [
+                (1, "textures/tiles.png".to_string()),
+                (4, "textures/ui.png".to_string())
+            ]
+        );
+    }
+
     #[test]
     fn a_sheet_is_sent_by_key_once_its_image_exists() {
         let mut app = app();
@@ -1316,7 +1476,7 @@ mod tests {
         make_keyed(&mut app, TextureKey::Units);
         let made = drain(&mut app);
         let key = DrawChange::TextureKey {
-            id: TextureId(1),
+            id: TextureId::keyed(TextureKey::Units),
             key: TextureKey::Units,
             filter: TextureFilter::Nearest,
         };
@@ -1324,7 +1484,7 @@ mod tests {
         let node = made.upserts[0].1;
         assert_eq!(
             (node.texture, node.flags),
-            (TextureId(1), DrawFlags::VISIBLE)
+            (TextureId::keyed(TextureKey::Units), DrawFlags::VISIBLE)
         );
 
         // Its pixels are the backend's, so a change to them sends nothing.
@@ -1333,7 +1493,10 @@ mod tests {
         images.get_mut(&units).unwrap().data = Some(vec![9; 4]);
         let next = drain(&mut app);
         assert_eq!(textures(&next), []);
-        assert_eq!(next.upserts[0].1.texture, TextureId(1));
+        assert_eq!(
+            next.upserts[0].1.texture,
+            TextureId::keyed(TextureKey::Units)
+        );
     }
 
     /// Loads a manifest as one white texel.
@@ -1414,20 +1577,48 @@ mod tests {
         app.world_mut().spawn(Sprite::from_image(handle.clone()));
         let sent = drain(&mut app);
         let pixels = DrawChange::TexturePixels {
-            id: TextureId(1),
+            id: MADE,
             width: 1,
             height: 2,
             filter: TextureFilter::Linear,
             rgba8: Arc::from([1, 2, 3, 4, 5, 6, 7, 8]),
         };
         assert!(sent.changes.contains(&pixels));
-        assert_eq!(sent.upserts[0].1.texture, TextureId(1));
+        assert_eq!(sent.upserts[0].1.texture, MADE);
 
-        // Remade in place, it is sent again under its id.
+        // Remade in place, it is sent again under its id, and the node
+        // drawing it is as it was.
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         images.get_mut(&handle).unwrap().data = Some(vec![9; 8]);
         let next = drain(&mut app);
-        assert_eq!(textures(&next), [(1, format!("{:?}", vec![9u8; 8]))]);
+        assert_eq!(textures(&next), [(MADE.0, format!("{:?}", vec![9u8; 8]))]);
+        assert_eq!(next.upserts, []);
+
+        // Remade at another size, the node is written again too: a backend
+        // places it by the image's size.
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        images
+            .insert(
+                &handle,
+                Image::new(
+                    Extent3d {
+                        width: 2,
+                        height: 2,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    vec![5; 16],
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::default(),
+                ),
+            )
+            .unwrap();
+        let resized = drain(&mut app);
+        assert_eq!(
+            textures(&resized),
+            [(MADE.0, format!("{:?}", vec![5u8; 16]))]
+        );
+        assert_eq!(ids(&resized), [0]);
     }
 
     /// One texel of `format`.
@@ -1458,21 +1649,15 @@ mod tests {
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         images.insert(&handle, image).unwrap();
         let made = drain(&mut app);
-        assert_eq!(textures(&made), [(1, format!("{:?}", vec![7u8; 4]))]);
+        assert_eq!(textures(&made), [(MADE.0, format!("{:?}", vec![7u8; 4]))]);
         let node = made.upserts[0].1;
-        assert_eq!(
-            (node.texture, node.flags),
-            (TextureId(1), DrawFlags::VISIBLE)
-        );
+        assert_eq!((node.texture, node.flags), (MADE, DrawFlags::VISIBLE));
 
         app.world_mut()
             .resource_mut::<Assets<Image>>()
             .remove(&handle);
         let gone = drain(&mut app);
-        assert_eq!(
-            gone.changes,
-            [DrawChange::TextureRemove { id: TextureId(1) }]
-        );
+        assert_eq!(gone.changes, [DrawChange::TextureRemove { id: MADE }]);
         let node = gone.upserts[0].1;
         assert_eq!(
             (node.texture, node.flags),
@@ -1519,18 +1704,21 @@ mod tests {
         app.world_mut().spawn(Sprite::default());
         app.insert_resource(Viewport::from_physical(200, 100, 2.0));
         let first = drain(&mut app);
+        // In device pixels: the canvas is 200 across, and 2 logical pixels
+        // per world unit are 4 device pixels.
         let view = DrawView {
-            origin: [50.0, 25.0],
-            scale: crate::core::view::DEFAULT_CAMERA_SCALE,
-            scale_factor: 2.0,
+            origin: [100, 50],
+            scale: 4.0,
+            prescaled: None,
         };
+        assert_eq!(crate::core::view::DEFAULT_CAMERA_SCALE, 2.0);
         assert!(first.changes.contains(&DrawChange::View(view)));
         assert!(matches!(first.changes[..], [_, DrawChange::Globals(_)]));
 
         app.world_mut().resource_mut::<ViewTransform>().center = Vec2::new(5.0, 5.0);
         let panned = drain(&mut app);
         let view = DrawView {
-            origin: [40.0, 35.0],
+            origin: [80, 70],
             ..view
         };
         assert_eq!(panned.changes, [DrawChange::View(view)]);
@@ -1542,6 +1730,77 @@ mod tests {
             clear_color: [0.0, 0.0, 0.0, 1.0],
         };
         assert_eq!(cleared.changes, [DrawChange::Globals(globals)]);
+
+        app.insert_resource(Prescale(1));
+        let prescaled = drain(&mut app);
+        // A target pixel per world unit, a quarter of a device pixel's: world
+        // (0, 0) at (20, 17.5) target pixels, rounded up to the whole (20,
+        // 18), so the target starts half a pixel above the canvas.
+        let view = DrawView {
+            prescaled: Some(DrawTarget {
+                width: 50,
+                height: 26,
+                scale: 1.0,
+                origin: [20, 18],
+                ratio: 0.25,
+                offset: [0.0, -2.0],
+            }),
+            ..view
+        };
+        assert_eq!(prescaled.changes, [DrawChange::View(view)]);
+    }
+
+    /// A renderer outside Bevy draws a resampled board into the very target
+    /// Bevy's sharp view draws into, at a fractional pixel ratio where the
+    /// camera rests between device pixels.
+    #[test]
+    fn a_resampled_board_is_sent_the_target_bevy_draws_into() {
+        let mut app = app();
+        let viewport = Viewport::from_physical(919, 600, 1.25);
+        let view = ViewTransform {
+            center: Vec2::new(-0.3, 0.7),
+            scale: 1.53 / 1.25,
+        };
+        let prescale = Prescale::for_scale(view.scale, &viewport);
+        assert_eq!(prescale, Prescale(1));
+        app.insert_resource(viewport)
+            .insert_resource(view)
+            .insert_resource(prescale);
+        let sent = drain(&mut app)
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                DrawChange::View(view) => Some(*view),
+                _ => None,
+            })
+            .expect("a view is sent");
+
+        let bevy = prescale.target(&view, &viewport).unwrap();
+        let target = sent.prescaled.expect("a target");
+        assert_eq!([target.width, target.height], bevy.size.to_array());
+        assert_eq!(target.origin.map(|at| at as f32), bevy.origin.to_array());
+        assert_eq!(target.offset, bevy.offset.to_array());
+        assert_eq!(target.ratio, bevy.ratio);
+        assert_eq!(target.scale, 1.0);
+        // World (0, 0), 459.96 and 301.07 device pixels in, is the whole
+        // pixel (460, 301) the camera snaps to.
+        assert_eq!(sent.origin, [460, 301]);
+        assert!((sent.scale - 1.53).abs() < 1e-6);
+        // The target covers the canvas, a texel to a target pixel. Its right
+        // edge falls on 301 + 459 / 1.53 = 601 target pixels exactly, which
+        // f32 rounds just under and f64 just over: worked out apart, the web
+        // made a target 602 wide where Bevy's is 601.
+        assert_eq!(
+            target,
+            DrawTarget {
+                width: 601,
+                height: 393,
+                scale: 1.0,
+                origin: [301, 197],
+                ratio: target.ratio,
+                offset: target.offset,
+            }
+        );
     }
 
     #[test]
@@ -1550,9 +1809,9 @@ mod tests {
         for (images, expected) in [
             (
                 ImagePlugin::default_linear(),
-                [Nearest, Nearest, Nearest, Linear],
+                [Nearest, Nearest, Nearest, Nearest, Linear],
             ),
-            (ImagePlugin::default_nearest(), [Nearest; 4]),
+            (ImagePlugin::default_nearest(), [Nearest; 5]),
         ] {
             let mut app = app_with(images);
             reserve_keyed(&mut app);

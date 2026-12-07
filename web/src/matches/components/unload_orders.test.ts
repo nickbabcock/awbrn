@@ -50,7 +50,7 @@ describe("aimAnnouncement", () => {
   it("says where the cargo lands and what the tile gives it", () => {
     expect(
       aimAnnouncement(infantry, { row: 0, x: 12, y: 9, terrainName: "Plain", defenseStars: 1 }),
-    ).toBe("Infantry to 12, 9, Plain, 1 star");
+    ).toBe("Infantry to 13, 10, Plain, 1 star");
   });
 });
 

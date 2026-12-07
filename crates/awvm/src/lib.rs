@@ -83,7 +83,7 @@ pub mod prelude {
     pub use crate::random::{Entropy, Luck, RandomError, RandomTape, RandomToken, Recording};
     pub use crate::ruleset::{CommanderKind, Terrain, UnitKind, WeatherKind};
     pub use crate::semantic::{
-        AwbwVisibility, Observation, ObservedEvent, ObservedTransition, ObservedUnit,
+        Audience, AwbwVisibility, Observation, ObservedEvent, ObservedTransition, ObservedUnit,
         ObservedUnitRef, PlayerId, Pos, State, TeamId, TerrainId, Unit, UnitId, UnitKindId,
         Visibility, observe, observe_events, observe_transition,
     };

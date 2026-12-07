@@ -1,0 +1,560 @@
+import { useAnnounce } from "@astryxdesign/core/hooks";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useGameStore } from "#/engine/store.ts";
+import { formatScale } from "#/matches/components/BoardControls.tsx";
+import {
+  cursorWords,
+  isSaidByBoard,
+  letGoWords,
+  playbackWords,
+  readerName,
+  refusalWords,
+  scaleWords,
+  seenActionWords,
+  selectionWords,
+  touchAimWords,
+  turnChangeWords,
+  turnWords,
+} from "#/matches/components/board_announcements.ts";
+import {
+  hearMoment,
+  momentWords,
+  NOTHING_HEARD,
+  REPLAY_SETTLE_MS,
+  type MomentEvent,
+  type MomentPosition,
+  type MomentVoice,
+} from "#/matches/components/moment_announcer.ts";
+import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
+import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
+import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import type { LineReader, LogLine } from "#/matches/log_line.ts";
+import { restingScale } from "#/matches/components/board_motion.ts";
+import { ZoomNews } from "#/matches/components/zoom_news.ts";
+
+/**
+ * What every board says that it only draws: a zoom once it settles, a tile
+ * it would not send a unit to, and the tile the keyboard's cursor rests on.
+ * The page says the turns.
+ *
+ * What each has said is forgotten when the store is reset for the next
+ * board, so the next board's first news is not taken for old news.
+ */
+export function BoardAnnouncer({ yourSeat = null }: { yourSeat?: number | null }) {
+  useSettledScale();
+  useRefusals();
+  useCursor(yourSeat);
+  useKeyedSelection(yourSeat);
+  useSteppingBack(yourSeat);
+  return null;
+}
+
+/**
+ * How long after a key the board answers with a unit picked up for that key
+ * to have picked it up.
+ */
+const PICK_UP_MS = 600;
+
+/**
+ * A unit the keyboard picks up, said with the reach the board draws for it.
+ * A press on the board lights the same reach and the pointer is on the unit;
+ * a key's pick-up is otherwise silent, the cursor having said the tile when
+ * it got there. Reading a unit that is not the viewer's to command now shows
+ * the same reach, and is said the same way, named by whose it is.
+ */
+function useKeyedSelection(yourSeat: number | null) {
+  const inspected = useGameStore((state) => state.inspectedUnit);
+  const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
+  const askedAt = useRef(-Infinity);
+  const previous = useRef(inspected);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isBoard(event.target) && (event.key === "Enter" || event.key === " ")) {
+        askedAt.current = performance.now();
+      }
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = inspected;
+    if (inspected === null || performance.now() - askedAt.current > PICK_UP_MS) return;
+    // The same unit read again, its reach redrawn, was not picked up.
+    if (
+      before !== null &&
+      before.unit === inspected.unit &&
+      before.factionCode === inspected.factionCode
+    ) {
+      return;
+    }
+    askedAt.current = -Infinity;
+    announce(selectionWords(inspected, owner(inspected)));
+  }, [announce, inspected]);
+}
+
+/**
+ * A step back, said: Escape, Back or the close key putting the orders away,
+ * and Escape letting the unit go. Both are otherwise silent, and the orders
+ * closing takes the keyboard back to the board without a word. The engine
+ * says which were a step back: an order chosen closes the orders and lets
+ * its unit go once it has acted, and says itself.
+ */
+function useSteppingBack(yourSeat: number | null) {
+  const stepBacks = useGameStore((state) => state.stepBacks);
+  const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
+  const said = useRef(stepBacks);
+  useEffect(() => {
+    const before = said.current;
+    said.current = stepBacks;
+    // Both are said when one report brings both.
+    const ordersClosed = stepBacks.orders !== before.orders;
+    const letGo = stepBacks.units === before.units ? null : stepBacks.letGo;
+    if (!ordersClosed && letGo === null) return;
+    announce(letGoWords(ordersClosed, letGo && { unit: letGo.unit, army: owner(letGo) }));
+  }, [announce, stepBacks]);
+}
+
+/**
+ * The scale once a zoom has settled. The readout redraws every frame of a
+ * pinch; saying each one would read out every frame. Only a zoom the viewer
+ * chose is said: the board also changes scale on its own, to frame its
+ * opening, to fit a screen whose pixel density changed, or to make tiles big
+ * enough for a finger, and none of those is news to the person who did
+ * nothing. The engine reports both whether the camera rests and who chose
+ * its scale; this hears only of the rests.
+ */
+function useSettledScale() {
+  const hasView = useGameStore((state) => state.boardView !== null);
+  const rest = useGameStore(useShallow((state) => restingScale(state.boardView)));
+  const announce = useAnnounce({ hasReplace: true });
+  const [news] = useState(() => new ZoomNews());
+  useEffect(() => {
+    const said = hasView ? (rest === null ? null : news.see(rest)) : news.see(null);
+    if (said !== null) announce(scaleWords(formatScale(said)));
+  }, [announce, news, hasView, rest]);
+}
+
+function useRefusals() {
+  const refusal = useGameStore((state) => state.refusal);
+  const announce = useAnnounce({ hasReplace: true });
+  const said = useRef(refusal?.count ?? 0);
+  useEffect(() => {
+    if (refusal === null) {
+      said.current = 0;
+      return;
+    }
+    if (refusal.count === said.current) return;
+    said.current = refusal.count;
+    announce(refusalWords(refusal));
+  }, [announce, refusal]);
+}
+
+/**
+ * The codes of the keys that move the board's cursor or answer the tile it is
+ * on, by where the key is, as the engine reads them.
+ */
+const CURSOR_CODES = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "Numpad8",
+  "Numpad2",
+  "Numpad4",
+  "Numpad6",
+  "KeyE",
+  "KeyQ",
+  "Enter",
+  "NumpadEnter",
+  "Space",
+]);
+
+/** Keys held with another, which neither move the cursor nor the board. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
+
+/** How long the keyboard's cursor rests on a tile before the tile is said. */
+const CURSOR_SETTLE_MS = 200;
+
+/** How far a finger may travel on the board and still have tapped it. */
+const TAP_SLOP_PX = 10;
+
+/**
+ * The tile the keyboard's cursor rests on, while the board has the keyboard,
+ * and the tile a finger taps, which is the cursor on a phone. A mouse's tile
+ * is not said: the hand on the mouse can see it.
+ */
+function useCursor(yourSeat: number | null) {
+  const tile = useGameStore((state) => state.hoveredTile);
+  const announce = useAnnounce({ hasReplace: true });
+  const owner = useEffectEvent((unit: InspectedUnitReadout) => readerName(unit, yourSeat));
+  const isKeyed = useRef(false);
+  /** When Enter or Space was last pressed on the board. */
+  const pressedAt = useRef(-Infinity);
+  /** What the board had open, held, refused and played as that key came down. */
+  const pressedOn = useRef<readonly unknown[]>([]);
+  useEffect(() => {
+    // The finger down on the board, while it stays one tap, and what the
+    // board had open and had played when it came down.
+    let press: {
+      id: number;
+      x: number;
+      y: number;
+      orders: unknown;
+      build: unknown;
+      aim: unknown;
+      held: unknown;
+      moments: number;
+    } | null = null;
+    let timer: number | undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBoard(event.target)) return;
+      // A zoom moves the board under a resting mouse, and the tile under it
+      // with it; only a key that moves the cursor makes its tile the keyboard's.
+      if (!MODIFIERS.has(event.key)) isKeyed.current = CURSOR_CODES.has(event.code);
+      if (event.key === "Enter" || event.key === " ") {
+        pressedAt.current = performance.now();
+        pressedOn.current = boardAnswers();
+      }
+    };
+    const onPointer = () => (isKeyed.current = false);
+    const onDown = (event: PointerEvent) => {
+      onPointer();
+      window.clearTimeout(timer);
+      // A second finger makes a pinch of it.
+      const state = useGameStore.getState();
+      press =
+        event.pointerType !== "mouse" && press === null && isBoard(event.target)
+          ? {
+              id: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              orders: state.unitActions,
+              build: state.productionOptions,
+              aim: state.attackPreview,
+              held: state.inspectedUnit,
+              moments: state.momentCount,
+            }
+          : null;
+    };
+    const onMove = (event: PointerEvent) => {
+      onPointer();
+      if (
+        press?.id === event.pointerId &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) > TAP_SLOP_PX
+      ) {
+        press = null;
+      }
+    };
+    // A tap says its tile once the board has taken it, as a key's arrival
+    // does, unless the tap did more than point. A tap the board refused says
+    // why, with the tile. One that opened orders or a factory's list is said
+    // by the window it opened. One made with orders open, or with an aim
+    // taken, answered them: it fired, aimed a drop or put them away, and is
+    // said by the action, or by the orders. Its tile, read before the action
+    // landed, would be said after it, out of date. A tap that takes an aim
+    // says the tile and that a second tap there fires; one that picks a unit
+    // up says the unit and its reach.
+    const onUp = (event: PointerEvent) => {
+      if (press?.id !== event.pointerId) return;
+      const down = press;
+      press = null;
+      const refused = useGameStore.getState().refusal?.count ?? 0;
+      timer = window.setTimeout(() => {
+        const state = useGameStore.getState();
+        const opened =
+          (state.unitActions !== null && state.unitActions !== down.orders) ||
+          (state.productionOptions !== null && state.productionOptions !== down.build) ||
+          document.activeElement?.closest('[role="dialog"]') != null;
+        const aim = state.attackPreview;
+        const isAiming = aim !== null && aim !== down.aim;
+        if (
+          (!isAiming && (down.orders !== null || down.aim !== null)) ||
+          state.hoveredTile === null ||
+          (state.refusal?.count ?? 0) !== refused ||
+          opened ||
+          state.momentCount !== down.moments
+        ) {
+          return;
+        }
+        // A tap that picks a unit up says it as a key's pick-up does.
+        const picked = state.inspectedUnit;
+        if (!isAiming && picked !== null && picked !== down.held) {
+          announce(selectionWords(picked, owner(picked)));
+          return;
+        }
+        const words = cursorWords(state.hoveredTile);
+        announce(isAiming ? touchAimWords(words) : words);
+      }, CURSOR_SETTLE_MS);
+    };
+    const onCancel = () => (press = null);
+    window.addEventListener("keydown", onKey, { capture: true });
+    window.addEventListener("pointermove", onMove, { capture: true });
+    window.addEventListener("pointerdown", onDown, { capture: true });
+    window.addEventListener("pointerup", onUp, { capture: true });
+    window.addEventListener("pointercancel", onCancel, { capture: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", onKey, { capture: true });
+      window.removeEventListener("pointermove", onMove, { capture: true });
+      window.removeEventListener("pointerdown", onDown, { capture: true });
+      window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("pointercancel", onCancel, { capture: true });
+    };
+  }, [announce]);
+  // The tile the keyboard's cursor came to, kept from the moment it arrives,
+  // so a tile that changes under a resting cursor is not said again: a unit
+  // arriving there says itself as an action, and the cursor would say over
+  // it. A tile that changes before the cursor has settled is left to the
+  // action too.
+  const arrived = useRef<HoveredTile | null>(null);
+  useEffect(() => {
+    if (tile === null || !isKeyed.current || !isBoard(document.activeElement)) {
+      arrived.current = null;
+      return;
+    }
+    const at = arrived.current;
+    if (at !== null && at.x === tile.x && at.y === tile.y) return;
+    arrived.current = tile;
+  }, [tile]);
+  useEffect(() => {
+    if (tile === null || arrived.current !== tile) return;
+    // A key that acted on the tile before its line was said, as Enter picking
+    // up a unit, is answered by what it did: the tile is not said after it.
+    // One that did nothing there, as Enter on an empty plain, leaves it said.
+    const since = performance.now();
+    let timer: number | undefined;
+    const settle = () => {
+      const pressed = pressedAt.current;
+      if (pressed >= since) {
+        if (isAnswered(pressedOn.current)) return;
+        // A key pressed late in the wait may not be answered yet: it gets the
+        // same wait from its own press before the tile is said.
+        const left = pressed + CURSOR_SETTLE_MS - performance.now();
+        if (left > 0) {
+          timer = window.setTimeout(settle, left);
+          return;
+        }
+      }
+      const shown = useGameStore.getState().hoveredTile;
+      if (shown === tile && isKeyed.current && isBoard(document.activeElement)) {
+        announce(cursorWords(tile));
+      }
+    };
+    timer = window.setTimeout(settle, CURSOR_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [announce, tile]);
+}
+
+/** What the board has open, held, refused and played, as the store holds each. */
+function boardAnswers(): readonly unknown[] {
+  const state = useGameStore.getState();
+  return [
+    state.unitActions,
+    state.productionOptions,
+    state.attackPreview,
+    state.inspectedUnit,
+    state.refusal,
+    state.momentCount,
+    state.stepBacks,
+  ];
+}
+
+/** Whether the board has answered a key since `before` was read from it. */
+function isAnswered(before: readonly unknown[]): boolean {
+  return boardAnswers().some((answer, index) => answer !== before[index]);
+}
+
+/** Whether this is the board's canvas. */
+function isBoard(target: EventTarget | null): boolean {
+  return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
+}
+
+/**
+ * Whose turn it is now. `key` changes when the turn passes, and only then;
+ * `scope` is the match, so another match's opening is not a turn passing.
+ */
+export interface TurnNow {
+  key: string;
+  scope: string;
+  day: number;
+  name: string;
+  isViewer: boolean;
+}
+
+/**
+ * How long a turn change holds still before it is said. The match sends the
+ * new seat and the new day apart; saying the first would name the wrong day.
+ */
+const TURN_SETTLE_MS = 250;
+
+/**
+ * Says each turn change of a live match. The turn the page opened on is in
+ * its heading already, so only a change is said.
+ * One that passes while the viewer reads is followed quietly
+ * ({@link turnChangeWords}), as of the render it changed in.
+ */
+export function useTurnAnnouncer(turn: TurnNow | null, isReviewing = false): void {
+  const announce = useAnnounce({ hasReplace: true });
+  const said = useRef<TurnNow | null>(null);
+  const key = turn?.key ?? null;
+  const latest = useRef(turn);
+  latest.current = turn;
+  const scope = turn?.scope ?? null;
+  const wasReviewing = useEffectEvent(() => isReviewing);
+  useEffect(() => {
+    if (key === null) return;
+    const isQuiet = wasReviewing();
+    const timer = window.setTimeout(() => {
+      const now = latest.current;
+      if (now === null) return;
+      const words = turnChangeWords(said.current, now, isQuiet);
+      said.current = now;
+      if (words !== null) announce(words);
+    }, TURN_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [announce, key, scope]);
+}
+
+/**
+ * The way back from a review takes the keyboard to the board when the key
+ * that held it went with the review. The session says the return (`sayReview`).
+ */
+export function useBackToLive(isReviewing: boolean, focusBoard: () => void) {
+  const was = useRef(isReviewing);
+  const onReturn = useEffectEvent(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body) focusBoard();
+  });
+  useEffect(() => {
+    const wasReviewing = was.current;
+    was.current = isReviewing;
+    if (wasReviewing && !isReviewing) onReturn();
+  }, [isReviewing]);
+}
+
+/**
+ * Says each action of a live match as it lands, the viewer's own included: a
+ * Wait chosen from the menu otherwise ends in silence, as the board only
+ * draws it. Returns the sayer, for the page that hears the match.
+ */
+export function useSeenActionAnnouncer(): (
+  line: LogLine | null,
+  actor: string | null,
+  outcome: SeenOutcome | null,
+  isBoardPlaying: boolean,
+  reader: LineReader,
+) => void {
+  const announce = useAnnounce({ hasReplace: true });
+  return useCallback(
+    (
+      line: LogLine | null,
+      actor: string | null,
+      outcome: SeenOutcome | null,
+      isBoardPlaying: boolean,
+      reader: LineReader,
+    ) => {
+      if (line === null || isSaidByBoard(line, isBoardPlaying)) return;
+      announce(seenActionWords(line, actor, outcome, reader));
+    },
+    [announce],
+  );
+}
+
+/**
+ * Says where a replay has got to. A single step is said at once, as its log
+ * line says it. Steps that keep coming, or a jump, are said once they stop:
+ * the last moment only, and the turn that began on the way, in one sentence.
+ */
+export function useReplayAnnouncer(
+  outline: readonly LogBoundary[] | null,
+  nameOf: (playerId: number | null) => string | null,
+) {
+  const position = useGameStore((state) => state.replayPosition);
+  useMomentAnnouncer(position, { outline, nameOf });
+}
+
+/**
+ * Says where a reading of the past has got to, as {@link useReplayAnnouncer}
+ * does for an archive. `isQuiet` follows the position without saying it, as a
+ * live match does while nobody is reading back: its actions say themselves as
+ * they land, and the way into a reading is a step from where it stood.
+ */
+export function useMomentAnnouncer(
+  position: MomentPosition | null,
+  voice: MomentVoice,
+  isQuiet = false,
+) {
+  const announce = useAnnounce({ hasReplace: true });
+  const heard = useRef(NOTHING_HEARD);
+  /** The wait for a run of moves to stop, while one runs. */
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef({ voice, position });
+  latest.current = { voice, position };
+
+  /** Hears `event`, and says or waits as it tells. */
+  const hear = useEffectEvent((event: MomentEvent) => {
+    const { state, news } = hearMoment(heard.current, event);
+    heard.current = state;
+    if (news.kind === "none") return;
+    if (news.kind === "turn") {
+      const now = latest.current.position;
+      const holder = now === null ? null : latest.current.voice.nameOf(now.activePlayerId ?? null);
+      if (now !== null && holder !== null) {
+        announce(turnWords({ day: now.day, name: holder, isViewer: false }));
+      }
+      return;
+    }
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    if (news.kind === "wait") {
+      timer.current = window.setTimeout(() => hear({ type: "waited" }), REPLAY_SETTLE_MS);
+    } else if (news.kind === "say") {
+      const { voice: said, position: now } = latest.current;
+      if (now !== null) {
+        announce(momentWords(news.from, now, said, !isScrubberFocused(), news.isOpening));
+      }
+    }
+  });
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const index = position?.index ?? null;
+  useEffect(() => {
+    hear({ type: "moved", position: latest.current.position, isQuiet, now: performance.now() });
+  }, [announce, index, isQuiet]);
+
+  // Playing, pausing and the pace, once the archive is open.
+  const playing = position?.playing ?? null;
+  const speed = position?.speed ?? null;
+  const playback = useRef<{ playing: boolean; speed: number } | null>(null);
+  useEffect(() => {
+    if (playing === null || speed === null) {
+      playback.current = null;
+      return;
+    }
+    const previous = playback.current;
+    playback.current = { playing, speed };
+    // A step still settling when play starts is passed: the play is the news.
+    if (playing) hear({ type: "played" });
+    if (previous === null) return;
+    const words = playbackWords(previous, { playing, speed });
+    if (words !== null) announce(words);
+  }, [announce, playing, speed]);
+}
+
+/** Whether the replay's scrubber has the keyboard, which says `k of n` itself. */
+export function isScrubberFocused(): boolean {
+  const focused = document.activeElement;
+  return (
+    (focused instanceof HTMLInputElement && focused.type === "range") ||
+    focused?.getAttribute("role") === "slider"
+  );
+}

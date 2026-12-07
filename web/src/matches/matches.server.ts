@@ -79,8 +79,7 @@ import {
 } from "#/db/global.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
-import { matchViewAnyGrant } from "./match_authz";
-import { applyViewerVisibility, isOpenToWatch } from "./match_visibility.ts";
+import { applyViewerVisibility, canViewMatch } from "./match_visibility.ts";
 
 const db = drizzle(env.DB, {
   schema: {
@@ -1614,31 +1613,6 @@ function toMatchHistoryEntry(
     seats,
     hasReplay,
   };
-}
-
-function canViewMatch(
-  snapshot: MatchSnapshot,
-  viewerUserId: string | null,
-  joinSlug: string | null,
-  viewer: Actor | null,
-): boolean {
-  if (isOpenToWatch(snapshot)) {
-    return true;
-  }
-  // Taking part is checked below. This is the grant that reaches past it.
-  if (matchViewAnyGrant(viewer) !== null) {
-    return true;
-  }
-  if (viewerUserId !== null && snapshot.creatorUserId === viewerUserId) {
-    return true;
-  }
-  if (
-    viewerUserId !== null &&
-    snapshot.participants.some((participant) => participant.userId === viewerUserId)
-  ) {
-    return true;
-  }
-  return snapshot.joinSlug !== null && snapshot.joinSlug === joinSlug;
 }
 
 function mutationJoinSlug(action: MatchMutationRequest): string | null {

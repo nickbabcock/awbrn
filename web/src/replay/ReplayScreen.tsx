@@ -14,10 +14,13 @@ import {
   ReviewFoot,
   type ReviewModel,
 } from "#/components/StepControls.tsx";
-import { useLatestSeek } from "#/components/latest_seek.ts";
-import { TileDetails, TileLine, TileWindow } from "#/components/TileInfoBar.tsx";
+import { useLatestSeek } from "#/components/use_latest_seek.ts";
+import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
+import { pressPlayKey } from "./play_key.ts";
+import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
+import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import {
   ArmyCard,
   ArmyPlate,
@@ -35,12 +38,13 @@ import {
   FirstTouchHint,
   formatScale,
   Locator,
-  useBoardView,
+  RailSection,
+  RailView,
+  useBoardFitScale,
   useOpeningView,
   useTableLayout,
   useWholeMap,
   ViewKey,
-  WholeMapOutline,
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
 import { LogMoment, TurnLog, TurnLogSheet } from "#/matches/components/TurnLog.tsx";
@@ -59,12 +63,9 @@ import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconLog, IconRefresh } from "#/ui/icons.tsx";
-import { ModalSheet } from "#/ui/ModalSheet.tsx";
-
-const PHONE_MEDIA = "(max-width: 720px)";
-
-/** Where a dragged scrubber's thumb is, or any other move through the archive. */
-type ReplayMove = number | ((runner: GameRunner) => Promise<void>);
+import { PHONE_QUERY } from "#/ui/layout.ts";
+import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 
 /**
  * A replay, read back: a finished match at its own address, or an archive
@@ -81,11 +82,16 @@ export function ReplayScreen({
   runner,
   title,
   viewpoint,
+  viewingAs,
   views,
 }: {
   /** Download (a finished match) or Load (an archive from a file). */
   archiveKey: ReactNode;
   back: ReactNode;
+  /**
+   * Why the archive could not be read, or its board loaded, as the page that
+   * asked for it was told.
+   */
   error: string | null;
   locatorSrc: string | null;
   map: { width: number; height: number } | null;
@@ -96,10 +102,14 @@ export function ReplayScreen({
   runner: GameRunner;
   title: string;
   viewpoint?: ReactNode;
+  /** Whose eyes the board is drawn through, said in the strip, when the archive is fogged. */
+  viewingAs?: string;
   views: ArmyView[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
-  const hoveredTile = useGameStore((state) => state.hoveredTile);
+  const nameOf = (playerId: number | null) =>
+    views.find((view) => view.army.entry.playerId === playerId)?.army.name ?? null;
+  useReplayAnnouncer(outline, nameOf);
   const {
     canvasContainerRef,
     enterFullscreen,
@@ -120,7 +130,7 @@ export function ReplayScreen({
     if (isOpen) focus();
   }, [focus, isOpen]);
   const tableRef = useRef<HTMLDivElement>(null);
-  const isPhone = useMediaQuery(PHONE_MEDIA);
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
   const isFullscreenEnabled = useFullscreenEnabled();
   const layout = useTableLayout(tableRef, map, isPhone);
@@ -132,7 +142,7 @@ export function ReplayScreen({
   }, [replayPosition]);
   useOpeningView(runner, layout, archiveCount);
   const whole = useWholeMap(runner);
-  const boardView = useBoardView();
+  const fitScale = useBoardFitScale();
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
   const [isLogOpen, setIsLogOpen] = useState(false);
@@ -160,7 +170,8 @@ export function ReplayScreen({
   const isLandingRef = useRef(false);
   const [isLanding, setIsLanding] = useState(false);
   // Every move through the archive takes its turn in one queue, so a key and
-  // a drag never race: one move is out, and only the newest waits behind it.
+  // a drag never race: one move is out, and only the newest waits behind it,
+  // or, for steps, the sum of the steps pressed while it was out.
   // A dragged moment is not waited on. The engine draws the newest one it has
   // each frame, so the next can go at once. A key that follows waits for that
   // moment to be drawn, so it steps from where the drag landed.
@@ -183,11 +194,18 @@ export function ReplayScreen({
         });
       return false;
     }
-    void step(runner)
-      .catch(failed)
-      .finally(() => moves.settle());
+    void runMove(runner, step, (rest) => {
+      // What is left of the move, for "Try again" to take from where it failed.
+      lastStepRef.current = rest;
+    }).then(
+      () => moves.settle(),
+      (stepFailure: unknown) => {
+        failed(stepFailure);
+        moves.fail();
+      },
+    );
     return true;
-  });
+  }, REPLAY_MOVES);
   const stepReplay = (step: ReplayMove) => moves.request(step);
 
   // The outline is read from the file in the page; one that does not count
@@ -198,7 +216,10 @@ export function ReplayScreen({
       : null;
   // Until the engine reports where the archive opens, the bar stands at the
   // opening with its keys held, so the screen does not reflow when it does.
-  const position =
+  const position: Pick<
+    ReplayPositionChanged,
+    "index" | "total" | "day" | "previousTurnIndex" | "nextTurnIndex"
+  > | null =
     replayPosition ??
     (boundaries === null
       ? null
@@ -206,8 +227,6 @@ export function ReplayScreen({
           index: 0,
           total: boundaries.length - 1,
           day: boundaries[0]?.day ?? 1,
-          previousTurnIndex: null,
-          nextTurnIndex: null,
         });
   const review: ReviewModel | null =
     position === null
@@ -217,14 +236,16 @@ export function ReplayScreen({
           isAtLatest: position.index >= position.total,
           canStepBack: position.index > 0,
           canStepForward: position.index < position.total,
-          canStepTurnBack: position.previousTurnIndex !== null,
-          canStepTurnForward: position.nextTurnIndex !== null,
+          canStepTurnBack: position.previousTurnIndex !== undefined,
+          canStepTurnForward: position.nextTurnIndex !== undefined,
           latestLabel: "End",
-          isBusy: replayPosition === null,
-          onSeekStart: () => stepReplay((game) => game.replaySeek(0)),
-          onStep: (delta) => stepReplay((game) => game.replayStep(delta)),
-          onTurnStep: (delta) => stepReplay((game) => game.replayStepTurn(delta)),
-          onSeekLatest: () => stepReplay((game) => game.replaySeekEnd()),
+          // The keys wait while the archive is still being opened.
+          isBusy: false,
+          isOffline: replayPosition === null,
+          onSeekStart: () => stepReplay(jumpMove((game) => game.replaySeek(0))),
+          onStep: (delta) => stepReplay(stepMove("action", delta)),
+          onTurnStep: (delta) => stepReplay(stepMove("turn", delta)),
+          onSeekLatest: () => stepReplay(jumpMove((game) => game.replaySeekEnd())),
           onSeek: stepReplay,
           isSeeking: isMoving || isLanding,
           onSeekRelease: () => {
@@ -234,6 +255,20 @@ export function ReplayScreen({
           },
           dayStarts: boundaries === null ? undefined : dayStarts(boundaries),
           hasLastKey: true,
+          playback: {
+            isPlaying: replayPosition?.playing ?? false,
+            // The engine's own until it reports one.
+            speed: replayPosition?.speed ?? 2,
+            canPlay: position.index < position.total,
+            onTogglePlay: () =>
+              void pressPlayKey(runner, replayPosition?.playing ?? false).catch((error: unknown) =>
+                console.error("The replay could not be played or paused:", error),
+              ),
+            onSpeed: (speed) =>
+              void runner
+                .replaySetSpeed(speed)
+                .catch((error: unknown) => console.error("The replay's speed was not set:", error)),
+          },
         };
   const day = position?.day ?? null;
   const armies = views.map((view) => view.army);
@@ -241,7 +276,7 @@ export function ReplayScreen({
     boundaries !== null && position !== null
       ? { boundaries, currentIndex: position.index, isBusy: replayPosition === null }
       : null;
-  const seekLine = (index: number) => stepReplay((game) => game.replaySeek(index));
+  const seekLine = (index: number) => stepReplay(jumpMove((game) => game.replaySeek(index)));
   const mover = views.find((view) => view.army.isActive) ?? null;
   const locator = locatorSrc ? <Locator mapName={title} runner={runner} src={locatorSrc} /> : null;
   const shownError = error ?? stepError;
@@ -294,20 +329,13 @@ export function ReplayScreen({
       ) : (
         <Ledger isOwed={false} onOpen={openArmySheet} showUnits views={views} />
       )}
-      {viewpoint ? (
-        <section aria-label="Viewpoint" {...stylex.props(styles.viewBlock)}>
-          {viewpoint}
-        </section>
-      ) : null}
+      {viewpoint ? <RailSection label="Viewpoint">{viewpoint}</RailSection> : null}
       {layout.mode === "none" ? (
-        <section aria-label="View" {...stylex.props(styles.viewBlock)}>
-          {tileNotice ?? <TileLine hasNames />}
-          <BoardKeys runner={runner} />
-          {locator}
-        </section>
+        <RailView locator={locator} runner={runner} tile={tileNotice ?? <TileLine hasNames />} />
       ) : null}
       {log ? (
         <TurnLog
+          viewer="watcher"
           armies={armies}
           boundaries={log.boundaries}
           currentIndex={log.currentIndex}
@@ -355,7 +383,7 @@ export function ReplayScreen({
         <VStack xstyle={styles.tileRowNotice}>{notice}</VStack>
       ) : isImmersiveNotice ? (
         <ImmersiveNoticeLine xstyle={styles.wholeLine} />
-      ) : boardView.bv === null ? (
+      ) : fitScale === null ? (
         <>
           <WaitingLine label="Loading the replay" />
           <ViewKey runner={runner} />
@@ -363,8 +391,8 @@ export function ReplayScreen({
       ) : whole.isWhole ? (
         <>
           <HStack as="span" xstyle={styles.wholeLine}>
-            <b {...stylex.props(styles.wholeScale)}>{formatScale(boardView.bv.fitScale)}</b>
-            Tap to jump
+            <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale)}</b>
+            Tap to jump, Back to the outline
           </HStack>
           <ViewKey runner={runner} />
         </>
@@ -419,6 +447,7 @@ export function ReplayScreen({
                 said={
                   log ? (
                     <LogMoment
+                      viewer="watcher"
                       armies={armies}
                       boundaries={log.boundaries}
                       currentIndex={log.currentIndex}
@@ -464,20 +493,21 @@ export function ReplayScreen({
             day={day}
             isOwed={false}
             keys={fullscreenKey}
-            sub={isImmersiveNotice ? <ImmersiveNoticeLine /> : undefined}
+            sub={isImmersiveNotice ? <ImmersiveNoticeLine /> : viewingAs}
             title={title}
           />
         }
         surfaceRef={surfaceRef}
         table={
           <BoardTable
+            runner={runner}
             canvasContainerRef={canvasContainerRef}
             layout={layout}
             locator={locator}
             map={map}
+            nameOf={nameOf}
             floating={calculator}
             notice={tileNotice}
-            overlay={<WholeMapOutline runner={runner} />}
             side={
               <>
                 <BoardKeys runner={runner} />
@@ -510,6 +540,7 @@ export function ReplayScreen({
       />
       {log ? (
         <TurnLogSheet
+          viewer="watcher"
           armies={armies}
           boundaries={log.boundaries}
           currentIndex={log.currentIndex}
@@ -519,35 +550,25 @@ export function ReplayScreen({
           onSeek={seekLine}
         />
       ) : null}
-      <ModalSheet
-        isOpen={isTileSheetOpen}
-        onOpenChange={setIsTileSheetOpen}
-        title={hoveredTile?.unit?.name ?? hoveredTile?.terrainName ?? "Tile"}
-      >
-        <TileDetails />
-      </ModalSheet>
+      <TileSheet isOpen={isTileSheetOpen} onOpenChange={setIsTileSheetOpen} />
+      <KeysHelp board="replay" />
     </>
   );
 }
 
 const styles = stylex.create({
+  // While a resize waits for the engine's next frame, the last frame keeps
+  // its shape, cropped about the middle, rather than being squashed to the
+  // new box. (`none` would draw it a device pixel per CSS pixel.)
   gameCanvas: {
     display: "block",
     width: "100%",
     height: "100%",
+    objectFit: "cover",
+    objectPosition: "center",
     imageRendering: "pixelated",
     outline: "none",
     touchAction: "none",
-  },
-  viewBlock: {
-    display: "grid",
-    flexShrink: 0,
-    gap: spacingVars["--spacing-3"],
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
   },
   plates: {
     display: "grid",
@@ -607,10 +628,14 @@ const styles = stylex.create({
     borderRadius: "50%",
     backgroundColor: awbrnVars.okOnInk,
   },
+  // The dock's own ink, as the rest of the dock is.
   phoneViewpoint: {
     paddingBlock: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: awbrnVars.paper,
+    backgroundColor: awbrnVars.ink900,
+    borderBlockStartColor: awbrnVars.ink800,
+    borderBlockStartStyle: "solid",
+    borderBlockStartWidth: borderVars["--border-width"],
   },
   emptyDock: {
     paddingBlock: awbrnVars.spacing2_5,

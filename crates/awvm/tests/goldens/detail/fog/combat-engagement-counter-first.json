@@ -1,0 +1,1515 @@
+{
+  "initial_observations": {
+    "blue": {
+      "board": {
+        "height": 2,
+        "tiles": [
+          [
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ],
+          [
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ]
+        ],
+        "width": 5
+      },
+      "match": {
+        "own_team_offers": [],
+        "status": "active"
+      },
+      "players": [
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "id": "red",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "red-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "sonja",
+              "power_charge": 0,
+              "power_uses": 1
+            }
+          ],
+          "funds": 0,
+          "id": "blue",
+          "power_state": {
+            "commander_slot": 0,
+            "type": "scop"
+          },
+          "relation": "self",
+          "status": "active",
+          "team": "blue-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "id": "green",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "green-team"
+        }
+      ],
+      "recipient": "blue",
+      "ruleset": {
+        "id": "awbw",
+        "revision": "2026-07-10"
+      },
+      "settings": {
+        "capture_limit": null,
+        "commander_bans": {
+          "backup": [],
+          "lead": []
+        },
+        "day_limit": null,
+        "fog": true,
+        "income_per_property": 1000,
+        "lab_units": [],
+        "powers": "enabled",
+        "starting_funds": 0,
+        "tags": false,
+        "unit_bans": [],
+        "unit_limit": null,
+        "weather": "clear"
+      },
+      "teams": [
+        {
+          "id": "red-team",
+          "status": "active"
+        },
+        {
+          "id": "blue-team",
+          "status": "active"
+        },
+        {
+          "id": "green-team",
+          "status": "active"
+        }
+      ],
+      "turn": {
+        "active_player": "red",
+        "day": 1,
+        "order": [
+          "red",
+          "blue",
+          "green"
+        ],
+        "phase": "unit-action",
+        "position": 0
+      },
+      "units": [
+        {
+          "action": "ready",
+          "ammo": 9,
+          "concealment": "exposed",
+          "fuel": 70,
+          "hp": 100,
+          "kind": "tank",
+          "location": {
+            "position": [
+              2,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "blue",
+          "ref": {
+            "type": "friendly",
+            "unit": 1
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 80,
+          "hp": 30,
+          "kind": "recon",
+          "location": {
+            "position": [
+              0,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "red",
+          "ref": {
+            "position": [
+              0,
+              0
+            ],
+            "type": "enemy"
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 99,
+          "hp": 100,
+          "kind": "infantry",
+          "location": {
+            "position": [
+              0,
+              1
+            ],
+            "type": "board"
+          },
+          "owner": "red",
+          "ref": {
+            "position": [
+              0,
+              1
+            ],
+            "type": "enemy"
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 99,
+          "hp": 100,
+          "kind": "infantry",
+          "location": {
+            "position": [
+              4,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "green",
+          "ref": {
+            "position": [
+              4,
+              0
+            ],
+            "type": "enemy"
+          }
+        }
+      ],
+      "weather": {
+        "kind": "clear",
+        "remaining_turns": 0
+      }
+    },
+    "green": {
+      "board": {
+        "height": 2,
+        "tiles": [
+          [
+            {
+              "terrain": "plain",
+              "visibility": "fogged"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "fogged"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ],
+          [
+            {
+              "terrain": "plain",
+              "visibility": "fogged"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "fogged"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "fogged"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ]
+        ],
+        "width": 5
+      },
+      "match": {
+        "own_team_offers": [],
+        "status": "active"
+      },
+      "players": [
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "id": "red",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "red-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "sonja",
+              "power_charge": 0,
+              "power_uses": 1
+            }
+          ],
+          "id": "blue",
+          "power_state": {
+            "commander_slot": 0,
+            "type": "scop"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "blue-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "funds": 0,
+          "id": "green",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "self",
+          "status": "active",
+          "team": "green-team"
+        }
+      ],
+      "recipient": "green",
+      "ruleset": {
+        "id": "awbw",
+        "revision": "2026-07-10"
+      },
+      "settings": {
+        "capture_limit": null,
+        "commander_bans": {
+          "backup": [],
+          "lead": []
+        },
+        "day_limit": null,
+        "fog": true,
+        "income_per_property": 1000,
+        "lab_units": [],
+        "powers": "enabled",
+        "starting_funds": 0,
+        "tags": false,
+        "unit_bans": [],
+        "unit_limit": null,
+        "weather": "clear"
+      },
+      "teams": [
+        {
+          "id": "red-team",
+          "status": "active"
+        },
+        {
+          "id": "blue-team",
+          "status": "active"
+        },
+        {
+          "id": "green-team",
+          "status": "active"
+        }
+      ],
+      "turn": {
+        "active_player": "red",
+        "day": 1,
+        "order": [
+          "red",
+          "blue",
+          "green"
+        ],
+        "phase": "unit-action",
+        "position": 0
+      },
+      "units": [
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 99,
+          "hp": 100,
+          "kind": "infantry",
+          "location": {
+            "position": [
+              4,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "green",
+          "ref": {
+            "type": "friendly",
+            "unit": 2
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 9,
+          "concealment": "exposed",
+          "fuel": 70,
+          "hp": "hidden",
+          "kind": "tank",
+          "location": {
+            "position": [
+              2,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "blue",
+          "ref": {
+            "position": [
+              2,
+              0
+            ],
+            "type": "enemy"
+          }
+        }
+      ],
+      "weather": {
+        "kind": "clear",
+        "remaining_turns": 0
+      }
+    },
+    "red": {
+      "board": {
+        "height": 2,
+        "tiles": [
+          [
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ],
+          [
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            },
+            {
+              "terrain": "plain",
+              "visibility": "visible"
+            }
+          ]
+        ],
+        "width": 5
+      },
+      "match": {
+        "own_team_offers": [],
+        "status": "active"
+      },
+      "players": [
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "funds": 0,
+          "id": "red",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "self",
+          "status": "active",
+          "team": "red-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "sonja",
+              "power_charge": 0,
+              "power_uses": 1
+            }
+          ],
+          "id": "blue",
+          "power_state": {
+            "commander_slot": 0,
+            "type": "scop"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "blue-team"
+        },
+        {
+          "commanders": [
+            {
+              "active": true,
+              "id": "neutral",
+              "power_charge": 0,
+              "power_uses": 0
+            }
+          ],
+          "id": "green",
+          "power_state": {
+            "type": "none"
+          },
+          "relation": "opponent",
+          "status": "active",
+          "team": "green-team"
+        }
+      ],
+      "recipient": "red",
+      "ruleset": {
+        "id": "awbw",
+        "revision": "2026-07-10"
+      },
+      "settings": {
+        "capture_limit": null,
+        "commander_bans": {
+          "backup": [],
+          "lead": []
+        },
+        "day_limit": null,
+        "fog": true,
+        "income_per_property": 1000,
+        "lab_units": [],
+        "powers": "enabled",
+        "starting_funds": 0,
+        "tags": false,
+        "unit_bans": [],
+        "unit_limit": null,
+        "weather": "clear"
+      },
+      "teams": [
+        {
+          "id": "red-team",
+          "status": "active"
+        },
+        {
+          "id": "blue-team",
+          "status": "active"
+        },
+        {
+          "id": "green-team",
+          "status": "active"
+        }
+      ],
+      "turn": {
+        "active_player": "red",
+        "day": 1,
+        "order": [
+          "red",
+          "blue",
+          "green"
+        ],
+        "phase": "unit-action",
+        "position": 0
+      },
+      "units": [
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 80,
+          "hp": 30,
+          "kind": "recon",
+          "location": {
+            "position": [
+              0,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "red",
+          "ref": {
+            "type": "friendly",
+            "unit": 0
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 99,
+          "hp": 100,
+          "kind": "infantry",
+          "location": {
+            "position": [
+              0,
+              1
+            ],
+            "type": "board"
+          },
+          "owner": "red",
+          "ref": {
+            "type": "friendly",
+            "unit": 3
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 9,
+          "concealment": "exposed",
+          "fuel": 70,
+          "hp": "hidden",
+          "kind": "tank",
+          "location": {
+            "position": [
+              2,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "blue",
+          "ref": {
+            "position": [
+              2,
+              0
+            ],
+            "type": "enemy"
+          }
+        },
+        {
+          "action": "ready",
+          "ammo": 0,
+          "concealment": "exposed",
+          "fuel": 99,
+          "hp": 100,
+          "kind": "infantry",
+          "location": {
+            "position": [
+              4,
+              0
+            ],
+            "type": "board"
+          },
+          "owner": "green",
+          "ref": {
+            "position": [
+              4,
+              0
+            ],
+            "type": "enemy"
+          }
+        }
+      ],
+      "weather": {
+        "kind": "clear",
+        "remaining_turns": 0
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "moved-attacker-destroyed-by-the-counter-fired-first",
+      "observations": {
+        "blue": {
+          "board": {
+            "height": 2,
+            "tiles": [
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                }
+              ],
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                }
+              ]
+            ],
+            "width": 5
+          },
+          "match": {
+            "own_team_offers": [],
+            "status": "active"
+          },
+          "players": [
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "id": "red",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "red-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "sonja",
+                  "power_charge": 0,
+                  "power_uses": 1
+                }
+              ],
+              "funds": 0,
+              "id": "blue",
+              "power_state": {
+                "commander_slot": 0,
+                "type": "scop"
+              },
+              "relation": "self",
+              "status": "active",
+              "team": "blue-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "id": "green",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "green-team"
+            }
+          ],
+          "recipient": "blue",
+          "ruleset": {
+            "id": "awbw",
+            "revision": "2026-07-10"
+          },
+          "settings": {
+            "capture_limit": null,
+            "commander_bans": {
+              "backup": [],
+              "lead": []
+            },
+            "day_limit": null,
+            "fog": true,
+            "income_per_property": 1000,
+            "lab_units": [],
+            "powers": "enabled",
+            "starting_funds": 0,
+            "tags": false,
+            "unit_bans": [],
+            "unit_limit": null,
+            "weather": "clear"
+          },
+          "teams": [
+            {
+              "id": "red-team",
+              "status": "active"
+            },
+            {
+              "id": "blue-team",
+              "status": "active"
+            },
+            {
+              "id": "green-team",
+              "status": "active"
+            }
+          ],
+          "turn": {
+            "active_player": "red",
+            "day": 1,
+            "order": [
+              "red",
+              "blue",
+              "green"
+            ],
+            "phase": "unit-action",
+            "position": 0
+          },
+          "units": [
+            {
+              "action": "ready",
+              "ammo": 8,
+              "concealment": "exposed",
+              "fuel": 70,
+              "hp": 100,
+              "kind": "tank",
+              "location": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "blue",
+              "ref": {
+                "type": "friendly",
+                "unit": 1
+              }
+            },
+            {
+              "action": "ready",
+              "ammo": 0,
+              "concealment": "exposed",
+              "fuel": 99,
+              "hp": 100,
+              "kind": "infantry",
+              "location": {
+                "position": [
+                  0,
+                  1
+                ],
+                "type": "board"
+              },
+              "owner": "red",
+              "ref": {
+                "position": [
+                  0,
+                  1
+                ],
+                "type": "enemy"
+              }
+            },
+            {
+              "action": "ready",
+              "ammo": 0,
+              "concealment": "exposed",
+              "fuel": 99,
+              "hp": 100,
+              "kind": "infantry",
+              "location": {
+                "position": [
+                  4,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "green",
+              "ref": {
+                "position": [
+                  4,
+                  0
+                ],
+                "type": "enemy"
+              }
+            }
+          ],
+          "weather": {
+            "kind": "clear",
+            "remaining_turns": 0
+          }
+        },
+        "green": {
+          "board": {
+            "height": 2,
+            "tiles": [
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                }
+              ],
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                }
+              ]
+            ],
+            "width": 5
+          },
+          "match": {
+            "own_team_offers": [],
+            "status": "active"
+          },
+          "players": [
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "id": "red",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "red-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "sonja",
+                  "power_charge": 0,
+                  "power_uses": 1
+                }
+              ],
+              "id": "blue",
+              "power_state": {
+                "commander_slot": 0,
+                "type": "scop"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "blue-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "funds": 0,
+              "id": "green",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "self",
+              "status": "active",
+              "team": "green-team"
+            }
+          ],
+          "recipient": "green",
+          "ruleset": {
+            "id": "awbw",
+            "revision": "2026-07-10"
+          },
+          "settings": {
+            "capture_limit": null,
+            "commander_bans": {
+              "backup": [],
+              "lead": []
+            },
+            "day_limit": null,
+            "fog": true,
+            "income_per_property": 1000,
+            "lab_units": [],
+            "powers": "enabled",
+            "starting_funds": 0,
+            "tags": false,
+            "unit_bans": [],
+            "unit_limit": null,
+            "weather": "clear"
+          },
+          "teams": [
+            {
+              "id": "red-team",
+              "status": "active"
+            },
+            {
+              "id": "blue-team",
+              "status": "active"
+            },
+            {
+              "id": "green-team",
+              "status": "active"
+            }
+          ],
+          "turn": {
+            "active_player": "red",
+            "day": 1,
+            "order": [
+              "red",
+              "blue",
+              "green"
+            ],
+            "phase": "unit-action",
+            "position": 0
+          },
+          "units": [
+            {
+              "action": "ready",
+              "ammo": 0,
+              "concealment": "exposed",
+              "fuel": 99,
+              "hp": 100,
+              "kind": "infantry",
+              "location": {
+                "position": [
+                  4,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "green",
+              "ref": {
+                "type": "friendly",
+                "unit": 2
+              }
+            },
+            {
+              "action": "ready",
+              "ammo": 8,
+              "concealment": "exposed",
+              "fuel": 70,
+              "hp": "hidden",
+              "kind": "tank",
+              "location": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "blue",
+              "ref": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "enemy"
+              }
+            }
+          ],
+          "weather": {
+            "kind": "clear",
+            "remaining_turns": 0
+          }
+        },
+        "red": {
+          "board": {
+            "height": 2,
+            "tiles": [
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                }
+              ],
+              [
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "visible"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                },
+                {
+                  "terrain": "plain",
+                  "visibility": "fogged"
+                }
+              ]
+            ],
+            "width": 5
+          },
+          "match": {
+            "own_team_offers": [],
+            "status": "active"
+          },
+          "players": [
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "funds": 0,
+              "id": "red",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "self",
+              "status": "active",
+              "team": "red-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "sonja",
+                  "power_charge": 0,
+                  "power_uses": 1
+                }
+              ],
+              "id": "blue",
+              "power_state": {
+                "commander_slot": 0,
+                "type": "scop"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "blue-team"
+            },
+            {
+              "commanders": [
+                {
+                  "active": true,
+                  "id": "neutral",
+                  "power_charge": 0,
+                  "power_uses": 0
+                }
+              ],
+              "id": "green",
+              "power_state": {
+                "type": "none"
+              },
+              "relation": "opponent",
+              "status": "active",
+              "team": "green-team"
+            }
+          ],
+          "recipient": "red",
+          "ruleset": {
+            "id": "awbw",
+            "revision": "2026-07-10"
+          },
+          "settings": {
+            "capture_limit": null,
+            "commander_bans": {
+              "backup": [],
+              "lead": []
+            },
+            "day_limit": null,
+            "fog": true,
+            "income_per_property": 1000,
+            "lab_units": [],
+            "powers": "enabled",
+            "starting_funds": 0,
+            "tags": false,
+            "unit_bans": [],
+            "unit_limit": null,
+            "weather": "clear"
+          },
+          "teams": [
+            {
+              "id": "red-team",
+              "status": "active"
+            },
+            {
+              "id": "blue-team",
+              "status": "active"
+            },
+            {
+              "id": "green-team",
+              "status": "active"
+            }
+          ],
+          "turn": {
+            "active_player": "red",
+            "day": 1,
+            "order": [
+              "red",
+              "blue",
+              "green"
+            ],
+            "phase": "unit-action",
+            "position": 0
+          },
+          "units": [
+            {
+              "action": "ready",
+              "ammo": 0,
+              "concealment": "exposed",
+              "fuel": 99,
+              "hp": 100,
+              "kind": "infantry",
+              "location": {
+                "position": [
+                  0,
+                  1
+                ],
+                "type": "board"
+              },
+              "owner": "red",
+              "ref": {
+                "type": "friendly",
+                "unit": 3
+              }
+            }
+          ],
+          "weather": {
+            "kind": "clear",
+            "remaining_turns": 0
+          }
+        }
+      },
+      "observed_events": {
+        "blue": [
+          {
+            "position": [
+              0,
+              0
+            ],
+            "type": "unit-disappeared",
+            "unit": {
+              "position": [
+                0,
+                0
+              ],
+              "type": "enemy"
+            }
+          },
+          {
+            "reason": "combat-counter",
+            "state": {
+              "action": "ready",
+              "ammo": 8,
+              "concealment": "exposed",
+              "fuel": 70,
+              "hp": 100,
+              "kind": "tank",
+              "location": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "blue",
+              "ref": {
+                "type": "friendly",
+                "unit": 1
+              }
+            },
+            "type": "unit-changed",
+            "unit": {
+              "type": "friendly",
+              "unit": 1
+            }
+          },
+          {
+            "attacker": {
+              "position": [
+                1,
+                0
+              ],
+              "type": "enemy"
+            },
+            "counter_first": true,
+            "defender": {
+              "type": "friendly",
+              "unit": 1
+            },
+            "type": "combat-engaged"
+          },
+          {
+            "reason": "combat-counter",
+            "type": "unit-removed",
+            "unit": {
+              "position": [
+                0,
+                0
+              ],
+              "type": "enemy"
+            }
+          }
+        ],
+        "green": [
+          {
+            "reason": "combat-counter",
+            "state": {
+              "action": "ready",
+              "ammo": 8,
+              "concealment": "exposed",
+              "fuel": 70,
+              "hp": "hidden",
+              "kind": "tank",
+              "location": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "board"
+              },
+              "owner": "blue",
+              "ref": {
+                "position": [
+                  2,
+                  0
+                ],
+                "type": "enemy"
+              }
+            },
+            "type": "unit-changed",
+            "unit": {
+              "position": [
+                2,
+                0
+              ],
+              "type": "enemy"
+            }
+          }
+        ],
+        "red": [
+          {
+            "from": [
+              0,
+              0
+            ],
+            "path": [
+              [
+                0,
+                0
+              ],
+              [
+                1,
+                0
+              ]
+            ],
+            "to": [
+              1,
+              0
+            ],
+            "type": "unit-moved",
+            "unit": {
+              "type": "friendly",
+              "unit": 0
+            }
+          },
+          {
+            "position": [
+              2,
+              0
+            ],
+            "type": "unit-disappeared",
+            "unit": {
+              "position": [
+                2,
+                0
+              ],
+              "type": "enemy"
+            }
+          },
+          {
+            "attacker": {
+              "type": "friendly",
+              "unit": 0
+            },
+            "counter_first": true,
+            "defender": {
+              "position": [
+                2,
+                0
+              ],
+              "type": "enemy"
+            },
+            "type": "combat-engaged"
+          },
+          {
+            "reason": "combat-counter",
+            "type": "unit-removed",
+            "unit": {
+              "type": "friendly",
+              "unit": 0
+            }
+          }
+        ]
+      },
+      "status": "accepted"
+    }
+  ]
+}

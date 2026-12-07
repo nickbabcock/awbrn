@@ -4,7 +4,7 @@ expression: snapshot
 input_file: assets/replays/replay_1442615_von-bolt-fog.zip
 ---
 {
-  "checksum": "0x0e65b21fe39732bdf01b513a94d2a0c9da4d57ebed2a20c2e3d51ccfd29fd315",
+  "checksum": "0x5f9d71b5cedcad473b0bd723e9bb8aa990a93ecfbdcd4f576305d300b3807c99",
   "file_entries": [
     {
       "data": {

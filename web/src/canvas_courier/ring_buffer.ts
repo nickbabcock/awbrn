@@ -202,6 +202,15 @@ export function assertSharedArrayBufferAvailable() {
   }
 }
 
+/**
+ * A point in the viewport, in CSS pixels from its top left, as a pointer
+ * event's `clientX` and `clientY` are.
+ */
+export interface ClientPoint {
+  x: number;
+  y: number;
+}
+
 export class SharedCanvasInputWriter {
   private readonly controls: Int32Array;
   private readonly float32Scratch = new Float32Array(1);
@@ -235,7 +244,16 @@ export class SharedCanvasInputWriter {
     });
   }
 
-  enqueuePointer(event: PointerEvent, action: SharedCanvasEventAction) {
+  /**
+   * `origin` is where the canvas's padding box stands in the viewport, when
+   * it is known (see `PressOrigin`); without it the event's own offset
+   * is read, which may lay the page out.
+   */
+  enqueuePointer(
+    event: PointerEvent,
+    action: SharedCanvasEventAction,
+    origin: ClientPoint | null = null,
+  ) {
     const button =
       action === SharedCanvasEventAction.Move || action === SharedCanvasEventAction.Leave
         ? EMPTY_BUTTON
@@ -247,15 +265,15 @@ export class SharedCanvasInputWriter {
       action,
       modifiers: encodeModifierBits(event),
       metadata: encodePointerKind(event.pointerType),
-      dataA: event.offsetX,
-      dataB: event.offsetY,
+      dataA: origin === null ? event.offsetX : event.clientX - origin.x,
+      dataB: origin === null ? event.offsetY : event.clientY - origin.y,
       timestamp: event.timeStamp,
       detail: button | (pointerId << 16),
     });
   }
 
-  enqueuePointerLeave(event: PointerEvent) {
-    this.enqueuePointer(event, SharedCanvasEventAction.Leave);
+  enqueuePointerLeave(event: PointerEvent, origin: ClientPoint | null = null) {
+    this.enqueuePointer(event, SharedCanvasEventAction.Leave, origin);
   }
 
   enqueueWheel(event: WheelEvent) {

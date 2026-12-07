@@ -487,6 +487,7 @@ dependencies = [
  "insta",
  "serde",
  "serde_json",
+ "strum",
 ]
 
 [[package]]
@@ -569,6 +570,7 @@ dependencies = [
  "awbw-types",
  "awvm",
  "insta",
+ "js-sys",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -594,12 +596,14 @@ dependencies = [
  "awbrn-client",
  "awbrn-content",
  "awbrn-game",
+ "awbrn-image",
  "awbrn-map",
  "awbrn-types",
  "awbw-replay",
  "awbw-types",
  "awvm",
  "bevy",
+ "image",
  "js-sys",
  "raw-window-handle",
  "serde",
@@ -6971,6 +6975,7 @@ name = "xtask-assets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "awbrn-content",
  "awbrn-types",
  "awbw-types",
  "awvm-awbw",

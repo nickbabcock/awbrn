@@ -8,12 +8,13 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+awbrn-content = { path = "../awbrn-content" }
 awbrn-types = { path = "../awbrn-types" }
 awbw-types = { path = "../awbw-types" }
 awvm-awbw = { path = "../awvm-awbw" }
 # The country logos and the power stars are GIFs; everything else the
 # pipeline reads is a PNG.
-image = { workspace = true, features = ["gif"] }
+image = { workspace = true, features = ["gif", "png"] }
 indexmap.workspace = true
 oxipng.workspace = true
 rectangle-pack.workspace = true

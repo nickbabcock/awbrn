@@ -21,18 +21,19 @@ use awvm::semantic::PlayerId;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::core::GameMode;
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
+use crate::core::{AppState, GameMode};
 use crate::visuals::outline::{
     OUTLINE_SPRITE_SIZE, OUTLINE_WIDTH, OUTLINE_Z, boundary_edges, edge_is_horizontal,
     spawn_segment,
 };
 
 use crate::features::event_bus::{
-    EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged,
+    EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged, js_player_id,
 };
 
 use super::{PendingMoveDestination, PlayUnitSelectionParams, SelectedUnit};
+use crate::features::player_roster::{PlayerRosterConfig, player_id_for_faction};
 
 /// The unit the board is currently reporting on.
 ///
@@ -423,7 +424,11 @@ fn session_reading(
             continue;
         };
         let (id, owner) = (unit.id, unit.owner);
-        if state.players.seat(&observation.recipient) == Some(owner) {
+        if observation
+            .recipient
+            .as_ref()
+            .is_some_and(|recipient| state.players.seat(recipient) == Some(owner))
+        {
             return Some((session, id));
         }
         seen_by_another.get_or_insert((session, id));
@@ -577,10 +582,11 @@ pub(crate) fn cleanup_inspection(
     mut fields: ResMut<InspectionFields>,
     mut emitted: ResMut<EmittedInspection>,
     mut turn: ResMut<InspectionTurn>,
+    sink: Option<Res<EventSink<UnitInspectionChanged>>>,
 ) {
     inspected.0 = None;
     fields.clear();
-    emitted.0 = None;
+    emitted.let_go(sink.as_deref());
     // The next match starts on its own first turn rather than on a boundary
     // out of the last one.
     *turn = InspectionTurn::default();
@@ -625,6 +631,13 @@ const BLIND_DOT_PITCH: f32 = 4.0;
 /// same on every edge. An outline whose dashes do not divide the tile reads as
 /// a rendering fault rather than as a line style.
 const VISION_DASH: f32 = TILE_SIZE / 5.0;
+
+/// How far over the firing band the sight field sits. Where the two boundaries
+/// run along one edge, the dashes lie on the solid line and the line shows in
+/// their gaps; at one depth the renderer would stack them in no set order.
+/// Under half a row's depth bias, and under the gap between a line and its
+/// casing, so every line still sits over every casing.
+const VISION_OVER_FIRE_Z: f32 = 0.0005;
 
 /// Where the edge at `index` sits, relative to the middle of its tile.
 fn edge_offset(index: usize) -> Vec3 {
@@ -729,7 +742,7 @@ pub(crate) fn sync_vision_outline(
                     InspectionVisionOutline,
                     VISION_OUTLINE_COLOR,
                     size,
-                    center + offset + slide,
+                    center + offset + slide + Vec3::Z * VISION_OVER_FIRE_Z,
                 );
             }
         }
@@ -748,7 +761,7 @@ pub(crate) fn sync_vision_outline(
                 InspectionVisionOutline,
                 BLIND_STIPPLE_COLOR,
                 Vec2::splat(BLIND_DOT),
-                center + Vec3::new(column, row, OUTLINE_Z),
+                center + Vec3::new(column, row, OUTLINE_Z + VISION_OVER_FIRE_Z),
             );
         }
     }
@@ -817,17 +830,24 @@ pub(crate) fn sync_inspection_move_glass(
             } else {
                 Vec2::new(OUTLINE_WIDTH, TILE_SIZE)
             };
-            // The light edge falls on the sides that face the light, exactly as
-            // the selection's own glass does.
-            let color = if index < 2 {
-                super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE
+            // The light edge falls on the sides that face the light, and the
+            // dark one over it where they cross, exactly as the selection's own
+            // glass does.
+            let (color, z) = if index < 2 {
+                (
+                    super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE,
+                    super::visuals::LIGHT_EDGE_Z,
+                )
             } else {
-                super::visuals::MOVE_RANGE_GLASS_DARK_EDGE
+                (
+                    super::visuals::MOVE_RANGE_GLASS_DARK_EDGE,
+                    super::visuals::DARK_EDGE_Z,
+                )
             };
             commands.spawn((
                 InspectionMoveGlass,
                 Sprite::from_color(color, size),
-                Transform::from_translation(center + edge_offset(index) - Vec3::Z * 0.01),
+                Transform::from_translation(center + edge_offset(index).with_z(z)),
             ));
         }
     }
@@ -838,19 +858,54 @@ pub(crate) fn sync_inspection_move_glass(
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EmittedInspection(Option<InspectedUnitReadout>);
 
+impl EmittedInspection {
+    /// End a reading the page was told of, telling it so: a board loaded
+    /// again for the same match keeps the page's readout, which would
+    /// otherwise go on naming a unit nobody is reading, even to the next
+    /// seat in a hotseat.
+    pub(crate) fn let_go(&mut self, sink: Option<&EventSink<UnitInspectionChanged>>) {
+        if self.0.take().is_some()
+            && let Some(sink) = sink
+        {
+            sink.emit(UnitInspectionChanged {
+                unit: None,
+                stepped_back: false,
+            });
+        }
+    }
+}
+
+/// End a reading the page was told of as the board is left, which a board
+/// loaded again for the same match does without leaving its mode.
+fn let_go_of_inspection(
+    mut emitted: ResMut<EmittedInspection>,
+    sink: Option<Res<EventSink<UnitInspectionChanged>>>,
+) {
+    emitted.let_go(sink.as_deref());
+}
+
 /// Send the three numbers to the readout.
 ///
 /// The numbers travel with the paint they describe. A legend that named a value
 /// the board was not drawing would be worse than no legend, because a player
 /// would trust it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_inspection_readout(
     fields: Res<InspectionFields>,
     inspected: Res<InspectedUnit>,
+    selected: Res<SelectedUnit>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
+    roster: Option<Res<PlayerRosterConfig>>,
     sink: Option<Res<EventSink<UnitInspectionChanged>>>,
     mut emitted: ResMut<EmittedInspection>,
+    mut stepped_back: MessageReader<super::SteppedBack>,
 ) {
-    if !fields.is_changed() {
+    // Read every frame, so a step back is never taken for a later let-go.
+    let let_go = stepped_back
+        .read()
+        .any(|step| *step == super::SteppedBack::Unit);
+    // A unit read and then picked up is the same unit with the same fields.
+    if !fields.is_changed() && !selected.is_changed() {
         return;
     }
     let Some(sink) = sink else {
@@ -871,6 +926,13 @@ pub(crate) fn emit_inspection_readout(
                 range_minimum: values.range.map(|(minimum, _)| minimum),
                 range_maximum: values.range.map(|(_, maximum)| maximum),
                 sight: values.sight,
+                commanded: selected
+                    .0
+                    .is_some_and(|selection| selection.entity == entity),
+                player_id: roster
+                    .as_deref()
+                    .and_then(|roster| player_id_for_faction(roster, faction.0))
+                    .map(js_player_id),
             })
         });
 
@@ -878,7 +940,10 @@ pub(crate) fn emit_inspection_readout(
         return;
     }
     emitted.0 = readout.clone();
-    sink.emit(UnitInspectionChanged { unit: readout });
+    sink.emit(UnitInspectionChanged {
+        stepped_back: let_go && readout.is_none(),
+        unit: readout,
+    });
 }
 
 /// Reading a unit, wherever a board is on screen.
@@ -912,7 +977,13 @@ impl Plugin for InspectionPlugin {
         app.init_resource::<InspectedUnit>()
             .init_resource::<InspectionFields>()
             .init_resource::<EmittedInspection>()
+            .add_systems(
+                OnExit(AppState::InGame),
+                let_go_of_inspection.in_set(crate::core::board_scope::BoardExit::Forget),
+            )
             .init_resource::<InspectionTurn>()
+            // Its readout says when a step back ended the reading.
+            .add_message::<super::SteppedBack>()
             .add_systems(
                 Update,
                 (
@@ -938,7 +1009,7 @@ impl Plugin for InspectionPlugin {
                     .after(super::apply_pending_live_transition)
                     .after(crate::features::input::handle_tile_clicks)
                     .run_if(a_board_is_on_screen)
-                    .run_if(in_state(crate::core::AppState::InGame)),
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(OnExit(crate::core::GameMode::Game), cleanup_inspection)
             .add_systems(OnExit(crate::core::GameMode::Replay), cleanup_inspection);
@@ -1170,6 +1241,56 @@ mod tests {
                 .movement_drawn_by_selection,
             "the selection owns the glass when it holds the same unit"
         );
+    }
+
+    /// The readout says whether the unit is in hand or only read, which is
+    /// the board's to know: a unit of the player's own picked up is commanded,
+    /// and the enemy's is read.
+    #[test]
+    fn the_readout_says_whether_the_unit_is_commanded_or_read() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 8, 8);
+        spawn_unit(
+            &mut app,
+            Pos::new(2, 2),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        spawn_unit(
+            &mut app,
+            Pos::new(5, 5),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::BlueMoon,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        app.insert_resource(crate::features::player_roster::seated_roster(&[
+            ("0", PlayerFaction::OrangeStar),
+            ("1", PlayerFaction::BlueMoon),
+        ]));
+        let readings = capture::<UnitInspectionChanged>(&mut app);
+        let last = |readings: &std::sync::Mutex<Vec<UnitInspectionChanged>>| {
+            let readings = readings.lock().unwrap();
+            let reading = readings.last().and_then(|reading| reading.unit.clone());
+            let reading = reading.expect("a unit is read");
+            (reading.commanded, reading.player_id)
+        };
+        app.update();
+
+        click_tile(&mut app, Pos::new(5, 5));
+        assert_eq!(
+            last(&readings),
+            (false, Some(1)),
+            "the enemy's is only read"
+        );
+        click_tile(&mut app, Pos::new(2, 2));
+        assert_eq!(last(&readings), (true, Some(0)), "our own unit is in hand");
     }
 
     /// A route held open moves the question. Sight is answered from the tile

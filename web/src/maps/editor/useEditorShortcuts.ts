@@ -102,22 +102,12 @@ export function useEditorShortcuts({
     board.dispatchEvent(new KeyboardEvent(event.type, { ...keyInit(event), cancelable: true }));
   });
 
-  // The editor's board has no use for Tab, so Tab leaves it for the rail. It is
-  // stopped before the canvas, which keeps Tab for the match board.
-  const releaseTab = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Tab" && !event.shiftKey && event.target === canvas()) {
-      event.stopPropagation();
-    }
-  });
-
   useEffect(() => {
     if (!isEnabled) return;
-    window.addEventListener("keydown", releaseTab, { capture: true });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keydown", forward);
     window.addEventListener("keyup", forward);
     return () => {
-      window.removeEventListener("keydown", releaseTab, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keydown", forward);
       window.removeEventListener("keyup", forward);

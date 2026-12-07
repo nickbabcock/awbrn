@@ -15,6 +15,12 @@ const MAX_DECOMPRESSED_BYTES: usize = 128 * 1024 * 1024;
 pub struct AwbwReplay {
     pub games: Vec<AwbwGame>,
     pub turns: Vec<Action>,
+    /// Where each turn's actions begin in `turns`, one for each turn the
+    /// archive holds, in order, as `games` holds the state each began from.
+    /// A turn can end without an `End` action, as one a player's clock ran
+    /// out on does, and this is how the next is found. Empty where it is
+    /// not known.
+    pub turn_starts: Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -290,6 +296,7 @@ impl ReplayParser {
 
         let mut games = Vec::new();
         let mut turns = Vec::new();
+        let mut turn_starts = Vec::new();
         let mut buf = Vec::new();
 
         for (file_entry_index, file_entry) in file.iter().enumerate() {
@@ -350,6 +357,7 @@ impl ReplayParser {
 
                         let player_id = turn.player_id();
                         let day = turn.day();
+                        turn_starts.push(turns.len());
 
                         for element in turn.actions()? {
                             let action = self.parse_action(
@@ -372,7 +380,11 @@ impl ReplayParser {
             }
         }
 
-        Ok(AwbwReplay { games, turns })
+        Ok(AwbwReplay {
+            games,
+            turns,
+            turn_starts,
+        })
     }
 
     fn parse_action(
