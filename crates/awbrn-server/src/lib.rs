@@ -23,7 +23,7 @@ pub use awbrn_types::Co;
 pub use player::PlayerRegistry;
 pub use replay::{ReplayError, reconstruct_from_events};
 pub use results::{MatchResults, SeatOutcome, SeatResult, SeatResultReason};
-pub use review::{Boundary, MatchReview, ReviewError, SeatSteps};
+pub use review::{Arrival, Boundary, MatchReview, ReviewError, SeatSteps};
 pub use server::{GameServer, ObservedStep, Viewer};
 pub use state::ServerGameState;
 #[cfg(target_family = "wasm")]

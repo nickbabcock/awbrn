@@ -115,14 +115,13 @@ describe("the way back, as the page says it", () => {
   it("says a step onto the newest action with it, and Back to live once", async () => {
     const { run, said, act, settle, answer, backs } = await sayingMatch(4);
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     settle();
     act(() => run.session.step("action", 1));
     answer({
       index: 3,
       latestIndex: 3,
-      observation: board(3),
-      transition: { post: board(3), events: [] },
+      arrival: { kind: "step", transition: { post: board(3), events: [] } },
     });
     settle();
     expect(said.at(-1)).toMatch(/Back to live\.$/);
@@ -132,20 +131,19 @@ describe("the way back, as the page says it", () => {
   it("says a landing at once, though the match's next action follows on its heels", async () => {
     const { run, said, act, settle, answer, backs } = await sayingMatch(5);
     act(() => run.session.step("action", -1));
-    answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    answer({ index: 3, latestIndex: 4, arrival: { kind: "jump", observation: board(3) } });
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 4, observation: board(2), transition: null });
+    answer({ index: 2, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } });
     settle();
     said.length = 0;
     // Two quick steps: onto 3, then onto the newest, 4, which lands.
     act(() => run.session.step("action", 1));
-    answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    answer({ index: 3, latestIndex: 4, arrival: { kind: "jump", observation: board(3) } });
     act(() => run.session.step("action", 1));
     answer({
       index: 4,
       latestIndex: 4,
-      observation: board(4),
-      transition: { post: board(4), events: [] },
+      arrival: { kind: "step", transition: { post: board(4), events: [] } },
     });
     // The rival's next action comes before a run of steps would settle.
     act(() => run.session.receive(update(5)));
@@ -158,20 +156,19 @@ describe("the way back, as the page says it", () => {
   it("opens the next reading after a landing as a reading", async () => {
     const { run, said, act, settle, answer } = await sayingMatch(4);
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     settle();
     act(() => run.session.step("action", 1));
     answer({
       index: 3,
       latestIndex: 3,
-      observation: board(3),
-      transition: { post: board(3), events: [] },
+      arrival: { kind: "step", transition: { post: board(3), events: [] } },
     });
     settle();
     expect(said.at(-1)).toMatch(/Back to live\.$/);
     // No action between: the viewer looks again at what was just played.
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     settle();
     expect(said.at(-1)).toMatch(/^Reviewing\. Orders are off until you're back to live\. /);
   });
@@ -180,15 +177,14 @@ describe("the way back, as the page says it", () => {
     const { run, said, act, settle, answer, backs } = await sayingMatch(4);
     // A drag held on the newest moment shows it: the board stands on it.
     act(() => run.session.seek({ index: 3, isScrub: true }));
-    answer({ index: 3, latestIndex: 3, observation: board(3), transition: null });
+    answer({ index: 3, latestIndex: 3, arrival: { kind: "jump", observation: board(3) } });
     settle();
     said.length = 0;
     act(() => run.session.seekEnd());
     answer({
       index: 3,
       latestIndex: 3,
-      observation: board(3),
-      transition: { post: board(3), events: [] },
+      arrival: { kind: "step", transition: { post: board(3), events: [] } },
     });
     settle();
     expect(run.calls.at(-1)).toBe("exitReview");
@@ -199,15 +195,14 @@ describe("the way back, as the page says it", () => {
   it("says Back to live once when an action lands before the answer to a step onto the newest", async () => {
     const { run, act, settle, answer, backs } = await sayingMatch(4);
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     settle();
     act(() => run.session.step("action", 1));
     act(() => run.session.receive(update(4)));
     answer({
       index: 4,
       latestIndex: 4,
-      observation: board(4),
-      transition: { post: board(4), events: [] },
+      arrival: { kind: "step", transition: { post: board(4), events: [] } },
     });
     settle();
     expect(run.calls.at(-1)).toBe("exitReview");
@@ -219,13 +214,13 @@ describe("the way back, as the page says it", () => {
     act(() => run.session.receive(update(3, { active: 1 })));
     settle();
     act(() => run.session.step("action", -1));
-    answer({ index: 2, latestIndex: 3, observation: board(), transition: null });
+    answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board() } });
     settle();
     said.length = 0;
     act(() => run.session.receive(update(4, { active: 0, post: board(2) })));
     expect(said).toEqual(["Your turn, day 2. Back to live to act."]);
     act(() => run.session.returnToLive());
-    answer({ index: 4, latestIndex: 4, observation: board(2), transition: null });
+    answer({ index: 4, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } });
     settle();
     expect(said.at(-1)).toBe("Back to live.");
     expect(backs()).toBe(2);
@@ -234,12 +229,12 @@ describe("the way back, as the page says it", () => {
   it("names another's turn come in the reading on the way back, once", async () => {
     const { run, said, act, settle, answer } = await sayingMatch(3);
     act(() => run.session.step("action", -1));
-    answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
+    answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } });
     settle();
     said.length = 0;
     act(() => run.session.receive(update(3, { active: 1, post: board(2) })));
     act(() => run.session.returnToLive());
-    answer({ index: 3, latestIndex: 3, observation: board(2), transition: null });
+    answer({ index: 3, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     settle();
     expect(said).toEqual(["Back to live. Rival's turn, day 2."]);
   });
@@ -251,7 +246,7 @@ describe("the viewer's turn around a reading", () => {
     await connect(run, 3);
     const isCame = () => isTurnCameInReview(run.session.getState());
     run.session.step("action", -1);
-    run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } });
     // Their turn as the reading began: no news.
     expect(isCame()).toBe(false);
     run.session.receive(update(3, { active: 1, post: board(2) }));

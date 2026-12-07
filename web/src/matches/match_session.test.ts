@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shallow } from "zustand/vanilla/shallow";
 import type { Observation, ObservedEvent } from "#/wasm/awbrn_server.js";
+import type { ReviewArrival } from "./match_protocol.ts";
 import type { MatchArmy } from "./match_armies.ts";
 import { matchConnection } from "./match_websocket.ts";
 import { REVIEW_FAILED_WORDS } from "./match_review.ts";
@@ -99,8 +100,7 @@ function reading(state: MatchSessionState, total: number): MatchSessionState {
         seek: 1,
         index: 0,
         latestIndex: total,
-        observation: board(),
-        transition: null,
+        arrival: { kind: "jump", observation: board() },
         isScrub: false,
       },
     ],
@@ -266,8 +266,7 @@ describe("a reading, phase by phase", () => {
     seek: 1,
     index: 1,
     latestIndex: 2,
-    observation,
-    transition: null,
+    arrival: observation === null ? null : { kind: "jump", observation },
     isScrub: false,
   });
   const refused = (isAnswerComing: boolean): SessionEvent => ({
@@ -439,8 +438,7 @@ describe("a reading, phase by phase", () => {
       seek: 1,
       index,
       latestIndex: index,
-      observation: board(5),
-      transition: { post: board(5), events: [] },
+      arrival: { kind: "step", transition: { post: board(5), events: [] } },
       isScrub: false,
       lands,
     }) satisfies SessionEvent;
@@ -454,7 +452,7 @@ describe("a reading, phase by phase", () => {
     expect(state.livePost).toEqual(board(5));
     // Said once, as it lands, with the action it plays.
     expect(effects).toEqual([
-      { type: "landReading", ticket: 1, transition: landing.transition },
+      { type: "landReading", ticket: 1, transition: landing.arrival.transition },
       { type: "sayReview", saying: { kind: "landed", index: 1 } },
       { type: "settleSeek", seek: 1 },
     ]);
@@ -780,7 +778,7 @@ describe("a board the session asks for", () => {
     const run = harness();
     await connect(run, 3);
     run.session.step("action", -1);
-    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board(1) } });
     // A hotseat handoff over the same socket: the reading lets the last
     // seat's board go, and the next board is asked for after it.
     run.session.receive(opening(board(), 2));
@@ -899,7 +897,10 @@ describe("a board the session asks for", () => {
     expect(dropped).not.toBe(current);
     // The answer to the dropped seek comes first, and is not this reading's;
     // nor is a refusal of it.
-    run.answer({ index: 1, latestIndex: 2, observation: board(7), transition: null }, dropped);
+    run.answer(
+      { index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board(7) } },
+      dropped,
+    );
     run.session.receive({
       type: "reviewFailed",
       request: "reviewSeek",
@@ -910,7 +911,10 @@ describe("a board the session asks for", () => {
     expect(run.session.getState().review).toMatchObject({ phase: "entering", isBusy: true });
     expect(run.session.getState().reviewError).toBeNull();
 
-    run.answer({ index: 0, latestIndex: 2, observation: board(1), transition: null }, current);
+    run.answer(
+      { index: 0, latestIndex: 2, arrival: { kind: "jump", observation: board(1) } },
+      current,
+    );
     expect(run.shown).toEqual([{ post: board(1), events: [] }]);
     expect(reviewPosition(run.session.getState().review)).toEqual({ index: 0, total: 2 });
   });
@@ -925,14 +929,20 @@ describe("answers to seeks", () => {
     run.session.scrub(2);
     const [lost, next] = run.seekIds();
     expect(next).toBeDefined();
-    run.answer({ index: 2, latestIndex: 4, observation: board(2), transition: null }, next);
+    run.answer(
+      { index: 2, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } },
+      next,
+    );
     expect(run.shown).toEqual([{ post: board(2), events: [] }]);
     const state = run.session.getState();
     expect(reviewPosition(state.review)).toEqual({ index: 2, total: 4 });
     // The seek before it is taken as lost: nothing is out, and the keys are free.
     expect(isReviewBusy(state)).toBe(false);
     // Its answer, should it come after all, is passed over.
-    run.answer({ index: 1, latestIndex: 4, observation: board(9), transition: null }, lost);
+    run.answer(
+      { index: 1, latestIndex: 4, arrival: { kind: "jump", observation: board(9) } },
+      lost,
+    );
     expect(run.shown).toHaveLength(1);
   });
 
@@ -940,7 +950,7 @@ describe("answers to seeks", () => {
     const run = harness();
     await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
-    run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null }, 999);
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } }, 999);
     expect(run.shown).toEqual([]);
     expect(isReviewBusy(run.session.getState())).toBe(true);
   });
@@ -954,8 +964,7 @@ describe("a hotseat handoff", () => {
     run.answer({
       index: 1,
       latestIndex: 2,
-      observation: board(),
-      transition: null,
+      arrival: { kind: "jump", observation: board() },
     });
     expect(run.session.getState().review.phase).toBe("reading");
     run.session.receive(opening());
@@ -1063,8 +1072,7 @@ describe("an answer to a reading", () => {
           seek: 1,
           index: 1,
           latestIndex: 2,
-          observation: board(),
-          transition: null,
+          arrival: { kind: "jump", observation: board() },
           isScrub: false,
         },
       ],
@@ -1084,8 +1092,7 @@ describe("an answer to a reading", () => {
           seek: 1,
           index: 1,
           latestIndex: 2,
-          observation: board(1),
-          transition,
+          arrival: { kind: "step", transition },
           isScrub: false,
         },
       ],
@@ -1101,6 +1108,52 @@ describe("an answer to a reading", () => {
     ]);
   });
 
+  it("lands each route on its board: a step's from its action, a jump's from the answer", () => {
+    // Each answer carries its board once, the day it is on telling them apart.
+    const answer = (index: number, arrival: ReviewArrival, lands?: number): SessionEvent => ({
+      type: "reviewState",
+      seek: 1,
+      index,
+      latestIndex: 3,
+      arrival,
+      isScrub: false,
+      ...(lands === undefined ? {} : { lands }),
+    });
+    const stepTo = (index: number, lands?: number) =>
+      answer(index, { kind: "step", transition: { post: board(index), events: POWER } }, lands);
+    const jumpTo = (index: number) => answer(index, { kind: "jump", observation: board(index) });
+
+    let state = reading(seated(4), 3);
+    const shown: [string, SessionEvent, number, ObservedEvent[]][] = [
+      ["a jump back", jumpTo(1), 1, []],
+      ["a step forward", stepTo(2), 2, POWER],
+      ["a step back", jumpTo(1), 1, []],
+      ["a step forward again", stepTo(2), 2, POWER],
+    ];
+    for (const [route, event, index, events] of shown) {
+      const next = after([{ type: "seekAsked", isSent: true }, event], state);
+      expect(next.state.readPost, route).toEqual({ index, post: board(index) });
+      expect(next.effects, route).toContainEqual({
+        type: "showMoment",
+        ticket: 1,
+        transition: { post: board(index), events },
+      });
+      state = next.state;
+    }
+
+    // Back to live from 2, by a jump and by a step onto the newest action.
+    const backs: [string, SessionEvent, SessionEffect["type"]][] = [
+      ["back to live by a jump", jumpTo(3), "exitReading"],
+      ["back to live by a step", stepTo(3, 3), "landReading"],
+    ];
+    for (const [route, event, effect] of backs) {
+      const back = after([{ type: "returnAsked", isSent: true }, event], state);
+      expect(back.state.review, route).toEqual({ phase: "live" });
+      expect(back.state.livePost, route).toEqual(board(3));
+      expect(back.effects[0]?.type, route).toBe(effect);
+    }
+  });
+
   it("shows a scrubbed moment as a position", () => {
     const read = reading(seated(3), 2);
     const { state, effects } = after(
@@ -1110,8 +1163,7 @@ describe("an answer to a reading", () => {
           seek: 1,
           index: 1,
           latestIndex: 2,
-          observation: board(2),
-          transition: { post: board(2), events: POWER },
+          arrival: { kind: "step", transition: { post: board(2), events: POWER } },
           isScrub: true,
         },
       ],
@@ -1135,8 +1187,7 @@ describe("an answer to a reading", () => {
           seek: 1,
           index: 2,
           latestIndex: 2,
-          observation: live,
-          transition: null,
+          arrival: { kind: "jump", observation: live },
           isScrub: false,
         },
       ],
@@ -1161,8 +1212,7 @@ describe("an answer to a reading", () => {
           seek: 1,
           index: 0,
           latestIndex: 2,
-          observation: null,
-          transition: null,
+          arrival: null,
           isScrub: false,
         },
       ],
@@ -1258,8 +1308,7 @@ describe("the lines the host is asked for", () => {
       seek,
       index,
       latestIndex: 3,
-      observation: board(),
-      transition: { post: board(), events: POWER },
+      arrival: { kind: "step", transition: { post: board(), events: POWER } },
       isScrub: false,
     });
     const begun: SessionEvent[] = [{ type: "readingBegun" }, { type: "seekAsked", isSent: true }];
@@ -1435,7 +1484,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
-    run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } });
     // An action missed while reading has the outline asked again, and the
     // next step waits for it.
     run.session.receive(update(4));
@@ -1511,7 +1560,7 @@ describe("a match session over its socket", () => {
     // A reading already open stays on its moment, and says why.
     run.open();
     run.session.seek({ index: 1, isScrub: false });
-    run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } });
     run.closing();
     run.session.seek({ index: 0, isScrub: false });
     const state = run.session.getState();
@@ -1544,15 +1593,13 @@ describe("a match session over its socket", () => {
     run.answer({
       index: 1,
       latestIndex: 2,
-      observation: board(1),
-      transition: null,
+      arrival: { kind: "jump", observation: board(1) },
     });
     run.session.seek({ index: null, isScrub: false });
     run.answer({
       index: 2,
       latestIndex: 2,
-      observation: board(2),
-      transition: null,
+      arrival: { kind: "jump", observation: board(2) },
     });
     // The engine is still leaving the reading as the next action lands. One
     // the board already holds, sent again, is not put on it.
@@ -1570,12 +1617,12 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 3);
     run.session.step("action", -1);
-    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board(1) } });
     // From the moment before the newest, the next step is the way back.
     run.session.step("action", 1);
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
     const step = { post: board(2), events: [] };
-    run.answer({ index: 2, latestIndex: 2, observation: board(2), transition: step });
+    run.answer({ index: 2, latestIndex: 2, arrival: { kind: "step", transition: step } });
     expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.calls.at(-1)).toBe("landReview");
     expect(run.sayings).toEqual([{ kind: "landed", index: 2 }]);
@@ -1592,7 +1639,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 3);
     run.session.step("action", -1);
-    run.answer({ index: 1, latestIndex: 2, observation: board(1), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board(1) } });
     press()(run);
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
     expect(run.session.getState().review.phase).toBe("returning");
@@ -1611,9 +1658,15 @@ describe("a match session over its socket", () => {
     expect(back).toMatchObject({ index: null });
     expect(run.session.getState().review.phase).toBe("returning");
     // The step's answer, when it comes, is not shown.
-    run.answer({ index: 4, latestIndex: 5, observation: board(4), transition: null }, first);
+    run.answer(
+      { index: 4, latestIndex: 5, arrival: { kind: "jump", observation: board(4) } },
+      first,
+    );
     expect(run.shown).toEqual([]);
-    run.answer({ index: 5, latestIndex: 5, observation: board(5), transition: null }, backSeek);
+    run.answer(
+      { index: 5, latestIndex: 5, arrival: { kind: "jump", observation: board(5) } },
+      backSeek,
+    );
     expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.calls.at(-1)).toBe("exitReview");
   });
@@ -1638,12 +1691,12 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 5);
     run.session.step("action", -1);
-    run.answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    run.answer({ index: 3, latestIndex: 4, arrival: { kind: "jump", observation: board(3) } });
     // Next, then Previous before its answer: one forward and one back.
     run.session.step("action", 1);
     run.session.step("action", -1);
     const step = { post: board(4), events: [] };
-    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: step });
+    run.answer({ index: 4, latestIndex: 4, arrival: { kind: "step", transition: step } });
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: 3 });
   });
 
@@ -1651,7 +1704,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 5);
     run.session.step("action", -1);
-    run.answer({ index: 3, latestIndex: 4, observation: board(3), transition: null });
+    run.answer({ index: 3, latestIndex: 4, arrival: { kind: "jump", observation: board(3) } });
     // A connection come back asks for the outline again; the step waits on it.
     run.session.receive({ type: "connected", slotIndex: 0 });
     run.session.step("action", 1);
@@ -1662,7 +1715,7 @@ describe("a match session over its socket", () => {
     });
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
     const step = { post: board(4), events: [] };
-    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: step });
+    run.answer({ index: 4, latestIndex: 4, arrival: { kind: "step", transition: step } });
     expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.sayings).toEqual([{ kind: "landed", index: 4 }]);
     expect(run.shown.at(-1)).toEqual(step);
@@ -1672,14 +1725,14 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 4);
     run.session.scrub(2);
-    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     // The end of the scrubber is live: crossing it asks nothing.
     run.session.scrub(3);
     expect(run.asked("reviewSeek")).toHaveLength(1);
     run.session.seekEnd();
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
     const step = { post: board(3), events: [] };
-    run.answer({ index: 3, latestIndex: 3, observation: board(3), transition: step });
+    run.answer({ index: 3, latestIndex: 3, arrival: { kind: "step", transition: step } });
     expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.calls.at(-1)).toBe("landReview");
     // Said once, with the action.
@@ -1690,13 +1743,12 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 4);
     run.session.scrub(1);
-    run.answer({ index: 1, latestIndex: 3, observation: board(1), transition: null });
+    run.answer({ index: 1, latestIndex: 3, arrival: { kind: "jump", observation: board(1) } });
     run.session.seekEnd();
     run.answer({
       index: 3,
       latestIndex: 3,
-      observation: board(3),
-      transition: { post: board(3), events: [] },
+      arrival: { kind: "step", transition: { post: board(3), events: [] } },
     });
     expect(run.session.getState().review).toEqual({ phase: "live" });
     expect(run.calls.at(-1)).toBe("exitReview");
@@ -1709,14 +1761,14 @@ describe("a match session over its socket", () => {
     // The turn passes to the rival at live: the page's turn announcer says that.
     run.session.receive(update(3, { active: 1 }));
     run.session.step("action", -1);
-    run.answer({ index: 2, latestIndex: 3, observation: board(), transition: null });
+    run.answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board() } });
     expect(isTurnCameInReview(run.session.getState())).toBe(false);
     run.session.receive(update(4, { active: 0, post: board(2) }));
     expect(run.sayings).toEqual([{ kind: "turnCame", day: 2 }]);
     expect(isTurnCameInReview(run.session.getState())).toBe(true);
     const returns = run.session.getState().reviewReturns;
     run.session.returnToLive();
-    run.answer({ index: 4, latestIndex: 4, observation: board(2), transition: null });
+    run.answer({ index: 4, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } });
     expect(run.sayings.at(-1)).toEqual({ kind: "back", turn: { slot: 0, day: 2 } });
     expect(run.session.getState().reviewReturns).toBe(returns + 1);
   });
@@ -1734,7 +1786,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 4);
     run.session.step("action", -1);
-    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     run.session.receive(update(4));
     const state = run.session.getState();
     // The answer said 3; the match has moved on to 4, and every count says so.
@@ -1751,7 +1803,7 @@ describe("a match session over its socket", () => {
     run.session.step("action", -1);
     // An action missed: the outline stands as it was until it is told again.
     run.session.receive(update(7));
-    run.answer({ index: 3, latestIndex: 7, observation: board(3), transition: null });
+    run.answer({ index: 3, latestIndex: 7, arrival: { kind: "jump", observation: board(3) } });
     const state = run.session.getState();
     expect(state.outline).toHaveLength(5);
     expect(reviewTotal(state)).toBe(7);
@@ -1806,8 +1858,7 @@ describe("a match session over its socket", () => {
     run.answer({
       index: 2,
       latestIndex: 7,
-      observation: board(),
-      transition: null,
+      arrival: { kind: "jump", observation: board() },
     });
     expect(run.asked("reviewSeek")).toMatchObject([{ type: "reviewSeek", index: 2 }]);
   });
@@ -1816,7 +1867,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 4);
     run.session.scrub(2);
-    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     // The thumb rests on the end, which asks nothing, and an action comes.
     run.session.scrub(3);
     run.session.receive(update(4));
@@ -1830,8 +1881,8 @@ describe("a match session over its socket", () => {
     run.session.scrub(1);
     run.session.scrub(2);
     run.session.releaseScrub(2);
-    run.answer({ index: 1, latestIndex: 4, observation: board(1), transition: null });
-    run.answer({ index: 2, latestIndex: 4, observation: board(2), transition: null });
+    run.answer({ index: 1, latestIndex: 4, arrival: { kind: "jump", observation: board(1) } });
+    run.answer({ index: 2, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } });
     run.session.releaseScrub(2);
     expect(run.asked("reviewSeek")).toHaveLength(2);
   });
@@ -1840,7 +1891,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 4);
     run.session.scrub(2);
-    run.answer({ index: 2, latestIndex: 3, observation: board(2), transition: null });
+    run.answer({ index: 2, latestIndex: 3, arrival: { kind: "jump", observation: board(2) } });
     run.session.releaseScrub(3);
     expect(run.asked("reviewSeek").at(-1)).toMatchObject({ index: null });
   });
@@ -1849,13 +1900,13 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 5);
     run.session.scrub(2);
-    run.answer({ index: 2, latestIndex: 4, observation: board(2), transition: null });
+    run.answer({ index: 2, latestIndex: 4, arrival: { kind: "jump", observation: board(2) } });
     run.session.scrub(1);
     // Escape mid-drag: the way out is asked, and the scrubber, losing focus, lets go.
     run.session.returnToLive();
     run.session.releaseScrub(1);
-    run.answer({ index: 1, latestIndex: 4, observation: board(1), transition: null });
-    run.answer({ index: 4, latestIndex: 4, observation: board(4), transition: null });
+    run.answer({ index: 1, latestIndex: 4, arrival: { kind: "jump", observation: board(1) } });
+    run.answer({ index: 4, latestIndex: 4, arrival: { kind: "jump", observation: board(4) } });
     expect(run.asked("reviewSeek")).toHaveLength(3);
     expect(run.session.getState().review.phase).toBe("live");
   });
@@ -1867,8 +1918,7 @@ describe("a match session over its socket", () => {
     run.answer({
       index: 2,
       latestIndex: 3,
-      observation: board(1),
-      transition: { post: board(1), events: POWER },
+      arrival: { kind: "step", transition: { post: board(1), events: POWER } },
     });
     expect(run.shown).toEqual([{ post: board(1), events: [] }]);
     expect(run.session.getState().seen.size).toBe(0);
@@ -1909,7 +1959,7 @@ describe("a match session over its socket", () => {
     const run = harness();
     await connect(run, 3);
     run.session.seek({ index: 1, isScrub: false });
-    run.answer({ index: 1, latestIndex: 2, observation: board(), transition: null });
+    run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } });
     run.session.seek({ index: 0, isScrub: false });
     const heard: MatchSessionState[] = [];
     run.session.store.subscribe((state) => heard.push(state));
@@ -1958,8 +2008,7 @@ describe("a match session over its socket", () => {
     run.answer({
       index: 0,
       latestIndex: 2,
-      observation: board(),
-      transition: null,
+      arrival: { kind: "jump", observation: board() },
     });
     run.session.receive({ type: "error", message: "no" });
     expect(run.calls).toEqual(["closeMenus", "enterReview", "applyLive", "applyReview", "reject"]);

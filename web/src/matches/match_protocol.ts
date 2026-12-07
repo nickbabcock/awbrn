@@ -2,11 +2,13 @@ import { z } from "zod";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type {
   GameCommand as WasmGameCommand,
+  MatchReviewArrival,
   MatchReviewBoundary,
   MatchReviewOutline,
   MatchReviewState,
   MatchGameState as WasmMatchGameState,
   MatchResults,
+  Observation,
   ObservedTransition,
   PlayerUpdateMessage as WasmPlayerUpdateMessage,
   PublicPlayerState as WasmPublicPlayerState,
@@ -122,6 +124,25 @@ export type ReviewBoundary = MatchReviewBoundary;
 
 export interface ReviewOutlineMessage extends MatchReviewOutline {
   type: "reviewOutline";
+}
+
+/**
+ * How a seek reached the moment it answers, with the board there once: a
+ * step forward as the action, whose post-state is the board, and any other
+ * move as the board alone.
+ */
+export type ReviewArrival = MatchReviewArrival;
+
+/** The board a seek arrived at, wherever the arrival carries it. */
+export function arrivalBoard(arrival: ReviewArrival): Observation {
+  switch (arrival.kind) {
+    case "step":
+      return arrival.transition.post;
+    case "jump":
+      return arrival.observation;
+    default:
+      return arrival satisfies never;
+  }
 }
 
 export interface ReviewStateMessage extends MatchReviewState {

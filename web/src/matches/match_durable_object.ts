@@ -63,6 +63,8 @@ interface WebSocketAttachment {
    * asked from here, not from wherever another viewer left the review.
    */
   reviewIndex: number | null;
+  /** The build that accepted the socket, or `null` for one from before builds were kept. */
+  buildId: string | null;
 }
 
 type MatchEvent =
@@ -238,6 +240,22 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
     });
+    this.closeStaleSockets();
+  }
+
+  /**
+   * A socket stays open while the object sleeps through a deploy, so one
+   * accepted by another build wakes here: it is told to reload before it
+   * hears anything in this build's shape.
+   */
+  private closeStaleSockets(): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.isStale(ws)) closeStale(ws);
+    }
+  }
+
+  private isStale(ws: WebSocket): boolean {
+    return !isSameBuild(this.buildId, deserializeAttachment(ws).buildId);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -270,6 +288,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.isStale(ws)) {
+      closeStale(ws);
+      return;
+    }
     const { slotIndex } = deserializeAttachment(ws);
     let command: unknown;
     try {
@@ -473,6 +495,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       slotIndex: playerSlotIndex,
       openedAt: Date.now(),
       reviewIndex: null,
+      buildId: this.buildId,
     } satisfies WebSocketAttachment);
     for (const message of initialMatchConnectionMessages(
       setup,
@@ -1418,7 +1441,16 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     slotIndex: typeof value?.slotIndex === "number" ? value.slotIndex : null,
     openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
+    buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+function closeStale(ws: WebSocket): void {
+  try {
+    ws.close(MATCH_SOCKET_STALE, "a new version of the site is out");
+  } catch {
+    // Already closed.
+  }
 }
 
 function isTimeoutCommand(command: unknown): boolean {

@@ -783,15 +783,40 @@ pub struct MatchReviewState {
     /// The end of the log, so a viewer knows how far the match has gone on
     /// while they were reading an earlier part of it.
     pub latest_index: usize,
-    /// `null` when the match shows this viewer nothing, which is what a
+    /// How the viewer reached this boundary, which carries the board there
+    /// once. `null` when the match shows this viewer nothing, which is what a
     /// fogged match shows somebody who holds no seat in it.
-    #[tsify(type = "Observation | null")]
-    pub observation: Option<awvm::semantic::Observation>,
-    /// The action that reached this boundary, present only when the viewer
-    /// stepped onto it one action at a time. It is what lets the step be
-    /// watched rather than merely arrived at.
-    #[tsify(type = "ObservedTransition | null")]
-    pub transition: Option<ObservedTransition>,
+    #[tsify(type = "MatchReviewArrival | null")]
+    pub arrival: Option<MatchReviewArrival>,
+}
+
+/// How a viewer reached the boundary a seek answers, with the board there
+/// sent once: a step's board is its action's post-state, and is not sent
+/// beside it again.
+#[derive(Debug, Tsify, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MatchReviewArrival {
+    /// A single step forward from where the viewer stood: the action that
+    /// reached the boundary, which is what lets the step be watched rather
+    /// than merely arrived at. The board is `transition.post`.
+    Step {
+        #[tsify(type = "ObservedTransition")]
+        transition: ObservedTransition,
+    },
+    /// Any other move: the board at the boundary, and no action.
+    Jump {
+        #[tsify(type = "Observation")]
+        observation: awvm::semantic::Observation,
+    },
+}
+
+impl From<crate::Arrival> for MatchReviewArrival {
+    fn from(arrival: crate::Arrival) -> Self {
+        match arrival {
+            crate::Arrival::Step(transition) => Self::Step { transition },
+            crate::Arrival::Jump(observation) => Self::Jump { observation },
+        }
+    }
 }
 
 /// One step of a seat's run, as the host is handed it to say what each action
@@ -932,8 +957,8 @@ impl WasmMatchReview {
         viewer_slot: Option<u8>,
     ) -> Result<Option<Ts<MatchReviewState>>, JsError> {
         let viewer = crate::Viewer::from(viewer_slot);
-        let transition = match self.review.seek_from(from, index, viewer) {
-            Ok(transition) => transition,
+        let arrival = match self.review.seek(from, index, viewer) {
+            Ok(arrival) => arrival,
             Err(crate::ReviewError::Refused) => return Ok(None),
             Err(crate::ReviewError::Replay(error)) => return Err(replay_error(error)),
         };
@@ -941,8 +966,7 @@ impl WasmMatchReview {
         MatchReviewState {
             index: self.review.index(),
             latest_index: self.review.latest_index(),
-            observation: self.review.observation(viewer),
-            transition,
+            arrival: arrival.map(MatchReviewArrival::from),
         }
         .into_ts()
         .map(Some)

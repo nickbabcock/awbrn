@@ -16,16 +16,17 @@ import {
   withSeenActions,
   type LogBoundary,
 } from "./components/turn_log.ts";
-import type {
-  InitialBoardMessage,
-  MatchClockMessage,
-  MatchResults,
-  MatchSocketStop,
-  MatchWebSocketMessage,
-  MatchWebSocketStatus,
-  ReviewBoundary,
-  ReviewFailedMessage,
-  ReviewStateMessage,
+import {
+  arrivalBoard,
+  type InitialBoardMessage,
+  type MatchClockMessage,
+  type MatchResults,
+  type MatchSocketStop,
+  type MatchWebSocketMessage,
+  type MatchWebSocketStatus,
+  type ReviewBoundary,
+  type ReviewFailedMessage,
+  type ReviewStateMessage,
 } from "./match_protocol.ts";
 import { afterReviewFailed, REVIEW_FAILED_WORDS } from "./match_review.ts";
 import type { LogLine } from "./log_line.ts";
@@ -837,8 +838,8 @@ function reviewAnswered(
       return review satisfies never;
   }
   const settled = waiting(review, { isBusy: false });
-  const { observation } = message;
-  if (observation === null) {
+  const { arrival } = message;
+  if (arrival === null) {
     // A fogged match has no public board, so somebody holding no seat in it
     // has no earlier board to be shown either, nor the way back.
     return {
@@ -846,10 +847,13 @@ function reviewAnswered(
       effects: [{ type: "resetSeeks" }],
     };
   }
+  // A step carries its board as its action's post-state, and a jump the
+  // board alone.
+  const observation = arrivalBoard(arrival);
   // A dragged scrubber passes over moments rather than watching them, so even
   // the one action after the last is shown as a position. So does a jump
   // back to live; a step forward to it watches the newest action.
-  const transition = message.isScrub ? null : message.transition;
+  const transition = message.isScrub || arrival.kind === "jump" ? null : arrival.transition;
   const seen = seenRead(state, message.index, transition);
   if (settled.phase === "returning") {
     // The match as it stands goes on the board; a step pressed during the

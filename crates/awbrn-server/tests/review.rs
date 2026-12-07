@@ -9,8 +9,8 @@
 use awbrn_ai::{HARD_V2, profile};
 use awbrn_map::{AwbrnMap, AwbwMapData, Deployment, Dimensions, Pos, Tile, ValidatedMapDocument};
 use awbrn_server::{
-    Co, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup, PostMoveAction,
-    ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
+    Arrival, Co, GameCommand, GameServer, GameSetup, MatchReview, PlayerId, PlayerSetup,
+    PostMoveAction, ReviewError, ServerUnitId, StoredActionEvent, Viewer, reconstruct_from_events,
     review::{BoardlessObservation, SeatStep, changed_tiles},
 };
 use awbrn_types::{
@@ -152,6 +152,70 @@ fn every_boundary_shows_the_board_the_match_stood_at() {
             expected,
             "boundary {index} disagrees with a replay of the same actions"
         );
+    }
+}
+
+/// Each way a reader moves through a match, from the live board: a jump back,
+/// a step forward, a step back, and back to live by a jump and by a step.
+/// Every answer carries one board, and it is the board the match stood at
+/// there, as the reader is entitled to see it. A step carries it as its
+/// action's post-state, and nothing else.
+#[test]
+fn a_seek_lands_on_the_board_it_names_by_every_route() {
+    for fog in [false, true] {
+        let (setup, events) = played_match(fog);
+        let latest = events.len();
+        let mid = latest / 2;
+        let mut viewers = vec![Viewer::Seat(p1()), Viewer::Seat(p2())];
+        if !fog {
+            viewers.push(Viewer::Watcher);
+        }
+        for viewer in viewers {
+            let mut review =
+                MatchReview::new(setup.clone(), events.clone()).expect("the log replays");
+            let truth = |index: usize| {
+                reconstruct_from_events(setup.clone(), &events[..index])
+                    .expect("the log replays")
+                    .observation_for(viewer)
+                    .expect("the viewer may read this match")
+            };
+            let mut seek = |from: usize, to: usize| {
+                let arrival = review
+                    .seek(from, to, viewer)
+                    .expect("the boundary is reachable")
+                    .expect("the viewer is shown a board");
+                assert_eq!(review.index(), to);
+                assert_eq!(
+                    Some(arrival.board()),
+                    review.observation(viewer).as_ref(),
+                    "{viewer:?} (fog {fog}) arrives at {to} on the board the cursor stands at"
+                );
+                arrival
+            };
+
+            // In order, each from where the last left the reader, but the
+            // last: a reader one action behind steps onto the live board.
+            let routes = [
+                ("a jump back", latest, mid, false),
+                ("a step forward", mid, mid + 1, true),
+                ("a step back", mid + 1, mid, false),
+                ("a jump back to live", mid, latest, false),
+                ("a step back to live", latest - 1, latest, true),
+            ];
+            for (route, from, to, is_step) in routes {
+                let arrival = seek(from, to);
+                assert_eq!(
+                    matches!(arrival, Arrival::Step(_)),
+                    is_step,
+                    "{route} for {viewer:?} (fog {fog}) is told as {arrival:?}"
+                );
+                assert_eq!(
+                    arrival.board(),
+                    &truth(to),
+                    "{route} for {viewer:?} (fog {fog}) lands on the board at {to}"
+                );
+            }
+        }
     }
 }
 
@@ -359,6 +423,13 @@ fn a_fogged_match_shows_a_watcher_nothing() {
         );
         assert_eq!(review.index(), 3, "a refused seek leaves the cursor alone");
     }
+    assert!(
+        matches!(
+            review.seek(3, 4, Viewer::Watcher),
+            Err(ReviewError::Refused)
+        ),
+        "a step is refused to somebody watching a fogged match, board and all"
+    );
     assert_eq!(
         review.observation(Viewer::Watcher),
         None,

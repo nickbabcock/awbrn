@@ -12,7 +12,12 @@ import {
 } from "../../test/match_host_fixture.ts";
 import { getAuth } from "#/auth/auth.server.ts";
 import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
-import { MATCH_SOCKET_STALE, MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
+import {
+  arrivalBoard,
+  MATCH_SOCKET_STALE,
+  MATCH_SOCKET_SUPERSEDED,
+  type ReviewStateMessage,
+} from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import type { MatchSetup } from "./schemas.ts";
 
@@ -445,7 +450,7 @@ describe("somebody watching a fogged match", () => {
         JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
       );
       expect(seat.sent[0]).toMatchObject({ type: "reviewState", index: 2 });
-      expect((seat.sent[0] as { observation: unknown }).observation).not.toBeNull();
+      expect((seat.sent[0] as ReviewStateMessage).arrival).not.toBeNull();
     });
   });
 
@@ -460,11 +465,10 @@ describe("somebody watching a fogged match", () => {
         ws,
         JSON.stringify({ type: "reviewSeek", index: 3, seek: 1 }),
       );
-      const [state] = sent as { observation: { units: unknown[] } | null }[];
-      expect(state?.observation?.units.length).toBeGreaterThan(0);
-      // A jump carries no action, and says so with null rather than leaving
-      // the field out.
-      expect(state).toHaveProperty("transition", null);
+      const [state] = sent as ReviewStateMessage[];
+      // A jump carries the board alone, and no action.
+      expect(state?.arrival?.kind).toBe("jump");
+      expect(state?.arrival && arrivalBoard(state.arrival).units.length).toBeGreaterThan(0);
     });
   });
 
@@ -660,6 +664,69 @@ describe("what everyone connected is sent of one action", () => {
   });
 });
 
+/** How many boards a message carries, at any depth. */
+function boardsIn(message: unknown): number {
+  if (Array.isArray(message)) return message.reduce((sum: number, item) => sum + boardsIn(item), 0);
+  if (typeof message !== "object" || message === null) return 0;
+  return Object.entries(message).reduce(
+    (sum, [key, value]) => sum + (key === "board" ? 1 : 0) + boardsIn(value),
+    0,
+  );
+}
+
+describe("an answer to a seek", () => {
+  it.each([
+    { fog: true, slotIndex: 0, userId: "user_os" },
+    { fog: true, slotIndex: 1, userId: "user_bm" },
+    { fog: false, slotIndex: null, userId: "watcher" },
+  ])(
+    "carries one board, the one it lands on, by every route (fog $fog, seat $slotIndex)",
+    async ({ fog, slotIndex, userId }) => {
+      const { setup, events } = playFogTurn(fog);
+      const latest = events.length;
+      // A review of its own, jumped to each moment, says what the board there is.
+      const oracle = new WasmMatchReview(setup, events);
+      const boardAt = (index: number) => {
+        const arrival = oracle.seek(latest, index, slotIndex)?.arrival;
+        return arrival ? arrivalBoard(arrival) : null;
+      };
+      const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+      try {
+        await runInDurableObject(stub, async (instance) => {
+          instance["appendEvent"]({ kind: "setup", payload: setup });
+          for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+          const reader = socket(slotIndex, userId);
+          // Each from where the one before left the reader.
+          const routes = [
+            ["a jump back", 1, 1, "jump"],
+            ["a step forward", 2, 2, "step"],
+            ["a step back", 1, 1, "jump"],
+            ["back to live by a jump", null, latest, "jump"],
+            ["a step back from live", latest - 1, latest - 1, "jump"],
+            ["back to live by a step", null, latest, "step"],
+          ] as const;
+          for (const [seek, [route, asked, index, kind]] of routes.entries()) {
+            await instance.webSocketMessage(
+              reader.ws,
+              JSON.stringify({ type: "reviewSeek", index: asked, seek }),
+            );
+            const answer = reader.sent.at(-1) as ReviewStateMessage;
+            expect(answer, route).toMatchObject({ type: "reviewState", seek, index });
+            expect(answer.arrival?.kind, route).toBe(kind);
+            expect(Object.keys(answer.arrival ?? {}).sort(), route).toEqual(
+              kind === "step" ? ["kind", "transition"] : ["kind", "observation"],
+            );
+            expect(boardsIn(answer), `${route} sends the board once`).toBe(1);
+            expect(answer.arrival && arrivalBoard(answer.arrival), route).toEqual(boardAt(index));
+          }
+        });
+      } finally {
+        oracle.free();
+      }
+    },
+  );
+});
+
 describe("two people reading the same match back", () => {
   it("each steps on from where they stand, with the action they stepped over", async () => {
     // Both seats read at once. Each one's step is one action on from their
@@ -678,20 +745,15 @@ describe("two people reading the same match back", () => {
           reader.ws,
           JSON.stringify({ type: "reviewSeek", index, seek: asked }),
         );
-        const answer = reader.sent.at(-1) as {
-          type: string;
-          index: number;
-          transition: unknown;
-          seek: number;
-        };
+        const answer = reader.sent.at(-1) as ReviewStateMessage;
         // Each answer says back the seek it answers.
         expect(answer.seek).toBe(asked);
         return answer;
       };
 
       // Each jumps back from the live board to a moment of their own.
-      expect(await seek(one, 1)).toMatchObject({ index: 1, transition: null });
-      expect(await seek(two, 3)).toMatchObject({ index: 3, transition: null });
+      expect(await seek(one, 1)).toMatchObject({ index: 1, arrival: { kind: "jump" } });
+      expect(await seek(two, 3)).toMatchObject({ index: 3, arrival: { kind: "jump" } });
       for (const [reader, index] of [
         [one, 2],
         [two, 4],
@@ -699,14 +761,17 @@ describe("two people reading the same match back", () => {
         [two, 5],
       ] as const) {
         const answer = await seek(reader, index);
-        expect(answer).toMatchObject({ type: "reviewState", index });
-        expect(answer.transition, `a step to ${index}`).not.toBeNull();
+        expect(answer, `a step to ${index}`).toMatchObject({
+          type: "reviewState",
+          index,
+          arrival: { kind: "step" },
+        });
       }
 
       // Back on the live board, a reader steps from its end again.
       expect(await seek(one, null)).toMatchObject({ index: events.length });
-      expect(await seek(one, events.length - 1)).toMatchObject({ transition: null });
-      expect((await seek(one, events.length)).transition).not.toBeNull();
+      expect(await seek(one, events.length - 1)).toMatchObject({ arrival: { kind: "jump" } });
+      expect(await seek(one, events.length)).toMatchObject({ arrival: { kind: "step" } });
     });
   });
 });
@@ -800,16 +865,16 @@ describe("a reader's place in the match's past", () => {
           reader.ws,
           JSON.stringify({ type: "reviewSeek", index, seek: 1 }),
         );
-        return reader.sent.at(-1) as { index: number; transition: unknown };
+        return reader.sent.at(-1) as ReviewStateMessage;
       };
 
-      expect(await seek(1)).toMatchObject({ index: 1, transition: null });
+      expect(await seek(1)).toMatchObject({ index: 1, arrival: { kind: "jump" } });
       expect(await seek(null)).toMatchObject({ index: 3 });
       for (const event of events.slice(3)) {
         instance["appendEvent"]({ kind: "action", payload: event });
       }
-      expect(await seek(4)).toMatchObject({ index: 4, transition: null });
-      expect((await seek(5)).transition).not.toBeNull();
+      expect(await seek(4)).toMatchObject({ index: 4, arrival: { kind: "jump" } });
+      expect(await seek(5)).toMatchObject({ arrival: { kind: "step" } });
     });
   });
 
@@ -891,6 +956,80 @@ describe("a page of another build than the site's", () => {
         expect(send).not.toHaveBeenCalled();
         expect(load).not.toHaveBeenCalled();
         expect(instance["ctx"].getWebSockets()).toEqual([]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is told to reload when the host wakes on a new build, unless it is of that build", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        const open = async (build: string) => {
+          const before = new Set(instance["ctx"].getWebSockets());
+          instance["buildId"] = build;
+          await instance["handleWebSocketUpgrade"](
+            new Request(`https://awbrn.test/ws?build=${build}`),
+            "user_os",
+            setup,
+          );
+          return instance["ctx"].getWebSockets().find((ws) => !before.has(ws))!;
+        };
+        // Kept open while the host slept through a deploy, one from before
+        // sockets kept their build, and one of the new build.
+        const old = await open("build-1");
+        const unnamed = await open("build-1");
+        const { buildId: _, ...rest } = unnamed.deserializeAttachment() as { buildId: string };
+        unnamed.serializeAttachment(rest);
+        const current = await open("build-2");
+
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        instance["closeStaleSockets"]();
+        expect(close.mock.calls).toEqual([
+          [MATCH_SOCKET_STALE, expect.any(String)],
+          [MATCH_SOCKET_STALE, expect.any(String)],
+        ]);
+        const closed = close.mock.contexts;
+        expect([old, unnamed, current].map((ws) => closed.includes(ws))).toEqual([
+          true,
+          true,
+          false,
+        ]);
+
+        // It is asked on waking, before any socket is answered.
+        const sweep = vi.spyOn(Object.getPrototypeOf(instance), "closeStaleSockets");
+        const Host = instance.constructor as new (...args: unknown[]) => unknown;
+        new Host(instance["ctx"], env);
+        expect(sweep).toHaveBeenCalledOnce();
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is told to reload, not answered, when it asks a host of a new build", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        const { ws, sent } = socket(1, "user_os");
+        ws.serializeAttachment({ userId: "user_os", slotIndex: 1, buildId: "build-1" });
+        const close = vi.fn();
+        Object.assign(ws, { close });
+        instance["buildId"] = "build-2";
+
+        await instance.webSocketMessage(
+          ws,
+          JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
+        );
+        expect(close).toHaveBeenCalledWith(MATCH_SOCKET_STALE, expect.any(String));
+        expect(sent).toEqual([]);
       } finally {
         await closeHost(instance);
       }

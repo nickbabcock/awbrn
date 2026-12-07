@@ -210,6 +210,27 @@ impl MatchReview {
         Ok(None)
     }
 
+    /// Move a viewer standing at boundary `from` to boundary `to`, as
+    /// [`Self::seek_from`] does, and say what they arrived at: the action, when
+    /// the move was a single step forward, and otherwise the board at `to`.
+    ///
+    /// Either way the board arrives once. A step's board is its action's
+    /// post-state, which is the board at `to` as `viewer` is entitled to see
+    /// it, so it is not sent beside it a second time.
+    ///
+    /// `None` when the match shows `viewer` no board at `to`, having moved.
+    pub fn seek(
+        &mut self,
+        from: usize,
+        to: usize,
+        viewer: Viewer,
+    ) -> Result<Option<Arrival>, ReviewError> {
+        Ok(match self.seek_from(from, to, viewer)? {
+            Some(transition) => Some(Arrival::Step(transition)),
+            None => self.observation(viewer).map(Arrival::Jump),
+        })
+    }
+
     /// Put the cursor at a boundary, from the nearest checkpoint before it
     /// unless it stands there already.
     fn move_cursor(&mut self, index: usize) -> Result<(), ReplayError> {
@@ -361,6 +382,28 @@ impl MatchReview {
             before: before.expect("a visited run opens on the board before it"),
             steps,
         }))
+    }
+}
+
+/// How a viewer reached the boundary a [seek](MatchReview::seek) left them at,
+/// carrying the board there exactly once.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Arrival {
+    /// A single step forward: the action as the viewer was shown it. Its
+    /// post-state is the board the step reached.
+    Step(ObservedTransition),
+    /// Any other move, back or forward, near or far: the board at the
+    /// boundary reached, and no action.
+    Jump(Observation),
+}
+
+impl Arrival {
+    /// The board the viewer arrived at, as they are entitled to see it.
+    pub fn board(&self) -> &Observation {
+        match self {
+            Self::Step(transition) => &transition.post,
+            Self::Jump(observation) => observation,
+        }
     }
 }
 

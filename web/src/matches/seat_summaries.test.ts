@@ -12,7 +12,7 @@ import {
   type StoredActionEvent,
 } from "#/wasm/awbrn_server.js";
 import { seenLogLine } from "./components/transition_summary.ts";
-import type { ReviewSummariesMessage } from "./match_protocol.ts";
+import { arrivalBoard, type ReviewSummariesMessage } from "./match_protocol.ts";
 import type { MatchSetup } from "./schemas.ts";
 import { logLines } from "./match_session_machine.ts";
 import {
@@ -163,9 +163,13 @@ describe("a seat's log, said by the host", () => {
         expect(walked.map(({ index }) => index)).toEqual(
           Array.from({ length: events.length - 1 }, (_, offset) => offset + 2),
         );
+        const boardAt = (index: number) => {
+          const arrival = review.seek(events.length, index, slot)?.arrival;
+          return arrival ? arrivalBoard(arrival) : null;
+        };
         for (const { index, pre, post } of walked) {
-          expect(pre).toEqual(review.seek(events.length, index - 1, slot)?.observation);
-          expect(post).toEqual(review.seek(events.length, index, slot)?.observation);
+          expect(pre).toEqual(boardAt(index - 1));
+          expect(post).toEqual(boardAt(index));
         }
       }
     } finally {
