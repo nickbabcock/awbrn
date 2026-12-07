@@ -225,6 +225,14 @@ fn tile_grid_top_left_world(map: &GameMap) -> WorldPos {
     )
 }
 
+/// The map's tiles in world space, y up, without the row of overhang above:
+/// the rectangle the backdrop covers.
+pub fn map_tiles_world_rect(map: &GameMap) -> Rect {
+    let top_left = tile_grid_top_left_world(map).to_vec2();
+    let size = map_tile_world_size(map);
+    Rect::from_corners(top_left, top_left + Vec2::new(size.x, -size.y))
+}
+
 /// World-space **center** of tile cell `pos`.
 ///
 /// Use this for sprites that exactly fill one tile (tile cursor, fog overlay).

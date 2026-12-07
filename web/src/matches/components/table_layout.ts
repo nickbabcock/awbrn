@@ -3,6 +3,8 @@
  * columns beside it. The page measures the table; this decides the rest.
  */
 
+import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
+
 export type TableMode = "pending" | "dock" | "gather" | "none" | "phone";
 
 export interface TableLayout {
@@ -94,8 +96,18 @@ export function ceilToDevice(css: number, grid: DeviceGrid): number {
 }
 
 /**
+ * The board's frame line at `ratio`, in CSS pixels: `BOARD_LINE_PX` rounded up
+ * to whole device pixels. The engine draws the frame around the map this wide
+ * (`frame_line`), and leaves this much room for it on every side.
+ */
+export function frameLine(ratio: number): number {
+  return Math.max(Math.ceil(BOARD_LINE_PX * ratio - 1e-3), 1) / ratio;
+}
+
+/**
  * The layout of a measured table: `min(table, map at the opening scale)` per
- * axis, on the device pixel grid, and the mode the spare width picks.
+ * axis, the map with the frame's line on every side, on the device pixel
+ * grid, and the mode the spare width picks.
  *
  * `tile` is a tile's side at `scale`, in CSS pixels.
  */
@@ -106,15 +118,19 @@ export function tableLayout(
   scale: number,
   grid: DeviceGrid,
 ): TableLayout {
-  const mapWidth = map.width * tile;
+  // The engine draws the board's frame around the map, so it is boxed.
+  const line = frameLine(grid.ratio);
+  const mapWidth = map.width * tile + 2 * line;
   // The overhang row above the first tile row is drawn, so it is boxed.
-  const mapHeight = (map.height + 1) * tile;
+  const mapHeight = (map.height + 1) * tile + 2 * line;
   // A box a fraction of a pixel short of the map would crop it.
   const width = Math.min(floorToDevice(table.width, grid), ceilToDevice(mapWidth, grid));
   const height = Math.min(floorToDevice(table.height, grid), ceilToDevice(mapHeight, grid));
   const spare = table.width - width;
   const fitsHeight = mapHeight <= table.height;
-  const columnTop = fitsHeight ? Math.round((table.height - height) / 2 + tile) : TABLE_INSET;
+  const columnTop = fitsHeight
+    ? Math.round((table.height - height) / 2 + line + tile)
+    : TABLE_INSET;
   const mode: TableMode =
     spare / 2 >= COLUMN_MIN ? "dock" : spare >= COLUMN_MIN ? "gather" : "none";
   return {

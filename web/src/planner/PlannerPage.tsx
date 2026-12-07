@@ -805,7 +805,6 @@ export function PlannerPage() {
                   the strip takes a row below it. */}
               <VStack gap={0} xstyle={styles.boardArea}>
                 <BoardTable
-                  runner={runner}
                   canvasContainerRef={canvasContainerRef}
                   layout={layout}
                   locator={locator}

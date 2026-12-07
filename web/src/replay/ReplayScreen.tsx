@@ -500,7 +500,6 @@ export function ReplayScreen({
         surfaceRef={surfaceRef}
         table={
           <BoardTable
-            runner={runner}
             canvasContainerRef={canvasContainerRef}
             layout={layout}
             locator={locator}

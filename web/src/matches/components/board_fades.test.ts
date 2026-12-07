@@ -30,6 +30,14 @@ describe("the board's edge fades", () => {
     expect(fadedSides({ x: 19.75, y: 0, width: 10, height: 8 }, map).right).toBe(false);
   });
 
+  it("fades no side of a map shown whole with its frame's room around it", () => {
+    // 2.4 logical pixels of room at 2x, a 32-pixel tile, on every side.
+    const room = 2.4 / 32;
+    expect(
+      fadedSides({ x: -room, y: -1 - room, width: 30 + 2 * room, height: 21 + 2 * room }, map),
+    ).toEqual({ left: false, right: false, top: false, bottom: false });
+  });
+
   it("fades the top over the overhang row above the first tile row, and not past it", () => {
     expect(fadedSides({ x: 0, y: 0, width: 10, height: 8 }, map).top).toBe(true);
     expect(fadedSides({ x: 0, y: -0.6, width: 10, height: 8 }, map).top).toBe(false);

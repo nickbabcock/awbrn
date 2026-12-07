@@ -27,6 +27,7 @@ use crate::features::input::{
     DragOwner, PointerGesture, PointerGestureKind, PointerIsCoarse, PointerSet, ReturnToTouchFloor,
 };
 use crate::features::whole_map::WholeMap;
+use crate::visuals::board_frame::frame_line;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
@@ -159,6 +160,10 @@ const OVERVIEW_CROP: f32 = TILE_SIZE;
 /// The most of a map's width or height the whole-map view may leave out at
 /// each edge, so a small map is not cropped by a tile.
 const OVERVIEW_CROP_SHARE: f32 = 0.05;
+/// How far, in logical pixels, a map drawn at a whole step may fall short of
+/// the canvas and still be taken as reaching its edge, or past its frame's
+/// room and still be taken as leaving it.
+const EDGE_TOLERANCE: f32 = 1e-3;
 /// How much larger than the whole-step fit the exact fit must be for the
 /// whole-map view to take it: a tenth, below which the whole step already
 /// fills most of the canvas and keeps every texel exact.
@@ -336,27 +341,54 @@ impl ZoomLimits {
         .min(max_device);
 
         let map_size = map_visual_world_size(game_map);
-        let fits_at = |size: Vec2| {
+        let fits_at = |room: Vec2, size: Vec2| {
             if size.x <= 0.0 || size.y <= 0.0 {
                 DEFAULT_CAMERA_SCALE
             } else {
-                (viewport.width() / size.x).min(viewport.height() / size.y)
+                (room.x / size.x).min(room.y / size.y)
             }
         };
-        let raw_device = fits_at(map_size).max(MIN_CAMERA_SCALE) * ratio;
-        let fit_device = if raw_device >= 1.0 - REST_TOLERANCE {
-            (raw_device + REST_TOLERANCE).floor()
+        // The whole map is shown with the board's frame around it, so it
+        // fits within the canvas less the frame's line on every side.
+        let framed = (viewport.size - 2.0 * frame_line(ratio)).max(Vec2::ZERO);
+        let raw_device = fits_at(framed, map_size).max(MIN_CAMERA_SCALE) * ratio;
+        // The tolerance takes up rounding, not the frame: a whole step it
+        // reaches is kept only while the map still leaves its frame whole.
+        let snapped = (raw_device + REST_TOLERANCE).floor();
+        let frames = (map_size * snapped / ratio)
+            .cmple(framed + EDGE_TOLERANCE)
+            .all();
+        let fit_device = if raw_device >= 1.0 - REST_TOLERANCE && frames {
+            snapped
+        } else if raw_device >= 1.0 {
+            raw_device.floor()
         } else {
             raw_device
         };
         // In a match, the next whole step may show all but a strip of up
         // to a tile at each edge, which the view may pan to: a larger, sharp
         // overview is worth that strip, where a smaller or a resampled one
-        // is not. A map being drawn is shown whole.
+        // is not. Along an axis the map overruns, the frame past its edge is
+        // out of view with the strip, as in any view panned to the edge. But
+        // along each axis the map must either overrun the canvas or leave
+        // its frame whole: a step that only shaves the frame, the map itself
+        // in view, is not taken. So in a band two lines wide below each whole
+        // step, this deliberately picks the exact fit, drawn resampled, over
+        // the sharp cropped step: a whole frame is worth the softer texels.
+        // A 27×21 map on a 433 to 435 pixel canvas at a ratio of 1 opens at
+        // about 0.99x rather than 1x. A map being drawn is shown whole.
         let crop = (map_size * OVERVIEW_CROP_SHARE).min(Vec2::splat(OVERVIEW_CROP));
-        let cropped_device =
-            (fits_at(map_size - 2.0 * crop).max(MIN_CAMERA_SCALE) * ratio + REST_TOLERANCE).floor();
-        let fit_device = if ceiling == FitCeiling::Opening && cropped_device >= 1.0 {
+        let cropped_device = (fits_at(viewport.size, map_size - 2.0 * crop).max(MIN_CAMERA_SCALE)
+            * ratio
+            + REST_TOLERANCE)
+            .floor();
+        let drawn = map_size * cropped_device / ratio;
+        let frames_or_overruns = |drawn: f32, framed: f32, canvas: f32| {
+            drawn <= framed + EDGE_TOLERANCE || drawn >= canvas - EDGE_TOLERANCE
+        };
+        let keeps_frame = frames_or_overruns(drawn.x, framed.x, viewport.size.x)
+            && frames_or_overruns(drawn.y, framed.y, viewport.size.y);
+        let fit_device = if ceiling == FitCeiling::Opening && cropped_device >= 1.0 && keeps_frame {
             fit_device.max(cropped_device)
         } else {
             fit_device
@@ -4501,15 +4533,14 @@ mod tests {
         let view = camera_board_view(&mut app);
         assert_eq!(view.scale, view.fit_scale);
         assert!(camera_pose(&mut app).center.abs_diff_eq(Vec2::ZERO, 0.001));
-        // The whole map, overhang row included, is inside the canvas, and the
-        // axis that binds is filled to within a device pixel, shared above
-        // and below: drawn straight, the fit rests on the snapping grid.
+        // The whole map, overhang row included, is inside the canvas with
+        // the frame's line on every side, and the axis that binds is filled
+        // to within a device pixel, shared above and below: drawn straight,
+        // the fit rests on the snapping grid.
         assert!(view.view.x <= 0.0 && view.view.x + view.view.width >= 40.0);
         let slack = view.view.height - 41.0;
-        assert!(
-            slack >= 0.0 && slack * TILE_SIZE * view.fit_scale < 1.0,
-            "{slack}"
-        );
+        let spare = slack * TILE_SIZE * view.fit_scale - 2.0 * frame_line(1.0);
+        assert!((0.0..1.0).contains(&spare), "{spare}");
         assert!(
             (view.view.y + 1.0 + slack / 2.0).abs() < 0.001,
             "{}",
@@ -5709,8 +5740,9 @@ mod tests {
         for (name, same_frame) in arms {
             let sent = Arc::new(Mutex::new(Vec::new()));
             let sink_sent = Arc::clone(&sent);
-            // A 40×40 board fits 320×328 at 0.5, and 640×656 at 1.
-            let mut app = in_game_camera_app(test_viewport(320, 328));
+            // A 40×40 board, its frame around it, fits 324×332 at 0.5, and
+            // 644×660 at 1.
+            let mut app = in_game_camera_app(test_viewport(324, 332));
             app.insert_resource(ReducedMotion(true))
                 .insert_resource(EventSink::<BoardView>::new(move |view| {
                     sink_sent.lock().unwrap().push(view);
@@ -5731,7 +5763,7 @@ mod tests {
                 advance(&mut app, 1.0 / 60.0);
                 assert_eq!(camera_pose(&mut app).scale, 0.5);
             }
-            app.insert_resource(test_viewport(640, 656));
+            app.insert_resource(test_viewport(644, 660));
             advance(&mut app, 1.0 / 60.0);
             assert_eq!(camera_pose(&mut app).scale, 1.0, "{name}");
             advance(&mut app, 1.0);
@@ -5755,8 +5787,9 @@ mod tests {
     fn a_fit_raised_under_a_pinch_is_the_boards_and_no_zoom() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sink_sent = Arc::clone(&sent);
-        // A 40×40 board fits 320×328 at 0.5, and 640×656 at 1.
-        let mut app = in_game_camera_app(test_viewport(320, 328));
+        // A 40×40 board, its frame around it, fits 324×332 at 0.5, and
+        // 644×660 at 1.
+        let mut app = in_game_camera_app(test_viewport(324, 332));
         app.insert_resource(ReducedMotion(true))
             .insert_resource(test_view(0.5))
             .insert_resource(EventSink::<BoardView>::new(move |view| {
@@ -5771,7 +5804,7 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         sent.lock().unwrap().clear();
 
-        app.insert_resource(test_viewport(640, 656));
+        app.insert_resource(test_viewport(644, 660));
         app.world_mut()
             .write_message(touch(1, TouchPhase::Moved, 190.0, 150.0));
         advance(&mut app, 1.0 / 60.0);
@@ -5799,8 +5832,9 @@ mod tests {
     /// to the new fit, it rests there rather than a stop further in.
     #[test]
     fn a_fit_raised_past_where_the_wheel_started_is_where_it_settles_from() {
-        // A 40×40 board fits 320×328 at 0.5, and 640×656 at 1.
-        let mut app = in_game_camera_app(test_viewport(320, 328));
+        // A 40×40 board, its frame around it, fits 324×332 at 0.5, and
+        // 644×660 at 1.
+        let mut app = in_game_camera_app(test_viewport(324, 332));
         app.insert_resource(ReducedMotion(true))
             .insert_resource(test_view(0.5));
         advance(&mut app, 1.0 / 60.0);
@@ -5811,7 +5845,7 @@ mod tests {
         let zoomed_in = camera_pose(&mut app).scale;
         assert!(zoomed_in > 1.0, "{zoomed_in}");
 
-        app.insert_resource(test_viewport(640, 656));
+        app.insert_resource(test_viewport(644, 660));
         advance(&mut app, 1.0 / 60.0);
         assert_eq!(camera_pose(&mut app).scale, zoomed_in, "above the new fit");
         let scaled_by = |app: &App| app.world().resource::<CameraMotion>().scaled_by();
@@ -6094,11 +6128,12 @@ mod tests {
 
     #[test]
     fn a_grown_canvas_raises_the_scale_to_the_new_fit() {
-        // A 40×40 board draws 640×656 world units, which fits 320×328 at 0.5.
+        // A 40×40 board draws 640×656 world units, which fits 324×332 at 0.5
+        // with its frame around it.
         let mut app = App::new();
         app.insert_resource(test_map(40, 40))
             .init_resource::<FitCeiling>()
-            .insert_resource(test_viewport(320, 328))
+            .insert_resource(test_viewport(324, 332))
             .insert_resource(test_view(0.5))
             .insert_resource({
                 // The viewer zoomed out to 0.5.
@@ -6114,7 +6149,7 @@ mod tests {
         let scaled_by = |app: &App| app.world().resource::<CameraMotion>().scaled_by();
         assert_eq!(scaled_by(&app), ViewMover::Viewer);
 
-        app.insert_resource(test_viewport(640, 656));
+        app.insert_resource(test_viewport(644, 660));
         app.update();
 
         assert_eq!(camera_pose(&mut app), test_view(1.0));
@@ -6322,9 +6357,10 @@ mod tests {
 
     #[test]
     fn a_raised_ceiling_lets_a_small_board_fill_its_canvas() {
-        // Ten tiles by ten, plus the overhang row, at three times their size.
+        // Ten tiles by ten, plus the overhang row, at three times their size,
+        // and the frame's line on every side.
         let game_map = test_map(10, 10);
-        let viewport = test_viewport(480, 528);
+        let viewport = test_viewport(484, 532);
 
         assert_eq!(
             minimum_camera_scale(&game_map, &viewport, FitCeiling::Opening),
@@ -6743,6 +6779,12 @@ mod tests {
         app
     }
 
+    /// The canvas the whole map fits in: `size` less the frame's line on
+    /// every side.
+    fn framed(size: Vec2, ratio: f32) -> Vec2 {
+        size - 2.0 * frame_line(ratio)
+    }
+
     fn limits_at(size: Vec2, ratio: f32, map: (u8, u8), ceiling: FitCeiling) -> ZoomLimits {
         let viewport = Viewport {
             size,
@@ -6780,10 +6822,13 @@ mod tests {
         };
         let fits = |game_map: &GameMap, viewport: &Viewport| {
             let size = map_visual_world_size(game_map);
+            // In device pixels, as the canvas is counted, so a tie the
+            // canvas makes is held exactly.
+            let ratio = viewport.scale_factor;
+            let line = (frame_line(ratio) * ratio).round();
+            let room = (viewport.physical_size() - 2.0 * line) / ratio;
             // A map too large to show whole at the least scale rests there.
-            let exact = (viewport.width() / size.x)
-                .min(viewport.height() / size.y)
-                .max(MIN_CAMERA_SCALE);
+            let exact = (room.x / size.x).min(room.y / size.y).max(MIN_CAMERA_SCALE);
             let fit = ZoomLimits::new(game_map, viewport, FitCeiling::Opening).fit;
             (exact, fit, clearance(fit, viewport, size))
         };
@@ -6828,8 +6873,9 @@ mod tests {
         }
         assert!(checked > 1000, "{checked}");
 
-        // 280 device pixels across 640 texels: 7/16, which ties every 7.
-        let viewport = Viewport::from_physical(280, 750, 1.25);
+        // 280 device pixels across 640 texels: 7/16, which ties every 7. The
+        // frame's line takes three device pixels at each side.
+        let viewport = Viewport::from_physical(286, 750, 1.25);
         let game_map = test_map(40, 40);
         let size = map_visual_world_size(&game_map);
         let (exact, fit, clearance_at_fit) = fits(&game_map, &viewport);
@@ -6842,7 +6888,7 @@ mod tests {
 
         // 315 device pixels across 736 texels: the first column's center is
         // 368 texels left of the middle, on an edge, where no row's is.
-        let viewport = Viewport::from_physical(315, 250, 1.25);
+        let viewport = Viewport::from_physical(321, 250, 1.25);
         let game_map = test_map(46, 30);
         let size = map_visual_world_size(&game_map);
         let (exact, fit, clearance_at_fit) = fits(&game_map, &viewport);
@@ -6946,11 +6992,108 @@ mod tests {
         assert_eq!(limits.key_stops(), [1.0, 2.0, 3.0, 4.0]);
     }
 
+    /// The whole map leaves the frame's line free on every side: a canvas
+    /// a device pixel short of the map at a whole step and the line twice
+    /// over takes the step below.
+    #[test]
+    fn the_whole_map_leaves_room_for_its_frame() {
+        // Ten tiles by ten draw 160×176 with the overhang row.
+        let map = Vec2::new(160.0, 176.0);
+        for ratio in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            let line = (frame_line(ratio) * ratio).round();
+            for whole in [2.0_f32, 3.0, 4.0] {
+                let fits = (map * whole + 2.0 * line) / ratio;
+                let short = fits - Vec2::new(1.0 / ratio, 0.0);
+                let fit = |size| limits_at(size, ratio, (10, 10), FitCeiling::Maximum).fit;
+                assert_eq!(fit(fits) * ratio, whole, "{whole} at {ratio}");
+                assert_eq!(fit(short) * ratio, whole - 1.0, "{whole} short at {ratio}");
+            }
+        }
+        // The exact fit, drawn resampled, and the whole step below it leave
+        // the line free as well. (At 1.25 the overview crops the map, and its
+        // frame with it.)
+        for ratio in [1.0_f32, 2.0, 3.0] {
+            let canvas = Vec2::new(663.0, 600.0);
+            let limits = limits_at(canvas, ratio, (27, 21), FitCeiling::Opening);
+            let drawn = Vec2::new(432.0, 352.0) * limits.fit;
+            let free = (canvas - drawn) * 0.5;
+            assert!(
+                free.min_element() >= frame_line(ratio) - 1e-3,
+                "{free} at {ratio}"
+            );
+        }
+    }
+
+    /// A whole step the rest tolerance reaches, a device pixel short of the
+    /// map and its frame, is not taken: the exact fit leaves the frame whole.
+    #[test]
+    fn a_step_within_the_rest_tolerance_still_leaves_the_frame_whole() {
+        // 64 tiles draw 1024 wide; a canvas one device pixel short of them
+        // and the line twice over fits them at about 0.999 of a step.
+        for ratio in [1.0_f32, 2.0] {
+            let line = (frame_line(ratio) * ratio).round();
+            let width = (1024.0 * ratio - 1.0 + 2.0 * line) / ratio;
+            let room = width - 2.0 * frame_line(ratio);
+            let fit = |ceiling| limits_at(Vec2::new(width, 2000.0), ratio, (64, 10), ceiling).fit;
+            // In a match, the exact fit, drawn resampled.
+            let opening = fit(FitCeiling::Opening);
+            assert!(
+                1024.0 * opening <= room + 1e-3,
+                "{width} at {ratio}: {opening}"
+            );
+            assert!(
+                1024.0 * opening > room - 0.5,
+                "{width} at {ratio}: {opening}"
+            );
+            // A map being drawn takes the whole step below, where there is
+            // one, and the exact fit where there is not.
+            let drawn = fit(FitCeiling::Maximum);
+            assert!(1024.0 * drawn <= room + 1e-3, "{width} at {ratio}: {drawn}");
+            if ratio >= 2.0 {
+                assert_eq!(drawn * ratio, 1.0, "{width} at {ratio}");
+            }
+        }
+    }
+
+    /// The cropped overview is taken only where, along each axis, the map
+    /// either overruns the canvas, its frame out of view with the strip, or
+    /// leaves its frame whole: never where the map is in view and only its
+    /// frame is shaved.
+    #[test]
+    fn the_cropped_overview_never_shaves_only_the_frame() {
+        // 27×21 tiles draw 432×352. At 1x, 432 wide wants 436 with its frame.
+        let fit =
+            |width: f32| limits_at(Vec2::new(width, 600.0), 1.0, (27, 21), FitCeiling::Opening).fit;
+        // The frame whole, or the map past both edges: 1x.
+        assert_eq!(fit(436.0), 1.0);
+        assert_eq!(fit(432.0), 1.0);
+        assert_eq!(fit(420.0), 1.0);
+        // The map in view, with room for only part of its frame: the exact
+        // fit with the frame whole, under 1x.
+        for width in [433.0, 434.0, 435.0] {
+            let fit = fit(width);
+            assert!(fit < 1.0, "{width}: {fit}");
+            assert!(
+                432.0 * fit <= width - 2.0 * frame_line(1.0) + 1e-3,
+                "{width}: {fit}"
+            );
+        }
+        // Down the other axis alike: 352 tall wants 356.
+        let fit = |height: f32| {
+            limits_at(Vec2::new(800.0, height), 1.0, (27, 21), FitCeiling::Opening).fit
+        };
+        assert_eq!(fit(356.0), 1.0);
+        assert_eq!(fit(345.0), 1.0);
+        assert!(fit(354.0) < 1.0);
+    }
+
     #[test]
     fn the_whole_map_rests_at_a_whole_device_scale_or_the_exact_fit() {
-        // 27×21 tiles draw 432×352; 663×600 fits them at about 1.53x.
+        // 27×21 tiles draw 432×352; 663×600, less the frame's line on every
+        // side, fits them at about 1.52x.
         let canvas = Vec2::new(663.0, 600.0);
-        let exact = 663.0 / 432.0;
+        let exact_at = |ratio: f32| framed(canvas, ratio).x / 432.0;
+        let exact = exact_at(1.0);
         let fit = |ratio, ceiling| limits_at(canvas, ratio, (27, 21), ceiling).fit;
         // One device pixel would leave a third of the canvas empty: the
         // exact fit it is, drawn resampled.
@@ -6958,10 +7101,10 @@ mod tests {
         // At 1.25 it fits at one device pixel, 0.8x, and two, 1.6x, leave
         // out 14 logical pixels at each side, under a tile: 1.6x it is.
         assert_eq!(fit(1.25, FitCeiling::Opening), 1.6);
-        assert_eq!(fit(1.5, FitCeiling::Opening), exact);
+        assert_eq!(fit(1.5, FitCeiling::Opening), exact_at(1.5));
         // Three device pixels, 1.5x, fill all but 2% of it.
         assert_eq!(fit(2.0, FitCeiling::Opening), 1.5);
-        assert_eq!(fit(3.0, FitCeiling::Opening), exact);
+        assert_eq!(fit(3.0, FitCeiling::Opening), exact_at(3.0));
         // A map being drawn keeps every texel whole.
         assert_eq!(fit(1.0, FitCeiling::Maximum), 1.0);
         assert_eq!(fit(1.5, FitCeiling::Maximum), 2.0 / 1.5);
@@ -6980,7 +7123,7 @@ mod tests {
         // Below one device pixel per map pixel no whole step is left, and
         // the fit is exact.
         let small = limits_at(Vec2::new(300.0, 300.0), 1.0, (27, 21), FitCeiling::Opening);
-        assert!((small.fit - 300.0 / 432.0).abs() < 1e-6);
+        assert!((small.fit - framed(Vec2::splat(300.0), 1.0).x / 432.0).abs() < 1e-6);
         assert!(small.is_at_rest(small.fit));
         // Unless one device pixel leaves out no more than a tile at a side:
         // 432×352 at 1x in 410×340 leaves out 11 and 6.
@@ -7338,7 +7481,7 @@ mod tests {
         assert_eq!(prescale(&app), 0, "on its way there it is drawn straight");
         advance(&mut app, ZOOM_EASE_SECS);
         let fit = camera_pose(&mut app).scale;
-        assert!((fit - 800.0 / 656.0).abs() < 1e-4, "{fit}");
+        assert!((fit - 796.0 / 656.0).abs() < 1e-4, "{fit}");
         assert_eq!(prescale(&app), 1);
 
         send(
@@ -8909,11 +9052,12 @@ mod tests {
     /// though that stop was the old fit (r4816374451).
     #[test]
     fn a_zoom_step_in_the_frame_the_canvas_shrinks_lands_on_its_stop() {
-        // A 40×40 board fits 640×656 at 1, and 400×300 well below it.
-        let mut app = in_game_camera_app(test_viewport(640, 656));
+        // A 40×40 board, its frame around it, fits 644×660 at 1, and 400×300
+        // well below it.
+        let mut app = in_game_camera_app(test_viewport(644, 660));
         app.insert_resource(test_view(2.0));
         advance(&mut app, 1.0 / 60.0);
-        assert_eq!(fit_of(&test_viewport(640, 656)), 1.0);
+        assert_eq!(fit_of(&test_viewport(644, 660)), 1.0);
 
         app.insert_resource(test_viewport(400, 300));
         app.world_mut().write_message(CameraCommand::ZoomStep {
@@ -8933,7 +9077,7 @@ mod tests {
     #[test]
     fn the_whole_map_lands_on_the_fit_of_the_canvas_it_lands_in() {
         for (to, name) in [
-            (test_viewport(640, 656), "a larger canvas"),
+            (test_viewport(644, 660), "a larger canvas"),
             (test_viewport(320, 240), "a smaller one"),
             (Viewport::from_physical(500, 375, 1.25), "a new pixel ratio"),
         ] {
@@ -10002,12 +10146,12 @@ mod tests {
             }),
         ];
         for (name, key) in keys {
-            let mut app = in_game_camera_app(test_viewport(320, 328));
+            let mut app = in_game_camera_app(test_viewport(324, 332));
             app.insert_resource(ReducedMotion(false))
                 .insert_resource(test_view(0.5));
             advance(&mut app, 1.0 / 60.0);
             assert_eq!(camera_pose(&mut app).scale, 0.5, "{name}");
-            app.insert_resource(test_viewport(640, 656));
+            app.insert_resource(test_viewport(644, 660));
             key(&mut app);
             assert_eq!(limits_now(&app).fit, 1.0, "{name}: the canvas grew");
             let motion = app.world().resource::<CameraMotion>();

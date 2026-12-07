@@ -30,6 +30,7 @@ import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
   deviceGrid,
+  frameLine,
   OPENING_LAYOUT,
   phoneTableLayout,
   tableLayout,
@@ -546,10 +547,12 @@ export function openingScale(
   map: { width: number; height: number },
   pixelRatio: number,
 ): number {
+  // The board's frame is drawn around the map, a line on every side.
+  const line = frameLine(pixelRatio);
   const fit = Math.min(
-    table.width / (map.width * TILE_PX),
+    (table.width - 2 * line) / (map.width * TILE_PX),
     // The overhang row above the first tile row is drawn, so it is boxed.
-    table.height / ((map.height + 1) * TILE_PX),
+    (table.height - 2 * line) / ((map.height + 1) * TILE_PX),
   );
   const stepped = Math.floor(fit * pixelRatio + 1e-6) / pixelRatio;
   // The engine rests only on whole device pixels per map pixel: 2x at the

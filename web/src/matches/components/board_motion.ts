@@ -2,7 +2,7 @@ import type { BoardView, ViewMover } from "#/wasm/awbrn_wasm.js";
 
 /**
  * Whether the camera zooms: the scale changes under way, so anything placed
- * from the view the page last heard of stands round a map the canvas has
+ * from the view the page last heard of stands around a map the canvas has
  * already left.
  */
 export function isZooming(view: BoardView | null): boolean {

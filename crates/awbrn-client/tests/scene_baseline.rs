@@ -45,6 +45,7 @@ use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
 use awbrn_client::modes::replay::timeline::{ReplayNavigate, ReplayTarget};
 use awbrn_client::textures::{KeyedTextures, TextureSource};
+use awbrn_client::visuals::board_frame::BoardFrame;
 use awbrn_client::visuals::effects::{BoardEffect, HeldHealth};
 use awbrn_client::visuals::fog_overlay::{FOG_TINT, FogOverlayTile};
 use awbrn_client::visuals::map::MapBackdrop;
@@ -418,11 +419,12 @@ fn label(world: &World, entity: Entity) -> String {
     if let Some(badge) = e.get::<AreaStrikeBadge>() {
         return format!("AreaStrikeBadge {}", badge.number);
     }
-    let markers: [(bool, &str); 18] = [
+    let markers: [(bool, &str); 19] = [
         (e.contains::<BoardEffect>(), "BoardEffect"),
         (e.contains::<FogOverlayTile>(), "Fog"),
         (e.contains::<TileCursor>(), "TileCursor"),
         (e.contains::<MapBackdrop>(), "MapBackdrop"),
+        (e.contains::<BoardFrame>(), "BoardFrame"),
         (e.contains::<MoveRangeHighlight>(), "MoveRangeHighlight"),
         (e.contains::<RefusalMark>(), "RefusalMark"),
         (

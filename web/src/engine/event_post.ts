@@ -19,7 +19,7 @@ export type BoardNews = { board: number; events: GameEvent[] } | { asked: number
  * frame is drawn, and takes what the frame said before it along, so the page
  * reads the frame in the order the engine said it. The page and the worker
  * still present on frames of their own, so what the page sets beside the
- * board (a menu on its tile, the frame round the map) may land a frame after
+ * board (a menu on its tile, the edge fades) may land a frame after
  * the canvas either way.
  *
  * The switch from one board to the next is said here, in the same order as

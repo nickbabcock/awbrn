@@ -1,5 +1,6 @@
 import { defineTheme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral";
+import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
 
 /*
  * The theme is light only; the app pins <Theme mode="light">. The ink table of
@@ -85,12 +86,6 @@ const SHADOW_SHEET = "0 1px 2px rgba(16, 27, 58, 0.06), 0 6px 16px -10px rgba(16
 const SHADOW_OWED = "0 1px 2px rgba(16, 27, 58, 0.08), 0 14px 32px -14px rgba(16, 27, 58, 0.42)";
 const SHADOW_FLOAT = "0 2px 6px rgba(6, 10, 26, 0.22), 0 22px 48px -16px rgba(6, 10, 26, 0.55)";
 const SHADOW_FLOAT_UP = "0 -12px 40px -12px rgba(6, 10, 26, 0.6)";
-/**
- * The width of the line round a board, in CSS pixels. A live board draws it
- * as an outline of whole device pixels (`BoardTable`); a picture of one takes
- * it in `--shadow-board`.
- */
-export const BOARD_LINE_PX = 2;
 /** The shadow a board casts, without its line. */
 const SHADOW_BOARD_DROP = "0 24px 60px -20px rgba(0, 0, 0, 0.8)";
 const SHADOW_BOARD = `0 0 0 ${BOARD_LINE_PX}px ${ink[700]}, ${SHADOW_BOARD_DROP}`;

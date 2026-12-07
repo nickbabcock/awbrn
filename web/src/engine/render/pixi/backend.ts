@@ -166,8 +166,9 @@ export class PixiBackend implements DrawBackend {
    * transparent node lies below an opaque one, and warns once when one
    * does. It also assumes their texels are opaque: Bevy draws a partly
    * transparent texel's straight color at full alpha, and Pixi its color
-   * times its alpha. Today only the map's backdrop is opaque, below
-   * everything, in fully opaque tiles.
+   * times its alpha. Today only the board's frame and the map's backdrop
+   * over it are opaque, below everything: the frame a flat color, the
+   * backdrop in fully opaque tiles.
    */
   readonly #opaque = new Layer("opaque", "none");
   readonly #transparent = new Layer("transparent", "normal");

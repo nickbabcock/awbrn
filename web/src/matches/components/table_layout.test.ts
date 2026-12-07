@@ -4,10 +4,12 @@ import {
   cssUnitStep,
   deviceGrid,
   floorToDevice,
+  frameLine,
   phoneTableLayout,
   tableLayout,
   type DeviceGrid,
 } from "./table_layout.ts";
+import frameLines from "../../../test/fixtures/frame_line.json";
 
 const map = { width: 25, height: 25 };
 const at = (width: number, height: number, left = 0, top = 0) => ({ width, height, left, top });
@@ -22,17 +24,44 @@ function deviceCount(css: number, ratio: number) {
 
 describe("tableLayout", () => {
   it("boxes a cropped axis in whole device pixels", () => {
-    // The planner's 3:2 surface: 818 by 545.33 CSS pixels.
+    // The planner's 3:2 surface: 818 by 545.33 CSS pixels. The map is 800
+    // wide, with the frame's two pixels each side.
     const layout = tableLayout(at(818, 545.328125, 125.5, 182.90625), map, 32, 2, deviceGrid(1));
-    expect(layout.box).toEqual({ width: 800, height: 545 });
+    expect(layout.box).toEqual({ width: 804, height: 545 });
     expect(layout.mode).toBe("none");
   });
 
   it("puts a gathered column beside a box with room for one", () => {
-    // 260.5 spare: a column, but not one each side, 40 narrower than the
-    // spare. It is set a tile below the top of the box, centered in 900.
+    // 256.5 spare: a column, but not one each side, 40 narrower than the
+    // spare. It is set level with the first tile row, a tile and the
+    // frame's line below the top of the box, centered in 900.
     const layout = tableLayout(at(1060.5, 900, 0.25), map, 32, 2, deviceGrid(1));
-    expect(layout).toMatchObject({ mode: "gather", columnWidth: 220.5, columnTop: 66 });
+    expect(layout).toMatchObject({ mode: "gather", columnWidth: 216.5, columnTop: 66 });
+  });
+
+  it.each(frameLines.lines)(
+    "draws the frame $device device pixels wide at $ratio, as the engine does",
+    ({ ratio, device }) => {
+      expect(deviceCount(frameLine(ratio), ratio)).toBe(device);
+    },
+  );
+
+  it.each([1, 1.25, 1.5, 1.75, 2])("leaves the frame's line on every side at %s", (ratio) => {
+    // A 10 by 10 map at 2x is 320 by 352 with its overhang row; the frame's
+    // line is 2 CSS pixels in whole device pixels.
+    const line = frameLine(ratio);
+    expect(deviceCount(line, ratio)).toBe(Math.ceil(2 * ratio - 1e-3));
+    const { box } = tableLayout(
+      at(2000, 2000),
+      { width: 10, height: 10 },
+      32,
+      2,
+      deviceGrid(ratio),
+    );
+    expect(box!.width).toBeGreaterThanOrEqual(320 + 2 * line);
+    expect(box!.width).toBeLessThan(320 + 2 * line + 1 / ratio);
+    expect(box!.height).toBeGreaterThanOrEqual(352 + 2 * line);
+    expect(box!.height).toBeLessThan(352 + 2 * line + 1 / ratio);
   });
 
   it("never boxes the map a fraction of a pixel short", () => {
