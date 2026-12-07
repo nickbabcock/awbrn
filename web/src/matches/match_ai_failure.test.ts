@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import map178597 from "../../../assets/maps/178597.json";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { awbrnMapDocumentSchema } from "#/maps/map_document.ts";
@@ -71,6 +72,8 @@ async function settleOnAlarm(
     waitMs: [alarm! - after, alarm! - before],
   };
 }
+
+startDurableObjectBeforeTests(env.MATCHES);
 
 describe("a server seat whose turn fails", () => {
   afterEach(() => {

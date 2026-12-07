@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
 import type { PlayerDurableObject } from "./player_durable_object.ts";
 
@@ -21,6 +22,8 @@ const subscription = {
   auth: "tBHItJI5svbpez7KI4CCXg",
   label: null,
 };
+
+startDurableObjectBeforeTests(env.PLAYERS);
 
 describe("PlayerDurableObject", () => {
   beforeEach(() => {

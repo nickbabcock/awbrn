@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { blueUnitAt, fogSetup, playFogTurn, socket, unit } from "../../test/match_host_fixture.ts";
 import { shown } from "../../test/log_words.ts";
 import type { LogLine } from "#/matches/log_line.ts";
@@ -22,6 +23,8 @@ import {
   summarizeSteps,
   walkSeatSteps,
 } from "./seat_summaries.ts";
+
+startDurableObjectBeforeTests(env.MATCHES);
 
 /**
  * Two Infantry a tile apart in an open match: Orange Star ends its turn, and
