@@ -122,3 +122,187 @@ describe("runMatchmakingPass", () => {
     expect(leftovers?.n).toBe(0);
   });
 });
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+/** Settings any ranked match row in these tests can carry. */
+const MATCH_SETTINGS = JSON.stringify({
+  fogEnabled: false,
+  startingFunds: 1000,
+  hotseatEnabled: false,
+  bannedCoIds: [],
+});
+
+/**
+ * `count` seekers who started before the two in `seed` and are each at their
+ * cap of one match, which is under way.
+ */
+async function seedFullSeekers(count: number): Promise<void> {
+  const numbered = (statement: string) =>
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count}) ${statement}`;
+  await env.DB.batch([
+    env.DB.prepare(
+      numbered(`
+        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
+        SELECT printf('full-%03d', i), printf('full-%03d', i), printf('full-%03d@example.com', i), 1, ?1, ?1
+        FROM n
+      `),
+    ).bind(AT),
+    env.DB.prepare(
+      numbered(`
+        INSERT INTO matches (
+          id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+          isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
+        )
+        SELECT printf('full-match-%03d', i), 'Ranked async', 'active', printf('full-%03d', i),
+          'amber', 1, 2, 1, NULL, ?1, ?2, ?2, 'async', 1
+        FROM n
+      `),
+    ).bind(MATCH_SETTINGS, AT),
+    env.DB.prepare(
+      numbered(`
+        INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+        SELECT printf('full-match-%03d', i), printf('full-%03d', i), 0, 1, 1, 1, ?1, ?1
+        FROM n
+      `),
+    ).bind(AT),
+    // Older than the two fresh seeks, so an oldest-first window reaches these
+    // before it reaches them.
+    env.DB.prepare(
+      numbered(`
+        INSERT INTO seeks (userId, pool, generation, maxActiveMatches, createdAt)
+        SELECT printf('full-%03d', i), 'async', printf('full-%03d-g', i), 1, ?1 - i
+        FROM n
+      `),
+    ).bind(AT - 60),
+  ]);
+}
+
+/** A ranked match between `first` and `second`, paired `ageSeconds` ago. */
+async function seedEarlierPairing(options: {
+  ageSeconds: number;
+  status: "confirmed" | "refused";
+  phase: "completed" | "cancelled";
+}): Promise<void> {
+  const createdAt = seconds(NOW) - options.ageSeconds;
+  await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO matches (
+        id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+        isPrivate, joinSlug, settings, createdAt, updatedAt, completedAt, pool, season
+      )
+      VALUES ('earlier', 'Ranked async', ?, 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, ?, 'async', 1)
+    `).bind(options.phase, MATCH_SETTINGS, createdAt, createdAt, createdAt),
+    ...["first", "second"].map((userId, slotIndex) =>
+      env.DB.prepare(`
+        INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+        VALUES ('earlier', ?, ?, ?, 1, 1, ?, ?)
+      `).bind(userId, slotIndex, slotIndex + 1, createdAt, createdAt),
+    ),
+    env.DB.prepare(`
+      INSERT INTO pairings (
+        id, matchId, pool, season, userOneId, userTwoId,
+        userOneSeekGeneration, userTwoSeekGeneration, status, createdAt, deadlineAt, resolvedAt
+      )
+      VALUES ('earlier', 'earlier', 'async', 1, 'first', 'second', 'first-g', 'second-g', ?, ?, ?, ?)
+    `).bind(options.status, createdAt, createdAt + DAY_SECONDS, createdAt),
+  ]);
+}
+
+async function addSeeker(id: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+    ).bind(id, id, `${id}@example.com`, AT, AT),
+    env.DB.prepare(
+      "INSERT INTO seeks (userId, pool, generation, maxActiveMatches, createdAt) VALUES (?, 'async', ?, 3, ?)",
+    ).bind(id, `${id}-g`, AT),
+  ]);
+}
+
+/** The players of each pending pairing the pass made, each pair sorted. */
+async function pendingPairs(): Promise<string[][]> {
+  const result = await env.DB.prepare(
+    "SELECT userOneId, userTwoId FROM pairings WHERE status = 'pending' ORDER BY userOneId",
+  ).all<{ userOneId: string; userTwoId: string }>();
+  return result.results.map((row) => [row.userOneId, row.userTwoId]);
+}
+
+describe("runMatchmakingPass candidate window", () => {
+  it("reaches newer seekers when more than a window of older ones are full", async () => {
+    await seed(1);
+    await seedFullSeekers(210);
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+
+  it("keeps a seeker who is below their cap in the window", async () => {
+    await seed(1);
+    // `first` may hold three matches and holds the one `seedFullSeekers`
+    // would give a full seeker.
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO matches (
+          id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+          isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
+        )
+        VALUES ('under-way', 'Ranked async', 'active', 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
+      `).bind(MATCH_SETTINGS, AT, AT),
+      env.DB.prepare(`
+        INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+        VALUES ('under-way', 'first', 0, 1, 1, 1, ?, ?)
+      `).bind(AT, AT),
+    ]);
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+});
+
+describe("runMatchmakingPass rematch cooldown", () => {
+  it("does not pair two players again soon after their last match started", async () => {
+    await seed(1);
+    await seedEarlierPairing({
+      ageSeconds: 2 * DAY_SECONDS,
+      status: "confirmed",
+      phase: "completed",
+    });
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pendingPairs()).toEqual([]);
+  });
+
+  it("pairs a cooling-down player with someone else", async () => {
+    await seed(1);
+    await seedEarlierPairing({
+      ageSeconds: 2 * DAY_SECONDS,
+      status: "confirmed",
+      phase: "completed",
+    });
+    await addSeeker("third");
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "third"]]);
+  });
+
+  it("pairs the two again once the cooldown has passed", async () => {
+    await seed(1);
+    await seedEarlierPairing({
+      ageSeconds: 8 * DAY_SECONDS,
+      status: "confirmed",
+      phase: "completed",
+    });
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+
+  it("does not hold apart a pair whose last pairing was declined", async () => {
+    await seed(1);
+    await seedEarlierPairing({ ageSeconds: 60 * 60, status: "refused", phase: "cancelled" });
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+});
