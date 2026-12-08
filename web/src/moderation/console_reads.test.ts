@@ -160,6 +160,7 @@ describe("a player's record", () => {
     await logAct(moderator.userId, "user.ban", "user", BYSTANDER, at(5));
     await logAct(moderator.userId, "map.hide", "map", "readsmap0002", at(6));
     await logAct(moderator.userId, "match.close", "match", "readslobby02", at(7));
+    await logAct(moderator.userId, "map.rank", "map_revision", "readsmap0002:1", at(9));
     // A subject of another kind that happens to share the player's id is not them.
     await logAct(moderator.userId, "map.hide", "map", TARGET, at(8));
   });
@@ -299,6 +300,30 @@ describe("the log", () => {
     await logAct(moderator.userId, "user.ban", "user", subject, at(301), "rdsame0000000009");
     const rows = await listModerationActions({ subjectType: "user", subjectId: subject });
     expect(rows.find((row) => row.id === unbanned)?.reverses?.id).toBe(earlier);
+  });
+
+  it("pairs within one second by id, the order the log lists them in", async () => {
+    const subject = "reads-same-second-2";
+    await logAct(moderator.userId, "user.ban", "user", subject, at(310));
+    const sameSecond = await logAct(
+      moderator.userId,
+      "user.ban",
+      "user",
+      subject,
+      at(311),
+      "rdsame0000000013",
+    );
+    const unbanned = await logAct(
+      moderator.userId,
+      "user.unban",
+      "user",
+      subject,
+      at(311),
+      "rdsame0000000015",
+    );
+    const rows = await listModerationActions({ subjectType: "user", subjectId: subject });
+    expect(rows.map((row) => row.id).slice(0, 2)).toEqual([unbanned, sameSecond]);
+    expect(rows.find((row) => row.id === unbanned)?.reverses?.id).toBe(sameSecond);
   });
 
   it("falls back to no name when the subject is gone", async () => {

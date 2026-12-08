@@ -7,7 +7,14 @@ import { env } from "cloudflare:workers";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { Actor } from "#/auth/actor.ts";
-import { matchParticipants, matches, maps, moderationActions, user } from "#/db/global.ts";
+import {
+  mapRevisions,
+  matchParticipants,
+  matches,
+  maps,
+  moderationActions,
+  user,
+} from "#/db/global.ts";
 import {
   logEntryColumns,
   playerColumns,
@@ -22,7 +29,7 @@ import {
 } from "./schemas.ts";
 
 const db = drizzle(env.DB, {
-  schema: { maps, matches, matchParticipants, moderationActions, user },
+  schema: { mapRevisions, maps, matches, matchParticipants, moderationActions, user },
 });
 
 /**
@@ -30,7 +37,9 @@ const db = drizzle(env.DB, {
  * they opened, newest first.
  *
  * The log keeps no owner, so the maps and matches are found by their author
- * and creator now. Each branch is an `IN` on the subject index.
+ * and creator now. Each branch is an `IN` on the subject index: a rank is
+ * logged against a revision, `mapId:revision`, so those ids are built from
+ * the revisions of their maps rather than cut out of every rank's id.
  */
 export async function readPlayerRecord(
   actor: Actor,
@@ -38,6 +47,10 @@ export async function readPlayerRecord(
 ): Promise<ModerationLogEntry[]> {
   requireConsole(actor);
   const theirMaps = db.select({ id: maps.id }).from(maps).where(eq(maps.authorUserId, userId));
+  const theirRevisions = db
+    .select({ id: sql<string>`${mapRevisions.mapId} || ':' || ${mapRevisions.revision}` })
+    .from(mapRevisions)
+    .where(inArray(mapRevisions.mapId, theirMaps));
   const theirMatches = db
     .select({ id: matches.id })
     .from(matches)
@@ -56,10 +69,7 @@ export async function readPlayerRecord(
         ),
         and(
           eq(moderationActions.subjectType, "map_revision"),
-          inArray(
-            sql`substr(${moderationActions.subjectId}, 1, instr(${moderationActions.subjectId}, ':') - 1)`,
-            theirMaps,
-          ),
+          inArray(moderationActions.subjectId, theirRevisions),
         ),
         and(
           eq(moderationActions.subjectType, "match"),
