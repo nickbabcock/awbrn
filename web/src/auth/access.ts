@@ -138,3 +138,14 @@ export function outranks(
 ): boolean {
   return roleRank(actorRole) > roleRank(targetRole);
 }
+
+/**
+ * Whether a role column may hand out a role: only one at or below its own.
+ * An admin may make another admin; nobody makes someone above themselves.
+ */
+export function mayGrant(
+  actorRole: string | null | undefined,
+  grantedRole: string | null | undefined,
+): boolean {
+  return roleRank(grantedRole) <= roleRank(actorRole);
+}

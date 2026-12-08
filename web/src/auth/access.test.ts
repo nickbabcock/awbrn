@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ROLE, isRoleName, outranks, ROLE_NAMES, roleAllows, roleRank } from "./access.ts";
+import {
+  DEFAULT_ROLE,
+  isRoleName,
+  mayGrant,
+  outranks,
+  ROLE_NAMES,
+  roleAllows,
+  roleRank,
+} from "./access.ts";
 
 describe("roleAllows", () => {
   it("gives a player what every signed-in player holds", () => {
@@ -103,5 +111,20 @@ describe("outranks", () => {
     expect(roleRank("")).toBe(roleRank("user"));
     expect(outranks("owner", "user")).toBe(false);
     expect(outranks("moderator", "owner")).toBe(true);
+  });
+});
+
+describe("mayGrant", () => {
+  it("lets a role hand out roles at or below its own", () => {
+    expect(mayGrant("admin", "admin")).toBe(true);
+    expect(mayGrant("admin", "moderator")).toBe(true);
+    expect(mayGrant("moderator", "moderator")).toBe(true);
+    expect(mayGrant("moderator", "user")).toBe(true);
+  });
+
+  it("never lets a role hand out one above it, alone or in a list", () => {
+    expect(mayGrant("moderator", "admin")).toBe(false);
+    expect(mayGrant("user", "moderator")).toBe(false);
+    expect(mayGrant("moderator", "user,admin")).toBe(false);
   });
 });

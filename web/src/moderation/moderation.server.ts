@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { outranks } from "#/auth/access.ts";
+import { mayGrant, outranks } from "#/auth/access.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationActions, user } from "#/db/global.ts";
 import { generateModerationId } from "./moderation_id.ts";
@@ -75,6 +75,11 @@ export async function requireOutranks(actor: Actor, targetUserId: string): Promi
     .get();
   if (!target) throw new Response("User not found", { status: 404 });
   if (!outranks(actor.role, target.role)) throw new Response("Forbidden", { status: 403 });
+}
+
+/** Stops a role being given by someone who stands below it. */
+export function requireMayGrant(actor: Actor, role: string): void {
+  if (!mayGrant(actor.role, role)) throw new Response("Forbidden", { status: 403 });
 }
 
 /** The log, newest first, narrowed to a subject or to an actor. */

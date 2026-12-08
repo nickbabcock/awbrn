@@ -6,7 +6,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
-import { requireOutranks } from "./moderation.server.ts";
+import { requireMayGrant, requireOutranks } from "./moderation.server.ts";
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 
@@ -62,5 +62,22 @@ describe("requireOutranks", () => {
   it("answers a user who is not there with not found", async () => {
     const admin = await insertUser("admin");
     expect(await answer("admin", admin, "nobody")).toBe(404);
+  });
+});
+
+describe("requireMayGrant", () => {
+  it("refuses a role above the actor's and allows one at or below it", () => {
+    const refusedWith = (actorRole: string, role: string) => {
+      try {
+        requireMayGrant(actorFromRole("actor", actorRole), role);
+        return "allowed";
+      } catch (error) {
+        if (error instanceof Response) return error.status;
+        throw error;
+      }
+    };
+    expect(refusedWith("admin", "admin")).toBe("allowed");
+    expect(refusedWith("admin", "moderator")).toBe("allowed");
+    expect(refusedWith("moderator", "admin")).toBe(403);
   });
 });

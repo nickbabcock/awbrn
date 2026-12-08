@@ -4,7 +4,12 @@ import { z } from "zod";
 import { getAuth } from "#/auth/auth.server.ts";
 import { requirePermission } from "#/auth/permission.middleware.ts";
 import { userRoleUpdateSchema } from "#/auth/schemas.ts";
-import { listModerationActions, logModeration, requireOutranks } from "./moderation.server.ts";
+import {
+  listModerationActions,
+  logModeration,
+  requireMayGrant,
+  requireOutranks,
+} from "./moderation.server.ts";
 import { moderationLogRequestSchema, moderationReasonSchema } from "./schemas.ts";
 
 /**
@@ -41,12 +46,14 @@ export const listModerationActionsFn = createServerFn({ method: "GET" })
  * two are not one transaction, because the write is not ours to batch.
  *
  * The user must stand below the actor, so an admin cannot change another
- * admin's role or their own.
+ * admin's role or their own, and the role given must not stand above the
+ * actor's.
  */
 export const setUserRoleFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["set-role"] })])
   .validator(userRoleUpdateSchema)
   .handler(async ({ data, context }) => {
+    requireMayGrant(context.actor, data.role);
     await requireOutranks(context.actor, data.userId);
     await adminApi().setRole({
       body: { userId: data.userId, role: data.role },
