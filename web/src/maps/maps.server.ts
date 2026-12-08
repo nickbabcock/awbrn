@@ -1,13 +1,13 @@
 import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, desc, eq, exists, gt, inArray, lt, max, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNull, lt, max, or, sql } from "drizzle-orm";
 import { fetchAwbwMapData } from "#/awbw/awbw.server.ts";
 import type { AwbwMapData } from "#/awbw/schemas.ts";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Actor } from "#/auth/actor.ts";
 import { mapRevisions, maps, mapSources, mapTags, moderationActions, user } from "#/db/global.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
-import { mapEditGrant, mapRankGrant, mapTagGrant } from "./map_authz.ts";
+import { mapEditGrant, mapHideGrant, mapRankGrant, mapTagGrant } from "./map_authz.ts";
 import { generateMapId } from "./map_id.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { awbrnMapDocumentSchema, importedMapDocumentSchema } from "./map_document.ts";
@@ -489,6 +489,7 @@ export async function listCatalogMaps(request: MapCatalogRequest): Promise<MapCa
       authorUserId: maps.authorUserId,
       revision: maps.currentRevision,
       createdAt: maps.createdAt,
+      hiddenAt: maps.hiddenAt,
       contentHash: mapRevisions.contentHash,
       width: mapRevisions.width,
       height: mapRevisions.height,
@@ -504,7 +505,10 @@ export async function listCatalogMaps(request: MapCatalogRequest): Promise<MapCa
       and(eq(mapRevisions.mapId, maps.id), eq(mapRevisions.revision, maps.currentRevision)),
     )
     .leftJoin(mapSources, eq(mapSources.mapId, maps.id))
-    .where(and(afterCursor, matchesSearch, ...catalogFilterConditions(filters)))
+    // A hidden map is off the board, and out of every search of it.
+    .where(
+      and(isNull(maps.hiddenAt), afterCursor, matchesSearch, ...catalogFilterConditions(filters)),
+    )
     .orderBy(asc(catalogRankPlace), desc(maps.createdAt), desc(maps.id))
     .limit(MAP_CATALOG_PAGE_SIZE + 1)
     .all();
@@ -539,10 +543,18 @@ export async function importAwbwMapToCatalog(sourceMapId: number): Promise<MapCa
   const ref = await importAwbwMap(sourceMapId);
   const entry = await findCatalogEntry(ref);
   if (!entry) throw new Error("the imported map is not in the catalog");
+  // Importing it again is not a way back onto the board.
+  if (entry.hiddenAt !== null) throw new Error("a moderator took this map out of the catalog");
   return entry;
 }
 
-/** One catalog entry, or null when no such revision is held. */
+/**
+ * One catalog entry, or null when no such revision is held.
+ *
+ * A hidden map is still found here, because this is how a match that names
+ * the revision draws its board: hiding a map takes it off the catalog, not
+ * out of the matches already played on it.
+ */
 export async function findCatalogEntry({
   mapId,
   revision,
@@ -555,6 +567,7 @@ export async function findCatalogEntry({
       authorUserId: maps.authorUserId,
       revision: mapRevisions.revision,
       createdAt: maps.createdAt,
+      hiddenAt: maps.hiddenAt,
       contentHash: mapRevisions.contentHash,
       width: mapRevisions.width,
       height: mapRevisions.height,
@@ -581,7 +594,10 @@ export async function findCatalogEntry({
  * because a player linking to a map means the map. `currentRevision` is the
  * one the board lists, so the page and the board never disagree.
  */
-export async function findCurrentCatalogEntry(mapId: string): Promise<MapCatalogEntry | null> {
+export async function findCurrentCatalogEntry(
+  mapId: string,
+  viewer: Actor | null = null,
+): Promise<MapCatalogEntry | null> {
   const row = await db
     .select({
       mapId: maps.id,
@@ -590,6 +606,7 @@ export async function findCurrentCatalogEntry(mapId: string): Promise<MapCatalog
       authorUserId: maps.authorUserId,
       revision: maps.currentRevision,
       createdAt: maps.createdAt,
+      hiddenAt: maps.hiddenAt,
       contentHash: mapRevisions.contentHash,
       width: mapRevisions.width,
       height: mapRevisions.height,
@@ -608,6 +625,9 @@ export async function findCurrentCatalogEntry(mapId: string): Promise<MapCatalog
     .get();
 
   if (!row) return null;
+  // A hidden map's page is gone for everybody but the moderators who can put
+  // it back, so a link to it reads as a map that is not held.
+  if (row.hiddenAt !== null && mapHideGrant(viewer) === null) return null;
   const tags = await readMapTags([row.mapId]);
   return toCatalogEntry(row, tags.get(row.mapId) ?? []);
 }
@@ -746,6 +766,57 @@ export async function setMapTags(input: SetMapTagsInput): Promise<MapTag[]> {
   return wanted;
 }
 
+export interface SetMapHiddenInput {
+  mapId: string;
+  hidden: boolean;
+  actor: Actor;
+  reason: string;
+}
+
+/**
+ * Take a map out of the catalog, or put it back.
+ *
+ * Hiding keeps every row: a match names a map revision, and a match played
+ * on a map that is hidden later still has to load its board. What goes is the
+ * map's place on the board, in search, and its own page.
+ *
+ * The role is asked here as well as in the server function, so that a caller
+ * that reaches this without the middleware is refused all the same. The
+ * change and its record are one batch, which on D1 is one transaction.
+ */
+export async function setMapHidden(input: SetMapHiddenInput): Promise<{ hiddenAt: string | null }> {
+  const { mapId, hidden, actor, reason } = input;
+  if (mapHideGrant(actor) === null) throw new Response("Forbidden", { status: 403 });
+
+  const map = await db
+    .select({ id: maps.id, hiddenAt: maps.hiddenAt })
+    .from(maps)
+    .where(eq(maps.id, mapId))
+    .get();
+  if (!map) throw new Response("Map not found", { status: 404 });
+  if ((map.hiddenAt !== null) === hidden) {
+    throw new Response(hidden ? "Map is already hidden" : "Map is not hidden", { status: 409 });
+  }
+
+  // The column keeps whole seconds, so the answer is the time as stored.
+  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const hiddenAt = hidden ? now : null;
+  await db.batch([
+    db.update(maps).set({ hiddenAt }).where(eq(maps.id, mapId)),
+    db.insert(moderationActions).values(
+      moderationEntry({
+        actor,
+        action: hidden ? "map.hide" : "map.unhide",
+        subjectType: "map",
+        subjectId: mapId,
+        reason,
+        now,
+      }),
+    ),
+  ]);
+  return { hiddenAt: hiddenAt?.toISOString() ?? null };
+}
+
 interface CatalogRow {
   mapId: string;
   name: string;
@@ -753,6 +824,7 @@ interface CatalogRow {
   authorUserId: string | null;
   revision: number;
   createdAt: Date;
+  hiddenAt: Date | null;
   contentHash: string;
   width: number;
   height: number;
@@ -783,6 +855,7 @@ function toCatalogEntry(row: CatalogRow, tags: MapTag[]): MapCatalogEntry {
       full: mapScreenshotPath(row.contentHash, "full"),
     },
     addedAt: row.createdAt.toISOString(),
+    hiddenAt: row.hiddenAt?.toISOString() ?? null,
   };
 }
 

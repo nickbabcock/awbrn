@@ -32,6 +32,8 @@ import { CoRow, RuleWell, UnitRow } from "#/matches/components/UnitRules.tsx";
 import { labTiles } from "#/matches/unit_rules.ts";
 import { mutateMatchFn } from "#/matches/matches.functions.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
+import { useActor } from "#/auth/useActor.ts";
+import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import type { MatchMutationRequest, MatchParticipantSnapshot } from "#/matches/schemas.ts";
 import { projectSeatChanges } from "#/matches/seat_changes.ts";
@@ -68,15 +70,43 @@ export function MatchLobbyPage({
   joinSlug: string | null;
 }) {
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
-  // Only a ranked pairing is ever canceled, and it lands here once its
-  // window closes: it owes nothing now, so it is a banner back to Ranked.
-  if (match.phase === "cancelled") return <ClosedPairing match={match} />;
+  // A ranked pairing is canceled when its window closes, and lands here: it
+  // owes nothing now, so it is a banner back to Ranked. A lobby is canceled
+  // only by a moderator closing it, and its banner leads back to Play.
+  if (match.phase === "cancelled") {
+    return match.pool === null ? (
+      <ClosedLobby name={match.name} />
+    ) : (
+      <ClosedPairing match={match} />
+    );
+  }
   return <LobbyRoom joinSlug={joinSlug} matchId={matchId} />;
+}
+
+function ClosedLobby({ name }: { name: string }) {
+  return (
+    <Page>
+      <header>
+        <BackLink label="Play" to="/matches" />
+        <HStack xstyle={setupStyles.head}>
+          <Heading level={1} xstyle={setupStyles.title}>
+            {name}
+          </Heading>
+        </HStack>
+      </header>
+      <ProblemBanner
+        action={<RouterButton label="Play" size="sm" to="/matches" />}
+        status="warning"
+        title="A moderator closed this lobby"
+      />
+    </Page>
+  );
 }
 
 function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | null }) {
   const queryClient = useQueryClient();
   const session = useAppSession();
+  const actor = useActor();
   const briefId = useId();
   const seatsId = useId();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -476,6 +506,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           <Heading level={1} xstyle={setupStyles.title}>
             {match.name}
           </Heading>
+          {isLobby && actor?.can({ match: ["void"] }) ? <CloseLobbyKey matchId={matchId} /> : null}
         </HStack>
       </header>
 

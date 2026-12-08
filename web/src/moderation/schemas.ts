@@ -11,7 +11,10 @@ import { MODERATION_ID_LENGTH } from "./moderation_id.ts";
 export const MODERATION_ACTIONS = [
   "map.rank",
   "map.retag",
+  "map.hide",
+  "map.unhide",
   "match.void",
+  "match.close",
   "user.ban",
   "user.unban",
   "user.set-role",
@@ -76,3 +79,58 @@ export const moderationLogRequestSchema = z.object({
 });
 
 export type ModerationLogRequest = z.infer<typeof moderationLogRequestSchema>;
+
+/** The longest text the player lookup reads. A user id is far shorter. */
+export const MODERATION_PLAYER_QUERY_MAX_LENGTH = 80;
+
+/** How many players one lookup returns. */
+export const MODERATION_PLAYER_LOOKUP_LIMIT = 20;
+
+/** How many of a player's maps and lobbies the console lists. */
+export const MODERATION_PLAYER_CONTENT_LIMIT = 50;
+
+export const moderationPlayerLookupSchema = z.object({
+  query: z.string().trim().min(1).max(MODERATION_PLAYER_QUERY_MAX_LENGTH),
+});
+
+export const moderationPlayerRequestSchema = z.object({
+  userId: z.string().min(1).max(MODERATION_PLAYER_QUERY_MAX_LENGTH),
+});
+
+/**
+ * A player as the moderation console shows them.
+ *
+ * No email: staff act on what a player did here, and the address is not
+ * part of that. `banned` is whether a ban is in force now; a ban that ran out
+ * keeps its reason and expiry, and reads as not banned.
+ */
+export interface ModerationPlayer {
+  id: string;
+  name: string;
+  role: string;
+  banned: boolean;
+  banReason: string | null;
+  banExpires: string | null;
+  joinedAt: string;
+}
+
+/** A map a player wrote, listed or not. */
+export interface ModerationPlayerMap {
+  mapId: string;
+  name: string;
+  hiddenAt: string | null;
+}
+
+/** A lobby a player opened that is still open. */
+export interface ModerationPlayerLobby {
+  matchId: string;
+  name: string;
+  isPrivate: boolean;
+  createdAt: string;
+}
+
+export interface ModerationPlayerDetail {
+  player: ModerationPlayer;
+  maps: ModerationPlayerMap[];
+  lobbies: ModerationPlayerLobby[];
+}

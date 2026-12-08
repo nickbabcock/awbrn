@@ -9,6 +9,7 @@ import {
 import { getFactionById } from "#/factions.ts";
 import { matchIdSchema } from "./match_id.ts";
 import {
+  closeLobby,
   countMatchesAwaitingViewer,
   createMatch,
   getMatchSnapshot,
@@ -20,6 +21,7 @@ import {
 } from "./matches.server";
 import {
   matchBrowseRequestSchema,
+  matchCloseRequestSchema,
   matchCreateRequestSchema,
   matchHistoryRequestSchema,
   matchMutationRequestSchema,
@@ -156,6 +158,25 @@ export const voidMatchFn = createServerFn({ method: "POST" })
     const result = await voidMatch({
       matchId: data.matchId,
       publicReason: data.publicReason,
+      reason: data.reason,
+      actor: context.actor,
+    });
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  });
+
+/**
+ * Close an open lobby, for a name that should not be on the public list.
+ *
+ * `match:void` is the moderator's power over somebody else's match, and
+ * closing a lobby before anyone has played is the lesser use of it.
+ */
+export const closeLobbyFn = createServerFn({ method: "POST" })
+  .middleware([requirePermission({ match: ["void"] })])
+  .validator(matchCloseRequestSchema)
+  .handler(async ({ data, context }) => {
+    const result = await closeLobby({
+      matchId: data.matchId,
       reason: data.reason,
       actor: context.actor,
     });

@@ -322,7 +322,8 @@ export async function runMatchmakingPass(
       SELECT rm.mapId, rm.revision
       FROM ranked_maps rm
       JOIN map_revisions mr ON mr.mapId = rm.mapId AND mr.revision = rm.revision
-      WHERE rm.pool = ? AND rm.season = ? AND mr.playerCount = 2
+      JOIN maps m ON m.id = rm.mapId
+      WHERE rm.pool = ? AND rm.season = ? AND mr.playerCount = 2 AND m.hiddenAt IS NULL
       ORDER BY rm.mapId
       LIMIT 100
     `)

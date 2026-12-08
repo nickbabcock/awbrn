@@ -163,6 +163,10 @@ export async function createMatch(
   if (!catalogEntry) {
     return err("invalidMap", "the selected map is not in the catalog", 400);
   }
+  // A hidden map keeps the matches already played on it, and gets no more.
+  if (catalogEntry.hiddenAt !== null) {
+    return err("invalidMap", "a moderator took the selected map out of the catalog", 400);
+  }
 
   try {
     const mapDocument = await loadMapRevision(mapRef);
@@ -391,6 +395,86 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
   }
 
   return ok({ voidedAt: now.toISOString() });
+}
+
+export interface CloseLobbyInput {
+  matchId: string;
+  /** Why the moderator acted. Kept in the log and never shown to the players. */
+  reason: string;
+  actor: Actor;
+}
+
+/**
+ * Close an open lobby: it leaves the public list and nobody can join, ready
+ * or start it.
+ *
+ * Closing is the moderator's answer to a lobby whose name should not be on a
+ * public page. It cancels rather than deletes, so the seats and the record
+ * stay, and the lobby's page says it was closed.
+ *
+ * The record and the change are one batch, and both turn on the lobby still
+ * being open, so a lobby that fills and starts while the moderator is typing
+ * is neither closed nor logged as closed.
+ */
+export async function closeLobby(
+  input: CloseLobbyInput,
+): Promise<MatchResult<{ closedAt: string }>> {
+  // The role is asked here as well as in the server function, so a caller
+  // that reaches this without the middleware is refused all the same.
+  if (!input.actor.can({ match: ["void"] })) {
+    return err("forbidden", "only a moderator closes a lobby", 403);
+  }
+
+  const row = await db
+    .select({ phase: matches.phase })
+    .from(matches)
+    .where(eq(matches.id, input.matchId))
+    .get();
+  if (!row) {
+    return err("matchNotFound", "match not found", 404);
+  }
+  if (row.phase !== PUBLIC_MATCH_PHASE) {
+    return err("matchNotLobby", "only an open lobby can be closed", 409);
+  }
+
+  const now = new Date();
+  const seconds = Math.floor(now.getTime() / 1000);
+  const entry = moderationEntry({
+    actor: input.actor,
+    action: "match.close",
+    subjectType: "match",
+    subjectId: input.matchId,
+    reason: input.reason,
+    now,
+  });
+  const [, closed] = await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO moderation_actions
+        (id, actorUserId, action, subjectType, subjectId, reason, details, createdAt)
+      SELECT ?, ?, ?, ?, ?, ?, NULL, ?
+      WHERE EXISTS (SELECT 1 FROM matches WHERE id = ? AND phase = ?)
+    `).bind(
+      entry.id,
+      entry.actorUserId,
+      entry.action,
+      entry.subjectType,
+      entry.subjectId,
+      entry.reason,
+      seconds,
+      input.matchId,
+      PUBLIC_MATCH_PHASE,
+    ),
+    env.DB.prepare(`
+      UPDATE matches
+      SET phase = 'cancelled', completedAt = ?, updatedAt = ?
+      WHERE id = ? AND phase = ?
+    `).bind(seconds, seconds, input.matchId, PUBLIC_MATCH_PHASE),
+  ]);
+  if (closed?.meta.changes !== 1) {
+    return err("matchNotLobby", "only an open lobby can be closed", 409);
+  }
+
+  return ok({ closedAt: now.toISOString() });
 }
 
 export async function listMatches(

@@ -58,3 +58,16 @@ export function mapRankGrant(map: MapOwnership, actor: Actor | null): MapGrant {
   if (map.authorUserId !== null && map.authorUserId === actor.userId) return null;
   return actor.can({ map: ["rank"] }) ? "moderator" : null;
 }
+
+/**
+ * Who may take a map out of the catalog, or put it back: a moderator.
+ *
+ * Hiding is for a map whose name or author line should not be on a public
+ * page. Its author keeps it hidden or not at a moderator's word, so there is
+ * no `owner` grant: an author who wants a map gone asks, and the asking is
+ * what the record is for.
+ */
+export function mapHideGrant(actor: Actor | null): MapGrant {
+  if (actor === null) return null;
+  return actor.can({ map: ["edit-any"] }) ? "moderator" : null;
+}

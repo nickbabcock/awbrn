@@ -88,6 +88,18 @@ async function seedMap(
 }
 
 describe("createMatch", () => {
+  it("refuses a map a moderator hid", async () => {
+    const hidden = await seedMap(awbwMap, "cmtesthidden");
+    await db.update(maps).set({ hiddenAt: new Date() }).where(eq(maps.id, hidden.mapId));
+
+    const result = await createMatch(
+      matchCreateRequestSchema.parse({ ...request, map: hidden }),
+      creator,
+    );
+
+    expect(result.ok ? null : result.error.code).toBe("invalidMap");
+  });
+
   it("creates an open lobby", async () => {
     await seed();
 

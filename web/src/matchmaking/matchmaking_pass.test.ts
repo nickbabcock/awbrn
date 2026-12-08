@@ -89,4 +89,12 @@ describe("runMatchmakingPass", () => {
     await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
     expect(await pairedRevisions()).toEqual([1]);
   });
+
+  it("pairs nobody on a pool map a moderator hid", async () => {
+    await seed(1);
+    await env.DB.prepare("UPDATE maps SET hiddenAt = ? WHERE id = 'amber'").bind(AT).run();
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pairedRevisions()).toEqual([]);
+  });
 });

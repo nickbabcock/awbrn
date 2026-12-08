@@ -4,13 +4,21 @@ import { z } from "zod";
 import { getAuth } from "#/auth/auth.server.ts";
 import { requirePermission } from "#/auth/permission.middleware.ts";
 import { userRoleUpdateSchema } from "#/auth/schemas.ts";
+import { MODERATION_CONSOLE_PERMISSIONS } from "./console_access.ts";
 import {
+  findPlayersForModeration,
   listModerationActions,
   logModeration,
+  readPlayerForModeration,
   requireMayGrant,
   requireOutranks,
 } from "./moderation.server.ts";
-import { moderationLogRequestSchema, moderationReasonSchema } from "./schemas.ts";
+import {
+  moderationLogRequestSchema,
+  moderationPlayerLookupSchema,
+  moderationPlayerRequestSchema,
+  moderationReasonSchema,
+} from "./schemas.ts";
 
 /**
  * The part of the admin plugin this module calls.
@@ -37,6 +45,24 @@ export const listModerationActionsFn = createServerFn({ method: "GET" })
   .middleware([requirePermission({ moderation: ["read-log"] })])
   .validator(moderationLogRequestSchema)
   .handler(async ({ data }) => ({ actions: await listModerationActions(data) }));
+
+/** Look a player up by id or by name, for the moderation console. */
+export const findPlayersForModerationFn = createServerFn({ method: "GET" })
+  .middleware([requirePermission(MODERATION_CONSOLE_PERMISSIONS)])
+  .validator(moderationPlayerLookupSchema)
+  .handler(async ({ data, context }) => ({
+    players: await findPlayersForModeration(context.actor, data.query),
+  }));
+
+/** One player, with the maps and open lobbies a moderator may take down. */
+export const getPlayerForModerationFn = createServerFn({ method: "GET" })
+  .middleware([requirePermission(MODERATION_CONSOLE_PERMISSIONS)])
+  .validator(moderationPlayerRequestSchema)
+  .handler(async ({ data, context }) => {
+    const detail = await readPlayerForModeration(context.actor, data.userId);
+    if (!detail) throw new Response("User not found", { status: 404 });
+    return detail;
+  });
 
 /**
  * Give a user a role.

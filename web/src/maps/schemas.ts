@@ -127,6 +127,16 @@ export const mapRankUpdateSchema = z.object({
 
 export type MapRankUpdate = z.infer<typeof mapRankUpdateSchema>;
 
+/** Take a map out of the catalog, or put it back. */
+export const mapVisibilityUpdateSchema = z.object({
+  mapId: mapIdSchema,
+  hidden: z.boolean(),
+  /** Always a moderator act, so the record always has a reason. */
+  reason: moderationReasonSchema,
+});
+
+export type MapVisibilityUpdate = z.infer<typeof mapVisibilityUpdateSchema>;
+
 /** Replace every tag on a map with the tags named here. */
 export const mapTagsUpdateSchema = z.object({
   mapId: mapIdSchema,
@@ -256,6 +266,12 @@ export interface MapCatalogEntry {
   /** Addresses of the two pictures of this revision. */
   screenshot: { small: string; full: string };
   addedAt: string;
+  /**
+   * When a moderator took the map out of the catalog, or null while it is
+   * listed. Only a revision a match already names, or a moderator, reads an
+   * entry that carries one: the board and a map's own page leave it out.
+   */
+  hiddenAt: string | null;
 }
 
 export interface MapCatalogResponse {

@@ -404,6 +404,14 @@ export const matchVoidRequestSchema = z.object({
 
 export type MatchVoidRequest = z.infer<typeof matchVoidRequestSchema>;
 
+/** Close an open lobby. The players are told only that it was closed. */
+export const matchCloseRequestSchema = z.object({
+  matchId: matchIdSchema,
+  reason: moderationReasonSchema,
+});
+
+export type MatchCloseRequest = z.infer<typeof matchCloseRequestSchema>;
+
 export interface MatchMutationResponse {
   match: MatchSnapshot;
 }

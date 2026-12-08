@@ -1,12 +1,19 @@
 import { env } from "cloudflare:workers";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { mayGrant, outranks } from "#/auth/access.ts";
 import type { Actor } from "#/auth/actor.ts";
-import { moderationActions, user } from "#/db/global.ts";
+import { isBanned } from "#/auth/ban.ts";
+import { maps, matches, moderationActions, user } from "#/db/global.ts";
+import { mapSearchPattern } from "#/maps/map_catalog.ts";
+import { MODERATION_CONSOLE_PERMISSIONS } from "./console_access.ts";
 import { generateModerationId } from "./moderation_id.ts";
 import {
   MODERATION_LOG_PAGE_SIZE,
+  MODERATION_PLAYER_CONTENT_LIMIT,
+  MODERATION_PLAYER_LOOKUP_LIMIT,
+  type ModerationPlayer,
+  type ModerationPlayerDetail,
   type ModerationAction,
   type ModerationDetails,
   type ModerationLogEntry,
@@ -14,7 +21,7 @@ import {
   type ModerationSubject,
 } from "./schemas.ts";
 
-const db = drizzle(env.DB, { schema: { moderationActions, user } });
+const db = drizzle(env.DB, { schema: { maps, matches, moderationActions, user } });
 
 export interface ModerationEntryInput {
   actor: Actor;
@@ -116,4 +123,127 @@ export async function listModerationActions(
     details: row.details ?? null,
     createdAt: row.createdAt.toISOString(),
   }));
+}
+
+/**
+ * Stops a console read unless the actor may open the console.
+ *
+ * The server function's middleware asks the same thing first. Asking again
+ * here keeps the answer with the query, where a test can reach it.
+ */
+function requireConsole(actor: Actor): void {
+  if (!actor.can(MODERATION_CONSOLE_PERMISSIONS)) {
+    throw new Response("Forbidden", { status: 403 });
+  }
+}
+
+const playerColumns = {
+  id: user.id,
+  name: user.name,
+  role: user.role,
+  banned: user.banned,
+  banReason: user.banReason,
+  banExpires: user.banExpires,
+  createdAt: user.createdAt,
+};
+
+type PlayerRow = {
+  id: string;
+  name: string;
+  role: string | null;
+  banned: boolean | null;
+  banReason: string | null;
+  banExpires: Date | null;
+  createdAt: Date;
+};
+
+function toModerationPlayer(row: PlayerRow, now: Date): ModerationPlayer {
+  return {
+    id: row.id,
+    name: row.name,
+    role: row.role ?? "user",
+    banned: isBanned(row.banned, row.banExpires, now),
+    banReason: row.banReason,
+    banExpires: row.banExpires?.toISOString() ?? null,
+    joinedAt: row.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Players whose id is the query, or whose name holds it, case ignored.
+ *
+ * An exact id comes first, then an exact name, then the rest by name. The
+ * name match is a scan, which is fine for a screen only staff open.
+ */
+export async function findPlayersForModeration(
+  actor: Actor,
+  query: string,
+  now: Date = new Date(),
+): Promise<ModerationPlayer[]> {
+  requireConsole(actor);
+  const text = query.trim();
+  if (text.length === 0) return [];
+  const lowered = text.toLowerCase();
+  const pattern = mapSearchPattern(lowered);
+
+  const rows = await db
+    .select(playerColumns)
+    .from(user)
+    .where(or(eq(user.id, text), sql`lower(${user.name}) like ${pattern} escape '\\'`))
+    .orderBy(
+      sql`case when ${user.id} = ${text} then 0 when lower(${user.name}) = ${lowered} then 1 else 2 end`,
+      asc(user.name),
+      asc(user.id),
+    )
+    .limit(MODERATION_PLAYER_LOOKUP_LIMIT)
+    .all();
+
+  return rows.map((row) => toModerationPlayer(row, now));
+}
+
+/**
+ * One player, with the maps they wrote and the lobbies they hold open, or
+ * null when there is no such player.
+ *
+ * Hidden maps are listed too, so a moderator can put one back.
+ */
+export async function readPlayerForModeration(
+  actor: Actor,
+  userId: string,
+  now: Date = new Date(),
+): Promise<ModerationPlayerDetail | null> {
+  requireConsole(actor);
+  const row = await db.select(playerColumns).from(user).where(eq(user.id, userId)).get();
+  if (!row) return null;
+
+  const [mapRows, lobbyRows] = await Promise.all([
+    db
+      .select({ mapId: maps.id, name: maps.name, hiddenAt: maps.hiddenAt })
+      .from(maps)
+      .where(eq(maps.authorUserId, userId))
+      .orderBy(desc(maps.createdAt), desc(maps.id))
+      .limit(MODERATION_PLAYER_CONTENT_LIMIT)
+      .all(),
+    db
+      .select({
+        matchId: matches.id,
+        name: matches.name,
+        isPrivate: matches.isPrivate,
+        createdAt: matches.createdAt,
+      })
+      .from(matches)
+      .where(and(eq(matches.creatorUserId, userId), eq(matches.phase, "lobby")))
+      .orderBy(desc(matches.createdAt), desc(matches.id))
+      .limit(MODERATION_PLAYER_CONTENT_LIMIT)
+      .all(),
+  ]);
+
+  return {
+    player: toModerationPlayer(row, now),
+    maps: mapRows.map((map) => ({ ...map, hiddenAt: map.hiddenAt?.toISOString() ?? null })),
+    lobbies: lobbyRows.map((lobby) => ({
+      ...lobby,
+      createdAt: lobby.createdAt.toISOString(),
+    })),
+  };
 }

@@ -1,10 +1,12 @@
 /**
- * Ranking a map revision and tagging a map. A rank is a moderator's judgment,
- * signed with a reason. Nobody ranks their own map. An author tags their own
- * map with no record kept; a moderator retagging somebody else's map signs the
- * change with a reason.
+ * Ranking a map revision, tagging a map, and taking a map out of the catalog.
+ * A rank is a moderator's judgment, signed with a reason. Nobody ranks their
+ * own map. An author tags their own map with no record kept; a moderator
+ * retagging somebody else's map signs the change with a reason, and so does a
+ * moderator hiding a map or putting it back.
  */
 
+import { Divider } from "@astryxdesign/core/Divider";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Stack } from "@astryxdesign/core/Stack";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -12,9 +14,9 @@ import * as stylex from "@stylexjs/stylex";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Actor } from "#/auth/actor.ts";
-import { mapRankGrant, mapTagGrant } from "#/maps/map_authz.ts";
+import { mapHideGrant, mapRankGrant, mapTagGrant } from "#/maps/map_authz.ts";
 import { MAP_RANK_FILTERS, sortMapTags } from "#/maps/map_taxonomy.ts";
-import { setMapRankFn, setMapTagsFn } from "#/maps/maps.functions.ts";
+import { setMapHiddenFn, setMapRankFn, setMapTagsFn } from "#/maps/maps.functions.ts";
 import { mapKeys } from "#/maps/maps.keys.ts";
 import {
   MAP_RANK_FILTER_LABELS,
@@ -26,6 +28,7 @@ import {
   type MapRankFilter,
   type MapTag,
 } from "#/maps/schemas.ts";
+import { ReasonedActKey } from "#/moderation/components/ReasonedActKey.tsx";
 import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import {
   MODERATION_REASON_MAX_LENGTH,
@@ -44,11 +47,13 @@ export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: Map
   const isOwnWork = actor !== null && map.authorUserId === actor.userId;
   const isRankRefused = rankGrant === null && isOwnWork && actor.can({ map: ["rank"] });
 
-  if (rankGrant === null && !isRankRefused) return null;
+  const mayHide = mapHideGrant(actor) !== null;
+
+  if (rankGrant === null && !isRankRefused && !mayHide) return null;
 
   return (
     <Sheet aria-label="Curation">
-      <SheetBody xstyle={styles.curationBody}>
+      <SheetBody xstyle={[styles.curationBody, styles.stack]}>
         {rankGrant !== null ? (
           <RankBench
             key={`${map.mapId}:${map.revision}`}
@@ -56,11 +61,55 @@ export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: Map
             rank={map.rank}
             revision={map.revision}
           />
-        ) : (
+        ) : isRankRefused ? (
           <ProblemBanner status="info" title="Another moderator ranks the maps you wrote" />
-        )}
+        ) : null}
+        {mayHide ? (
+          <>
+            {rankGrant !== null || isRankRefused ? <Divider /> : null}
+            <Stack direction="horizontal" xstyle={styles.end}>
+              <MapVisibilityKey hiddenAt={map.hiddenAt} mapId={map.mapId} />
+            </Stack>
+          </>
+        ) : null}
       </SheetBody>
     </Sheet>
+  );
+}
+
+/**
+ * Take a map out of the catalog or put it back. Matches already on it keep
+ * playing either way, so the sheet says so.
+ */
+export function MapVisibilityKey({
+  hiddenAt,
+  mapId,
+  size = "md",
+}: {
+  hiddenAt: string | null;
+  mapId: string;
+  size?: "sm" | "md";
+}) {
+  const queryClient = useQueryClient();
+  const isHidden = hiddenAt !== null;
+
+  return (
+    <ReasonedActKey
+      act={async (reason) => {
+        await setMapHiddenFn({ data: { mapId, hidden: !isHidden, reason } });
+        await invalidateMap(queryClient);
+      }}
+      confirmLabel={isHidden ? "Put back" : "Hide map"}
+      description={
+        isHidden
+          ? "The map returns to the catalog, to search, and to its own page."
+          : "The map leaves the catalog, search, and its own page. Matches already on it keep playing."
+      }
+      isDestructive={!isHidden}
+      label={isHidden ? "Put back in the catalog" : "Hide from the catalog"}
+      size={size}
+      title={isHidden ? "Put the map back" : "Hide the map"}
+    />
   );
 }
 

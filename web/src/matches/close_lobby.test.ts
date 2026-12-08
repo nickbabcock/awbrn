@@ -1,0 +1,156 @@
+import { env } from "cloudflare:workers";
+import { and, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { beforeAll, describe, expect, it } from "vitest";
+import { actorFromRole } from "#/auth/actor.ts";
+import { mapRevisions, maps, matches, moderationActions, user } from "#/db/global.ts";
+import { closeLobby, listMatches } from "./matches.server.ts";
+import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
+
+const db = drizzle(env.DB);
+
+const host = actorFromRole("close-host", "user");
+const moderator = actorFromRole("close-moderator", "moderator");
+const MAP_ID = "closelobby01";
+
+beforeAll(async () => {
+  const now = new Date();
+  for (const actor of [host, moderator]) {
+    await db.insert(user).values({
+      id: actor.userId,
+      name: actor.userId,
+      email: `${actor.userId}@example.com`,
+      emailVerified: true,
+      role: actor.role,
+      updatedAt: now,
+    });
+  }
+  await db.insert(maps).values({
+    id: MAP_ID,
+    name: "Close Valley",
+    author: "Map maker",
+    currentRevision: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await db.insert(mapRevisions).values({
+    mapId: MAP_ID,
+    revision: 1,
+    contentHash: "hash-close",
+    width: 10,
+    height: 10,
+    playerCount: 2,
+    propertySignature: "",
+    unitSignature: "",
+    createdAt: now,
+  });
+});
+
+async function seedMatch(id: string, phase: MatchPhase = "lobby"): Promise<string> {
+  const now = new Date();
+  await db.insert(matches).values({
+    id,
+    name: "an abusive lobby name",
+    phase,
+    creatorUserId: host.userId,
+    mapId: MAP_ID,
+    mapRevision: 1,
+    maxPlayers: 2,
+    isPrivate: false,
+    settings: {
+      fogEnabled: false,
+      startingFunds: 1000,
+      hotseatEnabled: false,
+      bannedCoIds: [],
+      clock: defaultMatchClock,
+    },
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
+}
+
+async function phaseOf(matchId: string) {
+  return db
+    .select({ phase: matches.phase, completedAt: matches.completedAt })
+    .from(matches)
+    .where(eq(matches.id, matchId))
+    .get();
+}
+
+async function logFor(matchId: string) {
+  return db
+    .select({
+      action: moderationActions.action,
+      actorUserId: moderationActions.actorUserId,
+      reason: moderationActions.reason,
+    })
+    .from(moderationActions)
+    .where(
+      and(eq(moderationActions.subjectType, "match"), eq(moderationActions.subjectId, matchId)),
+    )
+    .all();
+}
+
+async function listedIds(): Promise<string[]> {
+  const result = await listMatches({});
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value.matches.map((match) => match.matchId);
+}
+
+describe("closing a lobby", () => {
+  it("is refused to a player, even the host, and changes nothing", async () => {
+    const matchId = await seedMatch("closerefuse1");
+
+    const result = await closeLobby({ matchId, reason: "closing my own", actor: host });
+
+    expect(result.ok ? null : result.error.httpStatus).toBe(403);
+    expect((await phaseOf(matchId))?.phase).toBe("lobby");
+    expect(await listedIds()).toContain(matchId);
+    expect(await logFor(matchId)).toEqual([]);
+  });
+
+  it("cancels the lobby, takes it off the list, and logs the reason", async () => {
+    const matchId = await seedMatch("closeopen001");
+
+    const result = await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    expect(result.ok).toBe(true);
+    const row = await phaseOf(matchId);
+    expect(row?.phase).toBe("cancelled");
+    expect(row?.completedAt).not.toBeNull();
+    expect(await listedIds()).not.toContain(matchId);
+    expect(await logFor(matchId)).toEqual([
+      { action: "match.close", actorUserId: moderator.userId, reason: "abusive name" },
+    ]);
+  });
+
+  it("refuses a match that is past its lobby, and logs nothing", async () => {
+    const matchId = await seedMatch("closeactive1", "active");
+
+    const result = await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    expect(result.ok ? null : result.error.code).toBe("matchNotLobby");
+    expect((await phaseOf(matchId))?.phase).toBe("active");
+    expect(await logFor(matchId)).toEqual([]);
+  });
+
+  it("answers a second close with a conflict and keeps one record", async () => {
+    const matchId = await seedMatch("closetwice1");
+    await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    const again = await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    expect(again.ok ? null : again.error.httpStatus).toBe(409);
+    expect(await logFor(matchId)).toHaveLength(1);
+  });
+
+  it("answers a missing match with a 404", async () => {
+    const result = await closeLobby({
+      matchId: "nosuchmatch1",
+      reason: "abusive name",
+      actor: moderator,
+    });
+    expect(result.ok ? null : result.error.httpStatus).toBe(404);
+  });
+});
