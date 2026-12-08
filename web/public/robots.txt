@@ -1,0 +1,16 @@
+# The public pages are open to crawlers. What is left out is an API, a
+# signed-in player's own pages, the forms, and invite links: a private match's
+# address carries its invite in `join=`.
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /_serverFn/
+Disallow: /replays/
+Disallow: /my/
+Disallow: /auth
+Disallow: /ranked
+Disallow: /matches/new
+Disallow: /maps/new
+Disallow: /maps/*/edit
+Disallow: /*?join=
+Disallow: /*&join=

@@ -1,12 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
+import { SectionNotFound } from "#/components/NotFound.tsx";
 import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
+import { matchIdSchema } from "#/matches/match_id.ts";
 import { matchDetailQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { MatchActivePage } from "#/matches/screens/MatchActivePage.tsx";
 import { MatchLobbyPage } from "#/matches/screens/MatchLobbyPage.tsx";
 import { MatchReplayPage } from "#/matches/screens/MatchReplayPage.tsx";
 import { RankedPendingPage } from "#/matchmaking/screens/RankedPendingPage.tsx";
+import { requireParam, rethrowAsNotFound } from "#/not_found.ts";
+import { pageHead } from "#/site_head.ts";
 
 type MatchSearch = {
   join?: string;
@@ -20,9 +24,12 @@ export const Route = createFileRoute("/matches/$matchId")({
     joinSlug: search.join ?? null,
   }),
   loader: async ({ context, deps, params }) => {
-    const match = await context.queryClient.ensureQueryData(
-      matchDetailQueryOptions(params.matchId, deps.joinSlug),
-    );
+    requireParam(matchIdSchema, params.matchId);
+    // A private match is "not found" to a viewer without its invite, the same
+    // as one that never existed, so the two answer alike.
+    const match = await context.queryClient
+      .ensureQueryData(matchDetailQueryOptions(params.matchId, deps.joinSlug))
+      .catch(rethrowAsNotFound);
 
     // A briefing is about its map, so the map arrives with the first paint
     // rather than replacing an identifier a moment later. A map that cannot be
@@ -47,6 +54,9 @@ export const Route = createFileRoute("/matches/$matchId")({
       ]);
     }
   },
+  // Only "Match": the players and the map are for those who may read it.
+  head: () => pageHead("Match"),
+  notFoundComponent: () => <SectionNotFound title="Match not found" />,
   component: MatchRouteComponent,
 });
 

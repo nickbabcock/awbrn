@@ -1,26 +1,24 @@
-import {
-  rootRouteId,
-  useMatch,
-  useRouter,
-  useRouterState,
-  type ErrorComponentProps,
-} from "@tanstack/react-router";
+import { rootRouteId, useMatch, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { HStack } from "@astryxdesign/core/Stack";
-import { NotFound } from "#/components/NotFound.tsx";
+import { SectionNotFound } from "#/components/NotFound.tsx";
+import { notFoundMessage } from "#/not_found.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { sectionForPath } from "#/ui/site_sections.ts";
 
 /**
  * A thing that does not exist ("match not found", "Map not found.") leads to
  * its section, since trying again never finds it. Anything else may be
  * passing, so it keeps Try again.
+ *
+ * Anything else is reported in the same words whatever it was. An error's own
+ * message can carry a validation dump or a database's table and column names,
+ * so it goes to the log, which on the server is the worker's, and never onto
+ * the page.
  */
 export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
   const router = useRouter();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const isRoot = useMatch({
     strict: false,
     select: (state) => state.id === rootRouteId,
@@ -28,11 +26,9 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 
   console.error("Route error:", error);
 
-  const message = error instanceof Error ? error.message.trim() : "";
-  if (/\bnot found\.?$/i.test(message)) {
-    const section = sectionForPath(pathname);
-    const title = message.charAt(0).toUpperCase() + message.slice(1).replace(/\.$/, "");
-    return <NotFound label={section?.label} title={title} to={section?.to} />;
+  const notFoundTitle = notFoundMessage(error);
+  if (notFoundTitle !== null) {
+    return <SectionNotFound title={notFoundTitle} />;
   }
 
   function handleGoBack() {
@@ -57,7 +53,7 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
             )}
           </HStack>
         }
-        title={message ? `This page failed to load: ${message}` : "This page failed to load"}
+        title="This page failed to load"
       />
     </Page>
   );

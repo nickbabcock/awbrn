@@ -3,6 +3,7 @@ import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
 import { MatchesBrowsePage } from "#/matches/screens/MatchesBrowsePage.tsx";
 import { prefetchLobbyRows } from "#/play/prefetch_rows.ts";
+import { pageHead } from "#/site_head.ts";
 
 export const Route = createFileRoute("/matches/")({
   loader: async ({ context }) => {
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/matches/")({
       session?.user.id ?? null,
     );
   },
+  head: () => pageHead("Open lobbies"),
   component: MatchesBrowseRouteComponent,
 });
 

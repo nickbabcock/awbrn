@@ -24,6 +24,9 @@ import { shellMarker, shellVars } from "#/ui/shell.stylex.ts";
 export function Layout({ children }: { children: ReactNode }) {
   const session = useAppSession();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  // The router writes the page's title once its loader settles, which can be
+  // after the address changed, so the badge is put back in front of each title.
+  const routeTitle = useRouterState({ select: (state) => deepestTitle(state.matches) });
   // Every match reports a turn change to the player's own socket, which is what
   // re-reads the awaiting count; it polls only while the socket is down.
   const socketStatus = usePlayerNotifications(session !== null);
@@ -32,7 +35,7 @@ export function Layout({ children }: { children: ReactNode }) {
     enabled: session !== null,
   });
   const awaiting = session !== null ? (awaitingData?.awaiting ?? 0) : 0;
-  useTabBadge(awaiting, pathname);
+  useTabBadge(awaiting, `${pathname}\n${routeTitle ?? ""}`);
   const routeShellMode = useRouteShellMode();
   useArrivalFocus();
 
@@ -111,3 +114,14 @@ const styles = stylex.create({
     minInlineSize: 0,
   },
 });
+
+/** The title the router puts on the page: the deepest route's that names one. */
+function deepestTitle(
+  matches: readonly { meta?: ReadonlyArray<{ title?: string } | undefined> }[],
+) {
+  for (let index = matches.length - 1; index >= 0; index--) {
+    const title = matches[index]?.meta?.find((tag) => tag?.title)?.title;
+    if (title) return title;
+  }
+  return null;
+}
