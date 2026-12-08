@@ -163,7 +163,9 @@ export interface SocketHistory {
  * - `ready`: the engine took the board asked for last. A board asked for in
  *   its place, as after a reconnect, keeps it ready: steps name the board
  *   asked for last, and the engine holds them for it.
- * - `failed`: the last load failed, and nothing is drawn to read.
+ * - `failed`: the last load failed, and nothing is drawn to read. A board
+ *   that opened and failed since (`hasOpened`), as a live match whose
+ *   position could not be set up on it, has failed as one that never opened.
  * - `reloading`: a board is loading in place of one that failed. The keys
  *   wait until the engine takes it, as for the first board: a step then
  *   names the new board, which the engine holds it for until it opens.
@@ -171,8 +173,16 @@ export interface SocketHistory {
 export type BoardLoad =
   | { status: "waiting" }
   | { status: "ready" }
-  | { status: "failed"; words: string }
+  | BoardFailure
   | { status: "reloading" };
+
+/** A board that failed, and why, in the engine's words. */
+export interface BoardFailure {
+  status: "failed";
+  words: string;
+  /** The board opened before it failed: the match could not be set up on it. */
+  hasOpened: boolean;
+}
 
 const BOARD_WAITING: BoardLoad = { status: "waiting" };
 
@@ -189,7 +199,9 @@ export type BoardEnd =
   | { kind: "opened" }
   | { kind: "superseded" }
   | { kind: "failed"; words: string }
-  | { kind: "refused"; words: string };
+  | { kind: "refused"; words: string }
+  /** It opened, and failed since. */
+  | { kind: "broken"; words: string };
 
 /**
  * The board the session asked the engine for last. The session asks for
@@ -443,9 +455,9 @@ export function hasBoard(state: Pick<MatchSessionState, "boardLoad">): boolean {
   return state.boardLoad.status === "ready";
 }
 
-/** Why the board could not be loaded, while it could not. */
-export function boardFailure(state: Pick<MatchSessionState, "boardLoad">): string | null {
-  return state.boardLoad.status === "failed" ? state.boardLoad.words : null;
+/** How the board failed, while it has: the same object for as long as it stands. */
+export function boardFailure(state: Pick<MatchSessionState, "boardLoad">): BoardFailure | null {
+  return state.boardLoad.status === "failed" ? state.boardLoad : null;
 }
 
 /** Whether the outline is there to step against, and up to date. */
@@ -688,7 +700,7 @@ function boardTaken(state: MatchSessionState, outcome: "taken" | "opened"): Matc
 function boardFailed(state: MatchSessionState, words: string, boardAsk: BoardAsk): SessionStep {
   const failed: MatchSessionState = {
     ...state,
-    boardLoad: { status: "failed", words },
+    boardLoad: { status: "failed", words, hasOpened: boardAsk.outcome === "broken" },
     boardAsk: { ...boardAsk, shown: null },
   };
   const { review } = state;
@@ -1285,6 +1297,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
           return step({ ...state, boardAsk: { ...state.boardAsk, outcome: "superseded" } });
         case "failed":
         case "refused":
+        case "broken":
           return boardFailed(state, outcome.words, { ...state.boardAsk, outcome: outcome.kind });
         default:
           return outcome satisfies never;

@@ -94,6 +94,9 @@ pub(crate) fn sync_map_backdrop(
         backdrop_sprite(&terrain_atlas, current_weather.weather(), size),
         Transform::from_translation(backdrop_world_translation(DrawLayer::BACKDROP as f32)),
         MapBackdrop,
+        // Kept while the next board loads, so no frame shows the ground
+        // bare, and gone with the board when none follows.
+        DespawnOnEnter(AppState::Menu),
     ));
 }
 

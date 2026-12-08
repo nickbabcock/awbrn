@@ -133,11 +133,21 @@ export interface BoardHandle {
   readonly accepted: Promise<boolean>;
   /** Settles once with how the board ended. */
   readonly outcome: Promise<BoardOutcome>;
+  /**
+   * Settles with why, should the board fail once it has opened: a live match
+   * whose position cannot be set up on its map. The engine then holds no
+   * board, as after a board that failed to open. Never settles otherwise.
+   */
+  readonly broken: Promise<string>;
 }
 
-/** The one way out of a board asked for, settled once. */
+/**
+ * The one way out of a board asked for, settled once, and the way a board
+ * that opened says it failed since.
+ */
 interface Waiting {
   settle(outcome: BoardOutcome): void;
+  breaks(reason: string): void;
 }
 
 /**
@@ -156,6 +166,15 @@ interface Letter {
 
 /** A board that never reached the engine. */
 const SUPERSEDED: BoardOutcome = { kind: "superseded" };
+
+/**
+ * How a board that never opens fails after opening: never. Each handle has
+ * its own, so what waits on one goes with its handle rather than living as
+ * long as the page.
+ */
+function never(): Promise<never> {
+  return new Promise<never>(() => {});
+}
 
 export class GameRunner {
   readonly host = new CanvasCourierHost(
@@ -195,6 +214,11 @@ export class GameRunner {
   private readonly mailbox: Letter[] = [];
   /** The boards asked for whose end is not yet known, by number. */
   private readonly waiting = new Map<number, Waiting>();
+  /**
+   * The board that opened last, by number, while no board has been taken
+   * after it: the one board that can still fail.
+   */
+  private opened: { ticket: number; breaks: (reason: string) => void } | null = null;
   /**
    * The board a match page left the last match's board for as it claimed
    * the runner. What a board before it says is the last page's, and is
@@ -490,6 +514,8 @@ export class GameRunner {
     const ticket = ++this.counted;
     let settle!: (outcome: BoardOutcome) => void;
     const outcome = new Promise<BoardOutcome>((resolve) => (settle = resolve));
+    let breaks!: (reason: string) => void;
+    const broken = new Promise<string>((resolve) => (breaks = resolve));
     let accept!: (taken: boolean) => void;
     let refuse!: (error: unknown) => void;
     const accepted = new Promise<boolean>((resolve, reject) => {
@@ -504,7 +530,7 @@ export class GameRunner {
       settle(ended);
       if (ended.kind === "superseded") accept(false);
     };
-    this.waiting.set(ticket, { settle: end });
+    this.waiting.set(ticket, { settle: end, breaks });
     this.dropUnsentBoards();
 
     let bytes: Uint8Array | undefined;
@@ -556,7 +582,7 @@ export class GameRunner {
     );
     this.mailbox.push(letter);
     this.deliverMail();
-    return { ticket, accepted, outcome };
+    return { ticket, accepted, outcome, broken };
   }
 
   /** Every board asked for and not yet sent is dropped, unsent. */
@@ -582,6 +608,7 @@ export class GameRunner {
         ticket: 0,
         accepted: Promise.resolve(false),
         outcome: Promise.resolve(SUPERSEDED),
+        broken: never(),
       };
     }
     this.claimBoard(board);
@@ -656,6 +683,7 @@ export class GameRunner {
     for (const [waiting, { settle }] of this.waiting) {
       if (waiting < ticket) settle(SUPERSEDED);
     }
+    if (this.opened !== null && this.opened.ticket < ticket) this.opened = null;
   }
 
   /** The board numbered `ticket` ended as `outcome`, and every one before it. */
@@ -893,15 +921,30 @@ export class GameRunner {
         // its own; the editor's report too, which a screen may yet ask for.
         useGameStore.getState().actions.beginBoard({ keepView: event.keepView });
         this.editorState = undefined;
+        const waiting = this.waiting.get(event.generation);
         this.settleBoard(event.generation, { kind: "opened" });
+        this.opened = waiting ? { ticket: event.generation, breaks: waiting.breaks } : null;
         break;
       }
       case "BoardFailed": {
-        // The board asked for never comes: nothing of the last is shown,
-        // and why is told to the request that asked for it alone.
+        // The board asked for never comes, or the one that opened is gone:
+        // nothing of it, or of the last, is shown, and why is told to the
+        // request that asked for it alone. A board nothing waits on any more
+        // fails in the past: what is shown now is another's.
+        const opened = this.opened;
+        const isOpened = opened !== null && opened.ticket === event.generation;
+        if (!isOpened && !this.waiting.has(event.generation)) {
+          this.supersedeBefore(event.generation);
+          break;
+        }
         useGameStore.getState().actions.reset();
         this.editorState = undefined;
-        this.settleBoard(event.generation, { kind: "failed", reason: event.reason });
+        if (isOpened) {
+          this.opened = null;
+          opened.breaks(event.reason);
+        } else {
+          this.settleBoard(event.generation, { kind: "failed", reason: event.reason });
+        }
         break;
       }
       case "BoardView": {
@@ -1297,7 +1340,12 @@ function ignore(): void {}
 function refusedBoard(error: Error): BoardHandle {
   const accepted = Promise.reject(error);
   accepted.catch(ignore);
-  return { ticket: 0, accepted, outcome: Promise.resolve({ kind: "refused", error }) };
+  return {
+    ticket: 0,
+    accepted,
+    outcome: Promise.resolve({ kind: "refused", error }),
+    broken: never(),
+  };
 }
 
 /**

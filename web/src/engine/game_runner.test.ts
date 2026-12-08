@@ -724,6 +724,59 @@ describe("GameRunner board request findings", () => {
     runner.dispose();
   });
 
+  it("tells a live board that fails after it opened to its own request, and forgets what it said", async () => {
+    const { runner, hear, opens } = await boardFixture(matchExports());
+    const page: MatchBoardKey = { matchId: "m1" };
+    const board = runner.loadLiveMatch(page, map, [], {}, 0);
+    opens();
+    expect(await board.outcome).toEqual({ kind: "opened" });
+    hear(board.ticket, [{ type: "PlayerRosterUpdated", ...roster } as GameEvent]);
+    expect(useGameStore.getState().playerRoster).not.toBeNull();
+    expect(await isSettled(board.broken)).toBe(false);
+    // The match's position could not be set up on the board as it was built.
+    hear(board.ticket, [{ type: "BoardFailed", generation: board.ticket, reason: "no seat" }]);
+    expect(await board.broken).toBe("no seat");
+    expect(useGameStore.getState().playerRoster).toBeNull();
+    runner.dispose();
+  });
+
+  it("tells no board that opened of a failure once another is taken", async () => {
+    const { runner, hear, opens, takes } = await boardFixture(matchExports());
+    const page: MatchBoardKey = { matchId: "m1" };
+    const first = runner.loadLiveMatch(page, map, [], {}, 0);
+    opens();
+    const next = runner.loadLiveMatch(page, map, [], {}, 1);
+    takes(next.ticket);
+    useGameStore.getState().actions.setPlayerRoster(roster);
+    // Late, and of the board the engine has let go of: what is shown now is
+    // the next board's, and stays.
+    hear(first.ticket, [{ type: "BoardFailed", generation: first.ticket, reason: "late" }]);
+    expect(await isSettled(first.broken)).toBe(false);
+    expect(useGameStore.getState().playerRoster).toBe(roster);
+    // The board after it fails to load: its outcome says so, not `broken`.
+    hear(next.ticket, [{ type: "BoardFailed", generation: next.ticket, reason: "no map" }]);
+    expect(await next.outcome).toEqual({ kind: "failed", reason: "no map" });
+    expect(await isSettled(next.broken)).toBe(false);
+    runner.dispose();
+  });
+
+  it("gives each board that cannot break a way of breaking of its own, which nothing else waits on", async () => {
+    const { runner } = await boardFixture(matchExports());
+    const gone: MatchBoardKey = { matchId: "gone" };
+    runner.claimBoard(gone);
+    runner.claimBoard({ matchId: "next" });
+    // A page whose place another took asks for nothing.
+    const retired = [
+      runner.loadLiveMatch(gone, map, [], {}, 0),
+      runner.loadLiveMatch(gone, map, [], {}, 1),
+    ];
+    expect(retired[0]!.broken).not.toBe(retired[1]!.broken);
+    runner.dispose();
+    const refused = [runner.loadMapPreview(1), runner.loadMapPreview(2)];
+    expect(refused[0]!.broken).not.toBe(refused[1]!.broken);
+    expect(refused[0]!.broken).not.toBe(retired[0]!.broken);
+  });
+
   it("enables no log of the next archive against the last one's position (CR 4816588215)", async () => {
     const { runner, hear, lastSent } = await boardFixture(matchExports());
     runner.claimBoard({ matchId: "a", isArchive: true });

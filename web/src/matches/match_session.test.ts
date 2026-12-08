@@ -600,10 +600,22 @@ describe("a board the session asks for", () => {
   const failed = ended(1, { kind: "failed", words: "no board" });
   const reloading: SessionEvent = { type: "boardReloading" };
 
+  it("fails a board that opened and could not be set up as one that never opened", () => {
+    const opened = after([ended(1, { kind: "opened" })], seated(3)).state;
+    expect(hasBoard(opened)).toBe(true);
+    const { state, effects } = after([ended(1, { kind: "broken", words: "no seat" })], opened);
+    expect(boardFailure(state)).toEqual({ status: "failed", words: "no seat", hasOpened: true });
+    expect(hasBoard(state)).toBe(false);
+    expect(effects).toEqual([]);
+    // Try again asks for the live board afresh: nothing is on screen to
+    // keep the view of.
+    expect(after([reloading], state).effects).toMatchObject([{ type: "askBoard", isAgain: false }]);
+  });
+
   it("ends a reading, which has no board left to hand back to", () => {
     const { state, effects } = after([failed], reading(seated(3), 2));
     expect(state.review).toEqual({ phase: "live" });
-    expect(boardFailure(state)).toBe("no board");
+    expect(boardFailure(state)).toEqual({ status: "failed", words: "no board", hasOpened: false });
     expect(effects).toEqual([{ type: "resetSeeks" }]);
   });
 
@@ -717,7 +729,7 @@ describe("a board the session asks for", () => {
       [asked(2), ended(2, { kind: "refused", words: "no worker" })],
       seated(3),
     );
-    expect(boardFailure(state)).toBe("no worker");
+    expect(boardFailure(state)?.words).toBe("no worker");
     expect(state.boardAsk).toMatchObject({ ticket: 2, outcome: "refused", shown: null });
   });
 
@@ -822,6 +834,24 @@ describe("a board the session asks for", () => {
     expect(state.boardAsk.openings).toBe(0);
   });
 
+  it("says a board that failed after it opened as failing, and asks for it afresh on Try again", async () => {
+    const run = harness();
+    await connect(run, 3);
+    const [opened] = run.boards;
+    opened!.end({ kind: "opened" });
+    await settled();
+    expect(hasBoard(run.session.getState())).toBe(true);
+    opened!.breaks("no seat");
+    await settled();
+    expect(boardFailure(run.session.store.getState())).toEqual({
+      status: "failed",
+      words: "no seat",
+      hasOpened: true,
+    });
+    run.session.reloadBoard();
+    expect(run.boards.map(({ isAgain }) => isAgain)).toEqual([false, false]);
+  });
+
   it("says a board that could not be asked for as failing, and still sets the store", async () => {
     const run = harness();
     run.throwOnAsk(new Error("engine gone"));
@@ -831,7 +861,7 @@ describe("a board the session asks for", () => {
     const state = run.session.store.getState();
     expect(state.initialBoard).not.toBeNull();
     expect(state.viewerSlot).toBe(0);
-    expect(boardFailure(state)).toBe("engine gone");
+    expect(boardFailure(state)?.words).toBe("engine gone");
     expect(state.boardAsk).toMatchObject({ ticket: null, outcome: "refused" });
     // A reading has no board to name.
     run.session.step("action", -1);

@@ -69,6 +69,9 @@ pub(crate) fn respawn_fog_overlay_tiles(
                     ),
                 ),
                 Transform::from_translation(world_pos),
+                // Laid out afresh as each board is entered, and gone with
+                // the board when none follows.
+                DespawnOnEnter(AppState::Menu),
             ));
         }
     }

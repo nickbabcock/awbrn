@@ -63,11 +63,31 @@ describe("EventPost", () => {
     const { batches, generations, post, runAll } = page();
     post.post(day(2));
     post.post(failed(6));
-    post.post(day(1));
     await Promise.resolve();
     runAll();
-    expect(batches).toEqual([[day(2)], [failed(6), day(1)]]);
+    expect(batches).toEqual([[day(2)], [failed(6)]]);
     expect(generations).toEqual([0, 6]);
+  });
+
+  it("hears nothing more of a board that failed after it opened, until the next opens", async () => {
+    const { post, runAll, told } = page();
+    post.post(opened(4));
+    post.post(day(1));
+    // The match's position could not be set up on the board as it was built.
+    post.post(failed(4));
+    post.post(day(2));
+    post.post(view);
+    post.asked(5);
+    post.post(opened(5));
+    post.post(day(3));
+    await Promise.resolve();
+    runAll();
+    expect(told).toEqual([
+      { board: 4, events: [opened(4), day(1)] },
+      { board: 4, events: [failed(4)] },
+      { asked: 5 },
+      { board: 5, events: [opened(5), day(3)] },
+    ]);
   });
 
   it("settles a command once the page has run what its update said", async () => {
@@ -123,7 +143,7 @@ describe("EventPost", () => {
     post.post(day(1));
     await Promise.resolve();
     runAll();
-    expect(told).toEqual([{ asked: 2 }, { board: 2, events: [failed(2), day(1)] }]);
+    expect(told).toEqual([{ asked: 2 }, { board: 2, events: [failed(2)] }]);
   });
 
   it("hears nothing more of a board left for none until the next opens", async () => {
