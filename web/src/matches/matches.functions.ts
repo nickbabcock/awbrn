@@ -26,12 +26,13 @@ import {
   matchVoidRequestSchema,
 } from "./schemas";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
+import { resultError, UserFacingError } from "#/user_facing_error.ts";
 
 export const listMatchesFn = createServerFn({ method: "GET" })
   .validator(matchBrowseRequestSchema)
   .handler(async ({ data }) => {
     const result = await listMatches(data);
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return { ...result.value, loadedAt: new Date().toISOString() };
   });
 
@@ -40,7 +41,7 @@ export const listMyMatchesFn = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     if (!context.session) throw new Response("Unauthorized", { status: 401 });
     const result = await listMyMatches(context.session.user.id);
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });
 
@@ -50,7 +51,7 @@ export const matchesAwaitingViewerFn = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     if (!context.session) throw new Response("Unauthorized", { status: 401 });
     const result = await countMatchesAwaitingViewer(context.session.user.id);
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });
 
@@ -62,7 +63,7 @@ export const listMyCompletedMatchesFn = createServerFn({ method: "GET" })
     const result = await listCompletedMatches(context.session.user.id, data, {
       includePrivate: true,
     });
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });
 
@@ -83,11 +84,13 @@ export const getMatchFn = createServerFn({ method: "GET" })
       context.actor,
     );
     if (!result.ok) {
-      // Only the missing match is told apart: anything else, such as a map
-      // the match cannot be set up from, stays an error and a 500.
-      throw new Error(
-        result.error.code === "matchNotFound" ? MATCH_NOT_FOUND : result.error.message,
-      );
+      // Only the missing match is told apart, in the words its route turns
+      // into a 404. Anything else keeps its own status: a refusal reaches the
+      // page, and a failure, such as a map the match cannot be set up from,
+      // stays a 500.
+      throw result.error.code === "matchNotFound"
+        ? new UserFacingError(MATCH_NOT_FOUND)
+        : resultError(result.error);
     }
     return result.value;
   });
@@ -96,7 +99,7 @@ export const createMatchFn = createServerFn({ method: "POST" })
   .middleware([sessionMiddleware, actorMiddleware])
   .validator(matchCreateRequestSchema)
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Error("you must be signed in to create a match");
+    if (!context.session) throw new UserFacingError("you must be signed in to create a match");
     await requireFnRateLimit(
       rateLimitBindings().CREATE_MATCH_RATE_LIMITER,
       `user:${context.session.user.id}`,
@@ -105,7 +108,7 @@ export const createMatchFn = createServerFn({ method: "POST" })
       id: context.actor.userId,
       name: context.session.user.name,
     });
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });
 
@@ -113,7 +116,7 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
   .middleware([sessionMiddleware])
   .validator(z.object({ matchId: matchIdSchema, action: matchMutationRequestSchema }))
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Error("you must be signed in to update a lobby");
+    if (!context.session) throw new UserFacingError("you must be signed in to update a lobby");
     await Promise.all([
       requireFnRateLimit(
         rateLimitBindings().LOBBY_WRITE_RATE_LIMITER,
@@ -132,7 +135,7 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
         action.coId === undefined &&
         action.ready === undefined
       ) {
-        throw new Error("no participant changes were provided");
+        throw new UserFacingError("no participant changes were provided");
       }
     }
     if (
@@ -140,11 +143,11 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
       action.factionId !== undefined &&
       getFactionById(action.factionId) === null
     ) {
-      throw new Error("factionId must reference a valid faction");
+      throw new UserFacingError("factionId must reference a valid faction");
     }
 
     const result = await mutateMatch(data.matchId, context.session.user, action);
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });
 
@@ -165,6 +168,6 @@ export const voidMatchFn = createServerFn({ method: "POST" })
       reason: data.reason,
       actor: context.actor,
     });
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });

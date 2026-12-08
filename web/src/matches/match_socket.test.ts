@@ -13,10 +13,10 @@ import {
   unitsIn,
 } from "../../test/match_host_fixture.ts";
 import { getAuth, getRequestSession } from "#/auth/auth.server.ts";
+import { SOCKET_STALE } from "#/build_id.ts";
 import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
 import {
   arrivalBoard,
-  MATCH_SOCKET_STALE,
   MATCH_SOCKET_SUPERSEDED,
   type ReviewStateMessage,
 } from "./match_protocol.ts";
@@ -159,6 +159,26 @@ describe("a match socket upgrade in the worker", () => {
       joinSlug: null,
     });
     expect((await forwardMatchSocket(upgrade(lobby, viewer.cookie), lobby)).status).toBe(404);
+  });
+
+  it("refuses a page that names no build before it looks anything up", async () => {
+    const limit = vi.spyOn(env.WS_UPGRADE_RATE_LIMITER, "limit");
+    const viewer = await signedIn();
+    const id = matchId();
+    try {
+      // From before builds were named: refused outright, so it never opens
+      // a socket to retry at once after.
+      for (const cookie of [null, viewer.cookie]) {
+        expect((await forwardMatchSocket(upgrade(id, cookie), id, "build-2")).status).toBe(426);
+      }
+      expect(limit).not.toHaveBeenCalled();
+      // One that names another build is the durable object's to tell: a
+      // worker of the last build may serve a page of the next.
+      const named = await forwardMatchSocket(upgrade(id, null, "?build=build-1"), id, "build-2");
+      expect(named.status).toBe(401);
+    } finally {
+      limit.mockRestore();
+    }
   });
 
   it("limits a user's upgrades before it looks a match up", async () => {
@@ -985,21 +1005,24 @@ describe("a page of another build than the site's", () => {
         // Told before the match is replayed for it: after a deploy, every
         // open tab is such a page.
         const load = vi.spyOn(instance as unknown as { loadGame(): unknown }, "loadGame");
-        // A tab left open across a deploy, one from before builds were
-        // named, and a dev page.
-        for (const query of ["?build=build-1", "", "?build=dev"]) {
+        // A tab left open across a deploy, and a dev page: accepted, so
+        // the page can read why it is closed. One from before builds were
+        // named reads no close code, and is refused outright.
+        for (const [query, status] of [
+          ["?build=build-1", 101],
+          ["?build=dev", 101],
+          ["", 426],
+        ] as const) {
           const response = await instance["handleWebSocketUpgrade"](
             new Request(`https://awbrn.test/ws${query}`),
             "user_os",
             setup,
           );
-          // Accepted, so the page can read why it is closed.
-          expect(response.status).toBe(101);
+          expect(response.status, query).toBe(status);
         }
         expect(close.mock.calls).toEqual([
-          [MATCH_SOCKET_STALE, expect.any(String)],
-          [MATCH_SOCKET_STALE, expect.any(String)],
-          [MATCH_SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
         ]);
         expect(send).not.toHaveBeenCalled();
         expect(load).not.toHaveBeenCalled();
@@ -1038,8 +1061,8 @@ describe("a page of another build than the site's", () => {
         const close = vi.spyOn(WebSocket.prototype, "close");
         instance["closeStaleSockets"]();
         expect(close.mock.calls).toEqual([
-          [MATCH_SOCKET_STALE, expect.any(String)],
-          [MATCH_SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
         ]);
         const closed = close.mock.contexts;
         expect([old, unnamed, current].map((ws) => closed.includes(ws))).toEqual([
@@ -1076,7 +1099,7 @@ describe("a page of another build than the site's", () => {
           ws,
           JSON.stringify({ type: "reviewSeek", index: 2, seek: 1 }),
         );
-        expect(close).toHaveBeenCalledWith(MATCH_SOCKET_STALE, expect.any(String));
+        expect(close).toHaveBeenCalledWith(SOCKET_STALE, expect.any(String));
         expect(sent).toEqual([]);
       } finally {
         await closeHost(instance);

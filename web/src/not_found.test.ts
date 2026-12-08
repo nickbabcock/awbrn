@@ -1,7 +1,9 @@
 import { isNotFound } from "@tanstack/react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { matchIdSchema } from "#/matches/match_id.ts";
 import { MATCH_NOT_FOUND } from "#/matches/match_id.ts";
+import { pageSafeError } from "#/server_error_middleware.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
 import { notFoundMessage, notFoundOn, requireParam } from "./not_found.ts";
 
 function thrown(run: () => unknown): unknown {
@@ -27,6 +29,10 @@ describe("notFoundMessage", () => {
 });
 
 describe("notFoundOn", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const onMissingMatch = notFoundOn(MATCH_NOT_FOUND);
 
   it("turns the server function's own not found into the router's", () => {
@@ -36,6 +42,26 @@ describe("notFoundOn", () => {
   it("keeps an internal failure that also ends in not found an error", () => {
     const failure = new Error("Map content not found");
     expect(thrown(() => onMissingMatch(failure))).toBe(failure);
+  });
+
+  it("still sees the missing match once the server's error filter has passed it", () => {
+    // What getMatchFn throws for a match it does not hold, as the page gets it.
+    const missing = pageSafeError(
+      new UserFacingError(MATCH_NOT_FOUND),
+      new Request("https://awbrn.test/matches/aaaaaaaaaaaaa"),
+      "getMatchFn",
+    );
+    expect(isNotFound(thrown(() => onMissingMatch(missing)))).toBe(true);
+  });
+
+  it("is an error, not a 404, when the filter hid a plain Error's words", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const hidden = pageSafeError(
+      new Error(MATCH_NOT_FOUND),
+      new Request("https://awbrn.test/matches/aaaaaaaaaaaaa"),
+      "getMatchFn",
+    );
+    expect(isNotFound(thrown(() => onMissingMatch(hidden)))).toBe(false);
   });
 
   it("rethrows anything else as it was", () => {
