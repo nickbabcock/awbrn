@@ -42,6 +42,9 @@ import {
  * is the only writer of its store, and knows nothing about React.
  */
 
+/** The least time between two questions about the past the page sends. */
+export const SEEK_GAP_MS = 100;
+
 /**
  * The host's answers wait mostly on the trip rather than the work, so a drag
  * keeps a few moments out at once and is shown more of what it crosses. A
@@ -51,6 +54,11 @@ import {
 const REVIEW_SEEKS: LatestSeekOptions<ReviewSeek> = {
   isSame: (a, b) => a.index === b.index && a.isScrub === b.isScrub && a.lands === b.lands,
   window: 3,
+  // A drag on a quick link would otherwise ask as often as the pointer
+  // moves, dozens of times a second, which the host does not answer: it
+  // allows each socket only so many questions (`match_durable_object.ts`).
+  // Ten moments a second is more than a dragged board shows.
+  minGapMs: SEEK_GAP_MS,
   overlaps: (seek) => seek.isScrub && seek.index !== null,
   // The way out of a reading never waits: it goes in place of every
   // question still out, whose answers are passed over as they come.
@@ -190,11 +198,13 @@ export class MatchSession {
     private readonly engine: SessionEngine,
     private readonly board: MatchBoardKey,
     private readonly match: SessionMatch,
+    /** How seeks are paced in time: the page's gap and clock, unless a test sets its own. */
+    pacing: Pick<LatestSeekOptions<ReviewSeek>, "minGapMs" | "clock"> = {},
   ) {
     this.seeks = new LatestSeek<ReviewSeek>(
       (target, id) => this.sendSeek(target, id),
       (isSeeking) => this.dispatch({ type: "seeking", isSeeking }),
-      REVIEW_SEEKS,
+      { ...REVIEW_SEEKS, ...pacing },
     );
   }
 

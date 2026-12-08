@@ -53,7 +53,9 @@ import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
   admitSocketMessage,
+  closeSocket,
   NamedBudgets,
+  SOCKET_TOO_MANY_MESSAGES,
   SocketBudgets,
   TokenBucket,
   type MessageRate,
@@ -150,27 +152,34 @@ const MAX_WATCHER_SOCKETS = 100;
 const MAX_MESSAGE_LENGTH = 16 * 1024;
 
 /**
- * What one seat's socket may send. The page sends an order as a person gives
- * it, and waits for each question about the past to be answered before the
- * next, so this is far more than it sends; a socket that sends more is closed.
+ * What one socket may send at all, read or not. It is checked before a
+ * message is read, and is well over what the page sends: an order as a person
+ * gives it, and questions about the past no closer together than its
+ * `SEEK_GAP_MS` (`match_session.ts`), with the log lines for what they show.
+ * A socket that sends more is closed.
  */
-const SEAT_MESSAGE_RATE: MessageRate = { burst: 40, perSecond: 20 };
+const SOCKET_MESSAGE_RATE: MessageRate = { burst: 80, perSecond: 40 };
 
 /**
- * What one watcher's socket may send. A watcher has no orders to give, only
- * questions about the past, and the most of those that are answered is
- * {@link WATCHER_REVIEW_RATE}, so this leaves room over that for a page that
- * steps quickly and is refused, and closes a socket that sends far more.
+ * What one seat's socket may send that is not a question about the past:
+ * orders, and anything that cannot be read. Past it the socket is closed.
  */
-const WATCHER_MESSAGE_RATE: MessageRate = { burst: 30, perSecond: 10 };
+const SEAT_ORDER_RATE: MessageRate = { burst: 40, perSecond: 20 };
 
 /**
- * The questions about the past answered for one watcher, across every socket
- * they hold, before the budget everyone watching shares is spent: one person
- * asking as fast as they can takes a quarter of it, and leaves the rest to
- * the others watching. Past it their question is refused as one that failed.
+ * The same for a watcher's socket. A watcher has no orders to give, so all
+ * of these are refused, and the page sends none.
  */
-const WATCHER_REVIEW_RATE: MessageRate = { burst: 20, perSecond: 5 };
+const WATCHER_ORDER_RATE: MessageRate = { burst: 10, perSecond: 5 };
+
+/**
+ * The questions about the past answered for one person, across every socket
+ * they hold, seat or not. A drag on the page asks at most ten moments a
+ * second, and the log lines for what it shows, so this is above it with room.
+ * Past it the question is refused as one that failed, and the socket is not
+ * closed: a page that asks too quickly is told no, and asks again.
+ */
+const REVIEW_RATE: MessageRate = { burst: 60, perSecond: 30 };
 
 /**
  * The questions about the past that everyone watching asks between them.
@@ -181,7 +190,7 @@ const WATCHER_REVIEW_RATE: MessageRate = { burst: 20, perSecond: 5 };
  * watcher's question is refused as one that failed, and the match plays on.
  * The seats' own questions are not counted against it.
  */
-const WATCHERS_REVIEW_RATE: MessageRate = { burst: 40, perSecond: 20 };
+const WATCHERS_REVIEW_RATE: MessageRate = { burst: 120, perSecond: 60 };
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -295,12 +304,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private publishing: Promise<void> = Promise.resolve();
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
-  /** What each seat's socket has left to send. */
-  private readonly seatBudgets = new SocketBudgets(SEAT_MESSAGE_RATE);
-  /** What each watcher's socket has left to send. */
-  private readonly watcherBudgets = new SocketBudgets(WATCHER_MESSAGE_RATE);
-  /** What each watcher has left to ask about the past, by their user id. */
-  private readonly watcherReviews = new NamedBudgets(WATCHER_REVIEW_RATE);
+  /** What each socket has left to send at all. */
+  private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
+  /** What each seat's socket has left to send that is not a question. */
+  private readonly seatOrders = new SocketBudgets(SEAT_ORDER_RATE);
+  /** What each watcher's socket has left to send that is not a question. */
+  private readonly watcherOrders = new SocketBudgets(WATCHER_ORDER_RATE);
+  /** What each person has left to ask about the past, by their user id. */
+  private readonly reviews = new NamedBudgets(REVIEW_RATE);
   /** What everybody watching has left to ask about the past, between them. */
   private readonly watchersReviews = new TokenBucket(WATCHERS_REVIEW_RATE, Date.now());
 
@@ -363,14 +374,19 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
     const now = Date.now();
+    const limits = { maxLength: MAX_MESSAGE_LENGTH, budgets: this.socketBudgets, now };
+    if (!admitSocketMessage(ws, message, limits)) return;
     const { slotIndex, userId } = deserializeAttachment(ws);
-    const budgets = slotIndex === null ? this.watcherBudgets : this.seatBudgets;
-    if (!admitSocketMessage(ws, message, { maxLength: MAX_MESSAGE_LENGTH, budgets, now })) return;
+    const orders = slotIndex === null ? this.watcherOrders : this.seatOrders;
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
       command = JSON.parse(text);
     } catch {
+      if (!orders.take(ws, now)) {
+        closeSocket(ws, SOCKET_TOO_MANY_MESSAGES, "too many messages");
+        return;
+      }
       sendJson(ws, { type: "error", message: "invalid message" });
       return;
     }
@@ -380,14 +396,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // question it was, never as a failed order: the page reads an untied
     // error as its own move refused, and undoes it.
     const question = parseReviewRequest(command);
-    // A watcher's own allowance is asked first, so one who is refused has
-    // spent none of what the others share.
-    if (
-      question &&
-      slotIndex === null &&
-      !(this.watcherReviews.take(userId, now) && this.watchersReviews.take(now))
-    ) {
-      sendJson(ws, reviewRefusal(question, slotIndex, "failed", "the match is busy"));
+    if (question) {
+      // A person's own allowance is asked first, so a watcher who is refused
+      // has spent none of what the others watching share.
+      if (
+        !this.reviews.take(userId, now) ||
+        (slotIndex === null && !this.watchersReviews.take(now))
+      ) {
+        sendJson(ws, reviewRefusal(question, slotIndex, "failed", "the match is busy"));
+        return;
+      }
+    } else if (!orders.take(ws, now)) {
+      closeSocket(ws, SOCKET_TOO_MANY_MESSAGES, "too many messages");
       return;
     }
     const game = this.loadGame();

@@ -14,8 +14,8 @@ import { PLAYER_SOCKET_SUPERSEDED, type PlayerSocketMessage } from "./player_pro
 const KEEPALIVE_INTERVAL_MS = 45_000;
 
 /**
- * Why the player's socket stops: a page of another build, or a hidden tab
- * closed because the player opened too many others.
+ * Why the player's socket stops: a page of another build, or a tab closed
+ * because the player opened too many others.
  */
 type PlayerSocketStop = "stale" | "superseded";
 
@@ -26,30 +26,39 @@ type PlayerSocket = Pick<
 
 /**
  * Whether a socket that closed with `code` is tried again after the backoff.
- * One closed because the player opened too many others is tried again only
- * from a tab in view: a hidden one waits until it is looked at, so the tabs
- * past the limit settle rather than closing each other in turn.
+ * One closed because the player opened too many others is not: it waits for
+ * the tab to come into view or take the focus, so the tabs past the limit
+ * settle rather than closing each other in turn. The host closes tabs out of
+ * view first, so the one the player is reading is closed only when every
+ * other is in view as well.
  */
-export function retriesAfterClose(code: number, isVisible: boolean): boolean {
-  return code !== PLAYER_SOCKET_SUPERSEDED || isVisible;
+export function retriesAfterClose(code: number): boolean {
+  return code !== PLAYER_SOCKET_SUPERSEDED;
 }
 
 /** Why a socket that closed with `code` stops, or `null` to try it again. */
-export function playerSocketStop(code: number, isVisible: boolean): PlayerSocketStop | null {
-  return stopForStale(code) ?? (retriesAfterClose(code, isVisible) ? null : "superseded");
+export function playerSocketStop(code: number): PlayerSocketStop | null {
+  return stopForStale(code) ?? (retriesAfterClose(code) ? null : "superseded");
+}
+
+/**
+ * Try the socket again now, for a tab the player has come back to: one that
+ * dropped should not wait out the backoff the player cannot see, and one
+ * closed for another tab is taken back. One stopped for a new version stays
+ * stopped.
+ */
+export function resumeTab(socket: PlayerSocket): void {
+  if (socketStop(socket.store.getState()) === "superseded") socket.reconnect();
+  else socket.wake();
 }
 
 /**
  * Tell the player's durable object whether the player can see this tab. A tab
- * coming back into view tries a socket that dropped while it was hidden now,
- * rather than wait out the backoff the player cannot see, and takes back one
- * it gave up to the player's other tabs while hidden.
+ * coming back into view tries its socket again now.
  */
 export function showTab(socket: PlayerSocket, visible: boolean): void {
   socket.send(JSON.stringify({ type: "visibility", visible }));
-  if (!visible) return;
-  if (socketStop(socket.store.getState()) === "superseded") socket.reconnect();
-  else socket.wake();
+  if (visible) resumeTab(socket);
 }
 
 function isTabShown(): boolean {
@@ -72,7 +81,7 @@ export function usePlayerSocket(
 ): SocketStatus {
   const socket: ReconnectingSocket<PlayerSocketStop> = useReconnectingSocket(
     enabled ? "/api/player/ws" : null,
-    (code) => playerSocketStop(code, isTabShown()),
+    playerSocketStop,
     {
       receive: (data) => {
         if (data === "pong") return;
@@ -91,10 +100,15 @@ export function usePlayerSocket(
   useEffect(() => {
     if (!enabled) return;
     const onVisibilityChange = () => showTab(socket, isTabShown());
+    const onFocus = () => {
+      if (isTabShown()) resumeTab(socket);
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onFocus);
     const keepalive = setInterval(() => socket.send("ping"), KEEPALIVE_INTERVAL_MS);
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onFocus);
       clearInterval(keepalive);
     };
   }, [enabled, socket]);

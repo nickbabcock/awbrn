@@ -4,6 +4,7 @@ import type { Observation, ObservedEvent } from "#/wasm/awbrn_server.js";
 import type { ReviewArrival } from "./match_protocol.ts";
 import type { MatchArmy } from "./match_armies.ts";
 import { matchConnection } from "./match_websocket.ts";
+import { SEEK_GAP_MS } from "./match_session.ts";
 import { REVIEW_FAILED_WORDS } from "./match_review.ts";
 import {
   board,
@@ -989,6 +990,38 @@ describe("answers to seeks", () => {
     run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } }, 999);
     expect(run.shown).toEqual([]);
     expect(isReviewBusy(run.session.getState())).toBe(true);
+  });
+});
+
+describe("a drag on a quick link", () => {
+  it("asks no oftener than the page's gap, the newest moment each time, and keeps the keys busy meanwhile", async () => {
+    let now = 0;
+    let due: (() => void) | null = null;
+    const run = harness({
+      pacing: {
+        clock: {
+          now: () => now,
+          after: (_ms, ran) => {
+            due = ran;
+            return () => {
+              due = null;
+            };
+          },
+        },
+      },
+    });
+    await connect(run, 6);
+    run.session.scrub(1);
+    run.session.scrub(2);
+    run.session.scrub(3);
+    // The window would let all three out at once; the gap lets one.
+    expect(run.seekIds()).toHaveLength(1);
+    expect(isReviewBusy(run.session.getState())).toBe(true);
+    now += SEEK_GAP_MS;
+    (due as (() => void) | null)?.();
+    // Then the newest moment the thumb crossed, not the one between.
+    const seeks = run.sent.filter((message) => message.type === "reviewSeek");
+    expect(seeks.map((message) => (message as { index: number }).index)).toEqual([1, 3]);
   });
 });
 

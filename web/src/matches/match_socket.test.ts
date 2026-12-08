@@ -22,6 +22,8 @@ import {
 } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
 import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
+import type { MatchDurableObject } from "./match_durable_object.ts";
+import { SEEK_GAP_MS } from "./match_session.ts";
 import type { MatchSetup } from "./schemas.ts";
 
 function seconds(date: Date): number {
@@ -1147,7 +1149,7 @@ describe("what one socket may send a match", () => {
     vi.restoreAllMocks();
   });
 
-  /** A seat's socket, which records what it is sent and whether it was closed. */
+  /** A socket the host answers on, which records what it is sent and whether it was closed. */
   function closable(slotIndex: number | null, userId: string) {
     const { ws, sent } = socket(slotIndex, userId);
     const close = vi.fn();
@@ -1155,13 +1157,30 @@ describe("what one socket may send a match", () => {
     return { ws, sent, close };
   }
 
-  it("closes a socket that sends a message longer than any order, without reading it", async () => {
+  /** A match host with the fog strip played on it, and a clock the test moves. */
+  async function host(
+    run: (instance: MatchDurableObject, clock: { now: number }) => Promise<void>,
+  ) {
     const { setup, events } = playFogTurn(false);
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
+    await runInDurableObject(stub, async (instance: MatchDurableObject) => {
       try {
         instance["appendEvent"]({ kind: "setup", payload: setup });
         for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        const clock = { now: 1_000_000 };
+        vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+        await run(instance, clock);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  }
+
+  const typeOf = (message: unknown) => (message as { type: string }).type;
+
+  it("closes a socket that sends a message longer than any order, without reading it", async () => {
+    await host(async (instance) => {
+      {
         const parse = vi.spyOn(JSON, "parse");
         const seat = closable(0, "user_os");
         const padded = JSON.stringify({ type: "reviewOutline", pad: "x".repeat(16 * 1024) });
@@ -1177,116 +1196,180 @@ describe("what one socket may send a match", () => {
         // The same question, short, is answered.
         await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "reviewOutline" }));
         expect(seat.sent).toEqual([expect.objectContaining({ type: "reviewOutline" })]);
-      } finally {
-        await closeHost(instance);
       }
     });
   });
 
-  it("answers a burst of forty, then closes a socket that keeps sending, and lets it go on later", async () => {
-    const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-        let now = 1_000_000;
-        vi.spyOn(Date, "now").mockImplementation(() => now);
-        const seat = closable(0, "user_os");
-        const other = closable(1, "user_bm");
-        const ask = (reader: typeof seat) =>
-          instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewOutline" }));
-
-        for (let index = 0; index < 40; index += 1) await ask(seat);
-        expect(seat.sent).toHaveLength(40);
-        expect(seat.close).not.toHaveBeenCalled();
-
-        await ask(seat);
-        expect(seat.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
-        // Closed rather than answered.
-        expect(seat.sent).toHaveLength(40);
-
-        // Another socket has a budget of its own.
-        await ask(other);
-        expect(other.sent).toHaveLength(1);
-        expect(other.close).not.toHaveBeenCalled();
-
-        // A second on, twenty more are let through, and no more.
-        now += 1_000;
-        seat.close.mockClear();
-        for (let index = 0; index < 20; index += 1) await ask(seat);
-        expect(seat.sent).toHaveLength(60);
-        expect(seat.close).not.toHaveBeenCalled();
-        await ask(seat);
-        expect(seat.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
-      } finally {
-        await closeHost(instance);
+  it("never closes a page dragging the scrubber, seat or watcher, nor refuses it", async () => {
+    await host(async (instance, clock) => {
+      const seat = closable(0, "user_os");
+      const watcher = closable(null, "watcher");
+      // Ten seconds of a drag as the page paces it: a moment every gap, and
+      // the log lines for what it shows with each.
+      for (let n = 0; n < 10_000 / SEEK_GAP_MS; n += 1) {
+        for (const reader of [seat, watcher]) {
+          await instance.webSocketMessage(
+            reader.ws,
+            JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
+          );
+          await instance.webSocketMessage(
+            reader.ws,
+            JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
+          );
+        }
+        clock.now += SEEK_GAP_MS;
       }
+      for (const reader of [seat, watcher]) {
+        expect(reader.close).not.toHaveBeenCalled();
+        expect(reader.sent.filter((message) => typeOf(message) === "reviewFailed")).toEqual([]);
+        expect(reader.sent.filter((message) => typeOf(message) === "reviewState")).toHaveLength(
+          100,
+        );
+      }
+    });
+  });
+
+  it("refuses a page that asks faster than that, rather than closing its socket", async () => {
+    await host(async (instance, clock) => {
+      const watcher = closable(null, "watcher");
+      // Two seconds at sixty a second, as a drag with no gap would ask.
+      for (let n = 0; n < 120; n += 1) {
+        await instance.webSocketMessage(
+          watcher.ws,
+          JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
+        );
+        clock.now += 1_000 / 60;
+      }
+      expect(watcher.close).not.toHaveBeenCalled();
+      const failed = watcher.sent.filter((message) => typeOf(message) === "reviewFailed");
+      expect(failed.length).toBeGreaterThan(0);
+      expect(failed[0]).toMatchObject({ reason: "failed", seek: expect.any(Number) });
+    });
+  });
+
+  it("closes a socket past eighty messages at once, whatever they are", async () => {
+    await host(async (instance, clock) => {
+      const seat = closable(0, "user_os");
+      const outline = JSON.stringify({ type: "reviewOutline" });
+      for (let n = 0; n < 80; n += 1) await instance.webSocketMessage(seat.ws, outline);
+      expect(seat.close).not.toHaveBeenCalled();
+      await instance.webSocketMessage(seat.ws, outline);
+      expect(seat.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+      expect(seat.sent).toHaveLength(80);
+      // A seat is answered sixty questions at once, as anybody is, and the
+      // rest are refused, not closed for.
+      expect(seat.sent.filter((message) => typeOf(message) === "reviewOutline")).toHaveLength(60);
+
+      // A second on, forty more are let through.
+      clock.now += 1_000;
+      seat.close.mockClear();
+      for (let n = 0; n < 40; n += 1) await instance.webSocketMessage(seat.ws, outline);
+      expect(seat.close).not.toHaveBeenCalled();
+      await instance.webSocketMessage(seat.ws, outline);
+      expect(seat.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+    });
+  });
+
+  it("closes a seat's socket past forty orders at once, and a watcher's past ten", async () => {
+    await host(async (instance) => {
+      const seat = closable(0, "user_os");
+      const watcher = closable(null, "watcher");
+      // Orders the engine refuses, and a message that cannot be read: each
+      // counts as an order.
+      const orders = [JSON.stringify({ type: "bogus" }), "not json"];
+      for (let n = 0; n < 10; n += 1) await instance.webSocketMessage(watcher.ws, orders[n % 2]!);
+      expect(watcher.close).not.toHaveBeenCalled();
+      expect(watcher.sent).toHaveLength(10);
+      await instance.webSocketMessage(watcher.ws, orders[0]!);
+      expect(watcher.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+      expect(watcher.sent).toHaveLength(10);
+
+      for (let n = 0; n < 40; n += 1) await instance.webSocketMessage(seat.ws, orders[n % 2]!);
+      expect(seat.close).not.toHaveBeenCalled();
+      await instance.webSocketMessage(seat.ws, orders[0]!);
+      expect(seat.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+    });
+  });
+
+  it("answers one person sixty questions across their sockets, then refuses them without closing", async () => {
+    await host(async (instance, clock) => {
+      const tabs = [closable(null, "greedy"), closable(null, "greedy")];
+      const other = closable(null, "other");
+      const outline = (reader: typeof other) =>
+        instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewOutline" }));
+      const answers = (reader: typeof other) =>
+        reader.sent.filter((message) => typeOf(message) === "reviewOutline").length;
+
+      for (let n = 0; n < 35; n += 1) {
+        await outline(tabs[0]!);
+        await outline(tabs[1]!);
+      }
+      expect(answers(tabs[0]!) + answers(tabs[1]!)).toBe(60);
+      expect(tabs[1]!.sent.at(-1)).toMatchObject({ type: "reviewFailed", reason: "failed" });
+      for (const tab of tabs) expect(tab.close).not.toHaveBeenCalled();
+
+      // What they were refused was not taken from what the others watching
+      // share: sixty of its hundred and twenty are left.
+      for (let n = 0; n < 60; n += 1) await outline(other);
+      expect(answers(other)).toBe(60);
+
+      // A second on, thirty more each.
+      clock.now += 1_000;
+      for (let n = 0; n < 31; n += 1) await outline(tabs[0]!);
+      expect(answers(tabs[0]!) + answers(tabs[1]!)).toBe(90);
     });
   });
 
   it("refuses watchers' questions past what they share, and still answers a seat's", async () => {
-    const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-        let now = 1_000_000;
-        vi.spyOn(Date, "now").mockImplementation(() => now);
-        // Two watchers, each well within its own socket's budget.
-        const first = closable(null, "watcher-1");
-        const second = closable(null, "watcher-2");
-        const seat = closable(0, "user_os");
-        const seek = (reader: typeof seat, n: number) =>
-          instance.webSocketMessage(
-            reader.ws,
-            JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
-          );
-
-        for (let n = 0; n < 20; n += 1) {
-          await seek(first, n);
-          await seek(second, n);
-        }
-        const answered = (reader: typeof seat) =>
-          reader.sent.filter((message) => (message as { type: string }).type === "reviewState");
-        expect(answered(first)).toHaveLength(20);
-        expect(answered(second)).toHaveLength(20);
-
-        // Forty between them is all they share; the next is refused as one
-        // that failed, and named by its seek, so the page is not left waiting.
-        await seek(second, 99);
-        expect(second.sent.at(-1)).toEqual({
-          type: "reviewFailed",
-          request: "reviewSeek",
-          reason: "failed",
-          detail: expect.any(String),
-          seek: 99,
-        });
-        await instance.webSocketMessage(
-          first.ws,
-          JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
+    await host(async (instance, clock) => {
+      const first = closable(null, "watcher-1");
+      const second = closable(null, "watcher-2");
+      const third = closable(null, "watcher-3");
+      const seat = closable(0, "user_os");
+      const seek = (reader: typeof seat, n: number) =>
+        instance.webSocketMessage(
+          reader.ws,
+          JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
         );
-        expect(first.sent.at(-1)).toEqual({
-          type: "reviewSummaries",
-          slotIndex: null,
-          outcome: "failed",
-        });
-        // Refused, not closed: the socket's own budget is not spent.
-        expect(first.close).not.toHaveBeenCalled();
-        expect(second.close).not.toHaveBeenCalled();
+      const answered = (reader: typeof seat) =>
+        reader.sent.filter((message) => typeOf(message) === "reviewState").length;
 
-        // A seat's questions are not counted against it.
-        await seek(seat, 7);
-        expect(seat.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 7 });
-
-        // It fills again as time goes on.
-        now += 1_000;
-        await seek(first, 8);
-        expect(first.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 8 });
-      } finally {
-        await closeHost(instance);
+      for (let n = 0; n < 60; n += 1) {
+        await seek(first, n);
+        await seek(second, n);
       }
+      expect([answered(first), answered(second)]).toEqual([60, 60]);
+
+      // A hundred and twenty between them is all watchers share: a third,
+      // who has asked nothing, is refused, named by its seek, so the page is
+      // not left waiting.
+      await seek(third, 99);
+      expect(third.sent.at(-1)).toEqual({
+        type: "reviewFailed",
+        request: "reviewSeek",
+        reason: "failed",
+        detail: expect.any(String),
+        seek: 99,
+      });
+      await instance.webSocketMessage(
+        third.ws,
+        JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
+      );
+      expect(third.sent.at(-1)).toEqual({
+        type: "reviewSummaries",
+        slotIndex: null,
+        outcome: "failed",
+      });
+      for (const reader of [first, second, third]) expect(reader.close).not.toHaveBeenCalled();
+
+      // A seat's questions are not counted against it.
+      await seek(seat, 7);
+      expect(seat.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 7 });
+
+      // It fills again as time goes on.
+      clock.now += 100;
+      await seek(third, 8);
+      expect(third.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 8 });
     });
   });
 });
@@ -1375,86 +1458,6 @@ describe("how many watchers a match keeps", () => {
         expect(mine[1]!.close).not.toHaveBeenCalled();
       } finally {
         vi.restoreAllMocks();
-        await closeHost(instance);
-      }
-    });
-  });
-});
-
-describe("what a watcher may ask of a match", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  function closable(slotIndex: number | null, userId: string) {
-    const { ws, sent } = socket(slotIndex, userId);
-    const close = vi.fn();
-    Object.assign(ws, { close });
-    return { ws, sent, close };
-  }
-
-  it("answers one watcher twenty questions across their sockets, and leaves the rest to others", async () => {
-    const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-        let now = 1_000_000;
-        vi.spyOn(Date, "now").mockImplementation(() => now);
-        // Two tabs of one watcher, and somebody else watching.
-        const tabs = [closable(null, "greedy"), closable(null, "greedy")];
-        const other = closable(null, "other");
-        const outline = (reader: typeof other) =>
-          instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewOutline" }));
-        const answers = (reader: typeof other) =>
-          reader.sent.filter((message) => (message as { type: string }).type === "reviewOutline");
-
-        for (let n = 0; n < 15; n += 1) {
-          await outline(tabs[0]!);
-          await outline(tabs[1]!);
-        }
-        expect(answers(tabs[0]!).length + answers(tabs[1]!).length).toBe(20);
-        expect(tabs[1]!.sent.at(-1)).toMatchObject({ type: "reviewFailed", reason: "failed" });
-        // Refused, not closed: each socket is within its own budget.
-        for (const tab of tabs) expect(tab.close).not.toHaveBeenCalled();
-
-        // What they were refused was not taken from what the others share.
-        for (let n = 0; n < 20; n += 1) await outline(other);
-        expect(answers(other)).toHaveLength(20);
-
-        // A second on, they are answered again, five a second.
-        now += 1_000;
-        for (let n = 0; n < 6; n += 1) await outline(tabs[0]!);
-        expect(answers(tabs[0]!).length + answers(tabs[1]!).length).toBe(25);
-      } finally {
-        await closeHost(instance);
-      }
-    });
-  });
-
-  it("closes a watcher's socket past thirty messages at once, where a seat's has forty", async () => {
-    const { setup, events } = playFogTurn(false);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
-    await runInDurableObject(stub, async (instance) => {
-      try {
-        instance["appendEvent"]({ kind: "setup", payload: setup });
-        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-        vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-        const watcher = closable(null, "watcher");
-        const seat = closable(0, "user_os");
-        // An order a watcher cannot give, refused each time without being played.
-        const order = JSON.stringify({ type: "endTurn" });
-        for (let n = 0; n < 30; n += 1) await instance.webSocketMessage(watcher.ws, order);
-        expect(watcher.close).not.toHaveBeenCalled();
-        expect(watcher.sent).toHaveLength(30);
-        await instance.webSocketMessage(watcher.ws, order);
-        expect(watcher.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
-
-        const outline = JSON.stringify({ type: "reviewOutline" });
-        for (let n = 0; n < 31; n += 1) await instance.webSocketMessage(seat.ws, outline);
-        expect(seat.close).not.toHaveBeenCalled();
-      } finally {
         await closeHost(instance);
       }
     });
