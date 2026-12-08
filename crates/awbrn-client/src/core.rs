@@ -13,6 +13,10 @@ use bevy::prelude::*;
 pub struct DrawLayer;
 
 impl DrawLayer {
+    /// The board's frame, under everything else on the board: the backdrop
+    /// covers all of it but the line around the tiles, and the sprites that
+    /// overhang the first tile row stand over that.
+    pub const FRAME: i8 = -2;
     pub const BACKDROP: i8 = -1;
     /// The fog over the ground between the terrain sprites, under them: a
     /// fogged tile's own sprite is tinted instead, so a tall one at the

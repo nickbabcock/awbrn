@@ -7,9 +7,9 @@ export const FADE_AFTER_TILES = 0.5;
 /**
  * Which sides of the board's box fade: those with more map past them, or the
  * overhang row above the first tile row, by more than half a tile. A view that
- * has come to the map's edge, all but a sliver, has no more to lead the eye
- * to, and a fade there would only dim the edge column it shows. The view and
- * the map are in tiles.
+ * has come to the map's edge, all but a sliver, or past it by the room the
+ * board's frame takes there, has no more to lead the eye to, and a fade there
+ * would only dim the edge column it shows. The view and the map are in tiles.
  */
 export function fadedSides(
   view: { x: number; y: number; width: number; height: number },
@@ -27,12 +27,12 @@ export function fadedSides(
 export type FadeLook = "shown" | "hidden" | "gone";
 
 /**
- * How each side's fade is drawn while the frame may be away (`isAway`):
+ * How each side's fade is drawn while the fades may be away (`isAway`):
  * the fades stand at the box's edges, not on the map, so only whether a side
- * fades can be stale. A side that fades as it did when the frame went away
+ * fades can be stale. A side that fades as it did when the fades went away
  * holds steady through the settle; one whose state changed meanwhile is gone
- * at once, and eases to its new state once the frame comes back. Out of a
- * settle, each side shows its state, easing between the two.
+ * at once, and eases to its new state once they come back. Out of a settle,
+ * each side shows its state, easing between the two.
  */
 export function fadeLooks(
   now: Record<BoardSide, boolean>,

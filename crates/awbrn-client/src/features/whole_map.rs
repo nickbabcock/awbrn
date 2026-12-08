@@ -24,9 +24,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::core::board_scope::BoardScopeExt;
-use crate::core::coords::{
-    TILE_SIZE, WorldPos, map_tile_world_size, tile_center_world_position, world_to_tile_grid,
-};
+use crate::core::coords::{WorldPos, map_tiles_world_rect, world_to_tile_grid};
 use crate::core::view::{Prescale, ViewTransform, Viewport};
 use crate::core::{DrawLayer, SpriteUpdate, run_sprite_update};
 use crate::features::input::{
@@ -279,14 +277,6 @@ fn outline_pieces(
     Some(pieces)
 }
 
-/// The map's tiles in world space, y up, without the row of overhang above.
-fn map_tiles_rect(game_map: &GameMap) -> Rect {
-    let first = tile_center_world_position(Pos::new(0, 0), game_map).to_vec2();
-    let top_left = first + Vec2::new(-TILE_SIZE, TILE_SIZE) * 0.5;
-    let size = map_tile_world_size(game_map);
-    Rect::from_corners(top_left, top_left + Vec2::new(size.x, -size.y))
-}
-
 /// Spawn the outline's pieces as the whole map opens, and take them away
 /// once it closes.
 ///
@@ -337,7 +327,13 @@ fn place_whole_map_outline(
 ) {
     let wanted = match (whole_map.left, game_map.as_deref()) {
         (Some(left), Some(game_map)) if game_map.width() > 0 && game_map.height() > 0 => {
-            outline_pieces(left, map_tiles_rect(game_map), &view, &viewport, *prescale)
+            outline_pieces(
+                left,
+                map_tiles_world_rect(game_map),
+                &view,
+                &viewport,
+                *prescale,
+            )
         }
         _ => None,
     };

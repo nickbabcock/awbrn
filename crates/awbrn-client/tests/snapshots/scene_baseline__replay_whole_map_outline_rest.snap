@@ -6,7 +6,11 @@ camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
-drawn=471
+drawn=475
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(434,1.5) alpha=Opaque shown at=(0,56.25,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,127) alpha=Opaque shown at=(-216.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,127) alpha=Opaque shown at=(216.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(434,1.5) alpha=Opaque shown at=(0,-72.25,-2)
 fog at=(-208,48,0)
 fog ........................... x8
 MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(432,128) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,-1)

@@ -89,7 +89,6 @@ export function BoardWell({
       <Stack xstyle={styles.table}>
         <Stack ref={surfaceRef} xstyle={styles.surface}>
           <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
-          {state ? <BoardFrame state={state} /> : null}
           {state && draft ? <ResizePreview draft={draft} state={state} /> : null}
         </Stack>
       </Stack>
@@ -108,19 +107,6 @@ function useTileRect() {
     width: (x1 - x0) * tile,
     height: (y1 - y0) * tile,
   });
-}
-
-/** The Board edge, from the first tile row. */
-function BoardFrame({ state }: { state: EditorStateChanged }) {
-  const rect = useTileRect();
-  if (rect === null) return null;
-  return (
-    <span
-      aria-hidden="true"
-      style={rect(0, 0, state.width, state.height)}
-      {...stylex.props(styles.frame)}
-    />
-  );
 }
 
 /** What a resize drops, dimmed, and what it keeps, dashed. */
@@ -237,21 +223,17 @@ const styles = stylex.create({
     minBlockSize: 0,
     padding: "16px",
   },
-  // Clipped two pixels out, so the Board edge shows on a fitted board.
+  // Clipped to its box: the resize preview's bands and outline are laid on
+  // the map, which may run past the canvas.
   surface: {
     position: "relative",
     flexGrow: 1,
     minBlockSize: 0,
-    clipPath: "inset(-2px)",
+    clipPath: "inset(0)",
   },
   canvasHost: {
     inlineSize: "100%",
     blockSize: "100%",
-  },
-  frame: {
-    position: "absolute",
-    boxShadow: `0 0 0 2px ${awbrnVars.ink700}`,
-    pointerEvents: "none",
   },
   dropped: {
     position: "absolute",

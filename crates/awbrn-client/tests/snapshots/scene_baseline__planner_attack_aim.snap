@@ -6,7 +6,7 @@ camera at=(0,28,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
-drawn=1520
+drawn=1524
 AttackTargetHighlight | blank rgba(1,0.68,0.7,0.95) size=(16,1) shown at=(-160,175.5,5.011)
 AttackTargetHighlight | blank rgba(1,0.68,0.7,0.95) size=(1,16) shown at=(-167.5,168,5.011)
 AttackTargetHighlight | blank rgba(0.95,0.1,0.12,0.55) size=(16,16) shown at=(-160,168,3.001)
@@ -46,6 +46,10 @@ AttackTargetReticle | textures/ui.png#42:Effects/Target.png[177,214,26,26] white
 AttackTargetReticle | textures/ui.png#42:Effects/Target.png[177,214,26,26] white rect=(13,0)..(26,13) shown at=(-153.5,174.5,6.001)
 AttackTargetReticle | textures/ui.png#42:Effects/Target.png[177,214,26,26] white rect=(0,13)..(13,26) shown at=(-166.5,161.5,6.001)
 AttackTargetReticle | textures/ui.png#42:Effects/Target.png[177,214,26,26] white rect=(13,13)..(26,26) shown at=(-153.5,161.5,6.001)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,192.25,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(-200.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(200.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,-208.25,-2)
 fog at=(-192,184,0)
 fog ......................... x25
 MapBackdrop | textures/tiles.png#1[16,0,16,32] white size=(400,400) rect=(0,16)..(16,32) mode=Tiled { tile_x: true, tile_y: true, stretch_value: 1.0 } alpha=Opaque shown at=(0,-8,-1)

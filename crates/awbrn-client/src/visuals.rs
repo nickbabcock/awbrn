@@ -1,4 +1,5 @@
 pub mod animation;
+pub mod board_frame;
 pub(crate) mod course_arrow;
 pub mod effects;
 pub mod fog_overlay;
@@ -83,6 +84,7 @@ impl Plugin for VisualsPlugin {
         app.add_plugins((
             units::UnitVisualsPlugin,
             map::MapVisualsPlugin,
+            board_frame::BoardFramePlugin,
             animation::AnimationPlugin,
             fog_overlay::FogOverlayPlugin,
             effects::EffectsPlugin,

@@ -6,7 +6,11 @@ camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
-drawn=1389
+drawn=1393
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,192.25,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(-200.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,399) alpha=Opaque shown at=(200.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(402,1.5) alpha=Opaque shown at=(0,-208.25,-2)
 DestinationGhost | textures/units.png#4152[1401,1665,23,24] rgba(1,1,1,0.95) shown at=(-3.5,-116,5.619)
 DropAimGhost | textures/units.png#4006[951,1613,23,24] rgba(1,1,1,0.95) shown at=(-3.5,-100,5.618)
 DropAimGhost | textures/ui.png#43:Effects/TileCursor.png[205,214,26,26] white shown at=(0,-104,10.018)

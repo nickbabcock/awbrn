@@ -7,7 +7,11 @@ layout textures/tiles.png 1024x1024 frames=2048
 layout textures/ui.png 241x439 frames=86
 layout textures/units.png 1598x2338 frames=5760
 layout textures/units_spent.png 1598x206 frames=512
-drawn=815
+drawn=819
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(306,1.5) alpha=Opaque shown at=(0,144.25,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,303) alpha=Opaque shown at=(-152.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(1.5,303) alpha=Opaque shown at=(152.25,-8,-2)
+BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(306,1.5) alpha=Opaque shown at=(0,-160.25,-2)
 fog at=(-144,136,0)
 fog ........#.###.#####
 fog .......#...#####.##

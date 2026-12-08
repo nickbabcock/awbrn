@@ -3,17 +3,13 @@ import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import { useShallow } from "zustand/react/shallow";
 import {
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
-import type { RendererMode } from "#/engine/render/renderer_mode.ts";
-import { BOARD_LINE_PX } from "#/themes/awbrnTheme.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import {
@@ -30,12 +26,7 @@ import {
   sameSides,
   type BoardSide,
 } from "#/matches/components/board_fades.ts";
-import {
-  TILE_PX,
-  useBoardViewFollower,
-  useHasBoardView,
-  type TableLayout,
-} from "#/matches/components/BoardControls.tsx";
+import { TILE_PX, useHasBoardView, type TableLayout } from "#/matches/components/BoardControls.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { isZooming } from "#/matches/components/board_motion.ts";
 import type { BoardView } from "#/wasm/awbrn_wasm.js";
@@ -45,10 +36,10 @@ import type { BoardView } from "#/wasm/awbrn_wasm.js";
  *
  * The DOM sizes the box (`useTableLayout`): `min(table, map at the opening
  * scale)` per axis, in whole device pixels and on the device pixel grid.
- * The engine fills the box and centers the map in it. Each edge of the map
- * in the box wears a frame just outside it, with the overhang row above the
- * first tile row inside it; on each side where more map lies past the box,
- * the box fades into the table instead. While the board has the keyboard, the
+ * The engine fills the box and centers the map in it, and draws the board's
+ * frame around the map, under its sprites; the box leaves room for the frame
+ * on every side (`tableLayout`). On each side where more map lies past the
+ * box, the box fades into the table. While the board has the keyboard, the
  * box wears a focus ring.
  *
  * Desktop modes place the docked columns: `dock` puts `side` left of the board
@@ -78,7 +69,6 @@ export function BoardTable({
   nameOf,
   notice = null,
   overlay,
-  runner,
   side,
   tableRef,
   waiting = null,
@@ -96,8 +86,6 @@ export function BoardTable({
   nameOf?: (playerId: number) => string | null;
   notice?: ReactNode;
   overlay?: ReactNode;
-  /** The runner drawing the board, which says how it draws it. */
-  runner: { readonly renderer: RendererMode };
   side?: ReactNode;
   tableRef: RefObject<HTMLDivElement | null>;
   waiting?: string | null;
@@ -110,12 +98,11 @@ export function BoardTable({
   const { box, mode } = layout;
   const boxRef = useRef<HTMLDivElement>(null);
   const nudge = useDeviceGridNudge(boxRef);
-  // A phone opens where the engine puts it, so nothing is framed before the
+  // A phone opens where the engine puts it, so no side fades before the
   // engine reports its view.
-  const framedMap = mode === "phone" ? null : map;
+  const fadedMap = mode === "phone" ? null : map;
   const hasBoardView = useHasBoardView();
   const hasColumns = mode === "dock" || mode === "gather";
-  const isComparing = useIsComparing(runner);
 
   return (
     <Stack
@@ -160,11 +147,10 @@ export function BoardTable({
             ref={canvasContainerRef}
             xstyle={[styles.canvasHost, !hasBoardView && styles.canvasHostWaiting]}
           />
-          <BoardFades box={box} map={framedMap} scale={layout.scale} />
+          <BoardFades box={box} map={fadedMap} scale={layout.scale} />
           <BoardMoment nameOf={nameOf} />
           {overlay}
         </Stack>
-        {isComparing ? null : <BoardRing box={box} map={framedMap} scale={layout.scale} />}
         <Stack as="span" aria-hidden="true" xstyle={styles.focusRing} />
       </Stack>
       {mode === "dock" ? (
@@ -258,175 +244,41 @@ function Waiting({
 }
 
 /**
- * Where the map is drawn in the box, in box pixels, and the box itself.
+ * What the box shows of the map, and the map, in tiles.
  *
- * Until the page has sized the box (`box` is null), its size is read from the
- * engine's report of the view.
+ * Before the engine reports its view, the map is where it opens: centered in
+ * the box with its overhang row, the frame's room around both.
  */
 function mapRect(
   bv: BoardView | null,
-  measured: { width: number; height: number } | null,
+  box: { width: number; height: number } | null,
   map: { width: number; height: number } | null,
   scale: number,
 ) {
-  if (bv !== null) {
-    const tile = TILE_PX * bv.scale;
-    return {
-      box: measured ?? { width: bv.view.width * tile, height: bv.view.height * tile },
-      left: -bv.view.x * tile,
-      top: -bv.view.y * tile,
-      width: bv.map.width * tile,
-      height: bv.map.height * tile,
-      view: bv.view,
-      map: bv.map,
-    };
-  }
-  if (measured === null || map === null) return null;
-  const box = measured;
-  // Before the engine reports, the map is where it opens: centered with its
-  // overhang row.
+  if (bv !== null) return { view: bv.view, map: bv.map };
+  if (box === null || map === null) return null;
   const tile = TILE_PX * scale;
-  const width = map.width * tile;
-  const height = map.height * tile;
-  const left = (box.width - width) / 2;
-  const top = (box.height - height - tile) / 2 + tile;
+  const left = (box.width - map.width * tile) / 2;
+  const top = (box.height - (map.height + 1) * tile) / 2 + tile;
   return {
-    box,
-    left,
-    top,
-    width,
-    height,
     view: { x: -left / tile, y: -top / tile, width: box.width / tile, height: box.height / tile },
     map,
   };
 }
 
-const unchanging = () => () => {};
-
 /**
- * Whether `runner` draws the board twice side by side, to compare the
- * renderers. The frame is laid round the map as one canvas draws it across
- * the whole box, so with two it would stand round neither. A page drawn on
- * the server draws one.
+ * Whether an edge fade whose side changed is put away. Which sides fade is
+ * read from the view the engine reports, which reaches the page a few frames
+ * after the canvas draws it: in a zoom, and most of all into and out of the
+ * whole map, a side read from it would fade a board the canvas has just
+ * left. It goes while the engine says the camera zooms, and comes back once
+ * it rests: faded in, or at once under reduced motion. A wheel or a pinch is
+ * one zoom until it settles, so it stays away until that is done rather than
+ * flickering between the notches.
  */
-function useIsComparing(runner: { readonly renderer: RendererMode }): boolean {
-  return useSyncExternalStore(
-    unchanging,
-    () => runner.renderer === "compare",
-    () => false,
-  );
-}
-
-function BoardRing({
-  box: measured,
-  map,
-  scale,
-}: {
-  box: { width: number; height: number } | null;
-  map: { width: number; height: number } | null;
-  scale: number;
-}) {
-  const hasRect = useGameStore(
-    (state) => state.boardView !== null || (measured !== null && map !== null),
-  );
-  const isAway = useFrameAway();
-  const ringRef = useRef<HTMLSpanElement>(null);
-  // The ring last placed with every side cut, which shows none of it.
-  const cutRingRef = useRef<HTMLSpanElement | null>(null);
-  const boxWidth = measured?.width;
-  const boxHeight = measured?.height;
-  const mapWidth = map?.width;
-  const mapHeight = map?.height;
-  // The frame follows the camera, so it is placed straight onto the page in
-  // the frame the view changed in, rather than drawn again for each one.
-  const place = useCallback(
-    (bv: BoardView | null) => {
-      const ring = ringRef.current;
-      const rect = mapRect(
-        bv,
-        boxWidth === undefined || boxHeight === undefined
-          ? null
-          : { width: boxWidth, height: boxHeight },
-        mapWidth === undefined || mapHeight === undefined
-          ? null
-          : { width: mapWidth, height: mapHeight },
-        scale,
-      );
-      if (ring === null || rect === null) return;
-      // The frame goes round the map's tiles. The overhang row above the first
-      // tile row is the table's own color, so tall terrain in the first row
-      // stands up out of the frame rather than a dark band sitting inside it.
-      const { left, top } = rect;
-      const right = rect.left + rect.width;
-      const bottom = rect.top + rect.height;
-
-      // The frame is the whole map's, wherever the camera has it, but the box
-      // sits on the table at its opening size, so a zoomed map runs past it.
-      // Each side past the box is cut at the box's edge, where the box fades
-      // into the table; a side in the box keeps its frame.
-      const cut = (overrun: number) => (overrun > EDGE_SLACK ? `${overrun}px` : OPEN_SIDE);
-      const overruns = [-top, right - rect.box.width, bottom - rect.box.height, -left];
-      // With every side cut, the clip is the box and the ring stands outside
-      // it: none of it shows, wherever it is. A ring placed so already is left
-      // where it is, as a zoomed map is panned in the box.
-      const isAllCut = overruns.every((overrun) => overrun > EDGE_SLACK);
-      if (isAllCut && cutRingRef.current === ring) return;
-      cutRingRef.current = isAllCut ? ring : null;
-      // The ring's line is a whole number of device pixels, or its outer edge
-      // falls between two and blurs (2px at 1.25 is 2.5 device pixels). It is
-      // never thinner than a picture of a board draws it.
-      const ratio = window.devicePixelRatio || 1;
-      const line = Math.ceil(BOARD_LINE_PX * ratio) / ratio;
-      // Placed by its insets, not moved by a transform: layout lands the ring
-      // on the pixels it always has, and a transform would draw it up to two
-      // device pixels off them, against the map's edge.
-      ring.style.insetInlineStart = `${left}px`;
-      ring.style.insetBlockStart = `${top}px`;
-      ring.style.inlineSize = `${rect.width}px`;
-      ring.style.blockSize = `${rect.height}px`;
-      ring.style.outlineWidth = `${line}px`;
-      ring.style.clipPath = `inset(${overruns.map(cut).join(" ")})`;
-    },
-    [boxHeight, boxWidth, mapHeight, mapWidth, scale],
-  );
-  useBoardViewFollower(
-    useCallback(
-      (bv: BoardView | null) => {
-        if (hasRect) place(bv);
-      },
-      [hasRect, place],
-    ),
-  );
-  if (!hasRect) return null;
-  return (
-    <Stack
-      as="span"
-      aria-hidden="true"
-      ref={ringRef}
-      xstyle={[styles.ring, isAway && styles.frameAway]}
-    />
-  );
-}
-
-/**
- * Whether the board's frame is put away, and with it any edge fade whose
- * side changed. The frame is placed from the view the engine reports, which
- * reaches the page a few frames after the canvas draws it: in a zoom, and
- * most of all into and out of the whole map, a frame placed from it would
- * stand round the map the canvas has just left. It goes while the engine
- * says the camera zooms, and comes back once it rests: faded in, or at once
- * under reduced motion. A wheel or a pinch is one zoom until it settles, so
- * the frame stays away until it is done rather than flickering between the
- * notches.
- */
-function useFrameAway(): boolean {
+function useFadesAway(): boolean {
   return useGameStore((state) => isZooming(state.boardView));
 }
-
-/** How far a map edge may stray past the box and still be in it. */
-const EDGE_SLACK = 0.5;
-/** A side of the frame in the box: nothing of it is cut. */
-const OPEN_SIDE = "-100vmax";
 
 /** The width of the focus ring. */
 const RING = spacingVars["--spacing-0-5"];
@@ -448,9 +300,9 @@ function BoardFades({
       return rect === null ? null : fadedSides(rect.view, rect.map);
     }),
   );
-  const isAway = useFrameAway();
-  // The sides as they last faded with the frame in place, held while it is
-  // away: those are what a side that has not changed keeps showing.
+  const isAway = useFadesAway();
+  // The sides as they last faded at rest, held while the fades are away:
+  // those are what a side that has not changed keeps showing.
   const [steady, setSteady] = useState<Record<BoardSide, boolean> | null>(null);
   if (!isAway && more !== null && !sameSides(steady, more)) setSteady(more);
   if (more === null) return null;
@@ -458,7 +310,7 @@ function BoardFades({
 
   // Each side's fade stays in place, shown or not, so one coming or going
   // eases as the view nears an edge rather than blinking, and one that does
-  // not change holds steady while the frame is away.
+  // not change holds steady while the fades are away.
   return (["left", "right", "top", "bottom"] as const).map((side) => (
     <i
       aria-hidden="true"
@@ -467,7 +319,7 @@ function BoardFades({
         styles.fade,
         fadeSides[side],
         looks[side] === "hidden" && styles.fadeOff,
-        looks[side] === "gone" && styles.frameAway,
+        looks[side] === "gone" && styles.fadeAway,
       )}
     />
   ));
@@ -571,28 +423,12 @@ const styles = stylex.create({
   nudge: (x: number, y: number) => ({
     transform: `translate(${x}px, ${y}px)`,
   }),
-  // The ring stands on the map's edge, so the frame never covers a tile. It
-  // casts no shadow: the tile cursor's corners reach past a last row's tiles,
-  // and a shadow under the map's edge would gray them there.
-  ring: {
-    position: "absolute",
-    pointerEvents: "none",
-    zIndex: 1,
-    transitionProperty: "opacity",
-    transitionDuration: {
-      default: "160ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    outlineColor: awbrnVars.ink700,
-    outlineOffset: 0,
-    outlineStyle: "solid",
-  },
-  // The frame, and any fade whose side changed, put away while the view
-  // they stand on may be stale (`useFrameAway`): out at once, so no frame
-  // stands round a map the canvas has left, and back in over a moment (the
-  // `ring` and `fade` transitions), so a zoom step dims the frame rather than
-  // blinking it. A fade whose side did not change holds (`fadeLooks`).
-  frameAway: {
+  // A fade whose side changed, put away while the view it stands on may be
+  // stale (`useFadesAway`): out at once, so no fade dims a board the canvas
+  // has left, and back in over a moment (the `fade` transition), so a zoom
+  // step dims it rather than blinking it. A fade whose side did not change
+  // holds (`fadeLooks`).
+  fadeAway: {
     opacity: 0,
     transitionDuration: "0s",
   },
