@@ -11,6 +11,7 @@ import { matchIdSchema } from "./match_id.ts";
 import { maskClosedLobby } from "./match_visibility.ts";
 import {
   closeLobby,
+  closeLobbyRefusal,
   countMatchesAwaitingViewer,
   createMatch,
   getMatchSnapshot,
@@ -183,11 +184,6 @@ export const closeLobbyFn = createServerFn({ method: "POST" })
       reason: data.reason,
       actor: context.actor,
     });
-    if (result.ok) return result.value;
-    // A refusal goes back as a Response, as the other moderation acts' do,
-    // so the console reads its status rather than its words.
-    if (result.error.httpStatus < 500) {
-      throw new Response(result.error.message, { status: result.error.httpStatus });
-    }
-    throw resultError(result.error);
+    if (!result.ok) throw closeLobbyRefusal(result.error);
+    return result.value;
   });

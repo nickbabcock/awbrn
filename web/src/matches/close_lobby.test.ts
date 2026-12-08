@@ -1,12 +1,13 @@
 import { env } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
 import { mapRevisions, maps, matches, moderationActions, user } from "#/db/global.ts";
-import { actRefusal } from "#/moderation/moderation_failure.ts";
+import { actRefusal, isAlreadyDone } from "#/moderation/moderation_failure.ts";
 import { pageSafeError } from "#/server_error_middleware.ts";
-import { closeLobby, listMatches } from "./matches.server.ts";
+import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
+import { closeLobby, closeLobbyRefusal, listMatches } from "./matches.server.ts";
 import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
 
 const db = drizzle(env.DB);
@@ -145,21 +146,6 @@ describe("closing a lobby", () => {
 
     expect(again.ok ? null : again.error.httpStatus).toBe(409);
     expect(await logFor(matchId)).toHaveLength(1);
-    // closeLobbyFn throws it as a Response, which the server's error filter
-    // lets through to the console, which reads its status.
-    const thrown = again.ok
-      ? null
-      : new Response(again.error.message, { status: again.error.httpStatus });
-    const shown = pageSafeError(
-      thrown,
-      new Request("https://awbrn.test/_serverFn/close"),
-      "closeLobbyFn",
-    );
-    expect(shown).toBe(thrown);
-    expect(actRefusal(shown, { act: "the lobby closed", subject: "lobby" })).toMatchObject({
-      title: "That lobby is no longer open",
-      outcome: "unchanged",
-    });
   });
 
   it("answers a missing match with a 404", async () => {
@@ -169,5 +155,78 @@ describe("closing a lobby", () => {
       actor: moderator,
     });
     expect(result.ok ? null : result.error.httpStatus).toBe(404);
+  });
+});
+
+describe("what closeLobbyFn throws for a lobby it did not close", () => {
+  const lobby = { act: "the lobby closed", subject: "lobby" } as const;
+
+  /** The refusal as the console receives it, past the server's error filter. */
+  async function refusalFor(close: ReturnType<typeof closeLobby>) {
+    const result = await close;
+    if (result.ok) throw new Error("expected the close to be refused");
+    return pageSafeError(
+      closeLobbyRefusal(result.error),
+      new Request("https://awbrn.test/_serverFn/close"),
+      "closeLobbyFn",
+    );
+  }
+
+  it("answers a lobby no longer open with a 409 that a ban's sweep counts as closed", async () => {
+    const matchId = await seedMatch("closerefus01");
+    await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    const shown = await refusalFor(
+      closeLobby({ matchId, reason: "abusive name", actor: moderator }),
+    );
+
+    expect(shown).toBeInstanceOf(Response);
+    expect((shown as Response).status).toBe(409);
+    expect(isAlreadyDone(shown)).toBe(true);
+    expect(actRefusal(shown, lobby)).toMatchObject({
+      title: "That lobby is no longer open",
+      outcome: "unchanged",
+    });
+  });
+
+  it("answers a missing lobby with a 404, also already done", async () => {
+    const shown = await refusalFor(
+      closeLobby({ matchId: "nosuchmatch2", reason: "abusive name", actor: moderator }),
+    );
+
+    expect((shown as Response).status).toBe(404);
+    expect(isAlreadyDone(shown)).toBe(true);
+  });
+
+  it("answers a player without the rank with a 403, which is not already done", async () => {
+    const matchId = await seedMatch("closerefus02");
+
+    const shown = await refusalFor(closeLobby({ matchId, reason: "closing my own", actor: host }));
+
+    expect((shown as Response).status).toBe(403);
+    expect(isAlreadyDone(shown)).toBe(false);
+    expect(actRefusal(shown, lobby)).toMatchObject({
+      title: "You can't do that any more",
+      outcome: "unchanged",
+    });
+  });
+
+  it("keeps a server failure off the page", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const shown = pageSafeError(
+        closeLobbyRefusal({
+          code: "internal",
+          message: "D1_ERROR: no such table",
+          httpStatus: 500,
+        }),
+        new Request("https://awbrn.test/_serverFn/close"),
+        "closeLobbyFn",
+      );
+      expect((shown as Error).message).toBe(SERVER_FAILURE_MESSAGE);
+      expect(isAlreadyDone(shown)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

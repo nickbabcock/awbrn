@@ -41,7 +41,8 @@ import {
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import { getFactionById } from "#/factions.ts";
 import { findCatalogEntry, loadMapRevision, mapSlotFactionIds } from "#/maps/maps.server.ts";
-import { err, ok, type MatchResult } from "./match_protocol";
+import { err, ok, type MatchFailure, type MatchResult } from "./match_protocol";
+import { resultError } from "#/user_facing_error.ts";
 import { generateMatchId } from "./match_id";
 import { getMatchStub } from "./match_service";
 import { banDraft, canonicalBans, leavesACo, ownBans, seatBans, seatListsFor } from "./co_bans";
@@ -403,6 +404,20 @@ export interface CloseLobbyInput {
   /** Why the moderator acted. Kept in the log and never shown to the players. */
   reason: string;
   actor: Actor;
+}
+
+/**
+ * What `closeLobbyFn` throws for a lobby it did not close.
+ *
+ * A refusal goes back as a Response, as the other moderation acts' do, so
+ * the console reads its status: a 404 or 409 says the lobby was already
+ * gone or past open, which a ban's sweep counts as already closed. A 5xx is
+ * the server's own failure, kept off the page.
+ */
+export function closeLobbyRefusal(error: MatchFailure["error"]): Response | Error {
+  return error.httpStatus < 500
+    ? new Response(error.message, { status: error.httpStatus })
+    : resultError(error);
 }
 
 /**
