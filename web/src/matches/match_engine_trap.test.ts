@@ -332,7 +332,7 @@ describe("a match whose engine traps", () => {
 });
 
 describe("a match whose log does not read back", () => {
-  it("is closed to its pages, and read again once a settle rather than once a message", async () => {
+  it("is closed to its pages, and read again by an alarm, or once a minute otherwise", async () => {
     const { setup, events } = unreadableLog();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
     await runInDurableObject(stub, async (instance, state) => {
