@@ -24,6 +24,7 @@ import {
 import {
   buildTurnDigest,
   parsePlayerClientMessage,
+  PLAYER_SOCKET_SUPERSEDED,
   type PlayerNotification,
   type PlayerSocketMessage,
 } from "./player_protocol.ts";
@@ -67,15 +68,10 @@ const MAX_PUSH_RETRY_MS = 60 * 60_000;
  * The most sockets a player keeps open: one for each tab, and far more tabs
  * than anybody reads at once. A tab that is closed without saying so leaves
  * its socket open until the platform notices, so a player who opens another
- * past this has their oldest closed rather than being refused the new one.
+ * past this has one closed rather than being refused the new one: the oldest
+ * of those out of view, and only then the oldest in view.
  */
 const MAX_SOCKETS = 16;
-
-/**
- * The close code of a socket closed because the player opened too many
- * others: the same one a match closes such a socket with.
- */
-const SOCKET_SUPERSEDED = 4008;
 
 /** The longest message read, in characters. A tab only ever says whether it is in view. */
 const MAX_MESSAGE_LENGTH = 1024;
@@ -177,15 +173,18 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Close the oldest sockets beyond {@link MAX_SOCKETS}, keeping `newest`, the one just opened. */
+  /**
+   * Close sockets beyond {@link MAX_SOCKETS}, keeping `newest`, the one just
+   * opened: tabs out of view before tabs in view, and the oldest first.
+   */
   private closeExcessSockets(newest: WebSocket): void {
     const older = this.ctx
       .getWebSockets()
       .filter((ws) => ws !== newest)
-      .map((ws) => ({ ws, openedAt: readAttachment(ws).openedAt }))
-      .sort((a, b) => a.openedAt - b.openedAt);
+      .map((ws) => ({ ws, ...readAttachment(ws) }))
+      .sort((a, b) => Number(a.visible) - Number(b.visible) || a.openedAt - b.openedAt);
     for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS - 1)))) {
-      closeSocket(ws, SOCKET_SUPERSEDED, "opened in too many places");
+      closeSocket(ws, PLAYER_SOCKET_SUPERSEDED, "opened in too many places");
     }
   }
 

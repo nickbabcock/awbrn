@@ -73,6 +73,33 @@ export class SocketBudgets {
 }
 
 /**
+ * One {@link TokenBucket} for each name, such as a user's id, made the first
+ * time it is spent from.
+ *
+ * Names are not let go of as sockets are, so past `maxNames` the budgets are
+ * all dropped and start again full: what that hands back to anybody is one
+ * burst, and the names cannot grow without end in the meantime.
+ */
+export class NamedBudgets {
+  private readonly buckets = new Map<string, TokenBucket>();
+
+  constructor(
+    private readonly rate: MessageRate,
+    private readonly maxNames = 1_000,
+  ) {}
+
+  take(name: string, now: number): boolean {
+    let bucket = this.buckets.get(name);
+    if (bucket === undefined) {
+      if (this.buckets.size >= this.maxNames) this.buckets.clear();
+      bucket = new TokenBucket(this.rate, now);
+      this.buckets.set(name, bucket);
+    }
+    return bucket.take(now);
+  }
+}
+
+/**
  * An upper bound on a message's size in bytes, read without decoding it: a
  * string's length in UTF-16 units is never more than its UTF-8 bytes, so a
  * string over the limit by length is over it by bytes too.

@@ -53,6 +53,7 @@ import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
   admitSocketMessage,
+  NamedBudgets,
   SocketBudgets,
   TokenBucket,
   type MessageRate,
@@ -128,6 +129,13 @@ const MAX_AI_TURNS_PER_WAKE = 16;
 const MAX_SOCKETS_PER_USER = 4;
 
 /**
+ * The most sockets somebody with no seat keeps open on one match. A watcher
+ * has nothing to play, so a couple of tabs is plenty, and a crowd of
+ * accounts takes twice as many to fill the match's room for watchers.
+ */
+const MAX_SOCKETS_PER_WATCHER = 2;
+
+/**
  * The most sockets a match keeps for people who hold no seat in it. Every
  * one of them is sent each action, so a match with room for any number would
  * be as slow as its crowd made it. A seat is always let in.
@@ -142,11 +150,27 @@ const MAX_WATCHER_SOCKETS = 100;
 const MAX_MESSAGE_LENGTH = 16 * 1024;
 
 /**
- * What one socket may send. The page sends an order as a person gives it, and
- * waits for each question about the past to be answered before the next, so
- * this is far more than it sends; a socket that sends more is closed.
+ * What one seat's socket may send. The page sends an order as a person gives
+ * it, and waits for each question about the past to be answered before the
+ * next, so this is far more than it sends; a socket that sends more is closed.
  */
-const SOCKET_MESSAGE_RATE: MessageRate = { burst: 40, perSecond: 20 };
+const SEAT_MESSAGE_RATE: MessageRate = { burst: 40, perSecond: 20 };
+
+/**
+ * What one watcher's socket may send. A watcher has no orders to give, only
+ * questions about the past, and the most of those that are answered is
+ * {@link WATCHER_REVIEW_RATE}, so this leaves room over that for a page that
+ * steps quickly and is refused, and closes a socket that sends far more.
+ */
+const WATCHER_MESSAGE_RATE: MessageRate = { burst: 30, perSecond: 10 };
+
+/**
+ * The questions about the past answered for one watcher, across every socket
+ * they hold, before the budget everyone watching shares is spent: one person
+ * asking as fast as they can takes a quarter of it, and leaves the rest to
+ * the others watching. Past it their question is refused as one that failed.
+ */
+const WATCHER_REVIEW_RATE: MessageRate = { burst: 20, perSecond: 5 };
 
 /**
  * The questions about the past that everyone watching asks between them.
@@ -157,7 +181,7 @@ const SOCKET_MESSAGE_RATE: MessageRate = { burst: 40, perSecond: 20 };
  * watcher's question is refused as one that failed, and the match plays on.
  * The seats' own questions are not counted against it.
  */
-const WATCHER_REVIEW_RATE: MessageRate = { burst: 40, perSecond: 20 };
+const WATCHERS_REVIEW_RATE: MessageRate = { burst: 40, perSecond: 20 };
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -271,10 +295,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private publishing: Promise<void> = Promise.resolve();
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
-  /** What each socket has left to send. */
-  private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
+  /** What each seat's socket has left to send. */
+  private readonly seatBudgets = new SocketBudgets(SEAT_MESSAGE_RATE);
+  /** What each watcher's socket has left to send. */
+  private readonly watcherBudgets = new SocketBudgets(WATCHER_MESSAGE_RATE);
+  /** What each watcher has left to ask about the past, by their user id. */
+  private readonly watcherReviews = new NamedBudgets(WATCHER_REVIEW_RATE);
   /** What everybody watching has left to ask about the past, between them. */
-  private readonly watcherReviews = new TokenBucket(WATCHER_REVIEW_RATE, Date.now());
+  private readonly watchersReviews = new TokenBucket(WATCHERS_REVIEW_RATE, Date.now());
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -335,9 +363,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
     const now = Date.now();
-    const limits = { maxLength: MAX_MESSAGE_LENGTH, budgets: this.socketBudgets, now };
-    if (!admitSocketMessage(ws, message, limits)) return;
-    const { slotIndex } = deserializeAttachment(ws);
+    const { slotIndex, userId } = deserializeAttachment(ws);
+    const budgets = slotIndex === null ? this.watcherBudgets : this.seatBudgets;
+    if (!admitSocketMessage(ws, message, { maxLength: MAX_MESSAGE_LENGTH, budgets, now })) return;
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -352,7 +380,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // question it was, never as a failed order: the page reads an untied
     // error as its own move refused, and undoes it.
     const question = parseReviewRequest(command);
-    if (question && slotIndex === null && !this.watcherReviews.take(now)) {
+    // A watcher's own allowance is asked first, so one who is refused has
+    // spent none of what the others share.
+    if (
+      question &&
+      slotIndex === null &&
+      !(this.watcherReviews.take(userId, now) && this.watchersReviews.take(now))
+    ) {
       sendJson(ws, reviewRefusal(question, slotIndex, "failed", "the match is busy"));
       return;
     }
@@ -505,7 +539,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
     // Refused rather than accepted and closed: a page whose socket opens
     // tries again a second later, and one refused waits longer each time.
-    if (ownedSlots.length === 0 && this.watcherSocketCount(setup) >= MAX_WATCHER_SOCKETS) {
+    if (ownedSlots.length === 0 && this.watcherSocketCount(setup, userId) >= MAX_WATCHER_SOCKETS) {
       return new Response("The match has as many watchers as it can take", {
         status: 503,
         headers: { "Retry-After": "30" },
@@ -565,22 +599,30 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (clock) {
       sendJson(server, matchClockMessage(clock));
     }
-    this.closeExcessSockets(userId, server);
+    this.closeExcessSockets(
+      userId,
+      server,
+      ownedSlots.length === 0 ? MAX_SOCKETS_PER_WATCHER : MAX_SOCKETS_PER_USER,
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 
   /**
-   * Close a person's oldest sockets on the match beyond
-   * {@link MAX_SOCKETS_PER_USER}, keeping `newest`, the one they just opened.
+   * Close a person's oldest sockets on the match beyond `limit`, keeping
+   * `newest`, the one they just opened.
    */
-  private closeExcessSockets(userId: string, newest: WebSocket): void {
+  private closeExcessSockets(
+    userId: string,
+    newest: WebSocket,
+    limit: number = MAX_SOCKETS_PER_USER,
+  ): void {
     const older = this.ctx
       .getWebSockets()
       .filter((ws) => ws !== newest)
       .map((ws) => ({ ws, attachment: deserializeAttachment(ws) }))
       .filter(({ attachment }) => attachment.userId === userId)
       .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
-    for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS_PER_USER - 1)))) {
+    for (const { ws } of older.slice(0, Math.max(0, older.length - (limit - 1)))) {
       try {
         ws.close(MATCH_SOCKET_SUPERSEDED, "opened in too many places");
       } catch {
@@ -589,11 +631,23 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
   }
 
-  /** How many of the match's open sockets are held by somebody with no seat in it. */
-  private watcherSocketCount(setup: MatchSetup): number {
+  /**
+   * How many sockets held by somebody with no seat in the match stay open
+   * beside one more that `opener` opens. Their own oldest beyond what a
+   * watcher keeps is closed as the new one opens, so it is not counted: a
+   * watcher reloading a full match takes their own place back.
+   */
+  private watcherSocketCount(setup: MatchSetup, opener: string): number {
     const seated = new Set(setup.players.map((player) => player.userId));
-    return this.ctx.getWebSockets().filter((ws) => !seated.has(deserializeAttachment(ws).userId))
-      .length;
+    let others = 0;
+    let own = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const { userId } = deserializeAttachment(ws);
+      if (seated.has(userId)) continue;
+      if (userId === opener) own += 1;
+      else others += 1;
+    }
+    return others + Math.min(own, MAX_SOCKETS_PER_WATCHER - 1);
   }
 
   /**

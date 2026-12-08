@@ -87,6 +87,14 @@ export interface PushDigestPayload {
 /** How many matches a single notification names before it only counts them. */
 export const PUSH_DIGEST_LIMIT = 3;
 
+/**
+ * The close code of a player's socket closed because they opened too many
+ * others: the same one a match closes such a socket with. A tab out of view
+ * does not reconnect after it until it is looked at again, or two hidden tabs
+ * would take turns closing each other.
+ */
+export const PLAYER_SOCKET_SUPERSEDED = 4008;
+
 export function parsePlayerClientMessage(raw: unknown): PlayerClientMessage | null {
   if (typeof raw !== "object" || raw === null) return null;
   const message = raw as Partial<PlayerVisibilityMessage>;

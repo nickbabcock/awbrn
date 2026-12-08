@@ -1281,7 +1281,7 @@ describe("what one socket may send a match", () => {
         expect(seat.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 7 });
 
         // It fills again as time goes on.
-        now += 100;
+        now += 1_000;
         await seek(first, 8);
         expect(first.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 8 });
       } finally {
@@ -1335,6 +1335,126 @@ describe("how many watchers a match keeps", () => {
         expect((await upgrade("watcher-100")).status).toBe(101);
       } finally {
         vi.restoreAllMocks();
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("keeps two sockets for each watcher, and lets one reloading a full match take their own place back", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance, state) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        instance["mayWatch"] = async () => true;
+        const held = (userId: string, openedAt: number) => ({
+          close: vi.fn(),
+          send: vi.fn(),
+          deserializeAttachment: () => ({ userId, slotIndex: null, openedAt, buildId: "dev" }),
+        });
+        // A full match: 98 others, and two tabs of one watcher.
+        const mine = [held("mine", 1), held("mine", 2)];
+        const others = Array.from({ length: 98 }, (_, n) => held(`watcher-${n}`, 1));
+        const open = [...others, ...mine];
+        vi.spyOn(state, "getWebSockets").mockImplementation(() => open as unknown as WebSocket[]);
+        const upgrade = (userId: string) =>
+          instance["handleWebSocketUpgrade"](new Request("https://awbrn.test/ws"), userId, setup);
+
+        expect((await upgrade("newcomer")).status).toBe(503);
+        // A third tab of theirs is let in, and closes their first.
+        expect((await upgrade("mine")).status).toBe(101);
+        expect(mine[0]!.close).toHaveBeenCalledWith(MATCH_SOCKET_SUPERSEDED, expect.any(String));
+        expect(mine[1]!.close).not.toHaveBeenCalled();
+        for (const ws of others) expect(ws.close).not.toHaveBeenCalled();
+
+        // One of their two on a match with room, and a second is kept beside it.
+        open.splice(0, open.length, mine[1]!);
+        mine[1]!.close.mockClear();
+        expect((await upgrade("mine")).status).toBe(101);
+        expect(mine[1]!.close).not.toHaveBeenCalled();
+      } finally {
+        vi.restoreAllMocks();
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("what a watcher may ask of a match", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function closable(slotIndex: number | null, userId: string) {
+    const { ws, sent } = socket(slotIndex, userId);
+    const close = vi.fn();
+    Object.assign(ws, { close });
+    return { ws, sent, close };
+  }
+
+  it("answers one watcher twenty questions across their sockets, and leaves the rest to others", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        let now = 1_000_000;
+        vi.spyOn(Date, "now").mockImplementation(() => now);
+        // Two tabs of one watcher, and somebody else watching.
+        const tabs = [closable(null, "greedy"), closable(null, "greedy")];
+        const other = closable(null, "other");
+        const outline = (reader: typeof other) =>
+          instance.webSocketMessage(reader.ws, JSON.stringify({ type: "reviewOutline" }));
+        const answers = (reader: typeof other) =>
+          reader.sent.filter((message) => (message as { type: string }).type === "reviewOutline");
+
+        for (let n = 0; n < 15; n += 1) {
+          await outline(tabs[0]!);
+          await outline(tabs[1]!);
+        }
+        expect(answers(tabs[0]!).length + answers(tabs[1]!).length).toBe(20);
+        expect(tabs[1]!.sent.at(-1)).toMatchObject({ type: "reviewFailed", reason: "failed" });
+        // Refused, not closed: each socket is within its own budget.
+        for (const tab of tabs) expect(tab.close).not.toHaveBeenCalled();
+
+        // What they were refused was not taken from what the others share.
+        for (let n = 0; n < 20; n += 1) await outline(other);
+        expect(answers(other)).toHaveLength(20);
+
+        // A second on, they are answered again, five a second.
+        now += 1_000;
+        for (let n = 0; n < 6; n += 1) await outline(tabs[0]!);
+        expect(answers(tabs[0]!).length + answers(tabs[1]!).length).toBe(25);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("closes a watcher's socket past thirty messages at once, where a seat's has forty", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+        vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+        const watcher = closable(null, "watcher");
+        const seat = closable(0, "user_os");
+        // An order a watcher cannot give, refused each time without being played.
+        const order = JSON.stringify({ type: "endTurn" });
+        for (let n = 0; n < 30; n += 1) await instance.webSocketMessage(watcher.ws, order);
+        expect(watcher.close).not.toHaveBeenCalled();
+        expect(watcher.sent).toHaveLength(30);
+        await instance.webSocketMessage(watcher.ws, order);
+        expect(watcher.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+
+        const outline = JSON.stringify({ type: "reviewOutline" });
+        for (let n = 0; n < 31; n += 1) await instance.webSocketMessage(seat.ws, outline);
+        expect(seat.close).not.toHaveBeenCalled();
+      } finally {
         await closeHost(instance);
       }
     });

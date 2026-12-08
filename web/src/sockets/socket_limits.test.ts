@@ -5,6 +5,7 @@ import {
   isSiteOrigin,
   SOCKET_MESSAGE_TOO_BIG,
   SOCKET_TOO_MANY_MESSAGES,
+  NamedBudgets,
   SocketBudgets,
   TokenBucket,
 } from "./socket_limits.ts";
@@ -41,6 +42,27 @@ describe("a budget of messages", () => {
       false,
     ]);
     expect(budgets.take(b, 0)).toBe(true);
+  });
+});
+
+describe("a budget for each name", () => {
+  it("is kept for each name apart", () => {
+    const budgets = new NamedBudgets({ burst: 2, perSecond: 1 });
+    expect(["a", "a", "a", "b"].map((name) => budgets.take(name, 0))).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("starts everyone over, full, rather than keeping more names than it holds", () => {
+    const budgets = new NamedBudgets({ burst: 1, perSecond: 1 }, 2);
+    expect([budgets.take("a", 0), budgets.take("b", 0)]).toEqual([true, true]);
+    expect([budgets.take("a", 0), budgets.take("b", 0)]).toEqual([false, false]);
+    // A third name is one too many: every budget is dropped.
+    expect(budgets.take("c", 0)).toBe(true);
+    expect(budgets.take("a", 0)).toBe(true);
   });
 });
 

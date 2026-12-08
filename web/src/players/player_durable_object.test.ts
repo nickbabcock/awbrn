@@ -6,6 +6,7 @@ import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { makeSignature } from "better-auth/crypto";
 import { getAuth } from "#/auth/auth.server.ts";
 import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
+import { PLAYER_SOCKET_SUPERSEDED } from "./player_protocol.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
 import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durable_object.ts";
 
@@ -641,6 +642,29 @@ describe("a player's sockets", () => {
       const closed = sockets.filter(({ close }) => close.mock.calls.length > 0);
       expect(closed.map(({ openedAt }) => openedAt).sort((a, b) => a - b)).toEqual([1, 2, 3]);
       expect(newest.close).not.toHaveBeenCalled();
+    });
+  });
+
+  it("closes tabs out of view before the one the player is reading, however new", async () => {
+    await runInDurableObject(freshPlayer(), async (instance, state) => {
+      // The oldest is in view; the rest are hidden.
+      const read = heldSocket({ visible: true, openedAt: 1 });
+      const hidden = Array.from({ length: 16 }, (_, n) =>
+        heldSocket({ visible: false, openedAt: n + 2 }),
+      );
+      const newest = heldSocket({ visible: true, openedAt: 99 });
+      vi.spyOn(state, "getWebSockets").mockReturnValue(
+        [read, ...hidden, newest].map(({ ws }) => ws),
+      );
+
+      instance["closeExcessSockets"](newest.ws);
+
+      expect(read.close).not.toHaveBeenCalled();
+      // Eighteen open: the two oldest hidden ones go.
+      expect(hidden.map(({ close }) => close.mock.calls.length > 0)).toEqual(
+        hidden.map((_, n) => n < 2),
+      );
+      expect(hidden[0]!.close).toHaveBeenCalledWith(PLAYER_SOCKET_SUPERSEDED, expect.any(String));
     });
   });
 
