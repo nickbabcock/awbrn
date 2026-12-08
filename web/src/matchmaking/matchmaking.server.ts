@@ -35,6 +35,21 @@ import { getMatchmakerStub } from "./matchmaker_service.ts";
 const CANDIDATE_LIMIT = 200;
 const CONFIRMATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long two players wait for another ranked pairing against each other
+ * once a match between them has started.
+ *
+ * A pair that may meet again as soon as their last match ends can trade a
+ * rating back and forth, or one account can feed another wins as fast as it
+ * resigns. The cooldown runs from when the pairing was made, so a match that
+ * lasts longer than it ends the wait, and two players who finish a long one
+ * can be paired again straight away.
+ *
+ * Only pairings that both players confirmed count. A pairing that was
+ * declined or left to expire never reached the board.
+ */
+const REMATCH_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
 type SeekColumns = typeof seeks.$inferSelect;
 type RatingColumns = typeof ratings.$inferSelect;
 type PairingColumns = typeof pairings.$inferSelect;
@@ -50,7 +65,7 @@ interface CandidateRow extends RawRow<
   deviation: RawCol<RatingColumns, "deviation"> | null;
 }
 
-type ActivePairRow = RawRow<PairingColumns, "userOneId" | "userTwoId">;
+type PairRow = RawRow<PairingColumns, "userOneId" | "userTwoId">;
 
 type RankedMapRow = RawRow<typeof rankedMaps.$inferSelect, "mapId" | "revision">;
 
@@ -263,29 +278,42 @@ export async function runMatchmakingPass(
   season: number,
   now = new Date(),
 ): Promise<number> {
+  // The window is taken over the seeks which can take another match. A seek
+  // whose player is already at their cap cannot be paired this pass, so
+  // letting it hold a place in the window would only push a newer seek out.
+  // Seeks stay when their player fills up, so a pool whose oldest seeks were
+  // all full would otherwise stop pairing anyone new.
+  //
+  // The counts come from the pool's ongoing matches rather than from each
+  // seeker's history, so a pass that walks past many full seeks costs what
+  // the live matches cost and not what every finished one does.
   const candidateResult = await database
     .prepare(`
+      WITH ongoing AS (
+        SELECT mp.userId, COUNT(*) AS activeMatches
+        FROM matches m
+        JOIN match_participants mp ON mp.matchId = m.id
+        WHERE m.pool = ?1
+          AND m.phase IN ('pending', 'starting', 'active')
+          AND mp.userId IS NOT NULL
+        GROUP BY mp.userId
+      )
       SELECT
         s.userId,
         s.pool,
         s.generation,
         s.createdAt,
         s.maxActiveMatches,
-        (
-          SELECT COUNT(*)
-          FROM match_participants mp
-          JOIN matches m ON m.id = mp.matchId
-          WHERE mp.userId = s.userId
-            AND m.pool = s.pool
-            AND m.phase IN ('pending', 'starting', 'active')
-        ) AS activeMatches,
+        COALESCE(o.activeMatches, 0) AS activeMatches,
         r.rating,
         r.deviation
       FROM seeks s
+      LEFT JOIN ongoing o ON o.userId = s.userId
       LEFT JOIN ratings r ON r.userId = s.userId AND r.pool = s.pool
-      WHERE s.pool = ?
+      WHERE s.pool = ?1
+        AND COALESCE(o.activeMatches, 0) < s.maxActiveMatches
       ORDER BY s.createdAt, s.userId
-      LIMIT ?
+      LIMIT ?2
     `)
     .bind(pool, CANDIDATE_LIMIT)
     .all<CandidateRow>();
@@ -310,11 +338,28 @@ export async function runMatchmakingPass(
       WHERE p.pool = ? AND m.phase IN ('pending', 'starting', 'active')
     `)
     .bind(pool)
-    .all<ActivePairRow>();
-  const activePairs = new Set(
-    activeResult.results.map((row) => userPairKey(row.userOneId, row.userTwoId)),
+    .all<PairRow>();
+  const cooldownStartsAt = Math.floor((now.getTime() - REMATCH_COOLDOWN_MS) / 1000);
+  const cooldownResult = await database
+    .prepare(`
+      SELECT p.userOneId, p.userTwoId
+      FROM pairings p
+      WHERE p.pool = ?1
+        AND p.userOneId IN (SELECT value FROM json_each(?2))
+        AND p.userTwoId IN (SELECT value FROM json_each(?2))
+        AND p.createdAt > ?3
+        AND p.status = 'confirmed'
+    `)
+    .bind(pool, JSON.stringify(candidates.map((candidate) => candidate.userId)), cooldownStartsAt)
+    .all<PairRow>();
+  // The pairs that cannot meet this pass: those with a match under way, and
+  // those still cooling down from their last one.
+  const unavailablePairs = new Set(
+    [...activeResult.results, ...cooldownResult.results].map((row) =>
+      userPairKey(row.userOneId, row.userTwoId),
+    ),
   );
-  const selected = selectMatchmakingPairs(candidates, now, activePairs);
+  const selected = selectMatchmakingPairs(candidates, now, unavailablePairs);
   if (selected.length === 0) return 0;
 
   const mapResult = await database
@@ -373,7 +418,10 @@ export async function runMatchmakingPass(
             FROM pairings p
             JOIN matches active ON active.id = p.matchId
             WHERE p.pool = ? AND p.userOneId = ? AND p.userTwoId = ?
-              AND active.phase IN ('pending', 'starting', 'active')
+              AND (
+                active.phase IN ('pending', 'starting', 'active')
+                OR (p.status = 'confirmed' AND p.createdAt > ?)
+              )
           )
         `)
         .bind(
@@ -396,6 +444,7 @@ export async function runMatchmakingPass(
           pool,
           canonical[0]!.userId,
           canonical[1]!.userId,
+          cooldownStartsAt,
         ),
       ...pair.map((candidate, slotIndex) =>
         database
@@ -439,7 +488,7 @@ export async function runMatchmakingPass(
     ]);
     if ((results[0]?.meta.changes ?? 0) === 1) {
       created += 1;
-      activePairs.add(userPairKey(selectedPair.first.userId, selectedPair.second.userId));
+      unavailablePairs.add(userPairKey(selectedPair.first.userId, selectedPair.second.userId));
     }
   }
   return created;
