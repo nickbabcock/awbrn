@@ -109,6 +109,40 @@ describe("the session page code receives", () => {
     expect(JSON.stringify(signIn)).not.toContain(signedIn!.session.token);
   });
 
+  // Revoking the other sessions opens a new one, and its token comes back in
+  // the answer the same way.
+  it("leaves the token out of a password change that opens a new session", async () => {
+    const { email, request } = await signedUpRequest();
+    const cookie = request.headers.get("cookie")!;
+    const response = await getAuth().handler(
+      new Request(new URL("/api/auth/change-password", env.AUTH_URL), {
+        method: "POST",
+        // A signed-in POST must name its origin, as a browser's does.
+        headers: {
+          ...BROWSER,
+          cookie,
+          "content-type": "application/json",
+          origin: new URL(env.AUTH_URL).origin,
+        },
+        body: JSON.stringify({
+          currentPassword: PASSWORD,
+          newPassword: "another-horse-battery",
+          revokeOtherSessions: true,
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const answer: Record<string, unknown> = await response.json();
+    expect(answer).not.toHaveProperty("token");
+    expect(answer).toHaveProperty("user");
+
+    const signedIn = await getRequestSession(
+      new Request(env.AUTH_URL, { headers: { ...BROWSER, cookie: cookiesFrom(response) } }),
+    );
+    expect(signedIn?.user.email).toBe(email);
+    expect(JSON.stringify(answer)).not.toContain(signedIn!.session.token);
+  });
+
   it("is null when nobody is signed in", async () => {
     expect(await readClientSession(new Request(env.AUTH_URL))).toBeNull();
     expect(toClientSession(null)).toBeNull();
