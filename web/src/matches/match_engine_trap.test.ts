@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
+import { makeSignature } from "better-auth/crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { closeHost, fogSetup, playFogTurn } from "../../test/match_host_fixture.ts";
 import { actorFromRole } from "#/auth/actor.ts";
+import { getAuth } from "#/auth/auth.server.ts";
 import { restartServerEngineAfterTrap, serverEngineGeneration } from "#/server_wasm.ts";
 import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
@@ -35,7 +37,7 @@ function engineTrap(): WebAssembly.RuntimeError {
  * A socket the host answers on, as one seat. It keeps what it is sent and how
  * it was closed, and what the host attaches to it, as a hibernating one does.
  */
-function heldSocket(slotIndex: number, userId: string) {
+function heldSocket(slotIndex: number | null, userId: string) {
   const sent: { type?: string }[] = [];
   const close = vi.fn();
   let attachment: unknown = { userId, slotIndex, openedAt: 1, reviewIndex: null, buildId: "dev" };
@@ -56,6 +58,27 @@ function unreadableLog(): { setup: MatchSetup; events: StoredActionEvent[] } {
   const broken = [events[0]!, events[0]!];
   expect(() => WasmMatch.reconstructFromEvents(setup, broken)).toThrow();
   return { setup, events: broken };
+}
+
+/** An order with a field of arrays nested `depth` deep, as a page could send it. */
+function nestedArrays(depth: number): string {
+  return `{"type":"endTurn","j":${"[".repeat(depth)}${"]".repeat(depth)}}`;
+}
+
+/** An order with a field of objects nested `depth` deep. */
+function nestedObjects(depth: number): string {
+  return `{"type":"endTurn","j":${'{"":'.repeat(depth)}0${"}".repeat(depth)}}`;
+}
+
+/** A signed-in user, as the session cookie a browser sends. */
+async function signedIn(): Promise<string> {
+  const auth = await getAuth().$context;
+  const user = await auth.internalAdapter.createUser(
+    { email: `trap-${crypto.randomUUID()}@example.com`, name: "Trap" },
+    { method: "test" },
+  );
+  const { token } = await auth.internalAdapter.createSession(user.id);
+  return `${auth.authCookies.sessionToken.name}=${token}.${await makeSignature(token, auth.secret)}`;
 }
 
 function seed(instance: MatchDurableObject, setup: MatchSetup, events: StoredActionEvent[]) {
@@ -131,7 +154,11 @@ describe("the engine after a trap", () => {
     expect(serverEngineGeneration()).toBe(generation);
     expect(before.pendingAiSlot()).toBeUndefined();
 
-    expect(restartServerEngineAfterTrap(engineTrap())).toBe(true);
+    const trap = engineTrap();
+    expect(restartServerEngineAfterTrap(trap)).toBe(true);
+    expect(serverEngineGeneration()).toBe(generation + 1);
+    // Caught again further out, the same trap does not start it over twice.
+    expect(restartServerEngineAfterTrap(trap)).toBe(true);
     expect(serverEngineGeneration()).toBe(generation + 1);
     // So is running out of stack, which the host reports as a RangeError.
     expect(restartServerEngineAfterTrap(new RangeError("Maximum call stack size exceeded"))).toBe(
@@ -142,6 +169,63 @@ describe("the engine after a trap", () => {
     const after = new WasmMatch(setup);
     expect(after.playerGameState(0).activePlayerSlot).toBe(0);
     after.free();
+  });
+});
+
+describe("an order nested deeply enough", () => {
+  it("traps the engine itself, out of turn as well as on it", () => {
+    const setup = fogSetup(false);
+    for (const text of [nestedArrays(20_000), nestedObjects(20_000)]) {
+      const game = new WasmMatch(setup);
+      let caught: unknown = null;
+      try {
+        game.process_action(1, JSON.parse(text));
+      } catch (error) {
+        caught = error;
+      }
+      expect(restartServerEngineAfterTrap(caught)).toBe(true);
+    }
+  });
+
+  it("is refused by the match before the engine sees it", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        const generation = serverEngineGeneration();
+        const processAction = vi.spyOn(WasmMatch.prototype, "process_action");
+        const seat = heldSocket(0, "user_os");
+        const watcher = heldSocket(null, "watcher");
+        const question = `{"type":"reviewOutline","j":${"[".repeat(5_100)}${"]".repeat(5_100)}}`;
+
+        for (const [ws, text] of [
+          [seat, nestedArrays(5_100)],
+          [seat, nestedObjects(4_100)],
+          [watcher, question],
+        ] as const) {
+          await instance.webSocketMessage(ws.ws, text);
+        }
+
+        for (const ws of [seat, watcher]) {
+          expect(ws.sent).toEqual(
+            Array.from({ length: ws === seat ? 2 : 1 }, () => ({
+              type: "error",
+              message: "invalid message",
+            })),
+          );
+        }
+        expect(processAction).not.toHaveBeenCalled();
+        expect(serverEngineGeneration()).toBe(generation);
+        expect(instance["readActionEvents"]()).toHaveLength(events.length);
+
+        // The seat's next order is taken as ever.
+        await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "endTurn" }));
+        expect(instance["readActionEvents"]()).toHaveLength(events.length + 1);
+      } finally {
+        await closeHost(instance);
+      }
+    });
   });
 });
 
@@ -172,6 +256,28 @@ describe("a match whose engine traps", () => {
         expect(seat.sent.map((message) => message.type)).not.toContain("error");
         expect(instance["readActionEvents"]()).toHaveLength(1);
         expect(instance["loadGame"]()!.playerGameState(1).activePlayerSlot).toBe(1);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("starts the engine over for a trap no catch of its own took", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        const generation = serverEngineGeneration();
+        // A watcher's question reads the match before the review's own catch.
+        vi.spyOn(WasmMatch.prototype, "showsWatchers").mockImplementationOnce(() => {
+          throw engineTrap();
+        });
+        const watcher = heldSocket(null, "watcher");
+        await expect(
+          instance.webSocketMessage(watcher.ws, JSON.stringify({ type: "reviewOutline" })),
+        ).rejects.toBeInstanceOf(WebAssembly.RuntimeError);
+        expect(serverEngineGeneration()).toBe(generation + 1);
       } finally {
         await closeHost(instance);
       }
@@ -257,17 +363,81 @@ describe("a match whose log does not read back", () => {
         expect(reconstruct).toHaveBeenCalledOnce();
         expect(instance["readActionEvents"]()).toHaveLength(events.length);
 
-        // Each settle reads it once more, on the backoff.
-        await instance["settle"](setup, { fromAlarm: true, retryCount: 0 });
+        // A settle no alarm asked for does not read it again, nor does
+        // anything else for a minute; after that, one reading.
+        await instance["settle"](setup, { fromAlarm: false, retryCount: 0 });
+        expect(reconstruct).toHaveBeenCalledOnce();
+        const later = Date.now() + 61_000;
+        const now = vi.spyOn(Date, "now").mockReturnValue(later);
+        await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "endTurn" }));
+        await instance.webSocketMessage(seat.ws, JSON.stringify({ type: "endTurn" }));
         expect(reconstruct).toHaveBeenCalledTimes(2);
+        now.mockRestore();
+        await state.storage.delete("settleFailures");
+
+        // Each alarm reads it once more, on the backoff.
+        await instance["settle"](setup, { fromAlarm: true, retryCount: 0 });
+        expect(reconstruct).toHaveBeenCalledTimes(3);
         expect(await state.storage.get("settleFailures")).toBe(1);
         expect(await state.storage.getAlarm()).not.toBeNull();
 
         // Until it has failed often enough that the match stops waking itself.
         await state.storage.put("settleFailures", 7);
         await instance["settle"](setup, { fromAlarm: true, retryCount: 0 });
-        expect(reconstruct).toHaveBeenCalledTimes(3);
+        expect(reconstruct).toHaveBeenCalledTimes(4);
         expect(await state.storage.getAlarm()).toBeNull();
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("a match whose log does not read back, opened again", () => {
+  it("is answered without a settle, which would read the log again", async () => {
+    const { setup, events } = unreadableLog();
+    const cookie = await signedIn();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        instance["mayWatch"] = async () => true;
+        const reconstruct = vi.spyOn(WasmMatch, "reconstructFromEvents");
+        const settle = vi.spyOn(instance as unknown as { settle(): Promise<void> }, "settle");
+        const open = () =>
+          instance.fetch(
+            new Request("https://awbrn.test/ws", {
+              headers: { Upgrade: "websocket", Cookie: cookie },
+            }),
+          );
+
+        for (let n = 0; n < 3; n += 1) expect((await open()).status).toBe(101);
+        expect(reconstruct).toHaveBeenCalledOnce();
+        expect(settle).not.toHaveBeenCalled();
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
+describe("a match whose storage fails to answer", () => {
+  it("is not closed for it, and reads its log the next time", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        vi.spyOn(
+          instance as unknown as { readActionEvents(): unknown },
+          "readActionEvents",
+        ).mockImplementationOnce(() => {
+          throw new Error("storage is overloaded");
+        });
+
+        expect(instance["loadGame"]()).toBeNull();
+        expect(instance["shut"]()).toBeNull();
+        expect(instance["loadGame"]()).not.toBeNull();
       } finally {
         await closeHost(instance);
       }
@@ -337,6 +507,85 @@ describe("voiding a match being played", () => {
     expect((await archive!.json<{ actions: unknown[] }>()).actions).toHaveLength(events.length);
   });
 
+  it("can be made again whole when its write fails after the match stopped", async () => {
+    const matchId = `v${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const { moderatorId } = await insertActiveMatch(matchId);
+    const { setup: played, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+    await runInDurableObject(stub, (instance) => {
+      seed(instance, { ...played, matchId }, events);
+    });
+    const input = {
+      matchId,
+      publicReason: "Testing",
+      reason: "a test of voiding",
+      actor: actorFromRole(moderatorId, "admin"),
+    };
+
+    vi.spyOn(env.DB, "batch").mockRejectedValueOnce(new Error("D1 is unavailable"));
+    const failed = await voidMatch(input);
+    expect(failed).toMatchObject({ ok: false, error: { code: "matchVoidUnwritten" } });
+    await runInDurableObject(stub, async (_instance, state) => {
+      expect(await state.storage.get("voided")).toBe(true);
+    });
+
+    expect((await voidMatch(input)).ok).toBe(true);
+    const row = await env.DB.prepare("SELECT phase FROM matches WHERE id = ?")
+      .bind(matchId)
+      .first<{ phase: string }>();
+    expect(row?.phase).toBe("completed");
+    await runInDurableObject(stub, (instance) => closeHost(instance));
+  });
+
+  it("is not put back on a turn, nor announced, by a publish already under way", async () => {
+    const matchId = `v${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    await insertActiveMatch(matchId);
+    const setup = { ...fogSetup(false), matchId };
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+    const turnOf = async () =>
+      (
+        await env.DB.prepare("SELECT activeSlotIndex FROM matches WHERE id = ?")
+          .bind(matchId)
+          .first<{ activeSlotIndex: number | null }>()
+      )?.activeSlotIndex;
+    await runInDurableObject(stub, async (instance, state) => {
+      try {
+        seed(instance, setup, []);
+        const announce = vi
+          .spyOn(
+            instance as unknown as { announceTurnChange(): Promise<void> },
+            "announceTurnChange",
+          )
+          .mockResolvedValue();
+
+        // The void's write has landed: the row is no longer on a turn.
+        await env.DB.prepare(
+          "UPDATE matches SET phase = 'completed', activeSlotIndex = NULL WHERE id = ?",
+        )
+          .bind(matchId)
+          .run();
+        await instance["publishTurnState"](setup);
+        expect(await turnOf()).toBeNull();
+
+        // The object hears of the void while its write is out.
+        await env.DB.prepare("UPDATE matches SET phase = 'active' WHERE id = ?")
+          .bind(matchId)
+          .run();
+        await state.storage.delete("turnPublished");
+        announce.mockClear();
+        const put = state.storage.put.bind(state.storage);
+        vi.spyOn(state.storage, "put").mockImplementationOnce(async (key, value) => {
+          instance["voided"] = true;
+          return put(key as unknown as string, value);
+        });
+        await instance["publishTurnState"](setup);
+        expect(announce).not.toHaveBeenCalled();
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
   it("works on a match whose log does not read back", async () => {
     const matchId = `v${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const { moderatorId } = await insertActiveMatch(matchId);
@@ -359,5 +608,7 @@ describe("voiding a match being played", () => {
       expect(await state.storage.get("voided")).toBe(true);
       await closeHost(instance);
     });
+    // No archive the page could not replay: it says none was stored.
+    expect(await env.CONTENT.get(matchReplayKey(matchId))).toBeNull();
   });
 });

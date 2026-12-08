@@ -482,7 +482,11 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     return err("matchAlreadyVoided", "this match is already voided", 409);
   }
 
-  if (row.phase === ACTIVE_MATCH_PHASE) {
+  // The match is stopped before the void is written, never after: a void
+  // written first, over a match that would not stop, could not be made again
+  // to stop it, and the match would play on as one already voided.
+  const stopped = row.phase === ACTIVE_MATCH_PHASE;
+  if (stopped) {
     await getMatchStub(input.matchId).stopVoided();
   }
 
@@ -522,7 +526,20 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     if (isDuplicateVoid(error)) {
       return err("matchAlreadyVoided", "this match is already voided", 409);
     }
-    throw error;
+    if (!stopped) {
+      throw error;
+    }
+    // The match has stopped and nothing says why. Voiding it again finishes
+    // the void, since stopping it again changes nothing.
+    console.error("A match was stopped for a void that was not written:", {
+      matchId: input.matchId,
+      error,
+    });
+    return err(
+      "matchVoidUnwritten",
+      "the match was stopped but the void was not saved; void it again to finish",
+      503,
+    );
   }
 
   return ok({ voidedAt: now.toISOString() });

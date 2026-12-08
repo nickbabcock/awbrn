@@ -1230,7 +1230,7 @@ function ActiveMatchScreen({
       {stopped === "unreadable" ? (
         <MatchNotice
           action={<TryAgainKey onPress={reconnect} />}
-          description="The server could not read this match back from its record, and has logged why. Nothing can be played in it until that is fixed."
+          description="Something went wrong on the server while opening it. The problem has been logged, and nothing can be played in it until it is fixed."
           title="This match can't be loaded"
         />
       ) : null}

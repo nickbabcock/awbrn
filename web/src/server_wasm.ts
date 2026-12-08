@@ -36,6 +36,9 @@ function startEngine(): void {
 /** How many times this isolate's engine has been started over. */
 let engineGeneration = 0;
 
+/** The traps the engine has already been started over for. */
+const restartedFor = new WeakSet<object>();
+
 /**
  * Which start of the engine this isolate is on.
  *
@@ -62,6 +65,12 @@ export function restartServerEngineAfterTrap(error: unknown): boolean {
   if (!isTrap(error)) {
     return false;
   }
+  // A trap is caught where it happened and often again further out. The
+  // engine it came from is started over once.
+  if (restartedFor.has(error)) {
+    return true;
+  }
+  restartedFor.add(error);
   console.error("The engine trapped, so it is started over:", error);
   __wbg_reset_state();
   engineGeneration += 1;
@@ -76,7 +85,7 @@ export function restartServerEngineAfterTrap(error: unknown): boolean {
  * Recursion that runs out of the host's stack is a `RangeError` instead, and
  * leaves the engine's own stack where it stopped just the same.
  */
-function isTrap(error: unknown): boolean {
+function isTrap(error: unknown): error is Error {
   return (
     error instanceof WebAssembly.RuntimeError ||
     (error instanceof RangeError && /call stack/i.test(error.message))
@@ -137,7 +146,13 @@ export function mapUndefeatableFactionCodes(document: AwbrnMapDocumentWire): str
 export async function renderFullMapScreenshotPng(
   document: AwbrnMapDocumentWire,
 ): Promise<Uint8Array> {
-  const drawer = await mapRenderer();
+  const generation = engineGeneration;
+  let drawer = await mapRenderer();
+  if (engineGeneration !== generation) {
+    // The engine was started over while the atlases loaded, so the renderer
+    // may be from the old one. The restart dropped it; this builds another.
+    drawer = await mapRenderer();
+  }
   return callEngine(() => drawer.renderFull(document));
 }
 

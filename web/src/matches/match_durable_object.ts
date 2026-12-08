@@ -54,6 +54,7 @@ import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn
 import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { restartServerEngineAfterTrap, serverEngineGeneration } from "#/server_wasm.ts";
+import { MAX_MESSAGE_DEPTH, nestsDeeperThan } from "./message_depth.ts";
 
 interface WebSocketAttachment {
   userId: string;
@@ -192,6 +193,9 @@ const VOIDED_KEY = "voided";
  */
 const UNREADABLE_SETTLES = 8;
 
+/** The least time between readings of an unreadable log that no alarm asked for. */
+const UNREADABLE_RETRY_MS = 60_000;
+
 /**
  * How long to wait before looking at a match that would not settle.
  *
@@ -255,12 +259,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   /** The start of the engine that the handles above were made in. */
   private engineGeneration = serverEngineGeneration();
   /**
-   * Set when the match's log did not read back, even in a fresh engine.
+   * When the match's log last failed to read back, even in a fresh engine, or
+   * null while it reads.
    *
-   * The log is not read again until the next settle, so a page that keeps
-   * asking costs one answer each time rather than a replay.
+   * Each alarm reads it once more. Anything else reads it at most once in
+   * {@link UNREADABLE_RETRY_MS}, so a page that keeps asking, or opening the
+   * match again, costs an answer rather than a replay.
    */
-  private unreadable = false;
+  private unreadableAt: number | null = null;
   /** Set when a moderator voided the match while it was being played. */
   private voided = false;
 
@@ -290,6 +296,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    return restartingOnTrap(() => this.answerFetch(request));
+  }
+
+  private async answerFetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") === "websocket") {
       // The worker has already limited this user's upgrades, before it
       // looked the match up, so a limit reached here cannot say whether a
@@ -305,8 +315,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
 
       const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
-      if (response.status !== 101) {
-        // A refused upgrade costs the match nothing more.
+      if (response.status !== 101 || this.shut() !== null) {
+        // A refused upgrade costs the match nothing more, and neither does
+        // one to a match that is closed: its alarm is what reads it again.
         return response;
       }
       // Settle in the background because the event log is durable: an
@@ -319,6 +330,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    return restartingOnTrap(() => this.answerMessage(ws, message));
+  }
+
+  private async answerMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (this.isStale(ws)) {
       closeStale(ws);
       return;
@@ -328,6 +343,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
       command = JSON.parse(text);
+      // Refused before any of it reaches the engine, whose decoder follows
+      // nesting as deep as it goes and traps when its stack runs out.
+      if (nestsDeeperThan(command, MAX_MESSAGE_DEPTH)) {
+        throw new Error("the message is nested too deeply");
+      }
     } catch {
       sendJson(ws, { type: "error", message: "invalid message" });
       return;
@@ -430,10 +450,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (!setup) {
       return;
     }
-    await this.settle(setup, {
-      fromAlarm: true,
-      retryCount: alarmInfo?.retryCount ?? 0,
-    });
+    await restartingOnTrap(() =>
+      this.settle(setup, {
+        fromAlarm: true,
+        retryCount: alarmInfo?.retryCount ?? 0,
+      }),
+    );
   }
 
   async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
@@ -799,15 +821,26 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (this.wasmMatch !== null) {
       return this.wasmMatch;
     }
-    if (this.voided || this.unreadable) {
+    if (
+      this.voided ||
+      (this.unreadableAt !== null && Date.now() - this.unreadableAt < UNREADABLE_RETRY_MS)
+    ) {
       return null;
     }
     const setup = this.readSetupEvent();
     if (!setup) {
       return null;
     }
+    let actionEvents: StoredActionEvent[];
     try {
-      const actionEvents = this.readActionEvents();
+      actionEvents = this.readActionEvents();
+    } catch (error) {
+      // Storage that failed to answer says nothing about the log, so the
+      // match is not closed for it: the next reading tries again.
+      console.error("Failed to read the match's log:", error);
+      return null;
+    }
+    try {
       let game: WasmMatch;
       try {
         game = WasmMatch.reconstructFromEvents(setup, actionEvents);
@@ -821,13 +854,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
       // A restart above leaves anything else this match held in the old engine.
       this.releaseStaleHandles();
+      this.unreadableAt = null;
       this.wasmMatch = game;
       return game;
     } catch (error) {
       restartServerEngineAfterTrap(error);
       // Nothing more can be played until the log reads back, and every page
       // that has the match open is told so rather than left waiting on it.
-      this.unreadable = true;
+      this.unreadableAt = Date.now();
       console.error("The match's log does not read back, so the match is closed:", {
         matchId: setup.matchId,
         error,
@@ -866,7 +900,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (this.voided) {
       return { code: MATCH_SOCKET_VOIDED, reason: "a moderator voided this match" };
     }
-    if (this.unreadable) {
+    if (this.unreadableAt !== null) {
       return { code: MATCH_SOCKET_UNREADABLE, reason: "this match can't be loaded" };
     }
     return null;
@@ -892,6 +926,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * its page shows once the match is over. Asked again, it changes nothing.
    */
   async stopVoided(): Promise<void> {
+    // An archive the page could not replay is worse than none, which it says.
+    const readable = this.loadGame() !== null;
     this.voided = true;
     await this.ctx.storage.put(VOIDED_KEY, true);
     this.wasmMatch = null;
@@ -900,8 +936,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     for (const ws of this.ctx.getWebSockets()) {
       this.closeIfShut(ws);
     }
+    // A turn published as the void came in lands before the void is written,
+    // which then has the last word on the match's row.
+    await this.publishing;
     const setup = this.readSetupEvent();
-    if (setup) {
+    if (setup && readable) {
       try {
         await uploadMatchReplay(this.env.CONTENT, setup, this.readActionEvents());
       } catch (error) {
@@ -1011,8 +1050,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    // A log that did not read back is read once more by each settle.
-    this.unreadable = false;
+    // A log that did not read back is read once more by each alarm.
+    if (context.fromAlarm) {
+      this.unreadableAt = null;
+    }
     let failed = false;
 
     try {
@@ -1053,7 +1094,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
 
     const failures = await this.recordSettleFailures(failed);
-    if (this.unreadable && failures >= UNREADABLE_SETTLES) {
+    if (this.unreadableAt !== null && failures >= UNREADABLE_SETTLES) {
       console.error("The match's log still does not read back, so it stops waking itself:", {
         matchId: setup.matchId,
         failures,
@@ -1192,6 +1233,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     } catch (error) {
       // A wake time that cannot be read is still a wake: the match is looked
       // at again rather than left asleep with a clock running on it.
+      restartServerEngineAfterTrap(error);
       console.error("Failed to read the next match wake time:", error);
       wakeAt = Date.now() + retryDelayMs(failures + 1);
     }
@@ -1351,11 +1393,16 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           activeSlotIndex: update.activeSlotIndex,
           turnDeadlineAt: update.turnDeadlineAt === null ? null : new Date(update.turnDeadlineAt),
         })
-        .where(eq(matches.id, setup.matchId))
+        // A match that has ended, or been voided, is not put back on a turn.
+        .where(and(eq(matches.id, setup.matchId), eq(matches.phase, "active")))
         // The name travels with the write because it is what a notification
         // has to say, and reading it here costs nothing over a second query.
         .returning({ name: matches.name });
       await this.ctx.storage.put(TURN_PUBLISHED_KEY, update);
+      if (this.voided) {
+        // Voided while the write was out: nobody is told it is their turn.
+        return;
+      }
       // Only now, with the count this announcement sends players to re-read
       // already written, so nobody can be told to look at a stale row.
       await this.announceTurnChange(setup, published ?? null, update, row?.name ?? "your match");
@@ -1364,7 +1411,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // A failed publish must not leave every publish after it refusing to run,
     // so the chain carries the ordering and the caller carries the error.
     this.publishing = publish.catch(() => {});
-    await publish;
+    try {
+      await publish;
+    } catch (error) {
+      restartServerEngineAfterTrap(error);
+      throw error;
+    }
   }
 
   /**
@@ -1633,6 +1685,20 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+/**
+ * Run one of the object's entry points, starting the engine over if a trap
+ * gets out of it. A trap one of its own catches took has been dealt with
+ * there, and is not dealt with twice.
+ */
+async function restartingOnTrap<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    restartServerEngineAfterTrap(error);
+    throw error;
+  }
 }
 
 interface SocketClose {
