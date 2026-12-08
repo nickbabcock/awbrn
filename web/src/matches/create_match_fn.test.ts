@@ -20,6 +20,15 @@ import { defaultMatchClock, MATCH_NAME_MAX, MAX_STARTING_FUNDS } from "./schemas
  * an id the dev server resolves, which the test runner cannot do, so the two
  * stores the handler would open are opened here. They live on `globalThis`
  * under the keys TanStack Start registers them with.
+ *
+ * Written against TanStack Start 1.169 (start-server-core 1.169.45). It relies
+ * on three of its internals, any of which an upgrade may rename:
+ * - the compiler's split module, `?tss-serverfn-split`;
+ * - the export it generates there, `<name>_createServerFn_handler`;
+ * - the `tanstack-start:event-storage` and
+ *   `tanstack-start:start-storage-context` global stores.
+ * A rename shows up as an import error or "has not registered" from `store`,
+ * not as a failed assertion; fix the test against the new names then.
  */
 interface ContextStore {
   run<T>(store: unknown, callback: () => T): T;

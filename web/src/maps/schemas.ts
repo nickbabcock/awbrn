@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { awbrnMapDocumentSchema } from "./map_document.ts";
+import { requestMapDocumentSchema } from "./map_document.ts";
 import { MAP_SEARCH_MAX_LENGTH } from "./map_catalog.ts";
 import { MAP_ID_LENGTH } from "./map_id.ts";
 import { moderationReasonSchema } from "#/moderation/schemas.ts";
@@ -198,7 +198,7 @@ const mapSaveContentSchema = z.object({
   // The document schema holds every map the site reads, an imported one
   // included, so the board a map maker draws is held to the editor's own
   // smallest size here rather than there.
-  document: awbrnMapDocumentSchema.refine(
+  document: requestMapDocumentSchema.refine(
     (document) => document.width >= MAP_EDITOR_MIN_SIZE && document.height >= MAP_EDITOR_MIN_SIZE,
     { message: `a board is at least ${MAP_EDITOR_MIN_SIZE} tiles on a side` },
   ),

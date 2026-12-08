@@ -25,10 +25,11 @@ import type {
   MapSaveResult,
   MapTag,
 } from "./schemas.ts";
-import { MAP_SAVE_REFUSALS } from "./schemas.ts";
+import { MAP_NAME_MAX, MAP_SAVE_REFUSALS } from "./schemas.ts";
 import { MAP_QUOTA, mapQuotaLimit, mapQuotaReason, type MapQuotaUsage } from "#/content_quotas.ts";
 import { UserFacingError } from "#/user_facing_error.ts";
 import { normalizeCaughtError } from "#/matches/match_protocol.ts";
+import { fitHumanText } from "#/utils/human_text.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -67,6 +68,16 @@ export async function importAwbwMap(sourceMapId: number, requester: string): Pro
 }
 
 /**
+ * The name an AWBW map is listed under. AWBW holds its names to no character
+ * rules, so it is put to the ones an editor's map name meets: what cannot be
+ * shown is dropped and the rest cut to fit. A name with nothing left is
+ * listed by its AWBW number.
+ */
+export function awbwMapName(name: string, sourceMapId: number): string {
+  return fitHumanText(name, MAP_NAME_MAX) || `AWBW map #${sourceMapId}`;
+}
+
+/**
  * Put an AWBW map that is already in hand in the catalog.
  *
  * The map is stored as it stands, so the caller decides where the data comes
@@ -96,7 +107,7 @@ export async function storeAwbwMap(sourceMapId: number, data: AwbwMapData): Prom
     await db.batch([
       db.insert(maps).values({
         id: mapId,
-        name: document.metadata.name,
+        name: awbwMapName(document.metadata.name, sourceMapId),
         author: document.metadata.author,
         currentRevision: 1,
         createdAt: now,

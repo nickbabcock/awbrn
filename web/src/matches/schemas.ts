@@ -48,6 +48,15 @@ const slotIndexSchema = z
 export const joinSlugSchema = z.string().max(64);
 
 /**
+ * A match page's request. A join link too long to be one grants nothing, the
+ * same as a wrong one, rather than taking the page down.
+ */
+export const matchViewRequestSchema = z.object({
+  matchId: matchIdSchema,
+  joinSlug: joinSlugSchema.nullish().catch(null),
+});
+
+/**
  * The COs no seat in the match may take (All).
  *
  * The host sets the list once, when the lobby is opened, and it does not

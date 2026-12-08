@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { userAndMatchKeys } from "#/auth/rate_limit.middleware.ts";
 import { coRoster } from "#/co_roster.ts";
 import { mapCatalogRequestSchema, mapSaveRequestSchema, MAP_NAME_MAX } from "#/maps/schemas.ts";
-import { awbrnMapDocumentSchema } from "#/maps/map_document.ts";
+import { awbrnMapDocumentSchema, requestMapDocumentSchema } from "#/maps/map_document.ts";
+import { awbwMapName } from "#/maps/maps.server.ts";
 import { banUserRequestSchema } from "#/moderation/moderation.functions.ts";
 import {
   defaultMatchClock,
@@ -10,6 +11,8 @@ import {
   matchCreateRequestSchema,
   matchMutationRequestSchema,
   matchSettingsSchema,
+  matchSetupSchema,
+  matchViewRequestSchema,
   matchVoidRequestSchema,
   MATCH_NAME_MAX,
   MAX_MATCH_SEATS,
@@ -129,6 +132,18 @@ describe("lobby changes", () => {
     ).toBe(false);
   });
 
+  it("treats an overlong join link on a match page as no link", () => {
+    expect(
+      matchViewRequestSchema.parse({ matchId: "abcdefghijklm", joinSlug: "s".repeat(65) }),
+    ).toEqual({ matchId: "abcdefghijklm", joinSlug: null });
+    expect(
+      matchViewRequestSchema.parse({ matchId: "abcdefghijklm", joinSlug: "slug" }).joinSlug,
+    ).toBe("slug");
+    expect(matchViewRequestSchema.safeParse({ matchId: "x", joinSlug: "slug" }).success).toBe(
+      false,
+    );
+  });
+
   it("bounds page cursors", () => {
     expect(accepts(matchBrowseRequestSchema, { cursor: "c".repeat(256) })).toBe(true);
     expect(accepts(matchBrowseRequestSchema, { cursor: "c".repeat(257) })).toBe(false);
@@ -191,22 +206,44 @@ describe("a saved map", () => {
 
   it("bounds the document's lists and strings", () => {
     const tile = { position: [0, 0], unit: "Infantry", faction: "OrangeStar", hp: 10 };
-    expect(accepts(awbrnMapDocumentSchema, { ...document, units: [tile] })).toBe(true);
+    expect(accepts(requestMapDocumentSchema, { ...document, units: [tile] })).toBe(true);
     expect(
-      accepts(awbrnMapDocumentSchema, {
+      accepts(requestMapDocumentSchema, {
         ...document,
         units: Array.from({ length: 4097 }, () => tile),
       }),
     ).toBe(false);
     expect(
-      accepts(awbrnMapDocumentSchema, { ...document, units: [{ ...tile, unit: "u".repeat(33) }] }),
+      accepts(requestMapDocumentSchema, {
+        ...document,
+        units: [{ ...tile, unit: "u".repeat(33) }],
+      }),
     ).toBe(false);
     expect(
-      accepts(awbrnMapDocumentSchema, {
+      accepts(requestMapDocumentSchema, {
         ...document,
         metadata: { ...document.metadata, name: "n".repeat(257) },
       }),
     ).toBe(false);
+  });
+
+  it("still reads a stored map and match setup that predate the bounds", () => {
+    const stored = { ...document, metadata: { ...document.metadata, name: "n".repeat(300) } };
+    expect(accepts(awbrnMapDocumentSchema, stored)).toBe(true);
+    expect(
+      accepts(matchSetupSchema, {
+        matchId: "abcdefghijklm",
+        mapId: "abc123def456",
+        revision: 1,
+        map: stored,
+        players: [],
+        fogEnabled: false,
+        startingFunds: 1000,
+        creatorUserId: "user-1",
+        clock: defaultMatchClock,
+      }),
+    ).toBe(true);
+    expect(accepts(mapSaveRequestSchema, { name: "Two Rivers", document: stored })).toBe(false);
   });
 });
 
@@ -223,5 +260,16 @@ describe("the lobby limiter's keys", () => {
     expect(userAndMatchKeys("u1", { matchId: 42 })).toEqual(["user:u1"]);
     expect(userAndMatchKeys("u1", null)).toEqual(["user:u1"]);
     expect(userAndMatchKeys("u1", "text")).toEqual(["user:u1"]);
+  });
+});
+
+describe("an imported AWBW map's name", () => {
+  it("is held to the rules an editor's map name meets", () => {
+    expect(awbwMapName("Burnt out and too tired to dance", 1)).toBe(
+      "Burnt out and too tired to dance",
+    );
+    expect(awbwMapName("Twin \u202EFords\u200B", 1)).toBe("Twin Fords");
+    expect(awbwMapName("x".repeat(300), 1)).toBe("x".repeat(MAP_NAME_MAX));
+    expect(awbwMapName("\u200B\u3164", 162795)).toBe("AWBW map #162795");
   });
 });

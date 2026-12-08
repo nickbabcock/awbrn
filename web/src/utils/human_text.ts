@@ -15,8 +15,15 @@ import { z } from "zod";
  * Display names have their own, narrower rules in `auth/display_name.ts`.
  */
 
-/** The most combining marks one character may carry. */
-export const HUMAN_TEXT_MAX_MARK_RUN = 4;
+/**
+ * The most combining marks one character may carry.
+ *
+ * Tibetan stacks a consonant cluster and its vowel under one letter, and a
+ * real syllable reaches five or six; Zalgo text runs to dozens. Eight leaves
+ * room for every script while a stack stays within its own row. The number
+ * is a judgment, not a standard.
+ */
+export const HUMAN_TEXT_MAX_MARK_RUN = 8;
 
 /** Controls, lone surrogates and private use: nothing a reader can see. */
 const UNSEEN = /[\p{Cc}\p{Cs}\p{Co}]/u;
@@ -28,6 +35,15 @@ const FORMAT = /\p{Cf}/u;
 const JOINERS = new Set(["\u200C", "\u200D"]);
 
 /**
+ * Left-to-right, right-to-left and Arabic letter marks. Text pasted from a
+ * right-to-left page often carries them. They set the direction of the
+ * characters around them and cannot reorder a run the way an override does,
+ * so normalizing drops them rather than refusing text a reader could not
+ * tell apart from valid text.
+ */
+const DIRECTION_MARKS = /[\u200E\u200F\u061C]/gu;
+
+/**
  * Letters and symbols that draw as nothing. Unicode files them with ordinary
  * letters and marks, so the categories above let them through.
  */
@@ -37,28 +53,43 @@ const MARK = /\p{M}/u;
 
 const MARK_RUN = new RegExp(`\\p{M}{${HUMAN_TEXT_MAX_MARK_RUN + 1},}`, "u");
 
-/** Something a reader can see and read: a letter, a digit or an emoji. */
-const READABLE = /[\p{L}\p{N}\p{Extended_Pictographic}]/u;
+/** Something a reader can see and read: a letter, a digit, an emoji or a flag. */
+const READABLE = /[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
 
 const WHITESPACE_RUN = /\s+/gu;
 
-/** The text as it is stored and shown: NFC, trimmed, one space between words. */
-export function normalizeHumanText(raw: string): string {
-  return raw.normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
+/**
+ * The text split into code points, except that a subdivision flag (England,
+ * Scotland, Wales) stays whole: a black flag, tag letters, and a cancel tag.
+ * Tag characters are format characters, and this is the one place they are
+ * kept.
+ */
+const TOKENS = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|[\s\S]/gu;
+
+function tokens(text: string): string[] {
+  return text.match(TOKENS) ?? [];
 }
 
-/** A joiner is only kept between two characters it can join. */
+function isFormat(token: string): boolean {
+  return Array.from(token).length === 1 && FORMAT.test(token);
+}
+
+/** A format character is kept only when it is a joiner between two characters it can join. */
+function isKeptFormat(parts: readonly string[], index: number): boolean {
+  if (!JOINERS.has(parts[index]!)) return false;
+  const joins = (neighbor: string | undefined) =>
+    neighbor !== undefined && neighbor !== " " && !isFormat(neighbor);
+  return joins(parts[index - 1]) && joins(parts[index + 1]);
+}
+
+/** The text as it is stored and shown: NFC, trimmed, one space between words. */
+export function normalizeHumanText(raw: string): string {
+  return raw.normalize("NFC").replace(DIRECTION_MARKS, "").replace(WHITESPACE_RUN, " ").trim();
+}
+
 function hasStrayFormatCharacter(text: string): boolean {
-  const characters = Array.from(text);
-  return characters.some((character, index) => {
-    if (!FORMAT.test(character)) return false;
-    if (!JOINERS.has(character)) return true;
-    const before = characters[index - 1];
-    const after = characters[index + 1];
-    const joins = (neighbor: string | undefined) =>
-      neighbor !== undefined && neighbor !== " " && !FORMAT.test(neighbor);
-    return !joins(before) || !joins(after);
-  });
+  const parts = tokens(text);
+  return parts.some((part, index) => isFormat(part) && !isKeptFormat(parts, index));
 }
 
 export interface HumanTextLimits {
@@ -103,18 +134,29 @@ export function humanTextSchema(limits: HumanTextLimits) {
 
 /**
  * Text a form can start from when it borrows another name, such as a match
- * named after its map: what cannot be shown is dropped and the rest is cut to
- * fit. The result may still be empty, so it is checked like any other entry.
+ * named after its map: what cannot be shown is dropped, joiners that join and
+ * whole flags are kept, and the rest is cut to fit. The result may still be
+ * empty, so it is checked like any other entry.
  */
 export function fitHumanText(raw: string, max: number): string {
-  let fitted = "";
+  const kept: string[] = [];
   let marks = 0;
-  for (const character of normalizeHumanText(raw)) {
-    if (UNSEEN.test(character) || BLANKS.test(character) || FORMAT.test(character)) continue;
-    marks = MARK.test(character) ? marks + 1 : 0;
+  for (const part of tokens(normalizeHumanText(raw))) {
+    if (UNSEEN.test(part) || BLANKS.test(part)) continue;
+    marks = MARK.test(part) ? marks + 1 : 0;
     if (marks > HUMAN_TEXT_MAX_MARK_RUN) continue;
-    if (fitted.length + character.length > max) break;
-    fitted += character;
+    kept.push(part);
   }
-  return normalizeHumanText(fitted);
+  const shown = kept.filter((part, index) => !isFormat(part) || isKeptFormat(kept, index));
+
+  const fitted: string[] = [];
+  let length = 0;
+  for (const part of shown) {
+    if (length + part.length > max) break;
+    fitted.push(part);
+    length += part.length;
+  }
+  // A cut can leave a joiner with nothing after it to join.
+  while (fitted.length > 0 && isFormat(fitted.at(-1)!)) fitted.pop();
+  return normalizeHumanText(fitted.join(""));
 }

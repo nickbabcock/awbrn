@@ -24,12 +24,12 @@ import {
   voidMatch,
 } from "./matches.server";
 import {
-  joinSlugSchema,
   matchBrowseRequestSchema,
   matchCloseRequestSchema,
   matchCreateRequestSchema,
   matchHistoryRequestSchema,
   matchMutationRequestSchema,
+  matchViewRequestSchema,
   matchVoidRequestSchema,
 } from "./schemas";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
@@ -82,7 +82,7 @@ export const listMyCompletedMatchesFn = createServerFn({ method: "GET" })
  */
 export const getMatchFn = createServerFn({ method: "GET" })
   .middleware([sessionMiddleware, optionalActorMiddleware])
-  .validator(z.object({ matchId: matchIdSchema, joinSlug: joinSlugSchema.nullish() }))
+  .validator(matchViewRequestSchema)
   .handler(async ({ data, context }) => {
     return readMatchPage(
       data.matchId,

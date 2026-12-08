@@ -16,6 +16,9 @@ function problem(raw: string, max = 20): string | null {
 describe("normalizeHumanText", () => {
   it("composes, trims, and keeps one space between words", () => {
     expect(normalizeHumanText("  Cafe\u0301 \t\n  Duel  ")).toBe("Caf\u00e9 Duel");
+    // Direction marks set no order a reader could be misled by, so they go.
+    expect(normalizeHumanText("\u05E7\u05E8\u05D1\u200F 2")).toBe("\u05E7\u05E8\u05D1 2");
+    expect(normalizeHumanText("\u061C\u0645\u0639\u200E")).toBe("\u0645\u0639");
     // JavaScript counts a byte order mark as whitespace.
     expect(normalizeHumanText("Du\uFEFFel")).toBe("Du el");
   });
@@ -33,8 +36,18 @@ describe("humanTextProblem", () => {
     ["a keycap", "Round 1\uFE0F\u20E3"],
     ["a Persian word with a non-joiner", "\u0645\u06cc\u200C\u062e\u0648\u0627\u0647\u0645"],
     ["digits only", "1v1"],
+    ["a flag", "\u{1F1FA}\u{1F1F8}"],
+    ["flags only", "\u{1F1EF}\u{1F1F5}\u{1F1F0}\u{1F1F7}"],
+    [
+      "subdivision flags",
+      "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} vs \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    ],
+    ["a Tibetan stack", "\u0F56\u0FB7\u0FB2\u0F71\u0F74\u0F7E"],
+    ["another Tibetan stack", "\u0F40\u0FB5\u0FA8\u0FB1\u0F71\u0F7E"],
+    ["Hebrew with a right-to-left mark", "\u05E7\u05E8\u05D1\u200F 2"],
   ])("accepts %s", (_, name) => {
-    expect(problem(name)).toBeNull();
+    // A subdivision flag is 14 UTF-16 units, so these are checked at 80.
+    expect(problem(name, 80)).toBeNull();
   });
 
   it.each([
@@ -48,13 +61,16 @@ describe("humanTextProblem", () => {
     ["a Hangul filler", "\u3164"],
     ["a braille blank", "Duel \u2800"],
     ["a tag character", "Duel \u{E0041}"],
+    ["tags with no cancel tag", "Duel \u{1F3F4}\u{E0067}\u{E0062}"],
+    ["tags after something other than a black flag", "Duel x\u{E0067}\u{E0062}\u{E007F}"],
   ])("refuses %s", (_, name) => {
     expect(problem(name)).toBe("Remove the hidden or control characters");
   });
 
   it("refuses a combining mark stack and keeps a short one", () => {
-    // No precomposed letter takes these, so NFC leaves every mark in place.
-    const marks = (count: number) => "x" + "\u0301\u0302\u0303\u0304\u0305\u0306".slice(0, count);
+    // No precomposed letter takes this mark, and one mark repeated is not
+    // reordered, so NFC leaves every one in place.
+    const marks = (count: number) => "x" + "\u0350".repeat(count);
     expect(problem(marks(HUMAN_TEXT_MAX_MARK_RUN))).toBeNull();
     expect(problem(marks(HUMAN_TEXT_MAX_MARK_RUN + 1))).toBe(
       "Too many accent marks on one character",
@@ -96,10 +112,26 @@ describe("fitHumanText", () => {
   it("drops what cannot be shown and cuts to fit", () => {
     expect(fitHumanText("Twin\u202E Fords\u200B", 80)).toBe("Twin Fords");
     expect(fitHumanText("Burnt out and too tired to dance", 10)).toBe("Burnt out");
-    expect(fitHumanText("x\u0301\u0302\u0303\u0304\u0305\u0306", 80)).toBe(
-      "x\u0301\u0302\u0303\u0304",
+    // One mark repeated: NFC neither composes nor reorders it.
+    expect(fitHumanText(`x${"\u0350".repeat(10)}`, 80)).toBe(
+      `x${"\u0350".repeat(HUMAN_TEXT_MAX_MARK_RUN)}`,
     );
     expect(fitHumanText("\u{1F389}\u{1F389}", 3)).toBe("\u{1F389}");
+  });
+
+  it("keeps joiners that join and flags whole", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467} Family Feud";
+    expect(fitHumanText(family, 80)).toBe(family);
+    const persian = "\u0645\u06cc\u200C\u062e\u0648\u0627\u0647\u0645";
+    expect(fitHumanText(persian, 80)).toBe(persian);
+    const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    expect(fitHumanText(`${england} Derby`, 80)).toBe(`${england} Derby`);
+    // A flag is kept whole or not at all.
+    expect(fitHumanText(`ab${england}`, 10)).toBe("ab");
+    // A cut never leaves a joiner with nothing after it.
+    expect(fitHumanText("ab\u{1F468}\u200D\u{1F469}", 5)).toBe("ab\u{1F468}");
+    // Stray format characters still go.
+    expect(fitHumanText("\u200DDuel\u2060", 80)).toBe("Duel");
   });
 
   it("gives a name the checks accept", () => {
