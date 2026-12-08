@@ -56,6 +56,20 @@ const CONFIRMATION_WINDOW_MS = 24 * 60 * 60 * 1000;
  */
 const REMATCH_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The ongoing matches in a seek's pool that its player is in, for a query
+ * that names the seek `s`. This is the count `loadCandidateWindow` holds
+ * against the cap.
+ */
+const ONGOING_IN_POOL = `
+  SELECT COUNT(*)
+  FROM match_participants mp
+  JOIN matches m ON m.id = mp.matchId
+  WHERE mp.userId = s.userId
+    AND m.pool = s.pool
+    AND m.phase IN ('pending', 'starting', 'active')
+`;
+
 type SeekColumns = typeof seeks.$inferSelect;
 type RatingColumns = typeof ratings.$inferSelect;
 type PairingColumns = typeof pairings.$inferSelect;
@@ -438,6 +452,11 @@ export async function runMatchmakingPass(
       clock: defaultMatchClock,
     });
 
+    // The guard checks again, at the moment of writing, what the pass read
+    // before it: the season is still under way, both seeks are the ones it
+    // read, each seeker is still below their cap, and the pair may meet.
+    // Another pass may have written in between, and each player's cap must
+    // hold whatever wrote first.
     const results = await database.batch([
       database
         .prepare(`
@@ -447,9 +466,16 @@ export async function runMatchmakingPass(
           )
           SELECT ?, ?, 'pending', ?, ?, ?, 2, 1, NULL, ?, ?, ?, ?, ?
           WHERE EXISTS (
-            SELECT 1 FROM seeks WHERE userId = ? AND pool = ? AND generation = ?
+            SELECT 1 FROM seasons
+            WHERE number = ? AND startsAt <= ? AND endsAt > ?
           ) AND EXISTS (
-            SELECT 1 FROM seeks WHERE userId = ? AND pool = ? AND generation = ?
+            SELECT 1 FROM seeks s
+            WHERE s.userId = ? AND s.pool = ? AND s.generation = ?
+              AND (${ONGOING_IN_POOL}) < s.maxActiveMatches
+          ) AND EXISTS (
+            SELECT 1 FROM seeks s
+            WHERE s.userId = ? AND s.pool = ? AND s.generation = ?
+              AND (${ONGOING_IN_POOL}) < s.maxActiveMatches
           ) AND NOT EXISTS (
             SELECT 1
             FROM pairings p
@@ -475,6 +501,9 @@ export async function runMatchmakingPass(
           Math.floor(now.getTime() / 1000),
           pool,
           season,
+          season,
+          Math.floor(now.getTime() / 1000),
+          Math.floor(now.getTime() / 1000),
           selectedPair.first.userId,
           pool,
           selectedPair.first.generation,
