@@ -45,10 +45,15 @@ const CONFIRMATION_WINDOW_MS = 24 * 60 * 60 * 1000;
  * lasts longer than it ends the wait, and two players who finish a long one
  * can be paired again straight away.
  *
+ * A day breaks the loop of pairing, resigning and pairing again without
+ * capping a small pool much: two regulars can still meet once a day. Each
+ * pair still meets at most once per cooldown, so a longer one costs a small
+ * pool real games. It is one number to change once the pool is known.
+ *
  * Only pairings that both players confirmed count. A pairing that was
  * declined or left to expire never reached the board.
  */
-const REMATCH_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+const REMATCH_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 type SeekColumns = typeof seeks.$inferSelect;
 type RatingColumns = typeof ratings.$inferSelect;
@@ -66,6 +71,8 @@ interface CandidateRow extends RawRow<
 }
 
 type PairRow = RawRow<PairingColumns, "userOneId" | "userTwoId">;
+
+type CooldownRow = RawRow<PairingColumns, "userOneId" | "userTwoId" | "createdAt">;
 
 type RankedMapRow = RawRow<typeof rankedMaps.$inferSelect, "mapId" | "revision">;
 
@@ -271,23 +278,24 @@ export async function updateRankedConfirmation(
   }
 }
 
-/** Run one bounded pairing pass for one pool and season. */
-export async function runMatchmakingPass(
+/**
+ * The window of seeks one pass pairs from: the oldest that can take another
+ * match.
+ *
+ * A seek whose player is already at their cap cannot be paired, so letting it
+ * hold a place in the window would only push a newer seek out. Seeks stay
+ * when their player fills up, so a pool whose oldest seeks were all full
+ * would otherwise stop pairing anyone new.
+ *
+ * The counts come from the pool's ongoing matches rather than from each
+ * seeker's history, so a pass that walks past many full seeks costs what the
+ * live matches cost and not what every finished one does.
+ */
+async function loadCandidateWindow(
   database: D1Database,
   pool: RankedPool,
-  season: number,
-  now = new Date(),
-): Promise<number> {
-  // The window is taken over the seeks which can take another match. A seek
-  // whose player is already at their cap cannot be paired this pass, so
-  // letting it hold a place in the window would only push a newer seek out.
-  // Seeks stay when their player fills up, so a pool whose oldest seeks were
-  // all full would otherwise stop pairing anyone new.
-  //
-  // The counts come from the pool's ongoing matches rather than from each
-  // seeker's history, so a pass that walks past many full seeks costs what
-  // the live matches cost and not what every finished one does.
-  const candidateResult = await database
+): Promise<MatchmakingCandidate[]> {
+  const result = await database
     .prepare(`
       WITH ongoing AS (
         SELECT mp.userId, COUNT(*) AS activeMatches
@@ -318,7 +326,7 @@ export async function runMatchmakingPass(
     .bind(pool, CANDIDATE_LIMIT)
     .all<CandidateRow>();
 
-  const candidates: MatchmakingCandidate[] = candidateResult.results.map((row) => ({
+  return result.results.map((row) => ({
     userId: row.userId,
     pool: row.pool,
     generation: row.generation,
@@ -328,6 +336,41 @@ export async function runMatchmakingPass(
     rating: row.rating ?? INITIAL_RATING,
     deviation: row.deviation ?? INITIAL_DEVIATION,
   }));
+}
+
+/**
+ * The confirmed pairings made after `startsAt` between two seekers in the
+ * window: the pairs still cooling down from their last match.
+ */
+async function loadCooldownPairs(
+  database: D1Database,
+  pool: RankedPool,
+  candidates: readonly MatchmakingCandidate[],
+  startsAt: number,
+): Promise<CooldownRow[]> {
+  const result = await database
+    .prepare(`
+      SELECT p.userOneId, p.userTwoId, p.createdAt
+      FROM pairings p
+      WHERE p.pool = ?1
+        AND p.userOneId IN (SELECT value FROM json_each(?2))
+        AND p.userTwoId IN (SELECT value FROM json_each(?2))
+        AND p.createdAt > ?3
+        AND p.status = 'confirmed'
+    `)
+    .bind(pool, JSON.stringify(candidates.map((candidate) => candidate.userId)), startsAt)
+    .all<CooldownRow>();
+  return result.results;
+}
+
+/** Run one bounded pairing pass for one pool and season. */
+export async function runMatchmakingPass(
+  database: D1Database,
+  pool: RankedPool,
+  season: number,
+  now = new Date(),
+): Promise<number> {
+  const candidates = await loadCandidateWindow(database, pool);
   if (candidates.length < 2) return 0;
 
   const activeResult = await database
@@ -340,22 +383,11 @@ export async function runMatchmakingPass(
     .bind(pool)
     .all<PairRow>();
   const cooldownStartsAt = Math.floor((now.getTime() - REMATCH_COOLDOWN_MS) / 1000);
-  const cooldownResult = await database
-    .prepare(`
-      SELECT p.userOneId, p.userTwoId
-      FROM pairings p
-      WHERE p.pool = ?1
-        AND p.userOneId IN (SELECT value FROM json_each(?2))
-        AND p.userTwoId IN (SELECT value FROM json_each(?2))
-        AND p.createdAt > ?3
-        AND p.status = 'confirmed'
-    `)
-    .bind(pool, JSON.stringify(candidates.map((candidate) => candidate.userId)), cooldownStartsAt)
-    .all<PairRow>();
+  const cooldownPairs = await loadCooldownPairs(database, pool, candidates, cooldownStartsAt);
   // The pairs that cannot meet this pass: those with a match under way, and
   // those still cooling down from their last one.
   const unavailablePairs = new Set(
-    [...activeResult.results, ...cooldownResult.results].map((row) =>
+    [...activeResult.results, ...cooldownPairs].map((row) =>
       userPairKey(row.userOneId, row.userTwoId),
     ),
   );
@@ -572,6 +604,30 @@ export async function nextPairingDeadline(
     .bind(pool, season)
     .first<{ deadlineAt: RawCol<PairingColumns, "deadlineAt"> | null }>();
   return row?.deadlineAt == null ? null : row.deadlineAt * 1000;
+}
+
+/**
+ * When the first cooldown between two seekers in the window runs out.
+ *
+ * The other things that keep a pair apart end with an event that wakes the
+ * matchmaker (a match that ends, a seek, a refusal) or already have an alarm
+ * (a confirmation deadline, a seek that widens). A cooldown ends only
+ * because time passes. Without an alarm for it, two players who are the only
+ * ones seeking would wait for some unrelated event long after their cooldown
+ * had run out.
+ */
+export async function nextRematch(
+  database: D1Database,
+  pool: RankedPool,
+  now = new Date(),
+): Promise<number | null> {
+  const candidates = await loadCandidateWindow(database, pool);
+  if (candidates.length < 2) return null;
+  const startsAt = Math.floor((now.getTime() - REMATCH_COOLDOWN_MS) / 1000);
+  const cooling = await loadCooldownPairs(database, pool, candidates, startsAt);
+  if (cooling.length === 0) return null;
+  const earliest = Math.min(...cooling.map((row) => row.createdAt));
+  return earliest * 1000 + REMATCH_COOLDOWN_MS;
 }
 
 /** The next complete-hour boundary that widens a seek which is still limited. */
