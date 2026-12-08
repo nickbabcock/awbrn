@@ -81,7 +81,8 @@ the build with `wrangler dev` at `http://localhost:4173`, with the local D1 and
 production build sign in at a loopback `AUTH_URL` over plain http. The flag is
 refused with any other address and the secret is checked as in production.
 Never set it in `wrangler.jsonc` or on a deployed Worker. `vite preview` can't
-change `AUTH_URL`, so it would fail every page.
+change `AUTH_URL`, so it would fail every page. Open the preview at
+`http://localhost:4173`, not `127.0.0.1`: auth trusts only that exact origin.
 
 ## Rollback and backups
 
