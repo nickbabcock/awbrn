@@ -103,7 +103,7 @@ export function MapVisibilityKey({
       description={
         isHidden
           ? "The map returns to the catalog, to search, and to its own page."
-          : "The map leaves the catalog, search, and its own page. Matches already on it keep playing."
+          : 'The map leaves the catalog, search, and its own page. Matches already on it keep playing and call it "Hidden map", though a match named after the map keeps its name.'
       }
       isDestructive={!isHidden}
       label={isHidden ? "Put back in the catalog" : "Hide from the catalog"}
