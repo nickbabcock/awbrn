@@ -25,6 +25,7 @@ import type {
   MapTag,
 } from "./schemas.ts";
 import { MAP_SAVE_REFUSALS } from "./schemas.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -55,7 +56,7 @@ const db = drizzle(env.DB, {
 
 export async function importAwbwMap(sourceMapId: number): Promise<MapRef> {
   if (!Number.isSafeInteger(sourceMapId) || sourceMapId <= 0)
-    throw new Error("Invalid AWBW map id");
+    throw new UserFacingError("Invalid AWBW map id");
   const existing = await findAwbwMap(sourceMapId);
   if (existing) return existing;
 
@@ -137,7 +138,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       canonicalizeMapDocument({ ...request.document, metadata: { ...request.document.metadata } }),
     );
   } catch (cause) {
-    throw new Error(
+    throw new UserFacingError(
       MAP_SAVE_REFUSALS.board + (cause instanceof Error ? cause.message : String(cause)),
     );
   }
@@ -181,10 +182,10 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
     .from(maps)
     .where(eq(maps.id, request.mapId))
     .get();
-  if (!held) throw new Error(MAP_SAVE_REFUSALS.missing);
-  if (mapEditGrant(held, actor) === null) throw new Error(MAP_SAVE_REFUSALS.forbidden);
+  if (!held) throw new UserFacingError(MAP_SAVE_REFUSALS.missing);
+  if (mapEditGrant(held, actor) === null) throw new UserFacingError(MAP_SAVE_REFUSALS.forbidden);
   if (held.currentRevision !== request.expectedRevision || held.name !== request.expectedName) {
-    throw new Error(MAP_SAVE_REFUSALS.changed);
+    throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
   }
 
   const sameBoard = await db
@@ -211,7 +212,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       )
       .run();
     if (updated.meta.changes !== 1) {
-      throw new Error(MAP_SAVE_REFUSALS.changed);
+      throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
     }
     return { mapId: request.mapId, revision: sameBoard.revision, written: false };
   }
@@ -277,7 +278,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
   ]);
 
   if (updateResult.meta.changes !== 1) {
-    throw new Error(MAP_SAVE_REFUSALS.changed);
+    throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
   }
 
   return { mapId: request.mapId, revision, written: true };
@@ -419,7 +420,7 @@ export async function loadMapRevision({ mapId, revision }: MapRef) {
     .innerJoin(maps, eq(maps.id, mapRevisions.mapId))
     .where(and(eq(mapRevisions.mapId, mapId), eq(mapRevisions.revision, revision)))
     .get();
-  if (!row) throw new Error("Map revision not found");
+  if (!row) throw new UserFacingError("Map revision not found");
   const object = await env.CONTENT.get(contentKey(row.contentHash));
   if (!object) throw new Error("Map content not found");
   const content = (await object.json()) as Record<string, unknown>;
@@ -660,7 +661,7 @@ export async function setMapRevisionRank(
     .innerJoin(maps, eq(maps.id, mapRevisions.mapId))
     .where(and(eq(mapRevisions.mapId, mapId), eq(mapRevisions.revision, revision)))
     .get();
-  if (!before) throw new Error("Map revision not found");
+  if (!before) throw new UserFacingError("Map revision not found");
 
   if (mapRankGrant({ authorUserId: before.authorUserId }, moderator.actor) === null) {
     throw new Response("Forbidden", { status: 403 });
@@ -706,12 +707,12 @@ export async function setMapTags(input: SetMapTagsInput): Promise<MapTag[]> {
     .from(maps)
     .where(eq(maps.id, mapId))
     .get();
-  if (!map) throw new Error("Map not found");
+  if (!map) throw new UserFacingError("Map not found");
 
   const grant = mapTagGrant(map, actor);
   if (grant === null) throw new Response("Forbidden", { status: 403 });
   if (grant === "moderator" && reason === undefined) {
-    throw new Error("a moderator tagging a map they do not own must give a reason");
+    throw new UserFacingError("a moderator tagging a map they do not own must give a reason");
   }
 
   const before = sortMapTags(
