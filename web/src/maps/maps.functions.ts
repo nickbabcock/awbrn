@@ -28,6 +28,7 @@ import {
   setMapTags,
 } from "./maps.server.ts";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
+import { refusingReasons } from "#/moderation/schemas.ts";
 
 /**
  * One map revision, with the faction each of its seats starts with.
@@ -101,7 +102,7 @@ export const importAwbwMapFn = createServerFn({ method: "POST" })
  */
 export const setMapRankFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ map: ["rank"] })])
-  .validator(mapRankUpdateSchema)
+  .validator(refusingReasons(mapRankUpdateSchema))
   .handler(async ({ data, context }) => {
     await setMapRevisionRank(data.map, data.rank, {
       actor: context.actor,
@@ -118,7 +119,7 @@ export const setMapRankFn = createServerFn({ method: "POST" })
  */
 export const setMapHiddenFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ map: ["edit-any"] })])
-  .validator(mapVisibilityUpdateSchema)
+  .validator(refusingReasons(mapVisibilityUpdateSchema))
   .handler(async ({ data, context }) =>
     setMapHidden({
       mapId: data.mapId,
@@ -137,7 +138,7 @@ export const setMapHiddenFn = createServerFn({ method: "POST" })
  */
 export const setMapTagsFn = createServerFn({ method: "POST" })
   .middleware([actorMiddleware])
-  .validator(mapTagsUpdateSchema)
+  .validator(refusingReasons(mapTagsUpdateSchema))
   .handler(async ({ data, context }) => {
     return {
       tags: await setMapTags({

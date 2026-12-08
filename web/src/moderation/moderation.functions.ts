@@ -20,6 +20,8 @@ import {
   moderationPlayerLookupSchema,
   moderationPlayerRequestSchema,
   moderationReasonSchema,
+  publicModerationReasonSchema,
+  refusingReasons,
 } from "./schemas.ts";
 
 /**
@@ -86,7 +88,7 @@ export const getPlayerForModerationFn = createServerFn({ method: "GET" })
  */
 export const setUserRoleFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["set-role"] })])
-  .validator(userRoleUpdateSchema)
+  .validator(refusingReasons(userRoleUpdateSchema))
   .handler(async ({ data, context }) => {
     requireMayGrant(context.actor, data.role);
     await requireOutranks(context.actor, data.userId);
@@ -108,7 +110,7 @@ export const setUserRoleFn = createServerFn({ method: "POST" })
 export const banUserRequestSchema = z.object({
   userId: z.string().min(1),
   /** What the user is told when they are turned away. */
-  publicReason: z.string().trim().min(3).max(200),
+  publicReason: publicModerationReasonSchema,
   /** Why the moderator acted, for the record. */
   reason: moderationReasonSchema,
   /** Seconds the ban holds. Left out, it does not expire. */
@@ -117,7 +119,7 @@ export const banUserRequestSchema = z.object({
 
 export const banUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
-  .validator(banUserRequestSchema)
+  .validator(refusingReasons(banUserRequestSchema))
   .handler(async ({ data, context }) => {
     await requireOutranks(context.actor, data.userId);
     await adminApi().banUser({
@@ -141,7 +143,9 @@ export const banUserFn = createServerFn({ method: "POST" })
 
 export const unbanUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
-  .validator(z.object({ userId: z.string().min(1), reason: moderationReasonSchema }))
+  .validator(
+    refusingReasons(z.object({ userId: z.string().min(1), reason: moderationReasonSchema })),
+  )
   .handler(async ({ data, context }) => {
     await requireOutranks(context.actor, data.userId);
     await adminApi().unbanUser({

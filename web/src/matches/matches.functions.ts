@@ -30,6 +30,7 @@ import {
 } from "./schemas";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
+import { refusingReasons } from "#/moderation/schemas.ts";
 
 export const listMatchesFn = createServerFn({ method: "GET" })
   .validator(matchBrowseRequestSchema)
@@ -155,7 +156,7 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
  */
 export const voidMatchFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ match: ["void"] })])
-  .validator(matchVoidRequestSchema)
+  .validator(refusingReasons(matchVoidRequestSchema))
   .handler(async ({ data, context }) => {
     const result = await voidMatch({
       matchId: data.matchId,
@@ -175,7 +176,7 @@ export const voidMatchFn = createServerFn({ method: "POST" })
  */
 export const closeLobbyFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ match: ["void"] })])
-  .validator(matchCloseRequestSchema)
+  .validator(refusingReasons(matchCloseRequestSchema))
   .handler(async ({ data, context }) => {
     const result = await closeLobby({
       matchId: data.matchId,
