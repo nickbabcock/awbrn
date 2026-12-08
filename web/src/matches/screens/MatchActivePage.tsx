@@ -2,7 +2,6 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { Grid } from "@astryxdesign/core/Grid";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import {
@@ -45,9 +44,10 @@ import type {
   InitialBoardMessage,
   MatchClockMessage,
   MatchSocketStop,
-  MatchWebSocketStatus,
 } from "#/matches/match_protocol.ts";
 import { previousTurnStart } from "#/matches/match_review.ts";
+import type { SocketStatus } from "#/sockets/socket_machine.ts";
+import { useNewVersionSaidHere } from "#/sockets/use_reconnecting_socket.ts";
 import { useShallow } from "zustand/react/shallow";
 import type { MatchSession } from "#/matches/match_session.ts";
 import type { Viewer } from "#/matches/components/transition_summary.ts";
@@ -155,6 +155,7 @@ import {
   InkIconKey,
   MatchFrame,
   MatchNotice,
+  NewVersionNotice,
   ReconnectKey,
   SignInKey,
   TryAgainKey,
@@ -935,7 +936,7 @@ function ActiveMatchScreen({
   reviewError: string | null;
   runner: GameRunner;
   spectatorFogActive: boolean | null;
-  status: MatchWebSocketStatus;
+  status: SocketStatus;
   /** Why this tab's connection stopped for good, if it has. */
   stopped: MatchSocketStop | null;
   turnReadiness: ReturnType<typeof useGameStore.getState>["turnReadiness"];
@@ -965,6 +966,8 @@ function ActiveMatchScreen({
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameActions().setProductionOptions;
   const isPhone = useMediaQuery(PHONE_QUERY);
+  // Heard by this match's socket or the player's own, and said here alone.
+  const isNewVersionOut = useNewVersionSaidHere();
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
   const isFullscreenEnabled = useFullscreenEnabled();
   const tableRef = useRef<HTMLDivElement>(null);
@@ -1214,20 +1217,7 @@ function ActiveMatchScreen({
           title="The match is open elsewhere"
         />
       ) : null}
-      {stopped === "stale" ? (
-        <MatchNotice
-          action={
-            <Button
-              icon={<Icon icon={IconRefresh} />}
-              label="Reload"
-              onClick={() => window.location.reload()}
-              variant="on-ink"
-            />
-          }
-          description="Reload the page to keep playing."
-          title="A new version is available"
-        />
-      ) : null}
+      {isNewVersionOut ? <NewVersionNotice /> : null}
       {stopped === "failed" ? (
         <MatchNotice
           action={<TryAgainKey onPress={reconnect} />}
@@ -1276,6 +1266,7 @@ function ActiveMatchScreen({
     connection === "signedOut" ||
     connection === "refused" ||
     stopped !== null ||
+    isNewVersionOut ||
     boardError !== null ||
     matchError !== null ||
     reviewError !== null;

@@ -6,6 +6,7 @@ import migrations from "../../drizzle/player/migrations";
 import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
+import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
   readVapidKeys,
   sendWebPush,
@@ -23,6 +24,8 @@ import {
 interface PlayerSocketAttachment {
   /** Whether the tab holding this socket is the one the player is looking at. */
   visible: boolean;
+  /** The build that accepted the socket, or `null` for one from before builds were kept. */
+  buildId: string | null;
 }
 
 const IDENTITY_KEY = "identity";
@@ -54,6 +57,8 @@ const MAX_PUSH_RETRY_MS = 60 * 60_000;
  */
 export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   private readonly db: DrizzleSqliteDODatabase;
+  /** The build this host runs, which a page has to match to be answered. */
+  private buildId = BUILD_ID;
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -61,6 +66,22 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
     });
+    this.closeStaleSockets();
+  }
+
+  /**
+   * A tab holds its socket for days, and the object sleeps through a deploy
+   * meanwhile: a socket accepted by another build wakes here, and is told to
+   * reload before it hears anything in this build's shape.
+   */
+  private closeStaleSockets(): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.isStale(ws)) closeStale(ws);
+    }
+  }
+
+  private isStale(ws: WebSocket): boolean {
+    return !isSameBuild(this.buildId, readAttachment(ws).buildId);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -91,9 +112,19 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       throw response;
     }
 
+    return this.handleWebSocketUpgrade(request);
+  }
+
+  private handleWebSocketUpgrade(request: Request): Response {
+    const stale = staleUpgrade(this.buildId, request);
+    if (stale !== null) return stale;
+
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ visible: true } satisfies PlayerSocketAttachment);
+    server.serializeAttachment({
+      visible: true,
+      buildId: this.buildId,
+    } satisfies PlayerSocketAttachment);
     // A ping is answered without waking this object, so a tab may hold the
     // socket open for days at no cost.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -103,6 +134,10 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.isStale(ws)) {
+      closeStale(ws);
+      return;
+    }
     let parsed: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -115,7 +150,10 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     if (client === null) {
       return;
     }
-    ws.serializeAttachment({ visible: client.visible } satisfies PlayerSocketAttachment);
+    ws.serializeAttachment({
+      ...readAttachment(ws),
+      visible: client.visible,
+    } satisfies PlayerSocketAttachment);
   }
 
   async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
@@ -322,7 +360,7 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   private broadcast(message: PlayerSocketMessage): void {
-    for (const socket of this.ctx.getWebSockets()) {
+    for (const socket of this.currentSockets()) {
       try {
         sendJson(socket, message);
       } catch {
@@ -333,10 +371,15 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
 
   /** True while at least one of the player's tabs is in front of them. */
   private hasVisibleTab(): boolean {
-    return this.ctx.getWebSockets().some((socket) => {
-      const attachment = socket.deserializeAttachment() as PlayerSocketAttachment | null;
-      return attachment?.visible === true;
-    });
+    return this.currentSockets().some((socket) => readAttachment(socket).visible);
+  }
+
+  /**
+   * The tabs that hear this build. One of another build is still listed for
+   * a moment after the sweep on waking closed it, and hears nothing more.
+   */
+  private currentSockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => !this.isStale(ws));
   }
 
   /**
@@ -364,6 +407,14 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   private vapidKeys(): VapidKeys | null {
     return readVapidKeys(this.env as VapidEnvironment);
   }
+}
+
+function readAttachment(ws: WebSocket): PlayerSocketAttachment {
+  const value = ws.deserializeAttachment() as Partial<PlayerSocketAttachment> | null;
+  return {
+    visible: value?.visible === true,
+    buildId: typeof value?.buildId === "string" ? value.buildId : null,
+  };
 }
 
 function sendJson(ws: WebSocket, message: PlayerSocketMessage): void {

@@ -9,8 +9,22 @@ import { mapScreenshotKey } from "./map_screenshot.ts";
 import { mapRevisions, maps, user } from "#/db/global.ts";
 import { MAP_CATALOG_PAGE_SIZE } from "./map_catalog.ts";
 import type { AwbrnMapDocument } from "./map_document.ts";
-import { listCatalogMaps, loadMapRevision, mapQuotaNotice, saveEditedMap } from "./maps.server.ts";
-import { MAP_SAVE_REFUSALS, mapSaveRequestSchema, type MapRank } from "./schemas.ts";
+import { pageSafeError } from "#/server_error_middleware.ts";
+import { SERVER_FAILURE_MESSAGE, UserFacingError } from "#/user_facing_error.ts";
+import { saveFailure } from "./map_editor.ts";
+import {
+  boardRefusal,
+  listCatalogMaps,
+  loadMapRevision,
+  mapQuotaNotice,
+  saveEditedMap,
+} from "./maps.server.ts";
+import {
+  MAP_SAVE_REFUSALS,
+  mapSaveRequestSchema,
+  parseMapSaveRequest,
+  type MapRank,
+} from "./schemas.ts";
 
 const db = drizzle(env.DB);
 
@@ -411,7 +425,15 @@ describe("map quotas", () => {
       await expect(mapQuotaNotice(userId, true)).resolves.toBe(totalReason);
       await expect(mapQuotaNotice(userId, false)).resolves.toBeNull();
 
-      await expect(create(actor, woodAt(2))).rejects.toThrow(refusal(totalReason));
+      const refused = await create(actor, woodAt(2)).catch((error: unknown) => error);
+      expect(refused).toEqual(new UserFacingError(refusal(totalReason)));
+      // The server function's error guard passes it on, and the editor reads it.
+      const shown = pageSafeError(
+        refused,
+        new Request("https://awbrn.test/_serverFn/save"),
+        "saveMapFn",
+      );
+      expect(saveFailure(shown)).toEqual({ kind: "limit", reason: totalReason });
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
       // Refused before the pictures were drawn, so nothing reached the bucket.
       await expect(drawn(woodAt(2))).resolves.toBe(false);
@@ -472,6 +494,24 @@ describe("map quotas", () => {
     }
   });
 
+  it("asks for another try when a new map is not written for any other reason", async () => {
+    serveAssets();
+    // An account with no row: the write selects its map from the account, so
+    // nothing lands, and the account holds no maps to be over its quota.
+    const actor = actorFromRole(`map-quota-gone-${crypto.randomUUID()}`, "user");
+    try {
+      const failed = await create(actor, woodAt(5)).catch((error: unknown) => error);
+      const shown = pageSafeError(
+        failed,
+        new Request("https://awbrn.test/_serverFn/save"),
+        "saveMapFn",
+      );
+      expect(shown).toEqual(new UserFacingError("the map could not be saved; try again"));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("lets one of two new maps sent at once take the last place", async () => {
     serveAssets();
     const { userId, actor } = await author("map-quota-race");
@@ -487,7 +527,7 @@ describe("map quotas", () => {
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       for (const result of results) {
         if (result.status === "rejected")
-          expect(result.reason).toEqual(new Error(refusal(totalReason)));
+          expect(result.reason).toEqual(new UserFacingError(refusal(totalReason)));
       }
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
     } finally {
@@ -512,11 +552,68 @@ describe("map quotas", () => {
 
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       const rejected = results.find((result) => result.status === "rejected");
-      expect(rejected?.reason).toEqual(new Error(refusal(revisionsReason)));
+      expect(rejected?.reason).toEqual(new UserFacingError(refusal(revisionsReason)));
     } finally {
       vi.restoreAllMocks();
       await db.delete(maps).where(eq(maps.authorUserId, userId));
       await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+});
+
+describe("refusing a saved board", () => {
+  const request = new Request("https://awbrn.test/_serverFn/save");
+  const actor = actorFromRole("map-refusal", "user");
+
+  /** What the editor makes of a failure once the server function's guard has passed it on. */
+  function seenByEditor(error: unknown) {
+    return saveFailure(pageSafeError(error, request, "saveMapFn"));
+  }
+
+  it("tells the editor why the request schema turned the board down", () => {
+    const tiny = { ...draft(), width: 2, height: 2, terrain: [1, 1, 1, 1] };
+    let refusal: unknown;
+    try {
+      parseMapSaveRequest({ name: "Tiny", document: tiny });
+    } catch (error) {
+      refusal = error;
+    }
+
+    expect(seenByEditor(refusal)).toEqual({
+      kind: "refused",
+      reason: "a board is at least 5 tiles on a side",
+    });
+  });
+
+  it("tells the editor why the engine turned the board down", async () => {
+    const stranger = {
+      ...draft(),
+      units: [{ position: [0, 0], unit: "Zeppelin", faction: "OS", hp: 10 }],
+    };
+    const refusal = await saveEditedMap(
+      mapSaveRequestSchema.parse({ name: "Stranger", document: stranger }),
+      actor,
+    ).catch((error: unknown) => error);
+
+    expect(seenByEditor(refusal)).toEqual({
+      kind: "refused",
+      reason: "invalid map: unknown unit kind 'Zeppelin'",
+    });
+  });
+
+  it("keeps an engine crash from reading as a refused board, and logs it", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const crash = new WebAssembly.RuntimeError("unreachable");
+
+      expect(boardRefusal(crash)).toBeNull();
+      expect(boardRefusal(new Error("D1_ERROR: no such table: maps"))).toBeNull();
+      const shown = pageSafeError(crash, request, "saveMapFn");
+      expect(shown).toEqual(new Error(SERVER_FAILURE_MESSAGE));
+      expect(saveFailure(shown)).toEqual({ kind: "failed" });
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });

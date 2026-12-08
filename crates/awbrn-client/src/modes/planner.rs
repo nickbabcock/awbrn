@@ -46,7 +46,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub use board::{EditOutcome, EditRefused, PlannerBoard, PlannerEdit, PlannerLuck};
 
 use crate::core::coords::{TILE_SIZE, position_to_world_translation};
-use crate::core::{AppState, DrawLayer, GameMode, VisualFootprint};
+use crate::core::{AppState, DrawLayer, VisualFootprint};
 use crate::features::event_bus::{EventSink, js_player_id};
 use crate::loading::LiveMatchPlayer;
 use crate::modes::play::PendingCommandRejected;
@@ -197,41 +197,37 @@ pub struct PlannerPlugin;
 
 impl Plugin for PlannerPlugin {
     fn build(&self, app: &mut App) {
-        let on_planner_board = in_state(GameMode::Game)
-            .and_then(in_state(AppState::InGame))
-            .and_then(resource_exists::<PlannerBoard>);
         app.add_message::<PlannerEdit>()
             .init_resource::<PlannerPresentations>()
-            .add_systems(
-                OnEnter(AppState::InGame),
-                open_planner_board
-                    .in_set(crate::core::board_scope::BoardEnter::Build)
-                    .after(crate::modes::play::initialize_live_semantic_world)
-                    .run_if(in_state(GameMode::Game))
-                    .run_if(resource_exists::<PlannerToOpen>),
-            )
             .add_systems(
                 OnExit(AppState::InGame),
                 close_planner_board.in_set(crate::core::board_scope::BoardExit::Forget),
             )
             // Orders and edits arrive between frames from the host, so the
-            // board takes them before it reads new input.
+            // board takes them before it reads new input, and before the
+            // page's colors, which the roster then reports on the edited
+            // board.
             .add_systems(
                 Update,
                 (apply_planner_edits, refresh_strike_view)
                     .chain()
-                    .before(crate::features::input::PointerSet::Recognize)
-                    .run_if(on_planner_board.clone()),
+                    .in_set(crate::core::frame::FrameSet::Ingest)
+                    .in_set(crate::core::frame::ModeSystems::Play)
+                    .before(crate::features::player_display::apply_player_display_faction_commands)
+                    .run_if(resource_exists::<PlannerBoard>),
             )
             .add_systems(
                 Update,
                 (
                     emit_planner_selection
                         .after(crate::modes::play::inspect::update_inspection_fields),
-                    paint_badge_digits,
+                    // Before the beats step, with the badges this frame's
+                    // edits left.
+                    paint_badge_digits.before(crate::modes::replay::beats::run_action_beats),
                 )
                     .in_set(crate::features::input::PointerSet::Consume)
-                    .run_if(on_planner_board),
+                    .in_set(crate::core::frame::ModeSystems::Play)
+                    .run_if(resource_exists::<PlannerBoard>),
             );
     }
 }

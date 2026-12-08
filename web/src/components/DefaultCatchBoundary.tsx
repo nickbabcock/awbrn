@@ -12,6 +12,7 @@ import { RouterButton } from "#/ui/astryx-links.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { sectionForPath } from "#/ui/site_sections.ts";
+import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
 
 /**
  * A thing that does not exist ("match not found", "Map not found.") leads to
@@ -28,7 +29,10 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 
   console.error("Route error:", error);
 
-  const message = error instanceof Error ? error.message.trim() : "";
+  // The server's own failures all arrive as the same words, which say no
+  // more than the title already does.
+  const said = error instanceof Error ? error.message.trim() : "";
+  const message = said === SERVER_FAILURE_MESSAGE ? "" : said;
   if (/\bnot found\.?$/i.test(message)) {
     const section = sectionForPath(pathname);
     const title = message.charAt(0).toUpperCase() + message.slice(1).replace(/\.$/, "");

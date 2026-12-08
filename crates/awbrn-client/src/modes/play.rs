@@ -1,5 +1,6 @@
 use crate::core::board_scope::{BoardEnter, BoardExit, BoardScopeExt};
 use crate::core::coords::tile_center_world_position;
+use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
@@ -1218,46 +1219,39 @@ impl Plugin for PlayPlugin {
             .add_systems(
                 Update,
                 (
+                    // After the pointer's gestures are read, which read the
+                    // board before the steps land, and after a press is
+                    // recalled on the board this frame.
                     review::take_review_steps,
                     cleanup_play_selection.run_if(review::board_review_started),
                 )
                     .chain()
-                    .after(crate::loading::BoardLoad)
-                    .before(PointerSet::Claim)
-                    .before(crate::features::camera::follow_after_skimming)
-                    .run_if(in_state(GameMode::Game).and_then(in_state(AppState::InGame))),
+                    .in_set(FrameSet::Step)
+                    .in_set(ModeSystems::Play),
             )
             .add_systems(
                 Update,
                 review::apply_pending_review_transition
                     .in_set(PointerSet::Consume)
-                    .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(review::board_is_under_review),
-                    ),
+                    .in_set(ModeSystems::Play)
+                    // Before a walk reads whether the board may step on.
+                    .before(crate::modes::replay::navigation::animate_unit_paths)
+                    .run_if(review::board_is_under_review),
             )
             // A unit read before the reading began is let go of by Escape,
             // before the readout is told who is being read. The play systems
             // that answer Escape never run in the same frame (a board under
-            // review, a board in play), but it is ordered before them anyway;
-            // the world-wide systems beside it touch neither the unit read
-            // nor the keys.
+            // review, a board in play), but it is ordered before them anyway,
+            // and before the beats.
             .add_systems(
                 Update,
                 review::let_go_on_escape
                     .in_set(PointerSet::Consume)
+                    .in_set(ModeSystems::Play)
                     .before(inspect::follow_selection)
                     .before(PlayOrders)
-                    .ambiguous_with(crate::modes::replay::switch_viewpoint)
-                    .ambiguous_with(crate::features::player_roster::emit_player_roster_updated)
-                    .ambiguous_with(crate::modes::replay::beats::run_action_beats)
-                    .ambiguous_with(crate::features::camera::follow_after_skimming)
-                    .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(review::board_is_under_review),
-                    ),
+                    .before(crate::modes::replay::beats::run_action_beats)
+                    .run_if(review::board_is_under_review),
             )
             // A drag is claimed before anything can act on it, so the camera
             // never pans a unit and a unit never rides a pan.
@@ -1268,11 +1262,10 @@ impl Plugin for PlayPlugin {
                 (pick_up_on_rest, claim_unit_drag)
                     .chain()
                     .in_set(PointerSet::Claim)
-                    .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(not(review::board_is_under_review)),
-                    ),
+                    .in_set(ModeSystems::Play)
+                    // A tap the whole map jumps from is not on the board.
+                    .after(crate::features::whole_map::jump_from_the_whole_map)
+                    .run_if(not(review::board_is_under_review)),
             )
             // A press reaching for a unit where the board stood before it
             // slid is read on that board, from its first gesture on.
@@ -1280,18 +1273,23 @@ impl Plugin for PlayPlugin {
                 Update,
                 pointer::recall_the_board_under_a_press
                     .in_set(PointerSet::Recognize)
+                    .in_set(ModeSystems::Play)
                     .before(crate::features::input::recognize_pointer_gestures)
                     .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(not(review::board_is_under_review))
-                            .and_then(pointer::a_slide_is_remembered),
+                        not(review::board_is_under_review).and_then(pointer::a_slide_is_remembered),
                     ),
             )
             .add_systems(
                 Update,
                 (
-                    (handle_unit_action_dismissed, handle_unit_action_highlighted),
+                    // A dismissal heard with a highlight is the last word on
+                    // the drop aim. It reads the press on the view the frame
+                    // before left, as the camera has not moved yet.
+                    (
+                        handle_unit_action_highlighted,
+                        handle_unit_action_dismissed.before(CameraSystems::Limits),
+                    )
+                        .chain(),
                     // What can still be built is settled before a key can walk
                     // to it and before the board can light it.
                     (refresh_buildable_sites, mark_droppable_transports),
@@ -1310,10 +1308,21 @@ impl Plugin for PlayPlugin {
                         .chain()
                         .after(CameraSystems::Input)
                         .before(CameraSystems::Focus),
-                    handle_unit_action_chosen,
+                    // An order is placed on the view the camera settled on.
+                    handle_unit_action_chosen.after(CameraSystems::Settle),
                     handle_pending_command_rejected,
                     // Before Escape steps back, so it reads what was in hand.
-                    (live::stop_follow_on_press, clear_selection_on_escape).chain(),
+                    // A press lets go of the board before a walk reads
+                    // whether it may step on. What the frame's beats commit
+                    // is on the board before the selection is checked
+                    // against it.
+                    (
+                        live::stop_follow_on_press
+                            .before(crate::modes::replay::navigation::animate_unit_paths),
+                        clear_selection_on_escape
+                            .after(crate::modes::replay::beats::run_action_beats),
+                    )
+                        .chain(),
                     // A move carrying an unload is finished before the pass
                     // that retires a moved unit's selection reads it.
                     send_chained_unload,
@@ -1351,11 +1360,12 @@ impl Plugin for PlayPlugin {
                             .run_if(resource_exists::<Time>),
                     )
                         .chain(),
+                    // A backlog found forgets a skimmed move, and the camera
+                    // knows whose turn it watches, before a skimmed step
+                    // asks it to follow (see `FrameSet::Apply`).
                     (
                         emit_turn_readiness,
-                        // A backlog found forgets a skimmed move before the
-                        // camera can go to it in the same frame.
-                        live::notice_backlog.before(crate::features::camera::follow_after_skimming),
+                        live::notice_backlog,
                         apply_pending_live_transition,
                         live::watch_while_others_play,
                     )
@@ -1364,14 +1374,11 @@ impl Plugin for PlayPlugin {
                     .chain()
                     .in_set(PointerSet::Consume)
                     .in_set(PlayOrders)
+                    .in_set(ModeSystems::Play)
                     // A board under review is a board the match has moved on
                     // from. Nothing may be selected on it, and the live match
                     // waits at the edge rather than landing on top of it.
-                    .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(not(review::board_is_under_review)),
-                    ),
+                    .run_if(not(review::board_is_under_review)),
             )
             // After the frame's walks have laid their courses down and its
             // poses have been set, which draw a unit solid.
@@ -1390,12 +1397,11 @@ impl Plugin for PlayPlugin {
                 Update,
                 turn_view::frame_army_on_turn
                     .in_set(PointerSet::Consume)
+                    .in_set(ModeSystems::Play)
                     .after(CameraSystems::Limits)
                     .before(CameraSystems::Input)
                     .run_if(
-                        in_state(GameMode::Game)
-                            .and_then(in_state(AppState::InGame))
-                            .and_then(crate::core::view::viewport_has_area)
+                        crate::core::view::viewport_has_area
                             .and_then(not(review::board_is_under_review))
                             .and_then(not(resource_exists::<crate::modes::planner::PlannerBoard>)),
                     ),
@@ -1439,7 +1445,7 @@ mod tests {
     /// framed, or, for a watcher, the camera they took.
     #[test]
     fn a_board_sent_again_as_a_reload_opens_keeps_its_view() {
-        use crate::core::board_scope::{BoardCarry, HandedTurn};
+        use crate::core::board_scope::HandedTurn;
         use crate::features::camera::{CameraCommand, CameraTaken};
         use crate::loading::BoardLoading;
         use crate::modes::replay::presentation::ReplayAdvanceLock;
@@ -1504,7 +1510,7 @@ mod tests {
                 .set(AppState::Loading);
             app.update();
             assert_eq!(
-                app.world().resource::<BoardCarry>().turn,
+                app.world().resource::<HandedTurn>().clone(),
                 handed,
                 "watching: {watching}: the reload, never opened, hands on what it was handed"
             );

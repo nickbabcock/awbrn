@@ -9,9 +9,10 @@
 //! the camera and the tile cursor are the ones the client already has, so a map
 //! is edited against exactly the picture it will be played on.
 
-mod marks;
+pub(crate) mod marks;
 
 use crate::core::coords::tile_center_world_position;
+use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode};
 use crate::features::CameraCommand;
 use crate::features::camera::{FitCeiling, FocusBoardOn};
@@ -856,28 +857,24 @@ impl Plugin for EditorPlugin {
                 Update,
                 claim_drag_for_brush
                     .in_set(PointerSet::Claim)
-                    .run_if(in_state(GameMode::Editor)),
+                    .in_set(ModeSystems::Editor)
+                    // A tap the whole map jumps from is not on the board.
+                    .after(crate::features::whole_map::jump_from_the_whole_map),
             )
             .add_systems(
                 Update,
                 paint_from_pointer
                     .in_set(PointerSet::Consume)
-                    .run_if(in_state(GameMode::Editor)),
-            )
-            .add_systems(
-                OnEnter(AppState::InGame),
-                marks::create_mark_art
-                    .in_set(crate::core::board_scope::BoardEnter::Build)
-                    .before(initialize_editor_world)
-                    .run_if(in_state(GameMode::Editor)),
+                    .in_set(ModeSystems::Editor)
+                    // The beats run in the editor too, with none to play.
+                    .before(crate::modes::replay::beats::run_action_beats),
             )
             .add_systems(
                 Update,
                 marks::draw_landings
                     .in_set(PointerSet::Present)
-                    .before(crate::projection::ClientProjectionSet::SyncRender)
+                    .in_set(ModeSystems::Editor)
                     .run_if(in_state(AppState::InGame))
-                    .run_if(in_state(GameMode::Editor))
                     .run_if(resource_exists::<EditorSession>)
                     .run_if(resource_exists::<marks::MarkArt>),
             )
@@ -886,9 +883,9 @@ impl Plugin for EditorPlugin {
                 undo_from_keyboard
                     // An undo pressed in the frame of a stroke undoes what was
                     // already on the board, and lands in that frame.
-                    .before(paint_from_pointer)
-                    .run_if(in_state(AppState::InGame))
-                    .run_if(in_state(GameMode::Editor)),
+                    .in_set(FrameSet::Ingest)
+                    .in_set(ModeSystems::Editor)
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(OnEnter(GameMode::Editor), let_the_board_fill_its_canvas)
             .add_systems(
@@ -898,12 +895,13 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 Update,
                 run_editor_commands
-                    .after(PointerSet::Consume)
                     // Before the board is projected and the cursor drawn, so
                     // an edit shows in the frame it is sent.
-                    .before(crate::projection::ClientProjectionSet::RebuildKnowledge)
-                    .before(PointerSet::Present)
-                    .run_if(in_state(GameMode::Editor))
+                    .in_set(FrameSet::Apply)
+                    .in_set(ModeSystems::Editor)
+                    // A step skimmed is followed in the editor too, with
+                    // none to follow.
+                    .before(crate::features::camera::follow_after_skimming)
                     .run_if(resource_exists::<EditorSession>),
             );
     }

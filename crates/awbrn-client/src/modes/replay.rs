@@ -8,8 +8,10 @@ pub(crate) mod roster;
 pub(crate) mod state;
 pub mod timeline;
 
-use crate::core::{AppState, GameMode};
+use crate::core::AppState;
+use crate::core::frame::{FrameSet, ModeSystems};
 use crate::features::event_bus::{EventSink, ReplayPositionChanged, ReplayViewpointChanged};
+use crate::features::input::PointerSet;
 use awbrn_bevy::replay::{ReplayViewpoint, refresh_viewer_visibility};
 use bevy::prelude::*;
 
@@ -26,83 +28,89 @@ impl Plugin for ReplayPlugin {
             .add_message::<timeline::ReplayNavigate>()
             .add_plugins(navigation::NavigationPlugin)
             .add_observer(presentation::on_new_day)
-            // What one board was showing is not the next board's.
+            // What one board was showing is not the next board's. It takes
+            // the world to despawn what was shown and to reset the advance
+            // lock, the archived strike, a failed transition and playback.
             .add_systems(
                 OnExit(AppState::InGame),
-                beats::drop_presentation.in_set(crate::core::board_scope::BoardExit::Forget),
+                beats::drop_presentation.in_set(crate::core::board_scope::BoardExit::Clear),
             )
             // A beat plays in every mode that presents actions: a replay, a
             // planned order, a live one. Its walk is over before it starts.
+            // What a beat commits is projected and drawn in its frame.
             .add_systems(
                 Update,
-                (
-                    beats::run_action_beats,
-                    crate::features::camera::follow_after_skimming,
-                )
+                beats::run_action_beats
+                    .in_set(PointerSet::Consume)
                     .after(navigation::animate_unit_paths)
+                    .run_if(resource_exists::<crate::visuals::effects::EffectsEnabled>)
+                    .run_if(in_state(AppState::InGame)),
+            )
+            // A step skimmed is asked for once the beats and the frame's
+            // input are done with; the camera takes the ask the next frame.
+            .add_systems(
+                Update,
+                crate::features::camera::follow_after_skimming
+                    .in_set(FrameSet::Apply)
                     .run_if(resource_exists::<crate::visuals::effects::EffectsEnabled>)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
                 Update,
                 (
-                    controls::handle_replay_controls,
+                    (
+                        // A followed viewpoint changes seat when the turn
+                        // does, so the report is owed to a new turn as much
+                        // as to a new viewpoint. It reports what the frame
+                        // before left, ahead of this frame's keys: a seat
+                        // they pick is reported the next frame.
+                        controls::emit_replay_viewpoint
+                            .run_if(resource_exists::<EventSink<ReplayViewpointChanged>>)
+                            .run_if(resource_changed::<ReplayViewpoint>.or_else(
+                                resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>,
+                            )),
+                        // After the roster is told of the page's colors,
+                        // which reads the seat before this frame's keys move
+                        // it.
+                        controls::handle_replay_controls
+                            .after(crate::features::player_roster::emit_player_roster),
+                        // Switching viewpoint re-selects a recipient
+                        // projection the ECS was already reconciled from;
+                        // nothing recomputes vision. What the board was
+                        // showing is finished first (see `switch_viewpoint`).
+                        // After the keys that pick a seat, and the steps they
+                        // ask for, and before anything reads the board
+                        // through it.
+                        switch_viewpoint.run_if(resource_changed::<ReplayViewpoint>),
+                    )
+                        .chain()
+                        .in_set(FrameSet::Ingest),
                     // A jump that cuts a walk short has its transitions
                     // applied before the walk is ended, so the unit's
                     // projected state is synced once the walk is gone. The
                     // camera reads a line picked in the log in the update it
                     // is picked, so a seek after it finds it waiting and
-                    // drops it (see `camera::forget_stale_asks`).
-                    timeline::handle_replay_navigation
-                        .before(navigation::animate_unit_paths)
-                        .before(crate::features::camera::CameraSystems::Input),
-                )
-                    .chain()
-                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
-            )
-            // A playing archive steps on its own once the board is free.
-            .add_systems(
-                Update,
-                playback::autoplay
-                    .after(timeline::handle_replay_navigation)
-                    .before(navigation::animate_unit_paths)
-                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
-            )
-            // The controls redraw from the position, so the position is
-            // reported after everything that could have moved it.
-            .add_systems(
-                Update,
-                timeline::emit_replay_position
-                    .after(timeline::handle_replay_navigation)
-                    .run_if(resource_exists::<EventSink<ReplayPositionChanged>>)
-                    .run_if(
-                        resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>
-                            .or_else(resource_exists_and_changed::<timeline::ReplayOutline>)
-                            .or_else(resource_changed::<playback::ReplayPlayback>),
-                    )
-                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
-            )
-            // Switching viewpoint re-selects a recipient projection the ECS
-            // was already reconciled from; nothing recomputes vision. What
-            // the board was showing is finished first (see `switch_viewpoint`).
-            .add_systems(
-                Update,
-                switch_viewpoint
-                    .run_if(resource_changed::<ReplayViewpoint>)
-                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
-            )
-            // A followed viewpoint changes seat when the turn does, so the
-            // report is owed to a new turn as much as to a new viewpoint.
-            .add_systems(
-                Update,
-                controls::emit_replay_viewpoint
-                    .run_if(resource_exists::<EventSink<ReplayViewpointChanged>>)
-                    .run_if(
-                        resource_changed::<ReplayViewpoint>.or_else(
-                            resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>,
+                    // drops it (see `camera::forget_stale_asks`). A playing
+                    // archive steps on its own once the board is free, and
+                    // before the camera takes its input, so the camera
+                    // follows a step in the frame it is taken, as it follows
+                    // a key's.
+                    (timeline::handle_replay_navigation, playback::autoplay)
+                        .chain()
+                        .in_set(FrameSet::Step),
+                    // The controls redraw from the position, so the position
+                    // is reported after everything that could have moved it.
+                    timeline::emit_replay_position
+                        .in_set(PointerSet::Consume)
+                        .after(beats::run_action_beats)
+                        .run_if(resource_exists::<EventSink<ReplayPositionChanged>>)
+                        .run_if(
+                            resource_exists_and_changed::<awbrn_bevy::replay::ReplayState>
+                                .or_else(resource_exists_and_changed::<timeline::ReplayOutline>)
+                                .or_else(resource_changed::<playback::ReplayPlayback>),
                         ),
-                    )
-                    .run_if(in_state(GameMode::Replay).and_then(in_state(AppState::InGame))),
+                )
+                    .in_set(ModeSystems::Replay),
             );
     }
 }

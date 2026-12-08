@@ -20,6 +20,7 @@ import type { RankedPool } from "#/matches/schemas.ts";
 import type { RankedConfirmationRequest } from "#/matches/schemas.ts";
 import { finalizeStartingMatchIfNeeded } from "#/matches/matches.server.ts";
 import { nanoid } from "#/vendor/nanoid.ts";
+import { resultError, UserFacingError } from "#/user_facing_error.ts";
 import {
   DEFAULT_MAX_ACTIVE_MATCHES,
   HARD_MAX_ACTIVE_MATCHES,
@@ -76,13 +77,15 @@ export async function startSeek(
   pool: RankedPool,
   maxActiveMatches = DEFAULT_MAX_ACTIVE_MATCHES,
 ): Promise<SeekSnapshot> {
-  if (pool !== "async") throw new Error("this ranked pool is not open");
+  if (pool !== "async") throw new UserFacingError("this ranked pool is not open");
   if (
     !Number.isSafeInteger(maxActiveMatches) ||
     maxActiveMatches < 1 ||
     maxActiveMatches > HARD_MAX_ACTIVE_MATCHES
   ) {
-    throw new Error(`maximum active matches must be between 1 and ${HARD_MAX_ACTIVE_MATCHES}`);
+    throw new UserFacingError(
+      `maximum active matches must be between 1 and ${HARD_MAX_ACTIVE_MATCHES}`,
+    );
   }
 
   const db = drizzle(env.DB, { schema: { seeks, user } });
@@ -92,7 +95,7 @@ export async function startSeek(
     .where(eq(user.id, userId))
     .get();
   if (!account?.emailVerified)
-    throw new Error("verify your email address before seeking a ranked match");
+    throw new UserFacingError("verify your email address before seeking a ranked match");
 
   const now = new Date();
   await db
@@ -113,6 +116,7 @@ export async function startSeek(
     .from(seeks)
     .where(and(eq(seeks.userId, userId), eq(seeks.pool, pool)))
     .get();
+  // Not a refusal: the row was just written, so its absence is the database's fault.
   if (!row) throw new Error("failed to save ranked seek");
 
   const season = await activeSeasonNumber(now);
@@ -163,19 +167,19 @@ export async function updateRankedConfirmation(
     .where(and(eq(matchParticipants.matchId, matchId), eq(matchParticipants.userId, userId)))
     .get();
   if (!participant || participant.phase !== "pending" || participant.pool === null) {
-    throw new Error("ranked match is not awaiting your confirmation");
+    throw new UserFacingError("ranked match is not awaiting your confirmation");
   }
 
   const now = new Date();
   switch (action.action) {
     case "selectCommander": {
-      if (!isAllowedRankedCo(action.coId)) throw new Error("select an allowed commander");
+      if (!isAllowedRankedCo(action.coId)) throw new UserFacingError("select an allowed commander");
       const settings =
         typeof participant.bannedCoIds === "string"
           ? (JSON.parse(participant.bannedCoIds) as { bannedCoIds?: unknown })
           : (participant.bannedCoIds as { bannedCoIds?: unknown });
       if (Array.isArray(settings.bannedCoIds) && settings.bannedCoIds.includes(action.coId)) {
-        throw new Error("select an allowed commander");
+        throw new UserFacingError("select an allowed commander");
       }
       await db
         .update(matchParticipants)
@@ -186,7 +190,7 @@ export async function updateRankedConfirmation(
     }
     case "ready": {
       if (participant.coId === null) {
-        throw new Error("select a commander before becoming ready");
+        throw new UserFacingError("select a commander before becoming ready");
       }
       await db.batch([
         db
@@ -221,10 +225,10 @@ export async function updateRankedConfirmation(
         .get();
       // A pending pairing means only this player is ready, which is a good first response.
       if (pairing?.status !== "confirmed" && pairing?.status !== "pending") {
-        throw new Error("the ranked confirmation window has ended");
+        throw new UserFacingError("the ranked confirmation window has ended");
       }
       const result = await finalizeStartingMatchIfNeeded(matchId);
-      if (!result.ok) throw new Error(result.error.message);
+      if (!result.ok) throw resultError(result.error);
       return;
     }
     case "refuse": {
@@ -244,7 +248,7 @@ export async function updateRankedConfirmation(
         ).bind(seconds, matchId),
       ]);
       if ((results[1]?.meta.changes ?? 0) !== 1) {
-        throw new Error("the ranked confirmation window has ended");
+        throw new UserFacingError("the ranked confirmation window has ended");
       }
       if (participant.pool !== null && participant.season !== null) {
         await getMatchmakerStub(env.MATCHMAKERS, participant.season, participant.pool).kick(

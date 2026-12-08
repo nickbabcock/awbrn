@@ -7,7 +7,6 @@ import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   initialMatchConnectionMessages,
-  MATCH_SOCKET_STALE,
   MATCH_SOCKET_SUPERSEDED,
   matchClockMessage,
   normalizeCaughtError,
@@ -50,7 +49,7 @@ import {
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
-import { BUILD_ID, BUILD_ID_PARAM, isSameBuild } from "#/build_id.ts";
+import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 
 interface WebSocketAttachment {
   userId: string;
@@ -445,18 +444,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return new Response("match not found", { status: 404 });
     }
 
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-    // A page from another build would misread what this one sends. It is
-    // told so with a close code it can read, which a refused upgrade would
-    // not carry, and sent nothing else. After a deploy every open tab is
-    // such a page, so it is told before the match is loaded for it.
-    const pageBuild = new URL(request.url).searchParams.get(BUILD_ID_PARAM);
-    if (!isSameBuild(this.buildId, pageBuild)) {
-      server.accept();
-      server.close(MATCH_SOCKET_STALE, "a new version of the site is out");
-      return new Response(null, { status: 101, webSocket: client });
-    }
+    // After a deploy every open tab is a page of another build, so it is
+    // told before the match is loaded for it.
+    const stale = staleUpgrade(this.buildId, request);
+    if (stale !== null) return stale;
 
     const game = this.loadGame();
     if (game === null) {
@@ -489,6 +480,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return new Response(failure.error.message, { status: failure.error.httpStatus });
     }
 
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       userId,
@@ -1443,14 +1436,6 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
-}
-
-function closeStale(ws: WebSocket): void {
-  try {
-    ws.close(MATCH_SOCKET_STALE, "a new version of the site is out");
-  } catch {
-    // Already closed.
-  }
 }
 
 function isTimeoutCommand(command: unknown): boolean {

@@ -304,22 +304,8 @@ export function saveFailure(error: unknown): SaveFailure {
   }
   // `requireFnRateLimit`'s refusal.
   if (/too many requests/i.test(message)) return { kind: "busy" };
-  const issues = validationIssues(message);
-  if (issues !== null) return { kind: "refused", reason: issues };
   // A dropped connection, an expired session, a server fault: worth another try.
   return { kind: "failed" };
-}
-
-/** The request schema's refusal, which arrives as its issues in JSON. */
-function validationIssues(message: string): string | null {
-  try {
-    const issues: unknown = JSON.parse(message);
-    if (!Array.isArray(issues) || issues.length === 0) return null;
-    const messages = issues.map((issue: { message?: unknown }) => issue?.message);
-    return messages.every((text) => typeof text === "string") ? messages.join("; ") : null;
-  } catch {
-    return null;
-  }
 }
 
 export const SAVE_FAILURE_TITLES: Record<SaveFailure["kind"], string> = {

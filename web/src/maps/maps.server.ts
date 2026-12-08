@@ -26,6 +26,8 @@ import type {
 } from "./schemas.ts";
 import { MAP_SAVE_REFUSALS } from "./schemas.ts";
 import { MAP_QUOTA, mapQuotaLimit, mapQuotaReason, type MapQuotaUsage } from "#/content_quotas.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
+import { normalizeCaughtError } from "#/matches/match_protocol.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -56,7 +58,7 @@ const db = drizzle(env.DB, {
 
 export async function importAwbwMap(sourceMapId: number): Promise<MapRef> {
   if (!Number.isSafeInteger(sourceMapId) || sourceMapId <= 0)
-    throw new Error("Invalid AWBW map id");
+    throw new UserFacingError("Invalid AWBW map id");
   const existing = await findAwbwMap(sourceMapId);
   if (existing) return existing;
 
@@ -122,6 +124,20 @@ export async function storeAwbwMap(sourceMapId: number, data: AwbwMapData): Prom
 }
 
 /**
+ * The refusal the engine gave a board, or null when what it threw was not
+ * one.
+ *
+ * The engine turns a board down with a 4xx error saying why, which is for
+ * the player who drew it. A trap ("unreachable") or anything else thrown is
+ * the server's own failure, and is left for the server function's error
+ * guard to log.
+ */
+export function boardRefusal(cause: unknown): UserFacingError | null {
+  const { message, httpStatus } = normalizeCaughtError(cause).error;
+  return httpStatus < 500 ? new UserFacingError(MAP_SAVE_REFUSALS.board + message) : null;
+}
+
+/**
  * Keep a map a player drew, as a new map or as another revision of one.
  *
  * A revision is content, so writing one is what an edit produces: the rank the
@@ -132,16 +148,16 @@ export async function storeAwbwMap(sourceMapId: number, data: AwbwMapData): Prom
  * becomes current again, with the rank it earned.
  */
 export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Promise<MapSaveResult> {
-  let imported;
+  let canonical;
   try {
-    imported = importedMapDocumentSchema.parse(
-      canonicalizeMapDocument({ ...request.document, metadata: { ...request.document.metadata } }),
-    );
+    canonical = canonicalizeMapDocument({
+      ...request.document,
+      metadata: { ...request.document.metadata },
+    });
   } catch (cause) {
-    throw new Error(
-      MAP_SAVE_REFUSALS.board + (cause instanceof Error ? cause.message : String(cause)),
-    );
+    throw boardRefusal(cause) ?? cause;
   }
+  const imported = importedMapDocumentSchema.parse(canonical);
   const now = new Date();
   const author = await mapAuthorName(actor);
 
@@ -178,7 +194,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
     if (mapInsert.meta.changes !== 1) {
       throw (
         (await mapQuotaRefusal(actor.userId, true, now)) ??
-        new Error("the map could not be saved; try again")
+        new UserFacingError("the map could not be saved; try again")
       );
     }
     return { mapId, revision: 1, written: true };
@@ -194,10 +210,10 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
     .from(maps)
     .where(eq(maps.id, request.mapId))
     .get();
-  if (!held) throw new Error(MAP_SAVE_REFUSALS.missing);
-  if (mapEditGrant(held, actor) === null) throw new Error(MAP_SAVE_REFUSALS.forbidden);
+  if (!held) throw new UserFacingError(MAP_SAVE_REFUSALS.missing);
+  if (mapEditGrant(held, actor) === null) throw new UserFacingError(MAP_SAVE_REFUSALS.forbidden);
   if (held.currentRevision !== request.expectedRevision || held.name !== request.expectedName) {
-    throw new Error(MAP_SAVE_REFUSALS.changed);
+    throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
   }
 
   const sameBoard = await db
@@ -224,7 +240,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       )
       .run();
     if (updated.meta.changes !== 1) {
-      throw new Error(MAP_SAVE_REFUSALS.changed);
+      throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
     }
     return { mapId: request.mapId, revision: sameBoard.revision, written: false };
   }
@@ -288,7 +304,7 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       const raced = await mapQuotaRefusal(actor.userId, false, now);
       if (raced) throw raced;
     }
-    throw new Error(MAP_SAVE_REFUSALS.changed);
+    throw new UserFacingError(MAP_SAVE_REFUSALS.changed);
   }
 
   return { mapId: request.mapId, revision, written: true };
@@ -394,9 +410,9 @@ async function mapQuotaRefusal(
   userId: string,
   isNewMap: boolean,
   now: Date,
-): Promise<Error | null> {
+): Promise<UserFacingError | null> {
   const reason = await mapQuotaNotice(userId, isNewMap, now);
-  return reason === null ? null : new Error(MAP_SAVE_REFUSALS.limit + reason);
+  return reason === null ? null : new UserFacingError(MAP_SAVE_REFUSALS.limit + reason);
 }
 
 /**
@@ -496,6 +512,7 @@ async function storeMapScreenshot(
       },
     });
   } catch (error) {
+    // Not a refusal: the storage failure is ours.
     throw new Error(`could not store the ${kind} picture of the map ${imported.contentHash}`, {
       cause: error,
     });
@@ -513,6 +530,7 @@ async function storeMapScreenshot(
 export function mapSlotFactionIds(document: AwbrnMapDocument): number[] {
   return mapSlotFactionCodes(document).map((code) => {
     const faction = getFactionByCode(code);
+    // Not a refusal: the engine and the catalog disagree.
     if (!faction) throw new Error(`the map names a faction the catalog does not hold: ${code}`);
     return faction.id;
   });
@@ -530,8 +548,9 @@ export async function loadMapRevision({ mapId, revision }: MapRef) {
     .innerJoin(maps, eq(maps.id, mapRevisions.mapId))
     .where(and(eq(mapRevisions.mapId, mapId), eq(mapRevisions.revision, revision)))
     .get();
-  if (!row) throw new Error("Map revision not found");
+  if (!row) throw new UserFacingError("Map revision not found");
   const object = await env.CONTENT.get(contentKey(row.contentHash));
+  // Not a refusal: the revision row names content that storage lost.
   if (!object) throw new Error("Map content not found");
   const content = (await object.json()) as Record<string, unknown>;
   return awbrnMapDocumentSchema.parse({
@@ -649,6 +668,7 @@ export async function listCatalogMaps(request: MapCatalogRequest): Promise<MapCa
 export async function importAwbwMapToCatalog(sourceMapId: number): Promise<MapCatalogEntry> {
   const ref = await importAwbwMap(sourceMapId);
   const entry = await findCatalogEntry(ref);
+  // Not a refusal: the import just wrote the entry.
   if (!entry) throw new Error("the imported map is not in the catalog");
   return entry;
 }
@@ -771,7 +791,7 @@ export async function setMapRevisionRank(
     .innerJoin(maps, eq(maps.id, mapRevisions.mapId))
     .where(and(eq(mapRevisions.mapId, mapId), eq(mapRevisions.revision, revision)))
     .get();
-  if (!before) throw new Error("Map revision not found");
+  if (!before) throw new UserFacingError("Map revision not found");
 
   if (mapRankGrant({ authorUserId: before.authorUserId }, moderator.actor) === null) {
     throw new Response("Forbidden", { status: 403 });
@@ -817,12 +837,12 @@ export async function setMapTags(input: SetMapTagsInput): Promise<MapTag[]> {
     .from(maps)
     .where(eq(maps.id, mapId))
     .get();
-  if (!map) throw new Error("Map not found");
+  if (!map) throw new UserFacingError("Map not found");
 
   const grant = mapTagGrant(map, actor);
   if (grant === null) throw new Response("Forbidden", { status: 403 });
   if (grant === "moderator" && reason === undefined) {
-    throw new Error("a moderator tagging a map they do not own must give a reason");
+    throw new UserFacingError("a moderator tagging a map they do not own must give a reason");
   }
 
   const before = sortMapTags(

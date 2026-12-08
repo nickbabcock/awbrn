@@ -144,13 +144,6 @@ describe("saving", () => {
       reason,
     });
     expect(savesAsNewMap({ kind: "limit", reason })).toBe(false);
-    const issues = [
-      { code: "too_small", path: ["document"], message: "a board is at least 5 tiles on a side" },
-    ];
-    expect(saveFailure(new Error(JSON.stringify(issues)))).toEqual({
-      kind: "refused",
-      reason: "a board is at least 5 tiles on a side",
-    });
   });
 
   it("calls anything else a failed save, not a refused board", () => {
