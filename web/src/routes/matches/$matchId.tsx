@@ -3,13 +3,13 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { SectionNotFound } from "#/components/NotFound.tsx";
 import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
-import { matchIdSchema } from "#/matches/match_id.ts";
+import { MATCH_NOT_FOUND, matchIdSchema } from "#/matches/match_id.ts";
 import { matchDetailQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { MatchActivePage } from "#/matches/screens/MatchActivePage.tsx";
 import { MatchLobbyPage } from "#/matches/screens/MatchLobbyPage.tsx";
 import { MatchReplayPage } from "#/matches/screens/MatchReplayPage.tsx";
 import { RankedPendingPage } from "#/matchmaking/screens/RankedPendingPage.tsx";
-import { requireParam, rethrowAsNotFound } from "#/not_found.ts";
+import { notFoundOn, requireParam } from "#/not_found.ts";
 import { pageHead } from "#/site_head.ts";
 
 type MatchSearch = {
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/matches/$matchId")({
     // as one that never existed, so the two answer alike.
     const match = await context.queryClient
       .ensureQueryData(matchDetailQueryOptions(params.matchId, deps.joinSlug))
-      .catch(rethrowAsNotFound);
+      .catch(notFoundOn(MATCH_NOT_FOUND));
 
     // A briefing is about its map, so the map arrives with the first paint
     // rather than replacing an identifier a moment later. A map that cannot be

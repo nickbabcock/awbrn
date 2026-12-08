@@ -12,7 +12,7 @@ import { getRequestUrl } from "@tanstack/react-start/server";
 export const SITE_NAME = "AWBRN";
 
 export const SITE_DESCRIPTION =
-  "A browser client for Advance Wars. Join a lobby, play ranked or the CPU on a phone or at " +
+  "Turn-based tactics in your browser. Join a lobby, play ranked or the CPU on a phone or at " +
   "a desk, and read back every finished match turn by turn.";
 
 /** The square brand mark the notifications already use. */
@@ -40,10 +40,12 @@ export function pageHead(label?: string | null) {
 /**
  * The page's own origin, which a link preview needs since it only follows an
  * absolute image address. The server reads it from the request it is
- * answering, so a preview names the host it was fetched from.
+ * answering, so a preview names the host it was fetched from. A proxy's
+ * `X-Forwarded-Proto` is ignored: the Worker's request already has the real
+ * scheme, and a header from the client must not change what the page says.
  */
 const siteOrigin = createIsomorphicFn()
-  .server(() => getRequestUrl().origin)
+  .server(() => getRequestUrl({ xForwardedProto: false }).origin)
   .client(() => window.location.origin);
 
 /** What every page carries: the description and the link preview's card. */

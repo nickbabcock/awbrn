@@ -1,7 +1,8 @@
 import { isNotFound } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
 import { matchIdSchema } from "#/matches/match_id.ts";
-import { notFoundMessage, requireParam, rethrowAsNotFound } from "./not_found.ts";
+import { MATCH_NOT_FOUND } from "#/matches/match_id.ts";
+import { notFoundMessage, notFoundOn, requireParam } from "./not_found.ts";
 
 function thrown(run: () => unknown): unknown {
   try {
@@ -25,14 +26,21 @@ describe("notFoundMessage", () => {
   });
 });
 
-describe("rethrowAsNotFound", () => {
-  it("turns a not-found error into the router's not found", () => {
-    expect(isNotFound(thrown(() => rethrowAsNotFound(new Error("match not found"))))).toBe(true);
+describe("notFoundOn", () => {
+  const onMissingMatch = notFoundOn(MATCH_NOT_FOUND);
+
+  it("turns the server function's own not found into the router's", () => {
+    expect(isNotFound(thrown(() => onMissingMatch(new Error(MATCH_NOT_FOUND))))).toBe(true);
+  });
+
+  it("keeps an internal failure that also ends in not found an error", () => {
+    const failure = new Error("Map content not found");
+    expect(thrown(() => onMissingMatch(failure))).toBe(failure);
   });
 
   it("rethrows anything else as it was", () => {
     const failure = new Error("match service unavailable");
-    expect(thrown(() => rethrowAsNotFound(failure))).toBe(failure);
+    expect(thrown(() => onMissingMatch(failure))).toBe(failure);
   });
 });
 

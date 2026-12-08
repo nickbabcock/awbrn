@@ -65,20 +65,23 @@ describe("match page", () => {
     expect(isNotFound(error)).toBe(true);
   });
 
-  it("keeps any other failure an error", async () => {
-    const failure = new Error("match service unavailable");
-    const client = queryClient(async () => {
-      throw failure;
-    });
-    const error = await rejection(
-      load({
-        context: { queryClient: client },
-        deps: { joinSlug: null },
-        params: { matchId: "aaaaaaaaaaaaa" },
-      }),
-    );
-    expect(error).toBe(failure);
-  });
+  it.each(["match service unavailable", "Map content not found", "Map revision not found"])(
+    "keeps any other failure an error: %s",
+    async (message) => {
+      const failure = new Error(message);
+      const client = queryClient(async () => {
+        throw failure;
+      });
+      const error = await rejection(
+        load({
+          context: { queryClient: client },
+          deps: { joinSlug: null },
+          params: { matchId: "aaaaaaaaaaaaa" },
+        }),
+      );
+      expect(error).toBe(failure);
+    },
+  );
 });
 
 describe.each([

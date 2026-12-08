@@ -7,7 +7,7 @@ import {
   requirePermission,
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
-import { matchIdSchema } from "./match_id.ts";
+import { MATCH_NOT_FOUND, matchIdSchema } from "./match_id.ts";
 import {
   countMatchesAwaitingViewer,
   createMatch,
@@ -82,7 +82,13 @@ export const getMatchFn = createServerFn({ method: "GET" })
       data.joinSlug ?? null,
       context.actor,
     );
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) {
+      // Only the missing match is told apart: anything else, such as a map
+      // the match cannot be set up from, stays an error and a 500.
+      throw new Error(
+        result.error.code === "matchNotFound" ? MATCH_NOT_FOUND : result.error.message,
+      );
+    }
     return result.value;
   });
 
