@@ -82,6 +82,7 @@ async function seedDevRankedMap(): Promise<void> {
     .where(and(eq(mapSources.source, "awbw"), eq(mapSources.sourceMapId, 61748)))
     .get();
   if (!amberValley) {
+    // Not a refusal: development seeding only.
     throw new Error("Amber Valley is not in the map catalog");
   }
 

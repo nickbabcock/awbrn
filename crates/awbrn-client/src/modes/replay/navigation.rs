@@ -587,12 +587,14 @@ impl Plugin for NavigationPlugin {
             (
                 // A walk sets out the frame the camera has shown it, not
                 // the next.
-                animate_unit_paths
-                    .after(crate::features::camera::CameraSystems::Settle)
-                    .before(crate::visuals::animation::animate_units),
-                consume_course_arrows.after(animate_unit_paths),
+                animate_unit_paths.after(crate::features::camera::CameraSystems::Settle),
+                // After the beats, which set walks out.
+                consume_course_arrows
+                    .after(animate_unit_paths)
+                    .after(super::beats::run_action_beats),
                 fade_course_arrows.after(consume_course_arrows),
             )
+                .in_set(crate::features::input::PointerSet::Consume)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
     }

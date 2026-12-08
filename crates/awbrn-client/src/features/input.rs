@@ -321,12 +321,20 @@ pub(crate) fn spawn_tile_cursor(mut commands: Commands, ui_atlas: UiAtlas) {
     commands.spawn(tile_cursor_bundle(ui_atlas));
 }
 
+/// The tile cursor, which is neither a tile nor what the editor's landings
+/// cover.
+type TheCursor = (
+    With<TileCursor>,
+    Without<TerrainTile>,
+    Without<crate::visuals::units::UnderLanding>,
+);
+
 fn update_tile_cursor(
     projection: BoardProjection<'_>,
     keyboard_cursor: Res<KeyboardCursor>,
     coarse: Res<PointerIsCoarse>,
     inspected: Res<InspectedTile>,
-    mut cursor_q: Query<(&mut Transform, &mut Visibility), With<TileCursor>>,
+    mut cursor_q: Query<(&mut Transform, &mut Visibility), TheCursor>,
 ) {
     let Ok((mut transform, mut visibility)) = cursor_q.single_mut() else {
         return;
@@ -1092,6 +1100,7 @@ impl Plugin for InputPlugin {
         app.add_message::<InspectTile>();
         app.add_message::<ReturnToTouchFloor>();
         app.add_observer(on_tile_selected);
+        // In the frame's order (see `crate::core::frame`).
         app.configure_sets(
             Update,
             (
@@ -1099,11 +1108,8 @@ impl Plugin for InputPlugin {
                 PointerSet::Claim,
                 PointerSet::Consume,
             )
-                .chain()
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
-        // The camera puts it after itself as well; this holds without it.
-        app.configure_sets(Update, PointerSet::Present.after(PointerSet::Consume));
         app.add_systems(
             Update,
             (
@@ -1142,7 +1148,9 @@ impl Plugin for InputPlugin {
             (emit_tile_clicked_from_taps, handle_tile_clicks)
                 .chain()
                 .in_set(PointerSet::Consume)
-                .run_if(in_state(crate::core::GameMode::Replay)),
+                .in_set(crate::core::frame::ModeSystems::Replay)
+                // A tap is answered before the beats step.
+                .before(crate::modes::replay::beats::run_action_beats),
         );
     }
 }
@@ -1610,6 +1618,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
             .insert_state(crate::core::AppState::InGame);
+        crate::core::frame::configure_frame(&mut app);
         crate::core::board_scope::configure_board_phases(&mut app)
             .insert_resource(BoardIndex::new(dimensions))
             .insert_resource(game_map)

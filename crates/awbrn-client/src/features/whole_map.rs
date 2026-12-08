@@ -165,7 +165,7 @@ impl WholeMapJump<'_> {
 /// map, as the nearest place on it the finger could have meant. The band has
 /// no tile for the cursor to follow the finger to, so the cursor is sent to
 /// the tile jumped to: it is what the board then reads out, and says.
-fn jump_from_the_whole_map(
+pub(crate) fn jump_from_the_whole_map(
     jump: WholeMapJump,
     game_map: Option<Res<GameMap>>,
     mut gestures: MessageMutator<PointerGesture>,

@@ -452,6 +452,24 @@ export function TryAgainKey({ onPress }: { onPress: () => void }) {
   );
 }
 
+/** The site has a new version, which this page is not: only a reload goes on. */
+export function NewVersionNotice() {
+  return (
+    <MatchNotice
+      action={
+        <Button
+          icon={<Icon icon={IconRefresh} />}
+          label="Reload"
+          onClick={() => window.location.reload()}
+          variant="on-ink"
+        />
+      }
+      description="Reload the page to keep playing."
+      title="A new version is available"
+    />
+  );
+}
+
 export function ReconnectKey({ onPress }: { onPress: () => void }) {
   return (
     <Button

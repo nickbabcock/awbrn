@@ -106,13 +106,32 @@ impl Plugin for AwbrnPlugin {
         app.add_systems(
             OnEnter(AppState::InGame),
             (
+                // The map's size is told as it was laid, and the cursor is
+                // spawned over the board built.
                 event_bus::emit_map_dimensions
+                    .before(crate::modes::play::initialize_live_semantic_world)
+                    .before(crate::modes::replay::bootstrap::initialize_loaded_replay_world)
                     .run_if(resource_exists::<event_bus::EventSink<event_bus::MapDimensions>>),
-                crate::features::input::spawn_tile_cursor,
-                crate::modes::replay::bootstrap::initialize_loaded_replay_world
-                    .run_if(in_state(GameMode::Replay)),
-                crate::modes::play::initialize_live_semantic_world.run_if(in_state(GameMode::Game)),
-                crate::modes::editor::initialize_editor_world.run_if(in_state(GameMode::Editor)),
+                crate::features::input::spawn_tile_cursor
+                    .after(crate::modes::planner::open_planner_board)
+                    .after(crate::modes::replay::bootstrap::initialize_loaded_replay_world),
+                // Each mode builds its own board: a board is a replay, a
+                // match, a planner board or a map in the editor, never two.
+                // They take the world, so they take turns all the same, a
+                // planner board after the match it is laid over.
+                (
+                    crate::modes::play::initialize_live_semantic_world
+                        .run_if(in_state(GameMode::Game)),
+                    crate::modes::planner::open_planner_board
+                        .run_if(in_state(GameMode::Game))
+                        .run_if(resource_exists::<crate::modes::planner::PlannerToOpen>),
+                    crate::modes::replay::bootstrap::initialize_loaded_replay_world
+                        .run_if(in_state(GameMode::Replay)),
+                    crate::modes::editor::marks::create_mark_art.run_if(in_state(GameMode::Editor)),
+                    crate::modes::editor::initialize_editor_world
+                        .run_if(in_state(GameMode::Editor)),
+                )
+                    .chain(),
             )
                 .in_set(BoardEnter::Build),
         );
