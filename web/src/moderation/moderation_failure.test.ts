@@ -20,9 +20,9 @@ describe("actRefusal", () => {
     ).toMatchObject({ title: "The map changed a moment ago", outcome: "unchanged" });
   });
 
-  it("reads a lobby that is no longer open from the server's words", () => {
+  it("reads a lobby that is no longer open from its status", () => {
     expect(
-      actRefusal(new Error("only an open lobby can be closed"), {
+      actRefusal(new Response("only an open lobby can be closed", { status: 409 }), {
         act: "the lobby closed",
         subject: "lobby",
       }),
@@ -58,7 +58,11 @@ describe("isAlreadyDone", () => {
   it("holds only for the server's own word that the act was already done", () => {
     expect(isAlreadyDone(new Response("Map is already hidden", { status: 409 }))).toBe(true);
     expect(isAlreadyDone(new Response("Map not found", { status: 404 }))).toBe(true);
-    expect(isAlreadyDone(new Error("only an open lobby can be closed"))).toBe(true);
+    expect(isAlreadyDone(new Response("only an open lobby can be closed", { status: 409 }))).toBe(
+      true,
+    );
+    // The words alone are not the server's word: a status is.
+    expect(isAlreadyDone(new Error("only an open lobby can be closed"))).toBe(false);
     expect(isAlreadyDone(new Response("Forbidden", { status: 403 }))).toBe(false);
     expect(isAlreadyDone(new Response("Internal", { status: 500 }))).toBe(false);
     expect(isAlreadyDone(new TypeError("Failed to fetch"))).toBe(false);

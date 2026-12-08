@@ -107,9 +107,7 @@ export function actRefusal(
  */
 export function isAlreadyDone(error: unknown): boolean {
   const status = failureStatus(error);
-  if (status === 404 || status === 409) return true;
-  // Closing a lobby refuses with the server's words and no status.
-  return /open lobby|not found/i.test(errorMessage(error));
+  return status === 404 || status === 409;
 }
 
 /** The HTTP status a refusal carries, or null when it carries none. */

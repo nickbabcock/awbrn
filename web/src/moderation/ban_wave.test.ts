@@ -14,7 +14,7 @@ describe("runBanWave", () => {
     const tally = await runBanWave({
       close: acts({
         open: "ok",
-        started: new Error("only an open lobby can be closed"),
+        started: new Response("only an open lobby can be closed", { status: 409 }),
         crashed: new Response("Internal", { status: 500 }),
       }),
       hide: acts({

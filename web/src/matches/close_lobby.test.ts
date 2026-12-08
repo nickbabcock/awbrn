@@ -4,9 +4,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
 import { mapRevisions, maps, matches, moderationActions, user } from "#/db/global.ts";
-import { moderationFailure } from "#/moderation/moderation_failure.ts";
+import { actRefusal } from "#/moderation/moderation_failure.ts";
 import { pageSafeError } from "#/server_error_middleware.ts";
-import { resultError } from "#/user_facing_error.ts";
 import { closeLobby, listMatches } from "./matches.server.ts";
 import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
 
@@ -146,14 +145,21 @@ describe("closing a lobby", () => {
 
     expect(again.ok ? null : again.error.httpStatus).toBe(409);
     expect(await logFor(matchId)).toHaveLength(1);
-    // closeLobbyFn throws it, and the server's error filter lets its words
-    // through to the console, which reads them.
+    // closeLobbyFn throws it as a Response, which the server's error filter
+    // lets through to the console, which reads its status.
+    const thrown = again.ok
+      ? null
+      : new Response(again.error.message, { status: again.error.httpStatus });
     const shown = pageSafeError(
-      again.ok ? null : resultError(again.error),
+      thrown,
       new Request("https://awbrn.test/_serverFn/close"),
       "closeLobbyFn",
     );
-    expect(moderationFailure(shown, "no")).toBe("That lobby is no longer open");
+    expect(shown).toBe(thrown);
+    expect(actRefusal(shown, { act: "the lobby closed", subject: "lobby" })).toMatchObject({
+      title: "That lobby is no longer open",
+      outcome: "unchanged",
+    });
   });
 
   it("answers a missing match with a 404", async () => {
