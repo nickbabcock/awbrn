@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MODERATION_ID_LENGTH } from "./moderation_id.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
 
 /**
  * Every act a moderator can take, named `subject.verb`.
@@ -50,10 +51,46 @@ export const MODERATION_REASON_MIN_LENGTH = 3;
 export const MODERATION_REASON_MAX_LENGTH = 500;
 
 export const moderationReasonSchema = z
-  .string()
+  .string({ error: "give a reason" })
   .trim()
-  .min(MODERATION_REASON_MIN_LENGTH)
-  .max(MODERATION_REASON_MAX_LENGTH);
+  .min(
+    MODERATION_REASON_MIN_LENGTH,
+    `a reason is at least ${MODERATION_REASON_MIN_LENGTH} characters`,
+  )
+  .max(
+    MODERATION_REASON_MAX_LENGTH,
+    `a reason is at most ${MODERATION_REASON_MAX_LENGTH} characters`,
+  );
+
+/** What a player is told when a moderator voids their match or bans them. */
+export const publicModerationReasonSchema = z
+  .string({ error: "give a public reason" })
+  .trim()
+  .min(3, "a public reason is at least 3 characters")
+  .max(200, "a public reason is at most 200 characters");
+
+/**
+ * A server function's validator for a request that carries a moderator's
+ * reason.
+ *
+ * A reason the schema turns down is the moderator's to fix, so it goes back
+ * as a refusal in the schema's words, which the console reads. Anything else
+ * wrong with the request is the page's own slip and stays the server's
+ * error, kept off the page.
+ */
+export function refusingReasons<S extends z.ZodType>(schema: S) {
+  return (input: z.input<S>): z.output<S> => {
+    const parsed = schema.safeParse(input);
+    if (parsed.success) return parsed.data;
+    const reasons = parsed.error.issues.filter((issue) =>
+      issue.path.some((key) => typeof key === "string" && /reason/i.test(key)),
+    );
+    if (reasons.length > 0) {
+      throw new UserFacingError(reasons.map((issue) => issue.message).join("; "));
+    }
+    throw parsed.error;
+  };
+}
 
 /** One row of the log, as a screen reads it. */
 export interface ModerationLogEntry {
