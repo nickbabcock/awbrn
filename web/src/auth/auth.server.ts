@@ -27,8 +27,17 @@ const authOptions: BetterAuthOptions = {
       maxAge: 60 * 5,
     },
   },
+  // better-auth's limiter counts in each isolate's memory, which on Workers
+  // limits nobody, and it turns itself on by NODE_ENV, which Workers leave
+  // unset. Cloudflare's limiters in front of the handler count instead; see
+  // auth_rate_limit.server.ts.
+  rateLimit: { enabled: false },
   advanced: {
     cookiePrefix: "awbrn",
+    // The address a session records. Cloudflare sets CF-Connecting-IP and a
+    // client cannot, while X-Forwarded-For, the default, carries whatever a
+    // client put in it. An IPv6 address is kept only to its /64.
+    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
   },
   plugins: [
     admin({
