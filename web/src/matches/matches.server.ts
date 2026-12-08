@@ -457,10 +457,13 @@ function isDuplicateVoid(error: unknown): boolean {
  *
  * `match_voids` holds one row for each match, so a second void that comes in
  * while the first is still in flight breaks on the key rather than writing a
- * second record. The read before the write is there for the message it gives
- * and not for the rule, which the key holds.
+ * second record. A void asked for again, whether to finish one that answered
+ * with a failure or by a second moderator, answers with the void in place and
+ * says it already was: the void it asked for holds either way.
  */
-export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ voidedAt: string }>> {
+export async function voidMatch(
+  input: VoidMatchInput,
+): Promise<MatchResult<{ voidedAt: string; alreadyVoided: boolean }>> {
   const row = await db
     .select({ id: matches.id, startedAt: matches.startedAt, phase: matches.phase })
     .from(matches)
@@ -473,13 +476,9 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     return err("matchNotVoidable", "a match that never started cannot be voided", 409);
   }
 
-  const existing = await db
-    .select({ matchId: matchVoids.matchId })
-    .from(matchVoids)
-    .where(eq(matchVoids.matchId, input.matchId))
-    .get();
+  const existing = await voidInPlace(input.matchId);
   if (existing) {
-    return err("matchAlreadyVoided", "this match is already voided", 409);
+    return existing;
   }
 
   // The match is stopped before the void is written, never after: a void
@@ -523,8 +522,9 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
       ),
     ]);
   } catch (error) {
-    if (isDuplicateVoid(error)) {
-      return err("matchAlreadyVoided", "this match is already voided", 409);
+    const raced = isDuplicateVoid(error) ? await voidInPlace(input.matchId) : null;
+    if (raced) {
+      return raced;
     }
     if (!stopped) {
       throw error;
@@ -542,7 +542,19 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     );
   }
 
-  return ok({ voidedAt: now.toISOString() });
+  return ok({ voidedAt: now.toISOString(), alreadyVoided: false });
+}
+
+/** The void a match already has, as `voidMatch` answers with it, if it has one. */
+async function voidInPlace(
+  matchId: string,
+): Promise<MatchResult<{ voidedAt: string; alreadyVoided: boolean }> | null> {
+  const existing = await db
+    .select({ voidedAt: matchVoids.voidedAt })
+    .from(matchVoids)
+    .where(eq(matchVoids.matchId, matchId))
+    .get();
+  return existing ? ok({ voidedAt: existing.voidedAt.toISOString(), alreadyVoided: true }) : null;
 }
 
 export interface CloseLobbyInput {

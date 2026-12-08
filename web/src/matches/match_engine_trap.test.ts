@@ -7,7 +7,12 @@ import { closeHost, fogSetup, playFogTurn } from "../../test/match_host_fixture.
 import { actorFromRole } from "#/auth/actor.ts";
 import { getAuth } from "#/auth/auth.server.ts";
 import { restartServerEngineAfterTrap, serverEngineGeneration } from "#/server_wasm.ts";
-import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
+import {
+  initSync,
+  WasmMatch,
+  WasmMatchReview,
+  type StoredActionEvent,
+} from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import type { MatchDurableObject } from "./match_durable_object.ts";
 import { MATCH_SOCKET_UNREADABLE, MATCH_SOCKET_VOIDED } from "./match_protocol.ts";
@@ -90,8 +95,14 @@ function seconds(date: Date): number {
   return Math.floor(date.getTime() / 1000);
 }
 
-/** A match row being played, with the creator and map it names, and a moderator. */
-async function insertActiveMatch(matchId: string): Promise<{ moderatorId: string }> {
+/**
+ * A match row being played, with the creator and map it names, and a
+ * moderator. One still starting is on no turn yet.
+ */
+async function insertActiveMatch(
+  matchId: string,
+  phase: "active" | "starting" = "active",
+): Promise<{ moderatorId: string }> {
   const now = new Date();
   const creatorId = `c-${matchId}`;
   const moderatorId = `m-${matchId}`;
@@ -122,16 +133,16 @@ async function insertActiveMatch(matchId: string): Promise<{ moderatorId: string
       INSERT INTO matches
         (id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers, isPrivate, joinSlug, settings,
          createdAt, updatedAt, startedAt, activeSlotIndex, turnDeadlineAt)
-      VALUES (?, 'Sand Island', 'active', ?, ?, 1, 2, 0, NULL, ?, ?, ?, ?, 0, ?)
+      VALUES (?, 'Sand Island', ?, ?, ?, 1, 2, 0, NULL, ?, ?, ?, ?, ?, ?)
     `).bind(
       matchId,
+      phase,
       creatorId,
       mapId,
       settings,
       seconds(now),
       seconds(now),
-      seconds(now),
-      seconds(now) + 86_400,
+      ...(phase === "active" ? [seconds(now), 0, seconds(now) + 86_400] : [null, null, null]),
     ),
   ]);
   return { moderatorId };
@@ -269,14 +280,71 @@ describe("a match whose engine traps", () => {
       try {
         seed(instance, setup, events);
         const generation = serverEngineGeneration();
-        // A watcher's question reads the match before the review's own catch.
-        vi.spyOn(WasmMatch.prototype, "showsWatchers").mockImplementationOnce(() => {
+        vi.spyOn(
+          instance as unknown as { handleReviewRequest(): unknown },
+          "handleReviewRequest",
+        ).mockImplementationOnce(() => {
           throw engineTrap();
         });
         const watcher = heldSocket(null, "watcher");
         await expect(
           instance.webSocketMessage(watcher.ws, JSON.stringify({ type: "reviewOutline" })),
         ).rejects.toBeInstanceOf(WebAssembly.RuntimeError);
+        expect(serverEngineGeneration()).toBe(generation + 1);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("starts the engine over for a trap in letting go of a review, or in a void", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        const generation = serverEngineGeneration();
+        expect(instance["loadReview"](setup)).not.toBeNull();
+        vi.spyOn(WasmMatchReview.prototype, "free").mockImplementationOnce(() => {
+          throw engineTrap();
+        });
+        instance["dropReview"]();
+        expect(serverEngineGeneration()).toBe(generation + 1);
+
+        vi.spyOn(
+          instance as unknown as { stopForVoid(): unknown },
+          "stopForVoid",
+        ).mockImplementationOnce(() => {
+          throw engineTrap();
+        });
+        await expect(instance.stopVoided()).rejects.toBeInstanceOf(WebAssembly.RuntimeError);
+        expect(serverEngineGeneration()).toBe(generation + 2);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("answers a watcher's question whose first reading of the match traps", async () => {
+    const { setup, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        const generation = serverEngineGeneration();
+        vi.spyOn(WasmMatch.prototype, "showsWatchers").mockImplementationOnce(() => {
+          throw engineTrap();
+        });
+        const watcher = heldSocket(null, "watcher");
+        await instance.webSocketMessage(watcher.ws, JSON.stringify({ type: "reviewOutline" }));
+        expect(watcher.sent).toEqual([
+          {
+            type: "reviewFailed",
+            request: "reviewOutline",
+            reason: "failed",
+            detail: "the match could not be read",
+          },
+        ]);
         expect(serverEngineGeneration()).toBe(generation + 1);
       } finally {
         await closeHost(instance);
@@ -514,6 +582,10 @@ describe("voiding a match being played", () => {
     const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
     await runInDurableObject(stub, (instance) => {
       seed(instance, { ...played, matchId }, events);
+      // The first try's archive fails to store as well.
+      vi.spyOn(instance["env"].CONTENT, "put").mockRejectedValueOnce(
+        new Error("R2 is unavailable"),
+      );
     });
     const input = {
       matchId,
@@ -528,12 +600,43 @@ describe("voiding a match being played", () => {
     await runInDurableObject(stub, async (_instance, state) => {
       expect(await state.storage.get("voided")).toBe(true);
     });
+    expect(await env.CONTENT.get(matchReplayKey(matchId))).toBeNull();
 
-    expect((await voidMatch(input)).ok).toBe(true);
+    expect(await voidMatch(input)).toMatchObject({ ok: true, value: { alreadyVoided: false } });
     const row = await env.DB.prepare("SELECT phase FROM matches WHERE id = ?")
       .bind(matchId)
       .first<{ phase: string }>();
     expect(row?.phase).toBe("completed");
+    const archive = await env.CONTENT.get(matchReplayKey(matchId));
+    expect(archive).not.toBeNull();
+    expect((await archive!.json<{ actions: unknown[] }>()).actions).toHaveLength(events.length);
+
+    // A try whose answer was lost after its write landed is told the void holds.
+    expect(await voidMatch(input)).toMatchObject({ ok: true, value: { alreadyVoided: true } });
+    await runInDurableObject(stub, (instance) => closeHost(instance));
+  });
+
+  it("answers a second void that raced the first with the void in place", async () => {
+    const matchId = `v${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const { moderatorId } = await insertActiveMatch(matchId);
+    const { setup: played, events } = playFogTurn(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+    await runInDurableObject(stub, (instance) => {
+      seed(instance, { ...played, matchId }, events);
+    });
+    // The other void writes between this one's read and its write.
+    const batch = env.DB.batch.bind(env.DB);
+    vi.spyOn(env.DB, "batch").mockImplementationOnce(async (statements) => {
+      await batch(statements);
+      return batch(statements);
+    });
+    const result = await voidMatch({
+      matchId,
+      publicReason: "Testing",
+      reason: "a test of voiding",
+      actor: actorFromRole(moderatorId, "admin"),
+    });
+    expect(result).toMatchObject({ ok: true, value: { alreadyVoided: true } });
     await runInDurableObject(stub, (instance) => closeHost(instance));
   });
 
@@ -566,6 +669,7 @@ describe("voiding a match being played", () => {
           .run();
         await instance["publishTurnState"](setup);
         expect(await turnOf()).toBeNull();
+        expect(announce).not.toHaveBeenCalled();
 
         // The object hears of the void while its write is out.
         await env.DB.prepare("UPDATE matches SET phase = 'active' WHERE id = ?")
@@ -592,10 +696,15 @@ describe("voiding a match being played", () => {
     const { setup: broken, events } = unreadableLog();
     const setup = { ...broken, matchId };
     const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
-    await runInDurableObject(stub, (instance) => {
+    const seat = heldSocket(0, "user_os");
+    await runInDurableObject(stub, (instance, state) => {
       seed(instance, setup, events);
       expect(instance["loadGame"]()).toBeNull();
+      // Long enough ago that the match would read its log again.
+      instance["unreadableAt"] = Date.now() - 120_000;
+      vi.spyOn(state, "getWebSockets").mockReturnValue([seat.ws]);
     });
+    const replay = vi.spyOn(WasmMatch, "reconstructFromEvents");
 
     const result = await voidMatch({
       matchId,
@@ -604,11 +713,41 @@ describe("voiding a match being played", () => {
       actor: actorFromRole(moderatorId, "admin"),
     });
     expect(result.ok).toBe(true);
+    // Its pages are told it was voided, not that it cannot be loaded, and the
+    // log known not to read back is not read again to say so.
+    expect(seat.close.mock.calls).toEqual([[MATCH_SOCKET_VOIDED, expect.any(String)]]);
+    expect(replay).not.toHaveBeenCalled();
     await runInDurableObject(stub, async (instance, state) => {
       expect(await state.storage.get("voided")).toBe(true);
+      vi.restoreAllMocks();
       await closeHost(instance);
     });
     // No archive the page could not replay: it says none was stored.
     expect(await env.CONTENT.get(matchReplayKey(matchId))).toBeNull();
+  });
+});
+
+describe("a new match's opening turn", () => {
+  it("is published while the match is still marked as starting", async () => {
+    const matchId = `s${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    await insertActiveMatch(matchId, "starting");
+    const setup = { ...fogSetup(false), matchId };
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+    expect((await stub.initializeMatch(setup)).ok).toBe(true);
+    // As the worker does, once the match has opened.
+    await env.DB.prepare("UPDATE matches SET phase = 'active' WHERE id = ? AND phase = 'starting'")
+      .bind(matchId)
+      .run();
+    await runInDurableObject(stub, async (instance) => {
+      await instance["publishing"];
+      await closeHost(instance);
+    });
+    const row = await env.DB.prepare(
+      "SELECT phase, activeSlotIndex, turnDeadlineAt FROM matches WHERE id = ?",
+    )
+      .bind(matchId)
+      .first<{ phase: string; activeSlotIndex: number | null; turnDeadlineAt: number | null }>();
+    expect(row).toMatchObject({ phase: "active", activeSlotIndex: 0 });
+    expect(row?.turnDeadlineAt).not.toBeNull();
   });
 });

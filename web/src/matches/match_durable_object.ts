@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { and, asc, count, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
@@ -658,7 +658,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     game: WasmMatch,
     slotIndex: number | null,
   ): void {
-    if (slotIndex === null && !game.showsWatchers()) {
+    let shownNothing: boolean;
+    try {
+      shownNothing = slotIndex === null && !game.showsWatchers();
+    } catch (error) {
+      // The question is still answered, as one that failed.
+      restartServerEngineAfterTrap(error);
+      console.error("Failed to read whether a match shows watchers:", error);
+      sendJson(ws, reviewRefusal(request, slotIndex, "failed", "the match could not be read"));
+      return;
+    }
+    if (shownNothing) {
       // Somebody holding no seat in a match that shows watchers nothing was
       // shown no board, so there is no earlier one to show them, nor anything
       // their log could say; nor who acted when. The review refuses them by
@@ -771,6 +781,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     } catch (error) {
       // Nothing reads it again, so a cursor the engine could not free is
       // left to be collected.
+      restartServerEngineAfterTrap(error);
       console.error("Failed to free a match review:", error);
     }
   }
@@ -923,11 +934,16 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * no clock and sends no more notices, and whoever has it open is told. None
    * of that needs the engine, so a match whose log does not read back can be
    * voided as well. What was played is stored as its archive, which is what
-   * its page shows once the match is over. Asked again, it changes nothing.
+   * its page shows once the match is over. Asked again, it stores the archive
+   * again, in case that failed before, and otherwise changes nothing.
    */
   async stopVoided(): Promise<void> {
-    // An archive the page could not replay is worse than none, which it says.
-    const readable = this.loadGame() !== null;
+    return restartingOnTrap(() => this.stopForVoid());
+  }
+
+  private async stopForVoid(): Promise<void> {
+    // Set first, so every page is told the match was voided, whatever else
+    // the match was when the void came in.
     this.voided = true;
     await this.ctx.storage.put(VOIDED_KEY, true);
     this.wasmMatch = null;
@@ -940,13 +956,31 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // which then has the last word on the match's row.
     await this.publishing;
     const setup = this.readSetupEvent();
-    if (setup && readable) {
+    // An archive the page could not replay is worse than none, which it says.
+    if (setup && this.logReadsBack(setup)) {
       try {
         await uploadMatchReplay(this.env.CONTENT, setup, this.readActionEvents());
       } catch (error) {
         // The void stands without it: the page says no archive was stored.
         console.error("Failed to store the archive of a voided match:", error);
       }
+    }
+  }
+
+  /**
+   * Whether the match's log reads back, asked without loading the match for
+   * play: a voided one is not, and a reading here closes no page.
+   */
+  private logReadsBack(setup: MatchSetup): boolean {
+    if (this.unreadableAt !== null) {
+      return false;
+    }
+    try {
+      WasmMatch.reconstructFromEvents(setup, this.readActionEvents()).free();
+      return true;
+    } catch (error) {
+      restartServerEngineAfterTrap(error);
+      return false;
     }
   }
 
@@ -1394,10 +1428,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           turnDeadlineAt: update.turnDeadlineAt === null ? null : new Date(update.turnDeadlineAt),
         })
         // A match that has ended, or been voided, is not put back on a turn.
-        .where(and(eq(matches.id, setup.matchId), eq(matches.phase, "active")))
+        // One still starting is: its row is marked active only after the
+        // match opens, and the opening turn is published as it does.
+        .where(and(eq(matches.id, setup.matchId), inArray(matches.phase, ["starting", "active"])))
         // The name travels with the write because it is what a notification
         // has to say, and reading it here costs nothing over a second query.
         .returning({ name: matches.name });
+      if (row === undefined && update.activeSlotIndex !== null) {
+        // No row took the turn, so nothing is recorded as published or
+        // announced: the next settle tries again.
+        return;
+      }
       await this.ctx.storage.put(TURN_PUBLISHED_KEY, update);
       if (this.voided) {
         // Voided while the write was out: nobody is told it is their turn.
