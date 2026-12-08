@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { getRequestSession } from "#/auth/auth.server.ts";
+import { BUILD_ID, unnamedBuildUpgrade } from "#/build_id.ts";
 import { matches } from "#/db/global.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { matchIdSchema } from "./match_id.ts";
@@ -22,12 +23,18 @@ const BOARD_PHASES: MatchPhase[] = ["active", "completed"];
  *
  * Upgrades are limited per user before any match is looked up, so the limit
  * answers the same whether the match exists or not, and a refused caller
- * cannot spend database reads on guesses.
+ * cannot spend database reads on guesses. A page that names no build is
+ * refused before any of it; `host` is the build this worker runs. One that
+ * names another build is the durable object's to tell.
  */
 export async function forwardMatchSocket(
   request: Request,
   matchId: string | undefined,
+  host = BUILD_ID,
 ): Promise<Response> {
+  const unnamed = unnamedBuildUpgrade(host, request);
+  if (unnamed !== null) return unnamed;
+
   const parsed = matchIdSchema.safeParse(matchId);
   if (!parsed.success) {
     return new Response("Invalid match ID", { status: 400 });

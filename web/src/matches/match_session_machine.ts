@@ -23,7 +23,6 @@ import {
   type MatchResults,
   type MatchSocketStop,
   type MatchWebSocketMessage,
-  type MatchWebSocketStatus,
   type ReviewBoundary,
   type ReviewFailedMessage,
   type ReviewStateMessage,
@@ -31,6 +30,7 @@ import {
 import { afterReviewFailed, REVIEW_FAILED_WORDS } from "./match_review.ts";
 import type { LogLine } from "./log_line.ts";
 import { MAX_SUMMARY_SPAN } from "./seat_summaries.ts";
+import type { SocketStatus } from "#/sockets/socket_machine.ts";
 
 /**
  * One match as this page holds it, as a pure state machine: what the socket
@@ -149,7 +149,7 @@ export type OutlineStatus = "unasked" | "asked" | "current" | "failed";
  * the page opened, and why the last one stopped for good, if it did.
  */
 export interface SocketHistory {
-  status: MatchWebSocketStatus;
+  status: SocketStatus;
   hasConnected: boolean;
   isRefused: boolean;
   stopped: MatchSocketStop | null;
@@ -349,7 +349,7 @@ export type TrackedOrder = "endTurn" | "resign" | { power: ActivatablePowerLevel
 /** Something the page did, as the session hears it. */
 export type SessionIntent =
   /** The socket's status changed, and why it stopped, if it stopped for good. */
-  | { type: "socket"; status: MatchWebSocketStatus; stopped: MatchSocketStop | null }
+  | { type: "socket"; status: SocketStatus; stopped: MatchSocketStop | null }
   | { type: "orderSent" }
   | { type: "orderUnsent"; words: string; restore: boolean }
   | { type: "trackedOrderSent"; order: TrackedOrder }
@@ -1116,10 +1116,8 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
         status: event.status,
         hasConnected: state.socket.hasConnected || isOpen,
         // A socket that fails before any opened was refused; one that opens
-        // was not.
-        isRefused: isOpen
-          ? false
-          : event.status === "disconnected" || event.status === "error" || state.socket.isRefused,
+        // was not, and one disabled, for somebody signed out, did not fail.
+        isRefused: isOpen ? false : event.status === "disconnected" || state.socket.isRefused,
         stopped: event.stopped,
       };
       if (isOpen || !isConnected(state)) return step({ ...state, socket });

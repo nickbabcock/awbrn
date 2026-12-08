@@ -8,10 +8,10 @@ import type { MatchPlayers } from "#/wasm/awbrn_wasm.js";
 import type {
   MatchSocketStop,
   MatchWebSocketMessage,
-  MatchWebSocketStatus,
   PlayerCommand,
   ReviewRequest,
 } from "./match_protocol.ts";
+import type { SocketStatus } from "#/sockets/socket_machine.ts";
 import { stepTarget } from "./match_review.ts";
 import {
   createInitialSession,
@@ -251,7 +251,7 @@ export class MatchSession {
   };
 
   /** The socket's status as it changes, and why it stopped for good, if it did. */
-  setSocket = (status: MatchWebSocketStatus, stopped: MatchSocketStop | null): void => {
+  setSocket = (status: SocketStatus, stopped: MatchSocketStop | null): void => {
     const { socket } = this.state;
     if (socket.status === status && socket.stopped === stopped) return;
     this.dispatch({ type: "socket", status, stopped });
