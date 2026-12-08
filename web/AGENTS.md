@@ -2,6 +2,14 @@
 
 Project-specific guidance for AI coding agents.
 
+## Tests
+
+The worker tests start a Miniflare for each test file, which keeps that
+file's D1 and Durable Object SQLite databases under `os.tmpdir()`. Where
+`/tmp` is a small tmpfs shared with other work, a full parallel run can fill
+it, and workerd then fails to start for whole files with `SQLITE_IOERR`. Run
+the tests with `TMPDIR` on disk there, such as `TMPDIR=/var/tmp`.
+
 <!-- ASTRYX:START -->
 
 Astryx v0.7.16 · 174 components

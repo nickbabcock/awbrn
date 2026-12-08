@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
+import { makeSignature } from "better-auth/crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import {
   blueUnitAt,
   closeHost,
@@ -10,7 +12,7 @@ import {
   socket,
   unitsIn,
 } from "../../test/match_host_fixture.ts";
-import { getAuth } from "#/auth/auth.server.ts";
+import { getAuth, getRequestSession } from "#/auth/auth.server.ts";
 import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
 import {
   arrivalBoard,
@@ -30,19 +32,39 @@ function matchId(): string {
   return `m${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
-/** A user, signed in, as the cookie a browser would send. */
-async function signedIn(): Promise<{ userId: string; cookie: string }> {
-  const email = `socket-${crypto.randomUUID()}@example.com`;
-  const response = await getAuth().api.signUpEmail({
-    body: { email, name: "Socket", password: "correct-horse-battery" },
-    asResponse: true,
+/**
+ * A user, signed in, as the cookies a browser would send: the session's token
+ * and the copy of the session the site caches in a cookie, which it then
+ * believes for minutes without reading the user again.
+ *
+ * The user and its session are written directly, the token signed with the
+ * site's secret as better-auth's own test helpers sign in, and the copy is the
+ * one the site hands a browser that sends the token alone. Signing up would
+ * hash a password, tens of milliseconds a user and several times that under
+ * load, and none of these tests is about passwords; auth.server.test.ts signs
+ * up for real. A role given is the user's when the copy is made.
+ */
+async function signedIn(role?: string): Promise<{ userId: string; cookie: string }> {
+  const auth = await getAuth().$context;
+  const user = await auth.internalAdapter.createUser(
+    { email: `socket-${crypto.randomUUID()}@example.com`, name: "Socket" },
+    { method: "test" },
+  );
+  if (role !== undefined) {
+    await env.DB.prepare("UPDATE user SET role = ? WHERE id = ?").bind(role, user.id).run();
+  }
+  const { token } = await auth.internalAdapter.createSession(user.id);
+  const signed = `${token}.${await makeSignature(token, auth.secret)}`;
+  const sessionCookie = `${auth.authCookies.sessionToken.name}=${signed}`;
+  const { headers } = await getAuth().api.getSession({
+    headers: new Headers({ cookie: sessionCookie }),
+    returnHeaders: true,
   });
-  const { user } = (await response.clone().json()) as { user: { id: string } };
-  const cookie = response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  return { userId: user.id, cookie };
+  const cached = headers.getSetCookie().map((value) => value.split(";")[0]!);
+  if (!cached.some((pair) => pair.startsWith(`${auth.authCookies.sessionData.name}=`))) {
+    throw new Error("the site cached no copy of the session");
+  }
+  return { userId: user.id, cookie: [sessionCookie, ...cached].join("; ") };
 }
 
 /** A match row as the site keeps it, with the map and creator it names. */
@@ -96,6 +118,8 @@ function upgrade(id: string, cookie: string | null, query = ""): Request {
   }
   return new Request(`https://awbrn.test/api/matches/${id}/ws${query}`, { headers });
 }
+
+startDurableObjectBeforeTests(env.MATCHES);
 
 describe("a match socket upgrade in the worker", () => {
   it("refuses an id the site would not hand out", async () => {
@@ -244,6 +268,30 @@ describe("who the match lets watch", () => {
     await runInDurableObject(stub, async (instance) => {
       expect(await instance["mayWatch"](upgrade(id, stranger.cookie), stranger.userId, setup)).toBe(
         true,
+      );
+    });
+  });
+
+  it("stops letting a moderator watch once the role is taken away, though their cached session still names it", async () => {
+    const owner = await signedIn();
+    const former = await signedIn("moderator");
+    await env.DB.prepare("UPDATE user SET role = 'user' WHERE id = ?").bind(former.userId).run();
+    const cachedSession = await getRequestSession(upgrade("any", former.cookie));
+    expect(cachedSession?.user.role).toBe("moderator");
+    const id = matchId();
+    await insertMatch({
+      id,
+      creatorUserId: owner.userId,
+      phase: "active",
+      isPrivate: true,
+      joinSlug: `slug-${crypto.randomUUID()}`,
+    });
+    const setup = { matchId: id, players: [{ userId: owner.userId }] } as unknown as MatchSetup;
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+
+    await runInDurableObject(stub, async (instance) => {
+      expect(await instance["mayWatch"](upgrade(id, former.cookie), former.userId, setup)).toBe(
+        false,
       );
     });
   });
