@@ -153,7 +153,7 @@ async function readSignIn(request: Request): Promise<{ email: unknown } | Respon
     return problem(415, "UNSUPPORTED_MEDIA_TYPE", "Send the sign-in as JSON.");
   }
 
-  const text = await readCapped(request.clone(), MAX_SIGN_IN_BYTES);
+  const text = await readCapped(request.clone().body, MAX_SIGN_IN_BYTES);
   if (text === null) return problem(413, "PAYLOAD_TOO_LARGE", "That sign-in is too large.");
   try {
     return { email: (JSON.parse(text) as { email?: unknown } | null)?.email };
@@ -163,10 +163,13 @@ async function readSignIn(request: Request): Promise<{ email: unknown } | Respon
   }
 }
 
-/** A request's body as text, or null once it passes `limit` bytes. */
-async function readCapped(request: Request, limit: number): Promise<string | null> {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
+/** A body as text, or null once it passes `limit` bytes. */
+async function readCapped(
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
