@@ -24,7 +24,8 @@ import { mayGrant, outranks, ROLE_NAMES, type RoleName } from "#/auth/access.ts"
 import type { Actor } from "#/auth/actor.ts";
 import { useActor } from "#/auth/useActor.ts";
 import { MapVisibilityKey } from "#/maps/components/MapCurationPanel.tsx";
-import { BanKey, type BanOutcome } from "#/moderation/components/BanKey.tsx";
+import { describeWave, hasLeftovers, type BanOutcome } from "#/moderation/ban_wave.ts";
+import { BanKey } from "#/moderation/components/BanKey.tsx";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { ReasonedActKey } from "#/moderation/components/ReasonedActKey.tsx";
 import { setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
@@ -39,7 +40,9 @@ import {
 } from "#/moderation/moderation.queries.ts";
 import { failureStatus } from "#/moderation/moderation_failure.ts";
 import {
+  MODERATION_PLAYER_CONTENT_LIMIT,
   MODERATION_PLAYER_QUERY_MAX_LENGTH,
+  MODERATION_RECORD_LIMIT,
   type ModerationLogEntry,
   type ModerationPlayer,
   type ModerationPlayerDetail,
@@ -630,30 +633,15 @@ function BanStamp({ player }: { player: ModerationPlayer }) {
 function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) {
   if (done.kind === "ban") {
     const { outcome } = done;
-    const took = [
-      outcome.closed > 0 ? `Closed ${count(outcome.closed, "lobby", "lobbies")}` : null,
-      outcome.hidden > 0
-        ? `${outcome.closed > 0 ? "hid" : "Hid"} ${count(outcome.hidden, "map", "maps")}`
-        : null,
-    ].filter((part) => part !== null);
-    const left = [
-      outcome.lobbiesLeft > 0
-        ? `${count(outcome.lobbiesLeft, "lobby", "lobbies")} had already closed or started`
-        : null,
-      outcome.mapsLeft > 0 ? `${count(outcome.mapsLeft, "map", "maps")} couldn't be hidden` : null,
-    ].filter((part) => part !== null);
     const sentences = [
-      took.length > 0
-        ? `${took.join(" and ")}${left.length > 0 ? `; ${left.join(", and ")}` : ""}.`
-        : null,
-      took.length === 0 && left.length > 0 ? `${capitalize(left.join(", and "))}.` : null,
+      ...describeWave(outcome),
       `They're told: ${outcome.publicReason}.`,
       "Each act is in the log with your reason.",
-    ].filter((part) => part !== null);
+    ];
     return (
       <ProblemBanner
         description={sentences.join(" ")}
-        status="success"
+        status={hasLeftovers(outcome) ? "warning" : "success"}
         title={
           player.banned
             ? player.banExpires
@@ -715,6 +703,7 @@ function UnbanKey({
         await unbanUserFn({ data: { userId: player.id, reason } });
         await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
       }}
+      actName="the unban"
       confirmLabel="Unban"
       description="They can sign in and play again at once. The ban stays in the log, and your unban says it reverses it. Lobbies closed with the ban stay closed, and maps hidden with it stay hidden until you put them back."
       keyName={`Unban ${player.name}`}
@@ -722,6 +711,7 @@ function UnbanKey({
       onDone={onDone}
       onReload={onReload}
       size="md"
+      subject="account"
       title={`Unban ${player.name}?`}
     />
   );
@@ -742,8 +732,10 @@ function RoleKey({
   const queryClient = useQueryClient();
   const current = topRole(player.role);
   const choices = ROLE_NAMES.filter((name) => name !== current && mayGrant(actor.role, name));
-  const [role, setRole] = useState<RoleName>(choices[0] ?? "user");
+  const [picked, setPicked] = useState<RoleName | null>(null);
   if (choices.length === 0) return null;
+  // A pick from before their role last changed may now be the role they hold.
+  const role = picked !== null && choices.includes(picked) ? picked : choices[0]!;
 
   return (
     <ReasonedActKey
@@ -752,12 +744,16 @@ function RoleKey({
         await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
         onDone(role);
       }}
+      actName="the role change"
       confirmLabel={role === "admin" ? "Make admin" : `Make ${ROLE_LABELS[role].toLowerCase()}`}
       description={`${player.name} is ${current === "moderator" ? "a moderator" : "a player"} now.`}
-      keyName={`Change the role of ${player.name}`}
+      isConfirmDisabled={role === current}
+      keyName={`Change role of ${player.name}`}
       label="Change role…"
+      onOpen={() => setPicked(null)}
       onReload={onReload}
       size="md"
+      subject="account"
       title={`Change ${player.name}'s role`}
       warning={
         role === "admin"
@@ -765,7 +761,7 @@ function RoleKey({
           : undefined
       }
     >
-      <RadioList label="New role" onChange={(value) => setRole(value as RoleName)} value={role}>
+      <RadioList label="New role" onChange={(value) => setPicked(value as RoleName)} value={role}>
         {choices.map((name) => (
           <RadioListItem key={name} label={ROLE_LABELS[name]} value={name} />
         ))}
@@ -782,6 +778,14 @@ function PlayerContent({
   onReload: () => void;
 }) {
   const isEmpty = detail.maps.length === 0 && detail.lobbies.length === 0;
+  const capped = [
+    detail.maps.length >= MODERATION_PLAYER_CONTENT_LIMIT
+      ? `${MODERATION_PLAYER_CONTENT_LIMIT} maps`
+      : null,
+    detail.lobbies.length >= MODERATION_PLAYER_CONTENT_LIMIT
+      ? `${MODERATION_PLAYER_CONTENT_LIMIT} open lobbies`
+      : null,
+  ].filter((part) => part !== null);
   return (
     <Section title="What they posted">
       {isEmpty ? (
@@ -842,6 +846,11 @@ function PlayerContent({
           }
         />
       ))}
+      {capped.length > 0 ? (
+        <SheetRow>
+          <p {...stylex.props(styles.note)}>Showing their newest {capped.join(" and ")}.</p>
+        </SheetRow>
+      ) : null}
     </Section>
   );
 }
@@ -902,11 +911,20 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
           </p>
         </SheetRow>
       ) : (
-        record.data.actions.map((entry) => (
-          <SheetRow key={entry.id}>
-            <ActRow entry={entry} ownerId={player.id} showsDay />
-          </SheetRow>
-        ))
+        <>
+          {record.data.actions.map((entry) => (
+            <SheetRow key={entry.id}>
+              <ActRow entry={entry} ownerId={player.id} showsDay />
+            </SheetRow>
+          ))}
+          {record.data.actions.length >= MODERATION_RECORD_LIMIT ? (
+            <SheetRow>
+              <p {...stylex.props(styles.note)}>
+                Showing the newest {MODERATION_RECORD_LIMIT} acts.
+              </p>
+            </SheetRow>
+          ) : null}
+        </>
       )}
     </Section>
   );
@@ -1325,10 +1343,6 @@ function SkeletonRows({ rows }: { rows: number }) {
 
 function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const gutter = { default: "20px", [pageLayout.phoneMedia]: "16px" } as const;

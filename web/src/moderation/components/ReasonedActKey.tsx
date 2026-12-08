@@ -15,7 +15,7 @@ import {
   MODERATION_REASON_MAX_LENGTH,
   MODERATION_REASON_MIN_LENGTH,
 } from "#/moderation/schemas.ts";
-import { failureStatus, moderationFailure } from "#/moderation/moderation_failure.ts";
+import { actRefusal, type ActRefusal, type ActSubject } from "#/moderation/moderation_failure.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconWarn } from "#/ui/icons.tsx";
@@ -23,28 +23,36 @@ import { ModalSheet } from "#/ui/ModalSheet.tsx";
 
 export function ReasonedActKey({
   act,
+  actName,
   cancelLabel = "Cancel",
   children,
   confirmLabel,
   description,
+  isConfirmDisabled = false,
   isDestructive = false,
   keyName,
   label,
   note,
   onDone,
+  onOpen,
   onReload,
   size = "sm",
+  subject,
   title,
   warning,
 }: {
   /** Does the act with the reason given. A throw is shown in the sheet. */
   act: (reason: string) => Promise<unknown>;
+  /** What went through, as in "the map was hidden", for when that is unknown. */
+  actName: string;
   /** The safe key, which has focus when the sheet opens. */
   cancelLabel?: string;
   /** What the act asks for besides the reason, drawn above it. */
   children?: ReactNode;
   confirmLabel: string;
   description: string;
+  /** Holds the act back, as when what was picked is already so. */
+  isConfirmDisabled?: boolean;
   isDestructive?: boolean;
   /** The key's name for a screen reader, when its label leaves out the subject. */
   keyName?: string;
@@ -53,23 +61,32 @@ export function ReasonedActKey({
   note?: string;
   /** Runs once the act has gone through and the sheet has closed. */
   onDone?: () => void;
+  /** Runs as the sheet opens, to start what `children` asks for afresh. */
+  onOpen?: () => void;
   /**
    * Reads the subject again. Offered when the act is refused because the
    * subject or the viewer's standing changed since the screen was drawn.
    */
   onReload?: () => void;
   size?: "sm" | "md";
+  /** What the act is done to, which picks the words for a refusal. */
+  subject: ActSubject;
   title: string;
   /** What cannot be undone, said before the reason is asked for. */
   warning?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const [error, setError] = useState<{ title: string; isStale: boolean } | null>(null);
+  const [error, setError] = useState<ActRefusal | null>(null);
 
   async function handleConfirm(): Promise<void> {
     if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
-      setError({ title: "Give a reason; it is kept in the moderation log", isStale: false });
+      setError({
+        title: "Give a reason; it is kept in the moderation log",
+        description: "",
+        needsReload: false,
+        outcome: "unchanged",
+      });
       return;
     }
     setError(null);
@@ -79,11 +96,7 @@ export function ReasonedActKey({
       setReason("");
       onDone?.();
     } catch (actError) {
-      const status = failureStatus(actError);
-      setError({
-        title: moderationFailure(actError, `${title} failed`),
-        isStale: status === 403 || status === 404 || status === 409,
-      });
+      setError(actRefusal(actError, { act: actName, subject }));
     }
   }
 
@@ -94,6 +107,7 @@ export function ReasonedActKey({
         label={label}
         onClick={() => {
           setError(null);
+          onOpen?.();
           setIsOpen(true);
         }}
         size={size}
@@ -110,6 +124,7 @@ export function ReasonedActKey({
             />
             <Button
               clickAction={handleConfirm}
+              isDisabled={isConfirmDisabled}
               label={confirmLabel}
               variant={isDestructive ? "destructive" : "ink"}
             />
@@ -141,9 +156,9 @@ export function ReasonedActKey({
           {error ? (
             <ProblemBanner
               action={
-                error.isStale && onReload ? (
+                error.needsReload && onReload ? (
                   <Button
-                    label="Reload"
+                    label="Reload player"
                     onClick={() => {
                       setIsOpen(false);
                       onReload();
@@ -153,7 +168,7 @@ export function ReasonedActKey({
                   />
                 ) : undefined
               }
-              description={error.isStale ? "Nothing was changed." : undefined}
+              description={error.description === "" ? undefined : error.description}
               icon={<Icon icon={IconWarn} />}
               title={error.title}
             />

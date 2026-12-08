@@ -107,6 +107,7 @@ export function MapVisibilityKey({
         await setMapHiddenFn({ data: { mapId, hidden: !isHidden, reason } });
         await invalidateMap(queryClient);
       }}
+      actName={isHidden ? "the map was put back" : "the map was hidden"}
       confirmLabel={isHidden ? "Put back" : "Hide map"}
       description={
         isHidden
@@ -114,7 +115,7 @@ export function MapVisibilityKey({
           : 'The map leaves the catalog, search, and its own page. Matches already on it keep playing and call it "Hidden map", though a match named after the map keeps its name.'
       }
       isDestructive={!isHidden}
-      keyName={name ? `${isHidden ? "Put back map" : "Hide map"} ${name}` : undefined}
+      keyName={name ? `${isHidden ? "Put map back" : "Hide map"} ${name}` : undefined}
       label={
         name
           ? isHidden
@@ -127,9 +128,12 @@ export function MapVisibilityKey({
       note={isHidden ? undefined : "You can put it back later."}
       onReload={onReload}
       size={size}
+      subject="map"
       title={
         name
-          ? `${isHidden ? "Put back" : "Hide"} ${name}?`
+          ? isHidden
+            ? `Put the map ${name} back?`
+            : `Hide the map ${name}?`
           : isHidden
             ? "Put the map back"
             : "Hide the map"

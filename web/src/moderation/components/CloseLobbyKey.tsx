@@ -35,6 +35,7 @@ export function CloseLobbyKey({
           queryClient.invalidateQueries({ queryKey: moderationKeys.all }),
         ]);
       }}
+      actName="the lobby closed"
       cancelLabel="Keep it open"
       confirmLabel="Close lobby"
       description="The lobby leaves the list, and nobody can join or start it. Its page shows it closed, under a fixed name."
@@ -44,7 +45,8 @@ export function CloseLobbyKey({
       onDone={onDone}
       onReload={onReload}
       size={size}
-      title={name ? `Close ${name}?` : "Close the lobby"}
+      subject="lobby"
+      title={name ? `Close the lobby ${name}?` : "Close the lobby"}
       warning="A closed lobby can't be reopened."
     />
   );

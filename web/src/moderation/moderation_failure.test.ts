@@ -1,23 +1,66 @@
 import { describe, expect, it } from "vitest";
-import { failureStatus, moderationFailure } from "./moderation_failure.ts";
+import { actRefusal, failureStatus, isAlreadyDone } from "./moderation_failure.ts";
 
-describe("moderationFailure", () => {
+const ban = { act: "the ban", subject: "account" } as const;
+
+describe("actRefusal", () => {
   it("reads the status of a refusal thrown as a Response", () => {
     expect(failureStatus(new Response("Forbidden", { status: 403 }))).toBe(403);
-    expect(moderationFailure(new Response("Forbidden", { status: 403 }), "no")).toBe(
-      "That is beyond what your role may do",
-    );
-    expect(moderationFailure(new Response("Map is already hidden", { status: 409 }), "no")).toBe(
-      "Somebody changed it first; reload to see it",
-    );
+    expect(actRefusal(new Response("Forbidden", { status: 403 }), ban)).toEqual({
+      title: "You can't act on this account",
+      description: "Their rank may have changed since you opened them. Nothing was changed.",
+      needsReload: true,
+      outcome: "unchanged",
+    });
+    expect(
+      actRefusal(new Response("Map is already hidden", { status: 409 }), {
+        act: "the map was hidden",
+        subject: "map",
+      }),
+    ).toMatchObject({ title: "The map changed a moment ago", outcome: "unchanged" });
   });
 
-  it("reads the server's words from an error, and falls back otherwise", () => {
-    expect(moderationFailure(new Error("only an open lobby can be closed"), "no")).toBe(
-      "That lobby is no longer open",
-    );
-    expect(moderationFailure(new Error("boom"), "The ban did not go through")).toBe(
-      "The ban did not go through",
-    );
+  it("reads a lobby that is no longer open from the server's words", () => {
+    expect(
+      actRefusal(new Error("only an open lobby can be closed"), {
+        act: "the lobby closed",
+        subject: "lobby",
+      }),
+    ).toMatchObject({ title: "That lobby is no longer open", needsReload: true });
+  });
+
+  it("says the outcome is unknown for any failure the server didn't explain", () => {
+    for (const error of [new Error("boom"), new TypeError("Failed to fetch"), "nope"]) {
+      expect(actRefusal(error, ban)).toEqual({
+        title: "We couldn't confirm the ban",
+        description: "It may have gone through anyway. Reload player to see their standing.",
+        needsReload: true,
+        outcome: "unknown",
+      });
+    }
+    expect(
+      actRefusal(new Response("Internal", { status: 500 }), {
+        act: "the map was hidden",
+        subject: "map",
+      }).title,
+    ).toBe("We couldn't confirm the map was hidden");
+  });
+
+  it("asks for a new sign-in without a reload", () => {
+    expect(actRefusal(new Response("", { status: 401 }), ban)).toMatchObject({
+      needsReload: false,
+      outcome: "unchanged",
+    });
+  });
+});
+
+describe("isAlreadyDone", () => {
+  it("holds only for the server's own word that the act was already done", () => {
+    expect(isAlreadyDone(new Response("Map is already hidden", { status: 409 }))).toBe(true);
+    expect(isAlreadyDone(new Response("Map not found", { status: 404 }))).toBe(true);
+    expect(isAlreadyDone(new Error("only an open lobby can be closed"))).toBe(true);
+    expect(isAlreadyDone(new Response("Forbidden", { status: 403 }))).toBe(false);
+    expect(isAlreadyDone(new Response("Internal", { status: 500 }))).toBe(false);
+    expect(isAlreadyDone(new TypeError("Failed to fetch"))).toBe(false);
   });
 });

@@ -27,8 +27,10 @@ import { closeLobbyFn } from "#/matches/matches.functions.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { banUserFn } from "#/moderation/moderation.functions.ts";
 import { moderationKeys } from "#/moderation/moderation.keys.ts";
-import { failureStatus } from "#/moderation/moderation_failure.ts";
+import { count, NO_WAVE, runBanWave, type BanOutcome } from "#/moderation/ban_wave.ts";
+import { actRefusal, type ActRefusal } from "#/moderation/moderation_failure.ts";
 import {
+  MODERATION_PLAYER_CONTENT_LIMIT,
   MODERATION_REASON_MAX_LENGTH,
   MODERATION_REASON_MIN_LENGTH,
   type ModerationPlayer,
@@ -56,17 +58,6 @@ type BanLength = (typeof BAN_LENGTHS)[number]["value"];
 const PUBLIC_REASON_MIN_LENGTH = 3;
 const PUBLIC_REASON_MAX_LENGTH = 200;
 
-/** What a ban took down with it, counted for the banner that says so. */
-export interface BanOutcome {
-  closed: number;
-  hidden: number;
-  lobbiesLeft: number;
-  mapsLeft: number;
-  publicReason: string;
-}
-
-type Refusal = { kind: "stale"; title: string; description: string } | { kind: "failed" };
-
 export function BanKey({
   lobbies,
   maps,
@@ -89,7 +80,7 @@ export function BanKey({
   const [reason, setReason] = useState("");
   const [isWave, setIsWave] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ publicReason?: string; reason?: string }>({});
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [refusal, setRefusal] = useState<ActRefusal | null>(null);
   const [openedAt, setOpenedAt] = useState(() => Date.now());
 
   const lengthRef = useRef<HTMLDivElement>(null);
@@ -97,6 +88,7 @@ export function BanKey({
   const reasonRef = useRef<HTMLTextAreaElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   const visibleMaps = maps.filter((map) => map.hiddenAt === null);
   const hasWave = lobbies.length > 0 || visibleMaps.length > 0;
@@ -106,7 +98,7 @@ export function BanKey({
   useEffect(() => {
     if (!isOpen) return;
     const frame = requestAnimationFrame(() => {
-      if (refusal?.kind === "stale") reloadRef.current?.focus();
+      if (refusal) (reloadRef.current ?? closeRef.current)?.focus();
       else if (step === "review") backRef.current?.focus();
       else lengthRef.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
     });
@@ -162,51 +154,31 @@ export function BanKey({
         },
       });
     } catch (error) {
-      const status = failureStatus(error);
+      const refused = actRefusal(error, { act: "the ban", subject: "account" });
       setRefusal(
-        status === 403
+        isWave && refused.outcome === "unknown"
           ? {
-              kind: "stale",
-              title: "You can't act on this account",
-              description:
-                "Their rank may have changed since you opened them. Nothing was changed.",
+              ...refused,
+              description: `${refused.description} Their lobbies and maps were left alone.`,
             }
-          : status === 404 || status === 409
-            ? {
-                kind: "stale",
-                title: "Their account changed a moment ago",
-                description: "Someone else changed it first. Nothing was changed.",
-              }
-            : { kind: "failed" },
+          : refused,
       );
       return;
     }
 
     const outcome: BanOutcome = {
-      closed: 0,
-      hidden: 0,
-      lobbiesLeft: 0,
-      mapsLeft: 0,
+      ...(isWave
+        ? await runBanWave({
+            close: (lobby) =>
+              closeLobbyFn({ data: { matchId: lobby.matchId, reason: trimmedReason } }),
+            hide: (map) =>
+              setMapHiddenFn({ data: { mapId: map.mapId, hidden: true, reason: trimmedReason } }),
+            lobbies,
+            maps: visibleMaps,
+          })
+        : NO_WAVE),
       publicReason: trimmedPublic,
     };
-    if (isWave) {
-      for (const lobby of lobbies) {
-        try {
-          await closeLobbyFn({ data: { matchId: lobby.matchId, reason: trimmedReason } });
-          outcome.closed += 1;
-        } catch {
-          outcome.lobbiesLeft += 1;
-        }
-      }
-      for (const map of visibleMaps) {
-        try {
-          await setMapHiddenFn({ data: { mapId: map.mapId, hidden: true, reason: trimmedReason } });
-          outcome.hidden += 1;
-        } catch {
-          outcome.mapsLeft += 1;
-        }
-      }
-    }
 
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: moderationKeys.all }),
@@ -220,11 +192,19 @@ export function BanKey({
   const endsAt = (seconds: number | undefined) =>
     seconds === undefined ? null : new Date(openedAt + seconds * 1000).toISOString();
   const until = endsAt(chosen.seconds);
+  // The panel reads only a player's newest lobbies and maps, so past that
+  // many the box says it covers those and no more.
+  const isLobbiesCapped = lobbies.length >= MODERATION_PLAYER_CONTENT_LIMIT;
+  const isMapsCapped = maps.length >= MODERATION_PLAYER_CONTENT_LIMIT;
   const waveLabel = [
     lobbies.length > 0
-      ? `close their ${count(lobbies.length, "open lobby", "open lobbies")}`
+      ? `close their ${isLobbiesCapped ? "newest " : ""}${count(lobbies.length, "open lobby", "open lobbies")}`
       : null,
-    visibleMaps.length > 0 ? `hide their ${count(visibleMaps.length, "map", "maps")}` : null,
+    visibleMaps.length > 0
+      ? isMapsCapped
+        ? `hide ${count(visibleMaps.length, "map", "maps")} of their newest ${MODERATION_PLAYER_CONTENT_LIMIT}`
+        : `hide their ${count(visibleMaps.length, "map", "maps")}`
+      : null,
   ]
     .filter((part) => part !== null)
     .join(" and ");
@@ -234,18 +214,25 @@ export function BanKey({
       <Button aria-label={`Ban ${player.name}`} label="Ban…" onClick={open} variant="secondary" />
       <ModalSheet
         footer={
-          refusal?.kind === "stale" ? (
+          refusal ? (
             <>
-              <Button label="Close" onClick={() => setIsOpen(false)} variant="secondary" />
               <Button
-                label="Reload player"
-                onClick={() => {
-                  setIsOpen(false);
-                  onReload();
-                }}
-                ref={reloadRef}
-                variant="ink"
+                label="Close"
+                onClick={() => setIsOpen(false)}
+                ref={closeRef}
+                variant="secondary"
               />
+              {refusal.needsReload ? (
+                <Button
+                  label="Reload player"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onReload();
+                  }}
+                  ref={reloadRef}
+                  variant="ink"
+                />
+              ) : null}
             </>
           ) : step === "form" ? (
             <>
@@ -272,7 +259,7 @@ export function BanKey({
         onOpenChange={setIsOpen}
         purpose="form"
         title={
-          step === "review" && refusal?.kind !== "stale"
+          step === "review" && !refusal
             ? chosen.seconds === undefined
               ? `Ban ${player.name} permanently?`
               : `Ban ${player.name} for ${chosen.label}?`
@@ -281,7 +268,7 @@ export function BanKey({
         width={520}
       >
         <VStack gap={4} padding={5}>
-          {refusal?.kind === "stale" ? (
+          {refusal ? (
             <ProblemBanner
               description={refusal.description}
               icon={<Icon icon={IconWarn} />}
@@ -381,15 +368,11 @@ export function BanKey({
                   <Text type="supporting">
                     Each is logged with your reason. A closed lobby can't be reopened; a hidden map
                     can be put back.
+                    {isLobbiesCapped || isMapsCapped
+                      ? " Only their newest are listed; take down any older ones from their own pages."
+                      : null}
                   </Text>
                 </VStack>
-              ) : null}
-              {refusal?.kind === "failed" ? (
-                <ProblemBanner
-                  description="Nothing was changed. Ban again to retry."
-                  icon={<Icon icon={IconWarn} />}
-                  title="The ban didn't go through"
-                />
               ) : null}
               <Text type="supporting">You or another moderator can unban them later.</Text>
             </>
@@ -398,10 +381,6 @@ export function BanKey({
       </ModalSheet>
     </>
   );
-}
-
-function count(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 const styles = stylex.create({
