@@ -37,6 +37,23 @@
   "assets": {
     "binding": "ASSETS",
   },
+  // Workers Logs keeps every log line and invocation, so a failed alarm or
+  // push (src/server_log.ts) can be found after the fact, not only in a live
+  // `wrangler tail`. Head sampling drops errors along with everything else, so
+  // logs are kept whole; traces are sampled. Query strings can carry invite
+  // slugs and auth tokens, so logged URLs leave them out.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "invocation_logs": true,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1,
+    },
+  },
   "durable_objects": {
     "bindings": [
       {

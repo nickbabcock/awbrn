@@ -7,6 +7,7 @@ import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
+import { logFailure } from "#/server_log.ts";
 import {
   checkVapidKeys,
   readVapidKeys,
@@ -265,8 +266,13 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
           // Whatever a push service or a subscription gets wrong comes back as
           // a result, so a throw is this site failing to build or sign the
           // message. That is no fault of the browser's and must not count
-          // towards forgetting it.
-          console.error("Failed to prepare a push notification:", error);
+          // towards forgetting it. The endpoint is the subscription's secret
+          // address, so only the object it belongs to is named.
+          logFailure(
+            "player.push_send_failed",
+            { object: this.ctx.id.name ?? this.ctx.id.toString() },
+            error,
+          );
           return null;
         }
       }),

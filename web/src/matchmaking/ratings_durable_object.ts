@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { RankedPool } from "#/matches/schemas.ts";
 import { rankedPools } from "#/matches/schemas.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
+import { logFailure } from "#/server_log.ts";
 import { applyPendingRatings, captureClosedSeasons, type AppliedRating } from "./ratings.server.ts";
 
 const IDENTITY_KEY = "pool";
@@ -86,6 +87,7 @@ export class RatingsDurableObject extends DurableObject<CloudflareBindings> {
       if (drained) await this.ctx.storage.deleteAlarm();
       else await this.ctx.storage.setAlarm(Date.now() + CONTINUE_DELAY_MS);
     } catch (error) {
+      logFailure("ratings.drain_failed", { pool, rated: applied.length }, error);
       // The results stay unstamped, so the next wake reads them again.
       await this.ctx.storage.setAlarm(Date.now() + RETRY_DELAY_MS);
       await this.announce(applied);
@@ -116,9 +118,14 @@ export class RatingsDurableObject extends DurableObject<CloudflareBindings> {
         }),
       ),
     );
-    for (const result of settled) {
+    for (const [index, result] of settled.entries()) {
       if (result.status === "rejected") {
-        console.error("Failed to announce a rating change to a player:", result.reason);
+        const change = applied[index]!;
+        logFailure(
+          "ratings.announce_failed",
+          { matchId: change.matchId, userId: change.userId, pool: change.pool },
+          result.reason,
+        );
       }
     }
   }
