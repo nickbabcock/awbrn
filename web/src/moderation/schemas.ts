@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MODERATION_ID_LENGTH } from "./moderation_id.ts";
 import { UserFacingError } from "#/user_facing_error.ts";
+import { humanTextSchema } from "#/utils/human_text.ts";
 
 /**
  * Every act a moderator can take, named `subject.verb`.
@@ -62,12 +63,33 @@ export const moderationReasonSchema = z
     `a reason is at most ${MODERATION_REASON_MAX_LENGTH} characters`,
   );
 
-/** What a player is told when a moderator voids their match or bans them. */
+/** The bounds of a reason a player is shown. */
+export const PUBLIC_MODERATION_REASON_MIN_LENGTH = 3;
+export const PUBLIC_MODERATION_REASON_MAX_LENGTH = 200;
+
+/**
+ * What a player is told when a moderator voids their match or bans them.
+ *
+ * The player reads it, so it is held to the rules of other text people read
+ * once the length is right.
+ */
 export const publicModerationReasonSchema = z
   .string({ error: "give a public reason" })
   .trim()
-  .min(3, "a public reason is at least 3 characters")
-  .max(200, "a public reason is at most 200 characters");
+  .min(
+    PUBLIC_MODERATION_REASON_MIN_LENGTH,
+    `a public reason is at least ${PUBLIC_MODERATION_REASON_MIN_LENGTH} characters`,
+  )
+  .max(
+    PUBLIC_MODERATION_REASON_MAX_LENGTH,
+    `a public reason is at most ${PUBLIC_MODERATION_REASON_MAX_LENGTH} characters`,
+  )
+  .pipe(
+    humanTextSchema({
+      min: PUBLIC_MODERATION_REASON_MIN_LENGTH,
+      max: PUBLIC_MODERATION_REASON_MAX_LENGTH,
+    }),
+  );
 
 /**
  * A server function's validator for a request that carries a moderator's
@@ -132,8 +154,8 @@ export type ModerationLogCursor = z.infer<typeof moderationLogCursorSchema>;
 
 export const moderationLogRequestSchema = z.object({
   subjectType: moderationSubjectSchema.optional(),
-  subjectId: z.string().min(1).optional(),
-  actorUserId: z.string().min(1).optional(),
+  subjectId: z.string().min(1).max(64).optional(),
+  actorUserId: z.string().min(1).max(64).optional(),
   limit: z.number().int().positive().max(MODERATION_LOG_PAGE_SIZE).optional(),
   /** Read only rows older than this one. */
   before: moderationLogCursorSchema.optional(),

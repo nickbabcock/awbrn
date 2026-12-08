@@ -10,6 +10,7 @@ import type {
 import { factions } from "#/factions.ts";
 import { unitCatalog, type UnitGroup } from "#/matches/unit_rules.ts";
 import { MAP_SAVE_REFUSALS } from "#/maps/schemas.ts";
+import { humanTextProblem, normalizeHumanText } from "#/utils/human_text.ts";
 
 /** Every mode, in the order the menu offers them. */
 export const SYMMETRY_MODES: readonly Symmetry[] = [
@@ -323,11 +324,11 @@ export function savesAsNewMap(failure: SaveFailure): boolean {
   return failure.kind === "changed" || failure.kind === "missing" || failure.kind === "forbidden";
 }
 
+/** The same checks the server puts the name to, so a save is not refused for it. */
 export function nameProblem(name: string, max: number): string | null {
-  const trimmed = name.trim();
-  if (trimmed.length === 0) return "Name required";
-  if (trimmed.length > max) return `${max} characters at most`;
-  return null;
+  const normalized = normalizeHumanText(name);
+  if (normalized.length === 0) return "Name required";
+  return humanTextProblem(normalized, { max });
 }
 
 export function funds(amount: number): string {

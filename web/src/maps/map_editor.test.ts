@@ -163,6 +163,7 @@ describe("saving", () => {
     expect(nameProblem("   ", 80)).toBe("Name required");
     expect(nameProblem("x".repeat(81), 80)).toBe("80 characters at most");
     expect(nameProblem(" Twin Fords ", 80)).toBeNull();
+    expect(nameProblem("Twin \u202EFords", 80)).toBe("Remove the hidden or control characters");
   });
 });
 

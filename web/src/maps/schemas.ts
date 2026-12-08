@@ -4,6 +4,8 @@ import { MAP_SEARCH_MAX_LENGTH } from "./map_catalog.ts";
 import { MAP_ID_LENGTH } from "./map_id.ts";
 import { moderationReasonSchema } from "#/moderation/schemas.ts";
 import { UserFacingError } from "#/user_facing_error.ts";
+import { pageCursorSchema } from "#/utils/cursor.ts";
+import { humanTextSchema } from "#/utils/human_text.ts";
 
 /** External systems that can provide maps. */
 export const MAP_SOURCE_KINDS = ["awbw"] as const;
@@ -17,10 +19,17 @@ export const mapIdSchema = z
   .length(MAP_ID_LENGTH)
   .regex(/^[0-9a-z]+$/);
 
+/** A revision number, which counts up from 1 and is stored as an integer. */
+export const mapRevisionSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(2 ** 31 - 1);
+
 /** Stable map identity plus revision. */
 export const mapRefSchema = z.object({
   mapId: mapIdSchema,
-  revision: z.number().int().positive(),
+  revision: mapRevisionSchema,
 });
 
 export type MapRef = z.infer<typeof mapRefSchema>;
@@ -150,7 +159,7 @@ export type MapTagsUpdate = z.infer<typeof mapTagsUpdateSchema>;
 
 /** What the catalog is asked for: a page of it, and what to look for. */
 export const mapCatalogRequestSchema = mapCatalogFilterSchema.extend({
-  cursor: z.string().min(1).optional(),
+  cursor: pageCursorSchema.optional(),
   search: z.string().max(MAP_SEARCH_MAX_LENGTH).optional(),
 });
 
@@ -185,7 +194,7 @@ export const MAP_NAME_MAX = 80;
  * and map name it opened, so the server can refuse stale work.
  */
 const mapSaveContentSchema = z.object({
-  name: z.string().trim().min(1).max(MAP_NAME_MAX),
+  name: humanTextSchema({ max: MAP_NAME_MAX }),
   // The document schema holds every map the site reads, an imported one
   // included, so the board a map maker draws is held to the editor's own
   // smallest size here rather than there.
@@ -198,8 +207,9 @@ const mapSaveContentSchema = z.object({
 export const mapSaveRequestSchema = z.union([
   mapSaveContentSchema.extend({
     mapId: mapIdSchema,
-    expectedRevision: z.number().int().positive(),
-    expectedName: z.string(),
+    expectedRevision: mapRevisionSchema,
+    // The name as it is stored, compared as it is, so it is only bounded.
+    expectedName: z.string().max(256),
   }),
   mapSaveContentSchema.extend({
     mapId: z.undefined().optional(),
@@ -246,7 +256,11 @@ export function parseMapSaveRequest(input: z.input<typeof mapSaveRequestSchema>)
 
 /** An AWBW map a player asks AWBRN to hold. */
 export const awbwMapImportRequestSchema = z.object({
-  sourceMapId: z.number().int().positive(),
+  sourceMapId: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1),
 });
 
 export type AwbwMapImportRequest = z.infer<typeof awbwMapImportRequestSchema>;

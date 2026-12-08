@@ -26,7 +26,7 @@ export type UserRole = z.infer<typeof userRoleSchema>;
 
 /** Give a user a role, or put them back on the default one. */
 export const userRoleUpdateSchema = z.object({
-  userId: z.string().min(1),
+  userId: z.string().min(1).max(64),
   role: userRoleSchema,
   reason: moderationReasonSchema,
 });

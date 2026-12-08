@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getAuth } from "#/auth/auth.server.ts";
 import { requirePermission } from "#/auth/permission.middleware.ts";
 import { userRoleUpdateSchema } from "#/auth/schemas.ts";
+import { playerIdSchema } from "#/players/schemas.ts";
 import { MODERATION_CONSOLE_PERMISSIONS } from "./console_access.ts";
 import {
   findPlayersForModeration,
@@ -107,14 +108,17 @@ export const setUserRoleFn = createServerFn({ method: "POST" })
     return { role: data.role };
   });
 
+/** The longest ban that has an end: ten years. A longer one is set with no end. */
+const MAX_BAN_SECONDS = 10 * 365 * 24 * 60 * 60;
+
 export const banUserRequestSchema = z.object({
-  userId: z.string().min(1),
+  userId: playerIdSchema,
   /** What the user is told when they are turned away. */
   publicReason: publicModerationReasonSchema,
   /** Why the moderator acted, for the record. */
   reason: moderationReasonSchema,
   /** Seconds the ban holds. Left out, it does not expire. */
-  expiresInSeconds: z.number().int().positive().optional(),
+  expiresInSeconds: z.number().int().positive().max(MAX_BAN_SECONDS).optional(),
 });
 
 export const banUserFn = createServerFn({ method: "POST" })
@@ -143,9 +147,7 @@ export const banUserFn = createServerFn({ method: "POST" })
 
 export const unbanUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
-  .validator(
-    refusingReasons(z.object({ userId: z.string().min(1), reason: moderationReasonSchema })),
-  )
+  .validator(refusingReasons(z.object({ userId: playerIdSchema, reason: moderationReasonSchema })))
   .handler(async ({ data, context }) => {
     await requireOutranks(context.actor, data.userId);
     await adminApi().unbanUser({

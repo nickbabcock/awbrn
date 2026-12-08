@@ -187,7 +187,8 @@ describe("createMatch", () => {
       .get();
     expect(seat?.factionId).toBe(4);
 
-    const unknown = await create(999);
+    // In the range an army id is read in, and still no army's.
+    const unknown = await create(11);
     expect(unknown.ok ? null : unknown.error.code).toBe("participantInvalid");
   });
 

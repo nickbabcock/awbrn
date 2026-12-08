@@ -6,6 +6,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { limitRequestBody } from "#/request_body_limit.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -50,6 +51,10 @@ export default createServerEntry({
       return forwardMatchSocket(request, websocketMatch.pathname.groups.matchId);
     }
 
-    return handler.fetch(request);
+    // Server functions and sign-in are the only bodies the site reads, and
+    // the handler would read any of them whole.
+    const bounded = await limitRequestBody(request);
+    if (bounded instanceof Response) return bounded;
+    return handler.fetch(bounded);
   },
 });

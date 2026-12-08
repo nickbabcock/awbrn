@@ -52,7 +52,14 @@ import { TeamShape } from "#/matches/components/Teams.tsx";
 import { NO_AI_SEATS, SeatRoster } from "#/matches/components/SeatRoster.tsx";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
-import { defaultMatchClock, type AiProfileId, type MatchClock } from "#/matches/schemas.ts";
+import {
+  defaultMatchClock,
+  MATCH_NAME_MAX,
+  MAX_STARTING_FUNDS,
+  type AiProfileId,
+  type MatchClock,
+} from "#/matches/schemas.ts";
+import { fitHumanText, humanTextProblem, normalizeHumanText } from "#/utils/human_text.ts";
 import { splitTeams } from "#/matches/teams.ts";
 import { labTiles, NO_UNIT_RULES, unitRulesForMap, type UnitRules } from "#/matches/unit_rules.ts";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
@@ -199,7 +206,13 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   // take away the map the form was standing on.
   if (defaultMap === null && fallbackMap !== null) setDefaultMap(fallbackMap);
   const selectedMap = pickedMap ?? defaultMap ?? fallbackMap;
-  const matchName = ownName ?? selectedMap?.name ?? "";
+  // A map's name may be longer than a match's, or carry what a match name
+  // may not, so the name it lends is cut to one the server takes.
+  const matchName = ownName ?? fitHumanText(selectedMap?.name ?? "", MATCH_NAME_MAX);
+  // An empty name is told apart when the lobby is opened, not while typing.
+  const normalizedName = normalizeHumanText(matchName);
+  const nameProblem =
+    normalizedName.length === 0 ? null : humanTextProblem(normalizedName, { max: MATCH_NAME_MAX });
 
   const createMatchMutation = useMutation({ mutationFn: createMatchFn });
   const { data: revision } = useQuery({
@@ -260,8 +273,16 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       setCreateError("Starting funds must be a whole number, zero or above.");
       return;
     }
-    if (!matchName.trim()) {
+    if (startingFunds > MAX_STARTING_FUNDS) {
+      setCreateError(`Starting funds are at most ${MAX_STARTING_FUNDS.toLocaleString("en-US")}.`);
+      return;
+    }
+    if (!normalizedName) {
       setCreateError("Name the match before it opens.");
+      return;
+    }
+    if (nameProblem) {
+      setCreateError(`The match name needs a fix: ${nameProblem.toLowerCase()}.`);
       return;
     }
     if (bans.all.length >= coRoster.length) {
@@ -287,7 +308,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       const unitRules = unitRulesForMap(units, labTiles(chosenRevision.terrain).length > 0);
       const match = await createMatchMutation.mutateAsync({
         data: {
-          name: matchName.trim(),
+          name: normalizedName,
           map: { mapId: selectedMap.mapId, revision: selectedMap.revision },
           isPrivate,
           settings: {
@@ -451,6 +472,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                   onChange={setOwnName}
                   placeholder="Riverside Duel"
                   ref={nameRef}
+                  status={nameProblem ? { type: "error", message: nameProblem } : undefined}
                   value={matchName}
                 />
               </VStack>
@@ -462,6 +484,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                   isIntegerOnly
                   isLabelHidden
                   label="Funds"
+                  max={MAX_STARTING_FUNDS}
                   min={0}
                   onChange={setStartingFunds}
                   ref={fundsRef}

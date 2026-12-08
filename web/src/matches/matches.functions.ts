@@ -9,6 +9,7 @@ import {
   requirePermission,
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
+import { sessionRateLimit, userAndMatchKeys, userKey } from "#/auth/rate_limit.middleware.ts";
 import { matchIdSchema } from "./match_id.ts";
 import {
   closeLobby,
@@ -23,6 +24,7 @@ import {
   voidMatch,
 } from "./matches.server";
 import {
+  joinSlugSchema,
   matchBrowseRequestSchema,
   matchCloseRequestSchema,
   matchCreateRequestSchema,
@@ -30,7 +32,6 @@ import {
   matchMutationRequestSchema,
   matchVoidRequestSchema,
 } from "./schemas";
-import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
 import { refusingReasons } from "#/moderation/schemas.ts";
 
@@ -81,7 +82,7 @@ export const listMyCompletedMatchesFn = createServerFn({ method: "GET" })
  */
 export const getMatchFn = createServerFn({ method: "GET" })
   .middleware([sessionMiddleware, optionalActorMiddleware])
-  .validator(z.object({ matchId: matchIdSchema, joinSlug: z.string().nullish() }))
+  .validator(z.object({ matchId: matchIdSchema, joinSlug: joinSlugSchema.nullish() }))
   .handler(async ({ data, context }) => {
     return readMatchPage(
       data.matchId,
@@ -92,14 +93,14 @@ export const getMatchFn = createServerFn({ method: "GET" })
   });
 
 export const createMatchFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware, actorMiddleware])
+  .middleware([
+    sessionMiddleware,
+    actorMiddleware,
+    sessionRateLimit("CREATE_MATCH_RATE_LIMITER", userKey),
+  ])
   .validator(matchCreateRequestSchema)
   .handler(async ({ data, context }) => {
     if (!context.session) throw new UserFacingError("you must be signed in to create a match");
-    await requireFnRateLimit(
-      rateLimitBindings().CREATE_MATCH_RATE_LIMITER,
-      `user:${context.session.user.id}`,
-    );
     const result = await createMatch(data, {
       id: context.actor.userId,
       name: context.session.user.name,
@@ -109,20 +110,10 @@ export const createMatchFn = createServerFn({ method: "POST" })
   });
 
 export const mutateMatchFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware])
+  .middleware([sessionMiddleware, sessionRateLimit("LOBBY_WRITE_RATE_LIMITER", userAndMatchKeys)])
   .validator(z.object({ matchId: matchIdSchema, action: matchMutationRequestSchema }))
   .handler(async ({ data, context }) => {
     if (!context.session) throw new UserFacingError("you must be signed in to update a lobby");
-    await Promise.all([
-      requireFnRateLimit(
-        rateLimitBindings().LOBBY_WRITE_RATE_LIMITER,
-        `user:${context.session.user.id}`,
-      ),
-      requireFnRateLimit(
-        rateLimitBindings().LOBBY_WRITE_RATE_LIMITER,
-        `match:${data.matchId}:user:${context.session.user.id}`,
-      ),
-    ]);
 
     const { action } = data;
     if (action.action === "updateParticipant") {

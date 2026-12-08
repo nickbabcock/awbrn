@@ -4,10 +4,48 @@ import { awbrnMapDocumentSchema } from "#/maps/map_document.ts";
 import { MAP_ID_LENGTH } from "#/maps/map_id.ts";
 import { mapRefSchema } from "#/maps/schemas.ts";
 import { moderationReasonSchema, publicModerationReasonSchema } from "#/moderation/schemas.ts";
+import { factions } from "#/factions.ts";
+import { pageCursorSchema } from "#/utils/cursor.ts";
+import { humanTextSchema } from "#/utils/human_text.ts";
 import { matchIdSchema } from "./match_id.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import { MAX_SIDES } from "./teams.ts";
 import { isUnitKind, unitList } from "./unit_rules.ts";
+
+/** The longest match name, the same as the longest map name it often borrows. */
+export const MATCH_NAME_MAX = 80;
+
+/**
+ * The most starting funds a host may give each army.
+ *
+ * The engine holds funds as a u32, and AWBW's own options stop well short of
+ * this, so the ceiling is a game setting rather than a storage limit.
+ */
+export const MAX_STARTING_FUNDS = 1_000_000;
+
+/**
+ * The most seats a match can have: every seat fields its own army, so there
+ * are never more seats than armies.
+ */
+export const MAX_MATCH_SEATS = factions.length;
+
+/** The longest list of ids a request may name, before duplicates are dropped. */
+const MAX_ID_LIST = 64;
+
+/**
+ * A CO or army id. Both are small catalog numbers (the engine reads them as a
+ * byte); the catalogs themselves are checked where the id is used.
+ */
+const catalogIdSchema = z.number().int().positive().max(255);
+
+const slotIndexSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(MAX_MATCH_SEATS - 1);
+
+/** A private lobby's join link token. */
+export const joinSlugSchema = z.string().max(64);
 
 /**
  * The COs no seat in the match may take (All).
@@ -21,7 +59,10 @@ import { isUnitKind, unitList } from "./unit_rules.ts";
  * one CO always survives it.
  */
 export const bannedCoIdsSchema = z
+  // Settings are read back with this schema too, so an id this build does
+  // not know is dropped below rather than refused; only the list is bounded.
   .array(z.number().int().positive())
+  .max(MAX_ID_LIST)
   .transform((ids) => [...new Set(ids)].filter(isKnownCoId).sort((left, right) => left - right))
   .refine(
     (ids) => ids.length < coRoster.length,
@@ -31,7 +72,7 @@ export const bannedCoIdsSchema = z
 const unitKindSchema = z.custom<UnitKind>(isUnitKind, "unknown unit kind");
 
 /** Unit kinds, written once each and in catalog order. */
-const unitKindsSchema = z.array(unitKindSchema).transform(unitList);
+const unitKindsSchema = z.array(unitKindSchema).max(MAX_ID_LIST).transform(unitList);
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -104,9 +145,12 @@ export const matchSettingsSchema = z
     bannedCoIds: bannedCoIdsSchema.default([]),
     // Each seat's own bans on top of All, by slot index. Absent while no seat
     // adds any. `co_bans.ts` keeps them sorted and apart from All.
-    seatBannedCoIds: z.array(z.array(z.number().int().positive())).optional(),
+    seatBannedCoIds: z
+      .array(z.array(z.number().int().positive()).max(MAX_ID_LIST))
+      .max(MAX_MATCH_SEATS)
+      .optional(),
     // Each seat's side, by slot index (1 is A). Absent in a free-for-all.
-    teams: z.array(z.number().int().min(1).max(MAX_SIDES)).optional(),
+    teams: z.array(z.number().int().min(1).max(MAX_SIDES)).max(MAX_MATCH_SEATS).optional(),
     // Unit kinds nobody may build, and those a player builds only while they
     // own a Lab. Both are fixed once the lobby opens; absent is empty.
     unitBans: unitKindsSchema.optional(),
@@ -126,23 +170,30 @@ export const matchSettingsSchema = z
  * the lobby, which is the one place a seat learns whose it is.
  */
 export const matchCreateSeatSchema = z.object({
-  slotIndex: z.number().int().nonnegative(),
+  slotIndex: slotIndexSchema,
   profileId: aiProfileIdSchema,
   /** The seat's army, when the host's own choice moved it off the map's. */
-  factionId: z.number().int().optional(),
+  factionId: catalogIdSchema.optional(),
 });
+
+export const matchNameSchema = humanTextSchema({ max: MATCH_NAME_MAX });
 
 export const matchCreateRequestSchema = z
   .object({
-    name: z
-      .string()
-      .refine((s) => s.trim().length > 0, "match name is required")
-      .transform((s) => s.trim()),
+    name: matchNameSchema,
     map: mapRefSchema,
     isPrivate: z.boolean(),
-    settings: matchSettingsSchema,
+    // Stored settings are read with `matchSettingsSchema` as they are; the
+    // ceiling on funds is a rule for new matches.
+    settings: matchSettingsSchema.refine(
+      (settings) => settings.startingFunds <= MAX_STARTING_FUNDS,
+      {
+        message: `starting funds are at most ${MAX_STARTING_FUNDS.toLocaleString("en-US")}`,
+        path: ["startingFunds"],
+      },
+    ),
     /** Seats the server plays. Absent means a lobby of people. */
-    aiSeats: z.array(matchCreateSeatSchema).default([]),
+    aiSeats: z.array(matchCreateSeatSchema).max(MAX_MATCH_SEATS).default([]),
   })
   .refine(
     (input) => new Set(input.aiSeats.map((seat) => seat.slotIndex)).size === input.aiSeats.length,
@@ -156,45 +207,45 @@ export const matchCreateRequestSchema = z
   }, "two seats cannot share an army");
 
 export const matchBrowseRequestSchema = z.object({
-  cursor: z.string().min(1).optional(),
+  cursor: pageCursorSchema.optional(),
 });
 
 export const matchHistoryRequestSchema = z.object({
-  cursor: z.string().min(1).optional(),
+  cursor: pageCursorSchema.optional(),
 });
 
 export const matchMutationRequestSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("join"),
-    slotIndex: z.number().int().nonnegative(),
-    factionId: z.number().int(),
-    joinSlug: z.string().nullable().optional(),
+    slotIndex: slotIndexSchema,
+    factionId: catalogIdSchema,
+    joinSlug: joinSlugSchema.nullable().optional(),
   }),
-  z.object({ action: z.literal("leave"), slotIndex: z.number().int().nonnegative() }),
+  z.object({ action: z.literal("leave"), slotIndex: slotIndexSchema }),
   // Host only, in the lobby: move a seat to another side.
   z.object({
     action: z.literal("setTeam"),
-    slotIndex: z.number().int().nonnegative(),
+    slotIndex: slotIndexSchema,
     team: z.number().int().min(1).max(MAX_SIDES),
   }),
   // Host only, in the lobby: an open or CPU seat's own bans.
   z.object({
     action: z.literal("setSeatBans"),
-    slotIndex: z.number().int().nonnegative(),
-    coIds: z.array(z.number().int().positive()),
+    slotIndex: slotIndexSchema,
+    coIds: z.array(catalogIdSchema).max(MAX_ID_LIST),
   }),
   z.object({
     action: z.literal("updateParticipant"),
-    slotIndex: z.number().int().nonnegative(),
-    factionId: z.number().int().optional(),
-    coId: z.number().int().positive().nullable().optional(),
+    slotIndex: slotIndexSchema,
+    factionId: catalogIdSchema.optional(),
+    coId: catalogIdSchema.nullable().optional(),
     ready: z.boolean().optional(),
-    joinSlug: z.string().nullable().optional(),
+    joinSlug: joinSlugSchema.nullable().optional(),
   }),
 ]);
 
 export const rankedConfirmationRequestSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("selectCommander"), coId: z.number().int().positive() }),
+  z.object({ action: z.literal("selectCommander"), coId: catalogIdSchema }),
   z.object({ action: z.literal("ready") }),
   z.object({ action: z.literal("refuse") }),
 ]);
