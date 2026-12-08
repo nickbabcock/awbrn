@@ -8,7 +8,10 @@ use awbrn_types::{PlayerFaction, Unit as ServerUnit};
 use awvm::event::{AttackTarget, Event};
 use awvm::random::{RandomToken, Recording};
 use awvm::ruleset::profile;
-use awvm::semantic::{Concealment, Location, PlayerId, Pos, State, Unit, UnitAction, UnitId};
+use awvm::semantic::{
+    AwbwVisibility, Concealment, Location, PlayerId, Pos, State, Unit, UnitAction, UnitId,
+    Viewpoint, Visibility,
+};
 use awvm::transition::{
     Command, ExecuteError, ExecuteOutcome, Withdrawal, execute, execute_with, withdraw,
     withdraw_with,
@@ -88,6 +91,7 @@ impl Authority {
             self.last_random = self.entropy.tokens()[tape_start..].to_vec();
             return Ok(transition);
         }
+        let acting = player_id(player);
         let commands = commands(player, command, &self.state)?;
         let tape_start = self.entropy.tokens().len();
         let entropy_before = self.entropy.clone();
@@ -100,9 +104,19 @@ impl Authority {
                 Ok(ExecuteOutcome::Accepted(execution)) => {
                     let previous = std::mem::replace(&mut self.state, execution.state);
                     prior.get_or_insert(previous);
+                    let trapped = trapped(&execution.events);
                     events.extend(execution.events);
+                    if trapped {
+                        break;
+                    }
                 }
                 Ok(ExecuteOutcome::Rejected(violation)) => {
+                    if prior
+                        .as_ref()
+                        .is_some_and(|before| uncovered(before, &acting, &violation))
+                    {
+                        break;
+                    }
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
@@ -153,6 +167,7 @@ impl Authority {
             self.last_random = random.to_vec();
             return Ok(transition);
         }
+        let acting = player_id(player);
         let commands = commands(player, command, &self.state)?;
         let mut consumed = 0;
         let mut prior = None;
@@ -163,9 +178,19 @@ impl Authority {
                     consumed += execution.random_consumed;
                     let previous = std::mem::replace(&mut self.state, execution.state);
                     prior.get_or_insert(previous);
+                    let trapped = trapped(&execution.events);
                     events.extend(execution.events);
+                    if trapped {
+                        break;
+                    }
                 }
                 Ok(ExecuteOutcome::Rejected(violation)) => {
+                    if prior
+                        .as_ref()
+                        .is_some_and(|before| uncovered(before, &acting, &violation))
+                    {
+                        break;
+                    }
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
@@ -296,6 +321,44 @@ impl Authority {
     pub fn player(&self, player: ServerPlayerId) -> PlayerId {
         player_id(player)
     }
+}
+
+/// Whether a move just ran into a unit its player could not see.
+///
+/// A trap ends an order where it stops the unit, and whatever the order meant
+/// to do next is not done (`spec/semantics/movement.md`, hidden-occupancy trap
+/// execution). AWVM does that within one command. A move that unloads is two,
+/// so the authority has to stop after the move itself. Going on to the unload
+/// would either drop the cargo beside a tile the player never chose, or refuse
+/// the whole order, and a refusal takes the trap back: the player would learn
+/// that a hidden unit stood on the route without having run into it.
+fn trapped(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::MovementTrapped { .. }))
+}
+
+/// Whether `violation` refused the half of an order after a move because of a
+/// unit that `player` could not see before the move, in `before`.
+///
+/// A transport that moves sees tiles it could not see when the order was
+/// given, and a unit on one of them blocks the unload. Refusing the whole
+/// order for it would take the move back too, so moving a transport and
+/// unloading beside it would test any fogged tile next to anywhere it can
+/// reach, for free. The move stands instead, as it would have had it been sent
+/// on its own, and the unload is not made.
+fn uncovered(before: &State, player: &PlayerId, violation: &awvm::violation::Violation) -> bool {
+    let awvm::violation::Violation::DestinationOccupied { position } = *violation else {
+        return false;
+    };
+    let Some(seat) = before.player_index(player) else {
+        return false;
+    };
+    let view = AwbwVisibility.view(before, &before.player(seat).team);
+    before
+        .units
+        .iter()
+        .any(|unit| unit.location == Location::Board { position } && !view.unit(unit))
 }
 
 fn execute_error(error: ExecuteError) -> CommandError {
@@ -442,22 +505,7 @@ pub fn awvm_commands(
             let path = path.iter().copied().map(Pos::from).collect();
             match action {
                 Some(PostMoveAction::Attack { target }) => {
-                    let target_position = Pos::from(*target);
-                    let target = state
-                        .units
-                        .iter()
-                        .find(|candidate| {
-                            matches!(
-                                candidate.location,
-                                Location::Board { position } if position == target_position
-                            )
-                        })
-                        .map_or(
-                            AttackTarget::Tile {
-                                position: target_position,
-                            },
-                            |target| AttackTarget::Unit { unit: target.id },
-                        );
+                    let target = attack_target(state, &player, Pos::from(*target));
                     one(Command::MoveAttack {
                         player,
                         unit,
@@ -511,6 +559,32 @@ pub fn awvm_commands(
             }
         }
     }
+}
+
+/// What `player` fires on when it names the tile at `position`.
+///
+/// The wire names a tile, and AWVM names either a tile or a unit. The tile
+/// reads as the unit standing on it only when `player`'s team can see that
+/// unit in `state`: the test AWVM itself puts a unit target to before it
+/// fires (`spec/semantics/combat.md`, fog-sensitive unit targeting).
+///
+/// Reading the tile against the whole board instead would make the lowering
+/// itself disclose what fog hides. A unit the player cannot see would become
+/// a unit target, and AWVM would refuse it by naming that unit, while an empty
+/// tile is refused by naming the tile, so a refused attack would say which
+/// fogged tiles hold a unit. Read this way, a tile with an unseen unit on it is
+/// the same order as an empty one and is refused the same way.
+fn attack_target(state: &State, player: &PlayerId, position: Pos) -> AttackTarget {
+    let tile = AttackTarget::Tile { position };
+    let Some(seat) = state.player_index(player) else {
+        return tile;
+    };
+    let view = AwbwVisibility.view(state, &state.player(seat).team);
+    state
+        .units
+        .iter()
+        .find(|unit| unit.location == Location::Board { position } && view.unit(unit))
+        .map_or(tile, |unit| AttackTarget::Unit { unit: unit.id })
 }
 
 fn unit_id(id: ServerUnitId) -> UnitId {

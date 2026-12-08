@@ -1391,7 +1391,9 @@ fn command_error(error: crate::CommandError) -> JsError {
         | crate::CommandError::InsufficientPower { .. }
         | crate::CommandError::InvalidBuildLocation => ("invalidCommand", 400),
     };
-    js_error(code, error.to_string(), http_status, json!(null))
+    // The whole refusal stays here; the seat is told only its kind.
+    tracing::debug!(%error, "a seat had a command refused");
+    js_error(code, error.seat_message(), http_status, json!(null))
 }
 
 fn setup_error(error: crate::SetupError) -> JsError {

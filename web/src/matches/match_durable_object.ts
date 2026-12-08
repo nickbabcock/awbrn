@@ -382,6 +382,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       await this.recordResultInBackground(setup);
       await this.armAlarm(setup);
     } catch (error) {
+      // A refused command's message is the one the engine writes for the
+      // seat: the kind of refusal, never the reason AWVM gave, which reads the
+      // authority's whole position, fog and all.
       const failure = normalizeCaughtError(error);
       sendJson(ws, { type: "error", message: failure.error.message });
     }
@@ -645,7 +648,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         request,
         error: failure.error,
       });
-      sendJson(ws, reviewRefusal(request, slotIndex, "failed", failure.error.message));
+      // The page is told the failure's code. Its message is the engine's own
+      // text about the authority's position, which holds what fog hides.
+      sendJson(ws, reviewRefusal(request, slotIndex, "failed", failure.error.code));
     }
   }
 

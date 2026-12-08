@@ -151,10 +151,11 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
         Command::MoveAttack {
             unit, path, target, ..
         } => {
-            // The wire names the tile fired on. The authority reads the unit
-            // standing there back out of it, so a target that has since left
-            // the board spells as the tile it occupied, which is the same
-            // command the authority would have built from that tile.
+            // The wire names the tile fired on. The authority reads back out
+            // of it the unit standing there that the firing seat can see, so a
+            // target that has since left the board spells as the tile it
+            // occupied, which is the same command the authority would have
+            // built from that tile.
             let position = match target {
                 AttackTarget::Tile { position } => *position,
                 AttackTarget::Unit { unit } => match state.units.get(*unit).map(|u| &u.location) {
