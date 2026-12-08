@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::reflect::reflect_remote;
 
 use match_scope::MatchScopeExt;
+use tracing::warn;
 use world::board_index;
 
 /// Reflection for the VM's coordinate, which the VM itself cannot derive.

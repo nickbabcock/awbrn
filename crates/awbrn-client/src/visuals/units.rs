@@ -8,8 +8,8 @@ use awbrn_bevy::world::{CarriedBy, Faction, Unit, UnitActive};
 use awbrn_content::{UnitOverlay, UnitOverlaySpec, unit_overlay_spec};
 use awbrn_content::{get_unit_animation_frames, spent_unit_index};
 use bevy::ecs::query::{QueryData, QueryFilter};
+use bevy::prelude::*;
 use bevy::sprite::Anchor;
-use bevy::{log, prelude::*};
 
 /// The HP that a unit's health overlay shows in place of its own HP.
 ///
@@ -304,7 +304,7 @@ pub(crate) fn handle_unit_spawn(
         return;
     };
 
-    log::debug!(
+    tracing::debug!(
         "Spawning unit of type {:?} for faction {:?} at entity {:?}",
         unit.0,
         faction.0,

@@ -32,10 +32,13 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
+use tracing::warn;
 use tsify::Ts;
 use wasm_bindgen::prelude::*;
 use web_sys::OffscreenCanvas;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod browser_log;
 pub mod calculator;
 mod keyboard;
 pub mod move_planner;
@@ -406,29 +409,31 @@ impl BevyApp {
         let mut resolution = WindowResolution::new(display.width as u32, display.height as u32);
         resolution.set_scale_factor_override(Some(display.scale_factor));
 
-        app.add_plugins(
-            DefaultPlugins
-                .set(bevy::window::WindowPlugin {
-                    primary_window: Some(Window {
-                        resolution,
-                        ..Default::default()
-                    }),
-                    exit_condition: bevy::window::ExitCondition::DontExit,
+        let plugins = DefaultPlugins
+            .set(bevy::window::WindowPlugin {
+                primary_window: Some(Window {
+                    resolution,
                     ..Default::default()
-                })
-                .set(ImagePlugin::default_nearest())
-                .set(AssetPlugin {
-                    file_path: String::from(ASSET_ROOT),
-                    meta_check: bevy::asset::AssetMetaCheck::Never,
-                    ..AssetPlugin::default()
-                })
-                // The URLs we reference are on the same origin: the worker's
-                // resolveGameAssets makes the manifest's root-relative paths
-                // absolute against its own origin.
-                .set(bevy::asset::io::web::WebAssetPlugin {
-                    silence_startup_warning: true,
                 }),
-        );
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..Default::default()
+            })
+            .set(ImagePlugin::default_nearest())
+            .set(AssetPlugin {
+                file_path: String::from(ASSET_ROOT),
+                meta_check: bevy::asset::AssetMetaCheck::Never,
+                ..AssetPlugin::default()
+            })
+            // The URLs we reference are on the same origin: the worker's
+            // resolveGameAssets makes the manifest's root-relative paths
+            // absolute against its own origin.
+            .set(bevy::asset::io::web::WebAssetPlugin {
+                silence_startup_warning: true,
+            });
+        // Bevy's LogPlugin is left out of these builds (see browser_log).
+        #[cfg(target_arch = "wasm32")]
+        let plugins = browser_log::add_to(plugins);
+        app.add_plugins(plugins);
         if canvas.is_some() {
             app.add_systems(PreStartup, setup_added_window);
         }

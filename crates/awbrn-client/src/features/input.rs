@@ -24,6 +24,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::{ButtonState, mouse::MouseButtonInput, touch::TouchPhase};
 use bevy::prelude::*;
 use std::time::Duration;
+use tracing::info;
 
 /// Component to mark the currently selected tile
 #[derive(Component, Debug)]

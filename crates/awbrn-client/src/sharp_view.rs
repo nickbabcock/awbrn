@@ -86,7 +86,7 @@ impl Plugin for SharpViewPlugin {
         if app.is_plugin_added::<bevy::render::RenderPlugin>()
             && !app.is_plugin_added::<filter::SharpViewFilterPlugin>()
         {
-            error!(
+            tracing::error!(
                 "SharpViewPlugin was added before Bevy's RenderPlugin, so it has no material \
                  to show a prescaled board with: the whole map will not show at a fractional fit"
             );

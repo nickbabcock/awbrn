@@ -39,6 +39,7 @@ use bevy::sprite::{Anchor, SpriteAlphaMode};
 use serde::{Serialize, Serializer};
 use std::mem::offset_of;
 use std::sync::Arc;
+use tracing::warn;
 use wgpu_types::{TextureDimension, TextureFormat};
 
 /// Keeps [`DrawList`] up to date. [`crate::AwbrnPlugin`] leaves it out; a

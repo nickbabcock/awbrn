@@ -23,6 +23,7 @@ use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tracing::{error, info, warn};
 
 /// Trait for resolving map asset paths from map IDs
 pub trait MapAssetPathResolver: Send + Sync + 'static {

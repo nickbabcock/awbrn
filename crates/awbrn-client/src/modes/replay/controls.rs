@@ -10,6 +10,7 @@ use awbrn_bevy::replay::{ReplayState, ReplayViewpoint};
 use awvm::semantic::PlayerId;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::prelude::*;
+use tracing::info;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReplayAdvanceResult {

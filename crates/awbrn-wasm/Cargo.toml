@@ -39,7 +39,6 @@ bevy = { workspace = true, features = [
     "bevy_camera",
     "http",
     "https",
-    "bevy_log",
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
@@ -47,12 +46,24 @@ bevy = { workspace = true, features = [
 ]}
 image.workspace = true
 js-sys.workspace = true
+log.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
+tracing.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = ["ImageData"] }
+
+# The browser's logger (see browser_log) reads Bevy's default filter. Bevy's
+# `bevy_log` feature stays off: its LogPlugin brings an EnvFilter the page has
+# no use for.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy_log.workspace = true
+
+[dev-dependencies]
+# The tests check the browser's logger against Bevy's filter.
+bevy_log.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

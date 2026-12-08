@@ -25,6 +25,7 @@ use crate::world::{
     GraphicalHp, Hiding, StrongIdMap, TerrainHp, TerrainTile, Unit, UnitActive, UnitId,
     VisionRange, board_root,
 };
+use tracing::debug;
 
 #[derive(Component)]
 struct RecipientEnemy;

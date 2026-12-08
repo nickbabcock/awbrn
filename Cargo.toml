@@ -6,6 +6,8 @@ members = ["crates/*"]
 anyhow = "1.0.104"
 approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
+# Bevy's logging crate, at Bevy's version: the browser logger reads its defaults.
+bevy_log = "0.20.1"
 bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
@@ -16,6 +18,7 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 insta = { version = "1.49.0", features = ["glob", "serde", "json"] }
 jiff = { version = "0.2.45", default-features = false, features = ["std", "serde"] }
 js-sys = "0.3.107"
+log = { version = "0.4.35", features = ["std"] }
 oxipng = "10.2.1"
 phpserz = "0.3.0"
 png = "0.18.1"

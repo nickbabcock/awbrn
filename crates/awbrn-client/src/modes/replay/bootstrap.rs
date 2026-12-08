@@ -21,6 +21,7 @@ use crate::features::player_roster::{
 use crate::loading::LoadedReplay;
 use crate::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionSource};
 use crate::modes::replay::roster::player_roster_seed_from_replay;
+use tracing::error;
 
 /// Hand the presentation the projections of the archive's opening state.
 ///

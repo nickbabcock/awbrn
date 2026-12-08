@@ -28,6 +28,7 @@ use crate::core::coords::map_tiles_world_rect;
 use crate::core::view::{Prescale, ViewTransform, Viewport};
 use crate::core::{AppState, DrawLayer, SpriteUpdate, run_sprite_update};
 use crate::visuals::map::MapBackdrop;
+use tracing::warn;
 
 /// One side of the frame.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]

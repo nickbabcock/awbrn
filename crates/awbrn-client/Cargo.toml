@@ -25,7 +25,6 @@ awvm-awbw = { path = "../awvm-awbw" }
 bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_camera",
-    "bevy_log",
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
@@ -34,6 +33,7 @@ bitflags.workspace = true
 indexmap.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+tracing.workspace = true
 wgpu-types.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]

@@ -7,6 +7,7 @@ use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_bevy::world::{GameMap, TerrainTile, Unit};
 use awbrn_bevy::{GameWorldPlugin, MapPosition};
 use bevy::prelude::*;
+use tracing::{debug, warn};
 
 /// Z-layer ordering for rendering. Higher values render on top.
 /// Within each layer, a small y-based offset (0.001 per row) provides depth sorting.

@@ -450,6 +450,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -474,6 +475,7 @@ dependencies = [
  "insta",
  "serde",
  "serde_json",
+ "tracing",
  "tsify",
  "wasm-bindgen",
  "wgpu-types",
@@ -604,11 +606,14 @@ dependencies = [
  "awbw-types",
  "awvm",
  "bevy",
+ "bevy_log",
  "image",
  "js-sys",
+ "log",
  "raw-window-handle",
  "serde",
  "serde-wasm-bindgen",
+ "tracing",
  "tsify",
  "wasm-bindgen",
  "web-sys",

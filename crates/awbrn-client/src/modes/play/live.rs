@@ -19,6 +19,7 @@ use awvm::semantic::{ObservedPlayer, PlayerId, PlayerStatus};
 use bevy::prelude::*;
 use std::collections::HashMap;
 use std::time::Duration;
+use tracing::warn;
 
 /// How long the board may go without a frame and still be watching the
 /// match as it is played. A longer gap is a page that was hidden, or a board

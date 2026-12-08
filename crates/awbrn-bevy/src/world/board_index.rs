@@ -1,7 +1,7 @@
 use awbrn_map::{Dimensions, Grid, Pos};
 use bevy::ecs::world::DeferredWorld;
-use bevy::log::warn;
 use bevy::prelude::*;
+use tracing::warn;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BoardIndexError {

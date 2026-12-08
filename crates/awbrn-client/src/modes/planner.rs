@@ -55,6 +55,7 @@ use crate::modes::replay::presentation::{CompleteTransitionCommand, ReplayAdvanc
 use crate::visuals::UiAtlas;
 use crate::visuals::outline::{OUTLINE_SPRITE_SIZE, boundary_edges, inset_segment, spawn_segment};
 use crate::visuals::units::HealthOverlayOverride;
+use tracing::{error, warn};
 
 /// A move planner board to open when its map is ready.
 #[derive(Debug, Resource)]

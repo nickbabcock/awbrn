@@ -7,7 +7,7 @@
 use awbw_replay::turn_models::Action;
 use awvm::semantic::{ObservedEvent, ObservedTransition, ObservedUnitRef, PlayerId};
 use awvm_awbw::unit_kind;
-use bevy::{log, prelude::*};
+use bevy::prelude::*;
 
 use crate::features::event_bus::{EventSink, NewDay as ExternalNewDay};
 use crate::features::player_roster::{
@@ -262,7 +262,7 @@ impl Command for ReplayTurnCommand {
 
     fn apply(self, world: &mut World) {
         if !world.contains_resource::<ReplayTransitionSource>() {
-            log::error!("Cannot advance replay without a typed transition source");
+            tracing::error!("Cannot advance replay without a typed transition source");
             return;
         }
         self.apply_typed(world);
@@ -296,7 +296,7 @@ impl Command for ReplaySeekCommand {
         }
 
         let Some(replay) = world.get_resource::<crate::loading::LoadedReplay>() else {
-            log::error!("Cannot rewind replay without a loaded replay");
+            tracing::error!("Cannot rewind replay without a loaded replay");
             return;
         };
         let target_index = usize::try_from(self.target_index)
@@ -304,7 +304,7 @@ impl Command for ReplaySeekCommand {
             .min(replay.0.len());
 
         if !world.contains_resource::<ReplayTransitionSource>() {
-            log::error!("Cannot rewind replay without a typed transition source");
+            tracing::error!("Cannot rewind replay without a typed transition source");
             return;
         }
         let rebuilt = world.resource_scope(|world, mut source: Mut<ReplayTransitionSource>| {
@@ -314,7 +314,7 @@ impl Command for ReplaySeekCommand {
         let transitions = match rebuilt {
             Ok(rebuilt) => rebuilt,
             Err(error) => {
-                log::error!("{error}");
+                tracing::error!("{error}");
                 return;
             }
         };
@@ -331,7 +331,7 @@ impl Command for ReplaySeekCommand {
             world.insert_resource(knowledge);
         }
         if let Err(error) = apply_typed_transitions(&transitions, world, true) {
-            log::error!("Could not apply typed replay presentation transition: {error}");
+            tracing::error!("Could not apply typed replay presentation transition: {error}");
             return;
         }
         world.resource_mut::<ReplayState>().next_action_index = target_index as u32;
@@ -354,7 +354,7 @@ impl ReplayTurnCommand {
         let observed = match observed {
             Ok(observed) => observed,
             Err(error) => {
-                log::error!("{error}");
+                tracing::error!("{error}");
                 world.insert_resource(ReplayTransitionFailed);
                 return;
             }
@@ -407,7 +407,7 @@ pub(crate) fn apply_deferred_transitions(transitions: &DeferredTransitions, worl
     match transitions {
         DeferredTransitions::Complete(transitions) => {
             if let Err(error) = apply_typed_transitions(transitions, world, true) {
-                log::error!("Could not apply typed replay presentation transition: {error}");
+                tracing::error!("Could not apply typed replay presentation transition: {error}");
                 world.insert_resource(ReplayTransitionFailed);
             }
         }
@@ -475,7 +475,7 @@ fn apply_recipient_transition(transition: &ObservedTransition, world: &mut World
         .get_resource::<ReplayState>()
         .map_or(1, |state| state.day);
     if let Err(error) = apply_observed_transition(world, transition) {
-        log::error!("Could not apply live typed presentation transition: {error}");
+        tracing::error!("Could not apply live typed presentation transition: {error}");
         return;
     }
     sync_player_roster_from_transition(std::slice::from_ref(transition), world);

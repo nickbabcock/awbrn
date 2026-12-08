@@ -11,6 +11,7 @@ use bevy::prelude::*;
 
 use crate::MapPosition;
 use crate::world::{BoardIndex, TerrainTile, Unit};
+use tracing::warn;
 
 /// The entity that owns the current board.
 ///
