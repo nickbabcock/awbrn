@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import { AwbwGatewayDurableObject } from "#/awbw/awbw_gateway.ts";
@@ -6,6 +7,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { crossSiteUpgrade } from "#/sockets/socket_limits.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -36,6 +38,13 @@ export default createServerEntry({
       const [accounts] = await Promise.all([seedDevAccounts(), seedDevMaps()]);
       await attributeDevMaps(accounts);
       await seedDevRankedSeeks(accounts);
+    }
+
+    // A socket is let in on the session cookie alone, so one asked for by a
+    // page of another site is refused before anything else is.
+    if (request.headers.get("Upgrade") === "websocket") {
+      const refused = crossSiteUpgrade(request, env.AUTH_URL, import.meta.env.DEV);
+      if (refused !== null) return refused;
     }
 
     if (
