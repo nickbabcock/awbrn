@@ -6,44 +6,70 @@
  * in the moderation log and never shown to the player.
  */
 
+import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/Stack";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   MODERATION_REASON_MAX_LENGTH,
   MODERATION_REASON_MIN_LENGTH,
 } from "#/moderation/schemas.ts";
-import { moderationFailure } from "#/moderation/moderation_failure.ts";
+import { failureStatus, moderationFailure } from "#/moderation/moderation_failure.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { IconWarn } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 
 export function ReasonedActKey({
   act,
+  cancelLabel = "Cancel",
+  children,
   confirmLabel,
   description,
   isDestructive = false,
+  keyName,
   label,
+  note,
+  onDone,
+  onReload,
   size = "sm",
   title,
+  warning,
 }: {
   /** Does the act with the reason given. A throw is shown in the sheet. */
   act: (reason: string) => Promise<unknown>;
+  /** The safe key, which has focus when the sheet opens. */
+  cancelLabel?: string;
+  /** What the act asks for besides the reason, drawn above it. */
+  children?: ReactNode;
   confirmLabel: string;
   description: string;
   isDestructive?: boolean;
+  /** The key's name for a screen reader, when its label leaves out the subject. */
+  keyName?: string;
   label: string;
+  /** Said last, just above the keys: what can still be done after. */
+  note?: string;
+  /** Runs once the act has gone through and the sheet has closed. */
+  onDone?: () => void;
+  /**
+   * Reads the subject again. Offered when the act is refused because the
+   * subject or the viewer's standing changed since the screen was drawn.
+   */
+  onReload?: () => void;
   size?: "sm" | "md";
   title: string;
+  /** What cannot be undone, said before the reason is asked for. */
+  warning?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; isStale: boolean } | null>(null);
 
   async function handleConfirm(): Promise<void> {
     if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
-      setError("Give a reason; it is kept in the moderation log");
+      setError({ title: "Give a reason; it is kept in the moderation log", isStale: false });
       return;
     }
     setError(null);
@@ -51,14 +77,20 @@ export function ReasonedActKey({
       await act(reason.trim());
       setIsOpen(false);
       setReason("");
+      onDone?.();
     } catch (actError) {
-      setError(moderationFailure(actError, `${title} failed`));
+      const status = failureStatus(actError);
+      setError({
+        title: moderationFailure(actError, `${title} failed`),
+        isStale: status === 403 || status === 404 || status === 409,
+      });
     }
   }
 
   return (
     <>
       <Button
+        aria-label={keyName}
         label={label}
         onClick={() => {
           setError(null);
@@ -72,7 +104,7 @@ export function ReasonedActKey({
           <>
             <Button
               data-autofocus
-              label="Cancel"
+              label={cancelLabel}
               onClick={() => setIsOpen(false)}
               variant="secondary"
             />
@@ -92,9 +124,13 @@ export function ReasonedActKey({
           <Text as="p" display="block" type="supporting">
             {description}
           </Text>
+          {children}
+          {warning ? (
+            <ProblemBanner icon={<Icon icon={IconWarn} />} status="warning" title={warning} />
+          ) : null}
           <TextArea
-            description="Kept in the moderation log. The player never sees it."
-            label="Reason"
+            description="For the moderation log. Only staff see it."
+            label="Your reason"
             onChange={(value) => {
               setError(null);
               setReason(value.slice(0, MODERATION_REASON_MAX_LENGTH));
@@ -102,7 +138,27 @@ export function ReasonedActKey({
             rows={3}
             value={reason}
           />
-          {error ? <ProblemBanner title={error} /> : null}
+          {error ? (
+            <ProblemBanner
+              action={
+                error.isStale && onReload ? (
+                  <Button
+                    label="Reload"
+                    onClick={() => {
+                      setIsOpen(false);
+                      onReload();
+                    }}
+                    size="sm"
+                    variant="secondary"
+                  />
+                ) : undefined
+              }
+              description={error.isStale ? "Nothing was changed." : undefined}
+              icon={<Icon icon={IconWarn} />}
+              title={error.title}
+            />
+          ) : null}
+          {note ? <Text type="supporting">{note}</Text> : null}
         </VStack>
       </ModalSheet>
     </>

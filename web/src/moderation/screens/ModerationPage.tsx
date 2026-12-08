@@ -1,62 +1,72 @@
 /**
- * The moderation console: find a player, then act on them and on what they
- * put on public pages. Every act asks for a reason, and every act lands in
- * the moderation log, which the console shows beside it.
+ * The moderation console: find a player by name, id or a pasted link, then
+ * act on them and on what they put on public pages. Every act asks for a
+ * reason in a sheet, and every act lands in the moderation log, which the
+ * console shows on its front page, in the player's record and in full.
  *
  * Staff only. The route turns everybody else away, and each server function
  * behind the console asks for the role again.
  */
 
 import { Heading } from "@astryxdesign/core/Heading";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Selector } from "@astryxdesign/core/Selector";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
-import { Table, proportional } from "@astryxdesign/core/Table";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import * as stylex from "@stylexjs/stylex";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { mayGrant, outranks, ROLE_NAMES, type RoleName } from "#/auth/access.ts";
+import type { Actor } from "#/auth/actor.ts";
 import { useActor } from "#/auth/useActor.ts";
 import { MapVisibilityKey } from "#/maps/components/MapCurationPanel.tsx";
+import { BanKey, type BanOutcome } from "#/moderation/components/BanKey.tsx";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { ReasonedActKey } from "#/moderation/components/ReasonedActKey.tsx";
-import { banUserFn, setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
+import { setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
 import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import {
+  moderationLogPagesQueryOptions,
   moderationLogQueryOptions,
+  moderationMatchQueryOptions,
   moderationPlayerQueryOptions,
   moderationPlayersQueryOptions,
+  moderationRecordQueryOptions,
 } from "#/moderation/moderation.queries.ts";
-import { failureStatus, moderationFailure } from "#/moderation/moderation_failure.ts";
+import { failureStatus } from "#/moderation/moderation_failure.ts";
 import {
   MODERATION_PLAYER_QUERY_MAX_LENGTH,
-  MODERATION_REASON_MAX_LENGTH,
-  MODERATION_REASON_MIN_LENGTH,
   type ModerationLogEntry,
   type ModerationPlayer,
   type ModerationPlayerDetail,
 } from "#/moderation/schemas.ts";
-import { RouterButton, RouterTextLink } from "#/ui/astryx-links.tsx";
+import { parsePastedSubject, type PastedSubject } from "#/moderation/subject_link.ts";
+import {
+  dayKey,
+  formatDay,
+  formatShortDay,
+  formatTime,
+  formatWhen,
+  formatMonthWord,
+} from "#/moderation/when.ts";
+import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { RouterButton } from "#/ui/astryx-links.tsx";
+import { BackLink } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { RouterListRow } from "#/ui/ListRow.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
-import { Sheet, SheetBody, SheetHead } from "#/ui/Sheet.tsx";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { Postmark } from "#/ui/Postmark.tsx";
+import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
+import { YouChip } from "#/ui/YouChip.tsx";
 
 /** How many acts the console's front page lists. */
-export const RECENT_LOG_LIMIT = 25;
-
-/** The ban lengths a moderator picks from, in seconds. Permanent has none. */
-const BAN_LENGTHS = [
-  { value: "1d", label: "1 day", seconds: 86_400 },
-  { value: "7d", label: "7 days", seconds: 7 * 86_400 },
-  { value: "30d", label: "30 days", seconds: 30 * 86_400 },
-  { value: "permanent", label: "Permanent", seconds: undefined },
-] as const;
+export const RECENT_LOG_LIMIT = 10;
 
 const ROLE_LABELS: Record<RoleName, string> = {
   user: "Player",
@@ -64,620 +74,1440 @@ const ROLE_LABELS: Record<RoleName, string> = {
   admin: "Admin",
 };
 
-const ACTION_LABELS: Record<ModerationLogEntry["action"], string> = {
-  "map.rank": "Ranked a map",
-  "map.retag": "Retagged a map",
-  "map.hide": "Hid a map",
-  "map.unhide": "Put a map back",
-  "match.void": "Voided a match",
-  "match.close": "Closed a lobby",
-  "user.ban": "Banned",
-  "user.unban": "Unbanned",
-  "user.set-role": "Changed role",
+/** A match's phase, as a moderator reads it beside the match's name. */
+const PHASE_WORDS: Record<string, string> = {
+  draft: "being set up",
+  lobby: "an open lobby",
+  pending: "waiting to start",
+  starting: "starting",
+  active: "in play",
+  completed: "finished",
+  cancelled: "closed",
 };
 
-export function ModerationPage({ player, query }: { player: string | null; query: string | null }) {
+export interface ModerationSearch {
+  /** The text the lookup ran on: a name, an id or a pasted link. */
+  q?: string;
+  /** The id of the player whose panel is open. */
+  player?: string;
+  /** Which tab is open. The Find tab has none. */
+  view?: "log";
+  /** On the Log tab, the moderator whose acts alone are shown. */
+  by?: string;
+}
+
+/** What the lookup reads a query as: a link is followed, anything else is searched. */
+export function lookupOf(query: string): PastedSubject {
+  return parsePastedSubject(query);
+}
+
+export function ModerationPage({ search }: { search: ModerationSearch }) {
+  const navigate = useNavigate();
+  const isLog = search.view === "log";
   return (
     <Page>
       <PageHeader title="Moderation" />
-      <PlayerLookup query={query} />
-      {player ? <PlayerCase key={player} userId={player} /> : <RecentLog />}
+      <TabList
+        hasDivider
+        onChange={(value) =>
+          void navigate({ to: "/moderation", search: value === "log" ? { view: "log" } : {} })
+        }
+        value={isLog ? "log" : "find"}
+      >
+        <Tab label="Find" value="find" />
+        <Tab label="Log" value="log" />
+      </TabList>
+      {isLog ? (
+        <LogView by={search.by ?? null} />
+      ) : (
+        <FindView player={search.player ?? null} query={search.q ?? null} />
+      )}
     </Page>
   );
 }
 
-function PlayerLookup({ query }: { query: string | null }) {
-  const navigate = useNavigate();
-  const [typed, setTyped] = useState(query ?? "");
-  const results = useQuery({
-    ...moderationPlayersQueryOptions(query ?? ""),
-    enabled: query !== null,
-  });
+/* ---------- Find ---------- */
 
-  function handleSubmit(event: FormEvent): void {
-    event.preventDefault();
-    const text = typed.trim();
-    void navigate({ to: "/moderation", search: text ? { q: text } : {} });
-  }
+function FindView({ player, query }: { player: string | null; query: string | null }) {
+  // The row a moderator picked, so that going back to the results on a phone
+  // lands focus on it again.
+  const lastPicked = useRef<string | null>(null);
+  if (player) lastPicked.current = player;
 
   return (
-    <Sheet aria-labelledby="moderation-lookup">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-lookup" level={3}>
-          Find a player
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        <HStack align="end" as="form" gap={2} onSubmit={handleSubmit}>
-          <StackItem size="fill">
-            <TextInput
-              autoComplete="off"
-              enterKeyHint="search"
-              hasAutoCorrect={false}
-              hasClear
-              label="Name or id"
-              onChange={(value) => setTyped(value.slice(0, MODERATION_PLAYER_QUERY_MAX_LENGTH))}
-              type="search"
-              value={typed}
-            />
-          </StackItem>
-          <Button label="Find" type="submit" variant="ink" />
-        </HStack>
-        {query === null ? null : results.isError ? (
-          <ProblemBanner title="The lookup failed" />
-        ) : results.isPending ? (
-          <Skeleton height={96} />
-        ) : results.data.players.length === 0 ? (
-          <Text type="supporting">Nobody by that name or id.</Text>
-        ) : (
-          <PlayerTable players={results.data.players} query={query} />
-        )}
-      </SheetBody>
-    </Sheet>
+    <>
+      <Lookup query={query} />
+      {query === null && player === null ? (
+        <RecentActs />
+      ) : (
+        <section {...stylex.props(styles.split, query === null && styles.splitAlone)}>
+          {query !== null ? (
+            <section {...stylex.props(styles.column, player !== null && styles.hideBelowRail)}>
+              <Results lastPicked={lastPicked} picked={player} query={query} />
+            </section>
+          ) : null}
+          <section {...stylex.props(styles.column, player === null && styles.hideBelowRail)}>
+            {player !== null ? (
+              <>
+                {query !== null ? (
+                  <section {...stylex.props(styles.onlyBelowRail)}>
+                    <BackLink label="Results" search={{ q: query }} to="/moderation" />
+                  </section>
+                ) : null}
+                <PlayerPanel key={player} userId={player} />
+              </>
+            ) : (
+              <Sheet aria-label="No player picked" tone="well">
+                <EmptySheet
+                  headingLevel={3}
+                  title="Pick a player to see their standing, what they posted and their record."
+                />
+              </Sheet>
+            )}
+          </section>
+        </section>
+      )}
+    </>
   );
 }
 
-function PlayerTable({ players, query }: { players: ModerationPlayer[]; query: string }) {
+function Lookup({ query }: { query: string | null }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [typed, setTyped] = useState(query ?? "");
+  // The field follows the address when it changes from elsewhere, as on Back.
+  useEffect(() => setTyped(query ?? ""), [query]);
+
+  async function handleSubmit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    const text = typed.trim();
+    if (text.length === 0) {
+      await navigate({ to: "/moderation", search: {} });
+      return;
+    }
+    const subject = lookupOf(text);
+    if (subject.kind === "map") {
+      // Maps are acted on from their own page, which has the staff keys.
+      await navigate({ to: "/maps/$mapId", params: { mapId: subject.id } });
+      return;
+    }
+    if (subject.kind === "match") {
+      // An open lobby is closed from its own page; any other match lists its players here.
+      const match = await queryClient
+        .fetchQuery(moderationMatchQueryOptions(subject.id))
+        .catch(() => null);
+      if (match?.phase === "lobby") {
+        await navigate({ to: "/matches/$matchId", params: { matchId: subject.id } });
+        return;
+      }
+    }
+    await navigate({
+      to: "/moderation",
+      search: subject.kind === "player" ? { q: text, player: subject.id } : { q: text },
+    });
+  }
+
   return (
-    <Table
-      columns={[
-        {
-          key: "name",
-          header: "Player",
-          width: proportional(2),
-          renderCell: (row) => (
-            <RouterTextLink search={{ q: query, player: row.id }} to="/moderation">
-              {row.name}
-            </RouterTextLink>
-          ),
-        },
-        { key: "role", header: "Role", renderCell: (row) => <RoleToken role={row.role} /> },
-        {
-          key: "banned",
-          header: "Standing",
-          renderCell: (row) => <StandingToken banned={row.banned} />,
-        },
-        { key: "joinedAt", header: "Joined", renderCell: (row) => formatDay(row.joinedAt) },
-      ]}
-      data={asRows(players)}
-      density="compact"
-      idKey="id"
+    <HStack
+      align="end"
+      as="form"
+      data-moderation-pick=""
+      gap={2}
+      onSubmit={(event: FormEvent) => void handleSubmit(event)}
+      role="search"
+    >
+      <StackItem size="fill">
+        <TextInput
+          autoComplete="off"
+          description="A player's name or id, or a link to a profile, map, lobby or match."
+          enterKeyHint="search"
+          hasAutoCorrect={false}
+          hasClear
+          hasSpellCheck={false}
+          label="Find a player"
+          onChange={(value) => setTyped(value.slice(0, MODERATION_PLAYER_QUERY_MAX_LENGTH))}
+          type="search"
+          value={typed}
+          width="100%"
+        />
+      </StackItem>
+      <Button label="Find" type="submit" variant="ink" xstyle={styles.noShrink} />
+    </HStack>
+  );
+}
+
+function Results({
+  lastPicked,
+  picked,
+  query,
+}: {
+  lastPicked: React.RefObject<string | null>;
+  picked: string | null;
+  query: string;
+}) {
+  const subject = lookupOf(query);
+  if (subject.kind === "match")
+    return <MatchPlayers matchId={subject.id} picked={picked} query={query} />;
+  if (subject.kind === "map") {
+    return (
+      <Sheet aria-labelledby="moderation-results">
+        <SheetHead>
+          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+            A map link
+          </Heading>
+        </SheetHead>
+        <SheetBody>
+          <Text type="supporting">Maps are hidden and put back from their own page.</Text>
+          <RouterButton
+            label="Open the map page"
+            params={{ mapId: subject.id }}
+            to="/maps/$mapId"
+            variant="secondary"
+          />
+        </SheetBody>
+      </Sheet>
+    );
+  }
+  return (
+    <PlayerResults
+      fromLink={subject.kind === "player"}
+      lastPicked={lastPicked}
+      lookup={subject.kind === "player" ? subject.id : subject.text}
+      picked={picked}
+      query={query}
     />
   );
 }
 
-function PlayerCase({ userId }: { userId: string }) {
-  const actor = useActor();
-  const detailQuery = useQuery(moderationPlayerQueryOptions(userId));
+function PlayerResults({
+  fromLink,
+  lastPicked,
+  lookup,
+  picked,
+  query,
+}: {
+  fromLink: boolean;
+  lastPicked: React.RefObject<string | null>;
+  lookup: string;
+  picked: string | null;
+  query: string;
+}) {
+  const results = useQuery(moderationPlayersQueryOptions(lookup));
+  const listRef = useRef<HTMLUListElement>(null);
 
-  if (detailQuery.isPending) return <Skeleton height={240} />;
+  // Back from a player on a phone: focus the row that was open.
+  useEffect(() => {
+    if (picked !== null || lastPicked.current === null || !results.data) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-player-id="${CSS.escape(lastPicked.current)}"]`)
+      ?.focus();
+  }, [picked, lastPicked, results.data]);
+
+  if (results.isError) {
+    return (
+      <ProblemBanner
+        action={
+          <Button
+            label="Try again"
+            onClick={() => void results.refetch()}
+            size="sm"
+            variant="secondary"
+          />
+        }
+        title="The search didn't run"
+      />
+    );
+  }
+  if (results.isPending) return <SkeletonSheet rows={3} />;
+  const players = results.data.players;
+  if (players.length === 0) {
+    return (
+      <Sheet aria-label="No players found" tone="well">
+        <EmptySheet
+          headingLevel={3}
+          title={
+            fromLink
+              ? "No player has that id. It may have been typed wrong."
+              : `No player matches "${query}". Try part of their name, their id, or paste a link to their profile.`
+          }
+        />
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet aria-labelledby="moderation-results">
+      <SheetHead>
+        <VStack gap={1}>
+          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+            {fromLink ? "From the link you pasted" : `Players matching "${query}"`}
+          </Heading>
+          <Text type="supporting">
+            {fromLink
+              ? "A profile link opens that player."
+              : count(players.length, "player", "players")}
+          </Text>
+        </VStack>
+      </SheetHead>
+      <PlayerRows listRef={listRef} picked={picked} players={players} query={query} />
+    </Sheet>
+  );
+}
+
+function PlayerRows({
+  listRef,
+  picked,
+  players,
+  query,
+}: {
+  listRef?: React.Ref<HTMLUListElement>;
+  picked: string | null;
+  players: readonly ModerationPlayer[];
+  query: string;
+}) {
+  const actor = useActor();
+  return (
+    <ul data-moderation-pick="" ref={listRef} {...stylex.props(styles.rows)}>
+      {players.map((row) => {
+        const isPicked = row.id === picked;
+        return (
+          <li key={row.id} {...stylex.props(styles.row, isPicked && styles.picked)}>
+            <RouterListRow
+              aria-current={isPicked ? "true" : undefined}
+              data-player-id={row.id}
+              end={row.id === actor?.userId ? <YouChip /> : undefined}
+              meta={
+                <HStack align="center" as="span" gap={2} wrap="wrap">
+                  <RoleToken role={row.role} />
+                  <StandingToken player={row} />
+                </HStack>
+              }
+              search={{ q: query, player: row.id }}
+              title={<span {...stylex.props(styles.userText)}>{row.name}</span>}
+              to="/moderation"
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function MatchPlayers({
+  matchId,
+  picked,
+  query,
+}: {
+  matchId: string;
+  picked: string | null;
+  query: string;
+}) {
+  const match = useQuery(moderationMatchQueryOptions(matchId));
+  if (match.isError) {
+    return failureStatus(match.error) === 404 ? (
+      <Sheet aria-label="No such match" tone="well">
+        <EmptySheet headingLevel={3} title="No match has that id. It may have been typed wrong." />
+      </Sheet>
+    ) : (
+      <ProblemBanner
+        action={
+          <Button
+            label="Try again"
+            onClick={() => void match.refetch()}
+            size="sm"
+            variant="secondary"
+          />
+        }
+        title="The match didn't load"
+      />
+    );
+  }
+  if (match.isPending) return <SkeletonSheet rows={2} />;
+  const { data } = match;
+  const isLobby = data.phase === "lobby";
+  return (
+    <Sheet aria-labelledby="moderation-results">
+      <SheetHead>
+        <VStack gap={1}>
+          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+            Players in this match
+          </Heading>
+          <Text type="supporting">
+            <span {...stylex.props(styles.userText)}>"{data.name}"</span> ·{" "}
+            {PHASE_WORDS[data.phase] ?? data.phase}
+            {data.startedAt ? ` · started ${formatShortDay(data.startedAt)}` : ""}
+            {data.completedAt ? ` · ended ${formatShortDay(data.completedAt)}` : ""}. Pick a player
+            to act on them.
+          </Text>
+        </VStack>
+      </SheetHead>
+      {data.players.length === 0 ? (
+        <SheetBody>
+          <Text type="supporting">Nobody holds a seat in it.</Text>
+        </SheetBody>
+      ) : (
+        <PlayerRows picked={picked} players={data.players} query={query} />
+      )}
+      {isLobby ? (
+        <SheetFoot>
+          <Text type="supporting">An open lobby is closed from its own page.</Text>
+          <RouterButton
+            label="Open the lobby page"
+            params={{ matchId }}
+            size="sm"
+            to="/matches/$matchId"
+            variant="secondary"
+          />
+        </SheetFoot>
+      ) : null}
+    </Sheet>
+  );
+}
+
+/* ---------- the player panel ---------- */
+
+type Done =
+  | { kind: "ban"; outcome: BanOutcome }
+  | { kind: "unban" }
+  | { kind: "role"; role: RoleName };
+
+function PlayerPanel({ userId }: { userId: string }) {
+  const actor = useActor();
+  const queryClient = useQueryClient();
+  const detailQuery = useQuery(moderationPlayerQueryOptions(userId));
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const doneRef = useRef<HTMLDivElement>(null);
+  const [done, setDone] = useState<Done | null>(null);
+
+  // A player picked from the results or opened from a link: say who it is.
+  useEffect(() => {
+    if (!detailQuery.data) return;
+    if (document.activeElement?.closest("[data-moderation-pick]")) headingRef.current?.focus();
+  }, [detailQuery.data]);
+
+  // After an act, the banner that says what happened takes focus.
+  useEffect(() => {
+    if (done === null) return;
+    const timer = window.setTimeout(() => doneRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+
+  function reload(): void {
+    setDone(null);
+    // Focus lands once the player is read again, after the sheet has let go of it.
+    void queryClient
+      .invalidateQueries({ queryKey: moderationKeys.all })
+      .then(() => headingRef.current?.focus());
+  }
+
+  if (detailQuery.isPending) return <SkeletonSheet rows={4} />;
   if (detailQuery.isError) {
     return failureStatus(detailQuery.error) === 404 ? (
-      <EmptySheet title="No player has that id" />
+      <Sheet aria-label="No such player" tone="well">
+        <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
+      </Sheet>
     ) : (
-      <ProblemBanner title="The player failed to load" />
+      <ProblemBanner
+        action={
+          <Button
+            label="Try again"
+            onClick={() => void detailQuery.refetch()}
+            size="sm"
+            variant="secondary"
+          />
+        }
+        title="The player didn't load"
+      />
     );
   }
 
   const detail = detailQuery.data;
-  // Staff act only on those below them, which the server enforces; the forms
+  const { player } = detail;
+  const isYou = player.id === actor?.userId;
+  // Staff act only on those below them, which the server enforces; the keys
   // are left out for anyone else so a moderator is not offered a refusal.
-  const isBelowViewer = outranks(actor?.role, detail.player.role);
-  const mayChangeRole = isBelowViewer && (actor?.can({ user: ["set-role"] }) ?? false);
+  const mayAct = outranks(actor?.role, player.role);
+  const mayChangeRole = mayAct && (actor?.can({ user: ["set-role"] }) ?? false);
 
   return (
-    <VStack gap={6}>
-      <Standing detail={detail} />
-      {!isBelowViewer ? (
-        <ProblemBanner
-          status="info"
-          title="Staff at or above your rank are changed by an owner, not from here"
+    <Sheet aria-labelledby="moderation-player">
+      <SheetHead>
+        <section {...stylex.props(styles.panelHead)}>
+          <HStack align="center" gap={3} xstyle={styles.identity}>
+            {player.banned ? <BanStamp player={player} /> : null}
+            <VStack gap={2} xstyle={styles.minZero}>
+              <HStack align="center" gap={2} wrap="wrap">
+                <Heading
+                  accessibilityLevel={2}
+                  id="moderation-player"
+                  level={3}
+                  ref={headingRef}
+                  tabIndex={-1}
+                  xstyle={styles.name}
+                >
+                  {player.name}
+                </Heading>
+                {isYou ? <YouChip /> : null}
+              </HStack>
+              <HStack align="center" as="p" gap={2} wrap="wrap" xstyle={styles.metaLine}>
+                <RoleToken role={player.role} />
+                <StandingToken player={player} />
+                <Text type="supporting">Joined {formatShortDay(player.joinedAt)}</Text>
+                <Link
+                  params={{ playerId: player.id }}
+                  to="/players/$playerId"
+                  {...stylex.props(styles.textKey)}
+                >
+                  Profile
+                </Link>
+              </HStack>
+            </VStack>
+          </HStack>
+          {mayAct ? (
+            <HStack align="center" gap={2} wrap="wrap">
+              {player.banned ? (
+                <UnbanKey
+                  onDone={() => setDone({ kind: "unban" })}
+                  onReload={reload}
+                  player={player}
+                />
+              ) : (
+                <BanKey
+                  lobbies={detail.lobbies}
+                  maps={detail.maps}
+                  onBanned={(outcome) => setDone({ kind: "ban", outcome })}
+                  onReload={reload}
+                  player={player}
+                />
+              )}
+              {mayChangeRole && actor ? (
+                <RoleKey
+                  actor={actor}
+                  onDone={(role) => setDone({ kind: "role", role })}
+                  onReload={reload}
+                  player={player}
+                />
+              ) : null}
+            </HStack>
+          ) : null}
+        </section>
+      </SheetHead>
+      {!mayAct || done ? (
+        <SheetBody>
+          {!mayAct ? <RankGuard actor={actor} player={player} /> : null}
+          {done ? (
+            <div ref={doneRef} role="status" tabIndex={-1} {...stylex.props(styles.done)}>
+              <DoneBanner done={done} player={player} />
+            </div>
+          ) : null}
+        </SheetBody>
+      ) : null}
+      <PlayerContent detail={detail} onReload={reload} />
+      <PlayerRecord player={player} />
+    </Sheet>
+  );
+}
+
+/** The ban as a postmark: the day it ends, or that it has none. */
+function BanStamp({ player }: { player: ModerationPlayer }) {
+  // The standing token says the same in words, so the stamp is not read out.
+  return (
+    <span aria-hidden="true" {...stylex.props(styles.stamp)}>
+      {player.banExpires ? (
+        <Postmark
+          figure={new Date(player.banExpires).getUTCDate()}
+          label={`Banned until ${formatShortDay(player.banExpires)}`}
+          ringText="BANNED UNTIL"
+          size={56}
+          word={formatMonthWord(player.banExpires)}
         />
-      ) : detail.player.banned ? (
-        <UnbanForm player={detail.player} />
       ) : (
-        <BanForm player={detail.player} />
+        <Postmark figure="∞" label="Banned with no end" ringText="BANNED" size={56} word="NO END" />
       )}
-      {mayChangeRole && actor ? <RoleForm grantorRole={actor.role} player={detail.player} /> : null}
-      <PlayerMaps detail={detail} />
-      <PlayerLobbies detail={detail} />
-      <PlayerLog userId={userId} />
+    </span>
+  );
+}
+
+function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) {
+  if (done.kind === "ban") {
+    const { outcome } = done;
+    const took = [
+      outcome.closed > 0 ? `Closed ${count(outcome.closed, "lobby", "lobbies")}` : null,
+      outcome.hidden > 0
+        ? `${outcome.closed > 0 ? "hid" : "Hid"} ${count(outcome.hidden, "map", "maps")}`
+        : null,
+    ].filter((part) => part !== null);
+    const left = [
+      outcome.lobbiesLeft > 0
+        ? `${count(outcome.lobbiesLeft, "lobby", "lobbies")} had already closed or started`
+        : null,
+      outcome.mapsLeft > 0 ? `${count(outcome.mapsLeft, "map", "maps")} couldn't be hidden` : null,
+    ].filter((part) => part !== null);
+    const sentences = [
+      took.length > 0
+        ? `${took.join(" and ")}${left.length > 0 ? `; ${left.join(", and ")}` : ""}.`
+        : null,
+      took.length === 0 && left.length > 0 ? `${capitalize(left.join(", and "))}.` : null,
+      `They're told: ${outcome.publicReason}.`,
+      "Each act is in the log with your reason.",
+    ].filter((part) => part !== null);
+    return (
+      <ProblemBanner
+        description={sentences.join(" ")}
+        status="success"
+        title={
+          player.banned
+            ? player.banExpires
+              ? `Banned until ${formatWhen(player.banExpires)}`
+              : "Banned, with no end"
+            : "Banned"
+        }
+      />
+    );
+  }
+  if (done.kind === "unban") {
+    return (
+      <ProblemBanner
+        description="They can sign in and play again. The ban stays in the log, and maps hidden with it stay hidden until put back."
+        status="success"
+        title="Unbanned"
+      />
+    );
+  }
+  return (
+    <ProblemBanner
+      description="The change is in the log with your reason."
+      status="success"
+      title={`Now ${done.role === "admin" ? "an admin" : done.role === "moderator" ? "a moderator" : "a player"}`}
+    />
+  );
+}
+
+/** Why there are no keys on this panel, and who can act instead. */
+function RankGuard({ actor, player }: { actor: Actor | null; player: ModerationPlayer }) {
+  const [title, description] =
+    player.id === actor?.userId
+      ? ["This is your account", "Staff can't ban themselves or change their own role."]
+      : topRole(player.role) === "admin"
+        ? [
+            "You can't act on this account",
+            `${player.name} is an admin. Nobody changes an admin from this console; it takes database access.`,
+          ]
+        : [
+            "You can't act on this account",
+            `${player.name} is a moderator, like you. Ask an admin to ban, unban or change their role.`,
+          ];
+  return <ProblemBanner description={description} status="info" title={title} />;
+}
+
+function UnbanKey({
+  onDone,
+  onReload,
+  player,
+}: {
+  onDone: () => void;
+  onReload: () => void;
+  player: ModerationPlayer;
+}) {
+  const queryClient = useQueryClient();
+  return (
+    <ReasonedActKey
+      act={async (reason) => {
+        await unbanUserFn({ data: { userId: player.id, reason } });
+        await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
+      }}
+      confirmLabel="Unban"
+      description="They can sign in and play again at once. The ban stays in the log, and your unban says it reverses it. Lobbies closed with the ban stay closed, and maps hidden with it stay hidden until you put them back."
+      keyName={`Unban ${player.name}`}
+      label="Unban…"
+      onDone={onDone}
+      onReload={onReload}
+      size="md"
+      title={`Unban ${player.name}?`}
+    />
+  );
+}
+
+/** Give a player a role, for admins. Making an admin can't be undone here. */
+function RoleKey({
+  actor,
+  onDone,
+  onReload,
+  player,
+}: {
+  actor: Actor;
+  onDone: (role: RoleName) => void;
+  onReload: () => void;
+  player: ModerationPlayer;
+}) {
+  const queryClient = useQueryClient();
+  const current = topRole(player.role);
+  const choices = ROLE_NAMES.filter((name) => name !== current && mayGrant(actor.role, name));
+  const [role, setRole] = useState<RoleName>(choices[0] ?? "user");
+  if (choices.length === 0) return null;
+
+  return (
+    <ReasonedActKey
+      act={async (reason) => {
+        await setUserRoleFn({ data: { userId: player.id, role, reason } });
+        await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
+        onDone(role);
+      }}
+      confirmLabel={role === "admin" ? "Make admin" : `Make ${ROLE_LABELS[role].toLowerCase()}`}
+      description={`${player.name} is ${current === "moderator" ? "a moderator" : "a player"} now.`}
+      keyName={`Change the role of ${player.name}`}
+      label="Change role…"
+      onReload={onReload}
+      size="md"
+      title={`Change ${player.name}'s role`}
+      warning={
+        role === "admin"
+          ? "Admins can't be changed from this console, by you or anyone. Undoing this takes database access."
+          : undefined
+      }
+    >
+      <RadioList label="New role" onChange={(value) => setRole(value as RoleName)} value={role}>
+        {choices.map((name) => (
+          <RadioListItem key={name} label={ROLE_LABELS[name]} value={name} />
+        ))}
+      </RadioList>
+    </ReasonedActKey>
+  );
+}
+
+function PlayerContent({
+  detail,
+  onReload,
+}: {
+  detail: ModerationPlayerDetail;
+  onReload: () => void;
+}) {
+  const isEmpty = detail.maps.length === 0 && detail.lobbies.length === 0;
+  return (
+    <Section title="What they posted">
+      {isEmpty ? (
+        <SheetRow>
+          <p {...stylex.props(styles.note)}>No maps or open lobbies.</p>
+        </SheetRow>
+      ) : null}
+      {detail.maps.map((map) => (
+        <ContentRow
+          act={
+            <MapVisibilityKey
+              hiddenAt={map.hiddenAt}
+              mapId={map.mapId}
+              name={map.name}
+              onReload={onReload}
+              size="sm"
+            />
+          }
+          key={map.mapId}
+          kind="Map"
+          meta={
+            map.hiddenAt
+              ? `Hidden from the catalog ${formatShortDay(map.hiddenAt)}`
+              : "In the catalog"
+          }
+          name={
+            <Link
+              params={{ mapId: map.mapId }}
+              to="/maps/$mapId"
+              {...stylex.props(styles.subjectLink)}
+            >
+              {map.name}
+            </Link>
+          }
+        />
+      ))}
+      {detail.lobbies.map((lobby) => (
+        <ContentRow
+          act={
+            <CloseLobbyKey
+              matchId={lobby.matchId}
+              name={lobby.name}
+              onReload={onReload}
+              size="sm"
+            />
+          }
+          key={lobby.matchId}
+          kind="Lobby"
+          meta={`${lobby.isPrivate ? "Private" : "Public"} · opened ${formatShortDay(lobby.createdAt)}`}
+          name={
+            <Link
+              params={{ matchId: lobby.matchId }}
+              to="/matches/$matchId"
+              {...stylex.props(styles.subjectLink)}
+            >
+              {lobby.name}
+            </Link>
+          }
+        />
+      ))}
+    </Section>
+  );
+}
+
+function ContentRow({
+  act,
+  kind,
+  meta,
+  name,
+}: {
+  act: ReactNode;
+  kind: "Map" | "Lobby";
+  meta: string;
+  name: ReactNode;
+}) {
+  return (
+    <SheetRow>
+      <section {...stylex.props(styles.contentRow)}>
+        <VStack gap={1} xstyle={styles.grow}>
+          <span {...stylex.props(styles.userText)}>{name}</span>
+          <HStack align="center" as="span" gap={2} wrap="wrap">
+            <KindToken kind={kind} />
+            <Text type="supporting">{meta}</Text>
+          </HStack>
+        </VStack>
+        {act}
+      </section>
+    </SheetRow>
+  );
+}
+
+function PlayerRecord({ player }: { player: ModerationPlayer }) {
+  const record = useQuery(moderationRecordQueryOptions(player.id));
+  return (
+    <Section title="Record">
+      {record.isError ? (
+        <SheetRow>
+          <section {...stylex.props(styles.pad)}>
+            <ProblemBanner
+              action={
+                <Button
+                  label="Try again"
+                  onClick={() => void record.refetch()}
+                  size="sm"
+                  variant="secondary"
+                />
+              }
+              title="The record didn't load"
+            />
+          </section>
+        </SheetRow>
+      ) : record.isPending ? (
+        <SkeletonRows rows={2} />
+      ) : record.data.actions.length === 0 ? (
+        <SheetRow>
+          <p {...stylex.props(styles.note)}>
+            Nothing on record. Acts on them, their maps and their lobbies land here.
+          </p>
+        </SheetRow>
+      ) : (
+        record.data.actions.map((entry) => (
+          <SheetRow key={entry.id}>
+            <ActRow entry={entry} ownerId={player.id} showsDay />
+          </SheetRow>
+        ))
+      )}
+    </Section>
+  );
+}
+
+function Section({ children, title }: { children: ReactNode; title: string }) {
+  return (
+    <SheetRows>
+      <SheetRow xstyle={styles.sectionHead}>
+        <Heading accessibilityLevel={3} level={4}>
+          {title}
+        </Heading>
+      </SheetRow>
+      {children}
+    </SheetRows>
+  );
+}
+
+/* ---------- the log ---------- */
+
+function RecentActs() {
+  const log = useQuery(moderationLogQueryOptions({ limit: RECENT_LOG_LIMIT }));
+  return (
+    <Sheet aria-labelledby="moderation-recent">
+      <SheetHead
+        actions={
+          <Link search={{ view: "log" }} to="/moderation" {...stylex.props(styles.textKey)}>
+            Full log
+          </Link>
+        }
+      >
+        <Heading accessibilityLevel={2} id="moderation-recent" level={3}>
+          Recent acts
+        </Heading>
+      </SheetHead>
+      <LogBody
+        emptyText="Nothing on record yet. Every act a moderator takes lands here, with its reason."
+        entries={log.data?.actions}
+        isFailed={log.isError}
+        onRetry={() => void log.refetch()}
+      />
+    </Sheet>
+  );
+}
+
+function LogView({ by }: { by: string | null }) {
+  const log = useInfiniteQuery(moderationLogPagesQueryOptions(by));
+  const filterRef = useRef<HTMLParagraphElement>(null);
+  const entries = log.data?.pages.flatMap((page) => page.actions);
+  const byName = entries?.find((entry) => entry.actorUserId === by)?.actorName;
+
+  // A moderator's name was picked: land on the line that says the log is narrowed.
+  useEffect(() => {
+    if (by !== null && document.activeElement?.hasAttribute("data-actor-filter")) {
+      filterRef.current?.focus();
+    }
+  }, [by]);
+
+  return (
+    <VStack gap={3}>
+      {by === null ? (
+        <Text type="supporting">Pick a moderator's name to see only their acts.</Text>
+      ) : (
+        <HStack align="center" gap={3} wrap="wrap">
+          <Text as="p" ref={filterRef} tabIndex={-1} xstyle={styles.filterLine}>
+            Acts by <b>{byName ?? "this moderator"}</b>
+          </Text>
+          <Link search={{ view: "log" }} to="/moderation" {...stylex.props(styles.textKey)}>
+            Show every moderator
+          </Link>
+        </HStack>
+      )}
+      <Sheet aria-label={byName ? `Acts by ${byName}` : "Moderation log"}>
+        <LogBody
+          emptyText={
+            by === null
+              ? "Nothing on record yet. Every act a moderator takes lands here, with its reason."
+              : "No acts by this moderator."
+          }
+          entries={entries}
+          isFailed={log.isError}
+          onRetry={() => void log.refetch()}
+        />
+        {entries && entries.length > 0 ? (
+          <SheetFoot>
+            <Text type="supporting">
+              Every act, with its reason. Nothing here can be edited or removed.
+            </Text>
+            {log.hasNextPage ? (
+              <Button
+                clickAction={async () => {
+                  await log.fetchNextPage();
+                }}
+                label="Older acts"
+                size="sm"
+                variant="secondary"
+              />
+            ) : null}
+          </SheetFoot>
+        ) : null}
+      </Sheet>
     </VStack>
   );
 }
 
-function Standing({ detail }: { detail: ModerationPlayerDetail }) {
-  const { player } = detail;
-  return (
-    <Sheet aria-labelledby="moderation-player">
-      <SheetHead
-        actions={
-          <RouterButton
-            label="Profile"
-            params={{ playerId: player.id }}
-            size="sm"
-            to="/players/$playerId"
-            variant="secondary"
-          />
-        }
-      >
-        <Heading accessibilityLevel={2} id="moderation-player" level={3}>
-          {player.name}
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        <MetadataList>
-          <MetadataListItem label="Id">{player.id}</MetadataListItem>
-          <MetadataListItem label="Role">
-            <RoleToken role={player.role} />
-          </MetadataListItem>
-          <MetadataListItem label="Standing">
-            <StandingToken banned={player.banned} />
-          </MetadataListItem>
-          {player.banReason !== null ? (
-            <MetadataListItem label={player.banned ? "Public reason" : "Last public reason"}>
-              {player.banReason}
-            </MetadataListItem>
-          ) : null}
-          {player.banned ? (
-            <MetadataListItem label="Ban ends">
-              {player.banExpires ? formatWhen(player.banExpires) : "Never"}
-            </MetadataListItem>
-          ) : null}
-          <MetadataListItem label="Joined">{formatDay(player.joinedAt)}</MetadataListItem>
-        </MetadataList>
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function BanForm({ player }: { player: ModerationPlayer }) {
-  const queryClient = useQueryClient();
-  const [publicReason, setPublicReason] = useState("");
-  const [reason, setReason] = useState("");
-  const [length, setLength] = useState<(typeof BAN_LENGTHS)[number]["value"]>("7d");
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleBan(): Promise<void> {
-    if (publicReason.trim().length < 3) {
-      setError("Give a public reason, in a few words");
-      return;
-    }
-    if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
-      setError("Give a reason for the record");
-      return;
-    }
-    setError(null);
-    try {
-      await banUserFn({
-        data: {
-          userId: player.id,
-          publicReason: publicReason.trim(),
-          reason: reason.trim(),
-          expiresInSeconds: BAN_LENGTHS.find((option) => option.value === length)?.seconds,
-        },
-      });
-      setPublicReason("");
-      setReason("");
-      await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
-    } catch (banError) {
-      setError(moderationFailure(banError, "The ban did not go through"));
-    }
-  }
-
-  return (
-    <Sheet aria-labelledby="moderation-ban">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-ban" level={3}>
-          Ban
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        <TextInput
-          description="Stored with the ban as the reason the player is given. Sign-in does not show it yet."
-          label="Public reason"
-          onChange={(value) => {
-            setError(null);
-            setPublicReason(value.slice(0, 200));
-          }}
-          value={publicReason}
-          width="100%"
-        />
-        <TextArea
-          description="Kept in the moderation log. The player never sees it."
-          label="Reason"
-          onChange={(value) => {
-            setError(null);
-            setReason(value.slice(0, MODERATION_REASON_MAX_LENGTH));
-          }}
-          rows={2}
-          value={reason}
-        />
-        <Selector
-          label="Length"
-          onChange={(value) => setLength(value as typeof length)}
-          options={BAN_LENGTHS.map(({ value, label }) => ({ value, label }))}
-          value={length}
-        />
-        {error ? <ProblemBanner title={error} /> : null}
-        <HStack justify="end">
-          <Button clickAction={handleBan} label="Ban player" variant="destructive" />
-        </HStack>
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function UnbanForm({ player }: { player: ModerationPlayer }) {
-  const queryClient = useQueryClient();
-  return (
-    <Sheet aria-labelledby="moderation-unban">
-      <SheetHead
-        actions={
-          <ReasonedActKey
-            act={async (reason) => {
-              await unbanUserFn({ data: { userId: player.id, reason } });
-              await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
-            }}
-            confirmLabel="Unban"
-            description="The player can sign in and play again at once."
-            label="Unban"
-            title="Unban the player"
-          />
-        }
-      >
-        <Heading accessibilityLevel={2} id="moderation-unban" level={3}>
-          Banned
-        </Heading>
-      </SheetHead>
-    </Sheet>
-  );
-}
-
-function RoleForm({ grantorRole, player }: { grantorRole: string; player: ModerationPlayer }) {
-  const queryClient = useQueryClient();
-  const current = ROLE_NAMES.find((role) => role === player.role) ?? "user";
-  const [role, setRole] = useState<RoleName>(current);
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSave(): Promise<void> {
-    if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
-      setError("Give a reason for the record");
-      return;
-    }
-    setError(null);
-    try {
-      await setUserRoleFn({ data: { userId: player.id, role, reason: reason.trim() } });
-      setReason("");
-      await queryClient.invalidateQueries({ queryKey: moderationKeys.all });
-    } catch (roleError) {
-      setError(moderationFailure(roleError, "The role was not changed"));
-    }
-  }
-
-  return (
-    <Sheet aria-labelledby="moderation-role">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-role" level={3}>
-          Role
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        <Selector
-          label="Role"
-          onChange={(value) => {
-            setError(null);
-            setRole(value as RoleName);
-          }}
-          options={ROLE_NAMES.filter((name) => mayGrant(grantorRole, name)).map((name) => ({
-            value: name,
-            label: ROLE_LABELS[name],
-          }))}
-          value={role}
-        />
-        <TextArea
-          description="Kept in the moderation log."
-          label="Reason"
-          onChange={(value) => {
-            setError(null);
-            setReason(value.slice(0, MODERATION_REASON_MAX_LENGTH));
-          }}
-          rows={2}
-          value={reason}
-        />
-        {error ? <ProblemBanner title={error} /> : null}
-        <HStack justify="end">
-          <Button
-            clickAction={handleSave}
-            isDisabled={role === current}
-            label="Change role"
-            variant="ink"
-          />
-        </HStack>
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function PlayerMaps({ detail }: { detail: ModerationPlayerDetail }) {
-  return (
-    <Sheet aria-labelledby="moderation-maps">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-maps" level={3}>
-          Maps
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        {detail.maps.length === 0 ? (
-          <Text type="supporting">No maps.</Text>
-        ) : (
-          <Table
-            columns={[
-              {
-                key: "name",
-                header: "Map",
-                width: proportional(2),
-                renderCell: (row) => (
-                  <RouterTextLink params={{ mapId: row.mapId }} to="/maps/$mapId">
-                    {row.name}
-                  </RouterTextLink>
-                ),
-              },
-              {
-                key: "hiddenAt",
-                header: "Catalog",
-                renderCell: (row) =>
-                  row.hiddenAt === null ? (
-                    <Token color="green" label="Listed" size="sm" />
-                  ) : (
-                    <Token color="orange" label="Hidden" size="sm" />
-                  ),
-              },
-              {
-                key: "act",
-                header: "",
-                renderCell: (row) => (
-                  <MapVisibilityKey hiddenAt={row.hiddenAt} mapId={row.mapId} size="sm" />
-                ),
-              },
-            ]}
-            data={asRows(detail.maps)}
-            density="compact"
-            idKey="mapId"
-          />
-        )}
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function PlayerLobbies({ detail }: { detail: ModerationPlayerDetail }) {
-  return (
-    <Sheet aria-labelledby="moderation-lobbies">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-lobbies" level={3}>
-          Open lobbies
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        {detail.lobbies.length === 0 ? (
-          <Text type="supporting">No open lobbies.</Text>
-        ) : (
-          <Table
-            columns={[
-              {
-                key: "name",
-                header: "Lobby",
-                width: proportional(2),
-                renderCell: (row) => (
-                  <RouterTextLink params={{ matchId: row.matchId }} to="/matches/$matchId">
-                    {row.name}
-                  </RouterTextLink>
-                ),
-              },
-              {
-                key: "isPrivate",
-                header: "Listed",
-                renderCell: (row) => (row.isPrivate ? "Private" : "Public"),
-              },
-              { key: "createdAt", header: "Opened", renderCell: (row) => formatDay(row.createdAt) },
-              {
-                key: "act",
-                header: "",
-                renderCell: (row) => <CloseLobbyKey matchId={row.matchId} size="sm" />,
-              },
-            ]}
-            data={asRows(detail.lobbies)}
-            density="compact"
-            idKey="matchId"
-          />
-        )}
-      </SheetBody>
-    </Sheet>
-  );
-}
-
-function PlayerLog({ userId }: { userId: string }) {
-  const logQuery = useQuery(moderationLogQueryOptions({ subjectType: "user", subjectId: userId }));
-  return (
-    <LogSheet
-      emptyText="Nothing on record for this player."
-      entries={logQuery.data?.actions}
-      isFailed={logQuery.isError}
-      title="Record"
-    />
-  );
-}
-
-function RecentLog() {
-  const logQuery = useQuery(moderationLogQueryOptions({ limit: RECENT_LOG_LIMIT }));
-  return (
-    <LogSheet
-      emptyText="Nothing on record yet."
-      entries={logQuery.data?.actions}
-      isFailed={logQuery.isError}
-      isSubjectShown
-      title="Recent acts"
-    />
-  );
-}
-
-function LogSheet({
+function LogBody({
   emptyText,
   entries,
   isFailed,
-  isSubjectShown = false,
-  title,
+  onRetry,
 }: {
   emptyText: string;
   entries: ModerationLogEntry[] | undefined;
   isFailed: boolean;
-  isSubjectShown?: boolean;
-  title: string;
+  onRetry: () => void;
 }) {
-  return (
-    <Sheet aria-labelledby="moderation-log">
-      <SheetHead>
-        <Heading accessibilityLevel={2} id="moderation-log" level={3}>
-          {title}
-        </Heading>
-      </SheetHead>
+  if (isFailed) {
+    return (
       <SheetBody>
-        {isFailed ? (
-          <ProblemBanner title="The log failed to load" />
-        ) : entries === undefined ? (
-          <Skeleton height={96} />
-        ) : entries.length === 0 ? (
-          <Text type="supporting">{emptyText}</Text>
-        ) : (
-          <Table
-            columns={[
-              { key: "createdAt", header: "When", renderCell: (row) => formatWhen(row.createdAt) },
-              { key: "action", header: "Act", renderCell: (row) => ACTION_LABELS[row.action] },
-              ...(isSubjectShown
-                ? [
-                    {
-                      key: "subjectId",
-                      header: "Subject",
-                      renderCell: (row: ModerationLogEntry) => <Subject entry={row} />,
-                    },
-                  ]
-                : []),
-              { key: "actorName", header: "By" },
-              {
-                key: "reason",
-                header: "Reason",
-                width: proportional(2),
-                renderCell: (row) => <ActDetail entry={row} />,
-              },
-            ]}
-            data={asRows(entries)}
-            density="compact"
-            idKey="id"
-            verticalAlign="top"
-          />
-        )}
+        <ProblemBanner
+          action={<Button label="Try again" onClick={onRetry} size="sm" variant="secondary" />}
+          title="The log didn't load"
+        />
       </SheetBody>
+    );
+  }
+  if (entries === undefined) return <SkeletonRows rows={3} />;
+  if (entries.length === 0) {
+    return (
+      <SheetBody>
+        <Text type="supporting">{emptyText}</Text>
+      </SheetBody>
+    );
+  }
+  const days = groupByDay(entries);
+  return (
+    <>
+      {days.map(([day, rows]) => (
+        <SheetRows key={day}>
+          <SheetRow xstyle={styles.dayHead}>
+            <Heading accessibilityLevel={3} level={5}>
+              {formatDay(rows[0]!.createdAt)}
+            </Heading>
+          </SheetRow>
+          {rows.map((entry) => (
+            <SheetRow key={entry.id}>
+              <ActRow entry={entry} />
+            </SheetRow>
+          ))}
+        </SheetRows>
+      ))}
+    </>
+  );
+}
+
+function groupByDay(entries: readonly ModerationLogEntry[]): [string, ModerationLogEntry[]][] {
+  const days = new Map<string, ModerationLogEntry[]>();
+  for (const entry of entries) {
+    const key = dayKey(entry.createdAt);
+    days.set(key, [...(days.get(key) ?? []), entry]);
+  }
+  return [...days];
+}
+
+/**
+ * One act as a sentence: who did what to which subject, then the reason.
+ * `ownerId` is the player whose record this is, so acts on them read "them".
+ */
+function ActRow({
+  entry,
+  ownerId,
+  showsDay = false,
+}: {
+  entry: ModerationLogEntry;
+  ownerId?: string;
+  showsDay?: boolean;
+}) {
+  const isAboutOwner = entry.subjectType === "user" && entry.subjectId === ownerId;
+  const extra = actExtra(entry);
+  return (
+    <article id={`act-${entry.id}`} {...stylex.props(styles.act)}>
+      <Text type="supporting" xstyle={styles.time}>
+        {showsDay ? `${formatShortDay(entry.createdAt)}, ` : ""}
+        {formatTime(entry.createdAt)}
+        <span {...stylex.props(styles.utc)}> UTC</span>
+      </Text>
+      <VStack gap={1} xstyle={styles.minZero}>
+        <Text>
+          <Link
+            aria-label={`Show only acts by ${entry.actorName}`}
+            data-actor-filter=""
+            search={{ view: "log", by: entry.actorUserId }}
+            title="Show only their acts"
+            to="/moderation"
+            {...stylex.props(styles.actor)}
+          >
+            {entry.actorName}
+          </Link>{" "}
+          <ActSentence entry={entry} isAboutOwner={isAboutOwner} ownerId={ownerId} />
+        </Text>
+        {entry.reverses ? (
+          <Text type="supporting">
+            <a href={`#act-${entry.reverses.id}`} {...stylex.props(styles.subjectLink)}>
+              Reverses {entry.reverses.actorName}'s {entry.action === "user.unban" ? "ban" : "hide"}{" "}
+              of {formatShortDay(entry.reverses.createdAt)}
+            </a>
+          </Text>
+        ) : null}
+        <Text type="supporting" xstyle={styles.reason}>
+          {/* Inline, so the tag starts the line the reason runs on and never sits alone. */}
+          {isAboutOwner ? null : (
+            <span {...stylex.props(styles.inlineToken)}>
+              <KindToken kind={subjectKind(entry)} />
+            </span>
+          )}
+          "{entry.reason}"{extra.length > 0 ? ` · ${extra.join(" · ")}` : ""}
+        </Text>
+      </VStack>
+    </article>
+  );
+}
+
+function ActSentence({
+  entry,
+  isAboutOwner,
+  ownerId,
+}: {
+  entry: ModerationLogEntry;
+  isAboutOwner: boolean;
+  ownerId?: string;
+}) {
+  // On a player's record, their own maps and lobbies are "their".
+  const their = ownerId !== undefined ? "their" : "the";
+  const subject = isAboutOwner ? "them" : <SubjectLink entry={entry} />;
+  switch (entry.action) {
+    case "user.ban":
+      return <>banned {subject}</>;
+    case "user.unban":
+      return <>unbanned {subject}</>;
+    case "user.set-role": {
+      const role = entry.details?.role;
+      const named =
+        role === "admin" ? "an admin" : role === "moderator" ? "a moderator" : "a player";
+      return (
+        <>
+          made {subject} {named}
+        </>
+      );
+    }
+    case "map.hide":
+      return (
+        <>
+          hid {their} map {subject}
+        </>
+      );
+    case "map.unhide":
+      return (
+        <>
+          put back {their} map {subject}
+        </>
+      );
+    case "map.rank":
+      return (
+        <>
+          ranked {their} map {subject}
+        </>
+      );
+    case "map.retag":
+      return (
+        <>
+          retagged {their} map {subject}
+        </>
+      );
+    case "match.close":
+      return (
+        <>
+          closed {their} lobby {subject}
+        </>
+      );
+    case "match.void":
+      return (
+        <>
+          voided {their} match {subject}
+        </>
+      );
+  }
+}
+
+/** Where a logged act points, named, as a link a moderator can follow. */
+function SubjectLink({ entry }: { entry: ModerationLogEntry }) {
+  const name = (
+    <span {...stylex.props(styles.userText)}>{entry.subjectName ?? entry.subjectId}</span>
+  );
+  switch (entry.subjectType) {
+    case "user":
+      return (
+        <Link
+          search={{ player: entry.subjectId }}
+          to="/moderation"
+          {...stylex.props(styles.subjectLink)}
+        >
+          {name}
+        </Link>
+      );
+    case "map":
+    case "map_revision":
+      return (
+        <Link
+          params={{ mapId: entry.subjectId.split(":")[0]! }}
+          to="/maps/$mapId"
+          {...stylex.props(styles.subjectLink)}
+        >
+          {name}
+        </Link>
+      );
+    case "match":
+      return (
+        <Link
+          params={{ matchId: entry.subjectId }}
+          to="/matches/$matchId"
+          {...stylex.props(styles.subjectLink)}
+        >
+          {name}
+        </Link>
+      );
+  }
+}
+
+function subjectKind(entry: ModerationLogEntry): "Player" | "Map" | "Lobby" | "Match" {
+  switch (entry.subjectType) {
+    case "user":
+      return "Player";
+    case "map":
+    case "map_revision":
+      return "Map";
+    case "match":
+      return entry.action === "match.close" ? "Lobby" : "Match";
+  }
+}
+
+/** For a ban, its length and what they're told; for a rank, the rank. */
+function actExtra(entry: ModerationLogEntry): string[] {
+  const details = entry.details ?? {};
+  if (entry.action === "user.ban") {
+    const seconds = details.expiresInSeconds;
+    return [
+      typeof seconds === "number"
+        ? count(Math.round(seconds / 86_400), "day", "days")
+        : "Permanent",
+      typeof details.publicReason === "string" ? `told: ${details.publicReason}` : null,
+    ].filter((part) => part !== null);
+  }
+  if (entry.action === "map.rank" && typeof details.rank === "string")
+    return [`Rank ${details.rank}`];
+  return [];
+}
+
+/* ---------- small parts ---------- */
+
+function topRole(role: string): RoleName {
+  const names = role.split(",").map((name) => name.trim());
+  return (["admin", "moderator"] as const).find((name) => names.includes(name)) ?? "user";
+}
+
+function RoleToken({ role }: { role: string }) {
+  const top = topRole(role);
+  return top === "user" ? (
+    <Token label={ROLE_LABELS.user} size="sm" />
+  ) : (
+    <Token color="purple" label={ROLE_LABELS[top]} size="sm" />
+  );
+}
+
+function StandingToken({ player }: { player: ModerationPlayer }) {
+  if (!player.banned) return <Token color="green" label="Not banned" size="sm" />;
+  return (
+    <Token
+      color="red"
+      label={
+        player.banExpires ? `Banned until ${formatShortDay(player.banExpires)}` : "Banned, no end"
+      }
+      size="sm"
+    />
+  );
+}
+
+function KindToken({ kind }: { kind: "Player" | "Map" | "Lobby" | "Match" }) {
+  const color =
+    kind === "Map" ? "teal" : kind === "Lobby" ? "blue" : kind === "Match" ? "gray" : "default";
+  return <Token color={color} label={kind} size="sm" />;
+}
+
+function SkeletonSheet({ rows }: { rows: number }) {
+  return (
+    <Sheet aria-busy="true" aria-label="Loading">
+      <SkeletonRows rows={rows} />
     </Sheet>
   );
 }
 
-/** Where a logged act points, as a link a moderator can follow. */
-function Subject({ entry }: { entry: ModerationLogEntry }) {
-  switch (entry.subjectType) {
-    case "user":
-      return (
-        <RouterTextLink search={{ player: entry.subjectId }} to="/moderation">
-          Player
-        </RouterTextLink>
-      );
-    case "map":
-      return (
-        <RouterTextLink params={{ mapId: entry.subjectId }} to="/maps/$mapId">
-          Map
-        </RouterTextLink>
-      );
-    case "match":
-      return (
-        <RouterTextLink params={{ matchId: entry.subjectId }} to="/matches/$matchId">
-          Match
-        </RouterTextLink>
-      );
-    case "map_revision":
-      return <>Map revision</>;
-  }
-}
-
-/** The reason, and for a ban or a role the part of the change worth reading. */
-function ActDetail({ entry }: { entry: ModerationLogEntry }) {
-  const details = entry.details ?? {};
-  const extra =
-    entry.action === "user.ban"
-      ? [
-          typeof details.publicReason === "string" ? `Public: ${details.publicReason}` : null,
-          typeof details.expiresInSeconds === "number"
-            ? `${Math.round(details.expiresInSeconds / 86_400)} days`
-            : "Permanent",
-        ]
-      : entry.action === "user.set-role" && typeof details.role === "string"
-        ? [`To ${ROLE_LABELS[details.role as RoleName] ?? details.role}`]
-        : [];
+/** Placeholders shaped like the rows they stand for: a title line and a meta line. */
+function SkeletonRows({ rows }: { rows: number }) {
   return (
-    <VStack gap={1}>
-      <Text>{entry.reason}</Text>
-      {extra.filter((part) => part !== null).length > 0 ? (
-        <Text type="supporting">{extra.filter((part) => part !== null).join(" · ")}</Text>
-      ) : null}
-    </VStack>
+    <SheetRows hasTopRule={false}>
+      {Array.from({ length: rows }, (_, index) => (
+        <SheetRow key={index}>
+          <VStack gap={2} xstyle={styles.pad}>
+            <span {...stylex.props(styles.skeletonLine, styles.skeletonTitle)} />
+            <span {...stylex.props(styles.skeletonLine, styles.skeletonMeta)} />
+          </VStack>
+        </SheetRow>
+      ))}
+    </SheetRows>
   );
 }
 
-function RoleToken({ role }: { role: string }) {
-  const names = role.split(",").map((name) => name.trim());
-  const top = (["admin", "moderator"] as const).find((name) => names.includes(name));
-  if (top) return <Token color="purple" label={ROLE_LABELS[top]} size="sm" />;
-  return <Token label={ROLE_LABELS.user} size="sm" />;
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
-function StandingToken({ banned }: { banned: boolean }) {
-  return banned ? (
-    <Token color="red" label="Banned" size="sm" />
-  ) : (
-    <Token color="green" label="In good standing" size="sm" />
-  );
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Times in UTC, so the server's first paint and the browser agree. */
-function formatWhen(iso: string): string {
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-}
+const gutter = { default: "20px", [pageLayout.phoneMedia]: "16px" } as const;
 
-function formatDay(iso: string): string {
-  return iso.slice(0, 10);
-}
-
-/** The table wants rows it can index by name; these are plain records. */
-function asRows<T extends object>(items: readonly T[]): (T & Record<string, unknown>)[] {
-  return items as (T & Record<string, unknown>)[];
-}
+const styles = stylex.create({
+  split: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: `${pageLayout.railWidth} minmax(0, 1fr)`,
+      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
+    },
+    alignItems: "start",
+    gap: { default: "24px", [pageLayout.phoneMedia]: "16px" },
+  },
+  noShrink: {
+    flexShrink: 0,
+  },
+  splitAlone: {
+    gridTemplateColumns: "minmax(0, 1fr)",
+  },
+  column: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    minInlineSize: 0,
+  },
+  hideBelowRail: {
+    display: { default: "flex", [pageLayout.belowRailMedia]: "none" },
+  },
+  onlyBelowRail: {
+    display: { default: "none", [pageLayout.belowRailMedia]: "flex" },
+  },
+  rows: {
+    margin: 0,
+    padding: 0,
+    listStyle: "none",
+    borderBlockStartColor: awbrnVars.rule,
+    borderBlockStartStyle: "solid",
+    borderBlockStartWidth: "1px",
+  },
+  row: {
+    borderBlockStartColor: awbrnVars.rule,
+    borderBlockStartStyle: "solid",
+    borderBlockStartWidth: { default: "1px", ":first-child": 0 },
+  },
+  // Paper and an outline, so the pick never rides on color alone.
+  picked: {
+    backgroundColor: awbrnVars.paper,
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.blue}`,
+  },
+  panelHead: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "12px 16px",
+    inlineSize: "100%",
+  },
+  identity: {
+    flexGrow: 1,
+    flexBasis: "280px",
+    minInlineSize: 0,
+  },
+  stamp: {
+    display: "inline-flex",
+    flexShrink: 0,
+  },
+  name: {
+    overflowWrap: "anywhere",
+    outline: "none",
+  },
+  metaLine: {
+    margin: 0,
+  },
+  minZero: {
+    minInlineSize: 0,
+  },
+  grow: {
+    flexGrow: 1,
+    minInlineSize: 0,
+  },
+  done: {
+    outline: "none",
+  },
+  // A text key in a line of text, with a hit area a thumb can find.
+  textKey: {
+    display: "inline-flex",
+    alignItems: "center",
+    minBlockSize: { default: "28px", [pageLayout.coarseMedia]: "44px" },
+    marginBlock: { default: "-4px", [pageLayout.coarseMedia]: "-12px" },
+    color: awbrnVars.blue,
+    fontSize: awbrnVars.text13_5,
+    fontWeight: 600,
+    textDecorationLine: "underline",
+    textUnderlineOffset: "3px",
+  },
+  sectionHead: {
+    paddingBlock: "14px 6px",
+    paddingInline: gutter,
+  },
+  dayHead: {
+    paddingBlock: "10px 4px",
+    paddingInline: gutter,
+    backgroundColor: awbrnVars.paper,
+  },
+  contentRow: {
+    display: "flex",
+    alignItems: { default: "center", [pageLayout.phoneMedia]: "flex-start" },
+    flexDirection: { default: "row", [pageLayout.phoneMedia]: "column" },
+    gap: "12px",
+    paddingBlock: "12px",
+    paddingInline: gutter,
+  },
+  userText: {
+    overflowWrap: "anywhere",
+    fontWeight: 600,
+  },
+  subjectLink: {
+    color: awbrnVars.blue,
+    textDecorationLine: { default: "none", ":hover": "underline", ":focus-visible": "underline" },
+  },
+  actor: {
+    color: colorVars["--color-text-primary"],
+    fontWeight: 700,
+    textDecorationLine: "underline",
+    textDecorationColor: awbrnVars.ruleStrong,
+    textUnderlineOffset: "3px",
+  },
+  act: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "112px minmax(0, 1fr)",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+    },
+    gap: { default: "16px", [pageLayout.phoneMedia]: "2px" },
+    paddingBlock: "12px",
+    paddingInline: gutter,
+  },
+  time: {
+    fontVariantNumeric: "tabular-nums",
+    paddingBlockStart: "2px",
+  },
+  utc: {
+    fontSize: awbrnVars.text12,
+  },
+  reason: {
+    overflowWrap: "anywhere",
+  },
+  inlineToken: {
+    display: "inline-flex",
+    marginInlineEnd: "8px",
+    verticalAlign: "middle",
+  },
+  filterLine: {
+    margin: 0,
+    outline: "none",
+  },
+  note: {
+    margin: 0,
+    paddingBlock: "12px",
+    paddingInline: gutter,
+    color: colorVars["--color-text-secondary"],
+    fontSize: awbrnVars.text13_5,
+  },
+  pad: {
+    paddingBlock: "12px",
+    paddingInline: gutter,
+  },
+  skeletonLine: {
+    display: "block",
+    borderRadius: "4px",
+    backgroundColor: awbrnVars.paperWell,
+  },
+  skeletonTitle: {
+    blockSize: "16px",
+    inlineSize: "40%",
+  },
+  skeletonMeta: {
+    blockSize: "12px",
+    inlineSize: "64%",
+  },
+});

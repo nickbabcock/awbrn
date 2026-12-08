@@ -80,14 +80,22 @@ export function MapCurationPanel({ actor, map }: { actor: Actor | null; map: Map
 /**
  * Take a map out of the catalog or put it back. Matches already on it keep
  * playing either way, so the sheet says so.
+ *
+ * On the map's own page the sheet needs no name. Where several maps are
+ * listed, as in the moderation console, `name` puts it on the key and in the
+ * sheet's title.
  */
 export function MapVisibilityKey({
   hiddenAt,
   mapId,
+  name,
+  onReload,
   size = "md",
 }: {
   hiddenAt: string | null;
   mapId: string;
+  name?: string;
+  onReload?: () => void;
   size?: "sm" | "md";
 }) {
   const queryClient = useQueryClient();
@@ -106,9 +114,26 @@ export function MapVisibilityKey({
           : 'The map leaves the catalog, search, and its own page. Matches already on it keep playing and call it "Hidden map", though a match named after the map keeps its name.'
       }
       isDestructive={!isHidden}
-      label={isHidden ? "Put back in the catalog" : "Hide from the catalog"}
+      keyName={name ? `${isHidden ? "Put back map" : "Hide map"} ${name}` : undefined}
+      label={
+        name
+          ? isHidden
+            ? "Put map back…"
+            : "Hide map…"
+          : isHidden
+            ? "Put back in the catalog"
+            : "Hide from the catalog"
+      }
+      note={isHidden ? undefined : "You can put it back later."}
+      onReload={onReload}
       size={size}
-      title={isHidden ? "Put the map back" : "Hide the map"}
+      title={
+        name
+          ? `${isHidden ? "Put back" : "Hide"} ${name}?`
+          : isHidden
+            ? "Put the map back"
+            : "Hide the map"
+      }
     />
   );
 }
