@@ -96,6 +96,20 @@ const PUSH_SERVICE_DOMAINS: readonly string[] = [
   ".notify.windows.com",
 ];
 
+/**
+ * The host an endpoint names, for a log line.
+ *
+ * Only the host: the rest of an endpoint is the browser's token, which is as
+ * good as the subscription itself.
+ */
+export function endpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return "(not a URL)";
+  }
+}
+
 /** Whether an endpoint is an `https` URL on one of the push services above. */
 export function isPushServiceEndpoint(endpoint: string): boolean {
   let url: URL;
@@ -379,6 +393,59 @@ export async function vapidAuthorization(endpoint: string, keys: VapidKeys): Pro
   return `vapid t=${signingInput}.${base64UrlEncode(signature)}, k=${keys.publicKey}`;
 }
 
+/** What each key pair checked so far turned out to be, by its public half. */
+const checkedVapidKeys = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether the configured keys can sign a token that their public half checks.
+ *
+ * A private key that does not parse, or that is not the partner of the public
+ * key the browsers subscribed with, fails every notification for every player
+ * alike, so it is found once here and reported once, rather than surfacing as
+ * a failure per send. The answer is kept for as long as this isolate lives.
+ */
+export function checkVapidKeys(keys: VapidKeys): Promise<boolean> {
+  const cacheKey = `${keys.publicKey}.${keys.privateKey}`;
+  let checked = checkedVapidKeys.get(cacheKey);
+  if (checked === undefined) {
+    checked = signsWithPublicKey(keys).then((ok) => {
+      if (!ok) {
+        console.error(
+          "VAPID_PRIVATE_KEY does not sign for VAPID_PUBLIC_KEY; turn alerts are not being sent",
+        );
+      }
+      return ok;
+    });
+    checkedVapidKeys.set(cacheKey, checked);
+  }
+  return checked;
+}
+
+async function signsWithPublicKey(keys: VapidKeys): Promise<boolean> {
+  try {
+    const header = await vapidAuthorization("https://fcm.googleapis.com", keys);
+    const [, signingInput, signature] = /^vapid t=([\w-]+\.[\w-]+)\.([\w-]+),/.exec(header) ?? [];
+    if (signingInput === undefined || signature === undefined) {
+      return false;
+    }
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      base64UrlDecode(keys.publicKey) as BufferSource,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      base64UrlDecode(signature) as BufferSource,
+      utf8(signingInput) as BufferSource,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** What a push service said about a subscription. */
 export interface PushDeliveryResult {
   ok: boolean;
@@ -411,6 +478,9 @@ export async function sendWebPush(
   options: { ttlSeconds?: number } = {},
 ): Promise<PushDeliveryResult> {
   if (!isPushServiceEndpoint(subscription.endpoint)) {
+    console.warn(
+      `Dropping a push subscription on ${endpointHost(subscription.endpoint)}: not a known push service`,
+    );
     return { ok: false, status: 0, isGone: true };
   }
 
@@ -419,6 +489,9 @@ export async function sendWebPush(
     body = await encryptPushPayload(subscription, utf8(JSON.stringify(payload)));
   } catch (error) {
     if (error instanceof UnusableSubscriptionError) {
+      console.warn(
+        `Dropping a push subscription on ${endpointHost(subscription.endpoint)}: ${error.message}`,
+      );
       return { ok: false, status: 0, isGone: true };
     }
     throw error;

@@ -85,14 +85,22 @@ export async function enablePush(vapidPublicKey: string): Promise<boolean> {
     applicationServerKey: base64UrlDecode(vapidPublicKey) as BufferSource,
   });
 
-  await subscribePushFn({
-    data: {
-      endpoint: subscription.endpoint,
-      p256dh: subscriptionKey(subscription, "p256dh"),
-      auth: subscriptionKey(subscription, "auth"),
-      label: navigator.userAgent.slice(0, 80),
-    },
-  });
+  try {
+    await subscribePushFn({
+      data: {
+        endpoint: subscription.endpoint,
+        p256dh: subscriptionKey(subscription, "p256dh"),
+        auth: subscriptionKey(subscription, "auth"),
+        label: navigator.userAgent.slice(0, 80),
+      },
+    });
+  } catch (error) {
+    // The switch reads the browser, so a subscription the site refused (one
+    // on a push service it does not know, say) has to go too, or the switch
+    // would read on with nothing ever sent to it.
+    await subscription.unsubscribe().catch(() => false);
+    throw error;
+  }
   return true;
 }
 
@@ -111,6 +119,9 @@ export async function disablePush(): Promise<void> {
   await subscription.unsubscribe();
 }
 
+/** How long signing out waits for the site to forget this browser. */
+const SIGN_OUT_SITE_TIMEOUT_MS = 3_000;
+
 /**
  * Take this browser off the player's notifications as they sign out.
  *
@@ -123,7 +134,9 @@ export async function disablePush(): Promise<void> {
  *
  * Nothing here may stop the sign-out itself, so every failure is only logged.
  */
-export async function releasePushOnSignOut(): Promise<void> {
+export async function releasePushOnSignOut(
+  options: { siteTimeoutMs?: number } = {},
+): Promise<void> {
   let subscription: PushSubscription | null;
   try {
     subscription = await currentSubscription();
@@ -133,10 +146,23 @@ export async function releasePushOnSignOut(): Promise<void> {
   }
   if (!subscription) return;
 
+  // A slow answer is not waited out: the browser drops its subscription
+  // below regardless, and the push service then reports the row gone.
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await unsubscribePushFn({ data: { endpoint: subscription.endpoint } });
+    await Promise.race([
+      unsubscribePushFn({ data: { endpoint: subscription.endpoint } }),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("the site took too long to answer")),
+          options.siteTimeoutMs ?? SIGN_OUT_SITE_TIMEOUT_MS,
+        );
+      }),
+    ]);
   } catch (error) {
     console.warn("Could not tell the site to stop notifying this browser:", error);
+  } finally {
+    clearTimeout(timer);
   }
   try {
     await subscription.unsubscribe();

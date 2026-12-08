@@ -242,6 +242,44 @@ describe("PlayerDurableObject", () => {
     });
   });
 
+  it("counts a browser that subscribes again as new against the cap", async () => {
+    const player = freshPlayer();
+    const endpoints = Array.from(
+      { length: MAX_PUSH_SUBSCRIPTIONS },
+      (_, index) => `https://fcm.googleapis.com/fcm/send/browser-${index}`,
+    );
+    for (const endpoint of endpoints) {
+      await player.addPushSubscription({ ...subscription, endpoint });
+    }
+    // Each a minute older than the next, oldest first.
+    await runInDurableObject(player, async (_instance, state) => {
+      for (const [index, endpoint] of endpoints.entries()) {
+        state.storage.sql.exec(
+          "UPDATE push_subscriptions SET createdAt = ? WHERE endpoint = ?",
+          1_000_000 + index * 60,
+          endpoint,
+        );
+      }
+    });
+
+    // The oldest is in use again, so the next one in pushes out the one after.
+    await player.addPushSubscription({ ...subscription, endpoint: endpoints[0]! });
+    await player.addPushSubscription({
+      ...subscription,
+      endpoint: "https://fcm.googleapis.com/fcm/send/browser-new",
+    });
+
+    await runInDurableObject(player, async (_instance, state) => {
+      const rows = state.storage.sql
+        .exec("SELECT endpoint FROM push_subscriptions")
+        .toArray()
+        .map((row) => row.endpoint);
+      expect(rows).toContain(endpoints[0]);
+      expect(rows).not.toContain(endpoints[1]);
+      expect(rows).toHaveLength(MAX_PUSH_SUBSCRIPTIONS);
+    });
+  });
+
   it("sends to no more browsers than the cap, even ones stored before it", async () => {
     const player = freshPlayer();
     await player.addPushSubscription(subscription);

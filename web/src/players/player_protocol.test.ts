@@ -64,17 +64,38 @@ describe("buildTurnDigest", () => {
     expect(body).toBe(`${"🎖".repeat(PUSH_DIGEST_NAME_MAX - 1)}…`);
   });
 
+  it("cuts between the characters a reader sees, not inside a joined emoji", () => {
+    // A family is three people joined into one character, eight UTF-16 units.
+    const family = "👨‍👩‍👧";
+    const body = buildTurnDigest([{ matchId: "abc", matchName: family.repeat(40) }]).body;
+
+    expect(body.endsWith(`${family}…`)).toBe(true);
+    expect(body.slice(0, -1)).toBe(family.repeat((body.length - 1) / family.length));
+  });
+
   it("fits in one push record whatever the matches are called", () => {
     // The widest names there are: control characters JSON writes six bytes
     // wide, characters four bytes wide in UTF-8, and very long ones.
-    const names = ["\u0001".repeat(10_000), "🎖".repeat(10_000), '"'.repeat(1_000_000)];
-    const digest = buildTurnDigest([
-      ...names.map((matchName, index) => ({ matchId: `m${index}`, matchName })),
-      ...waiting(97),
-    ]);
+    const names = [
+      "\u0001".repeat(10_000),
+      "🎖".repeat(10_000),
+      '"'.repeat(1_000_000),
+      // One character with ten thousand accents on it.
+      `a${"\u0301".repeat(10_000)}`,
+    ];
+    for (const matchName of names) {
+      // As many as a digest names, and more beyond them to count.
+      const digest = buildTurnDigest([
+        ...Array.from({ length: PUSH_DIGEST_LIMIT }, (_, index) => ({
+          matchId: `m${index}`,
+          matchName,
+        })),
+        ...waiting(97),
+      ]);
 
-    const bytes = new TextEncoder().encode(JSON.stringify(digest)).length;
-    expect(bytes).toBeLessThanOrEqual(MAX_PUSH_PLAINTEXT_BYTES);
+      const bytes = new TextEncoder().encode(JSON.stringify(digest)).length;
+      expect(bytes).toBeLessThanOrEqual(MAX_PUSH_PLAINTEXT_BYTES);
+    }
   });
 });
 

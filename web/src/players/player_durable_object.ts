@@ -8,6 +8,7 @@ import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
+  checkVapidKeys,
   readVapidKeys,
   sendWebPush,
   type PushSubscription,
@@ -238,8 +239,11 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     // A browser that dropped its subscription, or a key withdrawn, between the
     // turn being collected and this alarm. Holding these would announce a turn
     // long since played the next time a browser subscribed.
+    //
+    // Keys that cannot sign are the same as none: every send would fail the
+    // same way, so the turns are let go and the failure is reported once.
     const keys = this.vapidKeys();
-    if (keys === null || !this.canDeliverPush()) {
+    if (keys === null || !this.canDeliverPush() || !(await checkVapidKeys(keys))) {
       this.clearPending(batch);
       await this.ctx.storage.delete(PUSH_FAILURES_KEY);
       return;
@@ -349,10 +353,12 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
         target: pushSubscriptionsTable.endpoint,
         // A browser that subscribes again has rotated its keys, and the row is
         // the same browser, so the keys are replaced and its failures forgiven.
+        // It is also in use now, so it counts as new against the cap.
         set: {
           p256dh: subscription.p256dh,
           auth: subscription.auth,
           label: subscription.label ?? null,
+          createdAt: new Date(),
           failureCount: 0,
         },
       })

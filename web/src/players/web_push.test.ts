@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   base64UrlDecode,
   base64UrlEncode,
+  checkVapidKeys,
   encryptPushPayload,
   hasPushSubscriptionKeys,
   isPushServiceEndpoint,
@@ -280,6 +281,7 @@ describe("sendWebPush", () => {
   it("sends nothing to a host that is not a push service and reports the row gone", async () => {
     const agent = await createUserAgentKeys();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const result = await sendWebPush(
       { endpoint: "https://victim.example/hook", ...agent.subscription },
@@ -289,6 +291,10 @@ describe("sendWebPush", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(result).toEqual({ ok: false, status: 0, isGone: true });
+    // Why it went is logged, by host alone: the path is the browser's token.
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0]![0])).toContain("victim.example");
+    expect(String(warn.mock.calls[0]![0])).not.toContain("/hook");
   });
 
   it("reports a subscription whose keys cannot be encrypted to as gone", async () => {
@@ -373,5 +379,42 @@ describe("vapidAuthorization", () => {
     expect(claims.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
     // Push services refuse anything more than a day out.
     expect(claims.exp).toBeLessThan(Math.floor(Date.now() / 1000) + 24 * 60 * 60);
+  });
+});
+
+describe("checkVapidKeys", () => {
+  async function vapidPair() {
+    const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    return {
+      publicKey: base64UrlEncode(
+        new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+      ),
+      privateKey: (await crypto.subtle.exportKey("jwk", pair.privateKey)).d!,
+      subject: "mailto:nobody@example.com",
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("takes a key pair that signs for its own public half", async () => {
+    await expect(checkVapidKeys(await vapidPair())).resolves.toBe(true);
+  });
+
+  it("refuses a private key that is not the public key's partner, or not a key, and says so once", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const keys = await vapidPair();
+    const other = await vapidPair();
+    const mismatched = { ...keys, privateKey: other.privateKey };
+
+    await expect(checkVapidKeys(mismatched)).resolves.toBe(false);
+    await expect(checkVapidKeys(mismatched)).resolves.toBe(false);
+    expect(error).toHaveBeenCalledOnce();
+
+    await expect(checkVapidKeys({ ...keys, privateKey: "not-a-key" })).resolves.toBe(false);
   });
 });
