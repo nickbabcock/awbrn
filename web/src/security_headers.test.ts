@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTENT_SECURITY_POLICY,
+  CSP_REPORT_PATH,
   DEFAULT_CACHE_CONTROL,
+  PAGE_POLICY_HEADER,
   PERMISSIONS_POLICY,
   STRICT_TRANSPORT_SECURITY,
+  createCspNonce,
+  pageContentSecurityPolicy,
   withSecurityHeaders,
 } from "./security_headers.ts";
 
@@ -103,3 +107,80 @@ describe("withSecurityHeaders", () => {
     expect(PERMISSIONS_POLICY).not.toMatch(/fullscreen|clipboard/);
   });
 });
+
+describe("the page's content policy", () => {
+  const html = () =>
+    new Response("<!doctype html>", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+
+  it("reports a page's full policy around its nonce, and still enforces framing", () => {
+    const response = withSecurityHeaders(
+      new Request("https://awbrn.example/replay"),
+      html(),
+      "n0nce",
+    );
+
+    expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(PAGE_POLICY_HEADER).toBe("Content-Security-Policy-Report-Only");
+    const policy = response.headers.get(PAGE_POLICY_HEADER);
+    expect(policy).toBe(pageContentSecurityPolicy("https://awbrn.example/replay", "n0nce"));
+    expect(directives(policy)).toEqual({
+      "default-src": "'self'",
+      "script-src": "'self' 'nonce-n0nce' 'wasm-unsafe-eval'",
+      "worker-src": "'self'",
+      "connect-src": "'self' wss://awbrn.example",
+      "img-src": "'self' data: blob:",
+      "font-src": "'self'",
+      "style-src": "'self' 'unsafe-inline'",
+      "object-src": "'none'",
+      "base-uri": "'none'",
+      "form-action": "'self'",
+      "frame-ancestors": "'none'",
+      "report-uri": CSP_REPORT_PATH,
+    });
+  });
+
+  it("never allows eval or inline scripts", () => {
+    const policy = pageContentSecurityPolicy("https://awbrn.example/", "n0nce");
+    expect(policy).not.toMatch(/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
+  });
+
+  it("lets a page reach the sockets of its own host only", () => {
+    expect(
+      directives(pageContentSecurityPolicy("http://localhost:5173/", "n"))["connect-src"],
+    ).toBe("'self' ws://localhost:5173");
+    expect(
+      directives(pageContentSecurityPolicy("https://awbrn.example:8443/x", "n"))["connect-src"],
+    ).toBe("'self' wss://awbrn.example:8443");
+  });
+
+  it("is only sent with a page", () => {
+    const json = withSecurityHeaders(
+      new Request("https://awbrn.example/api/maps"),
+      Response.json({}),
+      "n0nce",
+    );
+    expect(json.headers.has("Content-Security-Policy-Report-Only")).toBe(false);
+    expect(json.headers.get("Content-Security-Policy")).toBe(CONTENT_SECURITY_POLICY);
+
+    const unnonced = withSecurityHeaders(new Request("https://awbrn.example/"), html());
+    expect(unnonced.headers.has("Content-Security-Policy-Report-Only")).toBe(false);
+  });
+
+  it("makes a new nonce of 128 random bits each time", () => {
+    const nonces = new Set(Array.from({ length: 50 }, createCspNonce));
+    expect(nonces.size).toBe(50);
+    for (const nonce of nonces) {
+      expect(nonce).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+      expect(atob(nonce)).toHaveLength(16);
+    }
+  });
+});
+
+function directives(policy: string | null): Record<string, string> {
+  return Object.fromEntries(
+    (policy ?? "").split(";").map((directive) => {
+      const [name = "", ...values] = directive.trim().split(/\s+/);
+      return [name, values.join(" ")];
+    }),
+  );
+}
