@@ -57,6 +57,9 @@ describe("an order refused in a fogged match", () => {
     vi.restoreAllMocks();
   });
 
+  // What the socket is sent. Both refusals are worded by kind alone, so this
+  // passes whatever the engine's reasons are; that the reasons themselves
+  // match is pinned in crates/awbrn-server/tests/fog_refusals.rs.
   it("is answered the same whether a hidden unit stands on the target or not", async () => {
     const withoutArtillery = FOG_STRIP_UNITS.filter(
       (placed) => JSON.stringify(placed) !== JSON.stringify(ARTILLERY),
