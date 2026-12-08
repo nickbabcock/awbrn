@@ -188,6 +188,7 @@ import {
   useBackToLive,
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
+import { matchMapName } from "#/matches/match_map_name.ts";
 
 export function MatchActivePage({
   joinSlug = null,
@@ -1043,7 +1044,7 @@ function ActiveMatchScreen({
     [runner],
   );
 
-  const mapName = initialBoard?.map.metadata.name ?? catalogEntry?.name ?? null;
+  const mapName = matchMapName(catalogEntry, initialBoard?.map);
   const minimap = useSeatedSmallMap(
     runner,
     `${match.mapId}@${match.mapRevision}`,

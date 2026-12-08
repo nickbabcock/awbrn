@@ -178,7 +178,7 @@ describe("isOpenToWatch", () => {
 describe("a closed lobby's name", () => {
   const closed = pairing("cancelled", { name: "a name to take down", pool: null });
 
-  it("is replaced for visitors, players and the host", () => {
+  it("is replaced on its page for visitors, players and the host", () => {
     expect(maskClosedLobby(closed, null).name).toBe(CLOSED_LOBBY_NAME);
     expect(maskClosedLobby(closed, actorFromRole(OPPONENT, "user")).name).toBe(CLOSED_LOBBY_NAME);
   });
