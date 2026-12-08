@@ -53,28 +53,35 @@ pub struct TargetFilter {
 }
 
 impl TargetFilter {
-    /// The `default` level, then comma-separated `target=level` directives. A
-    /// bare level replaces the default, and a directive that doesn't parse is
-    /// skipped, as `EnvFilter::parse_lossy` skips it.
+    /// The `default` level, then comma-separated directives, read as
+    /// `EnvFilter` reads them: `target=level` sets a target's level, a bare
+    /// level replaces the default, a bare target lets through every level,
+    /// and a later directive for the same target replaces an earlier one. A
+    /// level that doesn't parse skips its directive, as
+    /// `EnvFilter::parse_lossy` does. Span and field directives, such as
+    /// `target[span]=level`, aren't supported: one is taken as a target name
+    /// that no target starts with.
     pub fn new(default: LevelFilter, directives: &str) -> Self {
         let mut filter = Self {
             default,
             targets: Vec::new(),
         };
         for directive in directives.split(',').filter(|d| !d.is_empty()) {
-            match directive.split_once('=') {
-                Some((target, level)) => {
-                    if let Ok(level) = level.parse() {
-                        filter.targets.retain(|(name, _)| name != target);
-                        filter.targets.push((target.to_owned(), level));
-                    }
-                }
-                None => {
-                    if let Ok(level) = directive.parse() {
+            let (target, level) = match directive.split_once('=') {
+                Some((target, level)) => match level.parse() {
+                    Ok(level) => (target, level),
+                    Err(_) => continue,
+                },
+                None => match directive.parse() {
+                    Ok(level) => {
                         filter.default = level;
+                        continue;
                     }
-                }
-            }
+                    Err(_) => (directive, LevelFilter::TRACE),
+                },
+            };
+            filter.targets.retain(|(name, _)| name != target);
+            filter.targets.push((target.to_owned(), level));
         }
         filter
             .targets
@@ -635,7 +642,7 @@ mod tests {
     fn a_target_filter_takes_the_longest_then_the_last_matching_directive() {
         let filter = TargetFilter::new(
             LevelFilter::INFO,
-            "wgpu=debug,wgpu=error,wgpu_hal=warn,bad=x,debug",
+            "wgpu=debug,wgpu=error,wgpu_hal=warn,bad=x,debug,naga",
         );
         assert_eq!(
             filter.level_for("awbrn_client::loading"),
@@ -644,7 +651,8 @@ mod tests {
         assert_eq!(filter.level_for("wgpu_core::device"), LevelFilter::ERROR);
         assert_eq!(filter.level_for("wgpu_hal::vulkan"), LevelFilter::WARN);
         assert_eq!(filter.level_for("bad"), LevelFilter::DEBUG);
-        assert_eq!(filter.max_level(), LevelFilter::DEBUG);
+        assert_eq!(filter.level_for("naga::front"), LevelFilter::TRACE);
+        assert_eq!(filter.max_level(), LevelFilter::TRACE);
     }
 
     #[test]

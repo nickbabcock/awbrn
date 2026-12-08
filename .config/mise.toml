@@ -170,6 +170,10 @@ description = "Lint the web and Rust code. Run before creating PR"
 depends = ["pnpm-install"]
 run = [
     "cargo clippy --all-targets --all-features --workspace -- -D warnings",
+    # Again without the desktop app, which is the only crate that turns on
+    # Bevy's logging feature: the engine crates must name the tracing log
+    # macros, as the browser builds have none in Bevy's prelude.
+    "cargo clippy -p awbrn-bevy -p awbrn-client -p awbrn-wasm --all-targets --all-features -- -D warnings",
     "pnpm run lint --deny-warnings"
 ]
 

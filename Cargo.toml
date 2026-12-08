@@ -6,7 +6,8 @@ members = ["crates/*"]
 anyhow = "1.0.104"
 approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
-# Bevy's logging crate, at Bevy's version: the browser logger reads its defaults.
+# Bevy's logging crate: the browser logger reads its defaults. Bump it with
+# bevy; a test in awbrn-wasm fails when the two differ in Cargo.lock.
 bevy_log = "0.20.1"
 bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }

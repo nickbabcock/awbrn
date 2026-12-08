@@ -16,14 +16,20 @@ use tracing::Level;
 use tracing::level_filters::LevelFilter;
 
 /// Adds the logger to Bevy's default plugins where `LogPlugin` would be, unless
-/// the build has `LogPlugin` after all.
+/// the build has `LogPlugin` after all. Should a later Bevy have no
+/// `TaskPoolPlugin` to go before, the logger is installed at once instead,
+/// ahead of every plugin.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn add_to(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::PluginGroupBuilder {
     if plugins.contains::<bevy_log::LogPlugin>() {
-        plugins
-    } else {
-        plugins.add_before::<bevy::app::TaskPoolPlugin>(BrowserLogPlugin)
+        return plugins;
     }
+    plugins
+        .try_add_before::<bevy::app::TaskPoolPlugin, _>(BrowserLogPlugin)
+        .unwrap_or_else(|(plugins, _)| {
+            install();
+            plugins
+        })
 }
 
 /// Sends tracing events and `log` records to the browser's console, filtered
@@ -35,29 +41,35 @@ struct BrowserLogPlugin;
 #[cfg(target_arch = "wasm32")]
 impl bevy::app::Plugin for BrowserLogPlugin {
     fn build(&self, _app: &mut bevy::app::App) {
-        let config = Config {
-            filter: bevy_default_filter(),
-            origin: true,
-            span_durations: true,
-        };
-        let logger = Logger::new(config.clone(), ConsoleOutput);
-        let max_level = logger.max_level();
-        let logger_already_set = log::set_boxed_logger(Box::new(logger)).is_err();
-        if !logger_already_set {
-            log::set_max_level(max_level);
+        install();
+    }
+}
+
+/// Makes the console the global `log` logger and tracing subscriber.
+#[cfg(target_arch = "wasm32")]
+fn install() {
+    let config = Config {
+        filter: bevy_default_filter(),
+        origin: true,
+        span_durations: true,
+    };
+    let logger = Logger::new(config.clone(), ConsoleOutput);
+    let max_level = logger.max_level();
+    let logger_already_set = log::set_boxed_logger(Box::new(logger)).is_err();
+    if !logger_already_set {
+        log::set_max_level(max_level);
+    }
+    let subscriber = LogSubscriber::new(config, ConsoleOutput);
+    let subscriber_already_set = tracing::subscriber::set_global_default(subscriber).is_err();
+    match (logger_already_set, subscriber_already_set) {
+        (true, true) => tracing::error!(
+            "Could not set global logger and tracing subscriber as they are already set."
+        ),
+        (true, false) => tracing::error!("Could not set global logger as it is already set."),
+        (false, true) => {
+            tracing::error!("Could not set global tracing subscriber as it is already set.");
         }
-        let subscriber = LogSubscriber::new(config, ConsoleOutput);
-        let subscriber_already_set = tracing::subscriber::set_global_default(subscriber).is_err();
-        match (logger_already_set, subscriber_already_set) {
-            (true, true) => tracing::error!(
-                "Could not set global logger and tracing subscriber as they are already set."
-            ),
-            (true, false) => tracing::error!("Could not set global logger as it is already set."),
-            (false, true) => {
-                tracing::error!("Could not set global tracing subscriber as it is already set.");
-            }
-            (false, false) => (),
-        }
+        (false, false) => (),
     }
 }
 
@@ -163,6 +175,8 @@ mod tests {
         );
         let mut count = 0;
         for directive in filter.split(',').filter(|d| !d.is_empty()) {
+            // Span and field directives aren't supported.
+            assert!(!directive.contains('['), "{directive}");
             let (target, level) = directive.split_once('=').expect("a target=level directive");
             let level: LevelFilter = level.parse().expect("a level");
             assert_eq!(ours.level_for(target), level, "{directive}");
@@ -171,39 +185,81 @@ mod tests {
         assert!(count > 0);
     }
 
+    /// The workspace names `bevy_log` apart from `bevy`, and the logger reads
+    /// Bevy's defaults from it: an upgrade of one without the other would
+    /// leave two copies, and the logger reading the old one.
+    #[test]
+    fn bevy_log_is_bevys_version() {
+        let lock = include_str!("../../../Cargo.lock");
+        let versions = |name: &str| -> Vec<&str> {
+            let entry = format!("name = \"{name}\"\nversion = \"");
+            lock.match_indices(&entry)
+                .map(|(at, _)| {
+                    let rest = &lock[at + entry.len()..];
+                    &rest[..rest.find('"').unwrap()]
+                })
+                .collect()
+        };
+        let bevy = versions("bevy");
+        assert_eq!(bevy.len(), 1, "{bevy:?}");
+        assert_eq!(versions("bevy_log"), bevy);
+    }
+
     /// Bevy's filter, as `LogPlugin` builds it, lets through the same events
     /// as this logger, target by target and level by level.
     #[test]
     fn the_logger_lets_through_what_bevys_filter_does() {
         let bevy_log::LogPlugin { level, filter, .. } = bevy_log::LogPlugin::default();
-        let bevys = {
-            let passed = Arc::new(Mutex::new(Passed::new()));
-            let env = EnvFilter::builder().parse_lossy(format!("{level},{filter}"));
-            let subscriber = Registry::default()
-                .with(env)
-                .with(Record(Arc::clone(&passed)));
-            tracing::subscriber::with_default(subscriber, emit_everywhere);
-            passed.lock().unwrap().clone()
-        };
-        let lines = Lines::default();
-        let config = Config {
-            filter: bevy_default_filter(),
-            origin: true,
-            span_durations: true,
-        };
-        let subscriber = LogSubscriber::new(config, lines.clone());
-        tracing::subscriber::with_default(subscriber, emit_everywhere);
-        let ours: Passed = std::mem::take(&mut *lines.0.lock().unwrap())
-            .into_iter()
-            .map(|(level, line)| (target_of(&line), level))
-            .collect();
-        assert_eq!(ours, bevys);
+        let bevys = passed_by_env_filter(&format!("{level},{filter}"));
+        assert_eq!(passed_by(bevy_default_filter()), bevys);
         // Not vacuous: some events pass and some don't.
         assert!(bevys.contains(&("wgpu_core::device", Level::ERROR)));
         assert!(!bevys.contains(&("wgpu_core::device", Level::WARN)));
         assert!(bevys.contains(&("naga::front", Level::WARN)));
         assert!(bevys.contains(&("awbrn_client::loading", Level::INFO)));
         assert!(!bevys.contains(&("awbrn_client::loading", Level::DEBUG)));
+    }
+
+    /// Directives Bevy's default doesn't use are read as `EnvFilter` reads
+    /// them too: a bare target, a repeated target and a level that doesn't
+    /// parse.
+    #[test]
+    fn the_filter_reads_other_directives_as_env_filter_does() {
+        let directives = "naga,calloop=debug,calloop=warn,wgpu_hal=info,bevy_render=loud";
+        let env = passed_by_env_filter(&format!("warn,{directives}"));
+        assert_eq!(
+            passed_by(TargetFilter::new(LevelFilter::WARN, directives)),
+            env
+        );
+        assert!(env.contains(&("naga::front", Level::TRACE)));
+        assert!(!env.contains(&("calloop::sources", Level::INFO)));
+    }
+
+    /// The events of [`emit_everywhere`] that `EnvFilter` lets through.
+    fn passed_by_env_filter(directives: &str) -> Passed {
+        let passed = Arc::new(Mutex::new(Passed::new()));
+        let env = EnvFilter::builder().parse_lossy(directives);
+        let subscriber = Registry::default()
+            .with(env)
+            .with(Record(Arc::clone(&passed)));
+        tracing::subscriber::with_default(subscriber, emit_everywhere);
+        passed.lock().unwrap().clone()
+    }
+
+    /// The events of [`emit_everywhere`] that this logger writes.
+    fn passed_by(filter: TargetFilter) -> Passed {
+        let lines = Lines::default();
+        let config = Config {
+            filter,
+            origin: true,
+            span_durations: true,
+        };
+        let subscriber = LogSubscriber::new(config, lines.clone());
+        tracing::subscriber::with_default(subscriber, emit_everywhere);
+        std::mem::take(&mut *lines.0.lock().unwrap())
+            .into_iter()
+            .map(|(level, line)| (target_of(&line), level))
+            .collect()
     }
 
     type Passed = BTreeSet<(&'static str, Level)>;
