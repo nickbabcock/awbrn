@@ -6,6 +6,7 @@ import {
   matchReplayFileName,
   matchReplayKey,
   matchReplayDownloadPath,
+  matchReplayJoinSlug,
   matchReplayPath,
   matchReplaysExist,
   parseMatchReplay,
@@ -42,40 +43,68 @@ describe("match replay archive", () => {
       "replays/abc123def456g.json",
       JSON.stringify({ version: 1, setup, actions: [{ command: "endTurn" }] }),
       {
-        httpMetadata: {
-          contentType: "application/json; charset=utf-8",
-          cacheControl: "public, max-age=31536000, immutable",
-        },
+        httpMetadata: { contentType: "application/json; charset=utf-8" },
       },
     );
   });
 
-  it("serves an archived replay with public cache metadata", async () => {
-    const body = JSON.stringify({ version: 1, setup, actions: [] });
-    const get = vi.fn().mockResolvedValue({
+  /** A stored archive as R2 hands it back, with the year-long rule older uploads kept. */
+  function storedReplay(body: string) {
+    return {
       body,
       httpEtag: '"etag"',
       writeHttpMetadata(headers: Headers) {
         headers.set("Content-Type", "application/json; charset=utf-8");
+        headers.set("Cache-Control", "public, max-age=31536000, immutable");
       },
-    });
+    };
+  }
 
-    const response = await getMatchReplayResponse({ get } as unknown as R2Bucket, setup.matchId);
+  it("serves an archive anyone may watch for a day, and stale while it is checked", async () => {
+    const body = JSON.stringify({ version: 1, setup, actions: [] });
+    const get = vi.fn().mockResolvedValue(storedReplay(body));
+
+    const response = await getMatchReplayResponse({ get } as unknown as R2Bucket, setup.matchId, {
+      audience: "public",
+    });
 
     expect(matchReplayKey(setup.matchId)).toBe("replays/abc123def456g.json");
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.get("Cache-Control")).toBe(
+      "public, max-age=86400, stale-while-revalidate=86400",
+    );
+    expect(response.headers.get("Vary")).toBeNull();
     expect(response.headers.get("ETag")).toBe('"etag"');
     expect(await response.text()).toBe(body);
   });
 
-  it("returns not found when no replay was uploaded", async () => {
+  it("keeps no copy of an archive that was served to one viewer", async () => {
+    const body = JSON.stringify({ version: 1, setup, actions: [] });
+    for (const options of [{ audience: "private" as const }, undefined]) {
+      const get = vi.fn().mockResolvedValue(storedReplay(body));
+
+      const response = await getMatchReplayResponse(
+        { get } as unknown as R2Bucket,
+        setup.matchId,
+        options,
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(response.headers.get("Vary")).toBe("Cookie");
+    }
+  });
+
+  it("returns not found, and keeps no copy of it, when no replay was uploaded", async () => {
     const get = vi.fn().mockResolvedValue(null);
 
-    const response = await getMatchReplayResponse({ get } as unknown as R2Bucket, setup.matchId);
+    const response = await getMatchReplayResponse({ get } as unknown as R2Bucket, setup.matchId, {
+      audience: "public",
+    });
 
     expect(response.status).toBe(404);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 });
 
@@ -104,17 +133,29 @@ describe("fetchMatchReplayBytes", () => {
     const body = JSON.stringify({ version: 1, setup, actions: [] });
     const fetchImpl = vi.fn().mockResolvedValue(new Response(body));
 
-    const bytes = await fetchMatchReplayBytes(setup.matchId, fetchImpl as unknown as typeof fetch);
+    const bytes = await fetchMatchReplayBytes(
+      setup.matchId,
+      null,
+      fetchImpl as unknown as typeof fetch,
+    );
 
     expect(fetchImpl).toHaveBeenCalledWith(matchReplayPath(setup.matchId));
     expect(new TextDecoder().decode(bytes)).toBe(body);
+  });
+
+  it("carries the join slug a private match's page was opened with", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response("{}"));
+
+    await fetchMatchReplayBytes(setup.matchId, "slug-1", fetchImpl as unknown as typeof fetch);
+
+    expect(fetchImpl).toHaveBeenCalledWith("/replays/abc123def456g.json?join=slug-1");
   });
 
   it("says a match with no stored archive has none", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
 
     await expect(
-      fetchMatchReplayBytes(setup.matchId, fetchImpl as unknown as typeof fetch),
+      fetchMatchReplayBytes(setup.matchId, null, fetchImpl as unknown as typeof fetch),
     ).rejects.toThrow(/no stored replay/);
   });
 
@@ -122,7 +163,7 @@ describe("fetchMatchReplayBytes", () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
 
     await expect(
-      fetchMatchReplayBytes(setup.matchId, fetchImpl as unknown as typeof fetch),
+      fetchMatchReplayBytes(setup.matchId, null, fetchImpl as unknown as typeof fetch),
     ).rejects.toThrow(/\(503\)/);
   });
 });
@@ -142,6 +183,20 @@ describe("matchReplayPath", () => {
       true,
     );
     expect(isMatchReplayDownload(new URL("https://awbrn.test/replays/x.json"))).toBe(false);
+  });
+
+  it("carries a join slug on both paths, encoded", () => {
+    expect(matchReplayPath("abc123def456g", "a b&c")).toBe(
+      "/replays/abc123def456g.json?join=a+b%26c",
+    );
+    expect(matchReplayDownloadPath("abc123def456g", "slug")).toBe(
+      "/replays/abc123def456g.json?download=1&join=slug",
+    );
+    expect(matchReplayJoinSlug(new URL("https://awbrn.test/replays/x.json?join=slug"))).toBe(
+      "slug",
+    );
+    expect(matchReplayJoinSlug(new URL("https://awbrn.test/replays/x.json?join="))).toBeNull();
+    expect(matchReplayJoinSlug(new URL("https://awbrn.test/replays/x.json"))).toBeNull();
   });
 });
 
