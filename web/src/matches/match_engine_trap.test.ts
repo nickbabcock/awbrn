@@ -397,6 +397,27 @@ describe("a match whose engine traps", () => {
       }
     });
   });
+
+  it("is archived when voided, though the first reading for the archive traps", async () => {
+    const matchId = `v${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const { setup: played, events } = playFogTurn(false);
+    const setup = { ...played, matchId };
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        seed(instance, setup, events);
+        const generation = serverEngineGeneration();
+        vi.spyOn(WasmMatch, "reconstructFromEvents").mockImplementationOnce(() => {
+          throw engineTrap();
+        });
+        await instance.stopVoided();
+        expect(serverEngineGeneration()).toBe(generation + 1);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+    expect(await env.CONTENT.get(matchReplayKey(matchId))).not.toBeNull();
+  });
 });
 
 describe("a match whose log does not read back", () => {

@@ -852,17 +852,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return null;
     }
     try {
-      let game: WasmMatch;
-      try {
-        game = WasmMatch.reconstructFromEvents(setup, actionEvents);
-      } catch (error) {
-        // A trap here may be the engine's state and not the log's. The log
-        // gets one more reading, in a fresh engine, before it is given up on.
-        if (!restartServerEngineAfterTrap(error)) {
-          throw error;
-        }
-        game = WasmMatch.reconstructFromEvents(setup, actionEvents);
-      }
+      const game = replayLog(setup, actionEvents);
       // A restart above leaves anything else this match held in the old engine.
       this.releaseStaleHandles();
       this.unreadableAt = null;
@@ -976,7 +966,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return false;
     }
     try {
-      WasmMatch.reconstructFromEvents(setup, this.readActionEvents()).free();
+      replayLog(setup, this.readActionEvents()).free();
       return true;
     } catch (error) {
       restartServerEngineAfterTrap(error);
@@ -1726,6 +1716,22 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+/**
+ * The match its log reads back to. A trap may be the engine's state and not
+ * the log's, so the log gets one more reading, in a fresh engine, before it
+ * is given up on.
+ */
+function replayLog(setup: MatchSetup, actionEvents: StoredActionEvent[]): WasmMatch {
+  try {
+    return WasmMatch.reconstructFromEvents(setup, actionEvents);
+  } catch (error) {
+    if (!restartServerEngineAfterTrap(error)) {
+      throw error;
+    }
+    return WasmMatch.reconstructFromEvents(setup, actionEvents);
+  }
 }
 
 /**
