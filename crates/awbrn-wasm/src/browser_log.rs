@@ -190,12 +190,18 @@ mod tests {
     #[test]
     fn bevy_log_is_bevys_version() {
         let lock = include_str!("../../../Cargo.lock");
+        // Line by line, as a checkout may end lines with CRLF.
         let versions = |name: &str| -> Vec<&str> {
-            let entry = format!("name = \"{name}\"\nversion = \"");
-            lock.match_indices(&entry)
-                .map(|(at, _)| {
-                    let rest = &lock[at + entry.len()..];
-                    &rest[..rest.find('"').unwrap()]
+            let entry = format!("name = \"{name}\"");
+            let lines: Vec<&str> = lock.lines().collect();
+            lines
+                .windows(2)
+                .filter(|pair| pair[0] == entry)
+                .map(|pair| {
+                    pair[1]
+                        .strip_prefix("version = \"")
+                        .and_then(|version| version.strip_suffix('"'))
+                        .expect("a version after the name")
                 })
                 .collect()
         };
