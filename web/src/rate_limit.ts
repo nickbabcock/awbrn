@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { UserFacingError } from "#/user_facing_error.ts";
 
 const RETRY_AFTER_SECONDS = 60;
 
@@ -24,7 +25,7 @@ export async function requireRateLimit(
  */
 export async function requireFnRateLimit(limiter: RateLimit, key: string): Promise<void> {
   const { success } = await limiter.limit({ key });
-  if (!success) throw new Error("too many requests; try again in a minute");
+  if (!success) throw new UserFacingError("too many requests; try again in a minute");
 }
 
 export function requestActorKey(request: Request): string {

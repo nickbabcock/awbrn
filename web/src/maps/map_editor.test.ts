@@ -138,13 +138,6 @@ describe("saving", () => {
     expect(
       saveFailure(new Error(`${MAP_SAVE_REFUSALS.board}predeployed unit is outside the map`)),
     ).toEqual({ kind: "refused", reason: "predeployed unit is outside the map" });
-    const issues = [
-      { code: "too_small", path: ["document"], message: "a board is at least 5 tiles on a side" },
-    ];
-    expect(saveFailure(new Error(JSON.stringify(issues)))).toEqual({
-      kind: "refused",
-      reason: "a board is at least 5 tiles on a side",
-    });
   });
 
   it("calls anything else a failed save, not a refused board", () => {

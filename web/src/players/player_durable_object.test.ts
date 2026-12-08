@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SOCKET_STALE } from "#/build_id.ts";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
 import type { PlayerDurableObject } from "./player_durable_object.ts";
@@ -218,5 +219,154 @@ describe("PlayerDurableObject", () => {
     });
     // A service having a bad minute does not cost the browser its place.
     expect(await player.hasPushSubscription()).toBe(true);
+  });
+});
+
+describe("a page of another build than the site's", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Open a socket on `instance` as a host of `build` would, and hand it back. */
+  function open(instance: PlayerDurableObject, build: string): WebSocket {
+    const before = new Set(instance["ctx"].getWebSockets());
+    instance["buildId"] = build;
+    instance["handleWebSocketUpgrade"](new Request(`https://awbrn.test/ws?build=${build}`));
+    return instance["ctx"].getWebSockets().find((ws) => !before.has(ws))!;
+  }
+
+  function closeAll(instance: PlayerDurableObject): void {
+    for (const ws of instance["ctx"].getWebSockets()) ws.close(1000, "the test is over");
+  }
+
+  it("is told to reload, and sent nothing", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      try {
+        instance["buildId"] = "build-2";
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        const send = vi.spyOn(WebSocket.prototype, "send");
+        // A tab left open across a deploy, and a dev page: accepted, so
+        // the page can read why it is closed. One from before builds were
+        // named reads no close code, and is refused outright.
+        for (const [query, status] of [
+          ["?build=build-1", 101],
+          ["?build=dev", 101],
+          ["", 426],
+        ] as const) {
+          const response = instance["handleWebSocketUpgrade"](
+            new Request(`https://awbrn.test/ws${query}`),
+          );
+          expect(response.status, query).toBe(status);
+        }
+        expect(close.mock.calls).toEqual([
+          [SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
+        ]);
+        expect(send).not.toHaveBeenCalled();
+        expect(instance["ctx"].getWebSockets()).toEqual([]);
+      } finally {
+        closeAll(instance);
+      }
+    });
+  });
+
+  it("is told to reload when the host wakes on a new build, unless it is of that build", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      try {
+        // Kept open while the host slept through a deploy, one from before
+        // sockets kept their build, and one of the new build.
+        const old = open(instance, "build-1");
+        const unnamed = open(instance, "build-1");
+        unnamed.serializeAttachment({ visible: true });
+        const current = open(instance, "build-2");
+
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        instance["closeStaleSockets"]();
+        expect(close.mock.calls).toEqual([
+          [SOCKET_STALE, expect.any(String)],
+          [SOCKET_STALE, expect.any(String)],
+        ]);
+        const closed = close.mock.contexts;
+        expect([old, unnamed, current].map((ws) => closed.includes(ws))).toEqual([
+          true,
+          true,
+          false,
+        ]);
+
+        // It is asked on waking, before any socket is answered.
+        const sweep = vi.spyOn(Object.getPrototypeOf(instance), "closeStaleSockets");
+        const Host = instance.constructor as new (...args: unknown[]) => unknown;
+        new Host(instance["ctx"], env);
+        expect(sweep).toHaveBeenCalledOnce();
+      } finally {
+        closeAll(instance);
+      }
+    });
+  });
+
+  it("is neither a tab in view nor told of a turn once the host wakes on a new build", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      try {
+        // In view when the host slept, and still listed after the sweep.
+        open(instance, "build-1");
+        instance["buildId"] = "build-2";
+        const send = vi.spyOn(WebSocket.prototype, "send");
+        expect(instance["hasVisibleTab"]()).toBe(false);
+        instance["broadcast"]({ type: "turnEnded", matchId: "m1" });
+        expect(send).not.toHaveBeenCalled();
+
+        const current = open(instance, "build-2");
+        send.mockClear();
+        expect(instance["hasVisibleTab"]()).toBe(true);
+        instance["broadcast"]({ type: "turnEnded", matchId: "m1" });
+        expect(send.mock.contexts).toEqual([current]);
+      } finally {
+        closeAll(instance);
+      }
+    });
+  });
+
+  it("is told to reload, not heard, when it speaks to a host of a new build", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      try {
+        const ws = open(instance, "build-1");
+        instance["buildId"] = "build-2";
+        const close = vi.spyOn(WebSocket.prototype, "close");
+
+        await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible: false }));
+        expect(close).toHaveBeenCalledWith(SOCKET_STALE, expect.any(String));
+        // Its tab is not taken to be out of sight.
+        expect(ws.deserializeAttachment()).toEqual({ visible: true, buildId: "build-1" });
+      } finally {
+        closeAll(instance);
+      }
+    });
+  });
+
+  it("is answered on the same build, or by a dev host, and keeps its build as it speaks", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      try {
+        const close = vi.spyOn(WebSocket.prototype, "close");
+        const send = vi.spyOn(WebSocket.prototype, "send");
+        for (const [build, query] of [
+          ["build-2", "?build=build-2"],
+          ["dev", "?build=build-1"],
+          ["dev", ""],
+        ] as const) {
+          instance["buildId"] = build;
+          instance["handleWebSocketUpgrade"](new Request(`https://awbrn.test/ws${query}`));
+        }
+        expect(send.mock.calls).toEqual(Array(3).fill([JSON.stringify({ type: "ready" })]));
+
+        const ws = open(instance, "build-2");
+        for (const visible of [false, true]) {
+          await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible }));
+          expect(ws.deserializeAttachment()).toEqual({ visible, buildId: "build-2" });
+        }
+        expect(close).not.toHaveBeenCalled();
+      } finally {
+        closeAll(instance);
+      }
+    });
   });
 });

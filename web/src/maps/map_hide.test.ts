@@ -3,11 +3,13 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
-import { mapRevisions, maps, moderationActions, user } from "#/db/global.ts";
+import { mapRevisions, mapSources, maps, moderationActions, user } from "#/db/global.ts";
+import { pageSafeError } from "#/server_error_middleware.ts";
 import { HIDDEN_MAP_AUTHOR, HIDDEN_MAP_NAME } from "./hidden_map.ts";
 import {
   findCatalogEntry,
   findCurrentCatalogEntry,
+  importAwbwMapToCatalog,
   listCatalogMaps,
   loadMapRevision,
   setMapHidden,
@@ -164,6 +166,21 @@ describe("hiding a map", () => {
 
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     expect(await logFor(mapId)).toHaveLength(1);
+  });
+
+  it("refuses to import a hidden AWBW map again, in words the page shows", async () => {
+    const mapId = await seedMap("hideawbw0001", "Imported Valley");
+    await db.insert(mapSources).values({ mapId, source: "awbw", sourceMapId: 990001 });
+    await setMapHidden({ mapId, hidden: true, actor: moderator, reason: "abusive name" });
+
+    const refused = await importAwbwMapToCatalog(990001).catch((error: unknown) => error);
+    const shown = pageSafeError(
+      refused,
+      new Request("https://awbrn.test/_serverFn/import"),
+      "importAwbwMapFn",
+    );
+
+    expect((shown as Error).message).toBe("a moderator took this map out of the catalog");
   });
 
   it("answers a missing map with a 404", async () => {

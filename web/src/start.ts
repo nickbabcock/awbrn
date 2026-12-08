@@ -1,5 +1,6 @@
 import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
 import { getResponseHeaders, setResponseHeader } from "@tanstack/react-start/server";
+import { serverErrorMiddleware } from "#/server_error_middleware.ts";
 
 const csrfMiddleware = createCsrfMiddleware({
   filter: (ctx) => ctx.handlerType === "serverFn",
@@ -21,4 +22,5 @@ const crossOriginIsolationMiddleware = createMiddleware().server(async ({ next }
 
 export const startInstance = createStart(() => ({
   requestMiddleware: [csrfMiddleware, crossOriginIsolationMiddleware],
+  functionMiddleware: [serverErrorMiddleware],
 }));

@@ -61,6 +61,7 @@ fn test_app(mode: GameMode) -> App {
     app.insert_state(AppState::InGame);
     app.insert_state(mode);
     crate::core::board_scope::configure_board_phases(&mut app);
+    crate::core::frame::configure_frame(&mut app);
     app.add_message::<PointerGesture>();
     app.add_message::<crate::features::input::TileClicked>();
     app.add_message::<crate::features::input::InspectTile>();
@@ -445,15 +446,6 @@ pub(super) fn camera_board() -> App {
             scale: 2.0,
         })
         .insert_resource(crate::features::ReducedMotion(true))
-        .configure_sets(
-            Update,
-            (
-                PointerSet::Recognize,
-                PointerSet::Claim,
-                PointerSet::Consume,
-            )
-                .chain(),
-        )
         .add_systems(
             Update,
             recognize_pointer_gestures.in_set(PointerSet::Recognize),

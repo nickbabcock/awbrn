@@ -11,9 +11,9 @@ import {
   mapIdSchema,
   mapRankUpdateSchema,
   mapRefSchema,
-  mapSaveRequestSchema,
   mapTagsUpdateSchema,
   mapVisibilityUpdateSchema,
+  parseMapSaveRequest,
 } from "./schemas.ts";
 import {
   findCatalogEntry,
@@ -162,7 +162,7 @@ export const setMapTagsFn = createServerFn({ method: "POST" })
  */
 export const saveMapFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ map: ["write"] })])
-  .validator(mapSaveRequestSchema)
+  .validator(parseMapSaveRequest)
   .handler(async ({ data, context }) => {
     await requireFnRateLimit(
       rateLimitBindings().IMPORT_MAP_RATE_LIMITER,

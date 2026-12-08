@@ -539,6 +539,11 @@ describe("the connection the page shows", () => {
     expect(status([])).toBe("connecting");
     expect(status([DROPPED])).toBe("refused");
     expect(status([DROPPED, OPENED])).toBe("connected");
+    // One let go for somebody signed out did not fail: signing in tries a first.
+    const connecting: SessionEvent = { type: "socket", status: "connecting", stopped: null };
+    expect(status([{ type: "socket", status: "disabled", stopped: null }, connecting])).toBe(
+      "connecting",
+    );
     expect(matchConnection({ isSignedOut: true, ...createInitialSession().socket })).toBe(
       "signedOut",
     );
@@ -562,12 +567,13 @@ describe("the connection the page shows", () => {
   });
 
   it("lets the engine go once, however the drop is told", () => {
+    // Signed out under the page: its socket is let go.
     const dropped = after(
-      [{ type: "socket", status: "error", stopped: null }],
+      [{ type: "socket", status: "disabled", stopped: null }],
       reading(seated(4), 3),
     );
     expect(dropped.effects.map((effect) => effect.type)).toEqual(["resetSeeks", "exitReading"]);
-    // The close that follows an error, and a stop said after it, ask nothing more.
+    // A close said after it, and a stop, ask nothing more.
     const { effects } = after([DROPPED, stopped("failed")], dropped.state);
     expect(effects).toEqual([]);
   });

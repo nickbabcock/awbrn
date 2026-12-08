@@ -45,3 +45,6 @@ wasm-bindgen.workspace = true
 approx.workspace = true
 highway.workspace = true
 insta.workspace = true
+# System names, which the schedule ambiguity check names its pairs by, and
+# the shuffled schedules the scene baselines are also drawn under.
+bevy = { workspace = true, features = ["debug"] }
