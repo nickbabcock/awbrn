@@ -141,10 +141,70 @@ fn scene_app() -> App {
     app.finish();
     app.cleanup();
     hold_sprites_after_their_update(&mut app);
+    shuffle_schedules(&mut app);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .insert_resource(ReducedMotion(true))
         .insert_resource(Viewport::from_physical(1280, 720, 1.0));
     app
+}
+
+/// The seed, if any, that every scene's schedules are shuffled by (see
+/// [`scenes_draw_the_same_in_any_order_their_edges_allow`]).
+const SHUFFLE_SEED: &str = "AWBRN_SCHEDULE_SHUFFLE_SEED";
+
+/// Sort each schedule's systems by `SHUFFLE_SEED`, within the order their
+/// edges set, rather than in the one order Bevy settles on.
+fn shuffle_schedules(app: &mut App) {
+    let Some(seed) = std::env::var_os(SHUFFLE_SEED) else {
+        return;
+    };
+    let seed: u64 = seed
+        .to_str()
+        .and_then(|seed| seed.parse().ok())
+        .unwrap_or_else(|| panic!("{SHUFFLE_SEED} is not a number: {seed:?}"));
+    for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
+        let mut settings = schedule.get_build_settings();
+        settings.shuffle_seed = Some(seed);
+        schedule.set_build_settings(settings);
+    }
+}
+
+/// Two systems that touch the same data and have no order between them may
+/// run either way (see `tests/schedule_ambiguity.rs`), and so may two whose
+/// conflict passes through commands, which Bevy cannot see. Every scene
+/// here, the draw list's fixture among them, is drawn again with the
+/// schedules shuffled by a few seeds, and must come out the same: a scene
+/// that changes needs an edge it does not have.
+#[test]
+fn scenes_draw_the_same_in_any_order_their_edges_allow() {
+    // A run that rewrites the baselines would race the shuffled runs
+    // reading them, so it leaves them be.
+    // Insta writes snapshots in place under each of these.
+    let rewriting = std::env::var_os("AWBRN_UPDATE_FIXTURES").is_some()
+        || std::env::var_os("INSTA_FORCE_UPDATE").is_some()
+        || std::env::var("INSTA_UPDATE")
+            .is_ok_and(|update| matches!(update.as_str(), "always" | "1" | "force" | "unseen"));
+    if std::env::var_os(SHUFFLE_SEED).is_some() || rewriting {
+        return;
+    }
+    let this = "scenes_draw_the_same_in_any_order_their_edges_allow";
+    for seed in [1, 2, 3] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--skip", this])
+            .env(SHUFFLE_SEED, seed.to_string())
+            // A scene that changes fails here, and writes nothing over its
+            // baseline.
+            .env("INSTA_UPDATE", "no")
+            .env_remove("INSTA_FORCE_PASS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "the scenes drew differently with {SHUFFLE_SEED}={seed}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// Runs right after [`SpriteUpdate`], noting when the frame's sprites were
