@@ -300,8 +300,10 @@ export type MatchCommand = WasmGameCommand;
  * A command a seat may send over the live-match websocket.
  *
  * The clock belongs to the host, so `timeout` is not among them: a seat that
- * wants out resigns. The match durable object rejects one on the player
- * websocket as well, because a websocket carries whatever the far end writes.
+ * wants out resigns. A websocket carries whatever the far end writes, so the
+ * engine refuses one from a seat however it is spelled, and takes a seat's
+ * command only as the match would write it to its log. The host times a seat
+ * out through `WasmMatch.timeOut`.
  *
  * Every command but `resign` is an order the seat holding the turn gives. A
  * seat may resign on anybody's turn, which is why it is the one command the

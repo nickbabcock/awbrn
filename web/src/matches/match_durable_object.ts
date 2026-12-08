@@ -942,7 +942,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return timedOut;
       }
 
-      const response = game.process_action(clock.activeSlot, { type: "timeout" });
+      const response = game.timeOut(clock.activeSlot);
       try {
         this.appendEvent({ kind: "action", payload: response.storedActionEvent });
       } catch (error) {
