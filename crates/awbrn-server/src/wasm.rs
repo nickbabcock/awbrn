@@ -547,13 +547,26 @@ impl WasmMatch {
     /// The command is what a seat wrote, so it is held to the spelling the log
     /// records and may not be the host's own `timeout`; see
     /// [`crate::read_seat_command`]. The host times a seat out with
-    /// [`Self::time_out`].
+    /// [`Self::time_out`], so `timeout` is not in the parameter's type.
+    ///
+    /// The command is read as the wire JSON it was parsed from. A property
+    /// set to `undefined`, which `JSON.parse` never makes, reads as `null` and
+    /// is refused: leave an absent value out rather than setting it to
+    /// `undefined`.
     pub fn process_action(
         &mut self,
         player_slot: u8,
-        command: Ts<crate::GameCommand>,
+        #[wasm_bindgen(unchecked_param_type = "Exclude<GameCommand, { type: \"timeout\" }>")]
+        command: JsValue,
     ) -> Result<Ts<WasmActionResponse>, JsError> {
-        let command = JsValue::from(command);
+        // Every command is an object. Anything else is refused before it is
+        // read into Rust, which would walk all of it, an array's path too.
+        if !command.is_object() || js_sys::Array::is_array(&command) {
+            return Err(invalid_input(
+                "command",
+                crate::SeatCommandError::NotCanonical.to_string(),
+            ));
+        }
         // Reading the command into Rust walks every step of its path, so a
         // path is bounded while it is still JavaScript's.
         if let Ok(path) = js_sys::Reflect::get(&command, &JsValue::from_str("path"))

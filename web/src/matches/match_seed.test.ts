@@ -5,8 +5,9 @@ import { eq } from "drizzle-orm";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { fogSetup, unit } from "../../test/match_host_fixture.ts";
 import { matchEventsTable } from "#/db/match.ts";
-import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
+import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { MatchDurableObject } from "./match_durable_object.ts";
+import type { PlayerCommand } from "./match_protocol.ts";
 import { newMatchRngSeed, unseededMatchSetup } from "./match_seed.ts";
 import { MATCH_RNG_SEED_PATTERN, matchSetupSchema, type MatchSetup } from "./schemas.ts";
 
@@ -23,7 +24,7 @@ function duelSetup(): MatchSetup {
   );
 }
 
-function attackAt(game: WasmMatch, x: number): GameCommand {
+function attackAt(game: WasmMatch, x: number): PlayerCommand {
   const attacker = game
     .playerGameState(0)
     .observation.units.find(
