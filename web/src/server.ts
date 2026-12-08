@@ -55,8 +55,9 @@ const entry = createServerEntry({
   },
 });
 
-const scheduled: ExportedHandlerScheduledHandler<CloudflareBindings> = (_controller, _env, ctx) => {
-  ctx.waitUntil(deleteExpiredAuthRows());
+// Awaited, so a failed delete marks the cron run as failed.
+const scheduled: ExportedHandlerScheduledHandler<CloudflareBindings> = async () => {
+  await deleteExpiredAuthRows();
 };
 
 // The worker answers requests through Start, and the cron trigger in

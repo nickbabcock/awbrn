@@ -28,10 +28,15 @@ const SENSITIVE_PATHS = new Set([
  * isolate's memory, so on Workers it limits nobody (it is turned off in
  * auth.server.ts). These are Cloudflare's, counted per location:
  *
- * - Signing in is limited per network and, separately, per account, so that
- *   guesses spread over many addresses still reach one account slowly. The
- *   account limit lets anyone hold an account's sign-in back for as long as
- *   they keep guessing at it, which is the price of the slower guessing.
+ * - Signing in is limited three ways: per network, per account from any one
+ *   network (5 a minute), and per account from everywhere (15 a minute). The
+ *   last slows guesses spread over many addresses. The second keeps one
+ *   network from spending the last on its own, so holding an owner's sign-in
+ *   back takes three networks guessing together rather than one. Cloudflare
+ *   counts per location: a guesser spread over many locations gets more
+ *   tries, and one in a different location from the owner holds nobody back.
+ * - A sign-in must be JSON of at most 8 KiB, the only form the site's client
+ *   sends, so that the account it names can always be read.
  * - Signing up is limited per network, since accounts are free and every
  *   other limit on the site is per account.
  * - The endpoints that check a password a signed-in client already has a
@@ -46,9 +51,15 @@ export async function limitAuthRequest(request: Request): Promise<Response | nul
   const network = clientNetworkKey(request);
 
   if (path.startsWith("/sign-in/")) {
+    const body = await readSignIn(request);
+    if (body instanceof Response) return body;
     if (!(await allowed(env.AUTH_SIGN_IN_RATE_LIMITER, `sign-in:${network}`))) return refused();
-    const account = await accountKey(request);
-    if (account && !(await allowed(env.AUTH_ACCOUNT_RATE_LIMITER, account))) return refused();
+    const account = await accountKey(body.email);
+    if (account === null) return null;
+    if (!(await allowed(env.AUTH_ACCOUNT_NETWORK_RATE_LIMITER, `${account}|${network}`))) {
+      return refused();
+    }
+    if (!(await allowed(env.AUTH_ACCOUNT_RATE_LIMITER, account))) return refused();
     return null;
   }
 
@@ -124,24 +135,87 @@ function authPath(url: string): string | null {
 }
 
 /**
- * The account a sign-in names, as a hash of its email, so the limiter is
- * never handed an address. better-auth lowercases an email before it looks
+ * The largest sign-in body read. One holds an email, a password of at most
+ * 128 characters and a few small fields.
+ */
+const MAX_SIGN_IN_BYTES = 8 * 1024;
+
+/**
+ * The email a sign-in names, or the refusal of a sign-in this cannot read.
+ *
+ * better-auth also takes a form-encoded sign-in, which would name an account
+ * this did not count, so a sign-in must be JSON. The body is read from a copy,
+ * up to a cap, so better-auth still reads the original.
+ */
+async function readSignIn(request: Request): Promise<{ email: unknown } | Response> {
+  const mediaType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return problem(415, "UNSUPPORTED_MEDIA_TYPE", "Send the sign-in as JSON.");
+  }
+
+  const text = await readCapped(request.clone(), MAX_SIGN_IN_BYTES);
+  if (text === null) return problem(413, "PAYLOAD_TOO_LARGE", "That sign-in is too large.");
+  try {
+    return { email: (JSON.parse(text) as { email?: unknown } | null)?.email };
+  } catch {
+    // better-auth refuses JSON that does not parse before it checks a password.
+    return { email: undefined };
+  }
+}
+
+/** A request's body as text, or null once it passes `limit` bytes. */
+async function readCapped(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+let accountHmacKey: Promise<CryptoKey> | undefined;
+
+/**
+ * The account an email names, as an HMAC of it under the site's secret, so
+ * the limiter is never handed an address or one it could look up.
+ *
+ * better-auth accepts only an ASCII email and lowercases it before it looks
  * the account up, and this folds every spelling it would treat as one.
  */
-async function accountKey(request: Request): Promise<string | null> {
-  let email: unknown;
-  try {
-    email = ((await request.clone().json()) as { email?: unknown } | null)?.email;
-  } catch {
-    return null;
-  }
-  // better-auth refuses a body without a string email before it checks a
-  // password, so a request this cannot read guesses nothing.
+async function accountKey(email: unknown): Promise<string | null> {
+  // better-auth refuses a sign-in without a string email before it checks a
+  // password, so one this cannot read guesses nothing.
   if (typeof email !== "string") return null;
 
-  const normalized = email.normalize("NFC").trim().toLowerCase();
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
-  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0"));
+  accountHmacKey ??= crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.AUTH_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const normalized = email.trim().toLowerCase();
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    await accountHmacKey,
+    new TextEncoder().encode(normalized),
+  );
+  const hex = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, "0"));
   return `account:${hex.join("")}`;
 }
 
@@ -156,4 +230,8 @@ function refused(): Response {
     { code: "TOO_MANY_REQUESTS", message: "Too many tries. Wait a minute and try again." },
     { status: 429, headers: { "Retry-After": String(RETRY_AFTER_SECONDS) } },
   );
+}
+
+function problem(status: number, code: string, message: string): Response {
+  return Response.json({ code, message }, { status });
 }
