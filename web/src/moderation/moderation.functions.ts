@@ -14,6 +14,8 @@ import {
   requireOutranks,
 } from "./moderation.server.ts";
 import {
+  MODERATION_LOG_PAGE_SIZE,
+  type ModerationLogPage,
   moderationLogRequestSchema,
   moderationPlayerLookupSchema,
   moderationPlayerRequestSchema,
@@ -40,11 +42,18 @@ function adminApi(): AdminApi {
   return getAuth().api as unknown as AdminApi;
 }
 
-/** Read the log, newest first, narrowed to a subject or to an actor. */
+/**
+ * Read a page of the log, newest first, narrowed to a subject or to an actor.
+ * One row past the page is read to learn whether older rows remain.
+ */
 export const listModerationActionsFn = createServerFn({ method: "GET" })
   .middleware([requirePermission({ moderation: ["read-log"] })])
   .validator(moderationLogRequestSchema)
-  .handler(async ({ data }) => ({ actions: await listModerationActions(data) }));
+  .handler(async ({ data }): Promise<ModerationLogPage> => {
+    const limit = data.limit ?? MODERATION_LOG_PAGE_SIZE;
+    const rows = await listModerationActions({ ...data, limit: limit + 1 });
+    return { actions: rows.slice(0, limit), hasOlder: rows.length > limit };
+  });
 
 /** Look a player up by id or by name, for the moderation console. */
 export const findPlayersForModerationFn = createServerFn({ method: "GET" })

@@ -66,19 +66,49 @@ export interface ModerationLogEntry {
   reason: string;
   details: ModerationDetails | null;
   createdAt: string;
+  /**
+   * What the subject is called now: the player's name, or the map's or the
+   * match's. Null when the subject is gone, and the screen shows its id.
+   */
+  subjectName: string | null;
+  /** For an unban or a map put back, the ban or the hide it undid. */
+  reverses: ModerationReversedAct | null;
+}
+
+/** The earlier act a reversal undoes: the latest of its kind on the subject. */
+export interface ModerationReversedAct {
+  id: string;
+  actorName: string;
+  createdAt: string;
 }
 
 /** How much of the log one page holds. */
 export const MODERATION_LOG_PAGE_SIZE = 50;
+
+/** Where the next page of the log starts: just past the last row read. */
+export const moderationLogCursorSchema = z.object({
+  createdAt: z.iso.datetime(),
+  id: moderationIdSchema,
+});
+
+export type ModerationLogCursor = z.infer<typeof moderationLogCursorSchema>;
 
 export const moderationLogRequestSchema = z.object({
   subjectType: moderationSubjectSchema.optional(),
   subjectId: z.string().min(1).optional(),
   actorUserId: z.string().min(1).optional(),
   limit: z.number().int().positive().max(MODERATION_LOG_PAGE_SIZE).optional(),
+  /** Read only rows older than this one. */
+  before: moderationLogCursorSchema.optional(),
 });
 
 export type ModerationLogRequest = z.infer<typeof moderationLogRequestSchema>;
+
+/** One page of the log, and whether older rows remain. */
+export interface ModerationLogPage {
+  actions: ModerationLogEntry[];
+  hasOlder: boolean;
+}
 
 /** The longest text the player lookup reads. A user id is far shorter. */
 export const MODERATION_PLAYER_QUERY_MAX_LENGTH = 80;
@@ -133,4 +163,22 @@ export interface ModerationPlayerDetail {
   player: ModerationPlayer;
   maps: ModerationPlayerMap[];
   lobbies: ModerationPlayerLobby[];
+}
+
+/** How many rows of a player's record the console reads. */
+export const MODERATION_RECORD_LIMIT = 50;
+
+/** A match id, as the match players read takes it. */
+export const moderationMatchRequestSchema = z.object({
+  matchId: z.string().min(1).max(MODERATION_PLAYER_QUERY_MAX_LENGTH),
+});
+
+/** A match, and the people who hold its seats, for a moderator. */
+export interface ModerationMatchPlayers {
+  matchId: string;
+  name: string;
+  phase: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  players: ModerationPlayer[];
 }
