@@ -665,6 +665,69 @@ describe("a match that is not set up yet", () => {
   });
 });
 
+describe("an order a seat sends", () => {
+  it("is taken only as the match writes it, and never as the host's timeout", async () => {
+    const setup = fogSetup(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        const onTurn = socket(0, "user_os");
+        const offTurn = socket(1, "user_bm");
+        // serde reads an array as the object it spells, and the host's own
+        // check reads only an object, so the array once reached the engine
+        // as the host's order.
+        const timeouts = [["timeout"], { type: "timeout" }, { type: "timeout", player: 1 }];
+        for (const seat of [onTurn, offTurn]) {
+          for (const order of timeouts) {
+            await instance.webSocketMessage(seat.ws, JSON.stringify(order));
+          }
+        }
+        for (const order of [["endTurn"], { type: "resign", seat: 1 }]) {
+          await instance.webSocketMessage(onTurn.ws, JSON.stringify(order));
+        }
+
+        const timedOut = {
+          type: "error",
+          message: expect.stringContaining("only the server may time a seat out"),
+        };
+        const refused = { type: "error", message: expect.any(String) };
+        expect(offTurn.sent).toEqual([timedOut, timedOut, timedOut]);
+        expect(onTurn.sent).toEqual([timedOut, timedOut, timedOut, refused, refused]);
+        expect(instance["readActionEvents"]()).toEqual([]);
+
+        await instance.webSocketMessage(onTurn.ws, JSON.stringify({ type: "endTurn" }));
+        expect(instance["readActionEvents"]()).toEqual([
+          expect.objectContaining({ player: 0, command: { type: "endTurn" } }),
+        ]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is never needed to time a seat out: the host does that on its own way in", async () => {
+    const setup = fogSetup(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        // Past the whole of Orange Star's bank.
+        const later = Date.now() + setup.clock.initialMs + 60_000;
+        vi.spyOn(Date, "now").mockReturnValue(later);
+
+        expect(instance["enforceClock"](setup)).toEqual([0]);
+        expect(instance["readActionEvents"]()).toEqual([
+          expect.objectContaining({ player: 0, command: { type: "timeout" } }),
+        ]);
+      } finally {
+        vi.restoreAllMocks();
+        await closeHost(instance);
+      }
+    });
+  });
+});
+
 describe("what everyone connected is sent of one action", () => {
   afterEach(() => {
     vi.restoreAllMocks();

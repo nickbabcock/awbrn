@@ -543,12 +543,29 @@ impl WasmMatch {
 
     /// Apply a game action submitted by a player.
     /// Returns route-ready websocket messages and replay event data.
+    ///
+    /// The command is what a seat wrote, so it is held to the spelling the log
+    /// records and may not be the host's own `timeout`; see
+    /// [`crate::read_seat_command`]. The host times a seat out with
+    /// [`Self::time_out`].
     pub fn process_action(
         &mut self,
         player_slot: u8,
         command: Ts<crate::GameCommand>,
     ) -> Result<Ts<WasmActionResponse>, JsError> {
-        let command = read_input("command", command)?;
+        let command = JsValue::from(command);
+        // Reading the command into Rust walks every step of its path, so a
+        // path is bounded while it is still JavaScript's.
+        if let Ok(path) = js_sys::Reflect::get(&command, &JsValue::from_str("path"))
+            && let Some(path) = path.dyn_ref::<js_sys::Array>()
+        {
+            crate::seat_command::check_path_length(&self.server, path.length() as usize)
+                .map_err(|error| invalid_input("command", error.to_string()))?;
+        }
+        let command = serde_wasm_bindgen::from_value::<Value>(command)
+            .map_err(|error| invalid_input("command", error.to_string()))?;
+        let command = crate::read_seat_command(&self.server, &command)
+            .map_err(|error| invalid_input("command", error.to_string()))?;
         let player = crate::PlayerId(player_slot);
         if !self.server.has_player(player) {
             return Err(invalid_input(
@@ -558,6 +575,26 @@ impl WasmMatch {
         }
 
         let response = self.apply(player, command).map_err(command_error)?;
+        Ok(response.into_ts()?)
+    }
+
+    /// Remove the seat in `player_slot` because its clock ran out.
+    ///
+    /// The one command no seat may send, so it has its own way in rather
+    /// than going through [`Self::process_action`].
+    #[wasm_bindgen(js_name = timeOut)]
+    pub fn time_out(&mut self, player_slot: u8) -> Result<Ts<WasmActionResponse>, JsError> {
+        let player = crate::PlayerId(player_slot);
+        if !self.server.has_player(player) {
+            return Err(invalid_input(
+                "player_slot",
+                format!("unknown player slot {player_slot}"),
+            ));
+        }
+
+        let response = self
+            .apply(player, crate::GameCommand::Timeout)
+            .map_err(command_error)?;
         Ok(response.into_ts()?)
     }
 
