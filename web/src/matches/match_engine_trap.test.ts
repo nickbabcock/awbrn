@@ -9,7 +9,7 @@ import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import type { MatchDurableObject } from "./match_durable_object.ts";
 import { MATCH_SOCKET_UNREADABLE, MATCH_SOCKET_VOIDED } from "./match_protocol.ts";
-import { getMatchStub } from "./match_service.ts";
+import { matchDurableObjectName } from "./match_service.ts";
 import { matchReplayKey } from "./replay_archive.ts";
 import { voidMatch } from "./matches.server.ts";
 import type { MatchSetup } from "./schemas.ts";
@@ -133,6 +133,11 @@ describe("the engine after a trap", () => {
 
     expect(restartServerEngineAfterTrap(engineTrap())).toBe(true);
     expect(serverEngineGeneration()).toBe(generation + 1);
+    // So is running out of stack, which the host reports as a RangeError.
+    expect(restartServerEngineAfterTrap(new RangeError("Maximum call stack size exceeded"))).toBe(
+      true,
+    );
+    expect(serverEngineGeneration()).toBe(generation + 2);
     expect(() => before.pendingAiSlot()).toThrow(/stale/);
     const after = new WasmMatch(setup);
     expect(after.playerGameState(0).activePlayerSlot).toBe(0);
@@ -276,7 +281,7 @@ describe("voiding a match being played", () => {
     const { moderatorId } = await insertActiveMatch(matchId);
     const { setup: played, events } = playFogTurn(false);
     const setup = { ...played, matchId };
-    const stub = getMatchStub(matchId);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
     const seat = heldSocket(0, "user_os");
 
     await runInDurableObject(stub, async (instance, state) => {
@@ -337,7 +342,7 @@ describe("voiding a match being played", () => {
     const { moderatorId } = await insertActiveMatch(matchId);
     const { setup: broken, events } = unreadableLog();
     const setup = { ...broken, matchId };
-    const stub = getMatchStub(matchId);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
     await runInDurableObject(stub, (instance) => {
       seed(instance, setup, events);
       expect(instance["loadGame"]()).toBeNull();

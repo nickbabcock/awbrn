@@ -59,7 +59,7 @@ export function serverEngineGeneration(): number {
  * one is read again from where it is kept.
  */
 export function restartServerEngineAfterTrap(error: unknown): boolean {
-  if (!(error instanceof WebAssembly.RuntimeError)) {
+  if (!isTrap(error)) {
     return false;
   }
   console.error("The engine trapped, so it is started over:", error);
@@ -69,6 +69,18 @@ export function restartServerEngineAfterTrap(error: unknown): boolean {
   renderer = null;
   startEngine();
   return true;
+}
+
+/**
+ * Whether an error is the engine aborting. Most traps are a `RuntimeError`.
+ * Recursion that runs out of the host's stack is a `RangeError` instead, and
+ * leaves the engine's own stack where it stopped just the same.
+ */
+function isTrap(error: unknown): boolean {
+  return (
+    error instanceof WebAssembly.RuntimeError ||
+    (error instanceof RangeError && /call stack/i.test(error.message))
+  );
 }
 
 /** Run one call into the engine, starting the engine over if it traps. */
