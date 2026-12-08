@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOCKET_STALE } from "#/build_id.ts";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
-import type { PlayerDurableObject } from "./player_durable_object.ts";
+import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durable_object.ts";
 
 /**
  * A player object nobody else's test has touched.
@@ -17,7 +17,7 @@ function freshPlayer(): DurableObjectStub<PlayerDurableObject> {
 }
 
 const subscription = {
-  endpoint: "https://push.example.com/send/abc",
+  endpoint: "https://fcm.googleapis.com/fcm/send/abc",
   // A real P-256 point, because the delivery path derives a key from it.
   p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
   auth: "tBHItJI5svbpez7KI4CCXg",
@@ -219,6 +219,144 @@ describe("PlayerDurableObject", () => {
     });
     // A service having a bad minute does not cost the browser its place.
     expect(await player.hasPushSubscription()).toBe(true);
+  });
+
+  it("keeps only the newest browsers past the cap", async () => {
+    const player = freshPlayer();
+    const endpoints = Array.from(
+      { length: MAX_PUSH_SUBSCRIPTIONS + 2 },
+      (_, index) => `https://fcm.googleapis.com/fcm/send/browser-${index}`,
+    );
+    for (const endpoint of endpoints) {
+      await player.addPushSubscription({ ...subscription, endpoint });
+    }
+
+    await runInDurableObject(player, async (_instance, state) => {
+      const rows = state.storage.sql
+        .exec("SELECT endpoint FROM push_subscriptions ORDER BY rowid")
+        .toArray()
+        .map((row) => row.endpoint);
+      // All made within the same second, so it is the order they came in that
+      // decides which two give way.
+      expect(rows).toEqual(endpoints.slice(2));
+    });
+  });
+
+  it("sends to no more browsers than the cap, even ones stored before it", async () => {
+    const player = freshPlayer();
+    await player.addPushSubscription(subscription);
+    await runInDurableObject(player, async (_instance, state) => {
+      for (let index = 0; index < MAX_PUSH_SUBSCRIPTIONS + 5; index += 1) {
+        state.storage.sql.exec(
+          "INSERT INTO push_subscriptions (endpoint, p256dh, auth, createdAt, failureCount) VALUES (?, ?, ?, ?, 0)",
+          `https://fcm.googleapis.com/fcm/send/old-${index}`,
+          subscription.p256dh,
+          subscription.auth,
+          index,
+        );
+      }
+    });
+    await player.notify({
+      type: "turnStarted",
+      matchId: "m1",
+      matchName: "Sand Island",
+      deadlineAt: null,
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 201 }));
+    await runInDurableObject(player, async (instance) => {
+      await instance.alarm!();
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(MAX_PUSH_SUBSCRIPTIONS);
+    // The newest is the one subscribed through the site, and it is kept.
+    expect(fetchSpy.mock.calls.map(([url]) => String(url))).toContain(subscription.endpoint);
+  });
+
+  it("drops a subscription stored for a host that is not a push service, sending nothing", async () => {
+    const player = freshPlayer();
+    await player.addPushSubscription(subscription);
+    // A row from before endpoints were checked, pointing anywhere at all.
+    await runInDurableObject(player, async (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE push_subscriptions SET endpoint = ?",
+        "https://victim.example/hook",
+      );
+    });
+    await player.notify({
+      type: "turnStarted",
+      matchId: "m1",
+      matchName: "Sand Island",
+      deadlineAt: null,
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await runInDurableObject(player, async (instance) => {
+      await instance.alarm!();
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await player.hasPushSubscription()).toBe(false);
+  });
+
+  it("sends a turn in a match with a very long name", async () => {
+    const player = freshPlayer();
+    await player.addPushSubscription(subscription);
+    await player.notify({
+      type: "turnStarted",
+      matchId: "m1",
+      matchName: "x".repeat(20_000),
+      deadlineAt: null,
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 201 }));
+    await runInDurableObject(player, async (instance, state) => {
+      await instance.alarm!();
+      expect(state.storage.sql.exec("SELECT matchId FROM pending_turns").toArray()).toHaveLength(0);
+    });
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the browsers when the site itself cannot build a notification", async () => {
+    const player = freshPlayer();
+    await player.addPushSubscription(subscription);
+    await player.notify({
+      type: "turnStarted",
+      matchId: "m1",
+      matchName: "Sand Island",
+      deadlineAt: null,
+    });
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await runInDurableObject(player, async (instance, state) => {
+      // A failure in this site's own crypto, which is no fault of the browser's.
+      vi.spyOn(crypto.subtle, "generateKey").mockRejectedValue(new Error("no keys today"));
+
+      await instance.alarm!();
+      // Retrying would build the same message and fail the same way, holding
+      // later turns behind it, so the batch is given up.
+      expect(state.storage.sql.exec("SELECT matchId FROM pending_turns").toArray()).toHaveLength(0);
+
+      // However often it happens, the browser is not what failed.
+      for (let turn = 2; turn <= 6; turn += 1) {
+        await instance.notify({
+          type: "turnStarted",
+          matchId: `m${turn}`,
+          matchName: "Sand Island",
+          deadlineAt: null,
+        });
+        await instance.alarm!();
+      }
+      const rows = state.storage.sql.exec("SELECT failureCount FROM push_subscriptions").toArray();
+      expect(rows).toEqual([{ failureCount: 0 }]);
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

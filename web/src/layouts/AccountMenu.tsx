@@ -48,8 +48,14 @@ export function AccountMenu({ session }: { session: Session }) {
     setSignOutError(null);
 
     try {
+      // Before the session ends, because the site only forgets a browser for
+      // the player it belongs to.
+      await releasePushForSignOut();
+
       const result = await authClient.signOut();
       if (result.error) {
+        // Still signed in, with this browser's turn alerts now off.
+        void queryClient.invalidateQueries({ queryKey: ["push", "subscription"] });
         setSignOutError(result.error.message ?? "Sign out failed");
         return;
       }
@@ -59,6 +65,7 @@ export function AccountMenu({ session }: { session: Session }) {
       queryClient.removeQueries({ queryKey: rankedKeys.all });
       queryClient.removeQueries({ queryKey: matchKeys.completed() });
       queryClient.removeQueries({ queryKey: playerKeys.all });
+      queryClient.removeQueries({ queryKey: ["push", "subscription"] });
       forgetViewerQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: authKeys.all });
       setIsOpen(false);
@@ -168,6 +175,19 @@ export function AccountMenu({ session }: { session: Session }) {
 
 function initialOf(name: string): string {
   return Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+}
+
+/**
+ * Stop this browser's turn alerts ahead of a sign-out, without ever being the
+ * reason the sign-out fails.
+ */
+async function releasePushForSignOut(): Promise<void> {
+  try {
+    const { releasePushOnSignOut } = await import("#/players/push_subscription.ts");
+    await releasePushOnSignOut();
+  } catch (error) {
+    console.warn("Could not stop turn alerts before signing out:", error);
+  }
 }
 
 const styles = stylex.create({

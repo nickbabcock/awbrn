@@ -110,3 +110,37 @@ export async function disablePush(): Promise<void> {
   await unsubscribePushFn({ data: { endpoint: subscription.endpoint } });
   await subscription.unsubscribe();
 }
+
+/**
+ * Take this browser off the player's notifications as they sign out.
+ *
+ * Whoever uses the browser next is not the player, and a subscription left
+ * behind would show them the player's turns and match names. The site is told
+ * while the session that owns the row still exists, and the browser drops its
+ * subscription either way: if telling the site failed, the push service
+ * reports the dropped subscription gone at the next send, and the site
+ * forgets it then.
+ *
+ * Nothing here may stop the sign-out itself, so every failure is only logged.
+ */
+export async function releasePushOnSignOut(): Promise<void> {
+  let subscription: PushSubscription | null;
+  try {
+    subscription = await currentSubscription();
+  } catch (error) {
+    console.warn("Could not read this browser's push subscription:", error);
+    return;
+  }
+  if (!subscription) return;
+
+  try {
+    await unsubscribePushFn({ data: { endpoint: subscription.endpoint } });
+  } catch (error) {
+    console.warn("Could not tell the site to stop notifying this browser:", error);
+  }
+  try {
+    await subscription.unsubscribe();
+  } catch (error) {
+    console.warn("Could not drop this browser's push subscription:", error);
+  }
+}

@@ -96,6 +96,30 @@ export function parsePlayerClientMessage(raw: unknown): PlayerClientMessage | nu
   return null;
 }
 
+/**
+ * The most of a match's name a notification shows, in code points.
+ *
+ * A name is whatever the match's host typed, and the whole message has to fit
+ * in the one encrypted record a push service accepts (about 4 KB). Clamping
+ * each name is what makes that hold for any names at all: three of these,
+ * even with every character escaped six bytes wide in JSON, stay far inside it.
+ */
+export const PUSH_DIGEST_NAME_MAX = 60;
+
+function clampDigestName(name: string): string {
+  // Code points rather than UTF-16 units, so a cut never splits a surrogate
+  // pair. A code point is at most two units, so this head holds more than the
+  // limit whenever the name does, without splitting a very long name whole.
+  const characters = Array.from(name.slice(0, (PUSH_DIGEST_NAME_MAX + 1) * 2));
+  if (characters.length <= PUSH_DIGEST_NAME_MAX) {
+    return name;
+  }
+  return `${characters
+    .slice(0, PUSH_DIGEST_NAME_MAX - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
 /** One match a player has been left to play. */
 export interface WaitingMatch {
   matchId: string;
@@ -111,7 +135,7 @@ export interface WaitingMatch {
  */
 export function buildTurnDigest(waiting: WaitingMatch[]): PushDigestPayload {
   const named = waiting.slice(0, PUSH_DIGEST_LIMIT);
-  const names = named.map((match) => match.matchName);
+  const names = named.map((match) => clampDigestName(match.matchName));
   const remaining = waiting.length - named.length;
 
   return {
