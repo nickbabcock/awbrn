@@ -55,12 +55,17 @@ impl std::error::Error for SeatCommandError {}
 ///
 /// Accepted is exactly what the match would write to its log for the same
 /// command, so the command a seat sends and the one the log keeps are the same
-/// text. The checks are linear in what was sent, and the length of a move's
+/// text. Anything but an object is refused unread, and the length of a move's
 /// path is bounded before anything else is read of it.
 pub fn read_seat_command(
     server: &GameServer,
     value: &Value,
 ) -> Result<GameCommand, SeatCommandError> {
+    // Every command is an object. Anything else is refused before it is
+    // read, which would walk all of it, an array's path too.
+    if !value.is_object() {
+        return Err(SeatCommandError::NotCanonical);
+    }
     if let Some(steps) = value.get("path").and_then(Value::as_array) {
         check_path_length(server, steps.len())?;
     }

@@ -78,7 +78,6 @@ fn a_seat_cannot_time_a_seat_out_however_it_writes_the_order() {
 
     for spelling in [
         json!({"type": "timeout"}),
-        json!(["timeout"]),
         json!({"type": "timeout", "player": 1}),
     ] {
         assert_eq!(
@@ -87,6 +86,12 @@ fn a_seat_cannot_time_a_seat_out_however_it_writes_the_order() {
             "{spelling}"
         );
     }
+    // The array spelling is not an object, so it is refused before it is read
+    // as anything.
+    assert_eq!(
+        read_seat_command(&server, &json!(["timeout"])),
+        Err(SeatCommandError::NotCanonical)
+    );
 
     // The log is read the lenient way still, which is why the edge has to be
     // strict: the array reads as the host's order.
@@ -129,6 +134,8 @@ fn a_seat_command_is_taken_as_the_log_writes_it() {
 fn a_seat_command_written_any_other_way_is_refused() {
     let server = GameServer::new(two_player_setup(5, 5)).unwrap();
     let refused = [
+        json!("endTurn"),
+        json!(null),
         json!(["endTurn"]),
         json!(["resign"]),
         json!({"type": "endTurn", "player": 1}),
@@ -155,7 +162,6 @@ fn a_seat_command_written_any_other_way_is_refused() {
     }
 
     for malformed in [
-        json!("endTurn"),
         json!({"type": "fly"}),
         json!({"type": "deleteUnit"}),
         json!({"type": "moveUnit", "unit_id": 1, "path": [{"x": 300, "y": 0}]}),
@@ -207,11 +213,21 @@ fn a_path_longer_than_the_board_is_refused_before_the_match_reads_it() {
         })
     );
     // As long a path as fits in a websocket frame.
+    let long = snake(60_000);
     assert_eq!(
-        read_seat_command(&server, &snake(60_000)),
+        read_seat_command(&server, &long),
         Err(SeatCommandError::PathTooLong {
             length: 60_000,
             limit,
         })
+    );
+    // Spelled as an array the path has no key to bound it by, so the array is
+    // refused before a step of it is read.
+    let spelled_as_array = json!(["moveUnit", long["unit_id"], long["path"]]);
+    serde_json::from_value::<GameCommand>(spelled_as_array.clone())
+        .expect("serde reads the array as the move");
+    assert_eq!(
+        read_seat_command(&server, &spelled_as_array),
+        Err(SeatCommandError::NotCanonical)
     );
 }

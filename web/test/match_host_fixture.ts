@@ -5,13 +5,9 @@
 import { vi } from "vitest";
 import { awbrnMapDocumentSchema, type AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { MatchDurableObject } from "#/matches/match_durable_object.ts";
+import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import { defaultMatchClock, type MatchSetup } from "#/matches/schemas.ts";
-import {
-  initSync,
-  WasmMatch,
-  type GameCommand,
-  type StoredActionEvent,
-} from "#/wasm/awbrn_server.js";
+import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 
 initSync({ module: serverWasmModule });
@@ -109,7 +105,7 @@ export function playFogTurn(fogEnabled = true): {
   const game = new WasmMatch(setup);
   const events: StoredActionEvent[] = [];
   const watched: unknown[] = [];
-  const play = (slot: number, command: GameCommand) => {
+  const play = (slot: number, command: PlayerCommand) => {
     const response = game.process_action(slot, command);
     events.push(response.storedActionEvent);
     watched.push(response.spectatorMessage);

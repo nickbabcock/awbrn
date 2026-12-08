@@ -14,10 +14,11 @@ import {
 } from "../../test/match_host_fixture.ts";
 import { getAuth, getRequestSession } from "#/auth/auth.server.ts";
 import { SOCKET_STALE } from "#/build_id.ts";
-import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
+import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import {
   arrivalBoard,
   MATCH_SOCKET_SUPERSEDED,
+  type PlayerCommand,
   type ReviewStateMessage,
 } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
@@ -371,7 +372,7 @@ describe("somebody watching a fogged match", () => {
     const review = new WasmMatchReview(setup, []);
     const open = new WasmMatch(fogSetup(false));
     try {
-      const commands: [number, () => GameCommand][] = [
+      const commands: [number, () => PlayerCommand][] = [
         [0, () => ({ type: "endTurn" })],
         // Blue Moon's Tank moves inside the fog, where Orange Star cannot see it.
         [
@@ -691,9 +692,14 @@ describe("an order a seat sends", () => {
           type: "error",
           message: expect.stringContaining("only the server may time a seat out"),
         };
-        const refused = { type: "error", message: expect.any(String) };
-        expect(offTurn.sent).toEqual([timedOut, timedOut, timedOut]);
-        expect(onTurn.sent).toEqual([timedOut, timedOut, timedOut, refused, refused]);
+        // Every command is an object, so an array is refused before it is
+        // read as anything.
+        const misspelled = {
+          type: "error",
+          message: expect.stringContaining("not written the way the match records it"),
+        };
+        expect(offTurn.sent).toEqual([misspelled, timedOut, timedOut]);
+        expect(onTurn.sent).toEqual([misspelled, timedOut, timedOut, misspelled, misspelled]);
         expect(instance["readActionEvents"]()).toEqual([]);
 
         await instance.webSocketMessage(onTurn.ws, JSON.stringify({ type: "endTurn" }));
