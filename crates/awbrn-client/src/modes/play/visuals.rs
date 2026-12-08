@@ -12,6 +12,7 @@ use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
 use crate::features::whole_map::WholeMapOutline;
 use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece, CourseFade};
 use crate::visuals::animation::UnitPathAnimation;
+use crate::visuals::board_frame::BoardFrame;
 use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, CourseArrowSpriteKind, build_course_arrow_spawns,
     course_arrow_piece,
@@ -695,6 +696,9 @@ pub(crate) fn sync_proposed_path_arrows(
     }
 }
 
+/// A route's piece, neither the whole map's outline nor the board's frame.
+type NotTheMapsOutlineOrFrame = (Without<WholeMapOutline>, Without<BoardFrame>);
+
 /// Keep the course a sent move walks out of sight: the player chose the
 /// route and saw it to the press, and the unit walking it shows the way. Left
 /// up, it lay under the walker as it set out.
@@ -710,7 +714,7 @@ pub(crate) fn hide_the_walked_route(
     walkers: Query<&UnitPathAnimation>,
     mut pieces: Query<
         (&CourseArrowPiece, &CourseArrowOf, &mut Visibility),
-        Without<WholeMapOutline>,
+        NotTheMapsOutlineOrFrame,
     >,
 ) {
     let ghosted =
@@ -836,11 +840,13 @@ type NotAGhost = (Without<DestinationGhost>, Without<CourseFade>);
 /// A ghost, not a route's piece fading.
 type AGhost = (With<DestinationGhost>, Without<CourseFade>);
 
-/// A unit, neither its ghost, nor the whole map's outline or the backdrop.
+/// A unit, neither its ghost, nor the whole map's outline, the backdrop or
+/// the board's frame.
 type NotItsGhostOrTheMap = (
     Without<DestinationGhost>,
     Without<WholeMapOutline>,
     Without<MapBackdrop>,
+    Without<BoardFrame>,
 );
 
 /// Draw the unit where it would end up, faintly, while the menu is open, and

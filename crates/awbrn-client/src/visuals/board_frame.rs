@@ -27,7 +27,8 @@ use bevy::sprite::SpriteAlphaMode;
 use crate::core::coords::map_tiles_world_rect;
 use crate::core::view::{Prescale, ViewTransform, Viewport};
 use crate::core::{AppState, DrawLayer, SpriteUpdate, run_sprite_update};
-use crate::visuals::map::MapBackdrop;
+use crate::features::whole_map::WholeMapOutline;
+use crate::visuals::map::{MapBackdrop, sync_map_backdrop};
 
 /// One side of the frame.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,12 +81,14 @@ pub(crate) struct BoardFramePlugin;
 impl Plugin for BoardFramePlugin {
     fn build(&self, app: &mut App) {
         // Once the frame's view is settled, in time for Bevy to draw the
-        // frame as the draw list does.
+        // frame as the draw list does, and after the backdrop it waits on is
+        // laid down.
         run_sprite_update(app)
             .init_resource::<Prescale>()
             .add_systems(
                 SpriteUpdate,
                 place_board_frame
+                    .after(sync_map_backdrop)
                     .run_if(in_state(AppState::InGame).and_then(resource_exists::<GameMap>)),
             );
     }
@@ -145,6 +148,14 @@ fn frame_sides(
     ])
 }
 
+/// The map's backdrop, neither a side of the frame nor the whole map's
+/// outline.
+type TheBackdrop = (
+    With<MapBackdrop>,
+    Without<BoardFrame>,
+    Without<WholeMapOutline>,
+);
+
 /// Size and place the frame around the board on screen, for the camera's
 /// scale this frame, spawning its sides with the first board. It is hidden
 /// until the backdrop that covers it is drawn.
@@ -156,8 +167,11 @@ fn place_board_frame(
     viewport: Res<Viewport>,
     prescale: Res<Prescale>,
     images: Res<Assets<Image>>,
-    backdrops: Query<&Sprite, (With<MapBackdrop>, Without<BoardFrame>)>,
-    mut sides: Query<(&BoardFrame, &mut Sprite, &mut Transform, &mut Visibility)>,
+    backdrops: Query<&Sprite, TheBackdrop>,
+    mut sides: Query<
+        (&BoardFrame, &mut Sprite, &mut Transform, &mut Visibility),
+        Without<WholeMapOutline>,
+    >,
 ) {
     let covered = backdrops
         .iter()
