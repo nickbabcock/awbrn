@@ -480,7 +480,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         error: failure.error,
         cause: error,
       });
-      return new Response(failure.error.message, { status: failure.error.httpStatus });
+      // The page is told the failure's code. Its message can be the engine's
+      // text about a replay of the log, read off the authority's position.
+      return new Response(failure.error.code, { status: failure.error.httpStatus });
     }
 
     const pair = new WebSocketPair();

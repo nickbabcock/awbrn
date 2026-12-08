@@ -91,7 +91,11 @@ impl Authority {
             self.last_random = self.entropy.tokens()[tape_start..].to_vec();
             return Ok(transition);
         }
-        let acting = player_id(player);
+        if moves_then_unloads(command) {
+            return Err(CommandError::InvalidAction {
+                reason: "a move that unloads is sent as a move, then an unload".to_owned(),
+            });
+        }
         let commands = commands(player, command, &self.state)?;
         let tape_start = self.entropy.tokens().len();
         let entropy_before = self.entropy.clone();
@@ -104,19 +108,9 @@ impl Authority {
                 Ok(ExecuteOutcome::Accepted(execution)) => {
                     let previous = std::mem::replace(&mut self.state, execution.state);
                     prior.get_or_insert(previous);
-                    let trapped = trapped(&execution.events);
                     events.extend(execution.events);
-                    if trapped {
-                        break;
-                    }
                 }
                 Ok(ExecuteOutcome::Rejected(violation)) => {
-                    if prior
-                        .as_ref()
-                        .is_some_and(|before| uncovered(before, &acting, &violation))
-                    {
-                        break;
-                    }
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
@@ -167,7 +161,6 @@ impl Authority {
             self.last_random = random.to_vec();
             return Ok(transition);
         }
-        let acting = player_id(player);
         let commands = commands(player, command, &self.state)?;
         let mut consumed = 0;
         let mut prior = None;
@@ -178,19 +171,9 @@ impl Authority {
                     consumed += execution.random_consumed;
                     let previous = std::mem::replace(&mut self.state, execution.state);
                     prior.get_or_insert(previous);
-                    let trapped = trapped(&execution.events);
                     events.extend(execution.events);
-                    if trapped {
-                        break;
-                    }
                 }
                 Ok(ExecuteOutcome::Rejected(violation)) => {
-                    if prior
-                        .as_ref()
-                        .is_some_and(|before| uncovered(before, &acting, &violation))
-                    {
-                        break;
-                    }
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
@@ -323,44 +306,6 @@ impl Authority {
     }
 }
 
-/// Whether a move just ran into a unit its player could not see.
-///
-/// A trap ends an order where it stops the unit, and whatever the order meant
-/// to do next is not done (`spec/semantics/movement.md`, hidden-occupancy trap
-/// execution). AWVM does that within one command. A move that unloads is two,
-/// so the authority has to stop after the move itself. Going on to the unload
-/// would either drop the cargo beside a tile the player never chose, or refuse
-/// the whole order, and a refusal takes the trap back: the player would learn
-/// that a hidden unit stood on the route without having run into it.
-fn trapped(events: &[Event]) -> bool {
-    events
-        .iter()
-        .any(|event| matches!(event, Event::MovementTrapped { .. }))
-}
-
-/// Whether `violation` refused the half of an order after a move because of a
-/// unit that `player` could not see before the move, in `before`.
-///
-/// A transport that moves sees tiles it could not see when the order was
-/// given, and a unit on one of them blocks the unload. Refusing the whole
-/// order for it would take the move back too, so moving a transport and
-/// unloading beside it would test any fogged tile next to anywhere it can
-/// reach, for free. The move stands instead, as it would have had it been sent
-/// on its own, and the unload is not made.
-fn uncovered(before: &State, player: &PlayerId, violation: &awvm::violation::Violation) -> bool {
-    let awvm::violation::Violation::DestinationOccupied { position } = *violation else {
-        return false;
-    };
-    let Some(seat) = before.player_index(player) else {
-        return false;
-    };
-    let view = AwbwVisibility.view(before, &before.player(seat).team);
-    before
-        .units
-        .iter()
-        .any(|unit| unit.location == Location::Board { position } && !view.unit(unit))
-}
-
 fn execute_error(error: ExecuteError) -> CommandError {
     CommandError::InvalidAction {
         reason: format!("AWVM execution failed: {error}"),
@@ -425,6 +370,32 @@ fn command_error(command: &Command, violation: awvm::violation::Violation) -> Co
             reason: format!("{violation:?}"),
         },
     }
+}
+
+/// Whether `command` is the legacy move that unloads in the same order.
+///
+/// It is the one wire command that is two AWVM commands, a move and then an
+/// unload, and the authority rolls both back when the second is refused. That
+/// makes it a free look through the fog. A trap on the route ends a move and
+/// suppresses what the order meant to do next (`spec/semantics/movement.md`),
+/// but here the unload still ran from wherever the trap left the transport,
+/// and its refusal took the trap back too. And a drop tile beside the
+/// destination may be one the transport could not see when the order was
+/// given, so a hidden unit on it refused the unload, and the move with it.
+///
+/// No client sends it any more: a transport moves, and then unloads as an
+/// order of its own once the move has landed, so a refused unload leaves the
+/// move standing. A seat that sends it live is refused. A match log written
+/// before that may still hold it, and [`Authority::execute_recorded`] replays
+/// it as it was played, so an old match reads back the same.
+fn moves_then_unloads(command: &GameCommand) -> bool {
+    matches!(
+        command,
+        GameCommand::MoveUnit {
+            action: Some(PostMoveAction::Unload { .. }),
+            ..
+        }
+    )
 }
 
 /// The exit a wire command asks the host to make, when it asks for one.
