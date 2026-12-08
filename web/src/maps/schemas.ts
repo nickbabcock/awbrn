@@ -216,6 +216,8 @@ export const MAP_SAVE_REFUSALS = {
   forbidden: "This map is no longer yours to revise.",
   /** Prefixes the reason the document checks give. */
   board: "Board not accepted: ",
+  /** Prefixes which of the account's map quotas the save would pass. */
+  limit: "Map limit reached: ",
 } as const;
 
 /** An AWBW map a player asks AWBRN to hold. */

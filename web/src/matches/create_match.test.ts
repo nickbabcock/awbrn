@@ -1,9 +1,15 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { matches, matchParticipants, mapRevisions, maps, user } from "#/db/global.ts";
-import { defaultMatchClock, matchCreateRequestSchema } from "./schemas.ts";
+import {
+  defaultMatchClock,
+  matchCreateRequestSchema,
+  matchSettingsSchema,
+  type MatchPhase,
+} from "./schemas.ts";
+import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
 import { createMatch, mutateMatch } from "./matches.server.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import awbwMap from "../../../assets/maps/61748.json";
@@ -431,5 +437,99 @@ describe("unit settings", () => {
     if (!result.ok) throw new Error(result.error.message);
     const row = await db.select().from(matches).where(eq(matches.id, result.value.matchId)).get();
     expect(row!.settings).toMatchObject(units);
+  });
+});
+
+describe("open lobby quota", () => {
+  const day = 24 * 60 * 60 * 1000;
+
+  async function host(prefix: string) {
+    const id = `${prefix}-${crypto.randomUUID()}`;
+    await db.insert(user).values({
+      id,
+      name: "Lobby host",
+      email: `${id}@example.com`,
+      emailVerified: true,
+      updatedAt: new Date(),
+    });
+    return { id, name: "Lobby host" };
+  }
+
+  /** Matches the host already made, in the phase and of the age asked. */
+  async function seedMatches(
+    creatorUserId: string,
+    count: number,
+    { phase = "lobby", age = 0 }: { phase?: MatchPhase; age?: number } = {},
+  ): Promise<void> {
+    const at = new Date(Date.now() - age);
+    for (let index = 0; index < count; index += 1) {
+      await db.insert(matches).values({
+        id: `quota${crypto.randomUUID().slice(0, 10)}`,
+        name: "Seeded",
+        phase,
+        creatorUserId,
+        mapId: mapRef.mapId,
+        mapRevision: mapRef.revision,
+        maxPlayers: 2,
+        isPrivate: false,
+        settings: matchSettingsSchema.parse(request.settings),
+        createdAt: at,
+        updatedAt: at,
+      });
+    }
+  }
+
+  async function openLobbies(creatorUserId: string): Promise<number> {
+    return db.$count(
+      matches,
+      and(eq(matches.creatorUserId, creatorUserId), eq(matches.phase, "lobby")),
+    );
+  }
+
+  const open = (lobbyHost: { id: string; name: string }, aiSeats: unknown[] = []) =>
+    createMatch(matchCreateRequestSchema.parse({ ...request, map: mapRef, aiSeats }), lobbyHost);
+
+  const refused = {
+    ok: false,
+    error: { code: "lobbyLimit", message: LOBBY_QUOTA_REFUSAL, httpStatus: 409 },
+  };
+
+  it("refuses a lobby past the cap, counting only the host's lobbies open from the last week", async () => {
+    await seed();
+    const lobbyHost = await host("lobby-quota");
+    const other = await host("lobby-quota-other");
+    await seedMatches(lobbyHost.id, LOBBY_QUOTA.open - 1, { age: day });
+    await seedMatches(lobbyHost.id, 2, { age: LOBBY_QUOTA.windowMs + day });
+    await seedMatches(lobbyHost.id, 2, { phase: "active" });
+    await seedMatches(lobbyHost.id, 2, { phase: "completed" });
+    await seedMatches(other.id, 2);
+
+    await expect(open(lobbyHost)).resolves.toMatchObject({ ok: true });
+
+    const participantsBefore = await db.$count(matchParticipants);
+    await expect(
+      open(lobbyHost, [{ slotIndex: 1, profileId: "ai-medium-v2" }]),
+    ).resolves.toMatchObject(refused);
+    // The refused lobby's CPU seat went with it.
+    expect(await db.$count(matchParticipants)).toBe(participantsBefore);
+    expect(await openLobbies(lobbyHost.id)).toBe(LOBBY_QUOTA.open + 2);
+
+    // Another host is not held to this one's lobbies.
+    await expect(open(other)).resolves.toMatchObject({ ok: true });
+  });
+
+  it("lets one of several lobbies opened at once take the last place", async () => {
+    await seed();
+    const lobbyHost = await host("lobby-quota-race");
+    await seedMatches(lobbyHost.id, LOBBY_QUOTA.open - 1);
+
+    const results = await Promise.all([open(lobbyHost), open(lobbyHost), open(lobbyHost)]);
+
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(results.filter((result) => !result.ok)).toEqual([
+      expect.objectContaining(refused),
+      expect.objectContaining(refused),
+    ]);
+    expect(await openLobbies(lobbyHost.id)).toBe(LOBBY_QUOTA.open);
   });
 });

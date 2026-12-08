@@ -105,7 +105,7 @@ export function SendSheet({
               />
             ) : undefined
           }
-          description={failure.kind === "refused" ? failure.reason : undefined}
+          description={"reason" in failure ? failure.reason : undefined}
           icon={<Icon icon={IconAlert} />}
           title={SAVE_FAILURE_TITLES[failure.kind]}
         />

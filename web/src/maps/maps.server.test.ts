@@ -1,8 +1,11 @@
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { actorFromRole } from "#/auth/actor.ts";
+import { actorFromRole, type Actor } from "#/auth/actor.ts";
+import { MAP_QUOTA, MAP_QUOTA_REASONS } from "#/content_quotas.ts";
+import { canonicalizeMapDocument } from "#/server_wasm.ts";
+import { mapScreenshotKey } from "./map_screenshot.ts";
 import { mapRevisions, maps, user } from "#/db/global.ts";
 import { MAP_CATALOG_PAGE_SIZE } from "./map_catalog.ts";
 import type { AwbrnMapDocument } from "./map_document.ts";
@@ -297,6 +300,208 @@ describe("saving map drafts", () => {
     } finally {
       vi.restoreAllMocks();
       if (mapId) await db.delete(maps).where(eq(maps.id, mapId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+});
+
+/** A board told apart from the rest by where its one wood stands. */
+function woodAt(position: number): AwbrnMapDocument {
+  const board = draft();
+  board.terrain[position] = 3;
+  return board;
+}
+
+describe("map quotas", () => {
+  const hour = 60 * 60 * 1000;
+
+  async function author(prefix: string) {
+    const userId = `${prefix}-${crypto.randomUUID()}`;
+    await db.insert(user).values({
+      id: userId,
+      name: "Map maker",
+      email: `${userId}@example.com`,
+      emailVerified: true,
+      updatedAt: new Date(),
+    });
+    return { userId, actor: actorFromRole(userId, "user") };
+  }
+
+  /** Maps the account already wrote, each with as many revisions as asked. */
+  async function seedMaps(
+    userId: string | null,
+    count: number,
+    { age, revisions = 1 }: { age: number; revisions?: number },
+  ): Promise<string[]> {
+    const at = new Date(Date.now() - age);
+    const ids = Array.from({ length: count }, () => `quota${crypto.randomUUID().slice(0, 8)}`);
+    for (const id of ids) {
+      await db.batch([
+        db.insert(maps).values({
+          id,
+          name: id,
+          author: "Map maker",
+          authorUserId: userId,
+          currentRevision: 1,
+          createdAt: at,
+          updatedAt: at,
+        }),
+        ...Array.from({ length: revisions }, (_, index) =>
+          db.insert(mapRevisions).values({
+            mapId: id,
+            revision: index + 1,
+            contentHash: `hash-${id}-${index}`,
+            width: 5,
+            height: 5,
+            playerCount: 0,
+            propertySignature: "",
+            unitSignature: "",
+            createdAt: at,
+            lastSeenAt: at,
+          }),
+        ),
+      ]);
+    }
+    return ids;
+  }
+
+  async function mapsBy(userId: string): Promise<number> {
+    return db.$count(maps, eq(maps.authorUserId, userId));
+  }
+
+  const create = (actor: Actor, document: AwbrnMapDocument) =>
+    saveEditedMap(mapSaveRequestSchema.parse({ name: "Draft", document }), actor);
+
+  const revise = (actor: Actor, mapId: string, document: AwbrnMapDocument, expectedRevision = 1) =>
+    saveEditedMap(
+      mapSaveRequestSchema.parse({
+        mapId,
+        expectedRevision,
+        expectedName: "Draft",
+        name: "Draft",
+        document,
+      }),
+      actor,
+    );
+
+  const refusal = (limit: keyof typeof MAP_QUOTA_REASONS) =>
+    MAP_SAVE_REFUSALS.limit + MAP_QUOTA_REASONS[limit];
+
+  it("refuses a map past the author's total before drawing it, counting only their maps", async () => {
+    serveAssets();
+    const { userId, actor } = await author("map-quota-total");
+    const { userId: otherId } = await author("map-quota-other");
+    try {
+      await seedMaps(userId, MAP_QUOTA.maps - 1, { age: 30 * 24 * hour });
+      await seedMaps(otherId, 2, { age: 30 * 24 * hour });
+
+      await expect(create(actor, woodAt(1))).resolves.toMatchObject({ written: true });
+      expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
+
+      const refused = woodAt(2);
+      await expect(create(actor, refused)).rejects.toThrow(refusal("maps"));
+      expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
+      // Refused before the pictures were drawn, so nothing reached the bucket.
+      const { contentHash } = canonicalizeMapDocument(refused);
+      await expect(env.CONTENT.head(mapScreenshotKey(contentHash, "full"))).resolves.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      await db.delete(maps).where(inArray(maps.authorUserId, [userId, otherId]));
+      await db.delete(user).where(inArray(user.id, [userId, otherId]));
+    }
+  });
+
+  it("counts only the last day's new maps against the daily cap", async () => {
+    serveAssets();
+    const { userId, actor } = await author("map-quota-daily");
+    try {
+      await seedMaps(userId, MAP_QUOTA.newMapsPerDay - 1, { age: hour });
+      // Older than the day the cap looks back over.
+      await seedMaps(userId, 3, { age: MAP_QUOTA.windowMs + hour });
+
+      await expect(create(actor, woodAt(1))).resolves.toMatchObject({ written: true });
+      await expect(create(actor, woodAt(2))).rejects.toThrow(refusal("newMapsPerDay"));
+      expect(await mapsBy(userId)).toBe(MAP_QUOTA.newMapsPerDay + 3);
+    } finally {
+      vi.restoreAllMocks();
+      await db.delete(maps).where(eq(maps.authorUserId, userId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+
+  it("refuses a board past the day's writes, but not a board the map already holds", async () => {
+    serveAssets();
+    const { userId, actor } = await author("map-quota-revisions");
+    try {
+      const { mapId } = await create(actor, woodAt(1));
+      // One revision written above; the seeded map leaves the day one short.
+      await seedMaps(userId, 1, { age: hour, revisions: MAP_QUOTA.revisionsPerDay - 2 });
+      // Revisions older than the day do not count.
+      await seedMaps(userId, 1, { age: MAP_QUOTA.windowMs + hour, revisions: 5 });
+
+      await expect(revise(actor, mapId, woodAt(2))).resolves.toMatchObject({
+        revision: 2,
+        written: true,
+      });
+      await expect(revise(actor, mapId, woodAt(3), 2)).rejects.toThrow(refusal("revisionsPerDay"));
+      await expect(create(actor, woodAt(4))).rejects.toThrow(refusal("revisionsPerDay"));
+      // Returning to a board it holds writes nothing, so it spends nothing.
+      await expect(revise(actor, mapId, woodAt(1), 2)).resolves.toEqual({
+        mapId,
+        revision: 1,
+        written: false,
+      });
+      expect(await db.$count(mapRevisions, eq(mapRevisions.mapId, mapId))).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      await db.delete(maps).where(eq(maps.authorUserId, userId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+
+  it("lets one of two new maps sent at once take the last place", async () => {
+    serveAssets();
+    const { userId, actor } = await author("map-quota-race");
+    try {
+      await seedMaps(userId, MAP_QUOTA.maps - 1, { age: 30 * 24 * hour });
+
+      const results = await Promise.allSettled([
+        create(actor, woodAt(1)),
+        create(actor, woodAt(2)),
+        create(actor, woodAt(3)),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      for (const result of results) {
+        if (result.status === "rejected") expect(result.reason).toEqual(new Error(refusal("maps")));
+      }
+      expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
+    } finally {
+      vi.restoreAllMocks();
+      await db.delete(maps).where(eq(maps.authorUserId, userId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+
+  it("lets one of two revisions sent at once take the day's last write", async () => {
+    serveAssets();
+    const { userId, actor } = await author("map-quota-revision-race");
+    try {
+      const first = await create(actor, woodAt(1));
+      const second = await create(actor, woodAt(2));
+      await seedMaps(userId, 1, { age: hour, revisions: MAP_QUOTA.revisionsPerDay - 3 });
+
+      const results = await Promise.allSettled([
+        revise(actor, first.mapId, woodAt(3)),
+        revise(actor, second.mapId, woodAt(4)),
+      ]);
+
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      const rejected = results.find((result) => result.status === "rejected");
+      expect(rejected?.reason).toEqual(new Error(refusal("revisionsPerDay")));
+    } finally {
+      vi.restoreAllMocks();
+      await db.delete(maps).where(eq(maps.authorUserId, userId));
       await db.delete(user).where(eq(user.id, userId));
     }
   });

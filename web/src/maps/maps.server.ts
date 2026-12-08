@@ -25,6 +25,12 @@ import type {
   MapTag,
 } from "./schemas.ts";
 import { MAP_SAVE_REFUSALS } from "./schemas.ts";
+import {
+  MAP_QUOTA,
+  MAP_QUOTA_REASONS,
+  mapQuotaLimit,
+  type MapQuotaUsage,
+} from "#/content_quotas.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -141,33 +147,45 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       MAP_SAVE_REFUSALS.board + (cause instanceof Error ? cause.message : String(cause)),
     );
   }
-  const { document } = imported;
   const now = new Date();
   const author = await mapAuthorName(actor);
 
   if (request.mapId === undefined) {
     const mapId = generateMapId();
+    // Read before the pictures are drawn, so a refused save spends no render;
+    // the write below counts again, which is what holds against a race.
+    const refusal = await mapQuotaRefusal(actor.userId, true, now);
+    if (refusal) throw refusal;
     await storeMapRevisionContent(imported);
-    await db.batch([
-      db.insert(maps).values({
-        id: mapId,
-        name: request.name,
-        author,
-        authorUserId: actor.userId,
-        currentRevision: 1,
-        createdAt: now,
-        updatedAt: now,
-      }),
-      db.insert(mapRevisions).values(
-        revisionValues({
-          mapId,
-          revision: 1,
-          imported,
-          playerCount: document.metadata.player_count,
-          now,
-        }),
+    const [mapInsert] = await db.batch([
+      db.insert(maps).select(
+        db
+          .select({
+            id: sql<string>`${mapId}`.as("id"),
+            name: sql<string>`${request.name}`.as("name"),
+            author: sql<string>`${author}`.as("author"),
+            authorUserId: user.id,
+            currentRevision: sql<number>`1`.as("currentRevision"),
+            createdAt: sql<Date>`${sql.param(now, maps.createdAt)}`.as("createdAt"),
+            updatedAt: sql<Date>`${sql.param(now, maps.updatedAt)}`.as("updatedAt"),
+          })
+          .from(user)
+          .where(and(eq(user.id, actor.userId), mapQuotaRoom(actor.userId, true, now))),
+      ),
+      // Written from the map row, so it lands only when the map did.
+      db.insert(mapRevisions).select(
+        db
+          .select(revisionColumns(imported, 1, now))
+          .from(maps)
+          .where(eq(maps.id, mapId)),
       ),
     ]);
+    if (mapInsert.meta.changes !== 1) {
+      throw (
+        (await mapQuotaRefusal(actor.userId, true, now)) ??
+        new Error("the map could not be saved; try again")
+      );
+    }
     return { mapId, revision: 1, written: true };
   }
 
@@ -223,31 +241,22 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
     .where(eq(mapRevisions.mapId, request.mapId))
     .get();
   const revision = (latest?.revision ?? 0) + 1;
+  const refusal = await mapQuotaRefusal(actor.userId, false, now);
+  if (refusal) throw refusal;
   await storeMapRevisionContent(imported);
-  const [, updateResult] = await db.batch([
+  const [revisionInsert, updateResult] = await db.batch([
     db
       .insert(mapRevisions)
       .select(
         db
-          .select({
-            mapId: maps.id,
-            revision: sql<number>`${revision}`.as("revision"),
-            contentHash: sql<string>`${imported.contentHash}`.as("contentHash"),
-            width: sql<number>`${document.width}`.as("width"),
-            height: sql<number>`${document.height}`.as("height"),
-            playerCount: sql<number>`${document.metadata.player_count}`.as("playerCount"),
-            propertySignature: sql<string>`${imported.propertySignature}`.as("propertySignature"),
-            unitSignature: sql<string>`${imported.unitSignature}`.as("unitSignature"),
-            rank: sql<null>`NULL`.as("rank"),
-            createdAt: sql<Date>`${sql.param(now, mapRevisions.createdAt)}`.as("createdAt"),
-            lastSeenAt: sql<Date>`${sql.param(now, mapRevisions.lastSeenAt)}`.as("lastSeenAt"),
-          })
+          .select(revisionColumns(imported, revision, now))
           .from(maps)
           .where(
             and(
               eq(maps.id, request.mapId),
               eq(maps.currentRevision, request.expectedRevision),
               eq(maps.name, request.expectedName),
+              mapQuotaRoom(actor.userId, false, now),
             ),
           ),
       )
@@ -277,10 +286,85 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
   ]);
 
   if (updateResult.meta.changes !== 1) {
+    // The revision is refused for the quota or for a change since the editor
+    // opened. Only the quota is worth telling apart: it is not a conflict a
+    // reload would settle.
+    if (revisionInsert.meta.changes === 0) {
+      const raced = await mapQuotaRefusal(actor.userId, false, now);
+      if (raced) throw raced;
+    }
     throw new Error(MAP_SAVE_REFUSALS.changed);
   }
 
   return { mapId: request.mapId, revision, written: true };
+}
+
+/**
+ * The three counts the map quotas read, for one account as of `now`.
+ *
+ * Revisions are counted through the map that holds them, which counts the
+ * account's own writes: only a map's author writes its revisions.
+ */
+function mapQuotaCounts(userId: string, now: Date) {
+  const since = new Date(now.getTime() - MAP_QUOTA.windowMs);
+  return {
+    maps: sql<number>`(
+      SELECT count(*) FROM maps quota_map WHERE quota_map.authorUserId = ${userId}
+    )`,
+    newMapsToday: sql<number>`(
+      SELECT count(*) FROM maps quota_map
+      WHERE quota_map.authorUserId = ${userId}
+        AND quota_map.createdAt > ${sql.param(since, maps.createdAt)}
+    )`,
+    revisionsToday: sql<number>`(
+      SELECT count(*) FROM map_revisions quota_revision
+      INNER JOIN maps quota_map ON quota_map.id = quota_revision.mapId
+      WHERE quota_map.authorUserId = ${userId}
+        AND quota_revision.createdAt > ${sql.param(since, mapRevisions.createdAt)}
+    )`,
+  };
+}
+
+/**
+ * Whether the account has room for one more save, as a condition on a write.
+ *
+ * It sits in the write's own statement, so the count and the row it guards
+ * land in one transaction and two saves sent at once cannot both pass.
+ */
+function mapQuotaRoom(userId: string, isNewMap: boolean, now: Date) {
+  const counts = mapQuotaCounts(userId, now);
+  const revisions = sql`${counts.revisionsToday} < ${MAP_QUOTA.revisionsPerDay}`;
+  return isNewMap
+    ? and(
+        sql`${counts.maps} < ${MAP_QUOTA.maps}`,
+        sql`${counts.newMapsToday} < ${MAP_QUOTA.newMapsPerDay}`,
+        revisions,
+      )
+    : revisions;
+}
+
+async function mapQuotaUsage(userId: string, now: Date): Promise<MapQuotaUsage> {
+  const counts = mapQuotaCounts(userId, now);
+  const row = await db
+    .select({
+      maps: counts.maps.mapWith(Number),
+      newMapsToday: counts.newMapsToday.mapWith(Number),
+      revisionsToday: counts.revisionsToday.mapWith(Number),
+    })
+    .from(user)
+    .where(eq(user.id, userId))
+    .get();
+  return row ?? { maps: 0, newMapsToday: 0, revisionsToday: 0 };
+}
+
+/** The refusal for a save the account has no room for, or null when it fits. */
+async function mapQuotaRefusal(
+  userId: string,
+  isNewMap: boolean,
+  now: Date,
+): Promise<Error | null> {
+  const limit = mapQuotaLimit(await mapQuotaUsage(userId, now), isNewMap);
+  return limit === null ? null : new Error(MAP_SAVE_REFUSALS.limit + MAP_QUOTA_REASONS[limit]);
 }
 
 /**
@@ -300,31 +384,26 @@ async function mapAuthorName(actor: Actor): Promise<string> {
   return name && name.length > 0 ? name : "Unknown";
 }
 
-/** The row one revision is recorded as. */
-function revisionValues({
-  imported,
-  mapId,
-  now,
-  playerCount,
-  revision,
-}: {
-  imported: ImportedMapDocument;
-  mapId: string;
-  now: Date;
-  playerCount: number;
-  revision: number;
-}) {
+/**
+ * The row one revision is recorded as, selected from the map it belongs to.
+ *
+ * An insert built from a select fills the table's columns in declaration
+ * order, so every one of them is here and in that order.
+ */
+function revisionColumns(imported: ImportedMapDocument, revision: number, now: Date) {
+  const { document } = imported;
   return {
-    mapId,
-    revision,
-    contentHash: imported.contentHash,
-    width: imported.document.width,
-    height: imported.document.height,
-    playerCount,
-    propertySignature: imported.propertySignature,
-    unitSignature: imported.unitSignature,
-    createdAt: now,
-    lastSeenAt: now,
+    mapId: maps.id,
+    revision: sql<number>`${revision}`.as("revision"),
+    contentHash: sql<string>`${imported.contentHash}`.as("contentHash"),
+    width: sql<number>`${document.width}`.as("width"),
+    height: sql<number>`${document.height}`.as("height"),
+    playerCount: sql<number>`${document.metadata.player_count}`.as("playerCount"),
+    propertySignature: sql<string>`${imported.propertySignature}`.as("propertySignature"),
+    unitSignature: sql<string>`${imported.unitSignature}`.as("unitSignature"),
+    rank: sql<null>`NULL`.as("rank"),
+    createdAt: sql<Date>`${sql.param(now, mapRevisions.createdAt)}`.as("createdAt"),
+    lastSeenAt: sql<Date>`${sql.param(now, mapRevisions.lastSeenAt)}`.as("lastSeenAt"),
   };
 }
 
