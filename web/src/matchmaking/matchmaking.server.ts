@@ -116,6 +116,7 @@ export async function startSeek(
     .from(seeks)
     .where(and(eq(seeks.userId, userId), eq(seeks.pool, pool)))
     .get();
+  // Not a refusal: the row was just written, so its absence is the database's fault.
   if (!row) throw new Error("failed to save ranked seek");
 
   const season = await activeSeasonNumber(now);

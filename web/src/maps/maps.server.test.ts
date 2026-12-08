@@ -6,8 +6,16 @@ import { actorFromRole } from "#/auth/actor.ts";
 import { mapRevisions, maps, user } from "#/db/global.ts";
 import { MAP_CATALOG_PAGE_SIZE } from "./map_catalog.ts";
 import type { AwbrnMapDocument } from "./map_document.ts";
-import { listCatalogMaps, loadMapRevision, saveEditedMap } from "./maps.server.ts";
-import { MAP_SAVE_REFUSALS, mapSaveRequestSchema, type MapRank } from "./schemas.ts";
+import { pageSafeError } from "#/server_error_middleware.ts";
+import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
+import { saveFailure } from "./map_editor.ts";
+import { boardRefusal, listCatalogMaps, loadMapRevision, saveEditedMap } from "./maps.server.ts";
+import {
+  MAP_SAVE_REFUSALS,
+  mapSaveRequestSchema,
+  parseMapSaveRequest,
+  type MapRank,
+} from "./schemas.ts";
 
 const db = drizzle(env.DB);
 
@@ -298,6 +306,63 @@ describe("saving map drafts", () => {
       vi.restoreAllMocks();
       if (mapId) await db.delete(maps).where(eq(maps.id, mapId));
       await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+});
+
+describe("refusing a saved board", () => {
+  const request = new Request("https://awbrn.test/_serverFn/save");
+  const actor = actorFromRole("map-refusal", "user");
+
+  /** What the editor makes of a failure once the server function's guard has passed it on. */
+  function seenByEditor(error: unknown) {
+    return saveFailure(pageSafeError(error, request, "saveMapFn"));
+  }
+
+  it("tells the editor why the request schema turned the board down", () => {
+    const tiny = { ...draft(), width: 2, height: 2, terrain: [1, 1, 1, 1] };
+    let refusal: unknown;
+    try {
+      parseMapSaveRequest({ name: "Tiny", document: tiny });
+    } catch (error) {
+      refusal = error;
+    }
+
+    expect(seenByEditor(refusal)).toEqual({
+      kind: "refused",
+      reason: "a board is at least 5 tiles on a side",
+    });
+  });
+
+  it("tells the editor why the engine turned the board down", async () => {
+    const stranger = {
+      ...draft(),
+      units: [{ position: [0, 0], unit: "Zeppelin", faction: "OS", hp: 10 }],
+    };
+    const refusal = await saveEditedMap(
+      mapSaveRequestSchema.parse({ name: "Stranger", document: stranger }),
+      actor,
+    ).catch((error: unknown) => error);
+
+    expect(seenByEditor(refusal)).toEqual({
+      kind: "refused",
+      reason: "invalid map: unknown unit kind 'Zeppelin'",
+    });
+  });
+
+  it("keeps an engine crash from reading as a refused board, and logs it", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const crash = new WebAssembly.RuntimeError("unreachable");
+
+      expect(boardRefusal(crash)).toBeNull();
+      expect(boardRefusal(new Error("D1_ERROR: no such table: maps"))).toBeNull();
+      const shown = pageSafeError(crash, request, "saveMapFn");
+      expect(shown).toEqual(new Error(SERVER_FAILURE_MESSAGE));
+      expect(saveFailure(shown)).toEqual({ kind: "failed" });
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });

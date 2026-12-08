@@ -1,7 +1,7 @@
 import { isNotFound } from "@tanstack/react-router";
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { APIError } from "better-auth/api";
+import { isAPIError } from "better-auth/api";
 import { SERVER_FAILURE_MESSAGE, UserFacingError } from "#/user_facing_error.ts";
 
 /**
@@ -19,13 +19,15 @@ export function pageSafeError(error: unknown, request: Request, serverFn: string
     error instanceof UserFacingError ||
     error instanceof Response ||
     isNotFound(error) ||
-    (error instanceof APIError && error.statusCode < 500)
+    (isAPIError(error) && error.statusCode < 500)
   ) {
     return error;
   }
+  // The path and not the URL: a GET's input, such as a private lobby's join
+  // slug, rides in its query string.
   console.error(`Server function ${serverFn} failed:`, error, {
     method: request.method,
-    url: request.url,
+    path: new URL(request.url).pathname,
     ray: request.headers.get("cf-ray"),
   });
   return new Error(SERVER_FAILURE_MESSAGE);

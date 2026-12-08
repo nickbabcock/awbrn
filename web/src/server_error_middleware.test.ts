@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { notFound, redirect } from "@tanstack/react-router";
 import { APIError } from "better-auth/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getAuth } from "#/auth/auth.server.ts";
 import { listCatalogMaps } from "#/maps/maps.server.ts";
 import { requireFnRateLimit } from "#/rate_limit.ts";
 import { pageSafeError, serverErrorMiddleware } from "#/server_error_middleware.ts";
@@ -56,7 +57,7 @@ describe("pageSafeError", () => {
     expect(safe).not.toHaveProperty("cause");
     expect(logged).toHaveBeenCalledWith("Server function listMapsFn failed:", error, {
       method: "GET",
-      url: "https://awbrn.test/maps?rank=S",
+      path: "/maps",
       ray: "8f00000000000000-SJC",
     });
   });
@@ -90,12 +91,19 @@ describe("pageSafeError", () => {
     expect(shown(pageSafeError(failed, REQUEST, "fn"))).toBe(SERVER_FAILURE_MESSAGE);
   });
 
-  it("lets the auth library's refusals through and keeps its failures", () => {
+  it("lets the auth library's refusals through and keeps its failures", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const refused = new APIError("FORBIDDEN", { message: "You cannot change your own role" });
     const failed = new APIError("INTERNAL_SERVER_ERROR", { message: "D1_ERROR: no such table" });
+    // A body its endpoint library refuses before better-auth sees it, which
+    // throws that library's own error class rather than better-auth's.
+    const malformed = await getAuth()
+      .api.signInEmail({ body: { email: 7 } as never })
+      .catch((error: unknown) => error);
 
     expect(pageSafeError(refused, REQUEST, "fn")).toBe(refused);
+    expect(malformed).not.toBeInstanceOf(APIError);
+    expect(pageSafeError(malformed, REQUEST, "fn")).toBe(malformed);
     expect(shown(pageSafeError(failed, REQUEST, "fn"))).toBe(SERVER_FAILURE_MESSAGE);
   });
 
@@ -135,6 +143,34 @@ describe("serverErrorMiddleware", () => {
     await expect(run(error)).rejects.toThrow(new Error(SERVER_FAILURE_MESSAGE));
     await expect(run(refusal)).rejects.toBe(refusal);
     expect(logged).toHaveBeenCalledOnce();
-    expect(logged.mock.calls[0]?.[2]).toMatchObject({ url: REQUEST.url });
+    expect(logged.mock.calls[0]?.[2]).toMatchObject({ path: "/maps" });
+  });
+});
+
+describe("server code", () => {
+  // Read as text: what is checked is how the code is written.
+  const sources = import.meta.glob<string>(["./**/*.functions.ts", "./**/*.server.ts"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+
+  it("builds no plain Error without saying it is not a refusal", () => {
+    // A plain Error reaches the page as SERVER_FAILURE_MESSAGE, so one that
+    // was meant for the player is lost without a sound. Each must be a
+    // choice: a UserFacingError or resultError for the player, or a
+    // "Not a refusal:" comment on the line above for the server's own.
+    expect(Object.keys(sources)).toContain("./maps/maps.server.ts");
+    expect(Object.keys(sources)).toContain("./matches/matches.functions.ts");
+
+    const unmarked = Object.entries(sources).flatMap(([file, text]) => {
+      const lines = text.split("\n");
+      return lines.flatMap((line, index) =>
+        /\bnew Error\(/.test(line) && !/\/\/ Not a refusal:/.test(lines[index - 1] ?? "")
+          ? [`${file}:${index + 1}: ${line.trim()}`]
+          : [],
+      );
+    });
+    expect(unmarked).toEqual([]);
   });
 });
