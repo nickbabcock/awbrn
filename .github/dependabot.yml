@@ -1,0 +1,29 @@
+# Weekly update PRs, one per ecosystem. The cooldown matches the one-day
+# minimumReleaseAge in pnpm-workspace.yaml.
+version: 2
+updates:
+- package-ecosystem: cargo
+  directory: /
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 1
+  groups:
+    cargo:
+      patterns: ['*']
+- package-ecosystem: npm
+  directory: /
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 1
+  groups:
+    npm:
+      patterns: ['*']
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly
+  groups:
+    github-actions:
+      patterns: ['*']
