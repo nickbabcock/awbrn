@@ -192,10 +192,12 @@ export async function saveEditedMap(request: MapSaveRequest, actor: Actor): Prom
       ),
     ]);
     if (mapInsert.meta.changes !== 1) {
-      throw (
-        (await mapQuotaRefusal(actor.userId, true, now)) ??
-        new UserFacingError("the map could not be saved; try again")
-      );
+      const raced = await mapQuotaRefusal(actor.userId, true, now);
+      if (raced) throw raced;
+      // The write did not land for a reason the server cannot name, so it is
+      // logged, and the editor offers another try.
+      // Not a refusal: the server's own failure.
+      throw new Error("the map could not be saved; try again");
     }
     return { mapId, revision: 1, written: true };
   }

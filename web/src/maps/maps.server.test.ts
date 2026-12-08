@@ -494,11 +494,12 @@ describe("map quotas", () => {
     }
   });
 
-  it("asks for another try when a new map is not written for any other reason", async () => {
+  it("logs a new map not written for any other reason, and the editor offers a retry", async () => {
     serveAssets();
     // An account with no row: the write selects its map from the account, so
     // nothing lands, and the account holds no maps to be over its quota.
     const actor = actorFromRole(`map-quota-gone-${crypto.randomUUID()}`, "user");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const failed = await create(actor, woodAt(5)).catch((error: unknown) => error);
       const shown = pageSafeError(
@@ -506,7 +507,13 @@ describe("map quotas", () => {
         new Request("https://awbrn.test/_serverFn/save"),
         "saveMapFn",
       );
-      expect(shown).toEqual(new UserFacingError("the map could not be saved; try again"));
+      expect(shown).toEqual(new Error(SERVER_FAILURE_MESSAGE));
+      expect(logged).toHaveBeenCalledWith(
+        "Server function saveMapFn failed:",
+        new Error("the map could not be saved; try again"),
+        expect.anything(),
+      );
+      expect(saveFailure(shown)).toEqual({ kind: "failed" });
     } finally {
       vi.restoreAllMocks();
     }
