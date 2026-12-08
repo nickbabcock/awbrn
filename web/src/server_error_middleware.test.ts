@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { notFound, redirect } from "@tanstack/react-router";
+import { APIError } from "better-auth/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listCatalogMaps } from "#/maps/maps.server.ts";
 import { requireFnRateLimit } from "#/rate_limit.ts";
@@ -86,6 +87,15 @@ describe("pageSafeError", () => {
     const failed = resultError({ message: "D1_ERROR: no such table: matches", httpStatus: 502 });
 
     expect(shown(pageSafeError(refused, REQUEST, "fn"))).toBe("match not found");
+    expect(shown(pageSafeError(failed, REQUEST, "fn"))).toBe(SERVER_FAILURE_MESSAGE);
+  });
+
+  it("lets the auth library's refusals through and keeps its failures", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const refused = new APIError("FORBIDDEN", { message: "You cannot change your own role" });
+    const failed = new APIError("INTERNAL_SERVER_ERROR", { message: "D1_ERROR: no such table" });
+
+    expect(pageSafeError(refused, REQUEST, "fn")).toBe(refused);
     expect(shown(pageSafeError(failed, REQUEST, "fn"))).toBe(SERVER_FAILURE_MESSAGE);
   });
 
