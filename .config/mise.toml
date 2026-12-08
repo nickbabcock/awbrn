@@ -174,6 +174,8 @@ run = [
     # Bevy's logging feature: the engine crates must name the tracing log
     # macros, as the browser builds have none in Bevy's prelude.
     "cargo clippy -p awbrn-bevy -p awbrn-client -p awbrn-wasm --all-targets --all-features -- -D warnings",
+    # The Pixi engine's build, for its Wasm-only code.
+    "cargo clippy -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list --all-targets -- -D warnings",
     "pnpm run lint --deny-warnings"
 ]
 

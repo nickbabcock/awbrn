@@ -9,9 +9,9 @@
 //! through, the same way. The subscriber is the one the server's Worker logs
 //! through, from `awbrn-console-log`.
 
-use awbrn_console_log::TargetFilter;
 #[cfg(target_arch = "wasm32")]
-use awbrn_console_log::{Config, LogOutput, LogSubscriber, Logger};
+use awbrn_console_log::Logger;
+use awbrn_console_log::{Config, LogOutput, LogSubscriber, TargetFilter};
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
 
@@ -142,7 +142,6 @@ impl LogOutput for ConsoleOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use awbrn_console_log::{Config, LogOutput, LogSubscriber};
     use bevy_log::tracing_subscriber::filter::EnvFilter;
     use bevy_log::tracing_subscriber::layer::{Context, Layer, SubscriberExt};
     use bevy_log::tracing_subscriber::registry::Registry;
