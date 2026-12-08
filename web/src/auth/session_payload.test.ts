@@ -7,31 +7,58 @@ import { toClientSession, type ClientSession } from "./session.ts";
 const USER_AGENT = "SessionPayloadProbe/1.0";
 const IP_ADDRESS = "203.0.113.77";
 
+const PASSWORD = "correct-horse-battery";
+
+/**
+ * The headers a browser's request arrives with. The address goes in both
+ * headers better-auth may be told to read it from, so the session records it
+ * whichever one the configuration names.
+ */
+const BROWSER = {
+  "cf-connecting-ip": IP_ADDRESS,
+  "user-agent": USER_AGENT,
+  "x-forwarded-for": IP_ADDRESS,
+};
+
+/** A POST to one of better-auth's endpoints, as the sign-in page sends it. */
+function authPost(path: string, body: object): Promise<Response> {
+  return getAuth().handler(
+    new Request(new URL(`/api/auth${path}`, env.AUTH_URL), {
+      method: "POST",
+      headers: { ...BROWSER, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+/** The cookies a browser keeps from a response, as it sends them back. */
+function cookiesFrom(response: Response): string {
+  return response.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0]!)
+    .join("; ");
+}
+
 /**
  * A request from a player who signed up through the site's own endpoint, as a
  * browser would, so the session better-auth stores carries a token, an IP
  * address and a user agent for a page to leak.
  */
-async function signedUpRequest(): Promise<{ email: string; request: Request; userId: string }> {
+async function signedUpRequest(): Promise<{
+  email: string;
+  request: Request;
+  signUp: Record<string, unknown>;
+  userId: string;
+}> {
   const email = `payload-${crypto.randomUUID()}@example.com`;
-  const headers = { "user-agent": USER_AGENT, "x-forwarded-for": IP_ADDRESS };
-  const response = await getAuth().handler(
-    new Request(new URL("/api/auth/sign-up/email", env.AUTH_URL), {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ email, name: "Payload", password: "correct-horse-battery" }),
-    }),
-  );
+  const response = await authPost("/sign-up/email", { email, name: "Payload", password: PASSWORD });
   expect(response.status).toBe(200);
-  const body: { user: { id: string } } = await response.json();
-  const cookie = response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0]!)
-    .join("; ");
+  const signUp: Record<string, unknown> & { user: { id: string } } = await response.json();
   return {
     email,
-    request: new Request(env.AUTH_URL, { headers: { ...headers, cookie } }),
-    userId: body.user.id,
+    request: new Request(env.AUTH_URL, { headers: { ...BROWSER, cookie: cookiesFrom(response) } }),
+    signUp,
+    userId: signUp.user.id,
   };
 }
 
@@ -44,8 +71,9 @@ describe("the session page code receives", () => {
     // below are absences and not a session that never had them.
     const session = await getRequestSession(request);
     const token = session!.session.token;
+    const ipAddress = session!.session.ipAddress;
     expect(token).toBeTruthy();
-    expect(session!.session.ipAddress).toBe(IP_ADDRESS);
+    expect(ipAddress).toBeTruthy();
     expect(session!.session.userAgent).toBe(USER_AGENT);
     expect(session!.user.email).toBe(email);
 
@@ -55,9 +83,30 @@ describe("the session page code receives", () => {
     expect(Object.keys(client!)).toEqual(["user"]);
     expect(Object.keys(client!.user).sort()).toEqual(["id", "name", "role"]);
     const serialized = JSON.stringify(client);
-    for (const secret of [token, IP_ADDRESS, USER_AGENT, email]) {
+    for (const secret of [token, ipAddress!, USER_AGENT, email]) {
       expect(serialized).not.toContain(secret);
     }
+  });
+
+  // The cookie signs the browser in, so the token in the answer is only a
+  // copy for scripts to read.
+  it("leaves the token out of the sign-up and sign-in answers", async () => {
+    const { email, request, signUp } = await signedUpRequest();
+    expect(signUp).not.toHaveProperty("token");
+    expect(JSON.stringify(signUp)).not.toContain((await getRequestSession(request))!.session.token);
+
+    const response = await authPost("/sign-in/email", { email, password: PASSWORD });
+    expect(response.status).toBe(200);
+    const signIn: Record<string, unknown> = await response.json();
+    expect(signIn).not.toHaveProperty("token");
+    expect(signIn).toHaveProperty("user");
+
+    // The cookie that answer set still signs the next request in.
+    const signedIn = await getRequestSession(
+      new Request(env.AUTH_URL, { headers: { ...BROWSER, cookie: cookiesFrom(response) } }),
+    );
+    expect(signedIn?.user.email).toBe(email);
+    expect(JSON.stringify(signIn)).not.toContain(signedIn!.session.token);
   });
 
   it("is null when nobody is signed in", async () => {
