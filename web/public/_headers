@@ -10,7 +10,7 @@
 # Everything Vite emits under /assets/ is named after a hash of its content,
 # so a file there never changes and a browser need not ask again: a new build
 # names its changed files anew, and its pages ask for those.
-# The files at the root (sw.js, favicon.svg, icon-192.png, inf.png) keep their
-# names across builds, so they are left to revalidate.
+# The files at the root (sw.js and the icons) keep their names across builds,
+# so they are left to revalidate.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
