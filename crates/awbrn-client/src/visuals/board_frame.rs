@@ -187,6 +187,9 @@ fn place_board_frame(
                     } else {
                         Visibility::Hidden
                     },
+                    // Gone with the backdrop it frames when no board
+                    // follows; the next board spawns it again.
+                    DespawnOnEnter(AppState::Menu),
                 ));
             }
             return;
