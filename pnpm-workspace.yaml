@@ -18,4 +18,4 @@ allowBuilds:
 # GHSA-37g9-w4hg-h9qr fix (8.23.0). Both only run in the local dev server and
 # tests. Drop this once they pin a fixed ws.
 overrides:
-  'ws@<8.23.0': ^8.23.0
+  'ws@>=8.0.0 <8.23.0': ^8.23.0

@@ -181,7 +181,7 @@ catalogs:
       version: 7.0.2
 
 overrides:
-  ws@<8.23.0: ^8.23.0
+  ws@>=8.0.0 <8.23.0: ^8.23.0
 
 importers:
 
