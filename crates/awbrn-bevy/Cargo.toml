@@ -6,16 +6,24 @@ edition = "2024"
 [lints]
 workspace = true
 
+[features]
+# Capture and restore the semantic world (see `snapshot`) through Bevy's world
+# serialization, for tests. The browser engines leave it out: it brings a
+# scene plugin they never use, about 0.4 MB of Wasm.
+snapshot = ["bevy/bevy_world_serialization"]
+
 [dependencies]
 awbrn-map = { path = "../awbrn-map", features = ["bevy"] }
 awbrn-types = { path = "../awbrn-types", features = ["bevy"] }
 awvm = { path = "../awvm" }
-bevy = { workspace = true, features = ["std", "bevy_log", "bevy_world_serialization"] }
+bevy = { workspace = true, features = ["std", "bevy_log"] }
 indexmap.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# The crate's own tests cover the snapshot.
+awbrn-bevy = { path = ".", features = ["snapshot"] }
 insta.workspace = true
 serde_json.workspace = true
