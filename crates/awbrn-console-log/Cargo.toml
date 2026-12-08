@@ -1,0 +1,18 @@
+[package]
+name = "awbrn-console-log"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[features]
+# Writes records of the `log` crate the way the subscriber writes events.
+log = ["dep:log"]
+
+[dependencies]
+log = { workspace = true, optional = true }
+tracing.workspace = true
+
+[dev-dependencies]
+awbrn-console-log = { path = ".", features = ["log"] }

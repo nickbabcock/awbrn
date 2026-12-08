@@ -482,6 +482,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "awbrn-console-log"
+version = "0.1.0"
+dependencies = [
+ "awbrn-console-log",
+ "log",
+ "tracing",
+]
+
+[[package]]
 name = "awbrn-content"
 version = "0.1.0"
 dependencies = [
@@ -565,6 +574,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "awbrn-ai",
+ "awbrn-console-log",
  "awbrn-game",
  "awbrn-image",
  "awbrn-map",
@@ -597,6 +607,7 @@ name = "awbrn-wasm"
 version = "0.1.0"
 dependencies = [
  "awbrn-client",
+ "awbrn-console-log",
  "awbrn-content",
  "awbrn-game",
  "awbrn-image",

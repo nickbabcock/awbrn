@@ -26,6 +26,7 @@ draw-list = []
 
 [dependencies]
 awbrn-client = { path = "../awbrn-client" }
+awbrn-console-log = { path = "../awbrn-console-log", features = ["log"] }
 awbrn-content = { path = "../awbrn-content" }
 awbrn-game = { path = "../awbrn-game" }
 awbrn-image = { path = "../awbrn-image", default-features = false }

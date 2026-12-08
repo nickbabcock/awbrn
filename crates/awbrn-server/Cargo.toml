@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 awbrn-ai = { path = "../awbrn-ai" }
+awbrn-console-log = { path = "../awbrn-console-log" }
 awbrn-game = { path = "../awbrn-game", features = ["typescript"] }
 awbrn-image = { path = "../awbrn-image" }
 awbrn-map = { path = "../awbrn-map" }
