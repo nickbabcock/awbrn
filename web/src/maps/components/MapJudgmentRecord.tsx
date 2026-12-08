@@ -35,7 +35,7 @@ import { Sheet, SheetBody, SheetHead } from "#/ui/Sheet.tsx";
 const RECORD_LIMIT = 10;
 
 export function MapJudgmentRecord({ actor, map }: { actor: Actor | null; map: MapCatalogEntry }) {
-  const mayRead = actor?.can({ user: ["list"] }) ?? false;
+  const mayRead = actor?.can({ moderation: ["read-log"] }) ?? false;
 
   const queries = useQueries({
     queries: [

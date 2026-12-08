@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ROLE, isRoleName, ROLE_NAMES, roleAllows } from "./access.ts";
+import { DEFAULT_ROLE, isRoleName, outranks, ROLE_NAMES, roleAllows, roleRank } from "./access.ts";
 
 describe("roleAllows", () => {
   it("gives a player what every signed-in player holds", () => {
@@ -15,6 +15,7 @@ describe("roleAllows", () => {
     expect(roleAllows("user", { map: ["edit-any"] })).toBe(false);
     expect(roleAllows("user", { match: ["void"] })).toBe(false);
     expect(roleAllows("user", { user: ["ban"] })).toBe(false);
+    expect(roleAllows("user", { moderation: ["read-log"] })).toBe(false);
   });
 
   it("reads an empty column as the default role", () => {
@@ -28,7 +29,15 @@ describe("roleAllows", () => {
     expect(roleAllows("moderator", { map: ["rank"] })).toBe(true);
     expect(roleAllows("moderator", { map: ["edit-any"] })).toBe(true);
     expect(roleAllows("moderator", { match: ["void", "view-any"] })).toBe(true);
-    expect(roleAllows("moderator", { user: ["ban", "list"] })).toBe(true);
+    expect(roleAllows("moderator", { user: ["ban"] })).toBe(true);
+    expect(roleAllows("moderator", { moderation: ["read-log"] })).toBe(true);
+  });
+
+  it("keeps emails, IPs and session tokens away from a moderator", () => {
+    expect(roleAllows("moderator", { user: ["list"] })).toBe(false);
+    expect(roleAllows("moderator", { user: ["get"] })).toBe(false);
+    expect(roleAllows("moderator", { session: ["list"] })).toBe(false);
+    expect(roleAllows("moderator", { session: ["revoke"] })).toBe(false);
   });
 
   it("stops a moderator short of the rest of the admin plugin", () => {
@@ -41,6 +50,7 @@ describe("roleAllows", () => {
     expect(roleAllows("admin", { map: ["rank"] })).toBe(true);
     expect(roleAllows("admin", { match: ["void"] })).toBe(true);
     expect(roleAllows("admin", { user: ["set-role"] })).toBe(true);
+    expect(roleAllows("admin", { moderation: ["read-log"] })).toBe(true);
   });
 
   it("wants every action in the set, not one of them", () => {
@@ -63,5 +73,35 @@ describe("isRoleName", () => {
   it("takes every name the vocabulary holds and nothing else", () => {
     for (const name of ROLE_NAMES) expect(isRoleName(name)).toBe(true);
     expect(isRoleName("root")).toBe(false);
+  });
+});
+
+describe("outranks", () => {
+  it("puts a moderator over players and an admin over moderators", () => {
+    expect(outranks("moderator", "user")).toBe(true);
+    expect(outranks("moderator", null)).toBe(true);
+    expect(outranks("admin", "moderator")).toBe(true);
+    expect(outranks("admin", "user")).toBe(true);
+  });
+
+  it("puts nobody over their own rank or above it", () => {
+    for (const role of ROLE_NAMES) expect(outranks(role, role)).toBe(false);
+    expect(outranks("moderator", "admin")).toBe(false);
+    expect(outranks("user", "user")).toBe(false);
+    expect(outranks("user", "moderator")).toBe(false);
+  });
+
+  it("ranks a column that holds more than one role by the highest", () => {
+    expect(roleRank("user,moderator")).toBe(roleRank("moderator"));
+    expect(roleRank("moderator, admin")).toBe(roleRank("admin"));
+    expect(outranks("moderator", "user,moderator")).toBe(false);
+    expect(outranks("user, admin", "moderator")).toBe(true);
+  });
+
+  it("ranks a role outside the vocabulary with players", () => {
+    expect(roleRank("owner")).toBe(roleRank("user"));
+    expect(roleRank("")).toBe(roleRank("user"));
+    expect(outranks("owner", "user")).toBe(false);
+    expect(outranks("moderator", "owner")).toBe(true);
   });
 });
