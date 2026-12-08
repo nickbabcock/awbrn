@@ -164,7 +164,7 @@ pub fn setup(players: usize, fog: bool) -> GameSetup {
             })
             .collect(),
         fog_enabled: fog,
-        rng_seed: 0x5eed,
+        rng_seed: awbrn_game::MatchSeed::from_u64(0x5eed),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     }

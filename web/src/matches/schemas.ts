@@ -433,6 +433,9 @@ export const matchSetupPlayerSchema = z.object({
   coId: z.number().int(),
 });
 
+/** How a match's secret seed is stored: 64 lowercase hexadecimal digits. */
+export const MATCH_RNG_SEED_PATTERN = /^[0-9a-f]{64}$/;
+
 export const matchSetupSchema = z.object({
   matchId: matchIdSchema,
   mapId: z.string().length(MAP_ID_LENGTH),
@@ -447,6 +450,14 @@ export const matchSetupSchema = z.object({
   pool: rankedPoolSchema.nullable().default(null),
   season: z.number().int().positive().nullable().default(null),
   clock: matchClockSchema,
+  /**
+   * The match's secret, which every roll of its luck comes from: 32 bytes the
+   * match host makes as it starts the match (see `match_seed.ts`). It stays
+   * with the match's own log. Nothing sends it to a seat or a watcher, and
+   * the replay archive is written without it. Absent only from a match
+   * started before matches had one, which is given one when it is next read.
+   */
+  rngSeed: z.string().regex(MATCH_RNG_SEED_PATTERN).optional(),
 });
 
 export type MatchSetupPlayer = z.infer<typeof matchSetupPlayerSchema>;

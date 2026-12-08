@@ -40,7 +40,7 @@ fn contested_setup() -> GameSetup {
             },
         ],
         fog_enabled: false,
-        rng_seed: 0x5eed,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0x5eed),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
@@ -125,7 +125,7 @@ fn a_played_match_replays_from_its_own_log() {
                 &mut events,
                 player,
                 profile.id,
-                profile.turn_seed(setup.rng_seed, slot, day),
+                profile.turn_seed(setup.rng_seed.ai_seed(), slot, day),
             );
         }
     }
@@ -165,7 +165,7 @@ fn the_hard_seat_plays_sami_with_a_new_agent_each_turn() {
                 &mut events,
                 player,
                 current.id,
-                current.turn_seed(setup.rng_seed, slot, day),
+                current.turn_seed(setup.rng_seed.ai_seed(), slot, day),
             );
             assert_eq!(played.last(), Some(&GameCommand::EndTurn));
         }

@@ -3989,7 +3989,7 @@ fn five_seats(teams: [u8; 5]) -> (State, Vec<PlayerIdx>) {
             })
             .collect(),
         fog_enabled: false,
-        rng_seed: 1,
+        rng_seed: awbrn_game::MatchSeed::from_u64(1),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };

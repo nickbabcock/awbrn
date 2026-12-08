@@ -19,7 +19,7 @@ const MAP: &str = include_str!("../../../assets/maps/61748.json");
 
 /// The 64-bit FNV-1a hash of the played events as compact JSON with sorted
 /// keys. `web/src/matches/ai_parity.test.ts` pins it too: change both together.
-const DIGEST: &str = "98488491ef8f823d";
+const DIGEST: &str = "3894b2f6e0a56f2b";
 
 /// Turns played, both seats counted.
 const TURNS: usize = 16;
@@ -44,14 +44,14 @@ fn setup() -> GameSetup {
         map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
         players,
         fog_enabled: false,
-        rng_seed: RNG_SEED,
+        rng_seed: awbrn_server::MatchSeed::from_u64(RNG_SEED),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     }
 }
 
 /// Play the turns as `WasmMatch::run_ai_turn` plays them: the shared turn,
-/// seeded from the match seed, the slot and the day.
+/// seeded from the seats' seed the match's secret gives, the slot and the day.
 fn play() -> Vec<StoredActionEvent> {
     let hard = profile_for_tier(AiTier::Hard);
     let mut server = GameServer::new(setup()).expect("the setup is valid");
@@ -60,7 +60,11 @@ fn play() -> Vec<StoredActionEvent> {
         let Some(player) = server.active_player() else {
             break;
         };
-        let seed = hard.turn_seed(RNG_SEED, usize::from(player.0), server.state().turn.day);
+        let seed = hard.turn_seed(
+            awbrn_server::MatchSeed::from_u64(RNG_SEED).ai_seed(),
+            usize::from(player.0),
+            server.state().turn.day,
+        );
         events.extend(play_ai_turn(&mut server, player, hard, seed));
     }
     events

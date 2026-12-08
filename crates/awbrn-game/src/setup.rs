@@ -13,6 +13,7 @@ use awbrn_types::{Co, PlayerFaction};
 use awvm::ruleset::UnitKind;
 
 use crate::AwbrnMap;
+use crate::MatchSeed;
 
 /// Configuration for a single player joining a game.
 #[derive(Debug, Clone)]
@@ -30,7 +31,10 @@ pub struct GameSetup {
     pub map: AwbrnMap,
     pub players: Vec<PlayerSetup>,
     pub fog_enabled: bool,
-    pub rng_seed: u64,
+    /// The match's secret, which every roll of its luck comes from. A match
+    /// people play is keyed by random bytes the host makes and never shows
+    /// a seat.
+    pub rng_seed: MatchSeed,
     /// Unit kinds nobody may build.
     pub unit_bans: Vec<UnitKind>,
     /// Unit kinds a player may build only while they own a Lab.

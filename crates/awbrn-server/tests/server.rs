@@ -223,7 +223,7 @@ fn two_player_setup(width: u8, height: u8) -> GameSetup {
             },
         ],
         fog_enabled: false,
-        rng_seed: 0,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     }
@@ -346,7 +346,7 @@ fn allied_player_setup(width: u8, height: u8) -> GameSetup {
             },
         ],
         fog_enabled: false,
-        rng_seed: 0,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     }
@@ -381,7 +381,7 @@ fn state_conversion_rejects_empty_player_setup() {
         map: AwbrnMap::new(Dimensions::new(5, 5), GraphicalTerrain::Plain),
         players: Vec::new(),
         fog_enabled: false,
-        rng_seed: 0,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
@@ -409,7 +409,7 @@ fn state_conversion_rejects_more_than_255_players() {
             256
         ],
         fog_enabled: false,
-        rng_seed: 0,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
@@ -1201,7 +1201,7 @@ fn allied_units_are_friendly_to_each_seat_of_the_team() {
             },
         ],
         fog_enabled: false,
-        rng_seed: 0,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     })
@@ -1419,7 +1419,6 @@ fn attack_reduces_hp_without_killing() {
             awvm::random::RandomToken::CombatBadLuck(_),
         ]
     ));
-    assert_eq!(server.recorded_random(), server.last_random());
 }
 
 #[test]
@@ -2854,7 +2853,11 @@ fn a_rout_records_a_win_and_a_loss() {
 /// Replaying stored events restores seat exit causes.
 #[test]
 fn a_replayed_match_recovers_its_result() {
-    let setup = replay_combat_setup();
+    let mut setup = replay_combat_setup();
+    // The Infantry stands on its base, so the Mega Tank routs it only on a
+    // good roll; this key rolls one. Before matches had keys of their own,
+    // every first attack rolled the highest good luck there is.
+    setup.rng_seed = awbrn_server::MatchSeed::from_u64(3);
     let mut server = GameServer::new(setup.clone()).unwrap();
     let mut events = Vec::new();
 

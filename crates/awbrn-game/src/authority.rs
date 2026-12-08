@@ -17,17 +17,25 @@ use awvm::transition::{
 use crate::command::{GameCommand, PostMoveAction};
 use crate::error::CommandError;
 use crate::player::PlayerId as ServerPlayerId;
+use crate::seed::{GameRng, MatchSeed};
 use crate::unit_id::ServerUnitId;
 use crate::{GameSetup, SetupError, faction_players, state_from_setup};
 
-/// Cloning an authority copies the whole position, including the recording of
-/// the entropy it has drawn. A clone therefore plays on exactly as the
-/// original would, which is what lets a caller keep a position it can come
-/// back to instead of replaying a match from its first action.
+/// Cloning an authority copies the whole position, including how many actions
+/// it has accepted, which is where the next action's entropy comes from. A
+/// clone therefore plays on exactly as the original would, which is what lets
+/// a caller keep a position it can come back to instead of replaying a match
+/// from its first action.
 #[derive(Clone, Debug)]
 pub struct Authority {
     state: State,
-    entropy: Recording<GameRng>,
+    /// The match's secret. Each accepted action draws from its own stream
+    /// under it, numbered by [`Self::accepted`].
+    seed: MatchSeed,
+    /// Actions accepted so far, live or read back from the log. A rejected
+    /// command does not count, so the action that is accepted after it draws
+    /// what it would have drawn had the rejected one never been sent.
+    accepted: u64,
     last_random: Vec<RandomToken>,
     faction_players: HashMap<PlayerFaction, PlayerId>,
     player_factions: Vec<PlayerFaction>,
@@ -67,7 +75,8 @@ impl Authority {
         let faction_players = faction_players(setup);
         Ok(Self {
             state: state_from_setup(setup)?,
-            entropy: Recording::new(GameRng::from_seed(setup.rng_seed)),
+            seed: setup.rng_seed,
+            accepted: 0,
             last_random: Vec::new(),
             faction_players,
             player_factions: setup.players.iter().map(|player| player.faction).collect(),
@@ -80,23 +89,21 @@ impl Authority {
         player: ServerPlayerId,
         command: &GameCommand,
     ) -> Result<AcceptedTransition, CommandError> {
+        let mut entropy = Recording::new(GameRng::for_action(self.seed, self.accepted));
         if let Some(cause) = withdrawal(command) {
-            let tape_start = self.entropy.tokens().len();
             let leaving = player_id(player);
-            let outcome = withdraw_with(&self.state, &leaving, cause, &mut self.entropy);
+            let outcome = withdraw_with(&self.state, &leaving, cause, &mut entropy);
             let transition = self.accept(outcome, &leaving)?;
-            self.last_random = self.entropy.tokens()[tape_start..].to_vec();
+            self.took(entropy.into_parts().1);
             return Ok(transition);
         }
         let commands = commands(player, command, &self.state)?;
-        let tape_start = self.entropy.tokens().len();
-        let entropy_before = self.entropy.clone();
         let mut prior = None;
         let mut events = Vec::new();
 
         for command in commands {
             let context = command.clone();
-            match execute_with(&self.state, command, &mut self.entropy) {
+            match execute_with(&self.state, command, &mut entropy) {
                 Ok(ExecuteOutcome::Accepted(execution)) => {
                     let previous = std::mem::replace(&mut self.state, execution.state);
                     prior.get_or_insert(previous);
@@ -106,20 +113,18 @@ impl Authority {
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
-                    self.entropy = entropy_before;
                     return Err(command_error(&context, violation));
                 }
                 Err(error) => {
                     if let Some(prior) = prior {
                         self.state = prior;
                     }
-                    self.entropy = entropy_before;
                     return Err(execute_error(error));
                 }
             }
         }
 
-        self.last_random = self.entropy.tokens()[tape_start..].to_vec();
+        self.took(entropy.into_parts().1);
         Ok(AcceptedTransition {
             prior: prior.expect("every server command lowers to at least one AWVM command"),
             events,
@@ -150,7 +155,7 @@ impl Authority {
                 });
             }
             let transition = self.accept(outcome, &leaving)?;
-            self.last_random = random.to_vec();
+            self.took(random.to_vec());
             return Ok(transition);
         }
         let commands = commands(player, command, &self.state)?;
@@ -190,11 +195,21 @@ impl Authority {
                 ),
             });
         }
-        self.last_random = random.to_vec();
+        self.took(random.to_vec());
         Ok(AcceptedTransition {
             prior: prior.expect("every server command lowers to at least one AWVM command"),
             events,
         })
+    }
+
+    /// Count an action accepted, live or from the log, and keep what it drew.
+    ///
+    /// A recorded action counts the same as a live one, though it draws
+    /// nothing, so a match rebuilt from its log hands its next action the
+    /// stream the match it rebuilds would have.
+    fn took(&mut self, random: Vec<RandomToken>) {
+        self.accepted += 1;
+        self.last_random = random;
     }
 
     /// Take the outcome of a host-decided exit, and keep the state it left.
@@ -262,10 +277,6 @@ impl Authority {
             .checked_add(1)
             .expect("server unit id exceeds AWVM's identifier domain");
         self.state.next_unit_id = Some(self.state.next_unit_id.unwrap_or(1).max(next));
-    }
-
-    pub fn random_tokens(&self) -> &[RandomToken] {
-        self.entropy.tokens()
     }
 
     pub fn last_random_tokens(&self) -> &[RandomToken] {
@@ -525,78 +536,6 @@ fn command_unit_id(id: u64) -> Result<UnitId, CommandError> {
         })
 }
 
-/// The entropy an authority draws from.
-///
-/// A seed gives one tape, and the tape is what a replay repeats.
-#[derive(Clone, Debug)]
-pub struct GameRng {
-    state: u64,
-}
-
-impl GameRng {
-    pub fn from_seed(seed: u64) -> Self {
-        Self {
-            state: if seed == 0 {
-                0x9e37_79b9_7f4a_7c15
-            } else {
-                seed
-            },
-        }
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.state ^= self.state << 13;
-        self.state ^= self.state >> 7;
-        self.state ^= self.state << 17;
-        self.state
-    }
-
-    /// Returns a uniformly distributed value in `0..range`.
-    ///
-    /// Samples again when a draw falls in the tail that the modulus would
-    /// count twice, which keeps each value equally likely.
-    fn below(&mut self, range: u64) -> u64 {
-        let max_usable = u64::MAX - (u64::MAX % range);
-
-        loop {
-            let sample = self.next_u64();
-            if sample < max_usable {
-                return sample % range;
-            }
-        }
-    }
-
-    /// Returns a uniformly distributed value in `0..=max`.
-    pub fn roll(&mut self, max: u8) -> u8 {
-        if max == 0 {
-            return 0;
-        }
-
-        self.below(u64::from(max) + 1) as u8
-    }
-}
-
-impl awvm::random::Entropy for GameRng {
-    fn luck(
-        &mut self,
-        _polarity: awvm::random::Luck,
-        domain: awvm::commander::Domain,
-    ) -> Result<i64, awvm::random::RandomError> {
-        let width = u64::try_from(domain.maximum - domain.minimum)
-            .expect("commander luck domains are ordered");
-        let offset = if width == 0 { 0 } else { self.below(width + 1) };
-        Ok(domain.minimum + offset as i64)
-    }
-
-    fn weather(&mut self) -> Result<awvm::ruleset::WeatherKind, awvm::random::RandomError> {
-        Ok(match self.roll(2) {
-            0 => awvm::ruleset::WeatherKind::Clear,
-            1 => awvm::ruleset::WeatherKind::Rain,
-            _ => awvm::ruleset::WeatherKind::Snow,
-        })
-    }
-}
-
 fn player_id(player: ServerPlayerId) -> PlayerId {
     crate::semantic_player_id(usize::from(player.0))
 }
@@ -627,7 +566,7 @@ mod tests {
                 },
             ],
             fog_enabled: false,
-            rng_seed: 1,
+            rng_seed: MatchSeed::from_u64(1),
             unit_bans: Vec::new(),
             lab_units: Vec::new(),
         })

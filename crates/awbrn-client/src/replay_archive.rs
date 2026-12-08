@@ -30,6 +30,9 @@ pub struct AwbrnReplayPlayer {
 /// The fields the archive holds beyond these ones - who made the match, the
 /// pool it counted for, the clock it ran on - say how the match was played
 /// rather than what board it was played on, so playback does not read them.
+/// Nor does it read the match's secret seed, which the server leaves out of
+/// the archive: every roll a match made is recorded with the action that
+/// made it, and playback reads those.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AwbrnReplaySetup {
@@ -42,8 +45,6 @@ pub struct AwbrnReplaySetup {
     pub players: Vec<AwbrnReplayPlayer>,
     pub fog_enabled: bool,
     pub starting_funds: u32,
-    #[serde(default)]
-    pub rng_seed: Option<u64>,
     // Archives from before unit bans have neither list.
     #[serde(default)]
     pub unit_bans: Vec<awvm::ruleset::UnitKind>,
@@ -101,7 +102,9 @@ impl AwbrnReplayFile {
             map: AwbrnMap::from_map(&self.setup.map.map().with_seat_armies(&armies)),
             players,
             fog_enabled: self.setup.fog_enabled,
-            rng_seed: self.setup.rng_seed.unwrap_or(0),
+            // Playback draws nothing: each action is read back with the
+            // tokens recorded beside it, so any key gives the same match.
+            rng_seed: awbrn_game::MatchSeed::default(),
             unit_bans: self.setup.unit_bans.clone(),
             lab_units: self.setup.lab_units.clone(),
         })

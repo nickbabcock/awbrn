@@ -91,7 +91,7 @@ pub fn try_state_from_map(
             })
             .collect(),
         fog_enabled: fog,
-        rng_seed: seed,
+        rng_seed: awbrn_game::MatchSeed::from_u64(seed),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };

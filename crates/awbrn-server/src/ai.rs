@@ -270,7 +270,7 @@ mod tests {
                 })
                 .collect(),
             fog_enabled: false,
-            rng_seed: 7,
+            rng_seed: crate::MatchSeed::from_u64(7),
             unit_bans: Vec::new(),
             lab_units: Vec::new(),
         })
