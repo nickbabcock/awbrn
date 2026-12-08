@@ -47,7 +47,10 @@ const authOptions: BetterAuthOptions = {
  */
 export function getAuth(): Auth<BetterAuthOptions> {
   return (_auth ??= betterAuth(
-    checkAuthDeployment(authOptions, { production: !import.meta.env.DEV }),
+    checkAuthDeployment(authOptions, {
+      production: !import.meta.env.DEV,
+      localPreview: (env as { AUTH_LOCAL_PREVIEW?: string }).AUTH_LOCAL_PREVIEW === "true",
+    }),
   ));
 }
 

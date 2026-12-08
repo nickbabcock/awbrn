@@ -139,6 +139,15 @@ run = [
     "pnpm run dev",
 ]
 
+[tasks."preview:web"]
+description = "Serve the last web build (build:web) locally at http://localhost:4173"
+depends = ["pnpm-install"]
+dir = "web"
+run = [
+    "pnpm exec wrangler d1 migrations apply awbrn-db --local",
+    "pnpm run preview",
+]
+
 [tasks."desktop"]
 description = "Run the desktop app"
 run = [

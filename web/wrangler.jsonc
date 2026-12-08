@@ -12,9 +12,11 @@
     // route below.
     "AUTH_URL": "https://replace-me.invalid",
   },
-  // Only the routes below serve the site. A workers.dev address would serve a
-  // copy where sign-in fails its origin check and the edge cache does nothing.
+  // Only the routes below serve the site. A workers.dev address, or a preview
+  // URL for each uploaded version, would serve a copy against production's
+  // data, where sign-in fails its origin check and the edge cache does nothing.
   "workers_dev": false,
+  "preview_urls": false,
   // TODO(owner): the site's custom domain, once chosen. Until then a deploy
   // uploads the Worker but nothing routes to it.
   // "routes": [{ "pattern": "<domain>", "custom_domain": true }],

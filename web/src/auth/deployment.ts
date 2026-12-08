@@ -9,6 +9,18 @@ export const EXAMPLE_AUTH_SECRET = "local-dev-secret-not-for-production-use";
 /** The shortest secret a production build accepts: `openssl rand -base64 32` is 44. */
 export const MIN_AUTH_SECRET_LENGTH = 32;
 
+/** What a build runs as. */
+export interface AuthDeploymentMode {
+  /** Built by `vite build` rather than served by `vite dev` or the tests. */
+  production: boolean;
+  /**
+   * `AUTH_LOCAL_PREVIEW=true`, which `pnpm run preview` passes: a production
+   * build run on this machine, signing in at a loopback `AUTH_URL`. It is never
+   * set in wrangler.jsonc, and with any other address it stops auth instead.
+   */
+  localPreview: boolean;
+}
+
 /**
  * The auth options a build runs with, once its deployment has been checked.
  *
@@ -16,28 +28,51 @@ export const MIN_AUTH_SECRET_LENGTH = 32;
  * is handed back as it is. A production build refuses to start auth on a
  * deploy that still carries development values: a session cookie sent over
  * plain http, or signed with a secret anyone can find, is one an attacker can
- * read or forge. The error names every value to fix, rather than leaving
- * better-auth to warn and carry on. Its cookies also go out only over HTTPS,
+ * read or forge. Rather than leave better-auth to warn and carry on, it logs
+ * every value to fix and throws. The thrown message is generic, because a page
+ * that fails shows it to the visitor. Its cookies also go out only over HTTPS,
  * under the `__Secure-` prefix, whatever `AUTH_URL` says.
+ *
+ * A local preview of a production build may sign in at a loopback address over
+ * plain http. Its secret is checked all the same. Even if the flag reached a
+ * real deploy, auth would trust only that loopback origin, so no one could
+ * sign in from the site's own address.
  */
 export function checkAuthDeployment(
   options: BetterAuthOptions,
-  { production }: { production: boolean },
+  { production, localPreview }: AuthDeploymentMode,
 ): BetterAuthOptions {
   if (!production) {
     return options;
   }
 
-  const problems = [...authUrlProblems(options.baseURL), ...authSecretProblems(options.secret)];
+  const problems = [
+    ...(localPreview ? localPreviewUrlProblems(options.baseURL) : authUrlProblems(options.baseURL)),
+    ...authSecretProblems(options.secret),
+  ];
   if (problems.length > 0) {
-    throw new Error(
+    console.error(
       `Auth is not configured for production, so it will not start:\n${problems
         .map((problem) => `- ${problem}`)
         .join("\n")}\nSee web/DEPLOY.md.`,
     );
+    throw new Error("Auth is not configured for production; see the server log.");
   }
 
+  if (localPreview) {
+    return options;
+  }
   return { ...options, advanced: { ...options.advanced, useSecureCookies: true } };
+}
+
+function localPreviewUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
+  const url = typeof baseURL === "string" ? URL.parse(baseURL) : null;
+  if (url && isLoopbackHost(url.hostname)) {
+    return [];
+  }
+  return [
+    `AUTH_LOCAL_PREVIEW is set, but AUTH_URL (${String(baseURL)}) is not a loopback address. It is only for running a production build on this machine; remove it from any deploy.`,
+  ];
 }
 
 function authUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
@@ -70,17 +105,25 @@ function authUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
  * wrangler.jsonc ships with.
  */
 function isLocalOrPlaceholderHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const host = normalHost(hostname);
   return (
-    host === "localhost" ||
+    isLoopbackHost(host) ||
     host.endsWith(".localhost") ||
     host === "invalid" ||
     host.endsWith(".invalid") ||
     host === "0.0.0.0" ||
-    host === "[::1]" ||
-    host === "[::]" ||
-    /^127\.\d+\.\d+\.\d+$/.test(host)
+    host === "[::]"
   );
+}
+
+/** This machine, as a browser reaches it. */
+function isLoopbackHost(hostname: string): boolean {
+  const host = normalHost(hostname);
+  return host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+function normalHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, "");
 }
 
 function authSecretProblems(secret: string | undefined): string[] {
