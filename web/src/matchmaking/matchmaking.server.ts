@@ -286,11 +286,14 @@ export async function updateRankedConfirmation(
       if ((results[1]?.meta.changes ?? 0) !== 1) {
         throw new UserFacingError("the ranked confirmation window has ended");
       }
+      // The decline is saved by now. A matchmaker that fails to pair the two
+      // players again is not a reason to tell the player it failed.
       if (participant.pool !== null && participant.season !== null) {
-        await getMatchmakerStub(env.MATCHMAKERS, participant.season, participant.pool).kick(
-          participant.pool,
-          participant.season,
-        );
+        await getMatchmakerStub(env.MATCHMAKERS, participant.season, participant.pool)
+          .kick(participant.pool, participant.season)
+          .catch((error: unknown) => {
+            console.error("Failed to wake the ranked matchmaker after a decline:", error);
+          });
       }
     }
   }
@@ -453,7 +456,7 @@ export async function runMatchmakingPass(
     });
 
     // The guard checks again, at the moment of writing, what the pass read
-    // before it: the season is still under way, both seeks are the ones it
+    // before it: the season is still the active one, both seeks are the ones it
     // read, each seeker is still below their cap, and the pair may meet.
     // Another pass may have written in between, and each player's cap must
     // hold whatever wrote first.
@@ -465,10 +468,13 @@ export async function runMatchmakingPass(
             isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
           )
           SELECT ?, ?, 'pending', ?, ?, ?, 2, 1, NULL, ?, ?, ?, ?, ?
-          WHERE EXISTS (
-            SELECT 1 FROM seasons
-            WHERE number = ? AND startsAt <= ? AND endsAt > ?
-          ) AND EXISTS (
+          WHERE (
+            -- The active season, as activeSeasonNumber picks it.
+            SELECT number FROM seasons
+            WHERE startsAt <= ? AND endsAt > ?
+            ORDER BY number
+            LIMIT 1
+          ) = ? AND EXISTS (
             SELECT 1 FROM seeks s
             WHERE s.userId = ? AND s.pool = ? AND s.generation = ?
               AND (${ONGOING_IN_POOL}) < s.maxActiveMatches
@@ -501,9 +507,9 @@ export async function runMatchmakingPass(
           Math.floor(now.getTime() / 1000),
           pool,
           season,
+          Math.floor(now.getTime() / 1000),
+          Math.floor(now.getTime() / 1000),
           season,
-          Math.floor(now.getTime() / 1000),
-          Math.floor(now.getTime() / 1000),
           selectedPair.first.userId,
           pool,
           selectedPair.first.generation,

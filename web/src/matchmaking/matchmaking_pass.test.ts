@@ -5,7 +5,11 @@ import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import amberValley from "../../../assets/maps/61748.json";
 import { getMatchmakerStub } from "./matchmaker_service.ts";
-import { nextSeekWidening, runMatchmakingPass } from "./matchmaking.server.ts";
+import {
+  nextSeekWidening,
+  runMatchmakingPass,
+  updateRankedConfirmation,
+} from "./matchmaking.server.ts";
 
 const NOW = new Date("2026-08-28T18:00:00.000Z");
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
@@ -424,6 +428,71 @@ describe("runMatchmakingPass insert guard", () => {
 
     await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
     expect(await pendingPairs()).toEqual([]);
+  });
+});
+
+describe("runMatchmakingPass season", () => {
+  it("does not pair for a season that is under way but not the active one", async () => {
+    await seed(1);
+    // Season 0 overlaps season 1 and, being the lower number, is the active
+    // one.
+    await env.DB.prepare("INSERT INTO seasons (number, startsAt, endsAt) VALUES (0, ?, ?)")
+      .bind(AT, seconds(NOW) + DAY_SECONDS)
+      .run();
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pendingPairs()).toEqual([]);
+  });
+});
+
+describe("declining a ranked pairing", () => {
+  it("is saved and reported as saved when the matchmaker it wakes fails", async () => {
+    await seed(1);
+    // `first` and `second` are waiting to confirm a pairing. Once `first`
+    // declines, the matchmaker pairs the two again and fails to read the
+    // map it picked.
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO matches (
+          id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+          isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
+        )
+        VALUES ('offered', 'Ranked async', 'pending', 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
+      `).bind(MATCH_SETTINGS, AT, AT),
+      ...["first", "second"].map((userId, slotIndex) =>
+        env.DB.prepare(`
+          INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+          VALUES ('offered', ?, ?, ?, NULL, 0, ?, ?)
+        `).bind(userId, slotIndex, slotIndex + 1, AT, AT),
+      ),
+      env.DB.prepare(`
+        INSERT INTO pairings (
+          id, matchId, pool, season, userOneId, userTwoId,
+          userOneSeekGeneration, userTwoSeekGeneration, status, createdAt, deadlineAt
+        )
+        VALUES ('offered', 'offered', 'async', 1, 'first', 'second', 'first-g', 'second-g', 'pending', ?, ?)
+      `).bind(AT, Math.floor(Date.now() / 1000) + DAY_SECONDS),
+    ]);
+    const documents = await env.CONTENT.list({ prefix: "maps/doc/v1/" });
+    await env.CONTENT.delete(documents.objects.map((object) => object.key));
+
+    await expect(
+      updateRankedConfirmation("offered", "first", { action: "refuse" }),
+    ).resolves.toBeUndefined();
+    // The matchmaker the decline woke did fail. (`.then` rather than
+    // `expect(...).rejects`, which would touch other properties of the RPC
+    // promise and leave each of those to reject unhandled.)
+    const failure = await getMatchmakerStub(env.MATCHMAKERS, 1, "async")
+      .kick("async", 1)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(String(failure)).toContain("Map content not found");
+    const saved = await env.DB.prepare(
+      "SELECT m.phase, p.status FROM matches m JOIN pairings p ON p.matchId = m.id WHERE m.id = 'offered'",
+    ).first<{ phase: string; status: string }>();
+    expect(saved).toEqual({ phase: "cancelled", status: "refused" });
   });
 });
 
