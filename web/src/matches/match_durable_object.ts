@@ -54,6 +54,7 @@ import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
   admitSocketMessage,
   closeSocket,
+  messageLength,
   NamedBudgets,
   SOCKET_TOO_MANY_MESSAGES,
   SocketBudgets,
@@ -182,15 +183,32 @@ const WATCHER_ORDER_RATE: MessageRate = { burst: 10, perSecond: 5 };
 const REVIEW_RATE: MessageRate = { burst: 60, perSecond: 30 };
 
 /**
- * The questions about the past that everyone watching asks between them.
+ * The moments of the past, and outlines, that everyone watching is shown
+ * between them.
  *
- * A question can replay dozens of actions, and the match answers one message
+ * A moment can replay a few dozen actions, and the match answers one message
  * at a time, so watchers asking as fast as they can would hold up the seats'
  * orders behind them however many sockets each is held to. Past this budget a
  * watcher's question is refused as one that failed, and the match plays on.
- * The seats' own questions are not counted against it.
+ * The seats' own questions are not counted against it. Three watchers
+ * dragging at once, each at the page's ten moments a second, fit within it.
  */
-const WATCHERS_REVIEW_RATE: MessageRate = { burst: 120, perSecond: 60 };
+const WATCHERS_SEEK_RATE: MessageRate = { burst: 90, perSecond: 30 };
+
+/**
+ * The runs of a seat's log that everyone watching is told between them. A
+ * run can replay a few hundred actions, so they have a budget of their own,
+ * far smaller: the page asks one run at a time, and a new one only as a drag
+ * reaches lines it has not been told.
+ */
+const WATCHERS_SUMMARIES_RATE: MessageRate = { burst: 12, perSecond: 6 };
+
+/**
+ * The longest question about the past a match reads as one, in characters.
+ * The page's are a few dozen; one padded past this is not from the page, and
+ * is counted as an order is, so a socket that keeps sending them is closed.
+ */
+const MAX_QUESTION_LENGTH = 256;
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -313,7 +331,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   /** What each person has left to ask about the past, by their user id. */
   private readonly reviews = new NamedBudgets(REVIEW_RATE);
   /** What everybody watching has left to ask about the past, between them. */
-  private readonly watchersReviews = new TokenBucket(WATCHERS_REVIEW_RATE, Date.now());
+  private readonly watchersSeeks = new TokenBucket(WATCHERS_SEEK_RATE, Date.now());
+  /** What everybody watching has left to be told of the seats' logs, between them. */
+  private readonly watchersSummaries = new TokenBucket(WATCHERS_SUMMARIES_RATE, Date.now());
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -397,12 +417,19 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // error as its own move refused, and undoes it.
     const question = parseReviewRequest(command);
     if (question) {
+      if (messageLength(message) > MAX_QUESTION_LENGTH) {
+        if (!orders.take(ws, now)) {
+          closeSocket(ws, SOCKET_TOO_MANY_MESSAGES, "too many messages");
+          return;
+        }
+        sendJson(ws, reviewRefusal(question, slotIndex, "failed", "question too long"));
+        return;
+      }
       // A person's own allowance is asked first, so a watcher who is refused
       // has spent none of what the others watching share.
-      if (
-        !this.reviews.take(userId, now) ||
-        (slotIndex === null && !this.watchersReviews.take(now))
-      ) {
+      const shared =
+        question.type === "reviewSummaries" ? this.watchersSummaries : this.watchersSeeks;
+      if (!this.reviews.take(userId, now) || (slotIndex === null && !shared.take(now))) {
         sendJson(ws, reviewRefusal(question, slotIndex, "failed", "the match is busy"));
         return;
       }

@@ -312,6 +312,19 @@ describe("the least time between two seeks", () => {
     expect(heard.at(-1)).toBe(false);
   });
 
+  it("never holds the way out for the gap, with nothing out, nor lets a later target take its place", () => {
+    const clock = handClock();
+    const { seek, sent } = gapped(clock);
+    seek.request(1);
+    seek.settle();
+    seek.request(null);
+    expect(sent).toEqual([1, null]);
+    seek.request(2);
+    seek.settle();
+    clock.advance(100);
+    expect(sent).toEqual([1, null, 2]);
+  });
+
   it("never holds back the way out, and drops what was waiting with it", () => {
     const clock = handClock();
     const { seek, sent } = gapped(clock);

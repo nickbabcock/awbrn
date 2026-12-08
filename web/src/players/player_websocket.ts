@@ -25,12 +25,19 @@ type PlayerSocket = Pick<
 >;
 
 /**
+ * How long after a tab opened in too many places was closed it tries again on
+ * its own, if it was in view. One out of view does not.
+ */
+const SUPERSEDED_RETRY_MS = 60_000;
+
+/**
  * Whether a socket that closed with `code` is tried again after the backoff.
  * One closed because the player opened too many others is not: it waits for
  * the tab to come into view or take the focus, so the tabs past the limit
  * settle rather than closing each other in turn. The host closes tabs out of
  * view first, so the one the player is reading is closed only when every
- * other is in view as well.
+ * other is in view as well; that one also tries again after a minute
+ * ({@link retrySuperseded}), in case it is never looked away from.
  */
 export function retriesAfterClose(code: number): boolean {
   return code !== PLAYER_SOCKET_SUPERSEDED;
@@ -50,6 +57,36 @@ export function playerSocketStop(code: number): PlayerSocketStop | null {
 export function resumeTab(socket: PlayerSocket): void {
   if (socketStop(socket.store.getState()) === "superseded") socket.reconnect();
   else socket.wake();
+}
+
+/**
+ * Try again after a minute a socket closed for another tab while this one was
+ * in view, until the returned function is called. A tab out of view waits to
+ * be looked at instead.
+ */
+export function retrySuperseded(
+  socket: PlayerSocket,
+  isShown: () => boolean,
+  random: () => number = Math.random,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const unsubscribe = socket.store.subscribe((state) => {
+    cancel();
+    if (socketStop(state) !== "superseded" || !isShown()) return;
+    const delay = SUPERSEDED_RETRY_MS + SUPERSEDED_RETRY_MS * 0.2 * random();
+    timer = setTimeout(() => {
+      timer = null;
+      resumeTab(socket);
+    }, delay);
+  });
+  return () => {
+    unsubscribe();
+    cancel();
+  };
 }
 
 /**
@@ -105,8 +142,10 @@ export function usePlayerSocket(
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
+    const stopRetry = retrySuperseded(socket, isTabShown);
     const keepalive = setInterval(() => socket.send("ping"), KEEPALIVE_INTERVAL_MS);
     return () => {
+      stopRetry();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
       clearInterval(keepalive);

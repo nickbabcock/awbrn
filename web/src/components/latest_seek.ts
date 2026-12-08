@@ -125,9 +125,10 @@ export class LatestSeek<T> {
   }
 
   request(target: T): void {
-    if (this.flight.length > 0 && this.supersedes(target)) {
+    if (this.supersedes(target)) {
       // The seeks out are let go, still counted as in flight: this one takes
-      // their place before anyone hears the flight end.
+      // their place before anyone hears the flight end. It waits out no gap,
+      // and nothing waiting takes its place.
       this.flight.length = 0;
       this.waiting = null;
       this.sent = null;

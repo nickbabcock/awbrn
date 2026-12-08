@@ -104,7 +104,7 @@ export class NamedBudgets {
  * string's length in UTF-16 units is never more than its UTF-8 bytes, so a
  * string over the limit by length is over it by bytes too.
  */
-function messageLength(message: string | ArrayBuffer): number {
+export function messageLength(message: string | ArrayBuffer): number {
   return typeof message === "string" ? message.length : message.byteLength;
 }
 

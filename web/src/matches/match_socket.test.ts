@@ -1200,32 +1200,66 @@ describe("what one socket may send a match", () => {
     });
   });
 
-  it("never closes a page dragging the scrubber, seat or watcher, nor refuses it", async () => {
+  it("never closes a page dragging the scrubber, nor refuses it, a seat and three watchers at once", async () => {
     await host(async (instance, clock) => {
-      const seat = closable(0, "user_os");
-      const watcher = closable(null, "watcher");
+      const readers = [
+        closable(0, "user_os"),
+        closable(null, "watcher-1"),
+        closable(null, "watcher-2"),
+        closable(null, "watcher-3"),
+      ];
       // Ten seconds of a drag as the page paces it: a moment every gap, and
-      // the log lines for what it shows with each.
+      // a run of the log each time the drag reaches lines it was not told,
+      // here every fifth moment.
       for (let n = 0; n < 10_000 / SEEK_GAP_MS; n += 1) {
-        for (const reader of [seat, watcher]) {
+        for (const reader of readers) {
           await instance.webSocketMessage(
             reader.ws,
             JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
           );
-          await instance.webSocketMessage(
-            reader.ws,
-            JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
-          );
+          if (n % 5 === 0) {
+            await instance.webSocketMessage(
+              reader.ws,
+              JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
+            );
+          }
         }
         clock.now += SEEK_GAP_MS;
       }
-      for (const reader of [seat, watcher]) {
+      for (const reader of readers) {
         expect(reader.close).not.toHaveBeenCalled();
         expect(reader.sent.filter((message) => typeOf(message) === "reviewFailed")).toEqual([]);
+        expect(
+          reader.sent.filter(
+            (message) =>
+              typeOf(message) === "reviewSummaries" &&
+              (message as { outcome: string }).outcome === "failed",
+          ),
+        ).toEqual([]);
         expect(reader.sent.filter((message) => typeOf(message) === "reviewState")).toHaveLength(
           100,
         );
       }
+    });
+  });
+
+  it("counts a question padded past any the page asks as an order, and closes a socket that keeps sending them", async () => {
+    await host(async (instance) => {
+      const watcher = closable(null, "watcher");
+      const padded = JSON.stringify({
+        type: "reviewSeek",
+        index: 1,
+        seek: 1,
+        pad: "x".repeat(300),
+      });
+      for (let n = 0; n < 10; n += 1) await instance.webSocketMessage(watcher.ws, padded);
+      expect(watcher.close).not.toHaveBeenCalled();
+      expect(watcher.sent).toHaveLength(10);
+      for (const message of watcher.sent) {
+        expect(message).toMatchObject({ type: "reviewFailed", reason: "failed", seek: 1 });
+      }
+      await instance.webSocketMessage(watcher.ws, padded);
+      expect(watcher.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
     });
   });
 
@@ -1309,11 +1343,11 @@ describe("what one socket may send a match", () => {
       for (const tab of tabs) expect(tab.close).not.toHaveBeenCalled();
 
       // What they were refused was not taken from what the others watching
-      // share: sixty of its hundred and twenty are left.
-      for (let n = 0; n < 60; n += 1) await outline(other);
-      expect(answers(other)).toBe(60);
+      // share: thirty of its ninety are left.
+      for (let n = 0; n < 31; n += 1) await outline(other);
+      expect(answers(other)).toBe(30);
 
-      // A second on, thirty more each.
+      // A second on, thirty more.
       clock.now += 1_000;
       for (let n = 0; n < 31; n += 1) await outline(tabs[0]!);
       expect(answers(tabs[0]!) + answers(tabs[1]!)).toBe(90);
@@ -1331,18 +1365,29 @@ describe("what one socket may send a match", () => {
           reader.ws,
           JSON.stringify({ type: "reviewSeek", index: n % 2 === 0 ? 1 : 4, seek: n }),
         );
+      const summaries = (reader: typeof seat) =>
+        instance.webSocketMessage(
+          reader.ws,
+          JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
+        );
       const answered = (reader: typeof seat) =>
         reader.sent.filter((message) => typeOf(message) === "reviewState").length;
+      const failedRuns = (reader: typeof seat) =>
+        reader.sent.filter(
+          (message) =>
+            typeOf(message) === "reviewSummaries" &&
+            (message as { outcome: string }).outcome === "failed",
+        ).length;
 
-      for (let n = 0; n < 60; n += 1) {
+      for (let n = 0; n < 45; n += 1) {
         await seek(first, n);
         await seek(second, n);
       }
-      expect([answered(first), answered(second)]).toEqual([60, 60]);
+      expect([answered(first), answered(second)]).toEqual([45, 45]);
 
-      // A hundred and twenty between them is all watchers share: a third,
-      // who has asked nothing, is refused, named by its seek, so the page is
-      // not left waiting.
+      // Ninety moments between them is all watchers share: a third, who has
+      // asked nothing, is refused, named by its seek, so the page is not
+      // left waiting.
       await seek(third, 99);
       expect(third.sent.at(-1)).toEqual({
         type: "reviewFailed",
@@ -1351,10 +1396,11 @@ describe("what one socket may send a match", () => {
         detail: expect.any(String),
         seek: 99,
       });
-      await instance.webSocketMessage(
-        third.ws,
-        JSON.stringify({ type: "reviewSummaries", first: 1, last: 2 }),
-      );
+
+      // Runs of the log have a budget of their own: twelve between them.
+      for (let n = 0; n < 12; n += 1) await summaries(n % 2 === 0 ? first : third);
+      expect(failedRuns(first) + failedRuns(third)).toBe(0);
+      await summaries(third);
       expect(third.sent.at(-1)).toEqual({
         type: "reviewSummaries",
         slotIndex: null,
@@ -1362,14 +1408,18 @@ describe("what one socket may send a match", () => {
       });
       for (const reader of [first, second, third]) expect(reader.close).not.toHaveBeenCalled();
 
-      // A seat's questions are not counted against it.
+      // A seat's questions are not counted against either.
       await seek(seat, 7);
       expect(seat.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 7 });
+      await summaries(seat);
+      expect(seat.sent.at(-1)).toMatchObject({ type: "reviewSummaries", outcome: "said" });
 
-      // It fills again as time goes on.
-      clock.now += 100;
+      // They fill again as time goes on.
+      clock.now += 200;
       await seek(third, 8);
       expect(third.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 8 });
+      await summaries(third);
+      expect(third.sent.at(-1)).not.toMatchObject({ outcome: "failed" });
     });
   });
 });
