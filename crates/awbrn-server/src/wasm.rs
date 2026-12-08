@@ -1269,9 +1269,13 @@ pub struct MatchSetupInput {
     /// The match's secret, as 64 lowercase hexadecimal digits: 32 bytes the
     /// host makes from a cryptographic source as it starts the match. Every
     /// roll of the match's luck comes from it, so it is never sent to a seat
-    /// or a watcher. Absent only from a match started before matches had one,
-    /// which reads its log back all the same, from the tokens recorded with
-    /// each action.
+    /// or a watcher.
+    ///
+    /// Required. It is optional in the type only so that a setup without one
+    /// is refused with a reason rather than a parse error: a match that was
+    /// given no secret is not played on a key every such match would share.
+    /// The host gives a match stored before matches had one a secret of its
+    /// own as it reads the match back.
     #[serde(default)]
     #[tsify(optional, type = "string")]
     pub rng_seed: Option<MatchSeed>,
@@ -1335,7 +1339,9 @@ impl TryFrom<MatchSetupInput> for GameSetup {
             map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
             players,
             fog_enabled: value.fog_enabled,
-            rng_seed: value.rng_seed.unwrap_or_default(),
+            rng_seed: value
+                .rng_seed
+                .ok_or("rngSeed is required: a match's luck comes from its own secret")?,
             unit_bans: value.unit_bans,
             lab_units: value.lab_units,
         })

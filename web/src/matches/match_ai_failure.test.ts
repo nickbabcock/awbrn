@@ -9,6 +9,7 @@ import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import type { MatchDurableObject } from "./match_durable_object.ts";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
+import { TEST_RNG_SEED } from "../../test/match_host_fixture.ts";
 
 initSync({ module: serverWasmModule });
 
@@ -41,6 +42,7 @@ function serverFirstSetup(): MatchSetup {
     startingFunds: 10_000,
     clock: defaultMatchClock,
     creatorUserId: "user_1",
+    rngSeed: TEST_RNG_SEED,
   };
 }
 

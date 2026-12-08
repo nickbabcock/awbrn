@@ -130,8 +130,10 @@ describe("a match's secret seed", () => {
   });
 
   it("is given to a match stored without one, which keeps it and reads back as before", async () => {
-    const setup = duelSetup();
-    const game = new WasmMatch(setup);
+    // Played on some key, and stored, as a match from before secrets was,
+    // without one.
+    const setup = unseededMatchSetup(duelSetup());
+    const game = new WasmMatch({ ...setup, rngSeed: newMatchRngSeed() });
     const events = COLUMNS.map((x) => game.process_action(0, attackAt(game, x)).storedActionEvent);
     const board = game.playerGameState(1);
     game.free();
@@ -156,6 +158,13 @@ describe("a match's secret seed", () => {
       // The match it had played reads back as it was played.
       expect(instance["loadGame"]()!.playerGameState(1)).toEqual(board);
     });
+  });
+
+  it("is required by the engine, which plays no match on a key it was not given", () => {
+    const setup = unseededMatchSetup(duelSetup());
+    expect(() => new WasmMatch(setup)).toThrow(/rngSeed is required/);
+    expect(() => WasmMatch.reconstructFromEvents(setup, [])).toThrow(/rngSeed is required/);
+    expect(() => new WasmMatchReview(setup, [])).toThrow(/rngSeed is required/);
   });
 
   it("is in nothing a seat or a watcher is sent", () => {

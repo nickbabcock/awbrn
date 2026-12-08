@@ -8,6 +8,7 @@ import { importAwbwMapDocument, initSync, WasmMatch } from "#/wasm/awbrn_server.
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import { awbrnMapDocumentSchema, importedMapDocumentSchema } from "./map_document.ts";
 import { mapSaveRequestSchema } from "./schemas.ts";
+import { TEST_RNG_SEED } from "../../test/match_host_fixture.ts";
 
 describe("awbrn map documents", () => {
   initSync({
@@ -54,6 +55,7 @@ describe("awbrn map documents", () => {
           ],
           fogEnabled: false,
           startingFunds: 0,
+          rngSeed: TEST_RNG_SEED,
         }),
     ).not.toThrow();
   });
@@ -73,6 +75,7 @@ describe("awbrn map documents", () => {
       ],
       fogEnabled: false,
       startingFunds: 0,
+      rngSeed: TEST_RNG_SEED,
     });
 
     const { observation } = match.playerGameState(0);

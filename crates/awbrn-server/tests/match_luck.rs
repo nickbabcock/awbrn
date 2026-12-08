@@ -17,7 +17,8 @@ use awvm::random::RandomToken;
 use awvm::semantic::Location;
 
 /// Orange Star's units stand on the top row and Blue Moon's under them, so
-/// each Orange Star unit can attack the one beneath it without moving.
+/// each Orange Star unit can attack the one beneath it without moving. The
+/// bottom row is left for a third seat.
 fn setup(seed: MatchSeed, pairs: u8, attacker: Unit, co: Co) -> GameSetup {
     let seat = |faction| PlayerSetup {
         faction,
@@ -25,7 +26,7 @@ fn setup(seed: MatchSeed, pairs: u8, attacker: Unit, co: Co) -> GameSetup {
         starting_funds: 1000,
         co,
     };
-    let mut map = AwbrnMap::new(Dimensions::new(pairs, 2), GraphicalTerrain::Plain);
+    let mut map = AwbrnMap::new(Dimensions::new(pairs, 3), GraphicalTerrain::Plain);
     for x in 0..pairs {
         for (y, unit, faction) in [
             (0, attacker, PlayerFaction::OrangeStar),
@@ -92,6 +93,27 @@ fn play(setup: GameSetup, pairs: u8) -> Vec<StoredActionEvent> {
             }
         })
         .collect()
+}
+
+/// The duel, with a third seat on the bottom row that takes no part in it.
+fn three_seats(seed: MatchSeed, pairs: u8) -> GameSetup {
+    let mut setup = setup(seed, pairs, Unit::Infantry, Co::Andy);
+    setup
+        .map
+        .deploy(
+            Pos::new(0, 2),
+            Deployment {
+                unit: Unit::Infantry,
+                hp: VisualHp::new(10),
+                faction: PlayerFaction::YellowComet,
+            },
+        )
+        .unwrap();
+    setup.players.push(PlayerSetup {
+        faction: PlayerFaction::YellowComet,
+        ..setup.players[0].clone()
+    });
+    setup
 }
 
 /// A seed from 32 bytes that differ from one another, as a host's do.
@@ -174,4 +196,44 @@ fn a_refused_command_rolls_nothing() {
     let second = attack(&server, 1);
     server.submit_command(PlayerId(0), second).unwrap();
     assert_eq!(server.last_random(), played[1].random);
+}
+
+/// A seat that resigns leaves through its own path, and a rebuilt match reads
+/// that resignation back from the log like any other action. It still counts,
+/// so the attacks after it roll on where they were. A resignation that the
+/// rebuild did not count would hand the next attack a stream an earlier one
+/// had already rolled.
+#[test]
+fn a_resignation_counts_when_the_match_is_rebuilt() {
+    const PAIRS: u8 = 4;
+    let setup = || three_seats(seed(5), PAIRS);
+
+    // Orange Star attacks, Yellow Comet resigns out of turn, and Orange Star
+    // attacks on.
+    let mut server = GameServer::new(setup()).unwrap();
+    let mut played = Vec::new();
+    for (player, x) in [(0, Some(0)), (2, None), (0, Some(1)), (0, Some(2))] {
+        let command = x.map_or(GameCommand::Resign, |x| attack(&server, x));
+        server
+            .submit_command(PlayerId(player), command.clone())
+            .unwrap();
+        played.push(StoredActionEvent {
+            player: PlayerId(player),
+            command,
+            random: server.last_random().to_vec(),
+        });
+    }
+
+    for next in 2..played.len() {
+        let mut rebuilt = reconstruct_from_events(setup(), &played[..next]).unwrap();
+        let event = &played[next];
+        rebuilt
+            .submit_command(event.player, event.command.clone())
+            .unwrap();
+        assert_eq!(
+            rebuilt.last_random(),
+            event.random,
+            "action {next} after a rebuild"
+        );
+    }
 }

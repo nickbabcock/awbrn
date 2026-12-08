@@ -39,7 +39,9 @@ const AI_STREAM: u64 = u64::MAX;
 /// The secret one match's entropy is keyed by.
 ///
 /// `Debug` does not print it, so a setup that is logged does not give it away.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+/// There is no `Default`: a match that was given no secret must not quietly
+/// play on one that every such match shares.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct MatchSeed([u8; MATCH_SEED_BYTES]);
 
 impl MatchSeed {

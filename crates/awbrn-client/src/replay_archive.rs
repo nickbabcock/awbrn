@@ -104,7 +104,7 @@ impl AwbrnReplayFile {
             fog_enabled: self.setup.fog_enabled,
             // Playback draws nothing: each action is read back with the
             // tokens recorded beside it, so any key gives the same match.
-            rng_seed: awbrn_game::MatchSeed::default(),
+            rng_seed: awbrn_game::MatchSeed::from_bytes([0; awbrn_game::MATCH_SEED_BYTES]),
             unit_bans: self.setup.unit_bans.clone(),
             lab_units: self.setup.lab_units.clone(),
         })
