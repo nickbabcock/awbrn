@@ -6,6 +6,7 @@ import {
 } from "#/maps/map_board_search.ts";
 import { mapCatalogQueryOptions } from "#/maps/maps.queries.ts";
 import { MapsBoardPage } from "#/maps/screens/MapsBoardPage.tsx";
+import { pageHead } from "#/site_head.ts";
 
 export const Route = createFileRoute("/maps/")({
   validateSearch: validateMapBoardSearch,
@@ -15,6 +16,7 @@ export const Route = createFileRoute("/maps/")({
       mapCatalogQueryOptions(mapBoardSearchText(deps), mapBoardFilters(deps)),
     );
   },
+  head: () => pageHead("Maps"),
   component: MapsBoardRouteComponent,
 });
 
