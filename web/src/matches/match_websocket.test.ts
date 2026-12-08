@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILD_ID, isSameBuild, SOCKET_STALE } from "#/build_id.ts";
 import { socketUrl } from "#/sockets/reconnecting_socket.ts";
-import { MATCH_SOCKET_SUPERSEDED } from "./match_protocol.ts";
+import {
+  MATCH_SOCKET_SUPERSEDED,
+  MATCH_SOCKET_UNREADABLE,
+  MATCH_SOCKET_VOIDED,
+} from "./match_protocol.ts";
 import { matchConnection, matchSocketPath, stopForClose, takeFrame } from "./match_websocket.ts";
 
 describe("the match socket's build", () => {
@@ -30,6 +34,11 @@ describe("a match socket that closes", () => {
   it("stops for good when a reload or another tab is the only way on", () => {
     expect(stopForClose(SOCKET_STALE)).toBe("stale");
     expect(stopForClose(MATCH_SOCKET_SUPERSEDED)).toBe("superseded");
+  });
+
+  it("stops for good on a match that is closed, rather than asking again at once", () => {
+    expect(stopForClose(MATCH_SOCKET_UNREADABLE)).toBe("unreadable");
+    expect(stopForClose(MATCH_SOCKET_VOIDED)).toBe("voided");
   });
 
   it("is tried again on any other close", () => {

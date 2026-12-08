@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
 import {
+  __wbg_reset_state,
   canonicalizeMapDocument as canonicalizeMapDocumentWasm,
   importAwbwMapDocument,
+  initLogging,
   initSync,
   MapRenderer,
   mapSlotFactions,
@@ -20,9 +22,67 @@ import uiTextureUrl from "../../assets/textures/ui.png?url";
 import unitsTextureUrl from "../../assets/textures/units.png?url";
 
 initSync({ module: serverWasmModule });
+startEngine();
+
+/**
+ * Set up an instance of the engine that was just made. Its panic hook is set
+ * as it starts; this adds its logging, warnings and errors only, which are
+ * the engine's account of something gone wrong.
+ */
+function startEngine(): void {
+  initLogging({ level: "warn" });
+}
+
+/** How many times this isolate's engine has been started over. */
+let engineGeneration = 0;
+
+/**
+ * Which start of the engine this isolate is on.
+ *
+ * A handle the engine gave out before it was started over points into memory
+ * that went with the old instance. The bindings refuse to use it, and freeing
+ * it would free whatever the new instance keeps at that address, so whoever
+ * holds one compares this number and lets the handle go.
+ */
+export function serverEngineGeneration(): number {
+  return engineGeneration;
+}
+
+/**
+ * Start the engine over if `error` is a trap, and say whether it was.
+ *
+ * A panic, a failed allocation or an overflowed stack aborts the engine in
+ * the middle of what it was doing. Nothing unwinds: the call's stack and any
+ * borrow or lock it held stay as the trap left them, in the one instance every
+ * match and request in this isolate shares. Rather than go on in it, the
+ * engine is made again from the same module, and everything held in the old
+ * one is read again from where it is kept.
+ */
+export function restartServerEngineAfterTrap(error: unknown): boolean {
+  if (!(error instanceof WebAssembly.RuntimeError)) {
+    return false;
+  }
+  console.error("The engine trapped, so it is started over:", error);
+  __wbg_reset_state();
+  engineGeneration += 1;
+  // The atlases are decoded again by the next map drawn.
+  renderer = null;
+  startEngine();
+  return true;
+}
+
+/** Run one call into the engine, starting the engine over if it traps. */
+function callEngine<T>(call: () => T): T {
+  try {
+    return call();
+  } catch (error) {
+    restartServerEngineAfterTrap(error);
+    throw error;
+  }
+}
 
 export function canonicalizeAwbwMap(source: AwbwMapDataWire): ImportedMapDocument {
-  return importAwbwMapDocument(source);
+  return callEngine(() => importAwbwMapDocument(source));
 }
 
 /**
@@ -34,7 +94,7 @@ export function canonicalizeAwbwMap(source: AwbwMapDataWire): ImportedMapDocumen
  * stored and matched by the same rules.
  */
 export function canonicalizeMapDocument(document: AwbrnMapDocumentWire): ImportedMapDocument {
-  return canonicalizeMapDocumentWasm(document);
+  return callEngine(() => canonicalizeMapDocumentWasm(document));
 }
 
 /**
@@ -47,12 +107,12 @@ export function canonicalizeMapDocument(document: AwbrnMapDocumentWire): Importe
  * the match that map opens.
  */
 export function mapSlotFactionCodes(document: AwbrnMapDocumentWire): string[] {
-  return mapSlotFactions(document);
+  return callEngine(() => mapSlotFactions(document));
 }
 
 /** The factions on a map that hold no HQ, no Lab and no unit, as faction codes. */
 export function mapUndefeatableFactionCodes(document: AwbrnMapDocumentWire): string[] {
-  return mapUndefeatableFactions(document);
+  return callEngine(() => mapUndefeatableFactions(document));
 }
 
 /**
@@ -65,7 +125,8 @@ export function mapUndefeatableFactionCodes(document: AwbrnMapDocumentWire): str
 export async function renderFullMapScreenshotPng(
   document: AwbrnMapDocumentWire,
 ): Promise<Uint8Array> {
-  return (await mapRenderer()).renderFull(document);
+  const drawer = await mapRenderer();
+  return callEngine(() => drawer.renderFull(document));
 }
 
 /**
@@ -75,7 +136,7 @@ export async function renderFullMapScreenshotPng(
  * loaded first.
  */
 export function renderSmallMapScreenshotPng(document: AwbrnMapDocumentWire): Uint8Array {
-  return renderSmallMapScreenshot(document);
+  return callEngine(() => renderSmallMapScreenshot(document));
 }
 
 let renderer: Promise<MapRenderer> | null = null;
@@ -96,7 +157,7 @@ async function buildRenderer(): Promise<MapRenderer> {
     readAsset(uiTextureUrl),
     readAsset(uiAtlasUrl),
   ]);
-  return new MapRenderer(tiles, units, ui, uiAtlas);
+  return callEngine(() => new MapRenderer(tiles, units, ui, uiAtlas));
 }
 
 async function readAsset(url: string): Promise<Uint8Array> {

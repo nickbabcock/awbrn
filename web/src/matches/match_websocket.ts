@@ -5,6 +5,8 @@ import { useReconnectingSocket } from "#/sockets/use_reconnecting_socket.ts";
 import type { MatchConnection } from "./components/MatchFrame.tsx";
 import {
   MATCH_SOCKET_SUPERSEDED,
+  MATCH_SOCKET_UNREADABLE,
+  MATCH_SOCKET_VOIDED,
   type MatchSocketStop,
   type MatchWebSocketMessage,
   type PlayerCommand,
@@ -56,6 +58,8 @@ export function matchConnection(socket: {
 /** Why a socket closed with `code` stops for good; `null` retries it. */
 export function stopForClose(code: number): MatchSocketStop | null {
   if (code === MATCH_SOCKET_SUPERSEDED) return "superseded";
+  if (code === MATCH_SOCKET_UNREADABLE) return "unreadable";
+  if (code === MATCH_SOCKET_VOIDED) return "voided";
   return stopForStale(code);
 }
 

@@ -26,11 +26,13 @@ run = [
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release-bevy/awbrn_wasm.wasm --out-dir ./web/src/wasm_bevy",
 ]
 
+# The server's module is bound with a reset function, so a host can start
+# the engine over in a fresh instance after a trap (web/src/server_wasm.ts).
 [tasks."build:wasm:server:compile"]
 hide = true
 run = [
     "cargo build --locked --release --target wasm32-unknown-unknown -p awbrn-server",
-    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release/awbrn_server.wasm --out-dir ./web/src/wasm",
+    "wasm-bindgen --target web --experimental-reset-state-function ./target/wasm32-unknown-unknown/release/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
 
 [tasks."build:wasm:ci:compile"]
@@ -39,7 +41,7 @@ run = [
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-wasm --no-default-features --features draw-list",
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_wasm.wasm --out-dir ./web/src/wasm",
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-server",
-    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_server.wasm --out-dir ./web/src/wasm",
+    "wasm-bindgen --target web --experimental-reset-state-function ./target/wasm32-unknown-unknown/ci/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
 
 [tasks."build:wasm:ci:bevy:compile"]

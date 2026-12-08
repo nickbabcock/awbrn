@@ -8,6 +8,8 @@ import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_
 import {
   initialMatchConnectionMessages,
   MATCH_SOCKET_SUPERSEDED,
+  MATCH_SOCKET_UNREADABLE,
+  MATCH_SOCKET_VOIDED,
   matchClockMessage,
   normalizeCaughtError,
   ok,
@@ -51,6 +53,7 @@ import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
+import { restartServerEngineAfterTrap, serverEngineGeneration } from "#/server_wasm.ts";
 
 interface WebSocketAttachment {
   userId: string;
@@ -174,6 +177,22 @@ const MATCHMAKER_WAKE_ATTEMPTS = 6;
 const SETTLE_FAILURES_KEY = "settleFailures";
 
 /**
+ * Marks a match a moderator voided while it was being played. It is kept in
+ * storage so the match stays stopped however often the object is evicted.
+ */
+const VOIDED_KEY = "voided";
+
+/**
+ * Settles in a row that may find the match's log unreadable before the match
+ * stops waking itself to try again.
+ *
+ * The backoff has reached minutes by then. A log that has failed that often
+ * fails for a reason in the log or in this build, so more wakes are only more
+ * replays; the next person to open the match, or the next build, tries again.
+ */
+const UNREADABLE_SETTLES = 8;
+
+/**
  * How long to wait before looking at a match that would not settle.
  *
  * The delay doubles with each failure. A deadline that has already passed is
@@ -233,12 +252,24 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private publishing: Promise<void> = Promise.resolve();
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  /** The start of the engine that the handles above were made in. */
+  private engineGeneration = serverEngineGeneration();
+  /**
+   * Set when the match's log did not read back, even in a fresh engine.
+   *
+   * The log is not read again until the next settle, so a page that keeps
+   * asking costs one answer each time rather than a replay.
+   */
+  private unreadable = false;
+  /** Set when a moderator voided the match while it was being played. */
+  private voided = false;
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
     this.db = drizzle(ctx.storage);
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
+      this.voided = (await ctx.storage.get<boolean>(VOIDED_KEY)) === true;
     });
     this.closeStaleSockets();
   }
@@ -309,6 +340,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     const question = parseReviewRequest(command);
     const game = this.loadGame();
     if (game === null) {
+      if (this.closeIfShut(ws)) {
+        return;
+      }
       sendJson(
         ws,
         question
@@ -383,6 +417,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       await this.recordResultInBackground(setup);
       await this.armAlarm(setup);
     } catch (error) {
+      // The match is read back from its log, which holds only what was taken.
+      restartServerEngineAfterTrap(error);
       const failure = normalizeCaughtError(error);
       sendJson(ws, { type: "error", message: failure.error.message });
     }
@@ -416,6 +452,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // whoever asked for the match: every way a match starts ends in this
       // call, and none of them gets to choose, or learn, the luck it will have.
       const setup: MatchSetup = { ...created, rngSeed: newMatchRngSeed() };
+      this.releaseStaleHandles();
       this.wasmMatch = new WasmMatch(setup);
       this.appendEvent({ kind: "setup", payload: setup });
       // A match whose first seat is the server's opens on that seat's turn.
@@ -433,6 +470,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
       return ok({ matchId, joinSlug: null });
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       return normalizeCaughtError(error);
     }
   }
@@ -455,6 +493,15 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (stale !== null) return stale;
 
     const game = this.loadGame();
+    const shut = game === null ? this.shut() : null;
+    if (shut !== null) {
+      // As with a stale page, the reason goes in a close code the page stops
+      // on, which a refused upgrade could not carry.
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      closeSocket(server, shut);
+      return new Response(null, { status: 101, webSocket: client });
+    }
     if (game === null) {
       return new Response("Match not initialized", { status: 503 });
     }
@@ -474,6 +521,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         spectatorNotice = { type: "spectatorNotice", fogActive: true };
       }
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       const failure = normalizeCaughtError(error);
       console.error("Failed to prepare match WebSocket upgrade:", {
         matchId: setup.matchId,
@@ -643,6 +691,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // A cursor that could not answer is a cursor that may have stopped
       // part-way through a rebuild. Drop it rather than answering the next
       // question from a position nothing put it in.
+      restartServerEngineAfterTrap(error);
       this.dropReview();
       const failure = normalizeCaughtError(error);
       console.error("Failed to answer a match review request:", {
@@ -677,6 +726,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         ? { type: "reviewSummaries", slotIndex, outcome: "withheld" }
         : { type: "reviewSummaries", slotIndex, outcome: "said", ...said };
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       // The run is replayed on a copy, so the review a viewer reads from is
       // untouched and stays. The page is told the run failed, which it does
       // not ask again, rather than an error it would take for its own move.
@@ -690,6 +740,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * engine holds for it now rather than whenever it is collected.
    */
   private dropReview(): void {
+    this.releaseStaleHandles();
     const review = this.review;
     this.review = null;
     this.seatSummaries = null;
@@ -703,6 +754,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   private loadReview(setup: MatchSetup): WasmMatchReview | null {
+    this.releaseStaleHandles();
     if (this.review !== null) {
       return this.review;
     }
@@ -710,6 +762,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       this.review = new WasmMatchReview(setup, this.readActionEvents());
       return this.review;
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       console.error("Failed to open the match for review:", error);
       return null;
     }
@@ -742,8 +795,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   private loadGame(): WasmMatch | null {
+    this.releaseStaleHandles();
     if (this.wasmMatch !== null) {
       return this.wasmMatch;
+    }
+    if (this.voided || this.unreadable) {
+      return null;
     }
     const setup = this.readSetupEvent();
     if (!setup) {
@@ -751,11 +808,106 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
     try {
       const actionEvents = this.readActionEvents();
-      this.wasmMatch = WasmMatch.reconstructFromEvents(setup, actionEvents);
-      return this.wasmMatch;
+      let game: WasmMatch;
+      try {
+        game = WasmMatch.reconstructFromEvents(setup, actionEvents);
+      } catch (error) {
+        // A trap here may be the engine's state and not the log's. The log
+        // gets one more reading, in a fresh engine, before it is given up on.
+        if (!restartServerEngineAfterTrap(error)) {
+          throw error;
+        }
+        game = WasmMatch.reconstructFromEvents(setup, actionEvents);
+      }
+      // A restart above leaves anything else this match held in the old engine.
+      this.releaseStaleHandles();
+      this.wasmMatch = game;
+      return game;
     } catch (error) {
-      console.error("Failed to read the match back from its log:", error);
+      restartServerEngineAfterTrap(error);
+      // Nothing more can be played until the log reads back, and every page
+      // that has the match open is told so rather than left waiting on it.
+      this.unreadable = true;
+      console.error("The match's log does not read back, so the match is closed:", {
+        matchId: setup.matchId,
+        error,
+      });
+      for (const ws of this.ctx.getWebSockets()) {
+        this.closeIfShut(ws);
+      }
       return null;
+    }
+  }
+
+  /**
+   * Let go of what was held in an engine that has since been started over.
+   *
+   * Its memory went with it, so the handles are dropped, never used or freed,
+   * and the match is read again from its log when it is next asked for.
+   */
+  private releaseStaleHandles(): void {
+    const generation = serverEngineGeneration();
+    if (generation === this.engineGeneration) {
+      return;
+    }
+    this.engineGeneration = generation;
+    this.wasmMatch = null;
+    this.review = null;
+    this.seatSummaries = null;
+    this.clock = undefined;
+  }
+
+  /**
+   * Why the match takes nothing more, as the code and reason its sockets are
+   * closed with, or null while it is open. The page stops on either code and
+   * says why, rather than reconnecting into the same answer.
+   */
+  private shut(): SocketClose | null {
+    if (this.voided) {
+      return { code: MATCH_SOCKET_VOIDED, reason: "a moderator voided this match" };
+    }
+    if (this.unreadable) {
+      return { code: MATCH_SOCKET_UNREADABLE, reason: "this match can't be loaded" };
+    }
+    return null;
+  }
+
+  /** Close `ws` if the match is shut, and say whether it was. */
+  private closeIfShut(ws: WebSocket): boolean {
+    const shut = this.shut();
+    if (shut === null) {
+      return false;
+    }
+    closeSocket(ws, shut);
+    return true;
+  }
+
+  /**
+   * Stop a match a moderator voided while it was being played.
+   *
+   * It takes no more orders, plays no more turns for its server seats, keeps
+   * no clock and sends no more notices, and whoever has it open is told. None
+   * of that needs the engine, so a match whose log does not read back can be
+   * voided as well. What was played is stored as its archive, which is what
+   * its page shows once the match is over. Asked again, it changes nothing.
+   */
+  async stopVoided(): Promise<void> {
+    this.voided = true;
+    await this.ctx.storage.put(VOIDED_KEY, true);
+    this.wasmMatch = null;
+    this.dropReview();
+    await this.ctx.storage.deleteAlarm();
+    for (const ws of this.ctx.getWebSockets()) {
+      this.closeIfShut(ws);
+    }
+    const setup = this.readSetupEvent();
+    if (setup) {
+      try {
+        await uploadMatchReplay(this.env.CONTENT, setup, this.readActionEvents());
+      } catch (error) {
+        // The void stands without it: the page says no archive was stored.
+        console.error("Failed to store the archive of a voided match:", error);
+      }
     }
   }
 
@@ -838,8 +990,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         if (text !== null) {
           target.send(text);
         }
-      } catch {
-        // Ignore closed connections.
+      } catch (error) {
+        // A closed connection is ignored. A trap is not: the seat's board
+        // came from the engine.
+        restartServerEngineAfterTrap(error);
       }
     }
   }
@@ -852,12 +1006,20 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * yet. Both are settled here so neither can overwrite the other's alarm.
    */
   private async settle(setup: MatchSetup, context: SettleContext): Promise<void> {
+    if (this.voided) {
+      // A voided match keeps no clock and owes no turns, so nothing wakes it.
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    // A log that did not read back is read once more by each settle.
+    this.unreadable = false;
     let failed = false;
 
     try {
       this.enforceClock(setup);
     } catch (error) {
       failed = true;
+      restartServerEngineAfterTrap(error);
       console.error("Failed to enforce the match clock:", error);
     }
 
@@ -871,6 +1033,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
     } catch (error) {
       failed = true;
+      restartServerEngineAfterTrap(error);
       console.error("Failed to play the server's seats:", error);
     }
 
@@ -878,6 +1041,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       await this.recordResultIfFinished(setup);
     } catch (error) {
       failed = true;
+      restartServerEngineAfterTrap(error);
       console.error("Failed to record match results:", error);
     }
 
@@ -889,6 +1053,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
 
     const failures = await this.recordSettleFailures(failed);
+    if (this.unreadable && failures >= UNREADABLE_SETTLES) {
+      console.error("The match's log still does not read back, so it stops waking itself:", {
+        matchId: setup.matchId,
+        failures,
+      });
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
 
     try {
       await this.armAlarm(setup, failures);
@@ -990,9 +1162,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           error,
         });
         // The turn stopped part-way, so the match object may hold commands the
-        // log never took, or be unusable after a trap. Read it back from the
-        // log. That cannot repair a broken wasm instance; then the rebuild
-        // fails too and each settle retries on the backoff.
+        // log never took, or be unusable after a trap, which also starts the
+        // engine over. Read it back from the log.
+        restartServerEngineAfterTrap(error);
         this.restoreGameFromPersistedEvents();
         return false;
       }
@@ -1088,6 +1260,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // Any seat reports the same active player; slot zero always exists.
       activeSlot = game.playerGameState(0).activePlayerSlot;
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       console.error("Failed to read the active seat for the match clock:", error);
       return null;
     }
@@ -1366,6 +1539,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     try {
       await this.recordResultIfFinished(setup);
     } catch (error) {
+      restartServerEngineAfterTrap(error);
       console.error("Failed to record match results:", error);
     }
   }
@@ -1394,6 +1568,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       try {
         this.review.append(event.payload);
       } catch (error) {
+        restartServerEngineAfterTrap(error);
         console.error("Failed to record an action for review:", error);
         this.dropReview();
       }
@@ -1458,6 +1633,19 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+interface SocketClose {
+  code: number;
+  reason: string;
+}
+
+function closeSocket(ws: WebSocket, { code, reason }: SocketClose): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Already closed.
+  }
 }
 
 function isTimeoutCommand(command: unknown): boolean {

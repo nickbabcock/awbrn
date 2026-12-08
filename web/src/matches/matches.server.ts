@@ -450,6 +450,11 @@ function isDuplicateVoid(error: unknown): boolean {
  * The state and its record are written in one batch, so the log cannot end
  * up missing an act that landed.
  *
+ * A match still being played is stopped first: it takes no more orders and
+ * keeps no clock, and it ends here, with no result, since none of it counts.
+ * Stopping it changes nothing the second time, so a void whose write fails
+ * is made again whole.
+ *
  * `match_voids` holds one row for each match, so a second void that comes in
  * while the first is still in flight breaks on the key rather than writing a
  * second record. The read before the write is there for the message it gives
@@ -457,7 +462,7 @@ function isDuplicateVoid(error: unknown): boolean {
  */
 export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ voidedAt: string }>> {
   const row = await db
-    .select({ id: matches.id, startedAt: matches.startedAt })
+    .select({ id: matches.id, startedAt: matches.startedAt, phase: matches.phase })
     .from(matches)
     .where(eq(matches.id, input.matchId))
     .get();
@@ -477,6 +482,10 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     return err("matchAlreadyVoided", "this match is already voided", 409);
   }
 
+  if (row.phase === ACTIVE_MATCH_PHASE) {
+    await getMatchStub(input.matchId).stopVoided();
+  }
+
   const now = new Date();
   try {
     await db.batch([
@@ -485,6 +494,18 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
         publicReason: input.publicReason,
         voidedAt: now,
       }),
+      // It stops counting as a match waiting on a player, or holding one of
+      // their ranked places, in the same write that voids it.
+      db
+        .update(matches)
+        .set({
+          phase: "completed",
+          completedAt: now,
+          updatedAt: now,
+          activeSlotIndex: null,
+          turnDeadlineAt: null,
+        })
+        .where(and(eq(matches.id, input.matchId), eq(matches.phase, ACTIVE_MATCH_PHASE))),
       db.insert(moderationActions).values(
         moderationEntry({
           actor: input.actor,
