@@ -32,7 +32,9 @@ const SENSITIVE_PATHS = new Set([
  *   network (5 a minute), and per account from everywhere (15 a minute). The
  *   last slows guesses spread over many addresses. The second keeps one
  *   network from spending the last on its own, so holding an owner's sign-in
- *   back takes three networks guessing together rather than one. Cloudflare
+ *   back takes three networks guessing together rather than one. For that
+ *   second limit an IPv6 network is its /48, not its /64, since one home
+ *   line is often handed a /56 or a /48 and could otherwise be three. Cloudflare
  *   counts per location: a guesser spread over many locations gets more
  *   tries, and one in a different location from the owner holds nobody back.
  * - A sign-in must be JSON of at most 8 KiB, the only form the site's client
@@ -56,7 +58,7 @@ export async function limitAuthRequest(request: Request): Promise<Response | nul
     if (!(await allowed(env.AUTH_SIGN_IN_RATE_LIMITER, `sign-in:${network}`))) return refused();
     const account = await accountKey(body.email);
     if (account === null) return null;
-    if (!(await allowed(env.AUTH_ACCOUNT_NETWORK_RATE_LIMITER, `${account}|${network}`))) {
+    if (!(await allowed(env.AUTH_ACCOUNT_NETWORK_RATE_LIMITER, `${account}|${widen(network)}`))) {
       return refused();
     }
     if (!(await allowed(env.AUTH_ACCOUNT_RATE_LIMITER, account))) return refused();
@@ -94,6 +96,15 @@ export function clientNetworkKey(request: Request): string {
 
   const prefix = ipv6Prefix64(address);
   return prefix ? `ip6:${prefix}::/64` : `ip6:${address}`;
+}
+
+/**
+ * An IPv6 network key widened from its /64 to its /48, the most one
+ * subscriber is commonly handed. Any other key is returned as it is.
+ */
+export function widen(network: string): string {
+  const prefix = /^ip6:([0-9a-f]+:[0-9a-f]+:[0-9a-f]+):[0-9a-f]+::\/64$/.exec(network);
+  return prefix ? `ip6:${prefix[1]}::/48` : network;
 }
 
 /** The first four groups of an IPv6 address, written without leading zeros. */
@@ -193,9 +204,14 @@ async function readCapped(
 
 let accountHmacKey: Promise<CryptoKey> | undefined;
 
+/** The label the account key's HMAC key is derived from the site's secret under. */
+const ACCOUNT_KEY_LABEL = "awbrn:auth-rate-limit:v1";
+
 /**
- * The account an email names, as an HMAC of it under the site's secret, so
- * the limiter is never handed an address or one it could look up.
+ * The account an email names, as an HMAC of it under a key derived from the
+ * site's secret, so the limiter is never handed an address or one it could
+ * look up. better-auth signs cookies with HMAC under the secret itself, so the
+ * secret is not used directly: a key here is never a signature it would take.
  *
  * better-auth accepts only an ASCII email and lowercases it before it looks
  * the account up, and this folds every spelling it would treat as one.
@@ -205,13 +221,7 @@ async function accountKey(email: unknown): Promise<string | null> {
   // password, so one this cannot read guesses nothing.
   if (typeof email !== "string") return null;
 
-  accountHmacKey ??= crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(env.AUTH_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  accountHmacKey ??= deriveAccountHmacKey();
   const normalized = email.trim().toLowerCase();
   const mac = await crypto.subtle.sign(
     "HMAC",
@@ -220,6 +230,18 @@ async function accountKey(email: unknown): Promise<string | null> {
   );
   const hex = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, "0"));
   return `account:${hex.join("")}`;
+}
+
+async function deriveAccountHmacKey(): Promise<CryptoKey> {
+  const hmac = (raw: BufferSource) =>
+    crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await hmac(new TextEncoder().encode(env.AUTH_SECRET));
+  const derived = await crypto.subtle.sign(
+    "HMAC",
+    secret,
+    new TextEncoder().encode(ACCOUNT_KEY_LABEL),
+  );
+  return hmac(derived);
 }
 
 async function allowed(limiter: RateLimit, key: string): Promise<boolean> {

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { Route } from "#/routes/api/auth/$.ts";
-import { clientNetworkKey, limitAuthRequest } from "./auth_rate_limit.server.ts";
+import { clientNetworkKey, limitAuthRequest, widen } from "./auth_rate_limit.server.ts";
 
 // The limiters are the real local ones from wrangler.jsonc, whose counts last
 // for the whole file, so every test takes addresses and emails of its own.
@@ -10,6 +10,22 @@ let addressCount = 0;
 function address(): string {
   addressCount += 1;
   return `198.18.${addressCount >> 8}.${addressCount & 255}`;
+}
+
+async function hmac(key: string | ArrayBuffer, message: string): Promise<ArrayBuffer> {
+  const raw = typeof key === "string" ? new TextEncoder().encode(key) : key;
+  const imported = await crypto.subtle.importKey(
+    "raw",
+    raw,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return crypto.subtle.sign("HMAC", imported, new TextEncoder().encode(message));
+}
+
+function hex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function email(): string {
@@ -106,6 +122,22 @@ describe("limitAuthRequest", () => {
     expect(await statuses(owner)).toEqual(Array(15).fill(null));
   });
 
+  it("holds an IPv6 /48 to five guesses at an account, however many /64s it uses", async () => {
+    const target = email();
+    const guesses = ["2001:db8:77:1::1", "2001:db8:77:2::1", "2001:db8:77:ff::1"].flatMap((ip) =>
+      Array.from({ length: 5 }, () =>
+        authRequest("/sign-in/email", ip, { email: target, password: "guess" }),
+      ),
+    );
+    expect(await statuses(guesses)).toEqual([...Array(5).fill(null), ...Array(10).fill(429)]);
+
+    const homes = [address(), address()];
+    const owner = Array.from({ length: 10 }, (_, i) =>
+      authRequest("/sign-in/email", homes[i % 2]!, { email: target, password: "right" }),
+    );
+    expect(await statuses(owner)).toEqual(Array(10).fill(null));
+  });
+
   it("takes a sign-in only as JSON, so the account it names is always counted", async () => {
     const target = email();
     const form = new Request("http://localhost:5173/api/auth/sign-in/email", {
@@ -155,10 +187,12 @@ describe("limitAuthRequest", () => {
         authRequest("/sign-in/email", address(), { email: target, password: "guess" }),
       );
       const key = limit.mock.calls[0]?.[0].key ?? "";
-      expect(key).toMatch(/^account:[0-9a-f]{64}$/);
-      const plain = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(target));
-      const plainHex = Array.from(new Uint8Array(plain), (b) => b.toString(16).padStart(2, "0"));
-      expect(key).not.toBe(`account:${plainHex.join("")}`);
+      // An HMAC under a key derived from the secret with a fixed label, never
+      // the plain hash a dictionary reverses or an HMAC under the secret itself,
+      // which better-auth signs its cookies with.
+      const derived = await hmac(env.AUTH_SECRET, "awbrn:auth-rate-limit:v1");
+      expect(key).toBe(`account:${hex(await hmac(derived, target))}`);
+      expect(key).not.toBe(`account:${hex(await hmac(env.AUTH_SECRET, target))}`);
     } finally {
       limit.mockRestore();
     }
@@ -216,6 +250,14 @@ describe("limitAuthRequest", () => {
       request: authRequest("/sign-up/email", ip, { email: email() }),
     });
     expect(refused.status).toBe(429);
+  });
+});
+
+describe("widen", () => {
+  it("widens an IPv6 /64 to its /48 and leaves every other key alone", () => {
+    expect(widen("ip6:2001:db8:0:1::/64")).toBe("ip6:2001:db8:0::/48");
+    expect(widen("ip:203.0.113.9")).toBe("ip:203.0.113.9");
+    expect(widen("ip:unknown")).toBe("ip:unknown");
   });
 });
 
