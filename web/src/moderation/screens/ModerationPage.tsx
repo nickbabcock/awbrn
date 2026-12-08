@@ -20,7 +20,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
-import { ROLE_NAMES, type RoleName } from "#/auth/access.ts";
+import { mayGrant, outranks, ROLE_NAMES, type RoleName } from "#/auth/access.ts";
 import { useActor } from "#/auth/useActor.ts";
 import { MapVisibilityKey } from "#/maps/components/MapCurationPanel.tsx";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
@@ -180,17 +180,25 @@ function PlayerCase({ userId }: { userId: string }) {
   }
 
   const detail = detailQuery.data;
-  const mayChangeRole = actor?.can({ user: ["set-role"] }) ?? false;
+  // Staff act only on those below them, which the server enforces; the forms
+  // are left out for anyone else so a moderator is not offered a refusal.
+  const isBelowViewer = outranks(actor?.role, detail.player.role);
+  const mayChangeRole = isBelowViewer && (actor?.can({ user: ["set-role"] }) ?? false);
 
   return (
     <VStack gap={6}>
       <Standing detail={detail} />
-      {detail.player.banned ? (
+      {!isBelowViewer ? (
+        <ProblemBanner
+          status="info"
+          title="Staff at or above your rank are changed by an owner, not from here"
+        />
+      ) : detail.player.banned ? (
         <UnbanForm player={detail.player} />
       ) : (
         <BanForm player={detail.player} />
       )}
-      {mayChangeRole ? <RoleForm player={detail.player} /> : null}
+      {mayChangeRole && actor ? <RoleForm grantorRole={actor.role} player={detail.player} /> : null}
       <PlayerMaps detail={detail} />
       <PlayerLobbies detail={detail} />
       <PlayerLog userId={userId} />
@@ -227,7 +235,7 @@ function Standing({ detail }: { detail: ModerationPlayerDetail }) {
             <StandingToken banned={player.banned} />
           </MetadataListItem>
           {player.banReason !== null ? (
-            <MetadataListItem label={player.banned ? "Told the player" : "Last ban told them"}>
+            <MetadataListItem label={player.banned ? "Public reason" : "Last public reason"}>
               {player.banReason}
             </MetadataListItem>
           ) : null}
@@ -252,7 +260,7 @@ function BanForm({ player }: { player: ModerationPlayer }) {
 
   async function handleBan(): Promise<void> {
     if (publicReason.trim().length < 3) {
-      setError("Tell the player why, in a few words");
+      setError("Give a public reason, in a few words");
       return;
     }
     if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
@@ -286,8 +294,8 @@ function BanForm({ player }: { player: ModerationPlayer }) {
       </SheetHead>
       <SheetBody>
         <TextInput
-          description="Shown to the player when they try to sign in."
-          label="What the player is told"
+          description="Stored with the ban as the reason the player is given. Sign-in does not show it yet."
+          label="Public reason"
           onChange={(value) => {
             setError(null);
             setPublicReason(value.slice(0, 200));
@@ -346,7 +354,7 @@ function UnbanForm({ player }: { player: ModerationPlayer }) {
   );
 }
 
-function RoleForm({ player }: { player: ModerationPlayer }) {
+function RoleForm({ grantorRole, player }: { grantorRole: string; player: ModerationPlayer }) {
   const queryClient = useQueryClient();
   const current = ROLE_NAMES.find((role) => role === player.role) ?? "user";
   const [role, setRole] = useState<RoleName>(current);
@@ -382,7 +390,10 @@ function RoleForm({ player }: { player: ModerationPlayer }) {
             setError(null);
             setRole(value as RoleName);
           }}
-          options={ROLE_NAMES.map((name) => ({ value: name, label: ROLE_LABELS[name] }))}
+          options={ROLE_NAMES.filter((name) => mayGrant(grantorRole, name)).map((name) => ({
+            value: name,
+            label: ROLE_LABELS[name],
+          }))}
           value={role}
         />
         <TextArea
@@ -624,7 +635,7 @@ function ActDetail({ entry }: { entry: ModerationLogEntry }) {
   const extra =
     entry.action === "user.ban"
       ? [
-          typeof details.publicReason === "string" ? `Told: ${details.publicReason}` : null,
+          typeof details.publicReason === "string" ? `Public: ${details.publicReason}` : null,
           typeof details.expiresInSeconds === "number"
             ? `${Math.round(details.expiresInSeconds / 86_400)} days`
             : "Permanent",

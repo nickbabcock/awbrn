@@ -20,7 +20,7 @@ export function CloseLobbyKey({ matchId, size = "md" }: { matchId: string; size?
         ]);
       }}
       confirmLabel="Close lobby"
-      description="The lobby leaves the list, and nobody can join or start it. Its players see that a moderator closed it."
+      description="The lobby leaves the list, and nobody can join or start it. Its page shows it closed, under a fixed name."
       isDestructive
       label="Close lobby"
       size={size}

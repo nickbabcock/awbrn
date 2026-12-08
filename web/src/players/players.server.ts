@@ -36,6 +36,7 @@ import {
   seasons,
   user,
 } from "#/db/global.ts";
+import { publicMapName } from "#/maps/hidden_map.ts";
 import {
   RANKED_POOL_ORDER,
   isProvisional,
@@ -324,7 +325,7 @@ function queryOngoingMatches(userId: string, isOwnProfile: boolean) {
       activeSlotIndex: matches.activeSlotIndex,
       turnDeadlineAt: matches.turnDeadlineAt,
       pairingDeadlineAt: pairings.deadlineAt,
-      mapName: maps.name,
+      mapName: publicMapName(),
     })
     .from(matches)
     .innerJoin(maps, eq(maps.id, matches.mapId))

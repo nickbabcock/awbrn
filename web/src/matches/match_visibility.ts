@@ -142,3 +142,21 @@ export function applyViewerVisibility(
     ),
   };
 }
+
+/** What a lobby a moderator closed is called, to anyone who is not staff. */
+export const CLOSED_LOBBY_NAME = "Closed lobby";
+
+/**
+ * A closed lobby's name, kept from everyone but staff.
+ *
+ * A lobby is closed so that its name leaves public pages, and the match stays
+ * readable at its address after that. So once a lobby that never started is
+ * canceled, its name is replaced for anyone who cannot see every match. A
+ * ranked pairing is canceled for running out of time, not for its name, and
+ * its name is the pool's anyway, so it is left as it is.
+ */
+export function maskClosedLobby(snapshot: MatchSnapshot, actor: Actor | null): MatchSnapshot {
+  if (snapshot.phase !== "cancelled" || snapshot.pool !== null) return snapshot;
+  if (matchViewAnyGrant(actor) !== null) return snapshot;
+  return { ...snapshot, name: CLOSED_LOBBY_NAME };
+}

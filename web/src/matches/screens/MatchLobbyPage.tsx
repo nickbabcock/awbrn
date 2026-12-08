@@ -71,8 +71,9 @@ export function MatchLobbyPage({
 }) {
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
   // A ranked pairing is canceled when its window closes, and lands here: it
-  // owes nothing now, so it is a banner back to Ranked. A lobby is canceled
-  // only by a moderator closing it, and its banner leads back to Play.
+  // owes nothing now, so it is a banner back to Ranked. A canceled lobby was
+  // closed, by a moderator or by its host's ban, and its banner leads back to
+  // Play. The server sends anyone but staff a fixed name in place of its own.
   if (match.phase === "cancelled") {
     return match.pool === null ? (
       <ClosedLobby name={match.name} />
@@ -97,7 +98,7 @@ function ClosedLobby({ name }: { name: string }) {
       <ProblemBanner
         action={<RouterButton label="Play" size="sm" to="/matches" />}
         status="warning"
-        title="A moderator closed this lobby"
+        title="This lobby was closed"
       />
     </Page>
   );

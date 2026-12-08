@@ -4,10 +4,12 @@ import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
 import { mapRevisions, maps, moderationActions, user } from "#/db/global.ts";
+import { HIDDEN_MAP_AUTHOR, HIDDEN_MAP_NAME } from "./hidden_map.ts";
 import {
   findCatalogEntry,
   findCurrentCatalogEntry,
   listCatalogMaps,
+  loadMapRevision,
   setMapHidden,
 } from "./maps.server.ts";
 
@@ -43,6 +45,10 @@ async function seedMap(id: string, name: string): Promise<string> {
     createdAt: now,
     updatedAt: now,
   });
+  await env.CONTENT.put(
+    `maps/doc/v1/hash-${id}`,
+    JSON.stringify({ width: 1, height: 1, terrain: [1], units: [] }),
+  );
   await db.insert(mapRevisions).values({
     mapId: id,
     revision: 1,
@@ -116,10 +122,22 @@ describe("hiding a map", () => {
     expect((await findCurrentCatalogEntry(hidden, moderator))?.hiddenAt).toBe(result.hiddenAt);
     expect((await findCurrentCatalogEntry(shown))?.hiddenAt).toBeNull();
 
-    // A match names a revision, and that is still read.
+    // A match names a revision, and that is still read, under a stand-in
+    // name and author, since anybody can read a match's board.
     const entry = await findCatalogEntry({ mapId: hidden, revision: 1 });
-    expect(entry?.mapId).toBe(hidden);
-    expect(entry?.hiddenAt).toBe(result.hiddenAt);
+    expect(entry).toMatchObject({
+      mapId: hidden,
+      hiddenAt: result.hiddenAt,
+      name: HIDDEN_MAP_NAME,
+      author: HIDDEN_MAP_AUTHOR,
+    });
+    expect((await loadMapRevision({ mapId: hidden, revision: 1 })).metadata).toMatchObject({
+      name: HIDDEN_MAP_NAME,
+      author: HIDDEN_MAP_AUTHOR,
+    });
+    expect((await findCatalogEntry({ mapId: shown, revision: 1 }))?.name).toBe("Slur Valley A");
+    // Staff still read the real words on the map's own page.
+    expect((await findCurrentCatalogEntry(hidden, moderator))?.name).toBe("Slur Valley B");
 
     expect(await logFor(hidden)).toEqual([
       { action: "map.hide", actorUserId: moderator.userId, reason: "abusive name" },
@@ -133,6 +151,18 @@ describe("hiding a map", () => {
     expect(
       await refusal(setMapHidden({ mapId, hidden: true, actor: admin, reason: "again please" })),
     ).toBe(409);
+    expect(await logFor(mapId)).toHaveLength(1);
+  });
+
+  it("gives one of two hides at once the change and the other a conflict", async () => {
+    const mapId = await seedMap("hiderace0001", "Race Valley");
+
+    const outcomes = await Promise.allSettled([
+      setMapHidden({ mapId, hidden: true, actor: moderator, reason: "abusive name" }),
+      setMapHidden({ mapId, hidden: true, actor: admin, reason: "abusive name" }),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     expect(await logFor(mapId)).toHaveLength(1);
   });
 

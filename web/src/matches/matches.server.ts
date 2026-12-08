@@ -77,6 +77,7 @@ import {
   ratingUpdates,
   user,
 } from "#/db/global.ts";
+import { publicMapName } from "#/maps/hidden_map.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
 import { applyViewerVisibility, canViewMatch } from "./match_visibility.ts";
@@ -1518,7 +1519,7 @@ async function queryMatchHistoryRows(matchIds: string[]) {
       name: matches.name,
       mapId: matches.mapId,
       mapRevision: matches.mapRevision,
-      mapName: maps.name,
+      mapName: publicMapName(),
       awbwMapId: mapSources.sourceMapId,
       isPrivate: matches.isPrivate,
       settings: matches.settings,

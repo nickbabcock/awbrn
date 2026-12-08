@@ -8,6 +8,7 @@ import {
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
 import { matchIdSchema } from "./match_id.ts";
+import { maskClosedLobby } from "./match_visibility.ts";
 import {
   closeLobby,
   countMatchesAwaitingViewer,
@@ -85,7 +86,7 @@ export const getMatchFn = createServerFn({ method: "GET" })
       context.actor,
     );
     if (!result.ok) throw new Error(result.error.message);
-    return result.value;
+    return maskClosedLobby(result.value, context.actor);
   });
 
 export const createMatchFn = createServerFn({ method: "POST" })

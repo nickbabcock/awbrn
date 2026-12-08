@@ -13,6 +13,7 @@ import { getFactionByCode } from "#/factions.ts";
 import { awbrnMapDocumentSchema, importedMapDocumentSchema } from "./map_document.ts";
 import type { AwbrnMapDocument, ImportedMapDocument } from "./map_document.ts";
 import { catalogFilterConditions, catalogRankPlace } from "./map_catalog_query.ts";
+import { publicMapAuthor, publicMapName } from "./hidden_map.ts";
 import type {
   MapCatalogEntry,
   MapCatalogRequest,
@@ -412,8 +413,10 @@ export async function loadMapRevision({ mapId, revision }: MapRef) {
     .select({
       contentHash: mapRevisions.contentHash,
       playerCount: mapRevisions.playerCount,
-      name: maps.name,
-      author: maps.author,
+      // A match reads its board by revision, hidden map or not, so the
+      // document carries the public name (see `hidden_map.ts`).
+      name: publicMapName(),
+      author: publicMapAuthor(),
     })
     .from(mapRevisions)
     .innerJoin(maps, eq(maps.id, mapRevisions.mapId))
@@ -553,7 +556,9 @@ export async function importAwbwMapToCatalog(sourceMapId: number): Promise<MapCa
  *
  * A hidden map is still found here, because this is how a match that names
  * the revision draws its board: hiding a map takes it off the catalog, not
- * out of the matches already played on it.
+ * out of the matches already played on it. It comes back under the public
+ * name and author (see `hidden_map.ts`), since every caller of this is a
+ * screen anybody can open.
  */
 export async function findCatalogEntry({
   mapId,
@@ -562,8 +567,8 @@ export async function findCatalogEntry({
   const row = await db
     .select({
       mapId: maps.id,
-      name: maps.name,
-      author: maps.author,
+      name: publicMapName(),
+      author: publicMapAuthor(),
       authorUserId: maps.authorUserId,
       revision: mapRevisions.revision,
       createdAt: maps.createdAt,
@@ -782,7 +787,8 @@ export interface SetMapHiddenInput {
  *
  * The role is asked here as well as in the server function, so that a caller
  * that reaches this without the middleware is refused all the same. The
- * change and its record are one batch, which on D1 is one transaction.
+ * change and its record are one batch, which on D1 is one transaction, and
+ * both are conditional on the state that was read.
  */
 export async function setMapHidden(input: SetMapHiddenInput): Promise<{ hiddenAt: string | null }> {
   const { mapId, hidden, actor, reason } = input;
@@ -801,19 +807,41 @@ export async function setMapHidden(input: SetMapHiddenInput): Promise<{ hiddenAt
   // The column keeps whole seconds, so the answer is the time as stored.
   const now = new Date(Math.floor(Date.now() / 1000) * 1000);
   const hiddenAt = hidden ? now : null;
-  await db.batch([
-    db.update(maps).set({ hiddenAt }).where(eq(maps.id, mapId)),
-    db.insert(moderationActions).values(
-      moderationEntry({
-        actor,
-        action: hidden ? "map.hide" : "map.unhide",
-        subjectType: "map",
-        subjectId: mapId,
-        reason,
-        now,
-      }),
+  const entry = moderationEntry({
+    actor,
+    action: hidden ? "map.hide" : "map.unhide",
+    subjectType: "map",
+    subjectId: mapId,
+    reason,
+    now,
+  });
+  // Both writes turn on the map still being in the state read above, so two
+  // moderators acting at once get one change, one record and one 409.
+  const stillAsRead = hidden ? "hiddenAt IS NULL" : "hiddenAt IS NOT NULL";
+  const [, changed] = await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO moderation_actions
+        (id, actorUserId, action, subjectType, subjectId, reason, details, createdAt)
+      SELECT ?, ?, ?, ?, ?, ?, NULL, ?
+      WHERE EXISTS (SELECT 1 FROM maps WHERE id = ? AND ${stillAsRead})
+    `).bind(
+      entry.id,
+      entry.actorUserId,
+      entry.action,
+      entry.subjectType,
+      entry.subjectId,
+      entry.reason,
+      now.getTime() / 1000,
+      mapId,
+    ),
+    env.DB.prepare(`UPDATE maps SET hiddenAt = ? WHERE id = ? AND ${stillAsRead}`).bind(
+      hiddenAt === null ? null : hiddenAt.getTime() / 1000,
+      mapId,
     ),
   ]);
+  if (changed?.meta.changes !== 1) {
+    throw new Response(hidden ? "Map is already hidden" : "Map is not hidden", { status: 409 });
+  }
   return { hiddenAt: hiddenAt?.toISOString() ?? null };
 }
 
