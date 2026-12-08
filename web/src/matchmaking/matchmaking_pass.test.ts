@@ -1,8 +1,10 @@
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import amberValley from "../../../assets/maps/61748.json";
+import { getMatchmakerStub } from "./matchmaker_service.ts";
 import { runMatchmakingPass } from "./matchmaking.server.ts";
 
 const NOW = new Date("2026-08-28T18:00:00.000Z");
@@ -123,7 +125,8 @@ describe("runMatchmakingPass", () => {
   });
 });
 
-const DAY_SECONDS = 24 * 60 * 60;
+const HOUR_SECONDS = 60 * 60;
+const DAY_SECONDS = 24 * HOUR_SECONDS;
 
 /** Settings any ranked match row in these tests can carry. */
 const MATCH_SETTINGS = JSON.stringify({
@@ -178,13 +181,13 @@ async function seedFullSeekers(count: number): Promise<void> {
   ]);
 }
 
-/** A ranked match between `first` and `second`, paired `ageSeconds` ago. */
+/** A ranked match between `first` and `second`, paired at `createdAt` (seconds). */
 async function seedEarlierPairing(options: {
-  ageSeconds: number;
+  createdAt: number;
   status: "confirmed" | "refused";
   phase: "completed" | "cancelled";
 }): Promise<void> {
-  const createdAt = seconds(NOW) - options.ageSeconds;
+  const { createdAt } = options;
   await env.DB.batch([
     env.DB.prepare(`
       INSERT INTO matches (
@@ -260,11 +263,43 @@ describe("runMatchmakingPass candidate window", () => {
   });
 });
 
+describe("runMatchmakingPass active-match count", () => {
+  it("counts only the pool's ongoing matches against a seeker's cap", async () => {
+    await seed(1);
+    // `first` may hold one match. Finished and declined ones in the pool,
+    // and one under way in another pool, are not held against that.
+    const elsewhere = [
+      { id: "finished", phase: "completed", pool: "async" },
+      { id: "declined", phase: "cancelled", pool: "async" },
+      { id: "fogged", phase: "active", pool: "fog_async" },
+    ];
+    await env.DB.batch([
+      env.DB.prepare("UPDATE seeks SET maxActiveMatches = 1 WHERE userId = 'first'"),
+      ...elsewhere.flatMap((match) => [
+        env.DB.prepare(`
+          INSERT INTO matches (
+            id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+            isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
+          )
+          VALUES (?, 'Ranked', ?, 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, ?, 1)
+        `).bind(match.id, match.phase, MATCH_SETTINGS, AT, AT, match.pool),
+        env.DB.prepare(`
+          INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+          VALUES (?, 'first', 0, 1, 1, 1, ?, ?)
+        `).bind(match.id, AT, AT),
+      ]),
+    ]);
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+});
+
 describe("runMatchmakingPass rematch cooldown", () => {
   it("does not pair two players again soon after their last match started", async () => {
     await seed(1);
     await seedEarlierPairing({
-      ageSeconds: 2 * DAY_SECONDS,
+      createdAt: seconds(NOW) - 12 * HOUR_SECONDS,
       status: "confirmed",
       phase: "completed",
     });
@@ -276,7 +311,7 @@ describe("runMatchmakingPass rematch cooldown", () => {
   it("pairs a cooling-down player with someone else", async () => {
     await seed(1);
     await seedEarlierPairing({
-      ageSeconds: 2 * DAY_SECONDS,
+      createdAt: seconds(NOW) - 12 * HOUR_SECONDS,
       status: "confirmed",
       phase: "completed",
     });
@@ -289,7 +324,7 @@ describe("runMatchmakingPass rematch cooldown", () => {
   it("pairs the two again once the cooldown has passed", async () => {
     await seed(1);
     await seedEarlierPairing({
-      ageSeconds: 8 * DAY_SECONDS,
+      createdAt: seconds(NOW) - 25 * HOUR_SECONDS,
       status: "confirmed",
       phase: "completed",
     });
@@ -300,9 +335,37 @@ describe("runMatchmakingPass rematch cooldown", () => {
 
   it("does not hold apart a pair whose last pairing was declined", async () => {
     await seed(1);
-    await seedEarlierPairing({ ageSeconds: 60 * 60, status: "refused", phase: "cancelled" });
+    await seedEarlierPairing({
+      createdAt: seconds(NOW) - HOUR_SECONDS,
+      status: "refused",
+      phase: "cancelled",
+    });
 
     await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+    expect(await pendingPairs()).toEqual([["first", "second"]]);
+  });
+});
+
+describe("matchmaker alarm", () => {
+  it("wakes when a cooldown runs out and pairs the two again", async () => {
+    // The durable object pairs on the clock it runs on, so this pairing is
+    // placed against that clock rather than against `NOW`.
+    const pairedAt = Math.floor(Date.now() / 1000) - 12 * HOUR_SECONDS;
+    await seed(1);
+    await seedEarlierPairing({ createdAt: pairedAt, status: "confirmed", phase: "completed" });
+    const stub = getMatchmakerStub(env.MATCHMAKERS, 1, "async");
+
+    await expect(stub.kick("async", 1)).resolves.toBe(0);
+    // Both seeks are older than a day and nothing is pending, so the only
+    // thing left to wake for is the end of the cooldown.
+    const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
+    expect(alarm).toBe((pairedAt + DAY_SECONDS) * 1000);
+
+    // The day has passed.
+    await env.DB.prepare("UPDATE pairings SET createdAt = createdAt - ? WHERE id = 'earlier'")
+      .bind(DAY_SECONDS)
+      .run();
+    await expect(runDurableObjectAlarm(stub)).resolves.toBe(true);
     expect(await pendingPairs()).toEqual([["first", "second"]]);
   });
 });
