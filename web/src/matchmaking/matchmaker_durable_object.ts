@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { RankedPool } from "#/matches/schemas.ts";
+import { getMatchmakerStub } from "./matchmaker_service.ts";
 import {
+  activeSeasonNumber,
   expirePendingPairings,
   nextPairingDeadline,
   nextRematch,
@@ -13,40 +15,90 @@ interface MatchmakerIdentity {
   season: number;
 }
 
+/**
+ * What a wake did: the pairings it made, or, for a matchmaker whose season
+ * is not the one under way, the season that is (null between seasons).
+ */
+type Wake = { kind: "paired"; created: number } | { kind: "retired"; current: number | null };
+
 const MAX_PASSES_PER_INVOCATION = 10;
 
+/**
+ * Pairs one pool's seekers for one season.
+ *
+ * Only the matchmaker of the season under way pairs. One for a season that
+ * has ended is still woken: a match from that season ends, or a player
+ * declines one, and the wake carries the match's own season. Such a
+ * matchmaker pairs nobody and passes the wake on to the current season's.
+ * Two matchmakers pairing the same pool at once would race each other for
+ * the same seekers, and the ended season's would make matches on its old map
+ * list. It keeps an alarm only for its own season's confirmation windows, so
+ * those still expire, and lets every other reason to wake go.
+ */
 export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
   private tail: Promise<void> = Promise.resolve();
 
   async kick(pool: RankedPool, season: number): Promise<number> {
-    return this.serialized(async () => {
+    const wake = await this.serialized(async () => {
       await this.ctx.storage.put<MatchmakerIdentity>("identity", { pool, season });
-      const count = await this.drain(pool, season);
-      await this.scheduleNextAlarm(pool, season);
-      return count;
+      return this.wake(pool, season);
     });
+    if (wake.kind === "paired") return wake.created;
+    return this.forward(pool, wake.current);
   }
 
   async alarm(): Promise<void> {
-    await this.serialized(async () => {
+    const forward = await this.serialized(async () => {
       const identity = await this.ctx.storage.get<MatchmakerIdentity>("identity");
-      if (!identity) return;
+      if (!identity) return null;
       try {
         await expirePendingPairings(this.env.DB);
-        await this.drain(identity.pool, identity.season);
-        await this.scheduleNextAlarm(identity.pool, identity.season);
+        const wake = await this.wake(identity.pool, identity.season);
+        return wake.kind === "retired" ? { pool: identity.pool, current: wake.current } : null;
       } catch (error) {
         await this.ctx.storage.setAlarm(Date.now() + 60_000);
         throw error;
       }
     });
+    // Expiring a window frees both seekers, so the season under way hears of
+    // it.
+    if (forward) await this.forward(forward.pool, forward.current);
   }
 
-  private async scheduleNextAlarm(pool: RankedPool, season: number): Promise<void> {
+  private async wake(pool: RankedPool, season: number): Promise<Wake> {
+    const current = await activeSeasonNumber();
+    if (current !== season) {
+      await this.scheduleNextAlarm(pool, season, false);
+      return { kind: "retired", current };
+    }
+    const created = await this.drain(pool, season);
+    await this.scheduleNextAlarm(pool, season, true);
+    return { kind: "paired", created };
+  }
+
+  /**
+   * Pass a wake to the current season's matchmaker. This runs outside the
+   * serialized section, so two matchmakers never wait on each other.
+   */
+  private async forward(pool: RankedPool, current: number | null): Promise<number> {
+    if (current === null) return 0;
+    return getMatchmakerStub(this.env.MATCHMAKERS, current, pool).kick(pool, current);
+  }
+
+  /**
+   * Set the alarm for the earliest reason to wake. Seeks that widen and
+   * cooldowns that end belong to the pool rather than to a season, so only
+   * the current season's matchmaker wakes for them.
+   */
+  private async scheduleNextAlarm(
+    pool: RankedPool,
+    season: number,
+    pairing: boolean,
+  ): Promise<void> {
     const [deadline, widening, rematch] = await Promise.all([
       nextPairingDeadline(this.env.DB, pool, season),
-      nextSeekWidening(this.env.DB, pool),
-      nextRematch(this.env.DB, pool),
+      pairing ? nextSeekWidening(this.env.DB, pool) : null,
+      pairing ? nextRematch(this.env.DB, pool) : null,
     ]);
     const next = [deadline, widening, rematch]
       .filter((value): value is number => value !== null)
@@ -64,7 +116,6 @@ export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
     }
     return total;
   }
-
   private async serialized<T>(operation: () => Promise<T>): Promise<T> {
     const previous = this.tail;
     let release!: () => void;
