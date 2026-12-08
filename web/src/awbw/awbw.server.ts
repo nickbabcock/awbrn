@@ -2,6 +2,7 @@ import { env, waitUntil } from "cloudflare:workers";
 import { parseAwbwGame, parseAwbwUsername } from "./parsers";
 import { awbwMapDataSchema, type AwbwGameSnapshot, type AwbwMapData } from "./schemas";
 import { rateLimitBindings, requestActorKey, requireRateLimit } from "#/rate_limit.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
 
 const AWBW_FETCH_TIMEOUT_MS = 5000;
 const AWBW_EDGE_TTL_SECONDS = 60 * 60 * 24 * 7;
@@ -180,17 +181,17 @@ export async function fetchAwbwMapData(mapId: number): Promise<AwbwMapData> {
   const response = await fetchAwbwMap(mapId);
 
   if (response.status === 404) {
-    throw new Error("Map not found");
+    throw new UserFacingError("Map not found");
   }
 
   if (!response.ok) {
-    throw new Error("Failed to fetch map");
+    throw new UserFacingError("Failed to fetch map");
   }
 
   const parsed = awbwMapDataSchema.safeParse(await response.json());
 
   if (!parsed.success) {
-    throw new Error("Map payload was invalid");
+    throw new UserFacingError("Map payload was invalid");
   }
 
   return parsed.data;
