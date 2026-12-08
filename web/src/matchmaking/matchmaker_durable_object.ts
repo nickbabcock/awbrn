@@ -3,6 +3,7 @@ import type { RankedPool } from "#/matches/schemas.ts";
 import {
   expirePendingPairings,
   nextPairingDeadline,
+  nextRematch,
   nextSeekWidening,
   runMatchmakingPass,
 } from "./matchmaking.server.ts";
@@ -42,11 +43,12 @@ export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
   }
 
   private async scheduleNextAlarm(pool: RankedPool, season: number): Promise<void> {
-    const [deadline, widening] = await Promise.all([
+    const [deadline, widening, rematch] = await Promise.all([
       nextPairingDeadline(this.env.DB, pool, season),
       nextSeekWidening(this.env.DB, pool),
+      nextRematch(this.env.DB, pool),
     ]);
-    const next = [deadline, widening]
+    const next = [deadline, widening, rematch]
       .filter((value): value is number => value !== null)
       .sort((left, right) => left - right)[0];
     if (next === undefined) await this.ctx.storage.deleteAlarm();
