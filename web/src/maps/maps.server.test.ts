@@ -3,13 +3,13 @@ import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { actorFromRole, type Actor } from "#/auth/actor.ts";
-import { MAP_QUOTA, MAP_QUOTA_REASONS } from "#/content_quotas.ts";
+import { MAP_QUOTA } from "#/content_quotas.ts";
 import { canonicalizeMapDocument } from "#/server_wasm.ts";
 import { mapScreenshotKey } from "./map_screenshot.ts";
 import { mapRevisions, maps, user } from "#/db/global.ts";
 import { MAP_CATALOG_PAGE_SIZE } from "./map_catalog.ts";
 import type { AwbrnMapDocument } from "./map_document.ts";
-import { listCatalogMaps, loadMapRevision, saveEditedMap } from "./maps.server.ts";
+import { listCatalogMaps, loadMapRevision, mapQuotaNotice, saveEditedMap } from "./maps.server.ts";
 import { MAP_SAVE_REFUSALS, mapSaveRequestSchema, type MapRank } from "./schemas.ts";
 
 const db = drizzle(env.DB);
@@ -384,8 +384,17 @@ describe("map quotas", () => {
       actor,
     );
 
-  const refusal = (limit: keyof typeof MAP_QUOTA_REASONS) =>
-    MAP_SAVE_REFUSALS.limit + MAP_QUOTA_REASONS[limit];
+  const totalReason = `An account may keep ${MAP_QUOTA.maps} maps, and you have that many. Open one of your maps and revise it instead.`;
+  // The seeded writes are an hour old, so a place comes back in 23 hours.
+  const newMapsReason = `You have started ${MAP_QUOTA.newMapsPerDay} new maps in the last day, the most an account may. You can start another in about 23 hours.`;
+  const revisionsReason = `You have saved ${MAP_QUOTA.revisionsPerDay} boards in the last day, the most an account may. You can save again in about 23 hours.`;
+  const refusal = (reason: string) => MAP_SAVE_REFUSALS.limit + reason;
+
+  /** Whether the bucket holds the picture of a board, which a refused save never draws. */
+  const drawn = async (board: AwbrnMapDocument) =>
+    (await env.CONTENT.head(
+      mapScreenshotKey(canonicalizeMapDocument(board).contentHash, "full"),
+    )) !== null;
 
   it("refuses a map past the author's total before drawing it, counting only their maps", async () => {
     serveAssets();
@@ -398,12 +407,14 @@ describe("map quotas", () => {
       await expect(create(actor, woodAt(1))).resolves.toMatchObject({ written: true });
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
 
-      const refused = woodAt(2);
-      await expect(create(actor, refused)).rejects.toThrow(refusal("maps"));
+      // The editor is told as it opens, and a revision still has room.
+      await expect(mapQuotaNotice(userId, true)).resolves.toBe(totalReason);
+      await expect(mapQuotaNotice(userId, false)).resolves.toBeNull();
+
+      await expect(create(actor, woodAt(2))).rejects.toThrow(refusal(totalReason));
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
       // Refused before the pictures were drawn, so nothing reached the bucket.
-      const { contentHash } = canonicalizeMapDocument(refused);
-      await expect(env.CONTENT.head(mapScreenshotKey(contentHash, "full"))).resolves.toBeNull();
+      await expect(drawn(woodAt(2))).resolves.toBe(false);
     } finally {
       vi.restoreAllMocks();
       await db.delete(maps).where(inArray(maps.authorUserId, [userId, otherId]));
@@ -420,7 +431,7 @@ describe("map quotas", () => {
       await seedMaps(userId, 3, { age: MAP_QUOTA.windowMs + hour });
 
       await expect(create(actor, woodAt(1))).resolves.toMatchObject({ written: true });
-      await expect(create(actor, woodAt(2))).rejects.toThrow(refusal("newMapsPerDay"));
+      await expect(create(actor, woodAt(2))).rejects.toThrow(refusal(newMapsReason));
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.newMapsPerDay + 3);
     } finally {
       vi.restoreAllMocks();
@@ -443,8 +454,10 @@ describe("map quotas", () => {
         revision: 2,
         written: true,
       });
-      await expect(revise(actor, mapId, woodAt(3), 2)).rejects.toThrow(refusal("revisionsPerDay"));
-      await expect(create(actor, woodAt(4))).rejects.toThrow(refusal("revisionsPerDay"));
+      await expect(revise(actor, mapId, woodAt(3), 2)).rejects.toThrow(refusal(revisionsReason));
+      await expect(create(actor, woodAt(4))).rejects.toThrow(refusal(revisionsReason));
+      // Refused before the pictures were drawn, a revision as much as a map.
+      await expect(drawn(woodAt(3))).resolves.toBe(false);
       // Returning to a board it holds writes nothing, so it spends nothing.
       await expect(revise(actor, mapId, woodAt(1), 2)).resolves.toEqual({
         mapId,
@@ -473,7 +486,8 @@ describe("map quotas", () => {
 
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       for (const result of results) {
-        if (result.status === "rejected") expect(result.reason).toEqual(new Error(refusal("maps")));
+        if (result.status === "rejected")
+          expect(result.reason).toEqual(new Error(refusal(totalReason)));
       }
       expect(await mapsBy(userId)).toBe(MAP_QUOTA.maps);
     } finally {
@@ -498,7 +512,7 @@ describe("map quotas", () => {
 
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       const rejected = results.find((result) => result.status === "rejected");
-      expect(rejected?.reason).toEqual(new Error(refusal("revisionsPerDay")));
+      expect(rejected?.reason).toEqual(new Error(refusal(revisionsReason)));
     } finally {
       vi.restoreAllMocks();
       await db.delete(maps).where(eq(maps.authorUserId, userId));

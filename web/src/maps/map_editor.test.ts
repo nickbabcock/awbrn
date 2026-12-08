@@ -18,7 +18,6 @@ import {
   SYMMETRY_MODES,
   trayCells,
 } from "./map_editor.ts";
-import { MAP_QUOTA_REASONS } from "#/content_quotas.ts";
 import { MAP_SAVE_REFUSALS } from "./schemas.ts";
 
 function army(overrides: Partial<EditorArmy> & { faction: string }): EditorArmy {
@@ -139,10 +138,12 @@ describe("saving", () => {
     expect(
       saveFailure(new Error(`${MAP_SAVE_REFUSALS.board}predeployed unit is outside the map`)),
     ).toEqual({ kind: "refused", reason: "predeployed unit is outside the map" });
-    expect(
-      saveFailure(new Error(MAP_SAVE_REFUSALS.limit + MAP_QUOTA_REASONS.revisionsPerDay)),
-    ).toEqual({ kind: "limit", reason: MAP_QUOTA_REASONS.revisionsPerDay });
-    expect(savesAsNewMap({ kind: "limit", reason: MAP_QUOTA_REASONS.maps })).toBe(false);
+    const reason = "You can save again in about 3 hours.";
+    expect(saveFailure(new Error(MAP_SAVE_REFUSALS.limit + reason))).toEqual({
+      kind: "limit",
+      reason,
+    });
+    expect(savesAsNewMap({ kind: "limit", reason })).toBe(false);
     const issues = [
       { code: "too_small", path: ["document"], message: "a board is at least 5 tiles on a side" },
     ];

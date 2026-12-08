@@ -16,6 +16,7 @@ import {
   importAwbwMapToCatalog,
   listCatalogMaps,
   loadMapRevision,
+  mapQuotaNotice,
   mapSlotFactionIds,
   saveEditedMap,
   setMapRevisionRank,
@@ -145,3 +146,16 @@ export const saveMapFn = createServerFn({ method: "POST" })
     );
     return saveEditedMap(data, context.actor);
   });
+
+/**
+ * Why the signed-in player could not keep a board saved now, or null.
+ *
+ * The editor asks as it opens, so a player at a limit is told before they
+ * draw rather than when they save. The save checks again for itself.
+ */
+export const getMapQuotaNoticeFn = createServerFn({ method: "GET" })
+  .middleware([actorMiddleware])
+  .validator(z.object({ isNewMap: z.boolean() }))
+  .handler(async ({ data, context }) => ({
+    notice: await mapQuotaNotice(context.actor.userId, data.isNewMap),
+  }));

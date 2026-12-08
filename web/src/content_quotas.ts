@@ -33,9 +33,10 @@ export const LOBBY_QUOTA = {
   /** Lobbies one account may host that are still waiting for players. */
   open: 10,
   /**
-   * How far back an open lobby counts. Nothing closes a lobby nobody joins,
-   * so without this a host whose lobbies went unanswered could never open
-   * another.
+   * How far back an open lobby counts, and how long the public list shows
+   * one. Nothing closes a lobby nobody joins, so without this a host whose
+   * lobbies went unanswered could never open another, and the list would
+   * keep every lobby anybody ever left waiting.
    */
   windowMs: 7 * DAY_MS,
 } as const;
@@ -48,6 +49,10 @@ export interface MapQuotaUsage {
   maps: number;
   newMapsToday: number;
   revisionsToday: number;
+  /** When the oldest new map the daily count holds was started, or null. */
+  oldestNewMapToday: Date | null;
+  /** When the oldest board the daily count holds was written, or null. */
+  oldestRevisionToday: Date | null;
 }
 
 /**
@@ -63,12 +68,34 @@ export function mapQuotaLimit(usage: MapQuotaUsage, isNewMap: boolean): MapQuota
   return null;
 }
 
-/** What a player is told when a save would pass a map quota. */
-export const MAP_QUOTA_REASONS: Record<MapQuotaLimit, string> = {
-  maps: `An account may keep ${MAP_QUOTA.maps} maps, and you have that many. Save this as a new revision of one of them instead.`,
-  newMapsPerDay: `You have started ${MAP_QUOTA.newMapsPerDay} new maps in the last day, the most an account may. Try again tomorrow.`,
-  revisionsPerDay: `You have saved ${MAP_QUOTA.revisionsPerDay} boards in the last day, the most an account may. Try again tomorrow.`,
-};
+/**
+ * What a player is told when a save would pass a map quota.
+ *
+ * The daily counts roll: a place comes back when the oldest write they hold
+ * turns a day old, so the reason says how long that is rather than "tomorrow".
+ * Nothing deletes a map yet, so the total is a lifetime one, and the way on
+ * from it is a revision of a map the player already has.
+ */
+export function mapQuotaReason(limit: MapQuotaLimit, usage: MapQuotaUsage, now: Date): string {
+  switch (limit) {
+    case "maps":
+      return `An account may keep ${MAP_QUOTA.maps} maps, and you have that many. Open one of your maps and revise it instead.`;
+    case "newMapsPerDay":
+      return `You have started ${MAP_QUOTA.newMapsPerDay} new maps in the last day, the most an account may. You can start another ${roomIn(usage.oldestNewMapToday, now)}.`;
+    case "revisionsPerDay":
+      return `You have saved ${MAP_QUOTA.revisionsPerDay} boards in the last day, the most an account may. You can save again ${roomIn(usage.oldestRevisionToday, now)}.`;
+  }
+}
+
+/** How long until a write made at `oldest` leaves the daily window, in words. */
+export function roomIn(oldest: Date | null, now: Date): string {
+  if (oldest === null) return "shortly";
+  const remaining = oldest.getTime() + MAP_QUOTA.windowMs - now.getTime();
+  const minutes = Math.max(1, Math.ceil(remaining / 60_000));
+  if (minutes < 60) return minutes === 1 ? "in a minute" : `in ${minutes} minutes`;
+  const hours = Math.round(minutes / 60);
+  return hours === 1 ? "in about an hour" : `in about ${hours} hours`;
+}
 
 /** What a host is told when they hold as many open lobbies as they may. */
 export const LOBBY_QUOTA_REFUSAL = `you already have ${LOBBY_QUOTA.open} lobbies waiting for players; open another once one of them starts, or a week after you opened it`;

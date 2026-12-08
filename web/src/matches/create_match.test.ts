@@ -10,7 +10,8 @@ import {
   type MatchPhase,
 } from "./schemas.ts";
 import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
-import { createMatch, mutateMatch } from "./matches.server.ts";
+import { createMatch, listMatches, mutateMatch } from "./matches.server.ts";
+import { generateMatchId } from "./match_id.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import awbwMap from "../../../assets/maps/61748.json";
 import foreignInvasion from "../../../assets/maps/162795.json";
@@ -460,11 +461,15 @@ describe("open lobby quota", () => {
     creatorUserId: string,
     count: number,
     { phase = "lobby", age = 0 }: { phase?: MatchPhase; age?: number } = {},
-  ): Promise<void> {
+  ): Promise<string[]> {
     const at = new Date(Date.now() - age);
+    const ids: string[] = [];
     for (let index = 0; index < count; index += 1) {
+      // A real id, since the lobby list's cursor refuses any other shape.
+      const id = generateMatchId();
+      ids.push(id);
       await db.insert(matches).values({
-        id: `quota${crypto.randomUUID().slice(0, 10)}`,
+        id,
         name: "Seeded",
         phase,
         creatorUserId,
@@ -477,6 +482,7 @@ describe("open lobby quota", () => {
         updatedAt: at,
       });
     }
+    return ids;
   }
 
   async function openLobbies(creatorUserId: string): Promise<number> {
@@ -516,6 +522,27 @@ describe("open lobby quota", () => {
 
     // Another host is not held to this one's lobbies.
     await expect(open(other)).resolves.toMatchObject({ ok: true });
+  });
+
+  it("lists a lobby only while it counts against its host", async () => {
+    await seed();
+    const lobbyHost = await host("lobby-quota-list");
+    const [stale] = await seedMatches(lobbyHost.id, 1, { age: LOBBY_QUOTA.windowMs + day });
+    const opened = await open(lobbyHost);
+    if (!opened.ok) throw new Error(opened.error.message);
+
+    const listed: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await listMatches({ cursor });
+      if (!page.ok) throw new Error(page.error.message);
+      listed.push(...page.value.matches.map((match) => match.matchId));
+      cursor = page.value.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor && pages < 20);
+    expect(listed).toContain(opened.value.matchId);
+    expect(listed).not.toContain(stale);
   });
 
   it("lets one of several lobbies opened at once take the last place", async () => {

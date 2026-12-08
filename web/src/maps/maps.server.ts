@@ -25,12 +25,7 @@ import type {
   MapTag,
 } from "./schemas.ts";
 import { MAP_SAVE_REFUSALS } from "./schemas.ts";
-import {
-  MAP_QUOTA,
-  MAP_QUOTA_REASONS,
-  mapQuotaLimit,
-  type MapQuotaUsage,
-} from "#/content_quotas.ts";
+import { MAP_QUOTA, mapQuotaLimit, mapQuotaReason, type MapQuotaUsage } from "#/content_quotas.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -345,16 +340,53 @@ function mapQuotaRoom(userId: string, isNewMap: boolean, now: Date) {
 
 async function mapQuotaUsage(userId: string, now: Date): Promise<MapQuotaUsage> {
   const counts = mapQuotaCounts(userId, now);
+  const since = new Date(now.getTime() - MAP_QUOTA.windowMs);
   const row = await db
     .select({
       maps: counts.maps.mapWith(Number),
       newMapsToday: counts.newMapsToday.mapWith(Number),
       revisionsToday: counts.revisionsToday.mapWith(Number),
+      oldestNewMapToday: sql<number | null>`(
+        SELECT min(quota_map.createdAt) FROM maps quota_map
+        WHERE quota_map.authorUserId = ${userId}
+          AND quota_map.createdAt > ${sql.param(since, maps.createdAt)}
+      )`,
+      oldestRevisionToday: sql<number | null>`(
+        SELECT min(quota_revision.createdAt) FROM map_revisions quota_revision
+        INNER JOIN maps quota_map ON quota_map.id = quota_revision.mapId
+        WHERE quota_map.authorUserId = ${userId}
+          AND quota_revision.createdAt > ${sql.param(since, mapRevisions.createdAt)}
+      )`,
     })
     .from(user)
     .where(eq(user.id, userId))
     .get();
-  return row ?? { maps: 0, newMapsToday: 0, revisionsToday: 0 };
+  // Timestamps are kept as whole seconds.
+  const asDate = (seconds: number | null | undefined) =>
+    seconds === null || seconds === undefined ? null : new Date(seconds * 1000);
+  return {
+    maps: row?.maps ?? 0,
+    newMapsToday: row?.newMapsToday ?? 0,
+    revisionsToday: row?.revisionsToday ?? 0,
+    oldestNewMapToday: asDate(row?.oldestNewMapToday),
+    oldestRevisionToday: asDate(row?.oldestRevisionToday),
+  };
+}
+
+/**
+ * Why the account has no room for a save, or null when it has room.
+ *
+ * The editor asks this as it opens, so a player at a limit learns it before
+ * drawing a board they cannot keep.
+ */
+export async function mapQuotaNotice(
+  userId: string,
+  isNewMap: boolean,
+  now = new Date(),
+): Promise<string | null> {
+  const usage = await mapQuotaUsage(userId, now);
+  const limit = mapQuotaLimit(usage, isNewMap);
+  return limit === null ? null : mapQuotaReason(limit, usage, now);
 }
 
 /** The refusal for a save the account has no room for, or null when it fits. */
@@ -363,8 +395,8 @@ async function mapQuotaRefusal(
   isNewMap: boolean,
   now: Date,
 ): Promise<Error | null> {
-  const limit = mapQuotaLimit(await mapQuotaUsage(userId, now), isNewMap);
-  return limit === null ? null : new Error(MAP_SAVE_REFUSALS.limit + MAP_QUOTA_REASONS[limit]);
+  const reason = await mapQuotaNotice(userId, isNewMap, now);
+  return reason === null ? null : new Error(MAP_SAVE_REFUSALS.limit + reason);
 }
 
 /**
