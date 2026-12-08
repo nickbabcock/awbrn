@@ -238,6 +238,7 @@ export async function rankedStandings(
   viewerUserId: string | null,
   now = new Date(),
 ): Promise<RankedStandings> {
+  // Not a refusal: the request schema already checked the pool.
   if (!rankedPools.includes(pool)) throw new Error("unknown ranked pool");
 
   /*

@@ -3,6 +3,7 @@ import { awbrnMapDocumentSchema } from "./map_document.ts";
 import { MAP_SEARCH_MAX_LENGTH } from "./map_catalog.ts";
 import { MAP_ID_LENGTH } from "./map_id.ts";
 import { moderationReasonSchema } from "#/moderation/schemas.ts";
+import { UserFacingError } from "#/user_facing_error.ts";
 
 /** External systems that can provide maps. */
 export const MAP_SOURCE_KINDS = ["awbw"] as const;
@@ -227,6 +228,19 @@ export const MAP_SAVE_REFUSALS = {
   /** Prefixes the reason the document checks give. */
   board: "Board not accepted: ",
 } as const;
+
+/**
+ * A save request as `saveMapFn` reads it.
+ *
+ * What the schema turns down is the board or the name the player gave, so
+ * its reasons go back to the editor as a refusal, the way the engine's do.
+ */
+export function parseMapSaveRequest(input: z.input<typeof mapSaveRequestSchema>): MapSaveRequest {
+  const parsed = mapSaveRequestSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const reasons = parsed.error.issues.map((issue) => issue.message).join("; ");
+  throw new UserFacingError(MAP_SAVE_REFUSALS.board + reasons);
+}
 
 /** An AWBW map a player asks AWBRN to hold. */
 export const awbwMapImportRequestSchema = z.object({

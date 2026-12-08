@@ -9,13 +9,21 @@
 //! beside the exit. One that tells the page what it lets go of is set up as
 //! any other resource, with a system of its own on that exit.
 //!
-//! The game is left in two phases, [`BoardExit`]: first each feature writes
-//! what the board leaves behind into [`BoardCarry`], then the board's own
-//! resources are put back. It is entered in four, [`BoardEnter`]: the board
-//! is opened, what its load made ready is laid in place, the board is built
-//! from it, and, when it is the same match sent again, it is given back what
-//! the board before it carried. Whether it is
-//! is decided once, as its load begins (see [`crate::loading`]).
+//! The game is left in three phases, [`BoardExit`]: first each feature
+//! writes what the board leaves behind into its part of what is carried
+//! ([`HandedTurn`], [`KeptFollow`], [`KeptJump`]), then what the board was
+//! showing is taken off it, then the board's own resources are put back.
+//! It is entered in four, [`BoardEnter`]: the board is opened, what its
+//! load made ready is laid in place, the board is built from it, and, when
+//! it is the same match sent again, it is given back what the board before
+//! it carried. Whether it is is decided once, as its load begins (see
+//! [`crate::loading`]).
+//!
+//! What is carried is for the board after, should that be the same match
+//! sent again, as after a reconnect. Each part is written by one feature as
+//! the game is left, and read back by the same feature as a board that
+//! keeps its view is entered. Any other board takes none of it, and the
+//! next board left writes it afresh.
 //!
 //! What a match knows, which a board sent again for the same match keeps,
 //! is forgotten later, as another match's load begins: such a resource is
@@ -37,8 +45,13 @@ use awvm::semantic::PlayerId;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum BoardExit {
     /// Each feature writes what the board leaves behind into its part of
-    /// [`BoardCarry`], reading the board as it stands.
+    /// what is carried ([`HandedTurn`], [`KeptFollow`], [`KeptJump`]),
+    /// reading the board as it stands.
     Carry,
+    /// What the board was showing is taken off it: its beats, effects,
+    /// marks and routes, and what they held. It takes the world, so it has
+    /// the phase to itself.
+    Clear,
     /// The board's own resources are put back.
     Forget,
 }
@@ -63,10 +76,12 @@ pub(crate) enum BoardEnter {
 /// Order the phases of leaving and entering a board, and hold what one
 /// board carries to the next.
 pub(crate) fn configure_board_phases(app: &mut App) -> &mut App {
-    app.init_resource::<BoardCarry>()
+    app.init_resource::<HandedTurn>()
+        .init_resource::<KeptFollow>()
+        .init_resource::<KeptJump>()
         .configure_sets(
             OnExit(AppState::InGame),
-            (BoardExit::Carry, BoardExit::Forget).chain(),
+            (BoardExit::Carry, BoardExit::Clear, BoardExit::Forget).chain(),
         )
         .configure_sets(
             OnEnter(AppState::InGame),
@@ -80,26 +95,8 @@ pub(crate) fn configure_board_phases(app: &mut App) -> &mut App {
         )
 }
 
-/// What the board last left, for the board after it, should that be the
-/// same match sent again, as after a reconnect.
-///
-/// Each part is written by one feature as the game is left
-/// ([`BoardExit::Carry`]), and read back by the same feature as a board that
-/// keeps its view is entered ([`BoardEnter::Restore`]). Any other board
-/// takes none of it, and the next board left writes it afresh.
-#[derive(Resource, Debug, Default, Clone, PartialEq)]
-pub(crate) struct BoardCarry {
-    /// The turn as the player last saw it.
-    pub(crate) turn: HandedTurn,
-    /// The seat whose moves the player stopped following, for the rest of
-    /// its turn.
-    pub(crate) follow_stopped: Option<PlayerId>,
-    /// The whole map left open, and where Back leads.
-    pub(crate) jump: KeptJump,
-}
-
 /// The turn a board hands to the board that replaces it.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub(crate) struct HandedTurn {
     /// Whose turn the live match was last seen on.
     pub(crate) turn_before: Option<PlayerId>,
@@ -115,9 +112,17 @@ pub(crate) struct HandedTurn {
     pub(crate) taken_as_turn_came: bool,
 }
 
+/// The follow a board hands to the board that replaces it.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub(crate) struct KeptFollow {
+    /// The seat whose moves the player stopped following, for the rest of
+    /// its turn.
+    pub(crate) stopped: Option<PlayerId>,
+}
+
 /// The jump a board hands to the board that replaces it: the whole map
 /// left open, and the view Back returns to.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct KeptJump {
     /// The view the whole map was opened from, when it is open.
     pub(crate) whole_map_left: Option<Rect>,

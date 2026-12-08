@@ -3,9 +3,10 @@ import { useCallback, useEffect } from "react";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { playerKeys } from "./players.keys.ts";
 import { useRatingChanges } from "./rating_changes.ts";
-import { usePlayerSocket, type PlayerSocketStatus } from "./player_websocket.ts";
+import { usePlayerSocket } from "./player_websocket.ts";
 import { faviconDataUrl, tabTitle, yourTurnTitle } from "./tab_badge.ts";
 import type { PlayerSocketMessage } from "./player_protocol.ts";
+import type { SocketStatus } from "#/sockets/socket_machine.ts";
 
 /**
  * Keep this tab's counts current from the player's own socket.
@@ -15,7 +16,7 @@ import type { PlayerSocketMessage } from "./player_protocol.ts";
  * waiting. What the socket replaces is the asking: a tab used to have to guess
  * how often whose turn it is might have changed.
  */
-export function usePlayerNotifications(enabled: boolean): PlayerSocketStatus {
+export function usePlayerNotifications(enabled: boolean): SocketStatus {
   const queryClient = useQueryClient();
 
   const onMessage = useCallback(

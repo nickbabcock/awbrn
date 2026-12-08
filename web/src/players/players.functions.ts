@@ -5,6 +5,7 @@ import { requireFnRateLimit } from "#/rate_limit.ts";
 import { listCompletedMatches } from "#/matches/matches.server.ts";
 import { getPlayerStub } from "./player_service.ts";
 import { readPlayerProfile } from "./players.server.ts";
+import { resultError } from "#/user_facing_error.ts";
 import {
   playerHistoryRequestSchema,
   playerProfileRequestSchema,
@@ -59,6 +60,6 @@ export const listPlayerCompletedMatchesFn = createServerFn({ method: "GET" })
       { cursor: data.cursor },
       { includePrivate: context.session?.user.id === data.userId },
     );
-    if (!result.ok) throw new Error(result.error.message);
+    if (!result.ok) throw resultError(result.error);
     return result.value;
   });

@@ -423,16 +423,6 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
 export const MATCH_SOCKET_SUPERSEDED = 4008;
 
 /**
- * The close code of a match socket opened by a page of another build than
- * the site's: a tab left open across a deploy. Retrying cannot help, so the
- * page does not, and asks to be reloaded.
- */
-export const MATCH_SOCKET_STALE = 4009;
-
-/** Where the page's socket to the match stands. */
-export type MatchWebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
-
-/**
  * Why the socket closed for good, rather than to be retried:
  * - `superseded`: the same person opened too many others on the match.
  * - `stale`: the site has a new version, which this page is not.

@@ -2067,7 +2067,7 @@ fn follow_secs(ease: bool, world: &World) -> f32 {
 /// Bring `tiles` into view as a step the board shows, when they are not on
 /// screen, sliding there when `ease` and cutting otherwise, never skimmed.
 /// The camera has the last word: it may turn the follow down, or stop short
-/// at the map's edge (see [`crate::features::camera::ask_to_follow`]).
+/// at the map's edge (see [`crate::features::camera::FollowReads::ask`]).
 #[cfg(test)]
 pub(crate) fn follow_tiles(tiles: &[Pos], ease: bool, world: &mut World) {
     let Some(action) = world
@@ -3277,7 +3277,8 @@ mod tests {
         assert_eq!(asked(&world), None);
 
         world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
-        follow_after_skimming(&mut world);
+        bevy::ecs::system::RunSystemOnce::run_system_once(&mut world, follow_after_skimming)
+            .unwrap();
         assert!(
             !world
                 .resource::<crate::features::camera::FollowAsked>()
@@ -3311,7 +3312,8 @@ mod tests {
 
         // The player drags the board before the presses stop.
         world.resource_mut::<CameraTaken>().take();
-        follow_after_skimming(&mut world);
+        bevy::ecs::system::RunSystemOnce::run_system_once(&mut world, follow_after_skimming)
+            .unwrap();
         assert!(
             !world
                 .resource::<crate::features::camera::FollowAsked>()
@@ -3323,7 +3325,8 @@ mod tests {
         assert!(world.resource_mut::<CameraTaken>().give_back());
         follow_watched_step(Vec::new(), &mut world);
         world.resource_mut::<Time>().advance_by(SKIM_SETTLE);
-        follow_after_skimming(&mut world);
+        bevy::ecs::system::RunSystemOnce::run_system_once(&mut world, follow_after_skimming)
+            .unwrap();
         assert_eq!(asked(&world), None);
     }
 
@@ -3339,7 +3342,8 @@ mod tests {
         taken.take();
         world.insert_resource(taken);
         world.clear_trackers();
-        follow_after_skimming(&mut world);
+        bevy::ecs::system::RunSystemOnce::run_system_once(&mut world, follow_after_skimming)
+            .unwrap();
         assert!(!world.is_resource_changed::<crate::features::camera::FollowAsked>());
     }
 

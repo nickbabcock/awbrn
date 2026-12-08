@@ -1,5 +1,6 @@
 pub(crate) mod board_scope;
 pub mod coords;
+pub(crate) mod frame;
 pub mod view;
 
 use awbrn_bevy::match_scope::MatchScopeExt;
@@ -131,6 +132,7 @@ impl Plugin for CorePlugin {
             )
             .add_observer(on_map_position_insert);
         board_scope::configure_board_phases(app);
+        frame::configure_frame(app);
 
         // Register visual required components for game types defined in awbrn-bevy
         app.world_mut()

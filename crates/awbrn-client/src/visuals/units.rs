@@ -1,7 +1,6 @@
 use crate::core::VisualFootprint;
 use crate::core::coords::TILE_SIZE;
 use crate::features::ReducedMotion;
-use crate::modes::replay::navigation;
 use crate::projection::{ClientProjectionSet, ProjectedUnitOverlayFlags, ProjectedUnitRenderState};
 use crate::visuals::animation::{Animation, UnitPathAnimation, restore_unit_visual_state};
 use crate::visuals::{SpentUnitAtlasResource, UiAtlas, UnitAtlasResource};
@@ -436,27 +435,24 @@ impl Plugin for UnitVisualsPlugin {
             .add_observer(on_carried_by_remove)
             .add_systems(
                 Update,
-                (
-                    sync_projected_unit_render_state
-                        .in_set(ClientProjectionSet::SyncRender)
-                        .after(navigation::animate_unit_paths)
-                        .before(crate::visuals::animation::animate_units),
-                    sync_unit_visibility
-                        .in_set(ClientProjectionSet::SyncRender)
-                        .after(navigation::animate_unit_paths),
-                    cycle_status_corners.after(sync_projected_unit_render_state),
-                    align_unit_sprites.after(sync_projected_unit_render_state),
-                )
+                (sync_projected_unit_render_state, sync_unit_visibility)
+                    .in_set(ClientProjectionSet::SyncRender)
                     .run_if(in_state(crate::core::AppState::InGame)),
             )
-            // After every write to a unit's pose, and in Update: Bevy makes
-            // each sprite's material early in PostUpdate, and a sprite
-            // changed after that draws a frame late.
             .add_systems(
                 Update,
-                draw_units_from_their_sheet
-                    .after(sync_projected_unit_render_state)
-                    .run_if(resource_exists::<SpentUnitAtlasResource>),
+                (
+                    cycle_status_corners.run_if(in_state(crate::core::AppState::InGame)),
+                    // After every write to a unit's pose, and in Update:
+                    // Bevy makes each sprite's material early in
+                    // PostUpdate, and a sprite changed after that draws a
+                    // frame late.
+                    draw_units_from_their_sheet.run_if(resource_exists::<SpentUnitAtlasResource>),
+                    // Anchored by the frame the sheet drew it with.
+                    align_unit_sprites.run_if(in_state(crate::core::AppState::InGame)),
+                )
+                    .chain()
+                    .in_set(crate::core::frame::AnimateSet::Units),
             );
     }
 }
@@ -658,7 +654,11 @@ mod tests {
                 .init_resource::<ViewerVisibility>()
                 .add_systems(
                     Update,
-                    (navigation::animate_unit_paths, align_unit_sprites).chain(),
+                    (
+                        crate::modes::replay::navigation::animate_unit_paths,
+                        align_unit_sprites,
+                    )
+                        .chain(),
                 );
             let entity = app
                 .world_mut()

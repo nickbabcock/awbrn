@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
 import { usePlayerNotifications, useTabBadge } from "#/players/player_notifications.ts";
+import { NewVersionNotice } from "#/matches/components/MatchFrame.tsx";
+import { useNewVersionUnsaid } from "#/sockets/use_reconnecting_socket.ts";
 import { SiteFooter } from "#/layouts/SiteFooter.tsx";
 import { TabBar } from "#/layouts/TabBar.tsx";
 import { TopBar } from "#/layouts/TopBar.tsx";
@@ -32,6 +34,9 @@ export function Layout({ children }: { children: ReactNode }) {
     enabled: session !== null,
   });
   const awaiting = session !== null ? (awaitingData?.awaiting ?? 0) : 0;
+  // A tab of an old build hears no more on its socket, so it asks for a
+  // reload, unless the page says so itself.
+  const isNewVersionOut = useNewVersionUnsaid();
   useTabBadge(awaiting, pathname);
   const routeShellMode = useRouteShellMode();
   useArrivalFocus();
@@ -48,6 +53,11 @@ export function Layout({ children }: { children: ReactNode }) {
       >
         <VStack gap={0} xstyle={styles.body}>
           <VStack gap={0} xstyle={styles.content}>
+            {isNewVersionOut ? (
+              <VStack gap={0} xstyle={styles.newVersion}>
+                <NewVersionNotice />
+              </VStack>
+            ) : null}
             {children}
           </VStack>
           <SiteFooter />
@@ -80,6 +90,10 @@ const styles = stylex.create({
       default: "contents",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
     },
+    [shellVars.topBarPhoneSpace]: {
+      default: pageLayout.topBarHeightPhone,
+      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
+    },
     [shellVars.tabBarSpace]: {
       default: pageLayout.tabBarHeight,
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "0px",
@@ -109,5 +123,16 @@ const styles = stylex.create({
   content: {
     flexGrow: 1,
     minInlineSize: 0,
+  },
+  // Held under the top bar, which AppShell keeps on screen below the top
+  // inset, so a reader far down the page still sees it. It stands over the
+  // page as the bar does; the two never overlap.
+  newVersion: {
+    position: "sticky",
+    insetBlockStart: {
+      default: `calc(${pageLayout.topBarHeight} + env(safe-area-inset-top, 0px))`,
+      [pageLayout.phoneMedia]: `calc(${shellVars.topBarPhoneSpace} + env(safe-area-inset-top, 0px))`,
+    },
+    zIndex: 1,
   },
 });
