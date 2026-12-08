@@ -43,7 +43,15 @@ export default defineConfig(({ command }) => ({
   },
   plugins: [
     stylex.vite(stylexOptions({ dev: process.env.NODE_ENV === "development" })),
-    cloudflare({ viteEnvironment: { name: "ssr" } }),
+    cloudflare({
+      viteEnvironment: { name: "ssr" },
+      // wrangler.jsonc carries what production runs with. The dev server signs
+      // in at its own address, unless .dev.vars names another.
+      config:
+        command === "serve"
+          ? (config) => ({ vars: { ...config.vars, AUTH_URL: "http://localhost:5173" } })
+          : undefined,
+    }),
     tanstackStart(),
     react(),
   ],

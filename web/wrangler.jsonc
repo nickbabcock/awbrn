@@ -3,13 +3,31 @@
   "name": "awbrn-web",
   "compatibility_date": "2026-08-25",
   "main": "src/server.ts",
+  // This file is what a deploy ships (see DEPLOY.md). The dev server and the
+  // tests sign in at http://localhost:5173 instead (vite.config.ts,
+  // vitest.worker.config.ts), and a production build refuses to start auth
+  // while AUTH_URL is plain http, local or the placeholder below.
   "vars": {
-    "AUTH_URL": "http://localhost:5173",
+    // TODO(owner): the site's public https:// address, the same host as the
+    // route below.
+    "AUTH_URL": "https://replace-me.invalid",
   },
+  // Only the routes below serve the site. A workers.dev address would serve a
+  // copy where sign-in fails its origin check and the edge cache does nothing.
+  "workers_dev": false,
+  // TODO(owner): the site's custom domain, once chosen. Until then a deploy
+  // uploads the Worker but nothing routes to it.
+  // "routes": [{ "pattern": "<domain>", "custom_domain": true }],
   "secrets": {
-    // The VAPID pair signs push notifications, and the subject is how a push
-    // service reaches whoever sent them. Without them the site still runs and
-    // only the notifications to a player with no tab open are given up.
+    // AUTH_SECRET signs sessions: `openssl rand -base64 32 | wrangler secret
+    // put AUTH_SECRET`. A production build refuses one shorter than 32
+    // characters or the one in .dev.vars.example.
+    //
+    // Optional, so not listed: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and
+    // VAPID_SUBJECT. The pair signs push notifications, and the subject is how
+    // a push service reaches whoever sent them. Without them the site still
+    // runs and only the notifications to a player with no tab open are given
+    // up.
     "required": ["AUTH_SECRET"],
   },
   // The renderer that draws a map screenshot reads the sprite atlases through
@@ -105,6 +123,8 @@
     {
       "binding": "DB",
       "database_name": "awbrn-db",
+      // No database_id: a deploy and `wrangler d1 migrations apply awbrn-db
+      // --remote` find the database by its name.
       "migrations_dir": "drizzle/global",
     },
   ],

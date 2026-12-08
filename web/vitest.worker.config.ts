@@ -37,7 +37,13 @@ export default defineProject(async () => {
           configPath: "./wrangler.jsonc",
         },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations, ...testVapidKeys },
+          // wrangler.jsonc carries production's address; the tests run as
+          // the dev server does.
+          bindings: {
+            AUTH_URL: "http://localhost:5173",
+            TEST_MIGRATIONS: migrations,
+            ...testVapidKeys,
+          },
           compatibilityFlags: ["enable_nodejs_sqlite_module"],
           serviceBindings: { ASSETS: assets },
         },

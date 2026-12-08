@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "#/db/global.ts";
 import { ac, ADMIN_ROLES, DEFAULT_ROLE, ROLES } from "./access.ts";
 import { adminGuard } from "./admin_guard.ts";
+import { checkAuthDeployment } from "./deployment.ts";
 import type { Session } from "./session";
 
 let _auth: Auth<BetterAuthOptions> | undefined;
@@ -40,8 +41,14 @@ const authOptions: BetterAuthOptions = {
   ],
 };
 
+/**
+ * The site's auth, made on first use. A production build checks its
+ * deployment first and throws on every call until the deploy is fixed.
+ */
 export function getAuth(): Auth<BetterAuthOptions> {
-  return (_auth ??= betterAuth(authOptions));
+  return (_auth ??= betterAuth(
+    checkAuthDeployment(authOptions, { production: !import.meta.env.DEV }),
+  ));
 }
 
 export async function getRequestSession(request: Request): Promise<Session | null> {
