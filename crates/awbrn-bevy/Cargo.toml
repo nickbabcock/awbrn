@@ -9,7 +9,7 @@ workspace = true
 [features]
 # Capture and restore the semantic world (see `snapshot`) through Bevy's world
 # serialization, for tests. The browser engines leave it out: it brings a
-# scene plugin they never use, about 0.4 MB of Wasm.
+# scene plugin they never use, about 0.5 MB of Wasm.
 snapshot = ["bevy/bevy_world_serialization"]
 
 [dependencies]
