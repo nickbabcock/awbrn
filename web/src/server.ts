@@ -5,8 +5,7 @@ import { MatchmakerDurableObject } from "#/matchmaking/matchmaker_durable_object
 import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
-import { getPlayerStub } from "#/players/player_service.ts";
-import { getRequestSession } from "#/auth/auth.server.ts";
+import { forwardPlayerSocket } from "#/players/player_socket.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -20,12 +19,7 @@ const MATCH_WEBSOCKET_PATTERN = new URLPattern({
   pathname: "/api/matches/:matchId/ws",
 });
 
-/**
- * The one socket a signed-in player holds wherever they are on the site.
- *
- * There is no id in the path: the object is named after the session this
- * worker has just checked, so a player can only ever reach their own.
- */
+/** The one socket a signed-in player holds wherever they are on the site. */
 const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
   pathname: "/api/player/ws",
 });
@@ -48,11 +42,7 @@ export default createServerEntry({
       PLAYER_WEBSOCKET_PATTERN.test(request.url) &&
       request.headers.get("Upgrade") === "websocket"
     ) {
-      const session = await getRequestSession(request);
-      if (!session) {
-        return new Response("Unauthorized", { status: 401 });
-      }
-      return getPlayerStub(session.user.id).fetch(request);
+      return forwardPlayerSocket(request);
     }
 
     const websocketMatch = MATCH_WEBSOCKET_PATTERN.exec(request.url);
