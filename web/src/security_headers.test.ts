@@ -51,6 +51,17 @@ describe("withSecurityHeaders", () => {
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
+  it("keeps a content policy the response already has", () => {
+    const policy = "frame-ancestors 'none'; script-src 'nonce-abc'";
+    const response = withSecurityHeaders(
+      new Request("https://awbrn.example/"),
+      new Response("page", { headers: { "Content-Security-Policy": policy } }),
+    );
+
+    expect(response.headers.get("Content-Security-Policy")).toBe(policy);
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  });
+
   it("asks for HTTPS only over HTTPS", () => {
     const response = withSecurityHeaders(
       new Request("http://localhost:5173/"),
