@@ -110,16 +110,16 @@ describe("limitAuthRequest", () => {
     expect(await statuses(tries)).toEqual([null, null, null, null, null, 429]);
   });
 
-  it("leaves reading the session, signing out and every GET alone", async () => {
+  it("leaves signing out and every GET alone", async () => {
     const ip = address();
-    const requests = Array.from({ length: 20 }, (_, i) =>
+    const requests = Array.from({ length: 30 }, (_, i) =>
       i % 2
         ? authRequest("/sign-out", ip)
         : new Request("http://localhost:5173/api/auth/sign-in/email", {
             headers: { "CF-Connecting-IP": ip },
           }),
     );
-    expect(await statuses(requests)).toEqual(Array(20).fill(null));
+    expect(await statuses(requests)).toEqual(Array(30).fill(null));
   });
 
   it("guards the /api/auth route", async () => {

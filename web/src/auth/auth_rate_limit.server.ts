@@ -113,7 +113,7 @@ function authPath(url: string): string | null {
   try {
     pathname = decodeURIComponent(pathname);
   } catch {
-    // better-auth routes nothing that does not decode either.
+    // A path that does not decode is read as written.
   }
   pathname = pathname
     .toLowerCase()
