@@ -313,48 +313,83 @@ fn an_order_naming_a_hidden_enemy_is_refused_as_one_naming_no_unit() {
     }
 }
 
-/// A unit that sets out to fire on a unit hidden on its own route runs into it
-/// and stops. That is a trap, as a plain move into the unit is, and not a
-/// refusal that leaves the unit where it was.
-#[test]
-fn a_move_to_fire_on_a_hidden_unit_on_the_route_is_trapped() {
-    let start = Pos::new(0, 1);
-    // Units in a wood are seen only from beside it.
-    let wood = Pos::new(2, 1);
-    let mut game = Match::new(setup(
+/// A wood at 2, 1, on Orange Star's Infantry's road east from 0, 1. A unit in a
+/// wood is seen only from beside it, so a Blue Moon Infantry there is hidden.
+/// Orange Star's Infantry at 5, 0 sees a Blue Moon Infantry at 4, 1.
+fn wooded_road(blocked: bool) -> Match {
+    let mut units = vec![
+        (Pos::new(0, 1), Unit::Infantry, PlayerFaction::OrangeStar),
+        (Pos::new(5, 0), Unit::Infantry, PlayerFaction::OrangeStar),
+        (Pos::new(4, 1), Unit::Infantry, PlayerFaction::BlueMoon),
+    ];
+    if blocked {
+        units.push((Pos::new(2, 1), Unit::Infantry, PlayerFaction::BlueMoon));
+    }
+    Match::new(setup(
         true,
-        &[(wood, GraphicalTerrain::Wood)],
-        &[
-            (start, Unit::Infantry, PlayerFaction::OrangeStar),
-            (wood, Unit::Infantry, PlayerFaction::BlueMoon),
-        ],
-    ));
-    let infantry = game.unit_at(start);
-    let blocker = game.unit_at(wood);
+        &[(Pos::new(2, 1), GraphicalTerrain::Wood)],
+        &units,
+    ))
+}
 
-    game.play(
-        ORANGE,
-        attack(
-            infantry,
-            &[start, Pos::new(1, 1), wood, Pos::new(3, 1)],
-            wood,
-        ),
-    );
+const ROAD: [Pos; 4] = [
+    Pos { x: 0, y: 1 },
+    Pos { x: 1, y: 1 },
+    Pos { x: 2, y: 1 },
+    Pos { x: 3, y: 1 },
+];
 
+/// An attack that could not be made from where its route ends is refused,
+/// whether or not a hidden unit on the route would have stopped the unit
+/// first. Accepting it only when the route is blocked would make every refusal
+/// say a route is clear.
+#[test]
+fn a_move_to_fire_on_an_invalid_target_is_refused_whatever_is_on_the_route() {
+    let mut blocked = wooded_road(true);
+    let mut clear = wooded_road(false);
+    // The wood itself, the tile the hidden unit stands on, and an empty plain
+    // out of reach.
+    for target in [Pos::new(2, 1), Pos::new(8, 0)] {
+        let (hidden, nothing) = refusals(&mut blocked, &mut clear, |game| {
+            attack(game.unit_at(ROAD[0]), &ROAD, target)
+        });
+        assert_eq!(hidden, nothing, "firing at {target:?}");
+    }
+    let infantry = blocked.unit_at(ROAD[0]);
+    assert_eq!(blocked.unit(infantry).unwrap().action, UnitAction::Ready);
+}
+
+/// A unit sent to fire on a unit it can see runs into one it cannot, and stops
+/// short. That is a trap, as a plain move into the hidden unit is: no shot is
+/// fired, and the unit is spent.
+#[test]
+fn a_move_to_fire_trapped_on_the_way_fires_no_shot() {
+    let target = Pos::new(4, 1);
+    let mut blocked = wooded_road(true);
+    let infantry = blocked.unit_at(ROAD[0]);
+    let enemy = blocked.unit_at(target);
+    let blocker = blocked.unit_at(ROAD[2]);
+    blocked.play(ORANGE, attack(infantry, &ROAD, target));
     assert_eq!(
-        game.location(infantry),
-        Location::Board {
-            position: Pos::new(1, 1)
-        },
+        blocked.location(infantry),
+        Location::Board { position: ROAD[1] },
         "the Infantry stops before the unit it ran into"
     );
-    assert_eq!(game.unit(infantry).unwrap().action, UnitAction::Spent);
+    assert_eq!(blocked.unit(infantry).unwrap().action, UnitAction::Spent);
     assert_eq!(
-        game.unit(blocker).unwrap().hp,
+        blocked.unit(enemy).unwrap().hp,
         100,
         "the trap fires no shot"
     );
-    game.assert_replays();
+    assert_eq!(blocked.unit(blocker).unwrap().hp, 100);
+    blocked.assert_replays();
+
+    // With the wood empty, the same order fires.
+    let mut clear = wooded_road(false);
+    let infantry = clear.unit_at(ROAD[0]);
+    let enemy = clear.unit_at(target);
+    clear.play(ORANGE, attack(infantry, &ROAD, target));
+    assert!(clear.unit(enemy).unwrap().hp < 100);
 }
 
 /// Orange Star's APC at 0, 1, with the Infantry from 0, 2 loaded into it, and
@@ -397,40 +432,13 @@ fn move_and_unload(game: &Match, cargo: ServerUnitId, path: &[Pos], drop: Pos) -
     }
 }
 
-fn carried(game: &Match, cargo: ServerUnitId) -> bool {
-    matches!(game.location(cargo), Location::Cargo { .. })
-}
-
-/// A transport that runs into a hidden unit stops there, and the unload it was
-/// sent to make is not made. Refusing the order instead would take the trap
-/// back, and say a hidden unit stood on the route.
+/// The legacy order that moves a transport and unloads it in one go rolled
+/// both halves back when the unload was refused, so a trap on the route, or a
+/// hidden unit on a drop tile the move would have uncovered, refused the
+/// order and said so. No client sends it any more, and a seat that does is
+/// refused whatever the board holds.
 #[test]
-fn a_trap_on_the_way_to_unload_ends_the_order() {
-    let wood = Pos::new(2, 1);
-    let route = [Pos::new(0, 1), Pos::new(1, 1), wood, Pos::new(3, 1)];
-    let blocker = (wood, Unit::Infantry, PlayerFaction::BlueMoon);
-    let (mut game, cargo) = loaded_apc(&[(wood, GraphicalTerrain::Wood)], &[blocker]);
-    let apc = game.unit_at(route[0]);
-
-    let order = move_and_unload(&game, cargo, &route, Pos::new(4, 1));
-    game.play(ORANGE, order);
-
-    assert_eq!(
-        game.location(apc),
-        Location::Board {
-            position: Pos::new(1, 1)
-        },
-        "the APC stops before the unit it ran into"
-    );
-    assert!(carried(&game, cargo), "the Infantry is still aboard");
-    game.assert_replays();
-}
-
-/// The tile beside where a transport ends up can be one it could not see when
-/// it set out. A hidden unit there blocks the unload, and the move stands, as
-/// it would have had the move been sent alone.
-#[test]
-fn an_unload_onto_a_unit_the_move_uncovered_leaves_the_move_standing() {
+fn a_move_that_unloads_is_refused_live() {
     let wood = Pos::new(4, 1);
     let route = [
         Pos::new(0, 1),
@@ -439,38 +447,37 @@ fn an_unload_onto_a_unit_the_move_uncovered_leaves_the_move_standing() {
         Pos::new(3, 1),
     ];
     let terrain = [(wood, GraphicalTerrain::Wood)];
+    let (mut occupied, cargo) =
+        loaded_apc(&terrain, &[(wood, Unit::Infantry, PlayerFaction::BlueMoon)]);
+    let (mut empty, _) = loaded_apc(&terrain, &[]);
 
-    let blocker = (wood, Unit::Infantry, PlayerFaction::BlueMoon);
-    let (mut occupied, cargo) = loaded_apc(&terrain, &[blocker]);
-    let apc = occupied.unit_at(route[0]);
-    let order = move_and_unload(&occupied, cargo, &route, wood);
-    occupied.play(ORANGE, order);
+    let (hidden, nothing) = refusals(&mut occupied, &mut empty, |game| {
+        move_and_unload(game, cargo, &route, wood)
+    });
+    assert_eq!(hidden, nothing);
     assert_eq!(
-        occupied.location(apc),
-        Location::Board { position: route[3] }
+        occupied.location(occupied.unit_at(route[0])),
+        Location::Board { position: route[0] }
     );
-    assert!(carried(&occupied, cargo), "the Infantry is still aboard");
-    occupied.assert_replays();
-
-    // With the wood empty, the same order unloads.
-    let (mut empty, cargo) = loaded_apc(&terrain, &[]);
-    let order = move_and_unload(&empty, cargo, &route, wood);
-    empty.play(ORANGE, order);
-    assert_eq!(empty.location(cargo), Location::Board { position: wood });
 }
 
-/// A unit the seat could see on the drop tile still refuses the whole order:
-/// the move stands only when the unload was blocked by what the move uncovered.
+/// A match log written while clients still sent a move that unloads replays as
+/// it was played, so the match it records reads back the same.
 #[test]
-fn an_unload_onto_a_unit_in_sight_refuses_the_whole_order() {
-    let route = [Pos::new(0, 1), Pos::new(1, 1)];
-    let drop = Pos::new(1, 0);
-    // An Orange Star unit stands on the drop tile, so the seat sees it.
-    let (mut game, cargo) = loaded_apc(&[], &[(drop, Unit::Infantry, PlayerFaction::OrangeStar)]);
-    let apc = game.unit_at(route[0]);
+fn a_stored_move_that_unloads_replays_as_it_was_played() {
+    let route = [Pos::new(0, 1), Pos::new(1, 1), Pos::new(2, 1)];
+    let drop = Pos::new(2, 2);
+    let (game, cargo) = loaded_apc(&[], &[]);
+    let mut events = game.events.clone();
+    events.push(StoredActionEvent {
+        player: ORANGE,
+        command: move_and_unload(&game, cargo, &route, drop),
+        random: Vec::new(),
+    });
 
-    let order = move_and_unload(&game, cargo, &route, drop);
-    assert!(game.submit(ORANGE, order).is_err());
-    assert_eq!(game.location(apc), Location::Board { position: route[0] });
-    assert!(carried(&game, cargo));
+    let replayed = reconstruct_from_events(game.setup.clone(), &events).expect("the log replays");
+    let apc = game.unit_at(route[0]);
+    let unit = |id: ServerUnitId| replayed.state().units.get(vm_unit(id)).unwrap().location;
+    assert_eq!(unit(apc), Location::Board { position: route[2] });
+    assert_eq!(unit(cargo), Location::Board { position: drop });
 }

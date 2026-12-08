@@ -15,6 +15,7 @@ b31b01b388d747c9  obs=4 ev=13  combat/carrier-loss-no-cargo-charge.json
 f15b7ea32245d00a  obs=4 ev=8  combat/damage-rounds-once.json
 e53f628c6dd13d2a  obs=4 ev=8  combat/lethal-capture-reset.json
 c2dc26625e68ce54  obs=4 ev=12  combat/movement-direct-visible-capture.json
+3bcc7717715edb36  obs=4 ev=0  combat/movement-hidden-blocker-invalid-target.json
 84318f3d32d6bb6d  obs=4 ev=3  combat/movement-hidden-blocker.json
 07d4bc99822995b8  obs=4 ev=0  combat/movement-target-revealed-by-movement.json
 fe408ec0ccd4b445  obs=4 ev=8  combat/movement-tile-target.json

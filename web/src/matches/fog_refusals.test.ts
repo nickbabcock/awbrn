@@ -5,6 +5,11 @@ import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { FOG_STRIP_UNITS, fogSetup, socket, unit } from "../../test/match_host_fixture.ts";
 import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
 
+/** An engine error as the server wasm throws it, with `message` as its text. */
+function engineError(code: string, message: string): Error {
+  return new Error(`AWBRN_MATCH_ERROR:${JSON.stringify({ code, message, httpStatus: 409 })}`);
+}
+
 startDurableObjectBeforeTests(env.MATCHES);
 
 /** Blue Moon's Artillery, which Orange Star's Infantry at 3, 2 cannot see. */
@@ -81,13 +86,7 @@ describe("an order refused in a fogged match", () => {
       const { ws, sent } = socket(0, "user_os");
       const engineText = "failed to replay event 3: invalid action: InvalidTarget(Unit(4))";
       vi.spyOn(WasmMatchReview.prototype, "seek").mockImplementation(() => {
-        throw new Error(
-          `AWBRN_MATCH_ERROR:${JSON.stringify({
-            code: "replayError",
-            message: engineText,
-            httpStatus: 409,
-          })}`,
-        );
+        throw engineError("replayError", engineText);
       });
       await instance.webSocketMessage(
         ws,
@@ -102,6 +101,26 @@ describe("an order refused in a fogged match", () => {
           seek: 1,
         },
       ]);
+    });
+  });
+
+  it("tells a seat whose socket could not open the failure's code, not the engine's text", async () => {
+    const setup = fogSetup();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      vi.spyOn(WasmMatch.prototype, "playerGameState").mockImplementation(() => {
+        throw engineError("replayError", "failed to replay event 3: InvalidTarget(Unit(4))");
+      });
+      const response: Response = await instance["handleWebSocketUpgrade"](
+        new Request("https://awbrn.test/api/matches/x/ws", {
+          headers: new Headers({ Upgrade: "websocket" }),
+        }),
+        "user_os",
+        setup,
+      );
+      expect([response.status, await response.text()]).toEqual([409, "replayError"]);
     });
   });
 });
