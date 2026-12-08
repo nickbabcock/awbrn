@@ -13,6 +13,7 @@ use awbrn_types::{
     Faction as TerrainFaction, GraphicalTerrain, PlayerFaction, PropertyKind, UnitExt,
 };
 use awvm::semantic::{Observation, ObservedPlayer, PlayerId};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 
@@ -316,26 +317,53 @@ fn co_portrait_for_commander(kind: awvm::semantic::CommanderId) -> Option<CoPort
         .find(|portrait| portrait.key() == key)
 }
 
+/// What the roster is read from: the seats, their money, units, powers and
+/// properties, the colors the page picked, and what the viewer may see. It
+/// only reads, so the roster can be told beside any system that reads.
+#[derive(SystemParam)]
+pub(crate) struct RosterReads<'w, 's> {
+    config: Option<Res<'w, PlayerRosterConfig>>,
+    funds: Option<Res<'w, PlayerFunds>>,
+    unit_costs: Option<Res<'w, PlayerUnitCosts>>,
+    power_meters: Option<Res<'w, PlayerPowerMeters>>,
+    replay_state: Option<Res<'w, ReplayState>>,
+    display_faction_overrides: Option<Res<'w, PlayerDisplayFactionOverrides>>,
+    visibility: Option<Res<'w, ViewerVisibility>>,
+    units: Query<
+        'w,
+        's,
+        (
+            &'static UnitId,
+            &'static Faction,
+            Option<&'static GraphicalHp>,
+            &'static Unit,
+        ),
+    >,
+    terrain: Query<'w, 's, &'static TerrainTile>,
+}
+
 pub fn player_roster_snapshot(world: &mut World) -> Option<PlayerRosterSnapshot> {
-    let config = world.get_resource::<PlayerRosterConfig>()?.clone();
-    let funds = world.get_resource::<PlayerFunds>()?.clone();
-    let unit_costs = world.get_resource::<PlayerUnitCosts>()?.clone();
-    let power_meters = world
-        .get_resource::<PlayerPowerMeters>()
-        .cloned()
-        .unwrap_or_default();
-    let replay_state = world.get_resource::<ReplayState>()?.clone();
-    let display_faction_overrides = world
-        .get_resource::<PlayerDisplayFactionOverrides>()
-        .cloned();
+    let mut reads = SystemState::<RosterReads>::new(world);
+    roster_snapshot(&reads.get(world).ok()?)
+}
+
+/// The roster, as `reads` show it.
+fn roster_snapshot(reads: &RosterReads) -> Option<PlayerRosterSnapshot> {
+    let config = reads.config.as_deref()?;
+    let funds = reads.funds.as_deref()?;
+    let unit_costs = reads.unit_costs.as_deref()?;
+    let power_meters = reads.power_meters.as_deref().cloned().unwrap_or_default();
+    let replay_state = reads.replay_state.as_deref()?;
+    let display_faction_overrides = reads.display_faction_overrides.as_deref();
     // Whose funds and roster are disclosed is the projection's own rule: a
     // teammate is reported privately and an opponent publicly.
     let disclosed = config
         .players
         .iter()
         .filter(|player| {
-            world
-                .get_resource::<ViewerVisibility>()
+            reads
+                .visibility
+                .as_deref()
                 .is_none_or(|visibility| visibility.player_disclosed(&player.player_id))
         })
         .map(|player| &player.player_id)
@@ -369,9 +397,8 @@ pub fn player_roster_snapshot(world: &mut World) -> Option<PlayerRosterSnapshot>
         .collect::<HashMap<_, _>>();
 
     {
-        let mut unit_query = world.query::<(&UnitId, &Faction, Option<&GraphicalHp>, &Unit)>();
-        for (unit_id, faction, hp, unit) in unit_query.iter(world) {
-            let Some(player_id) = player_id_for_faction(&config, faction.0) else {
+        for (unit_id, faction, hp, unit) in &reads.units {
+            let Some(player_id) = player_id_for_faction(config, faction.0) else {
                 continue;
             };
             *unit_counts.entry(player_id).or_default() += 1;
@@ -387,15 +414,14 @@ pub fn player_roster_snapshot(world: &mut World) -> Option<PlayerRosterSnapshot>
     }
 
     {
-        let mut terrain_query = world.query::<&TerrainTile>();
-        for terrain_tile in terrain_query.iter(world) {
+        for terrain_tile in &reads.terrain {
             let GraphicalTerrain::Property(property) = terrain_tile.terrain else {
                 continue;
             };
             let TerrainFaction::Player(faction) = property.faction() else {
                 continue;
             };
-            if let Some(player_id) = player_id_for_faction(&config, faction) {
+            if let Some(player_id) = player_id_for_faction(config, faction) {
                 // Com towers and Labs are owned but pay nothing (spec/semantics/turn.md).
                 match property.kind() {
                     PropertyKind::ComTower => *tower_counts.entry(player_id).or_default() += 1,
@@ -470,7 +496,7 @@ pub fn player_roster_snapshot(world: &mut World) -> Option<PlayerRosterSnapshot>
                 let actual_faction_code = player.faction_code.clone();
                 let actual_faction_name = player.faction_name.clone();
                 let display_faction = display_faction_for_player(
-                    display_faction_overrides.as_ref(),
+                    display_faction_overrides,
                     &player.player_id,
                     player.faction,
                 );
@@ -509,10 +535,23 @@ pub fn player_roster_snapshot(world: &mut World) -> Option<PlayerRosterSnapshot>
 }
 
 pub fn emit_player_roster_updated(world: &mut World) {
-    let Some(snapshot) = player_roster_snapshot(world) else {
+    let mut state =
+        SystemState::<(RosterReads, Option<Res<EventSink<PlayerRosterSnapshot>>>)>::new(world);
+    if let Ok((reads, sink)) = state.get(world) {
+        emit_player_roster(reads, sink);
+    }
+}
+
+/// Tell the page the roster, as [`emit_player_roster_updated`] does, from a
+/// system that only reads.
+pub(crate) fn emit_player_roster(
+    reads: RosterReads,
+    sink: Option<Res<EventSink<PlayerRosterSnapshot>>>,
+) {
+    let Some(snapshot) = roster_snapshot(&reads) else {
         return;
     };
-    let Some(sink) = world.get_resource::<EventSink<PlayerRosterSnapshot>>() else {
+    let Some(sink) = sink else {
         return;
     };
     sink.emit(snapshot);

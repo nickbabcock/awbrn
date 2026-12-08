@@ -344,6 +344,7 @@ pub struct ClientProjectionPlugin;
 
 impl Plugin for ClientProjectionPlugin {
     fn build(&self, app: &mut App) {
+        // In the frame's order (see `crate::core::frame`).
         app.configure_sets(
             Update,
             (
@@ -352,7 +353,6 @@ impl Plugin for ClientProjectionPlugin {
                 ClientProjectionSet::DerivePresentation,
                 ClientProjectionSet::SyncRender,
             )
-                .chain()
                 .run_if(in_state(AppState::InGame)),
         )
         .add_systems(
