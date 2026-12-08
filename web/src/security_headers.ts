@@ -7,9 +7,10 @@
  */
 
 /**
- * The page's content policy. For now it only refuses to be framed; the rest
- * of a policy (scripts, styles, connections) is still to be written, and goes
- * here when it is.
+ * The content policy of a response that brings none of its own: it only
+ * refuses to be framed. A full policy (scripts, styles, connections) needs a
+ * nonce made for each page inside Start, so it is set there, on the response,
+ * and this one gives way to it.
  */
 export const CONTENT_SECURITY_POLICY = "frame-ancestors 'none'";
 
@@ -37,9 +38,10 @@ export const PERMISSIONS_POLICY = [
 ].join(", ");
 
 /**
- * A year, for every subdomain. Preloading is left out: it is a promise to the
- * browsers' preload list that is slow to take back, and the domain's owner
- * should make it knowingly.
+ * A year, for every subdomain. Every host under the site's domain must then
+ * answer HTTPS, which is for the domain's owner to confirm before launch.
+ * Preloading is left out: it is a promise to the browsers' preload list that
+ * is slow to take back, and the owner should make it knowingly.
  */
 export const STRICT_TRANSPORT_SECURITY = "max-age=31536000; includeSubDomains";
 
@@ -63,7 +65,9 @@ export function withSecurityHeaders(request: Request, response: Response): Respo
   headers.set("Cross-Origin-Embedder-Policy", "require-corp");
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
 
-  headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  if (!headers.has("Content-Security-Policy")) {
+    headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  }
   // For browsers that predate frame-ancestors.
   headers.set("X-Frame-Options", "DENY");
   headers.set("X-Content-Type-Options", "nosniff");

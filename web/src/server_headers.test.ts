@@ -1,0 +1,80 @@
+import startHandler from "@tanstack/react-start/server-entry";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "#/server.ts";
+import { DEFAULT_CACHE_CONTROL, STRICT_TRANSPORT_SECURITY } from "#/security_headers.ts";
+
+/**
+ * Start's answer is stood in for: the worker pool does not compile StyleX, so
+ * Start's router cannot load here. The entry that wraps it is the real one.
+ * Start's own pages, server routes and server functions were checked against
+ * `vite preview` by hand.
+ */
+const startFetch = vi.spyOn(startHandler, "fetch");
+
+// The tests run the worker as development does, and development fills an
+// empty database first: with the map pictures that takes longer than a test
+// may, and none of it matters to the headers.
+vi.mock("#/auth/dev_seed.server.ts", () => ({ seedDevAccounts: async () => new Map() }));
+vi.mock("#/maps/dev_seed.server.ts", () => ({
+  seedDevMaps: async () => {},
+  attributeDevMaps: async () => {},
+}));
+vi.mock("#/matchmaking/dev_seed.server.ts", () => ({ seedDevRankedSeeks: async () => {} }));
+
+function expectSiteHeaders(response: Response) {
+  expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(response.headers.get("Cross-Origin-Embedder-Policy")).toBe("require-corp");
+  expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
+  expect(response.headers.get("Strict-Transport-Security")).toBe(STRICT_TRANSPORT_SECURITY);
+}
+
+/**
+ * The worker's own entry, not the function it calls: a change that left the
+ * entry unwrapped would leave every response bare.
+ */
+describe("the worker entry", () => {
+  beforeEach(() => {
+    startFetch.mockReset();
+  });
+
+  it("gives what Start answers the site headers and keeps a page out of caches", async () => {
+    startFetch.mockResolvedValueOnce(
+      new Response("<!doctype html>", { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+    );
+
+    const response = await worker.fetch(new Request("https://awbrn.example/about"));
+
+    expect(startFetch).toHaveBeenCalledOnce();
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expectSiteHeaders(response);
+    expect(response.headers.get("Cache-Control")).toBe(DEFAULT_CACHE_CONTROL);
+    expect(await response.text()).toBe("<!doctype html>");
+  });
+
+  it("keeps the caching a server route asks for", async () => {
+    startFetch.mockResolvedValueOnce(
+      new Response("png", {
+        headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+      }),
+    );
+
+    const response = await worker.fetch(
+      new Request("https://awbrn.example/api/maps/img/abc/small.png"),
+    );
+
+    expectSiteHeaders(response);
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+  });
+
+  it("gives a refused socket the site headers", async () => {
+    const response = await worker.fetch(
+      new Request("https://awbrn.example/api/player/ws", { headers: { Upgrade: "websocket" } }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(startFetch).not.toHaveBeenCalled();
+    expectSiteHeaders(response);
+  });
+});
