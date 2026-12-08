@@ -8,6 +8,7 @@ import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { logFailure } from "#/server_log.ts";
+import { playerDurableObjectName } from "./player_service.ts";
 import {
   checkVapidKeys,
   readVapidKeys,
@@ -166,6 +167,18 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     } satisfies PlayerSocketAttachment);
   }
 
+  /**
+   * Who this object is, for a log line: the player's id, as the match and
+   * ratings events name it, or the object's own id when it was not reached
+   * by name.
+   */
+  private logIdentity(): { userId: string } | { object: string } {
+    const name = this.ctx.id.name;
+    const prefix = playerDurableObjectName("");
+    if (name?.startsWith(prefix)) return { userId: name.slice(prefix.length) };
+    return { object: name ?? this.ctx.id.toString() };
+  }
+
   async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
     console.error("WebSocket error in player DO:", error);
   }
@@ -267,12 +280,8 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
           // a result, so a throw is this site failing to build or sign the
           // message. That is no fault of the browser's and must not count
           // towards forgetting it. The endpoint is the subscription's secret
-          // address, so only the object it belongs to is named.
-          logFailure(
-            "player.push_send_failed",
-            { object: this.ctx.id.name ?? this.ctx.id.toString() },
-            error,
-          );
+          // address, so only the player it belongs to is named.
+          logFailure("player.push_send_failed", this.logIdentity(), error);
           return null;
         }
       }),

@@ -40,8 +40,13 @@
   // Workers Logs keeps every log line and invocation, so a failed alarm or
   // push (src/server_log.ts) can be found after the fact, not only in a live
   // `wrangler tail`. Head sampling drops errors along with everything else, so
-  // logs are kept whole; traces are sampled. Query strings can carry invite
-  // slugs and auth tokens, so logged URLs leave them out.
+  // logs are kept whole. Query strings can carry invite slugs and auth tokens,
+  // so the invocation's request URL leaves them out.
+  //
+  // Traces stay off: an outbound fetch's span records its full URL, and a
+  // push endpoint's path is the subscription's secret, and the request span
+  // records the user agent. TODO(owner): turn them on (sampled, say 0.1) once
+  // the privacy policy covers that.
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -50,8 +55,7 @@
       "invocation_logs": true,
     },
     "traces": {
-      "enabled": true,
-      "head_sampling_rate": 0.1,
+      "enabled": false,
     },
   },
   "durable_objects": {

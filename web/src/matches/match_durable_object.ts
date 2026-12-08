@@ -872,7 +872,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
     } catch (error) {
       failed = true;
-      logFailure("match.ai_turn_failed", { matchId: setup.matchId }, error);
+      // A seat's own failed turn is logged where it fails, with the seat. This
+      // is the work around the turns: reading the match back, writing down a
+      // command, or sending it on.
+      logFailure("match.server_seats_failed", { matchId: setup.matchId }, error);
     }
 
     try {
@@ -1089,7 +1092,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // Any seat reports the same active player; slot zero always exists.
       activeSlot = game.playerGameState(0).activePlayerSlot;
     } catch (error) {
-      console.error("Failed to read the active seat for the match clock:", error);
+      logFailure("match.clock_read_failed", { matchId: setup.matchId }, error);
       return null;
     }
     return readClockProgress(progress, activeSlot);

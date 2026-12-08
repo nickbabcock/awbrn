@@ -34,4 +34,40 @@ describe("a logged failure", () => {
     });
     expect((entry as { error: string }).error).toHaveLength(501);
   });
+
+  it("keeps an error's cause and a Durable Object call's retry flags", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const overloaded = Object.assign(new Error("Durable Object is overloaded."), {
+      retryable: true,
+      overloaded: true,
+    });
+
+    logFailure(
+      "match.turn_announce_failed",
+      { matchId: "m1" },
+      new Error("D1_ERROR: failed", { cause: new Error("SQLITE_BUSY") }),
+    );
+    logFailure("match.ratings_wake_failed", { matchId: "m1" }, overloaded);
+
+    expect(logged.mock.calls[0]![0]).toMatchObject({ cause: "SQLITE_BUSY" });
+    expect(logged.mock.calls[0]![0]).not.toHaveProperty("retryable");
+    expect(logged.mock.calls[1]![0]).toMatchObject({
+      error: "Durable Object is overloaded.",
+      retryable: true,
+      overloaded: true,
+    });
+    expect(logged.mock.calls[1]![0]).not.toHaveProperty("cause");
+  });
+
+  it("writes a thrown object that is not an Error as its JSON", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    logFailure("match.alarm_failed", { matchId: "m1" }, { code: 7, reason: "gone" });
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith({
+      event: "match.alarm_failed",
+      matchId: "m1",
+      error: '{"code":7,"reason":"gone"}',
+    });
+  });
 });

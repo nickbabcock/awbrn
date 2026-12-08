@@ -84,16 +84,42 @@ describe("the health check", () => {
     const deep = () => new Request("https://awbrn.test/api/health?deep=1");
 
     await Promise.all([
-      healthResponse(deep(), db, 1_000),
-      healthResponse(deep(), db, 1_000),
-      healthResponse(deep(), db, 5_000),
+      healthResponse(deep(), db, { now: 1_000 }),
+      healthResponse(deep(), db, { now: 1_000 }),
+      healthResponse(deep(), db, { now: 5_000 }),
     ]);
     expect(asked()).toBe(1);
 
     // The window has passed: the next check asks again.
-    const later = await healthResponse(deep(), db, 11_000);
+    const later = await healthResponse(deep(), db, { now: 11_000 });
     expect(later.status).toBe(503);
     expect(asked()).toBe(2);
+  });
+
+  it("answers 503 for a database that never answers, without waiting on it", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hung = {
+      prepare: () => ({ first: () => new Promise(() => {}) }),
+    } as unknown as D1Database;
+
+    const response = await healthResponse(
+      new Request("https://awbrn.test/api/health?deep=1"),
+      hung,
+      { probeTimeoutMs: 20 },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      status: "degraded",
+      build: BUILD_ID,
+      db: "unavailable",
+    });
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        event: "health.db_check_failed",
+        error: "the database did not answer within 20 ms",
+      }),
+    );
   });
 
   it("answers a HEAD with the status and no body", async () => {
