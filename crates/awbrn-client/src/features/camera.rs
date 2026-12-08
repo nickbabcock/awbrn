@@ -13,7 +13,7 @@
 //! every texel edge on one, so a pan moves the board rigidly.
 
 use crate::core::AppState;
-use crate::core::board_scope::{BoardCarry, BoardEnter, BoardExit, BoardScopeExt, KeptJump};
+use crate::core::board_scope::{BoardEnter, BoardExit, BoardScopeExt, KeptJump};
 use crate::core::coords::{
     TILE_SIZE, WorldPos, map_visual_world_size, tile_center_world_position, world_to_tile_grid,
 };
@@ -30,6 +30,7 @@ use crate::features::whole_map::WholeMap;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, Unit};
 use awbrn_map::Pos;
+use bevy::ecs::system::SystemState;
 use bevy::input::{
     ButtonState,
     keyboard::KeyboardFocusLost,
@@ -1084,28 +1085,11 @@ pub(crate) fn hold(
     }
 }
 
-/// [`hold`], read from the world at its clock.
-fn hold_in(world: &World) -> Hold {
-    let still = CameraMotion::default();
-    let motion = world.get_resource::<CameraMotion>().unwrap_or(&still);
-    let whole_map = world
-        .get_resource::<WholeMap>()
-        .is_some_and(WholeMap::is_open);
-    hold(motion, world.get_resource(), whole_map, board_clock(world))
-}
-
 /// Whether the board may put the view somewhere of its own accord now (see
 /// [`Hold::lets_board_frame`]). Neither a camera the player took nor the
 /// whole map keeps it from that, so only the motion is read.
 pub(crate) fn board_may_frame(motion: &CameraMotion) -> bool {
     hold(motion, None, false, std::time::Duration::ZERO).lets_board_frame()
-}
-
-/// The board clock, which beats, skims and the touch grace are timed by.
-fn board_clock(world: &World) -> std::time::Duration {
-    world
-        .get_resource::<Time>()
-        .map_or(std::time::Duration::ZERO, Time::elapsed)
 }
 
 /// How long a skimmed step stands, with no press after it, before the
@@ -1178,7 +1162,7 @@ impl FollowAsked {
 
 #[cfg(test)]
 impl FollowAsked {
-    /// The board asking the camera to follow `step`, as [`ask_to_follow`]
+    /// The board asking the camera to follow `step`, as [`FollowReads::ask`]
     /// leaves it.
     pub(crate) fn asking(step: Option<(Vec2, f32)>) -> Self {
         Self {
@@ -1208,36 +1192,86 @@ impl FollowAsked {
     }
 }
 
-/// Where the camera is heading and what it shows: a step lying in it is on
-/// screen. `None` while there is no view to show it in.
-fn heading_view(world: &World) -> Option<(ViewTransform, Rect)> {
-    let heading = camera_destination(world)?;
-    let viewport = world.get_resource::<Viewport>()?;
-    (!viewport.is_empty() && heading.scale > 0.0).then(|| {
-        let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale);
-        (heading, shown)
-    })
+/// What a step asked to be followed is measured against: the board clock,
+/// what holds the camera, and where it is heading.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct FollowReads<'w> {
+    time: Option<Res<'w, Time>>,
+    motion: Option<Res<'w, CameraMotion>>,
+    whole_map: Option<Res<'w, WholeMap>>,
+    taken: Option<Res<'w, CameraTaken>>,
+    view: Option<Res<'w, ViewTransform>>,
+    viewport: Option<Res<'w, Viewport>>,
 }
 
-/// Ask the camera to bring `action`, the world rectangle of a step's tiles,
-/// into view as the board shows the step, sliding there over `secs`, or
-/// landing at once for zero. A step on screen already asks nothing.
-///
-/// The camera answers as it next reads what it was asked, in
-/// [`apply_camera_commands`]: it slides, lands, or turns the follow down,
-/// by its own rules (see [`answer_follow`]). [`is_following`] says whether
-/// a step still waits on it. A follow asked while anything holds the camera
-/// is dropped at once, so nothing waits on it.
-pub(crate) fn ask_to_follow(world: &mut World, action: Rect, secs: f32) {
-    let target = heading_view(world)
-        .and_then(|(_, shown)| follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE));
-    let free = hold_in(world).lets_board_follow();
-    if let Some(mut asked) = world.get_resource_mut::<FollowAsked>() {
-        if !free {
+impl FollowReads<'_> {
+    /// The board clock, which beats, skims and the touch grace are timed by.
+    fn now(&self) -> std::time::Duration {
+        self.time
+            .as_deref()
+            .map_or(std::time::Duration::ZERO, Time::elapsed)
+    }
+
+    /// What holds the camera now (see [`hold`]).
+    fn hold(&self) -> Hold {
+        let still = CameraMotion::default();
+        let motion = self.motion.as_deref().unwrap_or(&still);
+        let whole_map = self.whole_map.as_deref().is_some_and(WholeMap::is_open);
+        hold(motion, self.taken.as_deref(), whole_map, self.now())
+    }
+
+    /// How many times the player has moved the camera (see
+    /// [`CameraMotion::player_moves`]).
+    fn player_moves(&self) -> u32 {
+        self.motion.as_deref().map_or(0, CameraMotion::player_moves)
+    }
+
+    /// Where the camera is heading and what it shows: a step lying in it is
+    /// on screen. `None` while there is no view to show it in.
+    fn heading_view(&self) -> Option<(ViewTransform, Rect)> {
+        let view = self.view.as_deref()?;
+        let heading = self
+            .motion
+            .as_deref()
+            .map_or(*view, |motion| motion.destination(view));
+        let viewport = self.viewport.as_deref()?;
+        (!viewport.is_empty() && heading.scale > 0.0).then(|| {
+            let shown = Rect::from_center_size(heading.center, viewport.size / heading.scale);
+            (heading, shown)
+        })
+    }
+
+    /// Ask the camera to bring `action`, the world rectangle of a step's
+    /// tiles, into view as the board shows the step, sliding there over
+    /// `secs`, or landing at once for zero. A step on screen already asks
+    /// nothing.
+    ///
+    /// The camera answers as it next reads what it was asked, in
+    /// [`apply_camera_commands`]: it slides, lands, or turns the follow
+    /// down, by its own rules (see [`answer_follow`]). [`is_following`]
+    /// says whether a step still waits on it. A follow asked while anything
+    /// holds the camera is dropped at once, so nothing waits on it.
+    fn ask(&self, mut asked: Mut<FollowAsked>, action: Rect, secs: f32) {
+        let target = self
+            .heading_view()
+            .and_then(|(_, shown)| follow_target(action, shown, FOLLOW_MARGIN_TILES * TILE_SIZE));
+        if !self.hold().lets_board_follow() {
             asked.step = None;
         } else if let Some(target) = target {
             asked.step = Some((target, secs));
         }
+    }
+}
+
+/// What a follow is asked with, from the world.
+type FollowState = SystemState<(FollowReads<'static>, Option<ResMut<'static, FollowAsked>>)>;
+
+/// [`FollowReads::ask`], from the world.
+#[cfg(test)]
+pub(crate) fn ask_to_follow(world: &mut World, action: Rect, secs: f32) {
+    let mut state = FollowState::new(world);
+    if let Ok((camera, Some(asked))) = state.get_mut(world) {
+        camera.ask(asked.into(), action, secs);
     }
 }
 
@@ -1247,18 +1281,19 @@ pub(crate) fn ask_to_follow(world: &mut World, action: Rect, secs: f32) {
 /// soon after the last, once the viewer stops skimming through steps (see
 /// [`SKIM_SETTLE`]).
 pub(crate) fn follow_step(world: &mut World, action: Option<Rect>, secs: f32, skims: bool) {
-    let now = board_clock(world);
-    let free = hold_in(world).lets_board_follow();
-    let moves = player_moves(world);
-    let Some(mut asked) = world.get_resource_mut::<FollowAsked>() else {
+    let mut state = FollowState::new(world);
+    let Ok((camera, Some(mut asked))) = state.get_mut(world) else {
         return;
     };
+    let now = camera.now();
+    let free = camera.hold().lets_board_follow();
+    let moves = camera.player_moves();
     let at_once = !skims || skim_settled(asked.stepped_at, now);
     asked.stepped_at = Some(now);
     if at_once || !free {
         asked.skimmed = None;
         if let Some(action) = action.filter(|_| at_once) {
-            ask_to_follow(world, action, secs);
+            camera.ask(asked.into(), action, secs);
         }
         return;
     }
@@ -1281,38 +1316,28 @@ pub(crate) fn follow_step(world: &mut World, action: Option<Rect>, secs: f32, sk
     }
 }
 
-/// How many times the player has moved the camera (see
-/// [`CameraMotion::player_moves`]).
-fn player_moves(world: &World) -> u32 {
-    world
-        .get_resource::<CameraMotion>()
-        .map_or(0, CameraMotion::player_moves)
-}
-
 /// Bring the newest skimmed step into view once the presses stop, unless
 /// anything held the camera since it was taken: a move of the player's
 /// meanwhile, even one already over, or anything that holds it now (see
 /// [`Hold`]). The board never moves the view for a step the player took the
 /// camera from.
-pub(crate) fn follow_after_skimming(world: &mut World) {
-    let now = board_clock(world);
-    let free = hold_in(world).lets_board_follow();
-    let moves = player_moves(world);
-    let Some(skimmed) = world
-        .get_resource::<FollowAsked>()
-        .and_then(|asked| asked.skimmed)
-    else {
+pub(crate) fn follow_after_skimming(camera: FollowReads, asked: Option<ResMut<FollowAsked>>) {
+    let Some(mut asked) = asked else {
+        return;
+    };
+    let now = camera.now();
+    let free = camera.hold().lets_board_follow();
+    let moves = camera.player_moves();
+    let Some(skimmed) = asked.skimmed else {
         return;
     };
     if free && skimmed.moves == moves && !skim_settled(Some(skimmed.taken), now) {
         return;
     }
-    if let Some(mut asked) = world.get_resource_mut::<FollowAsked>() {
-        asked.skimmed = None;
-    }
+    asked.skimmed = None;
     // Asked as any step is, and turned down by the same hold.
     if skimmed.moves == moves {
-        ask_to_follow(world, skimmed.action, skimmed.secs);
+        camera.ask(asked.into(), skimmed.action, skimmed.secs);
     }
 }
 
@@ -1881,9 +1906,9 @@ fn carry_jump(
     whole_map: Res<WholeMap>,
     view_to_restore: Res<ViewToRestore>,
     floor: Res<TouchFloorChecked>,
-    mut carry: ResMut<BoardCarry>,
+    mut kept: ResMut<KeptJump>,
 ) {
-    carry.jump = KeptJump {
+    *kept = KeptJump {
         whole_map_left: whole_map.left(),
         back_to: view_to_restore.0,
         touch_floor_checked: floor.0,
@@ -1895,7 +1920,7 @@ fn carry_jump(
 /// is still showing, and Back still leads out of it.
 fn reopen_kept_jump(
     loading: Res<crate::loading::BoardLoading>,
-    carry: Res<BoardCarry>,
+    kept_jump: Res<KeptJump>,
     mut whole_map: ResMut<WholeMap>,
     mut view_to_restore: ResMut<ViewToRestore>,
     mut floor: ResMut<TouchFloorChecked>,
@@ -1903,7 +1928,7 @@ fn reopen_kept_jump(
     if !loading.keeps_jump() {
         return;
     }
-    let kept = carry.jump;
+    let kept = *kept_jump;
     if let Some(left) = kept.whole_map_left {
         whole_map.open(left);
     }
@@ -3727,8 +3752,6 @@ impl Plugin for CameraPlugin {
                     .chain()
                     .in_set(PointerSet::Consume),
             )
-            // What reads the view reads the one the camera settled on.
-            .configure_sets(Update, PointerSet::Present.after(PointerSet::Consume))
             .add_systems(
                 Update,
                 (
@@ -6127,6 +6150,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
             .init_state::<AppState>();
+        crate::core::frame::configure_frame(&mut app);
         crate::core::board_scope::configure_board_phases(&mut app)
             .insert_resource(test_map(40, 40))
             .insert_resource(viewport)
@@ -8397,8 +8421,11 @@ mod tests {
         let heading = heading_of(&app);
 
         // Nothing the board does on its own moves it from under the glide.
-        let steering = |app: &App| hold_in(app.world()).moves_with_player();
-        assert!(steering(&app));
+        let steering = |app: &mut App| {
+            let mut state = SystemState::<FollowReads>::new(app.world_mut());
+            state.get(app.world()).unwrap().hold().moves_with_player()
+        };
+        assert!(steering(&mut app));
         app.world_mut().resource_mut::<FollowAsked>().step = Some((Vec2::new(-300.0, 100.0), 0.2));
         app.world_mut().write_message(CameraCommand::Frame {
             center: Vec2::new(-300.0, 100.0),
@@ -8411,7 +8438,7 @@ mod tests {
 
         // Once it rests, they may.
         glide_path(&mut app, 1.0 / 60.0);
-        assert!(!steering(&app));
+        assert!(!steering(&mut app));
     }
 
     /// How far the board moves each frame of a finger's steady pan at 120 Hz
@@ -9224,7 +9251,11 @@ mod tests {
             assert!(app.world().resource::<FollowAsked>().has_skimmed_step());
             moved(&mut app);
             advance(&mut app, SKIM_SETTLE.as_secs_f32());
-            follow_after_skimming(app.world_mut());
+            bevy::ecs::system::RunSystemOnce::run_system_once(
+                app.world_mut(),
+                follow_after_skimming,
+            )
+            .unwrap();
             assert!(!app.world().resource::<FollowAsked>().has_skimmed_step());
             advance(&mut app, 1.0 / 60.0);
             drag(&mut app, PointerGestureKind::DragEnd);
@@ -9473,7 +9504,8 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         assert!(goal(&app).is_none(), "and less motion lands it");
         advance(&mut app, SKIM_SETTLE.as_secs_f32());
-        follow_after_skimming(app.world_mut());
+        bevy::ecs::system::RunSystemOnce::run_system_once(app.world_mut(), follow_after_skimming)
+            .unwrap();
         advance(&mut app, 1.0 / 60.0);
         rest(&mut app);
         assert!(shows(&mut app, far), "the skimmed step is gone to");
@@ -9832,7 +9864,11 @@ mod tests {
             );
             let at = camera_pose(&mut app);
             advance(&mut app, SKIM_SETTLE.as_secs_f32());
-            follow_after_skimming(app.world_mut());
+            bevy::ecs::system::RunSystemOnce::run_system_once(
+                app.world_mut(),
+                follow_after_skimming,
+            )
+            .unwrap();
             advance(&mut app, 1.0 / 60.0);
             rest(&mut app);
             assert!(!shows(&mut app, far), "{name}: the skim is not gone to");

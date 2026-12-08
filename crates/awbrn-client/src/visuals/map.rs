@@ -70,7 +70,13 @@ pub(crate) fn sync_map_backdrop(
     terrain_atlas: Res<TerrainAtlasResource>,
     current_weather: Res<CurrentWeather>,
     game_map: Res<GameMap>,
-    mut backdrops: Query<&mut Sprite, With<MapBackdrop>>,
+    mut backdrops: Query<
+        &mut Sprite,
+        (
+            With<MapBackdrop>,
+            Without<crate::features::whole_map::WholeMapOutline>,
+        ),
+    >,
 ) {
     let size = map_tile_world_size(&game_map);
     let frame = plain_frame(current_weather.weather());

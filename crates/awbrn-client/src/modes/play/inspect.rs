@@ -1011,7 +1011,11 @@ impl Plugin for InspectionPlugin {
                     .run_if(a_board_is_on_screen)
                     .run_if(in_state(AppState::InGame)),
             )
-            .add_systems(OnExit(crate::core::GameMode::Game), cleanup_inspection)
+            // The reading is let go of before the selection it read.
+            .add_systems(
+                OnExit(crate::core::GameMode::Game),
+                cleanup_inspection.before(super::cleanup_play_selection),
+            )
             .add_systems(OnExit(crate::core::GameMode::Replay), cleanup_inspection);
     }
 }

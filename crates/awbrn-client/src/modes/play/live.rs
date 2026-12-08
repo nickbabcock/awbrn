@@ -3,7 +3,7 @@ use super::{
     PlayUnitSelectionParams, ReturningTransport, SelectedUnit, clear_selection_state,
     propose_in_place, select_unit, selectable_unit_at, unit_unloads,
 };
-use crate::core::board_scope::BoardCarry;
+use crate::core::board_scope::KeptFollow;
 use crate::features::camera::CameraTaken;
 use crate::features::event_bus::{EventSink, UnloadCommandRequested, player_id_from_js};
 use crate::features::input::{BoardCursor, PointerGesture, PointerGestureKind};
@@ -350,20 +350,20 @@ pub(crate) fn stop_follow_on_press(
 /// Leave the seat whose moves the player stopped following for the board
 /// after it, to stay stopped there for the rest of that seat's turn should
 /// it be the same match sent again.
-pub(crate) fn carry_follow(follow: Res<LiveFollow>, mut carry: ResMut<BoardCarry>) {
-    carry.follow_stopped = follow.stopped.clone();
+pub(crate) fn carry_follow(follow: Res<LiveFollow>, mut kept: ResMut<KeptFollow>) {
+    kept.stopped = follow.stopped.clone();
 }
 
 /// Keep the follow the player stopped on the board this one replaces, the
 /// same match sent again, stopped while the same seat's turn goes on.
 pub(crate) fn restore_follow(
-    carry: Res<BoardCarry>,
+    kept: Res<KeptFollow>,
     state: Option<Res<awbrn_bevy::replay::ReplayState>>,
     mut follow: ResMut<LiveFollow>,
 ) {
     let turn = state.and_then(|state| state.active_player_id.clone());
-    follow.stopped = carry
-        .follow_stopped
+    follow.stopped = kept
+        .stopped
         .clone()
         .filter(|stopped| Some(stopped) == turn.as_ref());
 }
@@ -1248,14 +1248,20 @@ mod tests {
         seen.post.turn.day = 7;
         play(&mut board.app, seen);
 
-        board.app.init_resource::<BoardCarry>();
+        board
+            .app
+            .init_resource::<crate::core::board_scope::HandedTurn>();
         board
             .app
             .world_mut()
             .run_system_cached(super::super::turn_view::carry_turn)
             .unwrap();
         assert_eq!(
-            board.app.world().resource::<BoardCarry>().turn.day_before,
+            board
+                .app
+                .world()
+                .resource::<crate::core::board_scope::HandedTurn>()
+                .day_before,
             Some(7)
         );
     }
@@ -1270,10 +1276,10 @@ mod tests {
             stopped: Some(board.mover.clone()),
             ..LiveFollow::default()
         });
-        world.init_resource::<BoardCarry>();
+        world.init_resource::<KeptFollow>();
         world.run_system_cached(carry_follow).unwrap();
         assert_eq!(
-            world.resource::<BoardCarry>().follow_stopped,
+            world.resource::<KeptFollow>().stopped,
             Some(board.mover.clone())
         );
 

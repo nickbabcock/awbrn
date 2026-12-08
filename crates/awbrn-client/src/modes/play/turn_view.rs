@@ -5,7 +5,7 @@
 //! often a stretch of sea with none of the player's units in it. A player
 //! should start a turn looking at what they can move, not hunting for it.
 
-use crate::core::board_scope::{BoardCarry, HandedTurn};
+use crate::core::board_scope::HandedTurn;
 use crate::core::coords::tile_center_world_position;
 use crate::core::view::Viewport;
 use crate::features::camera::{
@@ -122,7 +122,7 @@ impl TurnView {
 pub(crate) fn carry_turn(
     turn_view: Res<TurnView>,
     camera: Res<CameraTaken>,
-    mut carry: ResMut<BoardCarry>,
+    mut carried: ResMut<HandedTurn>,
 ) {
     let handed = match (&turn_view.handed, turn_view.opened) {
         (Some(handed), false) => handed.clone(),
@@ -136,7 +136,7 @@ pub(crate) fn carry_turn(
             turn_view.live_day.or(handed.day_before),
         )
     };
-    carry.turn = HandedTurn {
+    *carried = HandedTurn {
         turn_before,
         day_before,
         turn_pending: handed.turn_pending || turn_view.is_pending(),
@@ -149,8 +149,8 @@ pub(crate) fn carry_turn(
 
 /// Hand the turn the board before this one left to this board, the same
 /// match sent again, to be taken as it opens.
-pub(crate) fn take_over_turn(carry: Res<BoardCarry>, mut turn_view: ResMut<TurnView>) {
-    turn_view.handed = Some(carry.turn.clone());
+pub(crate) fn take_over_turn(carried: Res<HandedTurn>, mut turn_view: ResMut<TurnView>) {
+    turn_view.handed = Some(carried.clone());
 }
 
 /// Whether `transition` is the one that begins its viewer's turn.
@@ -460,12 +460,12 @@ mod tests {
         });
         world.insert_resource(turn_view);
         world.init_resource::<CameraTaken>();
-        world.init_resource::<BoardCarry>();
+        world.init_resource::<HandedTurn>();
 
         world.run_system_cached(carry_turn).unwrap();
 
         assert_eq!(
-            world.resource::<BoardCarry>().turn,
+            *world.resource::<HandedTurn>(),
             HandedTurn {
                 turn_before: Some(PlayerId::from("me")),
                 ..HandedTurn::default()
@@ -479,7 +479,7 @@ mod tests {
     /// back, and the board entered is handed what was carried.
     fn hand_over(app: &mut App) {
         let world = app.world_mut();
-        world.init_resource::<BoardCarry>();
+        world.init_resource::<HandedTurn>();
         world.run_system_cached(carry_turn).unwrap();
         world.insert_resource(TurnView::default());
         world.insert_resource(CameraTaken::default());
@@ -889,7 +889,7 @@ mod tests {
         turn_view.saw_live_turn(&PlayerId::from("me"));
         turn_view.saw_live_day(2);
         hand_over(&mut app);
-        let reloaded = &app.world().resource::<BoardCarry>().turn;
+        let reloaded = app.world().resource::<HandedTurn>();
         assert_eq!(
             (reloaded.turn_before.as_ref(), reloaded.day_before),
             (Some(&PlayerId::from("me")), Some(1))
@@ -919,7 +919,7 @@ mod tests {
         turn_view.saw_live_turn(&PlayerId::from("rival"));
         turn_view.saw_live_day(1);
         hand_over(&mut app);
-        let reloaded = &app.world().resource::<BoardCarry>().turn;
+        let reloaded = app.world().resource::<HandedTurn>();
         assert_eq!(
             (reloaded.turn_before.as_ref(), reloaded.day_before),
             (Some(&PlayerId::from("rival")), Some(1))
@@ -953,10 +953,7 @@ mod tests {
         sent(&mut app);
 
         hand_over(&mut app);
-        assert_eq!(
-            app.world().resource::<BoardCarry>().turn.day_before,
-            Some(1)
-        );
+        assert_eq!(app.world().resource::<HandedTurn>().day_before, Some(1));
         app.world_mut().resource_mut::<ReplayState>().day = 2;
         app.update();
         assert_eq!(sent(&mut app), []);
@@ -1361,7 +1358,7 @@ mod tests {
         turn_view.turn_came(true);
         turn_view.turn_began();
         hand_over(&mut app);
-        let handed = &app.world().resource::<BoardCarry>().turn;
+        let handed = app.world().resource::<HandedTurn>();
         assert!(handed.turn_pending && handed.taken_as_turn_came);
 
         app.update();
@@ -1458,7 +1455,7 @@ mod tests {
         app.world_mut().resource_mut::<CameraTaken>().watch(true);
         app.world_mut().resource_mut::<CameraTaken>().take();
         hand_over(&mut app);
-        assert!(&app.world().resource::<BoardCarry>().turn.camera_taken);
+        assert!(&app.world().resource::<HandedTurn>().camera_taken);
         assert_eq!(
             *app.world().resource::<CameraTaken>(),
             CameraTaken::default(),

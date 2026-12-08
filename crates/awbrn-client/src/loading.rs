@@ -262,8 +262,7 @@ pub(crate) struct BoardLoading {
     /// The host's number for the newest request asked for, taken or not.
     asked: u32,
     /// The board is the same match sent again: it keeps the view, and takes
-    /// what the board before it carried (see
-    /// [`crate::core::board_scope::BoardCarry`]).
+    /// what the board before it carried (see [`crate::core::board_scope`]).
     reload: bool,
     /// ...for the same seat, so it keeps that seat's jump too: the whole map
     /// it opened, and where Back would take it. The next seat of a hotseat
@@ -1183,7 +1182,15 @@ impl Plugin for LoadingPlugin {
         match self.texture_source {
             TextureSource::AssetServer => app
                 .add_systems(PreStartup, load_textures)
-                .add_systems(Update, report_failed_textures),
+                // Told as the frame takes what arrived since the last, in
+                // game or not, ahead of the planner's edits, which take the
+                // world.
+                .add_systems(
+                    Update,
+                    report_failed_textures
+                        .in_set(crate::core::frame::FrameSet::Ingest)
+                        .before(crate::modes::planner::apply_planner_edits),
+                ),
             TextureSource::Placeholder => app.add_systems(PreStartup, placeholder_textures),
         };
         app.add_plugins(crate::JsonAssetPlugin::<AwbwMapAsset>::new())
@@ -1207,6 +1214,7 @@ impl Plugin for LoadingPlugin {
                 )
                     .chain()
                     .in_set(BoardLoad)
+                    .in_set(crate::core::frame::FrameSet::Ingest)
                     .run_if(in_state(AppState::Loading)),
             )
             .add_systems(

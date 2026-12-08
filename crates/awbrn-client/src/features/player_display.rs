@@ -1,5 +1,5 @@
 use crate::features::player_roster::{
-    PlayerRosterConfig, emit_player_roster_updated, player_id_for_faction,
+    PlayerRosterConfig, emit_player_roster, player_id_for_faction,
 };
 use awbrn_bevy::match_scope::MatchScopeExt;
 use awbrn_types::PlayerFaction;
@@ -59,7 +59,7 @@ pub fn display_faction_for_actual_faction(
     display_faction_for_player(overrides, player_id, actual_faction)
 }
 
-fn apply_player_display_faction_commands(
+pub(crate) fn apply_player_display_faction_commands(
     mut messages: MessageReader<SetPlayerDisplayFaction>,
     mut overrides: ResMut<PlayerDisplayFactionOverrides>,
 ) {
@@ -79,13 +79,18 @@ impl Plugin for PlayerDisplayPlugin {
                 Update,
                 (
                     apply_player_display_faction_commands,
-                    emit_player_roster_updated
+                    emit_player_roster
                         .after(apply_player_display_faction_commands)
                         .run_if(
                             resource_exists::<PlayerRosterConfig>
                                 .and_then(resource_changed::<PlayerDisplayFactionOverrides>),
                         ),
-                ),
+                )
+                    // The page's choice of colors is taken, and the roster
+                    // told of it, before the frame reads input or draws the
+                    // board in those colors, and before a board's load.
+                    .in_set(crate::core::frame::FrameSet::Ingest)
+                    .before(crate::loading::BoardLoad),
             );
     }
 }

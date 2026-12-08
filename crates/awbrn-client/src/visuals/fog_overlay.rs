@@ -12,7 +12,6 @@ use crate::core::{
     AppState, DrawLayer, GameMode, SpriteUpdate, VisualFootprint, run_sprite_update,
 };
 use crate::features::visibility::ViewerVisibility;
-use crate::projection::ClientProjectionSet;
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::world::{GameMap, TerrainTile};
 use awbrn_content::{FOG_OVERLAY_ALPHA, FOG_TINT_LINEAR};
@@ -132,7 +131,7 @@ impl Plugin for FogOverlayPlugin {
                 Update,
                 // Fogged from the board as this frame's edits left it.
                 update_fog_overlay
-                    .after(crate::features::input::PointerSet::Present)
+                    .in_set(crate::core::frame::AnimateSet::Fog)
                     // Short-circuited, so a board that sets its fog while
                     // loading still reads as changed once it is in game.
                     .run_if(
@@ -146,7 +145,7 @@ impl Plugin for FogOverlayPlugin {
                 // After the terrain sprites are drawn anew, which come
                 // untinted.
                 tint_fogged_terrain
-                    .after(ClientProjectionSet::SyncRender)
+                    .in_set(crate::core::frame::AnimateSet::Tint)
                     .run_if(
                         in_state(AppState::InGame)
                             .and_then(in_state(GameMode::Game).or_else(in_state(GameMode::Replay))),

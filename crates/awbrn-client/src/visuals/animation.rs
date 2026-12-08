@@ -290,10 +290,13 @@ impl Plugin for AnimationPlugin {
         app.add_systems(
             Update,
             (
-                animate_units,
                 // A tile painted this frame animates from this frame.
-                animate_terrain.after(crate::features::input::PointerSet::Present),
+                animate_terrain,
+                // A unit's frame steps on the sheet it is drawn from.
+                animate_units,
             )
+                .chain()
+                .in_set(crate::core::frame::AnimateSet::Frames)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
     }

@@ -9,12 +9,14 @@ use crate::core::{DrawLayer, GameMode, VisualFootprint};
 use crate::features::ReducedMotion;
 use crate::features::event_bus::{DestinationRefused, EventSink, RefusalReason, UnitOrder};
 use crate::features::input::{BoardCursor, TILE_CORE_SPRITE_SIZE};
-use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece};
+use crate::features::whole_map::WholeMapOutline;
+use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece, CourseFade};
 use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::course_arrow::{
     COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, CourseArrowSpriteKind, build_course_arrow_spawns,
     course_arrow_piece,
 };
+use crate::visuals::map::MapBackdrop;
 use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{CarriedBy, Faction, GameMap, GraphicalHp, Unit};
@@ -706,7 +708,10 @@ pub(crate) fn hide_the_walked_route(
     phase: Res<PlayUiPhase>,
     ghosts: Query<(), With<DestinationGhost>>,
     walkers: Query<&UnitPathAnimation>,
-    mut pieces: Query<(&CourseArrowPiece, &CourseArrowOf, &mut Visibility)>,
+    mut pieces: Query<
+        (&CourseArrowPiece, &CourseArrowOf, &mut Visibility),
+        Without<WholeMapOutline>,
+    >,
 ) {
     let ghosted =
         committed_move(&committed, &phase).map(|snapshot| (snapshot.unit, snapshot.destination));
@@ -825,6 +830,19 @@ pub(super) type SelectionMarks = Or<(
     With<RefusalMark>,
 )>;
 
+/// A unit, neither a ghost nor a route's piece fading.
+type NotAGhost = (Without<DestinationGhost>, Without<CourseFade>);
+
+/// A ghost, not a route's piece fading.
+type AGhost = (With<DestinationGhost>, Without<CourseFade>);
+
+/// A unit, neither its ghost, nor the whole map's outline or the backdrop.
+type NotItsGhostOrTheMap = (
+    Without<DestinationGhost>,
+    Without<WholeMapOutline>,
+    Without<MapBackdrop>,
+);
+
 /// Draw the unit where it would end up, faintly, while the menu is open, and
 /// while the order it was given is on its way.
 ///
@@ -845,8 +863,8 @@ pub(crate) fn sync_destination_ghost(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     walk: Res<CommittedWalk>,
-    units: Query<(&Sprite, &VisualFootprint, Has<UnitPathAnimation>), Without<DestinationGhost>>,
-    mut ghosts: Query<(Entity, &mut Sprite), With<DestinationGhost>>,
+    units: Query<(&Sprite, &VisualFootprint, Has<UnitPathAnimation>), NotAGhost>,
+    mut ghosts: Query<(Entity, &mut Sprite), AGhost>,
     mut shown: Local<Option<(Entity, Pos)>>,
 ) {
     let held = ghosted_destination(&pending, committed_move(&committed, &phase));
@@ -914,7 +932,7 @@ pub(crate) fn fade_the_unit_left_behind(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     walk: Res<CommittedWalk>,
-    mut units: Query<UnitLeftBehind, Without<DestinationGhost>>,
+    mut units: Query<UnitLeftBehind, NotItsGhostOrTheMap>,
     faded: Query<Entity, With<LeftBehind>>,
 ) {
     // Arrived, the unit stands solid where its ghost stood.
@@ -1142,7 +1160,7 @@ pub(crate) fn sync_drop_aim_ghost(
     offered: Res<OfferedActions>,
     ui_atlas: UiAtlas,
     unit_atlas: Option<Res<UnitAtlasResource>>,
-    cargo: Query<CargoLook, With<CarriedBy>>,
+    cargo: Query<CargoLook, (With<CarriedBy>, NotAGhost)>,
     ghosts: Query<Entity, With<DropAimGhost>>,
 ) {
     if !drop.is_changed() && !offered.is_changed() {
