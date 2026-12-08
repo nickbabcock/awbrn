@@ -10,6 +10,13 @@ file's D1 and Durable Object SQLite databases under `os.tmpdir()`. Where
 it, and workerd then fails to start for whole files with `SQLITE_IOERR`. Run
 the tests with `TMPDIR` on disk there, such as `TMPDIR=/var/tmp`.
 
+## Staff operations
+
+Staff act through the server functions in `src/moderation/`; the admin
+plugin's `/api/auth/admin/*` endpoints are closed to the network. Acts with
+no path in the app (anything done to an admin, password resets) are done
+against D1 by hand, following [STAFF.md](STAFF.md).
+
 <!-- ASTRYX:START -->
 
 Astryx v0.7.16 · 174 components

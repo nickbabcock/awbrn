@@ -123,8 +123,9 @@ export const adminGuard = {
           if (target.kind === "none" && granted === undefined) return;
 
           const session = await getAuthoritativeSessionFromCtx(context);
-          // Without a session the endpoint refuses on its own.
-          if (!session) return;
+          // Every endpoint that names a user wants a session today, but one
+          // added later may not, and without a caller there is no rank.
+          if (!session) refuse("An act on a user, or a grant, needs a caller.");
           const users = context.context.internalAdapter;
           const actor = await users.findUserById(session.user.id);
           if (!actor) refuse("The caller is not there.");

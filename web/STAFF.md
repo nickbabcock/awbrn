@@ -15,14 +15,24 @@ production database with `wrangler d1 execute`:
 - any ban, unban or role change until a moderation screen calls the server
   functions.
 
-Run every command from `web/`. Each one is:
+Run every command from `web/`. Write the SQL into a file with a quoted
+heredoc and hand wrangler the file, so nothing in a reason or a name is read
+by the shell (`` ` ``, `$`, `"` and `\` reach SQLite untouched):
 
 ```sh
-pnpm exec wrangler d1 execute awbrn-db --remote --command "<SQL>"
+SQL_FILE=$(mktemp) && cat > "$SQL_FILE" <<'SQL'
+<the statements from a section below>
+SQL
+pnpm exec wrangler d1 execute awbrn-db --remote --file "$SQL_FILE"; rm -f "$SQL_FILE"
 ```
 
-Replace every `<...>` and double any `'` inside a quoted value. Times are Unix
-seconds. A role column holds a comma separated list, or NULL for a player.
+Keep the `'SQL'` quotes on the heredoc: without them the shell expands what
+is inside. Replace every `<...>`, and double any `'` inside a quoted SQL
+value. Times are Unix seconds. A role column holds a comma separated list,
+or NULL for a player.
+
+Check what wrangler reports. An `UPDATE` or `DELETE` that names the wrong id
+matches nothing and still succeeds, with no rows written.
 
 ## Find the user
 
@@ -71,6 +81,10 @@ VALUES (lower(hex(randomblob(8))), '<your user id>', 'user.ban', 'user', '<user 
 For a ban that ends, set `banExpires = unixepoch() + <seconds>` and log the
 same number as `expiresInSeconds`.
 
+This covers the database only. Whatever else the app's ban does when it
+runs (closing a player's open sockets, dropping their ranked seeks) does not
+happen here, so prefer the moderation screen for anyone who is not an admin.
+
 ## Unban a user
 
 ```sql
@@ -96,7 +110,15 @@ for await (const chunk of process.stdin) password += chunk;
 console.log(await hashPassword(password));'; unset PASSWORD
 ```
 
-Then put the printed hash in place and sign the user out:
+First make sure the user has a password to replace. This should print one
+row; with none, the reset below would change nothing:
+
+```sql
+SELECT id FROM account WHERE userId = '<user id>' AND providerId = 'credential';
+```
+
+Then put the printed hash in place and sign the user out, and check that
+wrangler reports a row written:
 
 ```sql
 UPDATE account SET password = '<hash>', updatedAt = unixepoch()

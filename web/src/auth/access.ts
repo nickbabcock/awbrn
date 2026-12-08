@@ -129,8 +129,9 @@ export function roleRank(role: string | null | undefined): number {
  * Staff act only on those below them: a moderator bans players and not other
  * moderators, and an admin is out of reach of everyone here. Equal ranks do
  * not outrank each other, which also keeps everyone from acting on themselves.
- * The ones at the top are changed with database access, on purpose: a stolen
- * staff account then cannot lock the rest of the staff out.
+ * The ones at the top are changed with database access (see `web/STAFF.md`),
+ * on purpose: a stolen staff account then cannot lock the rest of the staff
+ * out.
  */
 export function outranks(
   actorRole: string | null | undefined,

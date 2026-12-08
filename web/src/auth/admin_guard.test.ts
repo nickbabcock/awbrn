@@ -324,6 +324,16 @@ describe("the admin plugin called from the server", () => {
       ),
     ).toBe("guard");
   });
+
+  it("refuses an act on a user that comes with no caller at all", async () => {
+    const player = await signedIn("user");
+    expect(
+      await refusedBy(
+        adminApi().banUser({ body: { userId: player.userId }, headers: new Headers() }),
+      ),
+    ).toBe("guard");
+    expect((await readUser(player.userId))?.banned).toBe(0);
+  });
 });
 
 describe("adminTarget", () => {
