@@ -61,8 +61,18 @@ export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
       }
     });
     // Expiring a window frees both seekers, so the season under way hears of
-    // it.
-    if (forward) await this.forward(forward.pool, forward.current);
+    // it. This is outside the section above, which sets the 60-second retry,
+    // so that no matchmaker holds its lock while it waits on another. A
+    // forward that fails throws out of the alarm, and the platform runs the
+    // alarm again; everything in it is safe to repeat.
+    if (forward) {
+      try {
+        await this.forward(forward.pool, forward.current);
+      } catch (error) {
+        console.error("Failed to pass a wake to the current season's matchmaker:", error);
+        throw error;
+      }
+    }
   }
 
   private async wake(pool: RankedPool, season: number): Promise<Wake> {
