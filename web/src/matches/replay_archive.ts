@@ -123,25 +123,6 @@ export function replayFetchFailure(status: number): string {
     : `the replay could not be read (${status})`;
 }
 
-/**
- * Read a served archive and check it.
- *
- * This is the step playback starts from: it turns the file into a `MatchSetup`
- * the engine can be started with and the action log to feed it, both measured
- * against the schemas the server wrote them with.
- */
-export async function fetchMatchReplay(
-  matchId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<MatchReplay> {
-  const response = await fetchImpl(matchReplayPath(matchId));
-  if (!response.ok) {
-    throw new Error(replayFetchFailure(response.status));
-  }
-
-  return parseMatchReplay(await response.json());
-}
-
 /** Check a decoded archive. Throws with the first failing field. */
 export function parseMatchReplay(value: unknown): MatchReplay {
   const result = matchReplaySchema.safeParse(value);

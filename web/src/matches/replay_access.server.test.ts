@@ -19,7 +19,10 @@ function matchId(): string {
  * rather than signed up, as match_socket.test.ts explains; a role given is
  * written to the user row, which is where the moderator's grant is read from.
  */
-async function signedIn(role?: string): Promise<{ userId: string; cookie: string }> {
+async function signedIn(
+  role?: string,
+  { banned = false }: { banned?: boolean } = {},
+): Promise<{ userId: string; cookie: string }> {
   const auth = await getAuth().$context;
   const user = await auth.internalAdapter.createUser(
     { email: `replay-${crypto.randomUUID()}@example.com`, name: "Replay" },
@@ -29,6 +32,11 @@ async function signedIn(role?: string): Promise<{ userId: string; cookie: string
     await env.DB.prepare("UPDATE user SET role = ? WHERE id = ?").bind(role, user.id).run();
   }
   const { token } = await auth.internalAdapter.createSession(user.id);
+  // A ban that lands while a session is open: better-auth refuses to open
+  // one for a user who is already banned.
+  if (banned) {
+    await env.DB.prepare("UPDATE user SET banned = 1 WHERE id = ?").bind(user.id).run();
+  }
   const signed = `${token}.${await makeSignature(token, auth.secret)}`;
   return { userId: user.id, cookie: `${auth.authCookies.sessionToken.name}=${signed}` };
 }
@@ -199,6 +207,18 @@ describe("serving a match's archive", () => {
     const id = await storeMatch({ isPrivate: true, seats: [owner.userId] });
 
     await expectPrivateArchive(await serveMatchReplay(replayRequest(id, moderator.cookie), id));
+  });
+
+  it("takes a moderator's grant away with a ban, and leaves a banned player their own seat", async () => {
+    const [owner, bannedModerator, bannedPlayer] = await Promise.all([
+      signedIn(),
+      signedIn("moderator", { banned: true }),
+      signedIn(undefined, { banned: true }),
+    ]);
+    const id = await storeMatch({ isPrivate: true, seats: [owner.userId, bannedPlayer.userId] });
+
+    await expectRefused(await serveMatchReplay(replayRequest(id, bannedModerator.cookie), id));
+    await expectPrivateArchive(await serveMatchReplay(replayRequest(id, bannedPlayer.cookie), id));
   });
 
   it("does not serve an archive before its match is recorded as over", async () => {
