@@ -11,6 +11,14 @@
  * sender's address or browser are never logged.
  */
 
+/**
+ * The types browsers send reports as: `report-uri`'s and the Reporting API's.
+ * Neither is a type a page may send to another site without a preflight, which
+ * this endpoint never answers, so another site cannot make its visitors' browsers
+ * post made-up reports here.
+ */
+export const CSP_REPORT_CONTENT_TYPES = ["application/csp-report", "application/reports+json"];
+
 /** The largest report body read; a browser's batch of reports is far smaller. */
 export const CSP_REPORT_MAX_BYTES = 16 * 1024;
 
@@ -38,6 +46,11 @@ export async function handleCspReport(
   request: Request,
   { allow, log }: { allow: () => Promise<boolean>; log: (violation: CspViolation) => void },
 ): Promise<Response> {
+  const mediaType = (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (!mediaType || !CSP_REPORT_CONTENT_TYPES.includes(mediaType)) {
+    return new Response(null, { status: 415 });
+  }
+
   const declaredLength = Number(request.headers.get("Content-Length") ?? 0);
   if (declaredLength > CSP_REPORT_MAX_BYTES) {
     return new Response(null, { status: 413 });

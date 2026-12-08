@@ -209,6 +209,7 @@ describe("handleCspReport", () => {
     });
     const request = new Request("https://awbrn.example/api/csp-report", {
       method: "POST",
+      headers: { "Content-Type": "application/csp-report" },
       body,
       // @ts-expect-error: Node's fetch needs this for a stream body; workerd ignores it.
       duplex: "half",
@@ -219,6 +220,38 @@ describe("handleCspReport", () => {
     expect(response.status).toBe(413);
     expect(logged).toEqual([]);
     expect(pulled).toBeLessThan(100);
+  });
+
+  it("refuses any type a browser does not send reports as, before the rate limit", async () => {
+    for (const type of ["text/plain", "application/json", "", "application/csp-report-x"]) {
+      let asked = false;
+      const response = await handleCspReport(
+        reportRequest(JSON.stringify(reportUriBody), { "Content-Type": type }),
+        {
+          allow: async () => {
+            asked = true;
+            return true;
+          },
+          log: () => {
+            throw new Error("logged");
+          },
+        },
+      );
+
+      expect(response.status, type).toBe(415);
+      expect(asked, type).toBe(false);
+    }
+  });
+
+  it("takes a report type with parameters, in any case", async () => {
+    const { response, logged } = await send(
+      reportRequest(JSON.stringify(reportUriBody), {
+        "Content-Type": "Application/CSP-Report; charset=utf-8",
+      }),
+    );
+
+    expect(response.status).toBe(204);
+    expect(logged).toHaveLength(1);
   });
 
   it("refuses a body that is not JSON", async () => {

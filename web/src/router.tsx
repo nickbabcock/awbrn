@@ -10,7 +10,16 @@ import { routeTree } from "./routeTree.gen";
 function requestNonce(): string | undefined {
   // Start types the request context from what the app registers, and this app
   // registers none: the nonce is the one key Start itself sets aside there.
-  const context = getGlobalStartContext() as { nonce?: unknown } | undefined;
+  let context: { nonce?: unknown } | undefined;
+  try {
+    context = getGlobalStartContext() as { nonce?: unknown } | undefined;
+  } catch {
+    // Start can build a router outside a request's context: to resolve a
+    // redirect thrown from a server function or a request middleware, after
+    // the request's own scope has ended. A redirect renders no page and needs
+    // no nonce.
+    return undefined;
+  }
   return typeof context?.nonce === "string" ? context.nonce : undefined;
 }
 

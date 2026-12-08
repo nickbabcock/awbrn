@@ -26,9 +26,10 @@ import { awbrnTheme } from "#/themes/awbrn.js";
  * schema, to compile faster parsers. The page's content policy refuses eval and
  * reports the probe, though Zod catches the refusal. Zod reads its settings
  * from this global, and this script runs before any module does, so it is set
- * before the first schema is defined.
+ * before the first schema is defined. The router runs it again after
+ * hydration, so it changes the one setting and keeps the object Zod holds.
  */
-const ZOD_JITLESS = "globalThis.__zod_globalConfig = { jitless: true };";
+const ZOD_JITLESS = "(globalThis.__zod_globalConfig ??= {}).jitless = true;";
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;

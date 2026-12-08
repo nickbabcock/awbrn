@@ -39,6 +39,7 @@ vi.mock("#/maps/dev_seed.server.ts", () => ({
 vi.mock("#/matchmaking/dev_seed.server.ts", () => ({ seedDevRankedSeeks: async () => {} }));
 
 const { default: worker } = await import("#/server.ts");
+const { getRouter } = await import("#/router.tsx");
 const { PAGE_POLICY_HEADER } = await import("#/security_headers.ts");
 
 const CALLER_NONCE = "not-the-pages-nonce";
@@ -78,5 +79,10 @@ describe("a page's nonce", () => {
 
     expect(first.nonce).toBeDefined();
     expect(first.nonce).not.toBe(second.nonce);
+  });
+
+  it("is left out when the router is built outside a request", () => {
+    // Start does this to resolve a redirect thrown from a server function.
+    expect(getRouter().options.ssr?.nonce).toBeUndefined();
   });
 });

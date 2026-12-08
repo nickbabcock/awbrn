@@ -13,7 +13,8 @@ export const Route = createFileRoute("/api/csp-report")({
             });
             return success;
           },
-          log: (violation) => console.warn("[csp]", JSON.stringify(violation)),
+          // One object per line, so Workers Logs indexes its fields.
+          log: (violation) => console.warn({ event: "csp.violation", ...violation }),
         }),
     },
   },
