@@ -1,4 +1,10 @@
-import type { z } from "zod";
+import { z } from "zod";
+
+/**
+ * A page cursor as a request carries it. The server wrote it and reads it
+ * back, so anything longer than the few fields it holds is not one.
+ */
+export const pageCursorSchema = z.string().min(1).max(256);
 
 /** Decode and validate a JSON cursor. */
 export function decodeCursor<T>(cursor: string | undefined, schema: z.ZodType<T>): T | null {
