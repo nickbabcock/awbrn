@@ -256,7 +256,8 @@ export function toModerationPlayer(row: PlayerRow, now: Date): ModerationPlayer 
 }
 
 /**
- * Players whose id is the query, or whose name holds it, case ignored.
+ * Players whose id is the query, or whose name holds it, with the case of
+ * A to Z ignored.
  *
  * An exact id comes first, then an exact name, then the rest by name. The
  * name match is a scan, which is fine for a screen only staff open.
@@ -269,7 +270,7 @@ export async function findPlayersForModeration(
   requireConsole(actor);
   const text = query.trim();
   if (text.length === 0) return [];
-  const lowered = text.toLowerCase();
+  const lowered = sqliteLower(text);
   const pattern = mapSearchPattern(lowered);
 
   const rows = await db
@@ -285,6 +286,15 @@ export async function findPlayersForModeration(
     .all();
 
   return rows.map((row) => toModerationPlayer(row, now));
+}
+
+/**
+ * Lower case as SQLite's `lower()` makes it, which folds only A to Z. Folding
+ * the search with JavaScript's fuller rules would leave a name such as
+ * "Éric" unmatched by its own exact text.
+ */
+export function sqliteLower(text: string): string {
+  return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 /**

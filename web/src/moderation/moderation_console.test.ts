@@ -23,6 +23,7 @@ beforeAll(async () => {
     { id: admin.userId, name: "Staff Admin", role: "admin" },
     { id: TARGET, name: "Griefer 100%", role: null },
     { id: "console-other", name: "griefer", role: null },
+    { id: "console-accented", name: "Éric Ölund", role: null },
     {
       id: "console-banned",
       name: "Banned Griefer",
@@ -138,6 +139,13 @@ describe("looking a player up", () => {
 
     const byId = await findPlayersForModeration(admin, TARGET, NOW);
     expect(byId.map((found) => found.id)).toEqual([TARGET]);
+  });
+
+  it("finds a name with letters past A to Z by its exact text, its plain letters in any case", async () => {
+    const exact = await findPlayersForModeration(moderator, "Éric Ölund", NOW);
+    expect(exact.map((row) => row.id)).toEqual(["console-accented"]);
+    const plainInAnyCase = await findPlayersForModeration(moderator, "RIC ÖL", NOW);
+    expect(plainInAnyCase.map((row) => row.id)).toEqual(["console-accented"]);
   });
 
   it("reads a percent sign as itself, not as a wildcard", async () => {
