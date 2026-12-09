@@ -3,7 +3,7 @@
   "name": "awbrn-web",
   "compatibility_date": "2026-08-25",
   "main": "src/server.ts",
-  // This file is what a deploy ships (see DEPLOY.md). The dev server and the
+  // This file is what a deploy ships. The dev server and the
   // tests sign in at http://localhost:5173 instead (vite.config.ts,
   // vitest.worker.config.ts), and a production build refuses to start auth
   // while AUTH_URL is plain http, local or the placeholder below.
