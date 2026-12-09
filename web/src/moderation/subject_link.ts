@@ -12,6 +12,8 @@ export type PastedSubject =
   | { kind: "match"; id: string }
   | { kind: "text"; text: string };
 
+import { MODERATION_PLAYER_QUERY_MAX_LENGTH } from "./schemas.ts";
+
 const ROUTES = [
   { kind: "player", pattern: /^\/players\/([^/]+)\/?$/ },
   { kind: "map", pattern: /^\/maps\/([^/]+)(?:\/edit)?\/?$/ },
@@ -60,4 +62,15 @@ function safeDecode(segment: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the console's lookup does with what was typed or pasted: a link is
+ * read whole and followed, and text is searched up to the search's limit.
+ */
+export function parseLookup(input: string): PastedSubject {
+  const subject = parsePastedSubject(input);
+  return subject.kind === "text"
+    ? { kind: "text", text: subject.text.slice(0, MODERATION_PLAYER_QUERY_MAX_LENGTH).trim() }
+    : subject;
 }

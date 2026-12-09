@@ -40,14 +40,14 @@ import {
 } from "#/moderation/moderation.queries.ts";
 import { failureStatus } from "#/moderation/moderation_failure.ts";
 import {
+  MODERATION_LOOKUP_MAX_LENGTH,
   MODERATION_PLAYER_CONTENT_LIMIT,
-  MODERATION_PLAYER_QUERY_MAX_LENGTH,
   MODERATION_RECORD_LIMIT,
   type ModerationLogEntry,
   type ModerationPlayer,
   type ModerationPlayerDetail,
 } from "#/moderation/schemas.ts";
-import { parsePastedSubject, type PastedSubject } from "#/moderation/subject_link.ts";
+import { parseLookup, type PastedSubject } from "#/moderation/subject_link.ts";
 import {
   dayKey,
   formatDay,
@@ -101,7 +101,7 @@ export interface ModerationSearch {
 
 /** What the lookup reads a query as: a link is followed, anything else is searched. */
 export function lookupOf(query: string): PastedSubject {
-  return parsePastedSubject(query);
+  return parseLookup(query);
 }
 
 export function ModerationPage({ search }: { search: ModerationSearch }) {
@@ -180,9 +180,12 @@ function Lookup({ query }: { query: string | null }) {
   const [typed, setTyped] = useState(query ?? "");
   // The field follows the address when it changes from elsewhere, as on Back.
   useEffect(() => setTyped(query ?? ""), [query]);
+  // Counts lookups, so a slow one gives way to any sent after it.
+  const lookups = useRef(0);
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    const lookup = ++lookups.current;
     const text = typed.trim();
     if (text.length === 0) {
       await navigate({ to: "/moderation", search: {} });
@@ -199,6 +202,7 @@ function Lookup({ query }: { query: string | null }) {
       const match = await queryClient
         .fetchQuery(moderationMatchQueryOptions(subject.id))
         .catch(() => null);
+      if (lookup !== lookups.current) return;
       if (match?.phase === "lobby") {
         await navigate({ to: "/matches/$matchId", params: { matchId: subject.id } });
         return;
@@ -228,7 +232,7 @@ function Lookup({ query }: { query: string | null }) {
           hasClear
           hasSpellCheck={false}
           label="Find a player"
-          onChange={(value) => setTyped(value.slice(0, MODERATION_PLAYER_QUERY_MAX_LENGTH))}
+          onChange={(value) => setTyped(value.slice(0, MODERATION_LOOKUP_MAX_LENGTH))}
           type="search"
           value={typed}
           width="100%"
@@ -250,7 +254,13 @@ function Results({
 }) {
   const subject = lookupOf(query);
   if (subject.kind === "match")
-    return <MatchPlayers matchId={subject.id} picked={picked} query={query} />;
+    return (
+      <MatchPlayers lastPicked={lastPicked} matchId={subject.id} picked={picked} query={query} />
+    );
+  if (subject.kind === "player")
+    return (
+      <LinkedPlayer lastPicked={lastPicked} picked={picked} playerId={subject.id} query={query} />
+    );
   if (subject.kind === "map") {
     return (
       <Sheet aria-labelledby="moderation-results">
@@ -272,39 +282,93 @@ function Results({
     );
   }
   return (
-    <PlayerResults
-      fromLink={subject.kind === "player"}
-      lastPicked={lastPicked}
-      lookup={subject.kind === "player" ? subject.id : subject.text}
-      picked={picked}
-      query={query}
-    />
+    <PlayerResults lastPicked={lastPicked} lookup={subject.text} picked={picked} query={query} />
+  );
+}
+
+/**
+ * Back from a player on a phone: focus the row that was open, once the rows
+ * are drawn.
+ */
+function useRefocusPicked(
+  lastPicked: React.RefObject<string | null>,
+  picked: string | null,
+  rows: unknown,
+): React.RefObject<HTMLUListElement | null> {
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (picked !== null || lastPicked.current === null || !rows) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-player-id="${CSS.escape(lastPicked.current)}"]`)
+      ?.focus();
+  }, [picked, lastPicked, rows]);
+  return listRef;
+}
+
+/** A pasted profile link: that player, read by id, and nobody whose name holds it. */
+function LinkedPlayer({
+  lastPicked,
+  picked,
+  playerId,
+  query,
+}: {
+  lastPicked: React.RefObject<string | null>;
+  picked: string | null;
+  playerId: string;
+  query: string;
+}) {
+  const linked = useQuery(moderationPlayerQueryOptions(playerId));
+  const listRef = useRefocusPicked(lastPicked, picked, linked.data);
+
+  if (linked.isError) {
+    return failureStatus(linked.error) === 404 ? (
+      <Sheet aria-label="No players found" tone="well">
+        <EmptySheet headingLevel={3} title="No player has that id. It may have been typed wrong." />
+      </Sheet>
+    ) : (
+      <ProblemBanner
+        action={
+          <Button
+            label="Try again"
+            onClick={() => void linked.refetch()}
+            size="sm"
+            variant="secondary"
+          />
+        }
+        title="The search didn't run"
+      />
+    );
+  }
+  if (linked.isPending) return <SkeletonSheet rows={1} />;
+  return (
+    <Sheet aria-labelledby="moderation-results">
+      <SheetHead>
+        <VStack gap={1}>
+          <Heading accessibilityLevel={2} id="moderation-results" level={3}>
+            From the link you pasted
+          </Heading>
+          <Text type="supporting">A profile link opens that player.</Text>
+        </VStack>
+      </SheetHead>
+      <PlayerRows listRef={listRef} picked={picked} players={[linked.data.player]} query={query} />
+    </Sheet>
   );
 }
 
 function PlayerResults({
-  fromLink,
   lastPicked,
   lookup,
   picked,
   query,
 }: {
-  fromLink: boolean;
   lastPicked: React.RefObject<string | null>;
+  /** The text searched, which is the query cut to the search's limit. */
   lookup: string;
   picked: string | null;
   query: string;
 }) {
   const results = useQuery(moderationPlayersQueryOptions(lookup));
-  const listRef = useRef<HTMLUListElement>(null);
-
-  // Back from a player on a phone: focus the row that was open.
-  useEffect(() => {
-    if (picked !== null || lastPicked.current === null || !results.data) return;
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-player-id="${CSS.escape(lastPicked.current)}"]`)
-      ?.focus();
-  }, [picked, lastPicked, results.data]);
+  const listRef = useRefocusPicked(lastPicked, picked, results.data);
 
   if (results.isError) {
     return (
@@ -328,11 +392,7 @@ function PlayerResults({
       <Sheet aria-label="No players found" tone="well">
         <EmptySheet
           headingLevel={3}
-          title={
-            fromLink
-              ? "No player has that id. It may have been typed wrong."
-              : `No player matches "${query}". Try part of their name, their id, or paste a link to their profile.`
-          }
+          title={`No player matches "${lookup}". Try part of their name, their id, or paste a link to their profile.`}
         />
       </Sheet>
     );
@@ -342,13 +402,9 @@ function PlayerResults({
       <SheetHead>
         <VStack gap={1}>
           <Heading accessibilityLevel={2} id="moderation-results" level={3}>
-            {fromLink ? "From the link you pasted" : `Players matching "${query}"`}
+            {`Players matching "${lookup}"`}
           </Heading>
-          <Text type="supporting">
-            {fromLink
-              ? "A profile link opens that player."
-              : count(players.length, "player", "players")}
-          </Text>
+          <Text type="supporting">{count(players.length, "player", "players")}</Text>
         </VStack>
       </SheetHead>
       <PlayerRows listRef={listRef} picked={picked} players={players} query={query} />
@@ -396,15 +452,18 @@ function PlayerRows({
 }
 
 function MatchPlayers({
+  lastPicked,
   matchId,
   picked,
   query,
 }: {
+  lastPicked: React.RefObject<string | null>;
   matchId: string;
   picked: string | null;
   query: string;
 }) {
   const match = useQuery(moderationMatchQueryOptions(matchId));
+  const listRef = useRefocusPicked(lastPicked, picked, match.data);
   if (match.isError) {
     return failureStatus(match.error) === 404 ? (
       <Sheet aria-label="No such match" tone="well">
@@ -448,7 +507,7 @@ function MatchPlayers({
           <Text type="supporting">Nobody holds a seat in it.</Text>
         </SheetBody>
       ) : (
-        <PlayerRows picked={picked} players={data.players} query={query} />
+        <PlayerRows listRef={listRef} picked={picked} players={data.players} query={query} />
       )}
       {isLobby ? (
         <SheetFoot>
@@ -884,6 +943,7 @@ function ContentRow({
 
 function PlayerRecord({ player }: { player: ModerationPlayer }) {
   const record = useQuery(moderationRecordQueryOptions(player.id));
+  const shown = new Set(record.data?.actions.map((entry) => entry.id));
   return (
     <Section title="Record">
       {record.isError ? (
@@ -914,7 +974,7 @@ function PlayerRecord({ player }: { player: ModerationPlayer }) {
         <>
           {record.data.actions.map((entry) => (
             <SheetRow key={entry.id}>
-              <ActRow entry={entry} ownerId={player.id} showsDay />
+              <ActRow entry={entry} ownerId={player.id} showsDay shown={shown} />
             </SheetRow>
           ))}
           {record.data.actions.length >= MODERATION_RECORD_LIMIT ? (
@@ -1060,6 +1120,7 @@ function LogBody({
     );
   }
   const days = groupByDay(entries);
+  const shown = new Set(entries.map((entry) => entry.id));
   return (
     <>
       {days.map(([day, rows]) => (
@@ -1071,7 +1132,7 @@ function LogBody({
           </SheetRow>
           {rows.map((entry) => (
             <SheetRow key={entry.id}>
-              <ActRow entry={entry} />
+              <ActRow entry={entry} shown={shown} />
             </SheetRow>
           ))}
         </SheetRows>
@@ -1097,10 +1158,13 @@ function ActRow({
   entry,
   ownerId,
   showsDay = false,
+  shown,
 }: {
   entry: ModerationLogEntry;
   ownerId?: string;
   showsDay?: boolean;
+  /** The acts drawn beside this one. A reversal links to the act it undid only when it is here. */
+  shown: ReadonlySet<string>;
 }) {
   const isAboutOwner = entry.subjectType === "user" && entry.subjectId === ownerId;
   const extra = actExtra(entry);
@@ -1127,10 +1191,13 @@ function ActRow({
         </Text>
         {entry.reverses ? (
           <Text type="supporting">
-            <a href={`#act-${entry.reverses.id}`} {...stylex.props(styles.subjectLink)}>
-              Reverses {entry.reverses.actorName}'s {entry.action === "user.unban" ? "ban" : "hide"}{" "}
-              of {formatShortDay(entry.reverses.createdAt)}
-            </a>
+            {shown.has(entry.reverses.id) ? (
+              <a href={`#act-${entry.reverses.id}`} {...stylex.props(styles.subjectLink)}>
+                {reversalText(entry)}
+              </a>
+            ) : (
+              reversalText(entry)
+            )}
           </Text>
         ) : null}
         <Text type="supporting" xstyle={styles.reason}>
@@ -1283,6 +1350,12 @@ function actExtra(entry: ModerationLogEntry): string[] {
 }
 
 /* ---------- small parts ---------- */
+
+function reversalText(entry: ModerationLogEntry): string {
+  const reverses = entry.reverses!;
+  const act = entry.action === "user.unban" ? "ban" : "hide";
+  return `Reverses ${reverses.actorName}'s ${act} of ${formatShortDay(reverses.createdAt)}`;
+}
 
 function topRole(role: string): RoleName {
   const names = role.split(",").map((name) => name.trim());

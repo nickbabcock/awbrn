@@ -150,6 +150,13 @@ export interface ModerationLogPage {
 /** The longest text the player lookup reads. A user id is far shorter. */
 export const MODERATION_PLAYER_QUERY_MAX_LENGTH = 80;
 
+/**
+ * The longest a lookup may be as typed or pasted. A link to a profile, map or
+ * match can run past the search's own limit, so it is read whole and only
+ * text that is searched is cut to that limit.
+ */
+export const MODERATION_LOOKUP_MAX_LENGTH = 2048;
+
 /** How many players one lookup returns. */
 export const MODERATION_PLAYER_LOOKUP_LIMIT = 20;
 

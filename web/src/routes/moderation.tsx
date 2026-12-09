@@ -10,7 +10,10 @@ import {
   moderationPlayersQueryOptions,
   moderationRecordQueryOptions,
 } from "#/moderation/moderation.queries.ts";
-import { MODERATION_PLAYER_QUERY_MAX_LENGTH } from "#/moderation/schemas.ts";
+import {
+  MODERATION_LOOKUP_MAX_LENGTH,
+  MODERATION_PLAYER_QUERY_MAX_LENGTH,
+} from "#/moderation/schemas.ts";
 import {
   lookupOf,
   ModerationPage,
@@ -18,9 +21,9 @@ import {
   type ModerationSearch,
 } from "#/moderation/screens/ModerationPage.tsx";
 
-function searchText(value: unknown): string | undefined {
+function searchText(value: unknown, maxLength = MODERATION_PLAYER_QUERY_MAX_LENGTH) {
   if (typeof value !== "string") return undefined;
-  const trimmed = value.trim().slice(0, MODERATION_PLAYER_QUERY_MAX_LENGTH);
+  const trimmed = value.trim().slice(0, maxLength);
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
@@ -32,7 +35,8 @@ function searchText(value: unknown): string | undefined {
  */
 export const Route = createFileRoute("/moderation")({
   validateSearch: (search: Record<string, unknown>): ModerationSearch => ({
-    q: searchText(search.q),
+    // A pasted link is read whole; the lookup cuts searched text to its limit.
+    q: searchText(search.q, MODERATION_LOOKUP_MAX_LENGTH),
     player: searchText(search.player),
     view: search.view === "log" ? "log" : undefined,
     by: searchText(search.by),
@@ -57,7 +61,7 @@ export const Route = createFileRoute("/moderation")({
             lookup?.kind === "match"
               ? queryClient.ensureQueryData(moderationMatchQueryOptions(lookup.id))
               : lookup?.kind === "player"
-                ? queryClient.ensureQueryData(moderationPlayersQueryOptions(lookup.id))
+                ? queryClient.ensureQueryData(moderationPlayerQueryOptions(lookup.id))
                 : lookup?.kind === "text"
                   ? queryClient.ensureQueryData(moderationPlayersQueryOptions(lookup.text))
                   : null,

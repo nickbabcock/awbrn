@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parsePastedSubject } from "./subject_link.ts";
+import { MODERATION_PLAYER_QUERY_MAX_LENGTH } from "./schemas.ts";
+import { parseLookup, parsePastedSubject } from "./subject_link.ts";
 
 describe("parsePastedSubject", () => {
   it("reads a profile, a map and a match from a full link", () => {
@@ -49,5 +50,22 @@ describe("parsePastedSubject", () => {
     ]) {
       expect(parsePastedSubject(text)).toEqual({ kind: "text", text });
     }
+  });
+});
+
+describe("parseLookup", () => {
+  it("reads a link longer than the search limit whole", () => {
+    const id = "a".repeat(32);
+    const link = `https://awbrn-preview-branch-name.example.workers.dev/players/${id}?from=discord`;
+    expect(link.length).toBeGreaterThan(MODERATION_PLAYER_QUERY_MAX_LENGTH);
+    expect(parseLookup(link)).toEqual({ kind: "player", id });
+  });
+
+  it("cuts text that is searched to the search limit", () => {
+    const long = `${"x".repeat(MODERATION_PLAYER_QUERY_MAX_LENGTH)}yz`;
+    expect(parseLookup(long)).toEqual({
+      kind: "text",
+      text: "x".repeat(MODERATION_PLAYER_QUERY_MAX_LENGTH),
+    });
   });
 });
