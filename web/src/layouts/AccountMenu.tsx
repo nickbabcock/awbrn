@@ -19,7 +19,7 @@ import { authKeys } from "#/auth/auth.keys.ts";
 import { forgetViewerQueries } from "#/auth/forget_viewer.ts";
 import { viewerActor } from "#/auth/actor.ts";
 import { authClient } from "#/auth/client.ts";
-import type { Session } from "#/auth/session.ts";
+import type { ClientSession } from "#/auth/session.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
@@ -32,7 +32,7 @@ import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 
-export function AccountMenu({ session }: { session: Session }) {
+export function AccountMenu({ session }: { session: ClientSession }) {
   const navigate = useNavigate();
   const router = useRouter();
   const queryClient = useQueryClient();

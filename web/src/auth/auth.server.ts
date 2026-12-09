@@ -9,7 +9,8 @@ import * as schema from "#/db/global.ts";
 import { ac, ADMIN_ROLES, DEFAULT_ROLE, ROLES } from "./access.ts";
 import { adminGuard } from "./admin_guard.ts";
 import { checkAuthDeployment } from "./deployment.ts";
-import type { Session } from "./session";
+import { sessionGuard } from "./session_guard.ts";
+import { toClientSession, type ClientSession, type Session } from "./session";
 
 let _auth: Auth<BetterAuthOptions> | undefined;
 
@@ -37,6 +38,7 @@ const authOptions: BetterAuthOptions = {
       adminRoles: ADMIN_ROLES,
     }),
     adminGuard,
+    sessionGuard,
     tanstackStartCookies(),
   ],
 };
@@ -56,6 +58,11 @@ export function getAuth(): Auth<BetterAuthOptions> {
 
 export async function getRequestSession(request: Request): Promise<Session | null> {
   return getAuth().api.getSession({ headers: request.headers });
+}
+
+/** The session behind a request, narrowed to what a page may see. */
+export async function readClientSession(request: Request): Promise<ClientSession | null> {
+  return toClientSession(await getRequestSession(request));
 }
 
 export async function requireRequestSession(request: Request): Promise<Session> {

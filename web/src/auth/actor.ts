@@ -1,5 +1,5 @@
 import { DEFAULT_ROLE, roleAllows, type Permissions } from "./access.ts";
-import type { Session } from "./session.ts";
+import type { ClientSession } from "./session.ts";
 
 /**
  * Who is acting, and what they are allowed to do.
@@ -32,7 +32,7 @@ export function actorFromRole(userId: string, role: string | null | undefined): 
  * which buttons to draw and wrong for deciding whether a write goes through:
  * a write resolves its actor with `requireActor`, which reads the database.
  */
-export function viewerActor(session: Session | null | undefined): Actor | null {
+export function viewerActor(session: ClientSession | null | undefined): Actor | null {
   if (!session) return null;
   return actorFromRole(session.user.id, session.user.role);
 }
