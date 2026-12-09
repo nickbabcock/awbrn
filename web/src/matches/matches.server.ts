@@ -519,8 +519,8 @@ export interface CloseLobbyInput {
  *
  * A refusal goes back as a Response, as the other moderation acts' do, so
  * the console reads its status: a 404 or 409 says the lobby was already
- * gone or past open, which a ban's sweep counts as already closed. A 5xx is
- * the server's own failure, kept off the page.
+ * gone or past open, which the console reads as already done. A 5xx is the
+ * server's own failure, kept off the page.
  */
 export function closeLobbyRefusal(error: MatchFailure["error"]): Response | Error {
   return error.httpStatus < 500
