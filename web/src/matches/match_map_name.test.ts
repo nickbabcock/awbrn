@@ -8,8 +8,12 @@ describe("matchMapName", () => {
     expect(matchMapName({ name: "Hidden map" }, startedUnder)).toBe("Hidden map");
   });
 
-  it("falls back to the board's copy until the entry loads", () => {
-    expect(matchMapName(undefined, startedUnder)).toBe("a name to take down");
+  it("shows no name until the entry loads, since the map may be hidden", () => {
+    expect(matchMapName(undefined, startedUnder)).toBeNull();
     expect(matchMapName(undefined, null)).toBeNull();
+  });
+
+  it("falls back to the board's copy when the catalog has no entry", () => {
+    expect(matchMapName(null, startedUnder)).toBe("a name to take down");
   });
 });

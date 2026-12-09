@@ -16,3 +16,12 @@ export const mapKeys = {
   revision: (mapId: string, revision: number) => [...mapKeys.all, mapId, revision] as const,
   quota: (isNewMap: boolean) => [...mapKeys.all, "quota", isNewMap] as const,
 };
+
+/**
+ * Whether a query key is a map's own page. Its answer turns on who asks: a
+ * moderator reads a hidden map and anybody else reads nothing. So these are
+ * dropped when the viewer signs in or out.
+ */
+export function isMapPageKey(queryKey: readonly unknown[]): boolean {
+  return queryKey.length === 3 && queryKey[0] === mapKeys.all[0] && queryKey[2] === "current";
+}

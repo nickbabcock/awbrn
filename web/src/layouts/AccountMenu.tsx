@@ -19,7 +19,9 @@ import { authKeys } from "#/auth/auth.keys.ts";
 import { viewerActor } from "#/auth/actor.ts";
 import { authClient } from "#/auth/client.ts";
 import type { Session } from "#/auth/session.ts";
+import { isMapPageKey } from "#/maps/maps.keys.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
+import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import { playerKeys } from "#/players/players.keys.ts";
@@ -58,6 +60,9 @@ export function AccountMenu({ session }: { session: Session }) {
       queryClient.removeQueries({ queryKey: rankedKeys.all });
       queryClient.removeQueries({ queryKey: matchKeys.completed() });
       queryClient.removeQueries({ queryKey: playerKeys.all });
+      // What staff read, and a map's page, which answers staff past a hide.
+      queryClient.removeQueries({ queryKey: moderationKeys.all });
+      queryClient.removeQueries({ predicate: (query) => isMapPageKey(query.queryKey) });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: authKeys.all }),
         queryClient.invalidateQueries({ queryKey: matchKeys.details() }),
