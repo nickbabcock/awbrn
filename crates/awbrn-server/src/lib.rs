@@ -6,6 +6,7 @@ mod player;
 pub mod replay;
 pub mod results;
 pub mod review;
+mod seat_command;
 pub mod server;
 mod state;
 #[cfg(any(target_family = "wasm", test))]
@@ -24,6 +25,7 @@ pub use player::PlayerRegistry;
 pub use replay::{ReplayError, reconstruct_from_events};
 pub use results::{MatchResults, SeatOutcome, SeatResult, SeatResultReason};
 pub use review::{Arrival, Boundary, MatchReview, ReviewError, SeatSteps};
+pub use seat_command::{SeatCommandError, read_seat_command};
 pub use server::{GameServer, ObservedStep, Viewer};
 pub use state::ServerGameState;
 #[cfg(target_family = "wasm")]

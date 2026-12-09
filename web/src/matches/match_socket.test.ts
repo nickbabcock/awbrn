@@ -14,10 +14,11 @@ import {
 } from "../../test/match_host_fixture.ts";
 import { getAuth, getRequestSession } from "#/auth/auth.server.ts";
 import { SOCKET_STALE } from "#/build_id.ts";
-import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
+import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import {
   arrivalBoard,
   MATCH_SOCKET_SUPERSEDED,
+  type PlayerCommand,
   type ReviewStateMessage,
 } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
@@ -371,7 +372,7 @@ describe("somebody watching a fogged match", () => {
     const review = new WasmMatchReview(setup, []);
     const open = new WasmMatch(fogSetup(false));
     try {
-      const commands: [number, () => GameCommand][] = [
+      const commands: [number, () => PlayerCommand][] = [
         [0, () => ({ type: "endTurn" })],
         // Blue Moon's Tank moves inside the fog, where Orange Star cannot see it.
         [
@@ -661,6 +662,74 @@ describe("a match that is not set up yet", () => {
         { type: "reviewSummaries", slotIndex: 0, outcome: "withheld" },
         { type: "error", message: "match not initialized" },
       ]);
+    });
+  });
+});
+
+describe("an order a seat sends", () => {
+  it("is taken only as the match writes it, and never as the host's timeout", async () => {
+    const setup = fogSetup(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        const onTurn = socket(0, "user_os");
+        const offTurn = socket(1, "user_bm");
+        // serde reads an array as the object it spells, and the host's own
+        // check reads only an object, so the array once reached the engine
+        // as the host's order.
+        const timeouts = [["timeout"], { type: "timeout" }, { type: "timeout", player: 1 }];
+        for (const seat of [onTurn, offTurn]) {
+          for (const order of timeouts) {
+            await instance.webSocketMessage(seat.ws, JSON.stringify(order));
+          }
+        }
+        for (const order of [["endTurn"], { type: "resign", seat: 1 }]) {
+          await instance.webSocketMessage(onTurn.ws, JSON.stringify(order));
+        }
+
+        const timedOut = {
+          type: "error",
+          message: expect.stringContaining("only the server may time a seat out"),
+        };
+        // Every command is an object, so an array is refused before it is
+        // read as anything.
+        const misspelled = {
+          type: "error",
+          message: expect.stringContaining("not written the way the match records it"),
+        };
+        expect(offTurn.sent).toEqual([misspelled, timedOut, timedOut]);
+        expect(onTurn.sent).toEqual([misspelled, timedOut, timedOut, misspelled, misspelled]);
+        expect(instance["readActionEvents"]()).toEqual([]);
+
+        await instance.webSocketMessage(onTurn.ws, JSON.stringify({ type: "endTurn" }));
+        expect(instance["readActionEvents"]()).toEqual([
+          expect.objectContaining({ player: 0, command: { type: "endTurn" } }),
+        ]);
+      } finally {
+        await closeHost(instance);
+      }
+    });
+  });
+
+  it("is never needed to time a seat out: the host does that on its own way in", async () => {
+    const setup = fogSetup(false);
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    await runInDurableObject(stub, async (instance) => {
+      try {
+        instance["appendEvent"]({ kind: "setup", payload: setup });
+        // Past the whole of Orange Star's bank.
+        const later = Date.now() + setup.clock.initialMs + 60_000;
+        vi.spyOn(Date, "now").mockReturnValue(later);
+
+        expect(instance["enforceClock"](setup)).toEqual([0]);
+        expect(instance["readActionEvents"]()).toEqual([
+          expect.objectContaining({ player: 0, command: { type: "timeout" } }),
+        ]);
+      } finally {
+        vi.restoreAllMocks();
+        await closeHost(instance);
+      }
     });
   });
 });

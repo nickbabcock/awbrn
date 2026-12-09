@@ -142,6 +142,34 @@ impl<'a> MovedUnit<'a> {
     }
 }
 
+/// The lowest step of `path` that revisits a tile, with the step that first
+/// visited it.
+///
+/// A path is whatever its sender wrote, so this has to stay linear in its
+/// length: comparing each step with every one before it lets a long enough
+/// path cost seconds to refuse. Coordinates are bytes, so one bit per tile of
+/// a 256 by 256 grid covers every position a path can name, on the board or
+/// off it. A path as short as a real move is cheaper to scan than to index.
+fn first_revisit(path: &[Pos]) -> Option<(usize, usize)> {
+    const SCANNED: usize = 32;
+    let first_visit = |index: usize| path[..index].iter().position(|seen| *seen == path[index]);
+    if path.len() <= SCANNED {
+        return (0..path.len()).find_map(|index| Some((index, first_visit(index)?)));
+    }
+
+    let mut seen = vec![0_u64; (1 << 16) / 64];
+    for (index, position) in path.iter().enumerate() {
+        let tile = usize::from(position.y) << 8 | usize::from(position.x);
+        let (word, bit) = (tile / 64, 1_u64 << (tile % 64));
+        if seen[word] & bit != 0 {
+            // Only the one step that fails is scanned for its first visit.
+            return first_visit(index).map(|first_index| (index, first_index));
+        }
+        seen[word] |= bit;
+    }
+    None
+}
+
 pub(crate) struct MovementOutcome {
     pub(crate) state: State,
     pub(crate) events: Vec<Event>,
@@ -177,14 +205,12 @@ pub(crate) fn plan<'a>(
             }));
         }
     }
-    for (index, position) in path.iter().copied().enumerate() {
-        if let Some(first_index) = path[..index].iter().position(|seen| *seen == position) {
-            return Err(violation(Violation::PathRepeatedPosition {
-                index,
-                position,
-                first_index,
-            }));
-        }
+    if let Some((index, first_index)) = first_revisit(&path) {
+        return Err(violation(Violation::PathRepeatedPosition {
+            index,
+            position: path[index],
+            first_index,
+        }));
     }
     for (index, position) in path.iter().copied().enumerate() {
         if position.x >= state.board.width() || position.y >= state.board.height() {
