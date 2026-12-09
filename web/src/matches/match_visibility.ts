@@ -156,7 +156,23 @@ export const CLOSED_LOBBY_NAME = "Closed lobby";
  * its name is the pool's anyway, so it is left as it is.
  */
 export function maskClosedLobby(snapshot: MatchSnapshot, actor: Actor | null): MatchSnapshot {
-  if (snapshot.phase !== "cancelled" || snapshot.pool !== null) return snapshot;
+  if (!isClosedLobby(snapshot)) return snapshot;
   if (matchViewAnyGrant(actor) !== null) return snapshot;
   return { ...snapshot, name: CLOSED_LOBBY_NAME };
+}
+
+/**
+ * `maskClosedLobby` for a caller that has not read the actor, which reads
+ * it only for a closed lobby, the one snapshot it decides anything about.
+ */
+export async function maskClosedLobbyFor(
+  snapshot: MatchSnapshot,
+  readActor: () => Promise<Actor | null>,
+): Promise<MatchSnapshot> {
+  if (!isClosedLobby(snapshot)) return snapshot;
+  return maskClosedLobby(snapshot, await readActor());
+}
+
+function isClosedLobby(snapshot: MatchSnapshot): boolean {
+  return snapshot.phase === "cancelled" && snapshot.pool === null;
 }

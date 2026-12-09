@@ -81,7 +81,12 @@ import {
 import { publicMapName } from "#/maps/hidden_map.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
-import { applyViewerVisibility, canViewMatch, maskClosedLobby } from "./match_visibility.ts";
+import {
+  applyViewerVisibility,
+  canViewMatch,
+  maskClosedLobby,
+  maskClosedLobbyFor,
+} from "./match_visibility.ts";
 import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
 
 const db = drizzle(env.DB, {
@@ -798,10 +803,17 @@ export async function listCompletedMatches(
   });
 }
 
+/**
+ * Change a lobby seat, then answer with the match as the viewer reads it.
+ *
+ * `readActor` is asked only when a moderator closed the lobby before the
+ * answer was read, to keep its name for staff. Left out, the name is masked.
+ */
 export async function mutateMatch(
   matchId: string,
   viewer: MatchViewer,
   action: MatchMutationRequest,
+  readActor: () => Promise<Actor | null> = async () => null,
 ): Promise<MatchResult<MatchMutationResponse>> {
   const finalized = await finalizeStartingMatchIfNeeded(matchId);
   if (!finalized.ok) {
@@ -862,7 +874,7 @@ export async function mutateMatch(
     return snapshot;
   }
 
-  return ok({ match: snapshot.value });
+  return ok({ match: await maskClosedLobbyFor(snapshot.value, readActor) });
 }
 
 async function insertParticipant(

@@ -5,6 +5,7 @@ import {
   CLOSED_LOBBY_NAME,
   isOpenToWatch,
   maskClosedLobby,
+  maskClosedLobbyFor,
 } from "./match_visibility.ts";
 import type { MatchParticipantSnapshot, MatchPhase, MatchSnapshot } from "./schemas.ts";
 
@@ -192,5 +193,20 @@ describe("a closed lobby's name", () => {
   it("is kept while the lobby is open, and for a canceled ranked pairing", () => {
     expect(maskClosedLobby(pairing("lobby", { pool: null }), null).name).toBe("Ranked async");
     expect(maskClosedLobby(pairing("cancelled"), null).name).toBe("Ranked async");
+  });
+
+  it("reads the actor only for a closed lobby, when the caller has not", async () => {
+    const staff = async () => actorFromRole("staff", "moderator");
+    const nobody = async () => null;
+    expect((await maskClosedLobbyFor(closed, nobody)).name).toBe(CLOSED_LOBBY_NAME);
+    expect((await maskClosedLobbyFor(closed, staff)).name).toBe("a name to take down");
+
+    let reads = 0;
+    const open = pairing("lobby", { pool: null });
+    await maskClosedLobbyFor(open, async () => {
+      reads += 1;
+      return null;
+    });
+    expect(reads).toBe(0);
   });
 });

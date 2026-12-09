@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
+import { resolveActor } from "#/auth/actor.server.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import {
   actorMiddleware,
@@ -140,7 +142,9 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
       throw new UserFacingError("factionId must reference a valid faction");
     }
 
-    const result = await mutateMatch(data.matchId, context.session.user, action);
+    const result = await mutateMatch(data.matchId, context.session.user, action, () =>
+      resolveActor(getRequest()),
+    );
     if (!result.ok) throw resultError(result.error);
     return result.value;
   });

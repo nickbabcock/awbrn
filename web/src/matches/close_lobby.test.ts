@@ -4,14 +4,28 @@ import { drizzle } from "drizzle-orm/d1";
 import { isNotFound } from "@tanstack/react-router";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
-import { mapRevisions, maps, matches, moderationActions, user } from "#/db/global.ts";
+import { coRoster } from "#/co_roster.ts";
+import {
+  mapRevisions,
+  maps,
+  matches,
+  matchParticipants,
+  moderationActions,
+  user,
+} from "#/db/global.ts";
 import { actRefusal, isAlreadyDone } from "#/moderation/moderation_failure.ts";
 import { notFoundOn } from "#/not_found.ts";
 import { pageSafeError } from "#/server_error_middleware.ts";
 import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
 import { MATCH_NOT_FOUND } from "./match_id.ts";
 import { CLOSED_LOBBY_NAME } from "./match_visibility.ts";
-import { closeLobby, closeLobbyRefusal, listMatches, readMatchPage } from "./matches.server.ts";
+import {
+  closeLobby,
+  closeLobbyRefusal,
+  listMatches,
+  mutateMatch,
+  readMatchPage,
+} from "./matches.server.ts";
 import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
 
 const db = drizzle(env.DB);
@@ -19,6 +33,7 @@ const db = drizzle(env.DB);
 const host = actorFromRole("close-host", "user");
 const moderator = actorFromRole("close-moderator", "moderator");
 const MAP_ID = "closelobby01";
+const CO = coRoster[0]!.awbwId;
 
 beforeAll(async () => {
   const now = new Date();
@@ -266,5 +281,46 @@ describe("what getMatchFn answers for a match's page", () => {
     expect(visitor.name).toBe(CLOSED_LOBBY_NAME);
     expect(hostView.name).toBe(CLOSED_LOBBY_NAME);
     expect(staff.name).toBe("an abusive lobby name");
+  });
+
+  it("keeps the name out of a seat change answered after the lobby closed", async () => {
+    // The close lands between the seat change and the read that answers it:
+    // here, as the full lobby tries to start.
+    await env.DB.prepare(
+      `CREATE TRIGGER close_racing AFTER UPDATE OF phase ON matches
+       WHEN NEW.id IN ('closeseat001', 'closeseat002') AND NEW.phase = 'starting'
+       BEGIN UPDATE matches SET phase = 'cancelled' WHERE id = NEW.id; END`,
+    ).run();
+    try {
+      const answerFor = async (matchId: string, actor: typeof host) => {
+        await seedMatch(matchId);
+        const now = new Date();
+        const seat = { matchId, joinedAt: now, updatedAt: now };
+        await db.insert(matchParticipants).values([
+          { ...seat, userId: actor.userId, slotIndex: 0, factionId: 1, coId: CO, ready: false },
+          {
+            ...seat,
+            aiProfileId: "ai-medium-v2",
+            slotIndex: 1,
+            factionId: 2,
+            coId: CO,
+            ready: true,
+          },
+        ]);
+        const ready = { action: "updateParticipant", slotIndex: 0, ready: true } as const;
+        return mutateMatch(matchId, { id: actor.userId, name: actor.userId }, ready, () =>
+          Promise.resolve(actor),
+        );
+      };
+
+      const seated = await answerFor("closeseat001", host);
+      const staff = await answerFor("closeseat002", moderator);
+
+      expect(seated.ok ? seated.value.match.phase : seated.error).toBe("cancelled");
+      expect(seated.ok && seated.value.match.name).toBe(CLOSED_LOBBY_NAME);
+      expect(staff.ok && staff.value.match.name).toBe("an abusive lobby name");
+    } finally {
+      await env.DB.prepare("DROP TRIGGER close_racing").run();
+    }
   });
 });
