@@ -8,7 +8,10 @@ use awbrn_types::{PlayerFaction, Unit as ServerUnit};
 use awvm::event::{AttackTarget, Event};
 use awvm::random::{RandomToken, Recording};
 use awvm::ruleset::profile;
-use awvm::semantic::{Concealment, Location, PlayerId, Pos, State, Unit, UnitAction, UnitId};
+use awvm::semantic::{
+    AwbwVisibility, Concealment, Location, PlayerId, Pos, State, Unit, UnitAction, UnitId,
+    Viewpoint, Visibility,
+};
 use awvm::transition::{
     Command, ExecuteError, ExecuteOutcome, Withdrawal, execute, execute_with, withdraw,
     withdraw_with,
@@ -96,6 +99,11 @@ impl Authority {
             let transition = self.accept(outcome, &leaving)?;
             self.took(entropy.into_parts().1);
             return Ok(transition);
+        }
+        if moves_then_unloads(command) {
+            return Err(CommandError::InvalidAction {
+                reason: "a move that unloads is sent as a move, then an unload".to_owned(),
+            });
         }
         let commands = commands(player, command, &self.state)?;
         let mut prior = None;
@@ -375,6 +383,32 @@ fn command_error(command: &Command, violation: awvm::violation::Violation) -> Co
     }
 }
 
+/// Whether `command` is the legacy move that unloads in the same order.
+///
+/// It is the one wire command that is two AWVM commands, a move and then an
+/// unload, and the authority rolls both back when the second is refused. That
+/// makes it a free look through the fog. A trap on the route ends a move and
+/// suppresses what the order meant to do next (`spec/semantics/movement.md`),
+/// but here the unload still ran from wherever the trap left the transport,
+/// and its refusal took the trap back too. And a drop tile beside the
+/// destination may be one the transport could not see when the order was
+/// given, so a hidden unit on it refused the unload, and the move with it.
+///
+/// No client sends it any more: a transport moves, and then unloads as an
+/// order of its own once the move has landed, so a refused unload leaves the
+/// move standing. A seat that sends it live is refused. A match log written
+/// before that may still hold it, and [`Authority::execute_recorded`] replays
+/// it as it was played, so an old match reads back the same.
+fn moves_then_unloads(command: &GameCommand) -> bool {
+    matches!(
+        command,
+        GameCommand::MoveUnit {
+            action: Some(PostMoveAction::Unload { .. }),
+            ..
+        }
+    )
+}
+
 /// The exit a wire command asks the host to make, when it asks for one.
 ///
 /// Resignation is the one order a seat may send that AWVM's command surface
@@ -453,22 +487,7 @@ pub fn awvm_commands(
             let path = path.iter().copied().map(Pos::from).collect();
             match action {
                 Some(PostMoveAction::Attack { target }) => {
-                    let target_position = Pos::from(*target);
-                    let target = state
-                        .units
-                        .iter()
-                        .find(|candidate| {
-                            matches!(
-                                candidate.location,
-                                Location::Board { position } if position == target_position
-                            )
-                        })
-                        .map_or(
-                            AttackTarget::Tile {
-                                position: target_position,
-                            },
-                            |target| AttackTarget::Unit { unit: target.id },
-                        );
+                    let target = attack_target(state, &player, Pos::from(*target));
                     one(Command::MoveAttack {
                         player,
                         unit,
@@ -522,6 +541,32 @@ pub fn awvm_commands(
             }
         }
     }
+}
+
+/// What `player` fires on when it names the tile at `position`.
+///
+/// The wire names a tile, and AWVM names either a tile or a unit. The tile
+/// reads as the unit standing on it only when `player`'s team can see that
+/// unit in `state`: the test AWVM itself puts a unit target to before it
+/// fires (`spec/semantics/combat.md`, fog-sensitive unit targeting).
+///
+/// Reading the tile against the whole board instead would make the lowering
+/// itself disclose what fog hides. A unit the player cannot see would become
+/// a unit target, and AWVM would refuse it by naming that unit, while an empty
+/// tile is refused by naming the tile, so a refused attack would say which
+/// fogged tiles hold a unit. Read this way, a tile with an unseen unit on it is
+/// the same order as an empty one and is refused the same way.
+fn attack_target(state: &State, player: &PlayerId, position: Pos) -> AttackTarget {
+    let tile = AttackTarget::Tile { position };
+    let Some(seat) = state.player_index(player) else {
+        return tile;
+    };
+    let view = AwbwVisibility.view(state, &state.player(seat).team);
+    state
+        .units
+        .iter()
+        .find(|unit| unit.location == Location::Board { position } && view.unit(unit))
+        .map_or(tile, |unit| AttackTarget::Unit { unit: unit.id })
 }
 
 fn unit_id(id: ServerUnitId) -> UnitId {

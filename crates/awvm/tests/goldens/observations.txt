@@ -15,6 +15,7 @@ e36ff9233eb81585  obs=4 ev=10  capture/capture-limit-precedes-hq.json
 5b5ecb2377a5e3ac  obs=4 ev=8  combat/damage-rounds-once.json
 9b99fc1bb17c9f72  obs=4 ev=8  combat/lethal-capture-reset.json
 cf868ece43cb3c4b  obs=4 ev=12  combat/movement-direct-visible-capture.json
+6f99734a93f90f76  obs=4 ev=0  combat/movement-hidden-blocker-invalid-target.json
 f48f42c9a1decade  obs=4 ev=3  combat/movement-hidden-blocker.json
 0564d5d05f3738ce  obs=4 ev=0  combat/movement-target-revealed-by-movement.json
 d3774bce457fc10f  obs=4 ev=8  combat/movement-tile-target.json

@@ -716,16 +716,19 @@ impl<'a> DestinationAction<'a> for Attack {
             let attack_origin = plan.destination();
             let available_destination = at.available_destination()?;
 
-            if at.trap().is_none() {
-                validate_attack_target(
-                    state,
-                    at.holdings(),
-                    ai,
-                    attack_origin,
-                    prepared_target,
-                    at.view(),
-                )?;
-            }
+            // The target is judged from the intended destination whether or
+            // not a hidden unit will stop the move short of it. Skipping the
+            // check when there is a trap would accept an order the actor can
+            // see is invalid only when its route is blocked, so a refusal
+            // would say the route is clear.
+            validate_attack_target(
+                state,
+                at.holdings(),
+                ai,
+                attack_origin,
+                prepared_target,
+                at.view(),
+            )?;
             (prepared_target, Some(available_destination))
         } else {
             let prepared_target =

@@ -101,7 +101,7 @@ Recipient event projection is no longer outside this feature: `attack-resolved`
 and `random-outcome` are omitted for every recipient, and the strike's visible
 consequences reach each one through the damage, resource, removal, and tile
 events that accompany it (`model/observation.md`). What remains fog-sensitive is
-*targeting*, not projection, and is specified separately below. A
+_targeting_, not projection, and is specified separately below. A
 `combat-neutral-v1` fixture MUST keep every participant visible to both sides.
 Setting `settings.fog = true` while satisfying that is permitted but gains
 nothing, and the existing fixtures leave fog disabled.
@@ -128,7 +128,14 @@ only by a Fighter or Stealth. These compatibility restrictions continue to
 apply to a unit whose `concealment` is `hidden` when fog is disabled.
 
 For a moving direct attack, preparation records that the target passed this
-check in `S`. Execution then resolves the shared movement prefix. A hidden
+check in `S`. Validation then checks the target against the intended
+destination exactly as if the unit had reached it: unit or tile target
+eligibility, attack range, and weapon matchup. It does so whether or not a
+hidden blocker will truncate the movement. Whether an order is rejected
+therefore depends only on facts disclosed to the actor; an order that would be
+invalid at its intended destination is rejected even when a hidden blocker
+would have trapped the unit first, so a rejection never says that a route is
+clear. Execution then resolves the shared movement prefix. A hidden
 blocker can truncate movement and suppress the attack. If movement reaches its
 intended destination, attack range, weapon selection, commander effects,
 terrain defense, and counter geometry use the resolved destination and the
