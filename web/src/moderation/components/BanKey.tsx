@@ -82,6 +82,10 @@ export function BanKey({
   const [fieldErrors, setFieldErrors] = useState<{ publicReason?: string; reason?: string }>({});
   const [refusal, setRefusal] = useState<ActRefusal | null>(null);
   const [openedAt, setOpenedAt] = useState(() => Date.now());
+  // Held here, not on the confirm key: Back unmounts that key, and a fresh
+  // one would send a second ban while the first is still out.
+  const [isBanning, setIsBanning] = useState(false);
+  const isBanningRef = useRef(false);
 
   const lengthRef = useRef<HTMLDivElement>(null);
   const publicReasonRef = useRef<HTMLInputElement>(null);
@@ -137,10 +141,30 @@ export function BanKey({
       reasonRef.current?.focus();
       return;
     }
+    // The review says when the ban ends, so it counts from now.
+    setOpenedAt(Date.now());
     setStep("review");
   }
 
+  function setOpen(next: boolean): void {
+    // The sheet stays up while a ban is out, so its answer has somewhere to land.
+    if (!next && isBanningRef.current) return;
+    setIsOpen(next);
+  }
+
   async function handleBan(): Promise<void> {
+    if (isBanningRef.current) return;
+    isBanningRef.current = true;
+    setIsBanning(true);
+    try {
+      await ban();
+    } finally {
+      isBanningRef.current = false;
+      setIsBanning(false);
+    }
+  }
+
+  async function ban(): Promise<void> {
     const trimmedReason = reason.trim();
     const trimmedPublic = publicReason.trim();
     setRefusal(null);
@@ -242,6 +266,7 @@ export function BanKey({
           ) : (
             <>
               <Button
+                isDisabled={isBanning}
                 label="Back"
                 onClick={() => setStep("form")}
                 ref={backRef}
@@ -249,6 +274,7 @@ export function BanKey({
               />
               <Button
                 clickAction={handleBan}
+                isLoading={isBanning}
                 label={chosen.seconds === undefined ? "Ban permanently" : `Ban for ${chosen.label}`}
                 variant="destructive"
               />
@@ -256,7 +282,7 @@ export function BanKey({
           )
         }
         isOpen={isOpen}
-        onOpenChange={setIsOpen}
+        onOpenChange={setOpen}
         purpose="form"
         title={
           step === "review" && !refusal
