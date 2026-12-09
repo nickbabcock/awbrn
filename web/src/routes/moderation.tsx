@@ -2,6 +2,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { viewerActor } from "#/auth/actor.ts";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
+import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import {
   moderationLogPagesQueryOptions,
   moderationLogQueryOptions,
@@ -76,6 +77,13 @@ export const Route = createFileRoute("/moderation")({
               : null,
           ].filter((read) => read !== null);
     await Promise.all(reads.map((read) => read.catch(() => undefined)));
+    // Nor is a failed read sent down with the page: a refusal such as a 404
+    // does not survive the trip, and the page would fail on it. The screen
+    // asks again in the browser and reports what it is told.
+    queryClient.removeQueries({
+      queryKey: moderationKeys.all,
+      predicate: (query) => query.state.status === "error",
+    });
   },
   component: ModerationRoute,
 });
