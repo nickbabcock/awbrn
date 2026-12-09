@@ -110,6 +110,21 @@ export function isAlreadyDone(error: unknown): boolean {
   return status === 404 || status === 409;
 }
 
+/**
+ * Whether a console read that failed is worth asking again: a dropped
+ * connection or a server failure may pass next time, but a refusal, such as
+ * a 404 for an id that matches nobody, will be the same answer, and the
+ * screen would wait seconds on a skeleton to say so.
+ */
+export function retriesRead(failureCount: number, error: Error): boolean {
+  const status = failureStatus(error);
+  if (status !== null && status >= 400 && status < 500) return false;
+  return failureCount < READ_RETRIES;
+}
+
+/** As many tries again as a query makes by default. */
+const READ_RETRIES = 3;
+
 /** The HTTP status a refusal carries, or null when it carries none. */
 export function failureStatus(error: unknown): number | null {
   if (error instanceof Response) return error.status;

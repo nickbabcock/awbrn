@@ -6,11 +6,13 @@ import {
   listModerationActionsFn,
 } from "./moderation.functions.ts";
 import { moderationKeys } from "./moderation.keys.ts";
+import { retriesRead } from "./moderation_failure.ts";
 import type { ModerationLogCursor, ModerationLogRequest } from "./schemas.ts";
 
 export function moderationLogQueryOptions(request: ModerationLogRequest = {}) {
   return queryOptions({
     queryKey: moderationKeys.log(request),
+    retry: retriesRead,
     queryFn: () => listModerationActionsFn({ data: request }),
   });
 }
@@ -19,6 +21,7 @@ export function moderationLogQueryOptions(request: ModerationLogRequest = {}) {
 export function moderationLogPagesQueryOptions(actorUserId: string | null) {
   return infiniteQueryOptions({
     queryKey: moderationKeys.logPages(actorUserId),
+    retry: retriesRead,
     queryFn: ({ pageParam }) =>
       listModerationActionsFn({
         data: { actorUserId: actorUserId ?? undefined, before: pageParam ?? undefined },
@@ -34,6 +37,7 @@ export function moderationLogPagesQueryOptions(actorUserId: string | null) {
 export function moderationPlayersQueryOptions(query: string) {
   return queryOptions({
     queryKey: moderationKeys.players(query),
+    retry: retriesRead,
     queryFn: () => findPlayersForModerationFn({ data: { query } }),
   });
 }
@@ -41,6 +45,7 @@ export function moderationPlayersQueryOptions(query: string) {
 export function moderationPlayerQueryOptions(userId: string) {
   return queryOptions({
     queryKey: moderationKeys.player(userId),
+    retry: retriesRead,
     queryFn: () => getPlayerForModerationFn({ data: { userId } }),
   });
 }
@@ -48,6 +53,7 @@ export function moderationPlayerQueryOptions(userId: string) {
 export function moderationRecordQueryOptions(userId: string) {
   return queryOptions({
     queryKey: moderationKeys.record(userId),
+    retry: retriesRead,
     queryFn: () => getPlayerRecordFn({ data: { userId } }),
   });
 }
@@ -55,6 +61,7 @@ export function moderationRecordQueryOptions(userId: string) {
 export function moderationMatchQueryOptions(matchId: string) {
   return queryOptions({
     queryKey: moderationKeys.match(matchId),
+    retry: retriesRead,
     queryFn: () => getMatchPlayersFn({ data: { matchId } }),
   });
 }
