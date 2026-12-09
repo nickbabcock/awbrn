@@ -396,6 +396,33 @@ describe("PlayerDurableObject", () => {
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("logs a notification it cannot send under the player's id, not the endpoint", async () => {
+    const userId = `test-${crypto.randomUUID()}`;
+    const player: DurableObjectStub<PlayerDurableObject> = getPlayerStubFrom(env.PLAYERS, userId);
+    await player.addPushSubscription(subscription);
+    await player.notify({
+      type: "turnStarted",
+      matchId: "m1",
+      matchName: "Sand Island",
+      deadlineAt: null,
+    });
+
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await runInDurableObject(player, async (instance) => {
+      vi.spyOn(crypto.subtle, "generateKey").mockRejectedValue(new Error("no keys today"));
+      await instance.alarm!();
+    });
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        event: "player.push_send_failed",
+        userId,
+        error: "no keys today",
+      }),
+    );
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(subscription.endpoint);
+  });
 });
 
 describe("a page of another build than the site's", () => {

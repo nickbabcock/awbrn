@@ -1,4 +1,6 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { env } from "cloudflare:workers";
+import { healthResponse, isHealthRequest } from "#/health.ts";
 import { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import { AwbwGatewayDurableObject } from "#/awbw/awbw_gateway.ts";
 import { MatchmakerDurableObject } from "#/matchmaking/matchmaker_durable_object.ts";
@@ -26,6 +28,12 @@ const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
 
 export default createServerEntry({
   async fetch(request) {
+    // An uptime check needs no session, seeding or router, so it is answered
+    // before any of them.
+    if (isHealthRequest(request)) {
+      return healthResponse(request, env.DB);
+    }
+
     // A local database starts with no maps and nobody to be, so development
     // fills the catalog and the cast before it answers. The branch is dropped
     // from a production build.

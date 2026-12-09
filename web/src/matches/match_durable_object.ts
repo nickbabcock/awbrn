@@ -51,6 +51,7 @@ import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
 import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
+import { logFailure } from "#/server_log.ts";
 
 interface WebSocketAttachment {
   userId: string;
@@ -377,7 +378,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // into the websocket message context.
       this.ctx.waitUntil(
         this.publishTurnState(setup).catch((error: unknown) => {
-          console.error("Failed to publish the match turn:", error);
+          logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
         }),
       );
       await this.recordResultInBackground(setup);
@@ -426,7 +427,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // fails is made again by the next settle rather than failing the start.
       this.ctx.waitUntil(
         this.publishTurnState(setup).catch((error: unknown) => {
-          console.error("Failed to publish the opening match turn:", error);
+          logFailure("match.turn_publish_failed", { matchId, opening: true }, error);
         }),
       );
       await this.armAlarm(setup);
@@ -858,7 +859,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       this.enforceClock(setup);
     } catch (error) {
       failed = true;
-      console.error("Failed to enforce the match clock:", error);
+      logFailure("match.clock_failed", { matchId: setup.matchId }, error);
     }
 
     try {
@@ -871,21 +872,24 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
     } catch (error) {
       failed = true;
-      console.error("Failed to play the server's seats:", error);
+      // A seat's own failed turn is logged where it fails, with the seat. This
+      // is the work around the turns: reading the match back, writing down a
+      // command, or sending it on.
+      logFailure("match.server_seats_failed", { matchId: setup.matchId }, error);
     }
 
     try {
       await this.recordResultIfFinished(setup);
     } catch (error) {
       failed = true;
-      console.error("Failed to record match results:", error);
+      logFailure("match.result_record_failed", { matchId: setup.matchId }, error);
     }
 
     try {
       await this.publishTurnState(setup);
     } catch (error) {
       failed = true;
-      console.error("Failed to publish the match turn:", error);
+      logFailure("match.turn_publish_failed", { matchId: setup.matchId }, error);
     }
 
     const failures = await this.recordSettleFailures(failed);
@@ -897,7 +901,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // with: the platform's own alarm retry is holding the match's clock. It
       // gives up after `PLATFORM_ALARM_RETRIES`, and the next player to open
       // the match arms the alarm again on connect.
-      console.error("Failed to set the next match alarm:", error);
+      logFailure(
+        "match.alarm_failed",
+        { matchId: setup.matchId, retryCount: context.retryCount },
+        error,
+      );
       if (context.fromAlarm && context.retryCount + 1 < PLATFORM_ALARM_RETRIES) {
         throw error;
       }
@@ -984,11 +992,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         // better than leaving it on a board nobody agreed to: the turn is
         // owed, the next wake asks for it again, and the seat's own clock is
         // what ends a match that never gets it.
-        console.error("Failed to play a server-held seat:", {
-          matchId: setup.matchId,
-          slot,
-          error,
-        });
+        logFailure("match.ai_turn_failed", { matchId: setup.matchId, slot }, error);
         // The turn stopped part-way, so the match object may hold commands the
         // log never took, or be unusable after a trap. Read it back from the
         // log. That cannot repair a broken wasm instance; then the rebuild
@@ -1020,7 +1024,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     } catch (error) {
       // A wake time that cannot be read is still a wake: the match is looked
       // at again rather than left asleep with a clock running on it.
-      console.error("Failed to read the next match wake time:", error);
+      logFailure("match.wake_time_failed", { matchId: setup.matchId }, error);
       wakeAt = Date.now() + retryDelayMs(failures + 1);
     }
     // Most actions leave the deadline where it was, so the alarm is read
@@ -1088,7 +1092,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // Any seat reports the same active player; slot zero always exists.
       activeSlot = game.playerGameState(0).activePlayerSlot;
     } catch (error) {
-      console.error("Failed to read the active seat for the match clock:", error);
+      logFailure("match.clock_read_failed", { matchId: setup.matchId }, error);
       return null;
     }
     return readClockProgress(progress, activeSlot);
@@ -1215,7 +1219,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     const endedUserId = slotUserId(setup, endedSlot);
 
     const notifications: Promise<void>[] = [];
+    const recipients: string[] = [];
     if (startedUserId !== null) {
+      recipients.push(startedUserId);
       notifications.push(
         getPlayerStubFrom(this.env.PLAYERS, startedUserId).notify({
           type: "turnStarted",
@@ -1228,6 +1234,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // A hotseat match hands one player the seat they just left, and they are
     // told the turn started rather than told both things about themselves.
     if (endedUserId !== null && endedUserId !== startedUserId) {
+      recipients.push(endedUserId);
       notifications.push(
         getPlayerStubFrom(this.env.PLAYERS, endedUserId).notify({
           type: "turnEnded",
@@ -1237,9 +1244,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
 
     const settled = await Promise.allSettled(notifications);
-    for (const result of settled) {
+    for (const [index, result] of settled.entries()) {
       if (result.status === "rejected") {
-        console.error("Failed to announce a turn change to a player:", result.reason);
+        logFailure(
+          "match.turn_announce_failed",
+          { matchId: setup.matchId, userId: recipients[index] },
+          result.reason,
+        );
       }
     }
   }
@@ -1320,7 +1331,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         .kick(pool)
         .then(() => this.ctx.storage.delete(RATINGS_WAKE_KEY))
         .catch((error: unknown) => {
-          console.error("Failed to wake the ranked rating writer:", error);
+          logFailure("match.ratings_wake_failed", { matchId: setup.matchId, pool }, error);
         }),
     );
   }
@@ -1351,7 +1362,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         .kick(pool, season)
         .then(() => this.ctx.storage.delete(MATCHMAKER_WAKE_KEY))
         .catch((error: unknown) => {
-          console.error("Failed to resume ranked matchmaking:", error);
+          logFailure(
+            "match.matchmaker_wake_failed",
+            { matchId: setup.matchId, pool, season },
+            error,
+          );
         }),
     );
   }
@@ -1366,7 +1381,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     try {
       await this.recordResultIfFinished(setup);
     } catch (error) {
-      console.error("Failed to record match results:", error);
+      logFailure("match.result_record_failed", { matchId: setup.matchId }, error);
     }
   }
 
