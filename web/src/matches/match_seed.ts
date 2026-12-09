@@ -1,6 +1,6 @@
 import type { MatchSetup } from "./schemas";
 
-/** The bytes in a match's secret seed: a 256-bit ChaCha20 key. */
+/** The bytes in a match's stored seed. The engine draws its luck from the first eight. */
 export const MATCH_RNG_SEED_BYTES = 32;
 
 /**
