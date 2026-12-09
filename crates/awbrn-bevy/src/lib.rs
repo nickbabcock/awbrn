@@ -2,6 +2,7 @@
 
 pub mod match_scope;
 pub mod replay;
+#[cfg(feature = "snapshot")]
 pub mod snapshot;
 pub mod world;
 
@@ -137,8 +138,9 @@ pub struct GameWorldPlugin;
 
 impl Plugin for GameWorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(snapshot::GameSnapshotPlugin)
-            .init_resource::<world::GameMap>()
+        #[cfg(feature = "snapshot")]
+        app.add_plugins(snapshot::GameSnapshotPlugin);
+        app.init_resource::<world::GameMap>()
             .init_resource::<world::BoardIndex>()
             .init_resource::<world::ViewerVisibility>()
             .init_match_resource::<world::FriendlyFactions>()

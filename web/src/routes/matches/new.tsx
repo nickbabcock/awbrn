@@ -6,6 +6,7 @@ import {
 } from "#/maps/maps.queries.ts";
 import { mapIdSchema } from "#/maps/schemas.ts";
 import { NewMatchPage } from "#/matches/screens/NewMatchPage.tsx";
+import { pageHead } from "#/site_head.ts";
 
 /**
  * The map the screen opens on, when it was chosen somewhere else.
@@ -43,6 +44,7 @@ export const Route = createFileRoute("/matches/new")({
         .catch(() => undefined);
     }
   },
+  head: () => pageHead("New match"),
   component: NewMatchRouteComponent,
 });
 

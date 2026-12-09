@@ -8,17 +8,16 @@ import {
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
 import { matchIdSchema } from "./match_id.ts";
-import { maskClosedLobby } from "./match_visibility.ts";
 import {
   closeLobby,
   closeLobbyRefusal,
   countMatchesAwaitingViewer,
   createMatch,
-  getMatchSnapshot,
   listMatches,
   listCompletedMatches,
   listMyMatches,
   mutateMatch,
+  readMatchPage,
   voidMatch,
 } from "./matches.server";
 import {
@@ -82,14 +81,12 @@ export const getMatchFn = createServerFn({ method: "GET" })
   .middleware([sessionMiddleware, optionalActorMiddleware])
   .validator(z.object({ matchId: matchIdSchema, joinSlug: z.string().nullish() }))
   .handler(async ({ data, context }) => {
-    const result = await getMatchSnapshot(
+    return readMatchPage(
       data.matchId,
       context.session?.user.id ?? null,
       data.joinSlug ?? null,
       context.actor,
     );
-    if (!result.ok) throw resultError(result.error);
-    return maskClosedLobby(result.value, context.actor);
   });
 
 export const createMatchFn = createServerFn({ method: "POST" })

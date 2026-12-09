@@ -42,8 +42,8 @@ import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import { getFactionById } from "#/factions.ts";
 import { findCatalogEntry, loadMapRevision, mapSlotFactionIds } from "#/maps/maps.server.ts";
 import { err, ok, type MatchFailure, type MatchResult } from "./match_protocol";
-import { resultError } from "#/user_facing_error.ts";
-import { generateMatchId } from "./match_id";
+import { resultError, UserFacingError } from "#/user_facing_error.ts";
+import { generateMatchId, MATCH_NOT_FOUND } from "./match_id";
 import { getMatchStub } from "./match_service";
 import { banDraft, canonicalBans, leavesACo, ownBans, seatBans, seatListsFor } from "./co_bans";
 import { moveSeat, teamsProblem } from "./teams";
@@ -81,7 +81,8 @@ import {
 import { publicMapName } from "#/maps/hidden_map.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
-import { applyViewerVisibility, canViewMatch } from "./match_visibility.ts";
+import { applyViewerVisibility, canViewMatch, maskClosedLobby } from "./match_visibility.ts";
+import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
 
 const db = drizzle(env.DB, {
   schema: {
@@ -267,13 +268,43 @@ export async function createMatch(
             )
           : null;
 
+      // The lobby is taken back when it is one more than its host may hold
+      // open. Counting after the write, in the same batch, is what makes the
+      // cap hold: D1 runs a batch as one transaction, so of two lobbies opened
+      // at once the second one counts the first. The seats go with it.
+      //
+      // The unary plus keeps SQLite off the browse index, which leads with
+      // the phase and would read every open lobby on the site; the creator
+      // index reads only this host's matches.
+      const overQuota = db.delete(matches).where(
+        and(
+          eq(matches.id, matchId),
+          eq(matches.creatorUserId, creator.id),
+          eq(matches.phase, PUBLIC_MATCH_PHASE),
+          sql`(
+              SELECT count(*) FROM matches quota_lobby
+              WHERE quota_lobby.creatorUserId = ${creator.id}
+                AND +quota_lobby.phase = ${PUBLIC_MATCH_PHASE}
+                AND quota_lobby.createdAt > ${sql.param(
+                  new Date(now.getTime() - LOBBY_QUOTA.windowMs),
+                  matches.createdAt,
+                )}
+            ) > ${LOBBY_QUOTA.open}`,
+        ),
+      );
+
       // The match and its seats land together. A seat write that failed on its
       // own would leave a lobby short of the opponents it was created with.
-      const [result] = seatInsert
-        ? await db.batch([matchInsert, seatInsert])
-        : await db.batch([matchInsert]);
+      const results = seatInsert
+        ? await db.batch([matchInsert, seatInsert, overQuota])
+        : await db.batch([matchInsert, overQuota]);
 
-      if (result.meta.changes === 1) {
+      // D1 counts the seats the delete takes with it, so any change at all is
+      // the lobby taken back.
+      if (results[results.length - 1]!.meta.changes > 0) {
+        return err("lobbyLimit", LOBBY_QUOTA_REFUSAL, 409);
+      }
+      if (results[0].meta.changes === 1) {
         return ok({ matchId, joinSlug });
       }
     }
@@ -309,6 +340,29 @@ export async function getMatchSnapshot(
   }
 
   return ok(applyViewerVisibility(snapshot.value, viewerUserId));
+}
+
+/**
+ * A match as its page reads it, which is what `getMatchFn` answers.
+ *
+ * Only the missing match is told apart, in the words its route turns into a
+ * 404. Anything else keeps its own status: a refusal reaches the page, and a
+ * failure, such as a map the match cannot be set up from, stays a 500. A
+ * lobby a moderator closed comes back without its name.
+ */
+export async function readMatchPage(
+  matchId: string,
+  viewerUserId: string | null,
+  joinSlug: string | null,
+  viewer: Actor | null,
+): Promise<MatchSnapshot> {
+  const result = await getMatchSnapshot(matchId, viewerUserId, joinSlug, viewer);
+  if (!result.ok) {
+    throw result.error.code === "matchNotFound"
+      ? new UserFacingError(MATCH_NOT_FOUND)
+      : resultError(result.error);
+  }
+  return maskClosedLobby(result.value, viewer);
 }
 
 export interface VoidMatchInput {
@@ -1408,9 +1462,15 @@ async function queryBrowseRows(cursor: { createdAt: string; matchId: string } | 
           and(eq(matches.createdAt, cursorCreatedAt), lt(matches.id, cursor.matchId)),
         )
       : undefined;
-  const whereClause = cursorPredicate
-    ? and(eq(matches.isPrivate, false), eq(matches.phase, PUBLIC_MATCH_PHASE), cursorPredicate)
-    : and(eq(matches.isPrivate, false), eq(matches.phase, PUBLIC_MATCH_PHASE));
+  // A lobby leaves the list when it stops counting against its host's
+  // quota, so one account cannot keep more than that many listed.
+  const listedSince = new Date(Date.now() - LOBBY_QUOTA.windowMs);
+  const whereClause = and(
+    eq(matches.isPrivate, false),
+    eq(matches.phase, PUBLIC_MATCH_PHASE),
+    gt(matches.createdAt, listedSince),
+    cursorPredicate,
+  );
 
   return db
     .select({

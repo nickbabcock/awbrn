@@ -42,7 +42,11 @@ import {
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapKeys } from "#/maps/maps.keys.ts";
 import { saveMapFn } from "#/maps/maps.functions.ts";
-import { mapQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
+import {
+  mapQueryOptions,
+  mapQuotaNoticeQueryOptions,
+  mapRevisionQueryOptions,
+} from "#/maps/maps.queries.ts";
 import { MAP_EDITOR_DEFAULT_SIZE, MAP_NAME_MAX, type MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -136,6 +140,15 @@ function MapEditor({
   const nameRef = useRef<HTMLInputElement>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
+  // A limit the account is already at, shown before anything is drawn. The
+  // failure of a save, once there is one, says more and takes its place.
+  const quota = useQuery({
+    ...mapQuotaNoticeQueryOptions(saveIntent !== "revise"),
+    enabled: actor !== null && (sourceMapId === null || entry !== null),
+  });
+  const quotaFailure: SaveFailure | null = quota.data?.notice
+    ? { kind: "limit", reason: quota.data.notice }
+    : null;
 
   const [tab, setTab] = useState<BrushTab>("terrain");
   const [isKeysOpen, setIsKeysOpen] = useState(false);
@@ -399,7 +412,7 @@ function MapEditor({
           <SendSheet
             canRedo={state?.canRedo ?? false}
             canUndo={state?.canUndo ?? false}
-            failure={failure}
+            failure={failure ?? quotaFailure}
             focusedAt={focusedAt}
             isPristine={isPristine}
             isSaving={save.isPending}

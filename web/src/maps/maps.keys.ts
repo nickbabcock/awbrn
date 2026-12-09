@@ -14,4 +14,5 @@ export const mapKeys = {
   map: (mapId: string) => [...mapKeys.all, mapId, "current"] as const,
   entry: (mapId: string, revision: number) => [...mapKeys.all, mapId, revision, "entry"] as const,
   revision: (mapId: string, revision: number) => [...mapKeys.all, mapId, revision] as const,
+  quota: (isNewMap: boolean) => [...mapKeys.all, "quota", isNewMap] as const,
 };

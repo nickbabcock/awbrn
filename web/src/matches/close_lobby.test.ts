@@ -1,13 +1,17 @@
 import { env } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { isNotFound } from "@tanstack/react-router";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
 import { mapRevisions, maps, matches, moderationActions, user } from "#/db/global.ts";
 import { actRefusal, isAlreadyDone } from "#/moderation/moderation_failure.ts";
+import { notFoundOn } from "#/not_found.ts";
 import { pageSafeError } from "#/server_error_middleware.ts";
 import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
-import { closeLobby, closeLobbyRefusal, listMatches } from "./matches.server.ts";
+import { MATCH_NOT_FOUND } from "./match_id.ts";
+import { CLOSED_LOBBY_NAME } from "./match_visibility.ts";
+import { closeLobby, closeLobbyRefusal, listMatches, readMatchPage } from "./matches.server.ts";
 import { defaultMatchClock, type MatchPhase } from "./schemas.ts";
 
 const db = drizzle(env.DB);
@@ -228,5 +232,39 @@ describe("what closeLobbyFn throws for a lobby it did not close", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("what getMatchFn answers for a match's page", () => {
+  it("answers a missing match with the router's 404, past the server's error filter", async () => {
+    const thrown = await readMatchPage("nosuchmatch3", null, null, null).catch(
+      (error: unknown) => error,
+    );
+    const shown = pageSafeError(
+      thrown,
+      new Request("https://awbrn.test/matches/nosuchmatch3"),
+      "getMatchFn",
+    );
+
+    let routed: unknown = shown;
+    try {
+      notFoundOn(MATCH_NOT_FOUND)(shown);
+    } catch (error) {
+      routed = error;
+    }
+    expect(isNotFound(routed)).toBe(true);
+  });
+
+  it("keeps a closed lobby's name from everyone but staff", async () => {
+    const matchId = await seedMatch("closepage001");
+    await closeLobby({ matchId, reason: "abusive name", actor: moderator });
+
+    const visitor = await readMatchPage(matchId, null, null, null);
+    const hostView = await readMatchPage(matchId, host.userId, null, host);
+    const staff = await readMatchPage(matchId, moderator.userId, null, moderator);
+
+    expect(visitor.name).toBe(CLOSED_LOBBY_NAME);
+    expect(hostView.name).toBe(CLOSED_LOBBY_NAME);
+    expect(staff.name).toBe("an abusive lobby name");
   });
 });
