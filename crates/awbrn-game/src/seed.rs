@@ -6,8 +6,8 @@
 
 use std::fmt;
 
-/// The bytes a [`MatchSeed`] is made of.
-pub const MATCH_SEED_BYTES: usize = 32;
+/// The hexadecimal digits a [`MatchSeed`] is written as.
+const HEX_DIGITS: usize = 16;
 
 /// The action index a seat the server plays takes its own seed from. No match
 /// comes near this many actions, so no action draws the same.
@@ -22,41 +22,28 @@ const AI_STREAM: u64 = u64::MAX;
 pub struct MatchSeed(u64);
 
 impl MatchSeed {
-    /// The seed in the host's 32 bytes: the first eight, little-endian. The
-    /// rest are unused.
-    pub const fn from_bytes(bytes: [u8; MATCH_SEED_BYTES]) -> Self {
-        let [a, b, c, d, e, f, g, h, ..] = bytes;
-        Self(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
-    }
-
     /// A seed made from a small number, for tests and tools that want a
-    /// repeatable match. A match people play takes its seed from random bytes
-    /// the host makes.
+    /// repeatable match. A match people play is seeded with 8 random bytes,
+    /// which the host makes.
     pub const fn from_u64(value: u64) -> Self {
         Self(value)
     }
 
-    /// Read a seed written as 64 lowercase hexadecimal digits, which is how
+    /// Read a seed written as 16 lowercase hexadecimal digits, which is how
     /// the host stores it.
     pub fn from_hex(text: &str) -> Result<Self, String> {
-        let digits = text.as_bytes();
-        if digits.len() != MATCH_SEED_BYTES * 2 {
+        if text.len() != HEX_DIGITS
+            || !text
+                .bytes()
+                .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+        {
             return Err(format!(
-                "rngSeed must be {} hexadecimal digits",
-                MATCH_SEED_BYTES * 2
+                "rngSeed must be {HEX_DIGITS} lowercase hexadecimal digits"
             ));
         }
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        let (pairs, _) = digits.as_chunks::<2>();
-        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
-            let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low)) else {
-                return Err(String::from(
-                    "rngSeed must hold lowercase hexadecimal digits only",
-                ));
-            };
-            *byte = (high << 4) | low;
-        }
-        Ok(Self::from_bytes(bytes))
+        u64::from_str_radix(text, 16)
+            .map(Self)
+            .map_err(|error| error.to_string())
     }
 
     /// The seed a seat the server plays decides its turns from, the same
@@ -66,7 +53,7 @@ impl MatchSeed {
     }
 }
 
-/// A seed is read as the host stores it, 64 lowercase hexadecimal digits.
+/// A seed is read as the host stores it, 16 lowercase hexadecimal digits.
 ///
 /// There is deliberately no `Serialize`: nothing the engine writes out, which
 /// is everything a seat or a watcher is sent, can carry the seed.
@@ -86,14 +73,6 @@ impl From<u64> for MatchSeed {
 impl fmt::Debug for MatchSeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("MatchSeed(..)")
-    }
-}
-
-fn hex_digit(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
     }
 }
 
@@ -184,25 +163,25 @@ mod tests {
 
     #[test]
     fn a_seed_reads_back_from_its_hex() {
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = (index as u8).wrapping_mul(37).wrapping_add(5);
-        }
-        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(MatchSeed::from_hex(&hex), Ok(MatchSeed::from_bytes(bytes)));
+        let value = 0x0123_4567_89ab_cdef;
+        assert_eq!(
+            MatchSeed::from_hex(&format!("{value:016x}")),
+            Ok(MatchSeed::from_u64(value))
+        );
     }
 
     #[test]
-    fn a_seed_that_is_not_64_lowercase_hex_digits_is_refused() {
-        let good = "0123456789abcdef".repeat(4);
+    fn a_seed_that_is_not_16_lowercase_hex_digits_is_refused() {
+        let good = "0123456789abcdef".to_string();
         MatchSeed::from_hex(&good).unwrap();
         for bad in [
             String::new(),
-            good[..63].to_string(),
+            good[..15].to_string(),
             format!("{good}0"),
             good.to_uppercase(),
-            format!("{}g", &good[..63]),
-            format!("{}é", &good[..62]),
+            format!("{}g", &good[..15]),
+            format!("+{}", &good[..15]),
+            format!("{}é", &good[..14]),
         ] {
             MatchSeed::from_hex(&bad).expect_err(&format!("{bad:?} was read"));
         }
@@ -210,7 +189,7 @@ mod tests {
 
     #[test]
     fn a_seed_deserializes_from_its_hex_and_nothing_else() {
-        let hex = "2a".to_string() + &"00".repeat(31);
+        let hex = "000000000000002a";
         let seed: MatchSeed = serde_json::from_value(serde_json::json!(hex)).unwrap();
         assert_eq!(seed, MatchSeed::from_u64(42));
         for bad in [serde_json::json!(42), serde_json::json!("2a")] {
@@ -221,10 +200,11 @@ mod tests {
 
     #[test]
     fn a_seed_does_not_print_itself() {
-        let seed = MatchSeed::from_bytes([0xab; MATCH_SEED_BYTES]);
+        let value = 0xabab_abab_abab_abab_u64;
+        let seed = MatchSeed::from_u64(value);
         let printed = format!("{seed:?} {:?}", GameRng::for_action(seed, 3));
         assert!(!printed.contains("ab"), "{printed}");
-        assert!(!printed.contains("171"), "{printed}");
+        assert!(!printed.contains(&value.to_string()), "{printed}");
     }
 
     fn draws(seed: MatchSeed, action: u64) -> Vec<u8> {

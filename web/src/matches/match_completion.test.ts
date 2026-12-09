@@ -14,6 +14,7 @@ function setup(userIds: string[]): MatchSetup {
     startingFunds: 0,
     clock: defaultMatchClock,
     creatorUserId: userIds[0]!,
+    rngSeed: "0000000000000000",
     players: userIds.map((userId, index) => ({
       userId,
       factionId: index,

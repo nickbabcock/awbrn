@@ -8,7 +8,7 @@ import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 initSync({ module: serverWasmModule });
 
 /** The seed `MatchSeed::from_u64(1)` is, as the native test keys its match. */
-const SEED_ONE = "01" + "00".repeat(31);
+const SEED_ONE = "0000000000000001";
 
 /** Turns played, both seats counted, as in the native test. */
 const TURNS = 16;

@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
+import { defaultMatchClock, type UnseededMatchSetup } from "./schemas.ts";
 import {
   initialMatchConnectionMessages,
   parseReviewRequest,
@@ -31,7 +31,7 @@ describe("live match commands", () => {
   });
 });
 
-const setup: MatchSetup = {
+const setup: UnseededMatchSetup = {
   matchId: "match_123",
   mapId: "000000162795",
   revision: 1,
