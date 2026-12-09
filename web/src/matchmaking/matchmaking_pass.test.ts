@@ -97,4 +97,28 @@ describe("runMatchmakingPass", () => {
     await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
     expect(await pairedRevisions()).toEqual([]);
   });
+
+  it("pairs nobody on a map hidden after the pass read the pool", async () => {
+    await seed(1);
+    // The hide lands between the pass's read of the pool and its write.
+    const hidesFirst = new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "batch") {
+          return async (statements: D1PreparedStatement[]) => {
+            await target.prepare("UPDATE maps SET hiddenAt = ? WHERE id = 'amber'").bind(AT).run();
+            return target.batch(statements);
+          };
+        }
+        const value: unknown = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    await expect(runMatchmakingPass(hidesFirst, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pairedRevisions()).toEqual([]);
+    const leftovers = await env.DB.prepare(
+      "SELECT (SELECT count(*) FROM match_participants) + (SELECT count(*) FROM pairings) AS n",
+    ).first<{ n: number }>();
+    expect(leftovers?.n).toBe(0);
+  });
 });

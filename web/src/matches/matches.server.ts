@@ -293,16 +293,34 @@ export async function createMatch(
         ),
       );
 
+      // A moderator can hide the map while this request loads it, after the
+      // check above. Asked again in the batch, the lobby is taken back with
+      // its seats if the map is hidden by the time it lands.
+      const onHiddenMap = db.delete(matches).where(
+        and(
+          eq(matches.id, matchId),
+          exists(
+            db
+              .select({ id: maps.id })
+              .from(maps)
+              .where(and(eq(maps.id, mapRef.mapId), isNotNull(maps.hiddenAt))),
+          ),
+        ),
+      );
+
       // The match and its seats land together. A seat write that failed on its
       // own would leave a lobby short of the opponents it was created with.
       const results = seatInsert
-        ? await db.batch([matchInsert, seatInsert, overQuota])
-        : await db.batch([matchInsert, overQuota]);
+        ? await db.batch([matchInsert, seatInsert, overQuota, onHiddenMap])
+        : await db.batch([matchInsert, overQuota, onHiddenMap]);
 
-      // D1 counts the seats the delete takes with it, so any change at all is
+      // D1 counts the seats a delete takes with it, so any change at all is
       // the lobby taken back.
-      if (results[results.length - 1]!.meta.changes > 0) {
+      if (results[results.length - 2]!.meta.changes > 0) {
         return err("lobbyLimit", LOBBY_QUOTA_REFUSAL, 409);
+      }
+      if (results[results.length - 1]!.meta.changes > 0) {
+        return err("invalidMap", "a moderator took the selected map out of the catalog", 400);
       }
       if (results[0].meta.changes === 1) {
         return ok({ matchId, joinSlug });
