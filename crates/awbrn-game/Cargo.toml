@@ -15,6 +15,7 @@ awbrn-map.path = "../awbrn-map"
 awbrn-protocol.path = "../awbrn-protocol"
 awbrn-types.path = "../awbrn-types"
 awvm.path = "../awvm"
+chacha20 = { version = "0.10.2", default-features = false, features = ["rng"] }
 serde.workspace = true
 tsify = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }

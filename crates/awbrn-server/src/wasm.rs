@@ -12,7 +12,7 @@ use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
 use crate::subscriber::LoggingConfig;
-use crate::{GameServer, GameSetup, PlayerSetup, StoredActionEvent};
+use crate::{GameServer, GameSetup, MatchSeed, PlayerSetup, StoredActionEvent};
 use awbrn_ai::{AiProfile, AiTier};
 use awbrn_types::{Co, CoExt};
 use awbw_types::AwbwCoId;
@@ -476,10 +476,10 @@ pub struct WasmMatch {
     server: GameServer,
     /// The opponent seated in each slot, by slot index. `None` is a person.
     seats: Vec<Option<&'static AiProfile>>,
-    /// What the match is seeded with, which is where a seat's own seed comes
-    /// from. Holding it here is what lets a seat play the same way after the
-    /// match is rebuilt from its log.
-    rng_seed: u64,
+    /// Where a seat's own seed comes from: drawn from the match's secret on a
+    /// stream no roll of luck uses. Holding it here is what lets a seat play
+    /// the same way after the match is rebuilt from its log.
+    ai_seed: u64,
 }
 
 /// A seat the match plays submits through the same `apply` a person's command
@@ -509,12 +509,12 @@ impl WasmMatch {
         let setup: GameSetup = setup
             .try_into()
             .map_err(|reason| invalid_input("setup", reason))?;
-        let rng_seed = setup.rng_seed;
+        let ai_seed = setup.rng_seed.ai_seed();
         let server = GameServer::new(setup).map_err(setup_error)?;
         Ok(Self {
             server,
             seats,
-            rng_seed,
+            ai_seed,
         })
     }
 
@@ -528,7 +528,7 @@ impl WasmMatch {
         let setup: GameSetup = setup
             .try_into()
             .map_err(|reason| invalid_input("setup", reason))?;
-        let rng_seed = setup.rng_seed;
+        let ai_seed = setup.rng_seed.ai_seed();
         let events = events
             .into_iter()
             .map(|event| read_input("events", event))
@@ -537,7 +537,7 @@ impl WasmMatch {
         Ok(Self {
             server,
             seats,
-            rng_seed,
+            ai_seed,
         })
     }
 
@@ -606,7 +606,7 @@ impl WasmMatch {
         }
 
         let seed = profile.turn_seed(
-            self.rng_seed,
+            self.ai_seed,
             usize::from(player_slot),
             self.server.state().turn.day,
         );
@@ -1266,9 +1266,19 @@ pub struct MatchSetupInput {
     pub players: Vec<PlayerSetupInput>,
     pub fog_enabled: bool,
     pub starting_funds: u32,
+    /// The match's secret, as 64 lowercase hexadecimal digits: 32 bytes the
+    /// host makes from a cryptographic source as it starts the match. Every
+    /// roll of the match's luck comes from it, so it is never sent to a seat
+    /// or a watcher.
+    ///
+    /// Required. It is optional in the type only so that a setup without one
+    /// is refused with a reason rather than a parse error: a match that was
+    /// given no secret is not played on a key every such match would share.
+    /// The host gives a match stored before matches had one a secret of its
+    /// own as it reads the match back.
     #[serde(default)]
-    #[tsify(optional)]
-    pub rng_seed: Option<u64>,
+    #[tsify(optional, type = "string")]
+    pub rng_seed: Option<MatchSeed>,
     #[serde(default)]
     #[tsify(optional)]
     pub unit_bans: Vec<awvm::ruleset::UnitKind>,
@@ -1329,7 +1339,9 @@ impl TryFrom<MatchSetupInput> for GameSetup {
             map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
             players,
             fog_enabled: value.fog_enabled,
-            rng_seed: value.rng_seed.unwrap_or(0),
+            rng_seed: value
+                .rng_seed
+                .ok_or("rngSeed is required: a match's luck comes from its own secret")?,
             unit_bans: value.unit_bans,
             lab_units: value.lab_units,
         })

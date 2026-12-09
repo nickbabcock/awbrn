@@ -16,8 +16,8 @@ mod wasm;
 pub use ai::{MAX_COMMANDS_PER_TURN, play_ai_turn};
 pub use awbrn_ai::{AiProfile, AiTier, profile as ai_profile, profile_for_tier};
 pub use awbrn_game::{
-    CommandError, GameCommand, GameSetup, PlayerId, PlayerSetup, PostMoveAction, PowerLevel,
-    ReplayEventError, ServerUnitId, SetupError, StoredActionEvent, state_from_setup,
+    CommandError, GameCommand, GameSetup, MatchSeed, PlayerId, PlayerSetup, PostMoveAction,
+    PowerLevel, ReplayEventError, ServerUnitId, SetupError, StoredActionEvent, state_from_setup,
 };
 pub use awbrn_types::Co;
 pub use player::PlayerRegistry;

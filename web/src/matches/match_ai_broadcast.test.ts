@@ -7,6 +7,9 @@ import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 
 initSync({ module: serverWasmModule });
 
+/** A fixed seed, so a seat the server plays decides the same way every run. */
+const SEED_ONE = "01" + "00".repeat(31);
+
 /** A two-seat match on a real map, with or without fog. */
 function newMatch(fogEnabled: boolean): WasmMatch {
   const { document } = importAwbwMapDocument(awbwMapDataSchema.parse(map178597));
@@ -18,7 +21,7 @@ function newMatch(fogEnabled: boolean): WasmMatch {
     ],
     fogEnabled,
     startingFunds: 10_000,
-    rngSeed: 1,
+    rngSeed: SEED_ONE,
   });
 }
 
@@ -74,7 +77,7 @@ describe("a board as the page is handed it", () => {
       ],
       fogEnabled: false,
       startingFunds: 0,
-      rngSeed: 1,
+      rngSeed: SEED_ONE,
     });
     const { observation } = match.playerGameState(0);
     match.free();
@@ -111,7 +114,7 @@ describe("AI match action responses", () => {
       ],
       fogEnabled: false,
       startingFunds: 10_000,
-      rngSeed: 1,
+      rngSeed: SEED_ONE,
     });
 
     match.process_action(0, { type: "endTurn" });

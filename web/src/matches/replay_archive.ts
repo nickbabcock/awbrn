@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { unseededMatchSetup } from "./match_seed";
 import { matchSetupSchema, type MatchSetup } from "./schemas";
 
 /**
@@ -140,7 +141,9 @@ export async function uploadMatchReplay(
   setup: MatchSetup,
   actions: unknown[],
 ): Promise<void> {
-  const replay: MatchReplay = { version: 1, setup, actions };
+  // The match's secret seed stays with the match. Playback reads the luck
+  // recorded with each action, so the archive does not need it.
+  const replay: MatchReplay = { version: 1, setup: unseededMatchSetup(setup), actions };
   await bucket.put(matchReplayKey(setup.matchId), JSON.stringify(replay), {
     // No cache rule is stored with it: whether it may be kept depends on
     // who may read the match, which the route decides for each request.

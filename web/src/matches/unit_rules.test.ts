@@ -15,6 +15,9 @@ import {
 
 initSync({ module: serverWasmModule });
 
+/** A fixed seed, so every run rolls the same. */
+const SEED_ONE = "01" + "00".repeat(31);
+
 const settings = { fogEnabled: false, startingFunds: 0, clock: defaultMatchClock };
 
 describe("unit settings", () => {
@@ -78,7 +81,7 @@ describe("unit settings in the engine", () => {
       ],
       fogEnabled: false,
       startingFunds: 10_000,
-      rngSeed: 1,
+      rngSeed: SEED_ONE,
       ...rules,
     });
   // Yellow Comet's base in Normandie's corner.

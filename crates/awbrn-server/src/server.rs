@@ -316,11 +316,6 @@ impl GameServer {
             .is_some()
     }
 
-    /// Every random token drawn by AWVM since this server was created.
-    pub fn recorded_random(&self) -> &[awvm::random::RandomToken] {
-        self.authority.random_tokens()
-    }
-
     /// Random tokens drawn while executing the most recently accepted command.
     pub fn last_random(&self) -> &[awvm::random::RandomToken] {
         self.authority.last_random_tokens()

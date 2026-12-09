@@ -38,6 +38,12 @@ export const FOG_STRIP_UNITS = [
 ];
 
 /**
+ * A fixed secret for a match a test builds, so that every run rolls the same
+ * luck. A match the host starts is given a fresh one.
+ */
+export const TEST_RNG_SEED = "5eed".repeat(16);
+
+/**
  * A plain under fog. Orange Star holds one Infantry at 3, 2, which sees two
  * tiles round it. Blue Moon stands just outside that: an Artillery three tiles
  * off, an APC in the fog behind it, a Tank far away, and one Infantry in sight.
@@ -67,6 +73,7 @@ export function fogSetup(fogEnabled = true, units = FOG_STRIP_UNITS): MatchSetup
     startingFunds: 0,
     clock: defaultMatchClock,
     creatorUserId: "user_os",
+    rngSeed: TEST_RNG_SEED,
   };
 }
 

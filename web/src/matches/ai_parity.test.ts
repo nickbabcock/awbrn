@@ -7,6 +7,9 @@ import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 
 initSync({ module: serverWasmModule });
 
+/** The seed `MatchSeed::from_u64(1)` is, as the native test keys its match. */
+const SEED_ONE = "01" + "00".repeat(31);
+
 /** Turns played, both seats counted, as in the native test. */
 const TURNS = 16;
 
@@ -14,7 +17,7 @@ const TURNS = 16;
  * The digest of the game, which `crates/awbrn-server/tests/recorded_game.rs`
  * pins for the native build. Change both together.
  */
-const DIGEST = "98488491ef8f823d";
+const DIGEST = "3894b2f6e0a56f2b";
 
 /** Compact JSON with sorted keys, the bytes serde_json writes for a `Value`. */
 function canonicalJson(value: unknown): string {
@@ -60,7 +63,7 @@ describe("the Hard opponent in the wasm build under test", () => {
       })),
       fogEnabled: false,
       startingFunds: 0,
-      rngSeed: 1,
+      rngSeed: SEED_ONE,
     });
 
     const events: StoredActionEvent[] = [];

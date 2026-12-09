@@ -67,7 +67,7 @@ impl SeekCase {
                 let Some(player) = server.active_player() else {
                     break 'days;
                 };
-                let seed = profile.turn_seed(setup.rng_seed, slot, day);
+                let seed = profile.turn_seed(setup.rng_seed.ai_seed(), slot, day);
                 events.extend(play_ai_turn(&mut server, player, profile, seed));
             }
         }

@@ -36,6 +36,7 @@ import { canViewMatch } from "./match_visibility.ts";
 import { ownedSlotIndices, selectOwnedPerspectiveSlot } from "./hotseat.ts";
 import { matchResultRows } from "./match_completion.ts";
 import { uploadMatchReplay } from "./replay_archive.ts";
+import { newMatchRngSeed } from "./match_seed.ts";
 import { getMatchmakerStub } from "#/matchmaking/matchmaker_service.ts";
 import { getRatingsStub } from "#/matchmaking/ratings_service.ts";
 import {
@@ -403,14 +404,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     console.error("WebSocket error in match DO:", error);
   }
 
-  async initializeMatch(setup: MatchSetup): Promise<MatchResult<MatchCreateResponse>> {
+  async initializeMatch(created: MatchSetup): Promise<MatchResult<MatchCreateResponse>> {
     try {
-      const matchId = extractMatchId(setup);
+      const matchId = extractMatchId(created);
 
       if (this.hasPersistedEvents()) {
         return ok({ matchId, joinSlug: null });
       }
 
+      // The match's secret is made here, where it is kept, rather than by
+      // whoever asked for the match: every way a match starts ends in this
+      // call, and none of them gets to choose, or learn, the luck it will have.
+      const setup: MatchSetup = { ...created, rngSeed: newMatchRngSeed() };
       this.wasmMatch = new WasmMatch(setup);
       this.appendEvent({ kind: "setup", payload: setup });
       // A match whose first seat is the server's opens on that seat's turn.
@@ -716,7 +721,24 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return null;
     }
     const event = parseMatchEvent(row);
-    return event?.kind === "setup" ? event.payload : null;
+    if (event?.kind !== "setup") {
+      return null;
+    }
+    if (event.payload.rngSeed !== undefined) {
+      return event.payload;
+    }
+    // A match started before matches had a secret drew its luck from one key
+    // that every match shared, so anybody could work its next roll out. It is
+    // given a secret of its own now, and keeps it. What it has already played
+    // reads back the same, because every roll was recorded with its action;
+    // only the rolls still to come change.
+    const rngSeed = newMatchRngSeed();
+    this.db
+      .update(matchEventsTable)
+      .set({ payload: { ...(row.payload as object), rngSeed } })
+      .where(eq(matchEventsTable.seq, 1))
+      .run();
+    return { ...event.payload, rngSeed };
   }
 
   private loadGame(): WasmMatch | null {

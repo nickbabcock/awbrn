@@ -48,6 +48,17 @@ describe("match replay archive", () => {
     );
   });
 
+  it("leaves the match's secret seed out of the archive", async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    const rngSeed = "5e".repeat(32);
+
+    await uploadMatchReplay({ put } as unknown as R2Bucket, { ...setup, rngSeed }, []);
+
+    const [, body] = put.mock.calls[0] as [string, string];
+    expect(body).not.toContain(rngSeed);
+    expect(JSON.parse(body)).toEqual({ version: 1, setup, actions: [] });
+  });
+
   /** A stored archive as R2 hands it back, with the year-long rule older uploads kept. */
   function storedReplay(body: string) {
     return {

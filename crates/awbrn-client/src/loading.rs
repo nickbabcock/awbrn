@@ -1883,7 +1883,7 @@ pub(crate) mod tests {
             map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
             players: armies.map(seat).to_vec(),
             fog_enabled: false,
-            rng_seed: 1,
+            rng_seed: awbrn_game::MatchSeed::from_u64(1),
             unit_bans: Vec::new(),
             lab_units: Vec::new(),
         })

@@ -46,7 +46,7 @@ fn contested_setup(fog: bool) -> GameSetup {
             },
         ],
         fog_enabled: fog,
-        rng_seed: 0x5eed,
+        rng_seed: awbrn_server::MatchSeed::from_u64(0x5eed),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
@@ -113,7 +113,7 @@ fn played_days(fog: bool, days: u64) -> (GameSetup, Vec<StoredActionEvent>) {
                 &mut events,
                 player,
                 profile.id,
-                profile.turn_seed(setup.rng_seed, slot, day),
+                profile.turn_seed(setup.rng_seed.ai_seed(), slot, day),
             );
         }
     }
@@ -561,7 +561,7 @@ fn fogged_battle(actions: usize) -> (GameSetup, Vec<StoredActionEvent>) {
         map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
         players,
         fog_enabled: true,
-        rng_seed: 11,
+        rng_seed: awbrn_server::MatchSeed::from_u64(11),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
@@ -572,7 +572,7 @@ fn fogged_battle(actions: usize) -> (GameSetup, Vec<StoredActionEvent>) {
             break;
         };
         let seed = HARD_V2.turn_seed(
-            setup.rng_seed,
+            setup.rng_seed.ai_seed(),
             usize::from(player.0),
             server.state().turn.day,
         );
@@ -699,7 +699,7 @@ fn fogged_skirmish() -> (GameSetup, Vec<StoredActionEvent>) {
             },
         ],
         fog_enabled: true,
-        rng_seed: 7,
+        rng_seed: awbrn_server::MatchSeed::from_u64(7),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     };
