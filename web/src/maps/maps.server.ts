@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { and, asc, desc, eq, exists, gt, inArray, isNull, lt, max, or, sql } from "drizzle-orm";
-import { fetchAwbwMapData } from "#/awbw/awbw.server.ts";
+import { awbwRequesterKey, fetchAwbwMapData } from "#/awbw/awbw.server.ts";
 import type { AwbwMapData } from "#/awbw/schemas.ts";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Actor } from "#/auth/actor.ts";
@@ -57,13 +57,13 @@ const db = drizzle(env.DB, {
   schema: { maps, mapSources, mapRevisions, mapTags, moderationActions, user },
 });
 
-export async function importAwbwMap(sourceMapId: number): Promise<MapRef> {
+export async function importAwbwMap(sourceMapId: number, requester: string): Promise<MapRef> {
   if (!Number.isSafeInteger(sourceMapId) || sourceMapId <= 0)
     throw new UserFacingError("Invalid AWBW map id");
   const existing = await findAwbwMap(sourceMapId);
   if (existing) return existing;
 
-  return storeAwbwMap(sourceMapId, await fetchAwbwMapData(sourceMapId));
+  return storeAwbwMap(sourceMapId, await fetchAwbwMapData(sourceMapId, requester));
 }
 
 /**
@@ -677,8 +677,13 @@ export async function listCatalogMaps(request: MapCatalogRequest): Promise<MapCa
  * A map that is already held is returned as it stands, so importing the same
  * map twice is the same as looking it up.
  */
-export async function importAwbwMapToCatalog(sourceMapId: number): Promise<MapCatalogEntry> {
-  const ref = await importAwbwMap(sourceMapId);
+export async function importAwbwMapToCatalog(
+  sourceMapId: number,
+  request: Request,
+): Promise<MapCatalogEntry> {
+  // The import shares the AWBW queue as the network it comes from, as a
+  // lookup from that network does, so more accounts buy no bigger share.
+  const ref = await importAwbwMap(sourceMapId, awbwRequesterKey(request));
   const entry = await findCatalogEntry(ref);
   // Not a refusal: the import just wrote the entry.
   if (!entry) throw new Error("the imported map is not in the catalog");

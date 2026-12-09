@@ -173,12 +173,9 @@ describe("hiding a map", () => {
     await db.insert(mapSources).values({ mapId, source: "awbw", sourceMapId: 990001 });
     await setMapHidden({ mapId, hidden: true, actor: moderator, reason: "abusive name" });
 
-    const refused = await importAwbwMapToCatalog(990001).catch((error: unknown) => error);
-    const shown = pageSafeError(
-      refused,
-      new Request("https://awbrn.test/_serverFn/import"),
-      "importAwbwMapFn",
-    );
+    const request = new Request("https://awbrn.test/_serverFn/import");
+    const refused = await importAwbwMapToCatalog(990001, request).catch((error: unknown) => error);
+    const shown = pageSafeError(refused, request, "importAwbwMapFn");
 
     expect((shown as Error).message).toBe("a moderator took this map out of the catalog");
   });
