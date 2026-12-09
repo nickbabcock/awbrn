@@ -1,7 +1,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { sessionQueryOptions } from "./auth.queries";
-import type { Session } from "./session";
+import type { ClientSession } from "./session";
 
-export function useAppSession(): Session | null {
+export function useAppSession(): ClientSession | null {
   return useSuspenseQuery(sessionQueryOptions()).data;
 }

@@ -51,7 +51,6 @@ export const Route = createRootRouteWithContext<{
         staleTime: Number.POSITIVE_INFINITY,
       });
     }
-    return session;
   },
   errorComponent: DefaultCatchBoundary,
   notFoundComponent: () => <NotFound />,

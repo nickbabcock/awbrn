@@ -2,7 +2,7 @@ import { Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
-import type { Session } from "#/auth/session.ts";
+import type { ClientSession } from "#/auth/session.ts";
 import { AccountMenu } from "#/layouts/AccountMenu.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -19,7 +19,7 @@ export function TopBar({
 }: {
   awaiting: number;
   pathname: string;
-  session: Session | null;
+  session: ClientSession | null;
 }) {
   const sections = SITE_SECTIONS.filter((section) => session !== null || !section.requiresSession);
   const current = sectionForPath(pathname);
