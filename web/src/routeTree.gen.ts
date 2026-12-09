@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as ModerationRouteImport } from './routes/moderation'
 import { Route as PlannerRouteImport } from './routes/planner'
 import { Route as RankedRouteImport } from './routes/ranked'
 import { Route as ReplayRouteImport } from './routes/replay'
@@ -45,6 +46,11 @@ const AboutRoute = AboutRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ModerationRoute = ModerationRouteImport.update({
+  id: '/moderation',
+  path: '/moderation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlannerRoute = PlannerRouteImport.update({
@@ -149,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
@@ -173,6 +180,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
@@ -198,6 +206,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/auth': typeof AuthRoute
+  '/moderation': typeof ModerationRoute
   '/planner': typeof PlannerRoute
   '/ranked': typeof RankedRoute
   '/replay': typeof ReplayRoute
@@ -224,6 +233,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/moderation'
     | '/planner'
     | '/ranked'
     | '/replay'
@@ -248,6 +258,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/moderation'
     | '/planner'
     | '/ranked'
     | '/replay'
@@ -272,6 +283,7 @@ export interface FileRouteTypes {
     | '/'
     | '/about'
     | '/auth'
+    | '/moderation'
     | '/planner'
     | '/ranked'
     | '/replay'
@@ -297,6 +309,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   AuthRoute: typeof AuthRoute
+  ModerationRoute: typeof ModerationRoute
   PlannerRoute: typeof PlannerRoute
   RankedRoute: typeof RankedRoute
   ReplayRoute: typeof ReplayRoute
@@ -339,6 +352,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/moderation': {
+      id: '/moderation'
+      path: '/moderation'
+      fullPath: '/moderation'
+      preLoaderRoute: typeof ModerationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/planner': {
@@ -481,6 +501,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   AuthRoute: AuthRoute,
+  ModerationRoute: ModerationRoute,
   PlannerRoute: PlannerRoute,
   RankedRoute: RankedRoute,
   ReplayRoute: ReplayRoute,

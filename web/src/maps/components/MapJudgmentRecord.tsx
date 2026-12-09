@@ -1,6 +1,6 @@
 /**
- * A map's rank and retag history, newest first. A rank names a revision and a
- * tag names the map, so both log subjects are read and merged. Hidden while
+ * A map's rank, retag and hide history, newest first. A rank names a revision
+ * and a tag or a hide names the map, so both log subjects are read and merged. Hidden while
  * empty: the medal already says a map was never ranked.
  */
 
@@ -181,6 +181,9 @@ function Change({ entry }: { entry: ModerationLogEntry }) {
       </>
     );
   }
+
+  if (entry.action === "map.hide") return <b>Hidden from the catalog</b>;
+  if (entry.action === "map.unhide") return <b>Put back in the catalog</b>;
 
   return <b>{entry.action}</b>;
 }

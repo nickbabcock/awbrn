@@ -335,6 +335,14 @@ export const maps = sqliteTable(
     /** Current revision; maintained with `map_revisions`. */
     currentRevision: integer("currentRevision").notNull(),
 
+    /**
+     * When a moderator took the map out of the catalog, or null while it is
+     * listed. A hidden map is kept, not deleted: matches name its revisions,
+     * and they still have to load. `moderation_actions` holds who hid it
+     * and why.
+     */
+    hiddenAt: integer("hiddenAt", { mode: "timestamp" }),
+
     createdAt: integer("createdAt", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),

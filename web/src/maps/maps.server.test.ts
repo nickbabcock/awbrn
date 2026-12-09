@@ -444,6 +444,19 @@ describe("map quotas", () => {
     }
   });
 
+  it("still counts a map a moderator hid against the author's total", async () => {
+    const { userId } = await author("map-quota-hidden");
+    try {
+      const [hidden] = await seedMaps(userId, MAP_QUOTA.maps, { age: 30 * 24 * hour });
+      await db.update(maps).set({ hiddenAt: new Date() }).where(eq(maps.id, hidden!));
+
+      await expect(mapQuotaNotice(userId, true)).resolves.toBe(totalReason);
+    } finally {
+      await db.delete(maps).where(eq(maps.authorUserId, userId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+
   it("counts only the last day's new maps against the daily cap", async () => {
     serveAssets();
     const { userId, actor } = await author("map-quota-daily");

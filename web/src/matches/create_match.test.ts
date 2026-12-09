@@ -95,6 +95,51 @@ async function seedMap(
 }
 
 describe("createMatch", () => {
+  it("refuses a map a moderator hid", async () => {
+    const hidden = await seedMap(awbwMap, "cmtesthidden");
+    await db.update(maps).set({ hiddenAt: new Date() }).where(eq(maps.id, hidden.mapId));
+
+    const result = await createMatch(
+      matchCreateRequestSchema.parse({ ...request, map: hidden }),
+      creator,
+    );
+
+    expect(result.ok ? null : result.error.code).toBe("invalidMap");
+  });
+
+  it("takes back a lobby whose map was hidden while it was being made", async () => {
+    const racing = await seedMap(awbwMap, "cmtestracing");
+    // A hide that lands after the catalog check, by the time the batch runs.
+    await env.DB.prepare(
+      `CREATE TRIGGER cm_hide_racing AFTER INSERT ON matches WHEN NEW.mapId = 'cmtestracing'
+       BEGIN UPDATE maps SET hiddenAt = unixepoch() WHERE id = NEW.mapId; END`,
+    ).run();
+    try {
+      const result = await createMatch(
+        matchCreateRequestSchema.parse({
+          ...request,
+          map: racing,
+          aiSeats: [{ slotIndex: 1, profileId: "ai-medium-v2" }],
+        }),
+        creator,
+      );
+
+      expect(result.ok ? null : result.error.code).toBe("invalidMap");
+    } finally {
+      await env.DB.prepare("DROP TRIGGER cm_hide_racing").run();
+    }
+    const left = await db
+      .select({ id: matches.id })
+      .from(matches)
+      .where(eq(matches.mapId, racing.mapId))
+      .all();
+    expect(left).toEqual([]);
+    const seats = await env.DB.prepare(
+      "SELECT count(*) AS n FROM match_participants WHERE matchId NOT IN (SELECT id FROM matches)",
+    ).first<{ n: number }>();
+    expect(seats?.n).toBe(0);
+  });
+
   it("creates an open lobby", async () => {
     await seed();
 

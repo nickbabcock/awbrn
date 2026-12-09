@@ -3,7 +3,7 @@ import { coRoster, isKnownCoId } from "#/co_roster.ts";
 import { awbrnMapDocumentSchema } from "#/maps/map_document.ts";
 import { MAP_ID_LENGTH } from "#/maps/map_id.ts";
 import { mapRefSchema } from "#/maps/schemas.ts";
-import { moderationReasonSchema } from "#/moderation/schemas.ts";
+import { moderationReasonSchema, publicModerationReasonSchema } from "#/moderation/schemas.ts";
 import { matchIdSchema } from "./match_id.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 import { MAX_SIDES } from "./teams.ts";
@@ -398,11 +398,19 @@ export interface MatchVoidSnapshot {
 /** Void a match: one reason for the players, one for the record. */
 export const matchVoidRequestSchema = z.object({
   matchId: matchIdSchema,
-  publicReason: z.string().trim().min(3).max(200),
+  publicReason: publicModerationReasonSchema,
   reason: moderationReasonSchema,
 });
 
 export type MatchVoidRequest = z.infer<typeof matchVoidRequestSchema>;
+
+/** Close an open lobby. The players are told only that it was closed. */
+export const matchCloseRequestSchema = z.object({
+  matchId: matchIdSchema,
+  reason: moderationReasonSchema,
+});
+
+export type MatchCloseRequest = z.infer<typeof matchCloseRequestSchema>;
 
 export interface MatchMutationResponse {
   match: MatchSnapshot;

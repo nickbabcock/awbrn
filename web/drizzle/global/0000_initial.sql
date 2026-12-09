@@ -59,6 +59,7 @@ CREATE TABLE `maps` (
 	`author` text NOT NULL,
 	`authorUserId` text,
 	`currentRevision` integer NOT NULL,
+	`hiddenAt` integer,
 	`createdAt` integer DEFAULT (unixepoch()) NOT NULL,
 	`updatedAt` integer NOT NULL,
 	FOREIGN KEY (`authorUserId`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
@@ -162,7 +163,7 @@ CREATE TABLE `moderation_actions` (
 	`details` text,
 	`createdAt` integer DEFAULT (unixepoch()) NOT NULL,
 	FOREIGN KEY (`actorUserId`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE restrict,
-	CONSTRAINT "moderation_actions_action_vocabulary" CHECK("moderation_actions"."action" in ('map.rank', 'map.retag', 'match.void', 'user.ban', 'user.unban', 'user.set-role')),
+	CONSTRAINT "moderation_actions_action_vocabulary" CHECK("moderation_actions"."action" in ('map.rank', 'map.retag', 'map.hide', 'map.unhide', 'match.void', 'match.close', 'user.ban', 'user.unban', 'user.set-role')),
 	CONSTRAINT "moderation_actions_subject_vocabulary" CHECK("moderation_actions"."subjectType" in ('map', 'map_revision', 'match', 'user'))
 );
 --> statement-breakpoint

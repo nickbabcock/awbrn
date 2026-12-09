@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
+import { resolveActor } from "#/auth/actor.server.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import {
   actorMiddleware,
@@ -7,19 +9,22 @@ import {
   requirePermission,
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
-import { MATCH_NOT_FOUND, matchIdSchema } from "./match_id.ts";
+import { matchIdSchema } from "./match_id.ts";
 import {
+  closeLobby,
+  closeLobbyRefusal,
   countMatchesAwaitingViewer,
   createMatch,
-  getMatchSnapshot,
   listMatches,
   listCompletedMatches,
   listMyMatches,
   mutateMatch,
+  readMatchPage,
   voidMatch,
 } from "./matches.server";
 import {
   matchBrowseRequestSchema,
+  matchCloseRequestSchema,
   matchCreateRequestSchema,
   matchHistoryRequestSchema,
   matchMutationRequestSchema,
@@ -27,6 +32,7 @@ import {
 } from "./schemas";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
+import { refusingReasons } from "#/moderation/schemas.ts";
 
 export const listMatchesFn = createServerFn({ method: "GET" })
   .validator(matchBrowseRequestSchema)
@@ -77,22 +83,12 @@ export const getMatchFn = createServerFn({ method: "GET" })
   .middleware([sessionMiddleware, optionalActorMiddleware])
   .validator(z.object({ matchId: matchIdSchema, joinSlug: z.string().nullish() }))
   .handler(async ({ data, context }) => {
-    const result = await getMatchSnapshot(
+    return readMatchPage(
       data.matchId,
       context.session?.user.id ?? null,
       data.joinSlug ?? null,
       context.actor,
     );
-    if (!result.ok) {
-      // Only the missing match is told apart, in the words its route turns
-      // into a 404. Anything else keeps its own status: a refusal reaches the
-      // page, and a failure, such as a map the match cannot be set up from,
-      // stays a 500.
-      throw result.error.code === "matchNotFound"
-        ? new UserFacingError(MATCH_NOT_FOUND)
-        : resultError(result.error);
-    }
-    return result.value;
   });
 
 export const createMatchFn = createServerFn({ method: "POST" })
@@ -146,7 +142,9 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
       throw new UserFacingError("factionId must reference a valid faction");
     }
 
-    const result = await mutateMatch(data.matchId, context.session.user, action);
+    const result = await mutateMatch(data.matchId, context.session.user, action, () =>
+      resolveActor(getRequest()),
+    );
     if (!result.ok) throw resultError(result.error);
     return result.value;
   });
@@ -160,7 +158,7 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
  */
 export const voidMatchFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ match: ["void"] })])
-  .validator(matchVoidRequestSchema)
+  .validator(refusingReasons(matchVoidRequestSchema))
   .handler(async ({ data, context }) => {
     const result = await voidMatch({
       matchId: data.matchId,
@@ -169,5 +167,24 @@ export const voidMatchFn = createServerFn({ method: "POST" })
       actor: context.actor,
     });
     if (!result.ok) throw resultError(result.error);
+    return result.value;
+  });
+
+/**
+ * Close an open lobby, for a name that should not be on the public list.
+ *
+ * `match:void` is the moderator's power over somebody else's match, and
+ * closing a lobby before anyone has played is the lesser use of it.
+ */
+export const closeLobbyFn = createServerFn({ method: "POST" })
+  .middleware([requirePermission({ match: ["void"] })])
+  .validator(refusingReasons(matchCloseRequestSchema))
+  .handler(async ({ data, context }) => {
+    const result = await closeLobby({
+      matchId: data.matchId,
+      reason: data.reason,
+      actor: context.actor,
+    });
+    if (!result.ok) throw closeLobbyRefusal(result.error);
     return result.value;
   });

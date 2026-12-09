@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyViewerVisibility, isOpenToWatch } from "./match_visibility.ts";
+import { actorFromRole } from "#/auth/actor.ts";
+import {
+  applyViewerVisibility,
+  CLOSED_LOBBY_NAME,
+  isOpenToWatch,
+  maskClosedLobby,
+  maskClosedLobbyFor,
+} from "./match_visibility.ts";
 import type { MatchParticipantSnapshot, MatchPhase, MatchSnapshot } from "./schemas.ts";
 
 const VIEWER = "player-one";
@@ -166,5 +173,40 @@ describe("isOpenToWatch", () => {
 
   it("keeps an invite-only match private", () => {
     expect(isOpenToWatch(pairing("active", { pool: null }))).toBe(false);
+  });
+});
+
+describe("a closed lobby's name", () => {
+  const closed = pairing("cancelled", { name: "a name to take down", pool: null });
+
+  it("is replaced on its page for visitors, players and the host", () => {
+    expect(maskClosedLobby(closed, null).name).toBe(CLOSED_LOBBY_NAME);
+    expect(maskClosedLobby(closed, actorFromRole(OPPONENT, "user")).name).toBe(CLOSED_LOBBY_NAME);
+  });
+
+  it("is kept for staff", () => {
+    expect(maskClosedLobby(closed, actorFromRole("staff", "moderator")).name).toBe(
+      "a name to take down",
+    );
+  });
+
+  it("is kept while the lobby is open, and for a canceled ranked pairing", () => {
+    expect(maskClosedLobby(pairing("lobby", { pool: null }), null).name).toBe("Ranked async");
+    expect(maskClosedLobby(pairing("cancelled"), null).name).toBe("Ranked async");
+  });
+
+  it("reads the actor only for a closed lobby, when the caller has not", async () => {
+    const staff = async () => actorFromRole("staff", "moderator");
+    const nobody = async () => null;
+    expect((await maskClosedLobbyFor(closed, nobody)).name).toBe(CLOSED_LOBBY_NAME);
+    expect((await maskClosedLobbyFor(closed, staff)).name).toBe("a name to take down");
+
+    let reads = 0;
+    const open = pairing("lobby", { pool: null });
+    await maskClosedLobbyFor(open, async () => {
+      reads += 1;
+      return null;
+    });
+    expect(reads).toBe(0);
   });
 });

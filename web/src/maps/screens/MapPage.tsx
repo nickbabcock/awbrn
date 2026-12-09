@@ -93,7 +93,14 @@ export function MapPage({ mapId }: { mapId: string }) {
             </Stack>
 
             <Stack gap={2} xstyle={styles.cta}>
-              {map.playerCount >= 2 ? (
+              {map.hiddenAt !== null ? (
+                <ProblemBanner
+                  description="Only staff see this page. Matches already on this map keep playing."
+                  status="warning"
+                  title="Hidden from the catalog"
+                />
+              ) : null}
+              {map.playerCount >= 2 && map.hiddenAt === null ? (
                 <RouterButton
                   label="New match"
                   search={{ map: map.mapId }}

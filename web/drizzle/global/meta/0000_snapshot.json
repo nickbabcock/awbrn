@@ -384,6 +384,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "hiddenAt": {
+          "name": "hiddenAt",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "createdAt": {
           "name": "createdAt",
           "type": "integer",
@@ -1056,7 +1063,7 @@
       "checkConstraints": {
         "moderation_actions_action_vocabulary": {
           "name": "moderation_actions_action_vocabulary",
-          "value": "\"moderation_actions\".\"action\" in ('map.rank', 'map.retag', 'match.void', 'user.ban', 'user.unban', 'user.set-role')"
+          "value": "\"moderation_actions\".\"action\" in ('map.rank', 'map.retag', 'map.hide', 'map.unhide', 'match.void', 'match.close', 'user.ban', 'user.unban', 'user.set-role')"
         },
         "moderation_actions_subject_vocabulary": {
           "name": "moderation_actions_subject_vocabulary",

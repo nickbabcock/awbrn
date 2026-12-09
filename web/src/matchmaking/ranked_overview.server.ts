@@ -21,6 +21,7 @@ import {
   seeks,
   user,
 } from "#/db/global.ts";
+import { publicMapName } from "#/maps/hidden_map.ts";
 import type { MatchPhase, RankedPool } from "#/matches/schemas.ts";
 import { rankedPools } from "#/matches/schemas.ts";
 import {
@@ -115,7 +116,7 @@ export async function rankedOverview(userId: string, now = new Date()): Promise<
         deadlineAt: pairings.deadlineAt,
         // D1 returns one object per row, keyed by column name, so the two
         // `name` columns need distinct names or the later one wins.
-        mapName: sql<string>`${maps.name}`.as("mapName"),
+        mapName: sql<string>`${publicMapName()}`.as("mapName"),
         opponentName: sql<string | null>`${opponent.name}`.as("opponentName"),
       })
       .from(matches)

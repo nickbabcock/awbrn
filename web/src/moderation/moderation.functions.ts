@@ -4,13 +4,25 @@ import { z } from "zod";
 import { getAuth } from "#/auth/auth.server.ts";
 import { requirePermission } from "#/auth/permission.middleware.ts";
 import { userRoleUpdateSchema } from "#/auth/schemas.ts";
+import { MODERATION_CONSOLE_PERMISSIONS } from "./console_access.ts";
 import {
+  findPlayersForModeration,
   listModerationActions,
   logModeration,
+  readPlayerForModeration,
   requireMayGrant,
   requireOutranks,
 } from "./moderation.server.ts";
-import { moderationLogRequestSchema, moderationReasonSchema } from "./schemas.ts";
+import {
+  MODERATION_LOG_PAGE_SIZE,
+  type ModerationLogPage,
+  moderationLogRequestSchema,
+  moderationPlayerLookupSchema,
+  moderationPlayerRequestSchema,
+  moderationReasonSchema,
+  publicModerationReasonSchema,
+  refusingReasons,
+} from "./schemas.ts";
 
 /**
  * The part of the admin plugin this module calls.
@@ -32,11 +44,36 @@ function adminApi(): AdminApi {
   return getAuth().api as unknown as AdminApi;
 }
 
-/** Read the log, newest first, narrowed to a subject or to an actor. */
+/**
+ * Read a page of the log, newest first, narrowed to a subject or to an actor.
+ * One row past the page is read to learn whether older rows remain.
+ */
 export const listModerationActionsFn = createServerFn({ method: "GET" })
   .middleware([requirePermission({ moderation: ["read-log"] })])
   .validator(moderationLogRequestSchema)
-  .handler(async ({ data }) => ({ actions: await listModerationActions(data) }));
+  .handler(async ({ data }): Promise<ModerationLogPage> => {
+    const limit = data.limit ?? MODERATION_LOG_PAGE_SIZE;
+    const rows = await listModerationActions({ ...data, limit: limit + 1 });
+    return { actions: rows.slice(0, limit), hasOlder: rows.length > limit };
+  });
+
+/** Look a player up by id or by name, for the moderation console. */
+export const findPlayersForModerationFn = createServerFn({ method: "GET" })
+  .middleware([requirePermission(MODERATION_CONSOLE_PERMISSIONS)])
+  .validator(moderationPlayerLookupSchema)
+  .handler(async ({ data, context }) => ({
+    players: await findPlayersForModeration(context.actor, data.query),
+  }));
+
+/** One player, with the maps and open lobbies a moderator may take down. */
+export const getPlayerForModerationFn = createServerFn({ method: "GET" })
+  .middleware([requirePermission(MODERATION_CONSOLE_PERMISSIONS)])
+  .validator(moderationPlayerRequestSchema)
+  .handler(async ({ data, context }) => {
+    const detail = await readPlayerForModeration(context.actor, data.userId);
+    if (!detail) throw new Response("User not found", { status: 404 });
+    return detail;
+  });
 
 /**
  * Give a user a role.
@@ -51,7 +88,7 @@ export const listModerationActionsFn = createServerFn({ method: "GET" })
  */
 export const setUserRoleFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["set-role"] })])
-  .validator(userRoleUpdateSchema)
+  .validator(refusingReasons(userRoleUpdateSchema))
   .handler(async ({ data, context }) => {
     requireMayGrant(context.actor, data.role);
     await requireOutranks(context.actor, data.userId);
@@ -73,7 +110,7 @@ export const setUserRoleFn = createServerFn({ method: "POST" })
 export const banUserRequestSchema = z.object({
   userId: z.string().min(1),
   /** What the user is told when they are turned away. */
-  publicReason: z.string().trim().min(3).max(200),
+  publicReason: publicModerationReasonSchema,
   /** Why the moderator acted, for the record. */
   reason: moderationReasonSchema,
   /** Seconds the ban holds. Left out, it does not expire. */
@@ -82,7 +119,7 @@ export const banUserRequestSchema = z.object({
 
 export const banUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
-  .validator(banUserRequestSchema)
+  .validator(refusingReasons(banUserRequestSchema))
   .handler(async ({ data, context }) => {
     await requireOutranks(context.actor, data.userId);
     await adminApi().banUser({
@@ -106,7 +143,9 @@ export const banUserFn = createServerFn({ method: "POST" })
 
 export const unbanUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
-  .validator(z.object({ userId: z.string().min(1), reason: moderationReasonSchema }))
+  .validator(
+    refusingReasons(z.object({ userId: z.string().min(1), reason: moderationReasonSchema })),
+  )
   .handler(async ({ data, context }) => {
     await requireOutranks(context.actor, data.userId);
     await adminApi().unbanUser({

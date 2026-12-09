@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ROLE_NAMES } from "./access.ts";
+import { moderationReasonSchema } from "#/moderation/schemas.ts";
 
 export const authSignInSchema = z.object({
   email: z.string().email(),
@@ -27,7 +28,7 @@ export type UserRole = z.infer<typeof userRoleSchema>;
 export const userRoleUpdateSchema = z.object({
   userId: z.string().min(1),
   role: userRoleSchema,
-  reason: z.string().trim().min(3).max(500),
+  reason: moderationReasonSchema,
 });
 
 export type UserRoleUpdate = z.infer<typeof userRoleUpdateSchema>;

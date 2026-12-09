@@ -326,7 +326,8 @@ export async function runMatchmakingPass(
       SELECT rm.mapId, rm.revision
       FROM ranked_maps rm
       JOIN map_revisions mr ON mr.mapId = rm.mapId AND mr.revision = rm.revision
-      WHERE rm.pool = ? AND rm.season = ? AND mr.playerCount = 2
+      JOIN maps m ON m.id = rm.mapId
+      WHERE rm.pool = ? AND rm.season = ? AND mr.playerCount = 2 AND m.hiddenAt IS NULL
       ORDER BY rm.mapId
       LIMIT 100
     `)
@@ -378,6 +379,9 @@ export async function runMatchmakingPass(
             JOIN matches active ON active.id = p.matchId
             WHERE p.pool = ? AND p.userOneId = ? AND p.userTwoId = ?
               AND active.phase IN ('pending', 'starting', 'active')
+          ) AND EXISTS (
+            -- A moderator can hide the map after the pass read the pool.
+            SELECT 1 FROM maps WHERE id = ? AND hiddenAt IS NULL
           )
         `)
         .bind(
@@ -400,6 +404,7 @@ export async function runMatchmakingPass(
           pool,
           canonical[0]!.userId,
           canonical[1]!.userId,
+          map.mapId,
         ),
       ...pair.map((candidate, slotIndex) =>
         database

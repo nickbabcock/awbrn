@@ -16,15 +16,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authKeys } from "#/auth/auth.keys.ts";
+import { forgetViewerQueries } from "#/auth/forget_viewer.ts";
+import { viewerActor } from "#/auth/actor.ts";
 import { authClient } from "#/auth/client.ts";
 import type { Session } from "#/auth/session.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
+import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import { playerKeys } from "#/players/players.keys.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { IconChevronDown, IconPerson } from "#/ui/icons.tsx";
+import { IconChevronDown, IconFlag, IconPerson } from "#/ui/icons.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
@@ -56,10 +59,8 @@ export function AccountMenu({ session }: { session: Session }) {
       queryClient.removeQueries({ queryKey: rankedKeys.all });
       queryClient.removeQueries({ queryKey: matchKeys.completed() });
       queryClient.removeQueries({ queryKey: playerKeys.all });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: authKeys.all }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.details() }),
-      ]);
+      forgetViewerQueries(queryClient);
+      await queryClient.invalidateQueries({ queryKey: authKeys.all });
       setIsOpen(false);
       // Drop loads cached while signed in, but do not reload this page: a
       // members-only page would redirect to /auth and show the form first.
@@ -86,6 +87,13 @@ export function AccountMenu({ session }: { session: Session }) {
         <Icon icon={IconPerson} size="sm" xstyle={styles.itemIcon} />
         Profile
       </Link>
+      {/* Staff only. The console checks the role again, on the server. */}
+      {mayOpenModerationConsole(viewerActor(session)) ? (
+        <Link onClick={() => setIsOpen(false)} to="/moderation" {...stylex.props(styles.item)}>
+          <Icon icon={IconFlag} size="sm" xstyle={styles.itemIcon} />
+          Moderation
+        </Link>
+      ) : null}
       <PushToggle isSignedIn />
       <Divider />
       {signOutError ? (

@@ -1,5 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { actorMiddleware, requirePermission } from "#/auth/permission.middleware.ts";
+import {
+  actorMiddleware,
+  optionalActorMiddleware,
+  requirePermission,
+} from "#/auth/permission.middleware.ts";
 import { z } from "zod";
 import {
   awbwMapImportRequestSchema,
@@ -8,6 +12,7 @@ import {
   mapRankUpdateSchema,
   mapRefSchema,
   mapTagsUpdateSchema,
+  mapVisibilityUpdateSchema,
   parseMapSaveRequest,
 } from "./schemas.ts";
 import {
@@ -19,10 +24,12 @@ import {
   mapQuotaNotice,
   mapSlotFactionIds,
   saveEditedMap,
+  setMapHidden,
   setMapRevisionRank,
   setMapTags,
 } from "./maps.server.ts";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
+import { refusingReasons } from "#/moderation/schemas.ts";
 
 /**
  * One map revision, with the faction each of its seats starts with.
@@ -55,14 +62,15 @@ export const getMapCatalogEntryFn = createServerFn({ method: "GET" })
  * One map at the revision the board is listing, which is what a map's own
  * page is drawn from.
  *
- * Nothing about the viewer is read here, so the answer is the same for
- * everybody and caches that way. What a viewer may do to the map is decided
- * on the screen by `mapTagGrant` and `mapRankGrant`, from the author this
- * entry already carries.
+ * The viewer is read for one question only: a hidden map is found for a
+ * moderator, who may put it back, and for nobody else. What a viewer may do
+ * to a listed map is decided on the screen by `mapTagGrant` and
+ * `mapRankGrant`, from the author this entry already carries.
  */
 export const getMapFn = createServerFn({ method: "GET" })
+  .middleware([optionalActorMiddleware])
   .validator(z.object({ mapId: mapIdSchema }))
-  .handler(async ({ data }) => findCurrentCatalogEntry(data.mapId));
+  .handler(async ({ data, context }) => findCurrentCatalogEntry(data.mapId, context.actor));
 
 export const listMapsFn = createServerFn({ method: "GET" })
   .validator(mapCatalogRequestSchema)
@@ -95,7 +103,7 @@ export const importAwbwMapFn = createServerFn({ method: "POST" })
  */
 export const setMapRankFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ map: ["rank"] })])
-  .validator(mapRankUpdateSchema)
+  .validator(refusingReasons(mapRankUpdateSchema))
   .handler(async ({ data, context }) => {
     await setMapRevisionRank(data.map, data.rank, {
       actor: context.actor,
@@ -103,6 +111,24 @@ export const setMapRankFn = createServerFn({ method: "POST" })
     });
     return { rank: data.rank };
   });
+
+/**
+ * Take a map out of the catalog, or put it back.
+ *
+ * `map:edit-any` is the moderator's reach past ownership, and hiding a map is
+ * that reach. `setMapHidden` asks again where the write is.
+ */
+export const setMapHiddenFn = createServerFn({ method: "POST" })
+  .middleware([requirePermission({ map: ["edit-any"] })])
+  .validator(refusingReasons(mapVisibilityUpdateSchema))
+  .handler(async ({ data, context }) =>
+    setMapHidden({
+      mapId: data.mapId,
+      hidden: data.hidden,
+      actor: context.actor,
+      reason: data.reason,
+    }),
+  );
 
 /**
  * Replace every tag on a map.
@@ -113,7 +139,7 @@ export const setMapRankFn = createServerFn({ method: "POST" })
  */
 export const setMapTagsFn = createServerFn({ method: "POST" })
   .middleware([actorMiddleware])
-  .validator(mapTagsUpdateSchema)
+  .validator(refusingReasons(mapTagsUpdateSchema))
   .handler(async ({ data, context }) => {
     return {
       tags: await setMapTags({

@@ -41,8 +41,9 @@ import {
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import { getFactionById } from "#/factions.ts";
 import { findCatalogEntry, loadMapRevision, mapSlotFactionIds } from "#/maps/maps.server.ts";
-import { err, ok, type MatchResult } from "./match_protocol";
-import { generateMatchId } from "./match_id";
+import { err, ok, type MatchFailure, type MatchResult } from "./match_protocol";
+import { resultError, UserFacingError } from "#/user_facing_error.ts";
+import { generateMatchId, MATCH_NOT_FOUND } from "./match_id";
 import { getMatchStub } from "./match_service";
 import { banDraft, canonicalBans, leavesACo, ownBans, seatBans, seatListsFor } from "./co_bans";
 import { moveSeat, teamsProblem } from "./teams";
@@ -77,9 +78,15 @@ import {
   ratingUpdates,
   user,
 } from "#/db/global.ts";
+import { publicMapName } from "#/maps/hidden_map.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
-import { applyViewerVisibility, canViewMatch } from "./match_visibility.ts";
+import {
+  applyViewerVisibility,
+  canViewMatch,
+  maskClosedLobby,
+  maskClosedLobbyFor,
+} from "./match_visibility.ts";
 import { LOBBY_QUOTA, LOBBY_QUOTA_REFUSAL } from "#/content_quotas.ts";
 
 const db = drizzle(env.DB, {
@@ -163,6 +170,10 @@ export async function createMatch(
   const catalogEntry = await findCatalogEntry(mapRef);
   if (!catalogEntry) {
     return err("invalidMap", "the selected map is not in the catalog", 400);
+  }
+  // A hidden map keeps the matches already played on it, and gets no more.
+  if (catalogEntry.hiddenAt !== null) {
+    return err("invalidMap", "a moderator took the selected map out of the catalog", 400);
   }
 
   try {
@@ -287,16 +298,34 @@ export async function createMatch(
         ),
       );
 
+      // A moderator can hide the map while this request loads it, after the
+      // check above. Asked again in the batch, the lobby is taken back with
+      // its seats if the map is hidden by the time it lands.
+      const onHiddenMap = db.delete(matches).where(
+        and(
+          eq(matches.id, matchId),
+          exists(
+            db
+              .select({ id: maps.id })
+              .from(maps)
+              .where(and(eq(maps.id, mapRef.mapId), isNotNull(maps.hiddenAt))),
+          ),
+        ),
+      );
+
       // The match and its seats land together. A seat write that failed on its
       // own would leave a lobby short of the opponents it was created with.
       const results = seatInsert
-        ? await db.batch([matchInsert, seatInsert, overQuota])
-        : await db.batch([matchInsert, overQuota]);
+        ? await db.batch([matchInsert, seatInsert, overQuota, onHiddenMap])
+        : await db.batch([matchInsert, overQuota, onHiddenMap]);
 
-      // D1 counts the seats the delete takes with it, so any change at all is
+      // D1 counts the seats a delete takes with it, so any change at all is
       // the lobby taken back.
-      if (results[results.length - 1]!.meta.changes > 0) {
+      if (results[results.length - 2]!.meta.changes > 0) {
         return err("lobbyLimit", LOBBY_QUOTA_REFUSAL, 409);
+      }
+      if (results[results.length - 1]!.meta.changes > 0) {
+        return err("invalidMap", "a moderator took the selected map out of the catalog", 400);
       }
       if (results[0].meta.changes === 1) {
         return ok({ matchId, joinSlug });
@@ -334,6 +363,29 @@ export async function getMatchSnapshot(
   }
 
   return ok(applyViewerVisibility(snapshot.value, viewerUserId));
+}
+
+/**
+ * A match as its page reads it, which is what `getMatchFn` answers.
+ *
+ * Only the missing match is told apart, in the words its route turns into a
+ * 404. Anything else keeps its own status: a refusal reaches the page, and a
+ * failure, such as a map the match cannot be set up from, stays a 500. A
+ * lobby a moderator closed comes back without its name.
+ */
+export async function readMatchPage(
+  matchId: string,
+  viewerUserId: string | null,
+  joinSlug: string | null,
+  viewer: Actor | null,
+): Promise<MatchSnapshot> {
+  const result = await getMatchSnapshot(matchId, viewerUserId, joinSlug, viewer);
+  if (!result.ok) {
+    throw result.error.code === "matchNotFound"
+      ? new UserFacingError(MATCH_NOT_FOUND)
+      : resultError(result.error);
+  }
+  return maskClosedLobby(result.value, viewer);
 }
 
 export interface VoidMatchInput {
@@ -422,6 +474,100 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
   }
 
   return ok({ voidedAt: now.toISOString() });
+}
+
+export interface CloseLobbyInput {
+  matchId: string;
+  /** Why the moderator acted. Kept in the log and never shown to the players. */
+  reason: string;
+  actor: Actor;
+}
+
+/**
+ * What `closeLobbyFn` throws for a lobby it did not close.
+ *
+ * A refusal goes back as a Response, as the other moderation acts' do, so
+ * the console reads its status: a 404 or 409 says the lobby was already
+ * gone or past open, which a ban's sweep counts as already closed. A 5xx is
+ * the server's own failure, kept off the page.
+ */
+export function closeLobbyRefusal(error: MatchFailure["error"]): Response | Error {
+  return error.httpStatus < 500
+    ? new Response(error.message, { status: error.httpStatus })
+    : resultError(error);
+}
+
+/**
+ * Close an open lobby: it leaves the public list and nobody can join, ready
+ * or start it.
+ *
+ * Closing is the moderator's answer to a lobby whose name should not be on a
+ * public page. It cancels rather than deletes, so the seats and the record
+ * stay, and the lobby's page says it was closed.
+ *
+ * The record and the change are one batch, and both turn on the lobby still
+ * being open, so a lobby that fills and starts while the moderator is typing
+ * is neither closed nor logged as closed.
+ */
+export async function closeLobby(
+  input: CloseLobbyInput,
+): Promise<MatchResult<{ closedAt: string }>> {
+  // The role is asked here as well as in the server function, so a caller
+  // that reaches this without the middleware is refused all the same.
+  if (!input.actor.can({ match: ["void"] })) {
+    return err("forbidden", "only a moderator closes a lobby", 403);
+  }
+
+  const row = await db
+    .select({ phase: matches.phase })
+    .from(matches)
+    .where(eq(matches.id, input.matchId))
+    .get();
+  if (!row) {
+    return err("matchNotFound", "match not found", 404);
+  }
+  if (row.phase !== PUBLIC_MATCH_PHASE) {
+    return err("matchNotLobby", "only an open lobby can be closed", 409);
+  }
+
+  const now = new Date();
+  const seconds = Math.floor(now.getTime() / 1000);
+  const entry = moderationEntry({
+    actor: input.actor,
+    action: "match.close",
+    subjectType: "match",
+    subjectId: input.matchId,
+    reason: input.reason,
+    now,
+  });
+  const [, closed] = await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO moderation_actions
+        (id, actorUserId, action, subjectType, subjectId, reason, details, createdAt)
+      SELECT ?, ?, ?, ?, ?, ?, NULL, ?
+      WHERE EXISTS (SELECT 1 FROM matches WHERE id = ? AND phase = ?)
+    `).bind(
+      entry.id,
+      entry.actorUserId,
+      entry.action,
+      entry.subjectType,
+      entry.subjectId,
+      entry.reason,
+      seconds,
+      input.matchId,
+      PUBLIC_MATCH_PHASE,
+    ),
+    env.DB.prepare(`
+      UPDATE matches
+      SET phase = 'cancelled', completedAt = ?, updatedAt = ?
+      WHERE id = ? AND phase = ?
+    `).bind(seconds, seconds, input.matchId, PUBLIC_MATCH_PHASE),
+  ]);
+  if (closed?.meta.changes !== 1) {
+    return err("matchNotLobby", "only an open lobby can be closed", 409);
+  }
+
+  return ok({ closedAt: now.toISOString() });
 }
 
 export async function listMatches(
@@ -657,10 +803,17 @@ export async function listCompletedMatches(
   });
 }
 
+/**
+ * Change a lobby seat, then answer with the match as the viewer reads it.
+ *
+ * `readActor` is asked only when a moderator closed the lobby before the
+ * answer was read, to keep its name for staff. Left out, the name is masked.
+ */
 export async function mutateMatch(
   matchId: string,
   viewer: MatchViewer,
   action: MatchMutationRequest,
+  readActor: () => Promise<Actor | null> = async () => null,
 ): Promise<MatchResult<MatchMutationResponse>> {
   const finalized = await finalizeStartingMatchIfNeeded(matchId);
   if (!finalized.ok) {
@@ -721,7 +874,7 @@ export async function mutateMatch(
     return snapshot;
   }
 
-  return ok({ match: snapshot.value });
+  return ok({ match: await maskClosedLobbyFor(snapshot.value, readActor) });
 }
 
 async function insertParticipant(
@@ -1471,7 +1624,7 @@ async function queryMatchHistoryRows(matchIds: string[]) {
       name: matches.name,
       mapId: matches.mapId,
       mapRevision: matches.mapRevision,
-      mapName: maps.name,
+      mapName: publicMapName(),
       awbwMapId: mapSources.sourceMapId,
       isPrivate: matches.isPrivate,
       settings: matches.settings,
