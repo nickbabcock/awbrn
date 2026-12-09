@@ -1,19 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { env } from "cloudflare:workers";
-import { matchIdSchema } from "#/matches/match_id.ts";
-import { getMatchReplayResponse, isMatchReplayDownload } from "#/matches/replay_archive.ts";
+import { serveMatchReplay } from "#/matches/replay_access.server.ts";
 
+// The id is checked in the handler, not by a param parser: a parser that
+// throws turns a malformed id into a server error instead of not found.
 export const Route = createFileRoute("/replays/{$matchId}.json")({
-  params: {
-    parse: ({ matchId }) => ({ matchId: matchIdSchema.parse(matchId) }),
-    stringify: ({ matchId }) => ({ matchId }),
-  },
   server: {
     handlers: {
-      GET: ({ params, request }) =>
-        getMatchReplayResponse(env.CONTENT, params.matchId, {
-          asAttachment: isMatchReplayDownload(new URL(request.url)),
-        }),
+      GET: ({ params, request }) => serveMatchReplay(request, params.matchId),
     },
   },
 });

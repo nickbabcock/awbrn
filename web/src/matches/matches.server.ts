@@ -84,6 +84,7 @@ import { moderationEntry } from "#/moderation/moderation.server.ts";
 import {
   applyViewerVisibility,
   canViewMatch,
+  type MatchReadAccess,
   maskClosedLobby,
   maskClosedLobbyFor,
 } from "./match_visibility.ts";
@@ -386,6 +387,36 @@ export async function readMatchPage(
       : resultError(result.error);
   }
   return maskClosedLobby(result.value, viewer);
+}
+
+/**
+ * Only what decides who may read a match, for a request that serves something
+ * of it other than the snapshot: its archive. Null when there is no match.
+ */
+export async function getMatchReadAccess(matchId: string): Promise<MatchReadAccess | null> {
+  const [row, participants] = await Promise.all([
+    db
+      .select({
+        isPrivate: matches.isPrivate,
+        phase: matches.phase,
+        pool: matches.pool,
+        creatorUserId: matches.creatorUserId,
+        joinSlug: matches.joinSlug,
+      })
+      .from(matches)
+      .where(eq(matches.id, matchId))
+      .get(),
+    db
+      .select({ userId: matchParticipants.userId })
+      .from(matchParticipants)
+      .where(eq(matchParticipants.matchId, matchId))
+      .all(),
+  ]);
+  if (!row) {
+    return null;
+  }
+
+  return { ...row, pool: row.pool ?? null, joinSlug: row.joinSlug ?? null, participants };
 }
 
 export interface VoidMatchInput {

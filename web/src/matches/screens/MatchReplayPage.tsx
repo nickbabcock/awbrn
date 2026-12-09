@@ -72,14 +72,15 @@ export function MatchReplayPage({
     [match.participants, userId],
   );
 
-  // The archive is immutable and served with a year's cache, so it is fetched
-  // once for the life of the page and never revalidated.
+  // The archive never changes once written, so it is fetched once for the
+  // life of the page. A private match's is read with the slug the page was
+  // opened with, as the page itself was.
   useEffect(() => {
     let canceled = false;
 
     setLoadError(null);
     setOutline(null);
-    void fetchMatchReplayBytes(matchId)
+    void fetchMatchReplayBytes(matchId, joinSlug)
       .then((bytes) => {
         if (canceled) return undefined;
         // The outline is read beside the engine, so the day ticks and the log
@@ -109,7 +110,7 @@ export function MatchReplayPage({
     return () => {
       canceled = true;
     };
-  }, [attempt, matchId, runner]);
+  }, [attempt, joinSlug, matchId, runner]);
 
   const views: ArmyView[] = armies.map((army) => ({
     army,
@@ -131,7 +132,7 @@ export function MatchReplayPage({
     <ReplayScreen
       archiveKey={
         <InkIconKey
-          href={matchReplayDownloadPath(matchId)}
+          href={matchReplayDownloadPath(matchId, joinSlug)}
           icon={IconDownload}
           label="Download the replay archive"
         />
