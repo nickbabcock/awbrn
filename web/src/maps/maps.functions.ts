@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import {
   actorMiddleware,
   optionalActorMiddleware,
@@ -91,7 +92,7 @@ export const importAwbwMapFn = createServerFn({ method: "POST" })
       rateLimitBindings().IMPORT_MAP_RATE_LIMITER,
       `user:${context.actor.userId}`,
     );
-    return importAwbwMapToCatalog(data.sourceMapId);
+    return importAwbwMapToCatalog(data.sourceMapId, getRequest());
   });
 
 /**

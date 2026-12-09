@@ -38,6 +38,8 @@ interface AwbwMapSummary {
 /** The AWBW map an archive was played on: its name and size. */
 async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
   const response = await fetch(`/api/awbw/map/${mapId}`);
+  // A busy gateway is worth asking again; the query's retries do that.
+  if (response.status === 503) throw new Error("AWBW is busy");
   if (!response.ok) return null;
   const payload = (await response.json()) as {
     Name?: string;
