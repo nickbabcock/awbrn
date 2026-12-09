@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   base64UrlDecode,
   base64UrlEncode,
+  checkVapidKeys,
   encryptPushPayload,
+  hasPushSubscriptionKeys,
+  isPushServiceEndpoint,
+  MAX_PUSH_PLAINTEXT_BYTES,
+  sendWebPush,
+  UnusableSubscriptionError,
   vapidAuthorization,
 } from "./web_push.ts";
 
@@ -172,6 +178,166 @@ describe("encryptPushPayload", () => {
       /too large/,
     );
   });
+
+  it("fits a payload of exactly the largest size into the 4096 bytes a service takes", async () => {
+    const agent = await createUserAgentKeys();
+
+    const body = await encryptPushPayload(
+      agent.subscription,
+      new Uint8Array(MAX_PUSH_PLAINTEXT_BYTES),
+    );
+
+    expect(body.length).toBe(4096);
+    await expect(
+      encryptPushPayload(agent.subscription, new Uint8Array(MAX_PUSH_PLAINTEXT_BYTES + 1)),
+    ).rejects.toThrow(/too large/);
+  });
+
+  it("blames the subscription for keys that are not a point on the curve", async () => {
+    const agent = await createUserAgentKeys();
+    // The right length and the right prefix, but not a point on P-256.
+    const offCurve = new Uint8Array(65).fill(0xff);
+    offCurve[0] = 0x04;
+
+    await expect(
+      encryptPushPayload(
+        { ...agent.subscription, p256dh: base64UrlEncode(offCurve) },
+        Uint8Array.of(1),
+      ),
+    ).rejects.toBeInstanceOf(UnusableSubscriptionError);
+    await expect(
+      encryptPushPayload({ ...agent.subscription, auth: "c2hvcnQ" }, Uint8Array.of(1)),
+    ).rejects.toBeInstanceOf(UnusableSubscriptionError);
+  });
+});
+
+describe("isPushServiceEndpoint", () => {
+  it("takes the endpoints the browsers' push services hand out", () => {
+    for (const endpoint of [
+      "https://fcm.googleapis.com/fcm/send/dQw4w9WgXcQ:APA91bE",
+      "https://fcm.googleapis.com/wp/dQw4w9WgXcQ",
+      "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABk",
+      "https://web.push.apple.com/QGuQyavXutnMH9lF",
+      "https://wns2-by3p.notify.windows.com/w/?token=BQYAAAD",
+      "https://fcm.googleapis.com:443/fcm/send/abc",
+    ]) {
+      expect(isPushServiceEndpoint(endpoint), endpoint).toBe(true);
+    }
+  });
+
+  it("refuses anywhere else a page might point the site at", () => {
+    for (const endpoint of [
+      "https://victim.example/anything",
+      "http://fcm.googleapis.com/fcm/send/abc",
+      "https://fcm.googleapis.com:8443/fcm/send/abc",
+      "https://user:pass@fcm.googleapis.com/fcm/send/abc",
+      // A look-alike host under someone else's domain.
+      "https://fcm.googleapis.com.victim.example/fcm/send/abc",
+      "https://evilpush.apple.com/abc",
+      "https://notify.windows.com.victim.example/w/",
+      // The domain alone is not one of the service's hosts.
+      "https://push.apple.com/abc",
+      "https://android.googleapis.com/gcm/send/abc",
+      "https://127.0.0.1/abc",
+      "not a url",
+    ]) {
+      expect(isPushServiceEndpoint(endpoint), endpoint).toBe(false);
+    }
+  });
+});
+
+describe("hasPushSubscriptionKeys", () => {
+  it("takes a browser's key and secret and refuses other shapes", async () => {
+    const agent = await createUserAgentKeys();
+    expect(hasPushSubscriptionKeys(agent.subscription)).toBe(true);
+
+    // A compressed point, a secret one byte short, and text that is not base64url.
+    const compressed = Uint8Array.of(0x02, ...agent.publicKey.slice(1, 33));
+    expect(
+      hasPushSubscriptionKeys({ ...agent.subscription, p256dh: base64UrlEncode(compressed) }),
+    ).toBe(false);
+    expect(
+      hasPushSubscriptionKeys({
+        ...agent.subscription,
+        auth: base64UrlEncode(agent.auth.slice(1)),
+      }),
+    ).toBe(false);
+    expect(hasPushSubscriptionKeys({ ...agent.subscription, auth: "!!!!" })).toBe(false);
+  });
+});
+
+describe("sendWebPush", () => {
+  const keys = {
+    publicKey:
+      "BN-xxXsX4H7ZKs7eaM9FolY_usx0VtpdFGB9LEcGX75L-vgSt4nn75A5syoL1Dccx90A9_Y7Ocq0FuXsF54bguI",
+    privateKey: "h44BRwsnOowZg7S4mIzhMVjZBuX4ImmVstH5bbtt8ng",
+    subject: "mailto:test@example.com",
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends nothing to a host that is not a push service and reports the row gone", async () => {
+    const agent = await createUserAgentKeys();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await sendWebPush(
+      { endpoint: "https://victim.example/hook", ...agent.subscription },
+      { hello: "world" },
+      keys,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result).toEqual({ ok: false, status: 0, isGone: true });
+    // Why it went is logged, by host alone: the path is the browser's token.
+    expect(warn).toHaveBeenCalledOnce();
+    expect(String(warn.mock.calls[0]![0])).toContain("victim.example");
+    expect(String(warn.mock.calls[0]![0])).not.toContain("/hook");
+  });
+
+  it("reports a subscription whose keys cannot be encrypted to as gone", async () => {
+    const agent = await createUserAgentKeys();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const result = await sendWebPush(
+      { endpoint: "https://fcm.googleapis.com/fcm/send/abc", ...agent.subscription, auth: "AA" },
+      { hello: "world" },
+      keys,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.isGone).toBe(true);
+  });
+
+  it("reports a push service it cannot reach as a failure worth retrying", async () => {
+    const agent = await createUserAgentKeys();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network down"));
+
+    const result = await sendWebPush(
+      { endpoint: "https://fcm.googleapis.com/fcm/send/abc", ...agent.subscription },
+      { hello: "world" },
+      keys,
+    );
+
+    expect(result).toEqual({ ok: false, status: 0, isGone: false });
+  });
+
+  it("throws, rather than blaming the subscription, for a message too large to send", async () => {
+    const agent = await createUserAgentKeys();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      sendWebPush(
+        { endpoint: "https://fcm.googleapis.com/fcm/send/abc", ...agent.subscription },
+        { body: "x".repeat(MAX_PUSH_PLAINTEXT_BYTES) },
+        keys,
+      ),
+    ).rejects.toThrow(/too large/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe("vapidAuthorization", () => {
@@ -213,5 +379,42 @@ describe("vapidAuthorization", () => {
     expect(claims.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
     // Push services refuse anything more than a day out.
     expect(claims.exp).toBeLessThan(Math.floor(Date.now() / 1000) + 24 * 60 * 60);
+  });
+});
+
+describe("checkVapidKeys", () => {
+  async function vapidPair() {
+    const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    return {
+      publicKey: base64UrlEncode(
+        new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+      ),
+      privateKey: (await crypto.subtle.exportKey("jwk", pair.privateKey)).d!,
+      subject: "mailto:nobody@example.com",
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("takes a key pair that signs for its own public half", async () => {
+    await expect(checkVapidKeys(await vapidPair())).resolves.toBe(true);
+  });
+
+  it("refuses a private key that is not the public key's partner, or not a key, and says so once", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const keys = await vapidPair();
+    const other = await vapidPair();
+    const mismatched = { ...keys, privateKey: other.privateKey };
+
+    await expect(checkVapidKeys(mismatched)).resolves.toBe(false);
+    await expect(checkVapidKeys(mismatched)).resolves.toBe(false);
+    expect(error).toHaveBeenCalledOnce();
+
+    await expect(checkVapidKeys({ ...keys, privateKey: "not-a-key" })).resolves.toBe(false);
   });
 });

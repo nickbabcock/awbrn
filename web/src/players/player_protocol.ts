@@ -96,6 +96,50 @@ export function parsePlayerClientMessage(raw: unknown): PlayerClientMessage | nu
   return null;
 }
 
+/**
+ * The most of a match's name a notification shows, in characters as a reader
+ * counts them.
+ *
+ * A name is whatever the match's host typed, and the whole message has to fit
+ * in the one encrypted record a push service accepts (about 4 KB). Clamping
+ * each name is what makes that hold for any names at all: three of these,
+ * even with every character escaped six bytes wide in JSON, stay far inside it.
+ */
+export const PUSH_DIGEST_NAME_MAX = 60;
+
+/**
+ * How much of a name is looked at, in UTF-16 units: room for one more code
+ * point than the limit. Everything kept comes from here, which is what bounds
+ * the clamped name whatever the name is made of.
+ */
+const DIGEST_NAME_HEAD_UNITS = (PUSH_DIGEST_NAME_MAX + 1) * 2;
+
+let graphemes: Intl.Segmenter | undefined;
+
+/** The characters of a string as a reader counts them, or its code points without ICU. */
+function splitCharacters(value: string): string[] {
+  if (typeof Intl.Segmenter !== "function") {
+    return Array.from(value);
+  }
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(graphemes.segment(value), (part) => part.segment);
+}
+
+function clampDigestName(name: string): string {
+  // Characters as a reader sees them, so a cut never splits a surrogate pair,
+  // a flag, a joined emoji, or a letter from its accent.
+  const head = name.slice(0, DIGEST_NAME_HEAD_UNITS);
+  const characters = splitCharacters(head);
+  const isWhole = head.length === name.length;
+  if (isWhole && characters.length <= PUSH_DIGEST_NAME_MAX) {
+    return name;
+  }
+  // The head's last character may have been cut by the slice, so it is only
+  // kept when the slice took the whole name.
+  const kept = Math.min(PUSH_DIGEST_NAME_MAX - 1, characters.length - (isWhole ? 0 : 1));
+  return `${characters.slice(0, kept).join("").trimEnd()}…`;
+}
+
 /** One match a player has been left to play. */
 export interface WaitingMatch {
   matchId: string;
@@ -111,7 +155,7 @@ export interface WaitingMatch {
  */
 export function buildTurnDigest(waiting: WaitingMatch[]): PushDigestPayload {
   const named = waiting.slice(0, PUSH_DIGEST_LIMIT);
-  const names = named.map((match) => match.matchName);
+  const names = named.map((match) => clampDigestName(match.matchName));
   const remaining = waiting.length - named.length;
 
   return {

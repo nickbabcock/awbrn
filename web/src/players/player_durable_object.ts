@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import migrations from "../../drizzle/player/migrations";
 import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
+  checkVapidKeys,
   readVapidKeys,
   sendWebPush,
   type PushSubscription,
@@ -39,6 +40,14 @@ const PUSH_FAILURES_KEY = "pushFailures";
  * a row. Nothing here is real time, so the wait costs the player nothing.
  */
 const PUSH_DIGEST_DELAY_MS = 10_000;
+
+/**
+ * How many browsers one player's notifications go to.
+ *
+ * A player reads on a handful of devices, and every row here is a request on
+ * every notification, so the oldest gives way to a new one past this.
+ */
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 /** How many refusals in a row cost a subscription its place. */
 const MAX_PUSH_FAILURES = 5;
@@ -230,12 +239,18 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     // A browser that dropped its subscription, or a key withdrawn, between the
     // turn being collected and this alarm. Holding these would announce a turn
     // long since played the next time a browser subscribed.
+    //
+    // Keys that cannot sign are the same as none: every send would fail the
+    // same way, so the turns are let go and the failure is reported once.
     const keys = this.vapidKeys();
-    if (keys === null || !this.canDeliverPush()) {
+    if (keys === null || !this.canDeliverPush() || !(await checkVapidKeys(keys))) {
       this.clearPending(batch);
       await this.ctx.storage.delete(PUSH_FAILURES_KEY);
       return;
     }
+    // Rows stored before the cap existed are trimmed here too, so no send
+    // reaches more browsers than a player could have subscribed today.
+    this.trimPushSubscriptions();
     const subscriptions = this.db.select().from(pushSubscriptionsTable).all();
 
     const payload = buildTurnDigest(
@@ -247,15 +262,24 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
         try {
           return await sendWebPush(subscription as PushSubscription, payload, keys);
         } catch (error) {
-          console.error("Failed to reach a push service:", error);
-          return { ok: false, status: 0, isGone: false };
+          // Whatever a push service or a subscription gets wrong comes back as
+          // a result, so a throw is this site failing to build or sign the
+          // message. That is no fault of the browser's and must not count
+          // towards forgetting it.
+          console.error("Failed to prepare a push notification:", error);
+          return null;
         }
       }),
     );
 
     let delivered = false;
+    let failedLocally = false;
     for (const [index, result] of results.entries()) {
       const subscription = subscriptions[index]!;
+      if (result === null) {
+        failedLocally = true;
+        continue;
+      }
       if (result.ok) {
         delivered = true;
         if (subscription.failureCount !== 0) {
@@ -289,7 +313,15 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     // batch is done even if another browser has to be tried again later. What
     // is retried is that browser's next notification, never this one, because
     // a turn held for a slow device is announced after it has been played.
-    if (delivered || this.db.select().from(pushSubscriptionsTable).all().length === 0) {
+    //
+    // A batch this site could not build is dropped too. Trying it again builds
+    // the same message and fails the same way, holding every later turn behind
+    // it, so the turns go unannounced instead and the browsers are kept.
+    if (
+      delivered ||
+      failedLocally ||
+      this.db.select().from(pushSubscriptionsTable).all().length === 0
+    ) {
       this.clearPending(batch);
       await this.ctx.storage.delete(PUSH_FAILURES_KEY);
       return;
@@ -321,14 +353,17 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
         target: pushSubscriptionsTable.endpoint,
         // A browser that subscribes again has rotated its keys, and the row is
         // the same browser, so the keys are replaced and its failures forgiven.
+        // It is also in use now, so it counts as new against the cap.
         set: {
           p256dh: subscription.p256dh,
           auth: subscription.auth,
           label: subscription.label ?? null,
+          createdAt: new Date(),
           failureCount: 0,
         },
       })
       .run();
+    this.trimPushSubscriptions();
   }
 
   /** Forget a browser, because the player turned notifications off on it. */
@@ -342,6 +377,29 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   /** Whether this player has any browser that notifications can reach. */
   async hasPushSubscription(): Promise<boolean> {
     return this.db.select().from(pushSubscriptionsTable).all().length > 0;
+  }
+
+  /**
+   * Keep only the newest browsers, up to the cap.
+   *
+   * Newest by when the row was made, then by the order rows were written,
+   * because several can be made within the second the timestamp resolves to.
+   */
+  private trimPushSubscriptions(): void {
+    const kept = this.db
+      .select({ endpoint: pushSubscriptionsTable.endpoint })
+      .from(pushSubscriptionsTable)
+      .orderBy(desc(pushSubscriptionsTable.createdAt), desc(sql`rowid`))
+      .limit(MAX_PUSH_SUBSCRIPTIONS)
+      .all()
+      .map((row) => row.endpoint);
+    if (kept.length < MAX_PUSH_SUBSCRIPTIONS) {
+      return;
+    }
+    this.db
+      .delete(pushSubscriptionsTable)
+      .where(notInArray(pushSubscriptionsTable.endpoint, kept))
+      .run();
   }
 
   /**

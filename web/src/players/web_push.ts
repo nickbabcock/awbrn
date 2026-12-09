@@ -68,10 +68,102 @@ const RECORD_SIZE = 4096;
 const RECORD_OVERHEAD = 1 + 16;
 
 const P256_PUBLIC_KEY_BYTES = 65;
+const AUTH_SECRET_BYTES = 16;
 const SALT_BYTES = 16;
 
 /** The salt, the record size, the key length, and the key itself. */
 const HEADER_BYTES = SALT_BYTES + 4 + 1 + P256_PUBLIC_KEY_BYTES;
+
+/** The most a message can be and still fit in the one record it travels in. */
+export const MAX_PUSH_PLAINTEXT_BYTES = RECORD_SIZE - HEADER_BYTES - RECORD_OVERHEAD;
+
+/**
+ * The push services a subscription may name, by exact host or by the domain
+ * the service's hosts sit under.
+ *
+ * A subscription arrives from a page, and its endpoint is a place this site
+ * then sends signed requests to on every turn, so an endpoint anywhere else
+ * would make the site a way to send requests to whoever a player chose. These
+ * are the services the browsers that can subscribe actually use: Firebase for
+ * Chrome, Edge on Android, and the other Chromium browsers; Mozilla's autopush
+ * for Firefox; Apple's for Safari (Apple says to allow `*.push.apple.com`);
+ * and WNS for Edge on Windows.
+ */
+const PUSH_SERVICE_HOSTS: readonly string[] = ["fcm.googleapis.com"];
+const PUSH_SERVICE_DOMAINS: readonly string[] = [
+  ".push.services.mozilla.com",
+  ".push.apple.com",
+  ".notify.windows.com",
+];
+
+/**
+ * The host an endpoint names, for a log line.
+ *
+ * Only the host: the rest of an endpoint is the browser's token, which is as
+ * good as the subscription itself.
+ */
+export function endpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return "(not a URL)";
+  }
+}
+
+/** Whether an endpoint is an `https` URL on one of the push services above. */
+export function isPushServiceEndpoint(endpoint: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  // A port or credentials in the URL is not something a push service hands
+  // out, and either would point the request somewhere the host alone does not.
+  if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") {
+    return false;
+  }
+  const host = url.hostname;
+  return (
+    PUSH_SERVICE_HOSTS.includes(host) ||
+    PUSH_SERVICE_DOMAINS.some((domain) => host.length > domain.length && host.endsWith(domain))
+  );
+}
+
+/**
+ * Whether a subscription's keys are the shapes a browser hands out: an
+ * uncompressed P-256 point and a 16-byte secret.
+ */
+export function hasPushSubscriptionKeys(
+  subscription: Pick<PushSubscription, "p256dh" | "auth">,
+): boolean {
+  try {
+    const publicKey = base64UrlDecode(subscription.p256dh);
+    const authSecret = base64UrlDecode(subscription.auth);
+    return (
+      publicKey.length === P256_PUBLIC_KEY_BYTES &&
+      publicKey[0] === 0x04 &&
+      authSecret.length === AUTH_SECRET_BYTES
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A subscription that could never be delivered to, whatever is sent: its keys
+ * are not a key a message can be encrypted to.
+ *
+ * It is told apart from every other failure while a message is built because
+ * it is the subscription's fault, and dropping it is the answer, where any
+ * other failure here is this site's and must not cost the player a browser.
+ */
+export class UnusableSubscriptionError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "UnusableSubscriptionError";
+  }
+}
 
 export function base64UrlDecode(value: string): Uint8Array {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -170,10 +262,15 @@ export async function encryptPushPayload(
 ): Promise<Uint8Array> {
   // The header counts against the size the push services accept, so it must
   // count against the guard too.
-  if (HEADER_BYTES + plaintext.length + RECORD_OVERHEAD > RECORD_SIZE) {
+  if (plaintext.length > MAX_PUSH_PLAINTEXT_BYTES) {
     throw new Error("push payload is too large for one record");
   }
 
+  if (!hasPushSubscriptionKeys(subscription)) {
+    throw new UnusableSubscriptionError(
+      "the subscription's keys are not the shape a browser gives",
+    );
+  }
   const userAgentPublicKey = base64UrlDecode(subscription.p256dh);
   const authSecret = base64UrlDecode(subscription.auth);
   const salt = options.salt ?? crypto.getRandomValues(new Uint8Array(SALT_BYTES));
@@ -187,13 +284,21 @@ export async function encryptPushPayload(
     await crypto.subtle.exportKey("raw", ephemeral.publicKey),
   );
 
-  const recipient = await crypto.subtle.importKey(
-    "raw",
-    userAgentPublicKey as BufferSource,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    [],
-  );
+  let recipient: CryptoKey;
+  try {
+    recipient = await crypto.subtle.importKey(
+      "raw",
+      userAgentPublicKey as BufferSource,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      [],
+    );
+  } catch (error) {
+    // Sixty-five bytes that are not a point on the curve.
+    throw new UnusableSubscriptionError("the subscription's key is not a P-256 point", {
+      cause: error,
+    });
+  }
   const sharedSecret = new Uint8Array(
     await crypto.subtle.deriveBits({ name: "ECDH", public: recipient }, ephemeral.privateKey, 256),
   );
@@ -288,6 +393,59 @@ export async function vapidAuthorization(endpoint: string, keys: VapidKeys): Pro
   return `vapid t=${signingInput}.${base64UrlEncode(signature)}, k=${keys.publicKey}`;
 }
 
+/** What each key pair checked so far turned out to be, by its public half. */
+const checkedVapidKeys = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether the configured keys can sign a token that their public half checks.
+ *
+ * A private key that does not parse, or that is not the partner of the public
+ * key the browsers subscribed with, fails every notification for every player
+ * alike, so it is found once here and reported once, rather than surfacing as
+ * a failure per send. The answer is kept for as long as this isolate lives.
+ */
+export function checkVapidKeys(keys: VapidKeys): Promise<boolean> {
+  const cacheKey = `${keys.publicKey}.${keys.privateKey}`;
+  let checked = checkedVapidKeys.get(cacheKey);
+  if (checked === undefined) {
+    checked = signsWithPublicKey(keys).then((ok) => {
+      if (!ok) {
+        console.error(
+          "VAPID_PRIVATE_KEY does not sign for VAPID_PUBLIC_KEY; turn alerts are not being sent",
+        );
+      }
+      return ok;
+    });
+    checkedVapidKeys.set(cacheKey, checked);
+  }
+  return checked;
+}
+
+async function signsWithPublicKey(keys: VapidKeys): Promise<boolean> {
+  try {
+    const header = await vapidAuthorization("https://fcm.googleapis.com", keys);
+    const [, signingInput, signature] = /^vapid t=([\w-]+\.[\w-]+)\.([\w-]+),/.exec(header) ?? [];
+    if (signingInput === undefined || signature === undefined) {
+      return false;
+    }
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      base64UrlDecode(keys.publicKey) as BufferSource,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      base64UrlDecode(signature) as BufferSource,
+      utf8(signingInput) as BufferSource,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** What a push service said about a subscription. */
 export interface PushDeliveryResult {
   ok: boolean;
@@ -304,7 +462,14 @@ export interface PushDeliveryResult {
  *
  * A `404` or `410` is the push service reporting that the browser has thrown
  * the subscription away, which is a normal end for one and is reported apart
- * from the failures that are worth trying again.
+ * from the failures that are worth trying again. A subscription this site
+ * would no longer accept, on a host that is not a push service or with keys
+ * that cannot be encrypted to, is reported the same way without a request
+ * being made, which is what clears rows stored before those checks existed.
+ *
+ * Everything the push service or the subscription can get wrong comes back as
+ * a result. A throw is this site's own failure (a message too large, a key it
+ * cannot sign with), and the caller must not hold that against the browser.
  */
 export async function sendWebPush(
   subscription: PushSubscription,
@@ -312,21 +477,48 @@ export async function sendWebPush(
   keys: VapidKeys,
   options: { ttlSeconds?: number } = {},
 ): Promise<PushDeliveryResult> {
-  const body = await encryptPushPayload(subscription, utf8(JSON.stringify(payload)));
-  const response = await fetch(subscription.endpoint, {
-    method: "POST",
-    // The endpoint comes from a browser rather than from anywhere trusted, so
-    // a redirect is reported rather than followed: where a push service sends
-    // this request is not somewhere it gets to choose after the fact.
-    redirect: "manual",
-    headers: {
-      Authorization: await vapidAuthorization(subscription.endpoint, keys),
-      "Content-Encoding": "aes128gcm",
-      "Content-Type": "application/octet-stream",
-      TTL: String(options.ttlSeconds ?? DEFAULT_PUSH_TTL_SECONDS),
-    },
-    body: body as BodyInit,
-  });
+  if (!isPushServiceEndpoint(subscription.endpoint)) {
+    console.warn(
+      `Dropping a push subscription on ${endpointHost(subscription.endpoint)}: not a known push service`,
+    );
+    return { ok: false, status: 0, isGone: true };
+  }
+
+  let body: Uint8Array;
+  try {
+    body = await encryptPushPayload(subscription, utf8(JSON.stringify(payload)));
+  } catch (error) {
+    if (error instanceof UnusableSubscriptionError) {
+      console.warn(
+        `Dropping a push subscription on ${endpointHost(subscription.endpoint)}: ${error.message}`,
+      );
+      return { ok: false, status: 0, isGone: true };
+    }
+    throw error;
+  }
+  const authorization = await vapidAuthorization(subscription.endpoint, keys);
+
+  let response: Response;
+  try {
+    response = await fetch(subscription.endpoint, {
+      method: "POST",
+      // The endpoint comes from a browser rather than from anywhere trusted, so
+      // a redirect is reported rather than followed: where a push service sends
+      // this request is not somewhere it gets to choose after the fact.
+      redirect: "manual",
+      headers: {
+        Authorization: authorization,
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        TTL: String(options.ttlSeconds ?? DEFAULT_PUSH_TTL_SECONDS),
+      },
+      body: body as BodyInit,
+    });
+  } catch (error) {
+    // The push service could not be reached, which is worth trying again.
+    console.warn("Failed to reach a push service:", error);
+    return { ok: false, status: 0, isGone: false };
+  }
 
   return {
     ok: response.ok,
