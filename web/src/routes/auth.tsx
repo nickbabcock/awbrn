@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { AuthPage } from "#/auth/AuthPage.tsx";
 import { signInReturn } from "#/auth/sign_in_redirect.ts";
+import { pageHead } from "#/site_head.ts";
 
 type AuthSearch = {
   mode?: "register";
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/auth")({
       throw redirect({ href: search.redirect ?? "/", replace: true });
     }
   },
+  head: ({ match }) => pageHead(match.search.mode === "register" ? "Create account" : "Sign in"),
   component: AuthRoute,
 });
 

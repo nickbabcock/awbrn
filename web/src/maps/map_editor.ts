@@ -289,7 +289,7 @@ export function saveKey(
 
 export type SaveFailure =
   | { kind: "changed" | "missing" | "forbidden" | "busy" | "failed" }
-  | { kind: "refused"; reason: string };
+  | { kind: "refused" | "limit"; reason: string };
 
 export function saveFailure(error: unknown): SaveFailure {
   const message = error instanceof Error ? error.message : String(error);
@@ -298,6 +298,9 @@ export function saveFailure(error: unknown): SaveFailure {
   if (message === MAP_SAVE_REFUSALS.forbidden) return { kind: "forbidden" };
   if (message.startsWith(MAP_SAVE_REFUSALS.board)) {
     return { kind: "refused", reason: message.slice(MAP_SAVE_REFUSALS.board.length) };
+  }
+  if (message.startsWith(MAP_SAVE_REFUSALS.limit)) {
+    return { kind: "limit", reason: message.slice(MAP_SAVE_REFUSALS.limit.length) };
   }
   // `requireFnRateLimit`'s refusal.
   if (/too many requests/i.test(message)) return { kind: "busy" };
@@ -311,6 +314,7 @@ export const SAVE_FAILURE_TITLES: Record<SaveFailure["kind"], string> = {
   forbidden: "No longer yours to revise",
   busy: "Too many saves just now",
   refused: "Board not accepted",
+  limit: "Map limit reached",
   failed: "Not saved",
 };
 

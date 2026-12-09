@@ -26,7 +26,6 @@ bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_camera",
     "bevy_log",
-    "bevy_world_serialization",
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
@@ -42,6 +41,8 @@ tsify.workspace = true
 wasm-bindgen.workspace = true
 
 [dev-dependencies]
+# The replay tests compare semantic snapshots.
+awbrn-bevy = { path = "../awbrn-bevy", features = ["snapshot"] }
 approx.workspace = true
 highway.workspace = true
 insta.workspace = true

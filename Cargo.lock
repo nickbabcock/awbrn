@@ -440,6 +440,7 @@ dependencies = [
 name = "awbrn-bevy"
 version = "0.1.0"
 dependencies = [
+ "awbrn-bevy",
  "awbrn-map",
  "awbrn-types",
  "awvm",

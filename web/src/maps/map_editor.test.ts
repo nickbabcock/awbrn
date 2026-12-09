@@ -138,6 +138,12 @@ describe("saving", () => {
     expect(
       saveFailure(new Error(`${MAP_SAVE_REFUSALS.board}predeployed unit is outside the map`)),
     ).toEqual({ kind: "refused", reason: "predeployed unit is outside the map" });
+    const reason = "You can save again in about 3 hours.";
+    expect(saveFailure(new Error(MAP_SAVE_REFUSALS.limit + reason))).toEqual({
+      kind: "limit",
+      reason,
+    });
+    expect(savesAsNewMap({ kind: "limit", reason })).toBe(false);
   });
 
   it("calls anything else a failed save, not a refused board", () => {

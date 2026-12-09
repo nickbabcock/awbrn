@@ -15,6 +15,7 @@ import { DefaultCatchBoundary } from "#/components/DefaultCatchBoundary.tsx";
 import { NotFound } from "#/components/NotFound.tsx";
 import { GameRuntimeProvider } from "#/engine/runtime_context.tsx";
 import { Layout } from "#/layouts/Layout.tsx";
+import { SITE_NAME, siteHeadMeta } from "#/site_head.ts";
 import { matchesAwaitingQueryOptions } from "#/matches/matches.queries.ts";
 import { DevStyleXInject } from "#/styles/DevStyleXInject.tsx";
 import resetCss from "#/styles/reset.css?url";
@@ -31,7 +32,8 @@ export const Route = createRootRouteWithContext<{
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { name: "theme-color", content: "#101b3a" },
       { name: "color-scheme", content: "light" },
-      { title: "AWBRN" },
+      { title: SITE_NAME },
+      ...siteHeadMeta(),
     ],
     links: [
       { rel: "stylesheet", href: resetCss },

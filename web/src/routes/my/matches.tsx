@@ -4,6 +4,7 @@ import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { MyMatchesPage } from "#/matches/screens/MyMatchesPage.tsx";
 import { rankedOverviewQueryOptions } from "#/matchmaking/matchmaking.queries.ts";
 import { leadingMatches, prefetchMatchRows } from "#/play/prefetch_rows.ts";
+import { pageHead } from "#/site_head.ts";
 
 export const Route = createFileRoute("/my/matches")({
   loader: async ({ context }) => {
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/my/matches")({
     // table's opponents, not paper wells filling in.
     await prefetchMatchRows(context.queryClient, leadingMatches(mine.matches));
   },
+  head: () => pageHead("My games"),
   component: MyMatchesRoute,
 });
 

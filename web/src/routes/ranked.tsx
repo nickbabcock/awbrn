@@ -7,6 +7,7 @@ import {
   rankedStandingsQueryOptions,
 } from "#/matchmaking/matchmaking.queries.ts";
 import { rankedPoolSchema, type RankedPool } from "#/matches/schemas.ts";
+import { pageHead } from "#/site_head.ts";
 
 /** The pool the hub opens on, and the one the address leaves out. */
 const DEFAULT_RANKED_POOL: RankedPool = "async";
@@ -47,6 +48,7 @@ export const Route = createFileRoute("/ranked")({
       ),
     );
   },
+  head: () => pageHead("Ranked"),
   component: RankedRoute,
 });
 

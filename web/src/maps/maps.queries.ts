@@ -1,7 +1,13 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { normalizeMapSearch } from "./map_catalog.ts";
 import { normalizeMapCatalogFilters } from "./map_taxonomy.ts";
-import { getMapCatalogEntryFn, getMapFn, getMapRevisionFn, listMapsFn } from "./maps.functions.ts";
+import {
+  getMapCatalogEntryFn,
+  getMapFn,
+  getMapQuotaNoticeFn,
+  getMapRevisionFn,
+  listMapsFn,
+} from "./maps.functions.ts";
 import { mapKeys } from "./maps.keys.ts";
 import type { MapCatalogFilter } from "./schemas.ts";
 
@@ -33,6 +39,14 @@ export function mapQueryOptions(mapId: string) {
   return queryOptions({
     queryKey: mapKeys.map(mapId),
     queryFn: () => getMapFn({ data: { mapId } }),
+  });
+}
+
+/** Whether the signed-in player has room to save a new map, or a revision. */
+export function mapQuotaNoticeQueryOptions(isNewMap: boolean) {
+  return queryOptions({
+    queryKey: mapKeys.quota(isNewMap),
+    queryFn: () => getMapQuotaNoticeFn({ data: { isNewMap } }),
   });
 }
 

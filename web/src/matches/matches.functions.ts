@@ -7,7 +7,7 @@ import {
   requirePermission,
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
-import { matchIdSchema } from "./match_id.ts";
+import { MATCH_NOT_FOUND, matchIdSchema } from "./match_id.ts";
 import {
   countMatchesAwaitingViewer,
   createMatch,
@@ -83,7 +83,15 @@ export const getMatchFn = createServerFn({ method: "GET" })
       data.joinSlug ?? null,
       context.actor,
     );
-    if (!result.ok) throw resultError(result.error);
+    if (!result.ok) {
+      // Only the missing match is told apart, in the words its route turns
+      // into a 404. Anything else keeps its own status: a refusal reaches the
+      // page, and a failure, such as a map the match cannot be set up from,
+      // stays a 500.
+      throw result.error.code === "matchNotFound"
+        ? new UserFacingError(MATCH_NOT_FOUND)
+        : resultError(result.error);
+    }
     return result.value;
   });
 
