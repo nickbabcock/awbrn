@@ -519,8 +519,8 @@ export interface CloseLobbyInput {
  *
  * A refusal goes back as a Response, as the other moderation acts' do, so
  * the console reads its status: a 404 or 409 says the lobby was already
- * gone or past open, which a ban's sweep counts as already closed. A 5xx is
- * the server's own failure, kept off the page.
+ * gone or past open, which the console reads as already done. A 5xx is the
+ * server's own failure, kept off the page.
  */
 export function closeLobbyRefusal(error: MatchFailure["error"]): Response | Error {
   return error.httpStatus < 500
@@ -992,6 +992,33 @@ async function removeParticipant(
   }
 
   return err("notParticipant", "you are not currently in this match lobby", 409);
+}
+
+/**
+ * Close what a banned user holds open in the lobbies.
+ *
+ * Their own lobbies are canceled, so nobody else waits in a room whose host
+ * cannot come back to it, and the browse list stops showing them. Each then
+ * reads as a lobby a moderator closed, its name kept from all but staff. No
+ * act is logged for these: the ban that closed them is. Their seats
+ * in other hosts' lobbies are given up, as if they had left, so those lobbies
+ * can fill and start without them. Matches already under way are left to the
+ * clock: the user can no longer act in them, so their turns run out.
+ */
+export async function closeLobbiesOf(userId: string, now = new Date()): Promise<void> {
+  const seconds = Math.floor(now.getTime() / 1000);
+  await env.DB.batch([
+    env.DB.prepare(`
+      DELETE FROM match_participants
+      WHERE userId = ?
+        AND matchId IN (SELECT id FROM matches WHERE phase = ? AND creatorUserId <> ?)
+    `).bind(userId, PUBLIC_MATCH_PHASE, userId),
+    env.DB.prepare(`
+      UPDATE matches
+      SET phase = 'cancelled', completedAt = ?, updatedAt = ?
+      WHERE creatorUserId = ? AND phase = ?
+    `).bind(seconds, seconds, userId, PUBLIC_MATCH_PHASE),
+  ]);
 }
 
 async function updateParticipant(

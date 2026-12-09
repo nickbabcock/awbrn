@@ -512,7 +512,7 @@ describe("a page of another build than the site's", () => {
         await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible: false }));
         expect(close).toHaveBeenCalledWith(SOCKET_STALE, expect.any(String));
         // Its tab is not taken to be out of sight.
-        expect(ws.deserializeAttachment()).toEqual({ visible: true, buildId: "build-1" });
+        expect(ws.deserializeAttachment()).toMatchObject({ visible: true, buildId: "build-1" });
       } finally {
         closeAll(instance);
       }
@@ -537,7 +537,12 @@ describe("a page of another build than the site's", () => {
         const ws = open(instance, "build-2");
         for (const visible of [false, true]) {
           await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible }));
-          expect(ws.deserializeAttachment()).toEqual({ visible, buildId: "build-2" });
+          expect(ws.deserializeAttachment()).toEqual({
+            visible,
+            buildId: "build-2",
+            sessionId: null,
+            sessionExpiresAt: null,
+          });
         }
         expect(close).not.toHaveBeenCalled();
       } finally {

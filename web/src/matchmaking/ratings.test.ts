@@ -361,6 +361,34 @@ describe("readLadder", () => {
 
     expect(await readLadder(env.DB, "async", NOW)).toEqual([]);
   });
+
+  it("leaves a banned player off while the ban holds, and puts them back once it ends", async () => {
+    await env.DB.batch([
+      insertUser("charlie", "Charlie"),
+      env.DB.prepare(
+        "INSERT INTO ratings (userId, pool, rating, deviation, volatility, lastRatedAt, ratedMatches) VALUES ('alpha', 'async', 1800, 50, 0.06, ?, 30)",
+      ).bind(seconds(NOW)),
+      env.DB.prepare(
+        "INSERT INTO ratings (userId, pool, rating, deviation, volatility, lastRatedAt, ratedMatches) VALUES ('bravo', 'async', 1700, 50, 0.06, ?, 30)",
+      ).bind(seconds(NOW)),
+      env.DB.prepare(
+        "INSERT INTO ratings (userId, pool, rating, deviation, volatility, lastRatedAt, ratedMatches) VALUES ('charlie', 'async', 1600, 50, 0.06, ?, 30)",
+      ).bind(seconds(NOW)),
+      // Alpha's ban holds for good, and Charlie's ran out an hour ago.
+      env.DB.prepare("UPDATE user SET banned = 1, banExpires = NULL WHERE id = 'alpha'"),
+      env.DB.prepare("UPDATE user SET banned = 1, banExpires = ? WHERE id = 'charlie'").bind(
+        seconds(NOW) - 3600,
+      ),
+    ]);
+
+    const ladder = await readLadder(env.DB, "async", NOW);
+    expect(ladder.map((row) => row.userId)).toEqual(["bravo", "charlie"]);
+    // Bravo stands first, with nobody banned ahead of them.
+    expect(await readLadderPlace(env.DB, "async", ladder[0]!, NOW)).toBe(1);
+    expect(
+      await readLadderPlace(env.DB, "async", { userId: "alpha", rating: 1800, deviation: 50 }, NOW),
+    ).toBeNull();
+  });
 });
 
 /** Move the season's end into the past, so it is ready to be frozen. */
