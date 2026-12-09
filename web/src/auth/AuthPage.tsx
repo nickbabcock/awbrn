@@ -10,15 +10,14 @@ import { useState } from "react";
 import { MapPicture } from "#/maps/components/MapPicture.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapCatalogQueryOptions } from "#/maps/maps.queries.ts";
-import { isMapPageKey } from "#/maps/maps.keys.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
-import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import { playerKeys } from "#/players/players.keys.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
 import { authKeys } from "./auth.keys";
+import { forgetViewerQueries } from "./forget_viewer.ts";
 import { authClient } from "./client";
 import { authSignInSchema, authSignUpSchema } from "./schemas";
 
@@ -71,13 +70,8 @@ export function AuthPage({
       queryClient.removeQueries({ queryKey: matchKeys.mine() });
       queryClient.removeQueries({ queryKey: matchKeys.completed() });
       queryClient.removeQueries({ queryKey: playerKeys.all });
-      // What staff read, and a map's page, which answers staff past a hide.
-      queryClient.removeQueries({ queryKey: moderationKeys.all });
-      queryClient.removeQueries({ predicate: (query) => isMapPageKey(query.queryKey) });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: authKeys.all }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.details() }),
-      ]);
+      forgetViewerQueries(queryClient);
+      await queryClient.invalidateQueries({ queryKey: authKeys.all });
       // Drop loads cached while signed out, but do not reload this page: its
       // guard would redirect home too, holding the form up for a second load.
       router.clearCache();
