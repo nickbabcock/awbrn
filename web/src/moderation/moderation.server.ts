@@ -108,7 +108,12 @@ end`;
  * For an unban or a map put back, the act it undid: the latest ban or hide on
  * the same subject that came before it, as JSON. Null for every other act.
  *
- * The subject index answers it, and only reversal rows ask.
+ * Times are kept to the second, so two acts in one second are told apart by
+ * rowid, which SQLite hands out in the order rows are written. The ids are
+ * random and say nothing of order; they only break ties for paging.
+ *
+ * The subject index answers it, since every index ends in the rowid, and only
+ * reversal rows ask.
  */
 const reversedAct = sql<
   string | null
@@ -120,8 +125,8 @@ const reversedAct = sql<
     and r."subjectId" = ${moderationActions.subjectId}
     and r."action" = case ${moderationActions.action} when 'user.unban' then 'user.ban' else 'map.hide' end
     and (r."createdAt" < ${moderationActions.createdAt}
-      or (r."createdAt" = ${moderationActions.createdAt} and r."id" < ${moderationActions.id}))
-  order by r."createdAt" desc, r."id" desc
+      or (r."createdAt" = ${moderationActions.createdAt} and r.rowid < "moderation_actions".rowid))
+  order by r."createdAt" desc, r.rowid desc
   limit 1
 ) end`;
 

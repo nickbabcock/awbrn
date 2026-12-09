@@ -255,6 +255,8 @@ describe("the log", () => {
     // A ban on someone else, between the two, is never the one reversed.
     await logAct(moderator.userId, "user.ban", "user", BYSTANDER, at(103));
     unban = await logAct(moderator.userId, "user.unban", "user", SUBJECT, at(104));
+    // An older hide, which the put back below must pass over for the latest.
+    await logAct(moderator.userId, "map.hide", "map", "readsmap0002", at(98));
     hide = await logAct(moderator.userId, "map.hide", "map", "readsmap0002", at(105));
     await logAct(moderator.userId, "map.unhide", "map", "readsmap0002", at(106));
     await logAct(moderator.userId, "user.ban", "user", "reads-gone-user", at(107));
@@ -302,7 +304,30 @@ describe("the log", () => {
     expect(rows.find((row) => row.id === unbanned)?.reverses?.id).toBe(earlier);
   });
 
-  it("pairs within one second by id, the order the log lists them in", async () => {
+  it("pairs within one second by the order the acts were written, not by id", async () => {
+    const subject = "reads-same-second-3";
+    // The ban is written first, with the larger of the two random ids.
+    const banned = await logAct(
+      moderator.userId,
+      "user.ban",
+      "user",
+      subject,
+      at(320),
+      "rdsame0000000099",
+    );
+    const unbanned = await logAct(
+      moderator.userId,
+      "user.unban",
+      "user",
+      subject,
+      at(320),
+      "rdsame0000000011",
+    );
+    const rows = await listModerationActions({ subjectType: "user", subjectId: subject });
+    expect(rows.find((row) => row.id === unbanned)?.reverses?.id).toBe(banned);
+  });
+
+  it("pairs within one second when id order and write order agree", async () => {
     const subject = "reads-same-second-2";
     await logAct(moderator.userId, "user.ban", "user", subject, at(310));
     const sameSecond = await logAct(
