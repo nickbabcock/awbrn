@@ -116,13 +116,13 @@ fn three_seats(seed: MatchSeed, pairs: u8) -> GameSetup {
     setup
 }
 
-/// A seed from 32 bytes that differ from one another, as a host's do.
+/// A seed from 8 bytes that differ from one another, as a host's do.
 fn seed(n: u8) -> MatchSeed {
-    let mut bytes = [0; 32];
+    let mut bytes = [0; 8];
     for (index, byte) in bytes.iter_mut().enumerate() {
         *byte = n.wrapping_mul(97).wrapping_add(index as u8).rotate_left(3);
     }
-    MatchSeed::from_bytes(bytes)
+    MatchSeed::from_u64(u64::from_le_bytes(bytes))
 }
 
 fn first_good_luck(random: &[RandomToken]) -> i64 {

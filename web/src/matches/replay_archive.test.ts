@@ -12,7 +12,7 @@ import {
   parseMatchReplay,
   uploadMatchReplay,
 } from "./replay_archive";
-import { defaultMatchClock, type MatchSetup } from "./schemas";
+import { defaultMatchClock, type UnseededMatchSetup } from "./schemas";
 
 const setup = {
   matchId: "abc123def456g",
@@ -31,13 +31,17 @@ const setup = {
   startingFunds: 0,
   clock: defaultMatchClock,
   creatorUserId: "user-1",
-} satisfies MatchSetup;
+} satisfies UnseededMatchSetup;
+
+const rngSeed = "5e".repeat(8);
 
 describe("match replay archive", () => {
   it("uploads a versioned replay under its public path", async () => {
     const put = vi.fn().mockResolvedValue(undefined);
 
-    await uploadMatchReplay({ put } as unknown as R2Bucket, setup, [{ command: "endTurn" }]);
+    await uploadMatchReplay({ put } as unknown as R2Bucket, { ...setup, rngSeed }, [
+      { command: "endTurn" },
+    ]);
 
     expect(put).toHaveBeenCalledWith(
       "replays/abc123def456g.json",
@@ -50,7 +54,6 @@ describe("match replay archive", () => {
 
   it("leaves the match's secret seed out of the archive", async () => {
     const put = vi.fn().mockResolvedValue(undefined);
-    const rngSeed = "5e".repeat(32);
 
     await uploadMatchReplay({ put } as unknown as R2Bucket, { ...setup, rngSeed }, []);
 

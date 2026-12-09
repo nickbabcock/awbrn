@@ -15,7 +15,7 @@ import type {
   MatchParticipantSnapshot,
   MatchPhase,
   MatchSettings,
-  MatchSetup,
+  UnseededMatchSetup,
   MatchSnapshot,
   MatchHistoryEntry,
   MatchHistoryRequest,
@@ -1357,7 +1357,9 @@ export async function finalizeStartingMatchIfNeeded(matchId: string): Promise<Ma
   return ok(undefined);
 }
 
-async function buildMatchSetup(row: NonNullable<MatchRow>): Promise<MatchResult<MatchSetup>> {
+async function buildMatchSetup(
+  row: NonNullable<MatchRow>,
+): Promise<MatchResult<UnseededMatchSetup>> {
   const participantRows = await queryParticipantRows(row.id);
   if (participantRows.length !== row.maxPlayers) {
     return err("matchStartBlocked", "match lobby is not full", 409);
