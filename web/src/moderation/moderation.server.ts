@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { mayGrant, outranks } from "#/auth/access.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationActions, user } from "#/db/global.ts";
 import { generateModerationId } from "./moderation_id.ts";
@@ -56,6 +57,29 @@ export function moderationEntry(
  */
 export async function logModeration(input: ModerationEntryInput): Promise<void> {
   await db.insert(moderationActions).values(moderationEntry(input));
+}
+
+/**
+ * Stops an act on a user unless the actor stands above them.
+ *
+ * A moderator acts on players, and an admin on players and moderators. Nobody
+ * acts on their own rank, so nobody acts on themselves either. The target's
+ * role is read here, from the database, for the same reason the actor's is:
+ * the session's copy can be minutes old.
+ */
+export async function requireOutranks(actor: Actor, targetUserId: string): Promise<void> {
+  const target = await db
+    .select({ role: user.role })
+    .from(user)
+    .where(eq(user.id, targetUserId))
+    .get();
+  if (!target) throw new Response("User not found", { status: 404 });
+  if (!outranks(actor.role, target.role)) throw new Response("Forbidden", { status: 403 });
+}
+
+/** Stops a role being given by someone who stands below it. */
+export function requireMayGrant(actor: Actor, role: string): void {
+  if (!mayGrant(actor.role, role)) throw new Response("Forbidden", { status: 403 });
 }
 
 /** The log, newest first, narrowed to a subject or to an actor. */

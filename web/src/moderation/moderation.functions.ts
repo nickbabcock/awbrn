@@ -4,7 +4,12 @@ import { z } from "zod";
 import { getAuth } from "#/auth/auth.server.ts";
 import { requirePermission } from "#/auth/permission.middleware.ts";
 import { userRoleUpdateSchema } from "#/auth/schemas.ts";
-import { listModerationActions, logModeration } from "./moderation.server.ts";
+import {
+  listModerationActions,
+  logModeration,
+  requireMayGrant,
+  requireOutranks,
+} from "./moderation.server.ts";
 import { moderationLogRequestSchema, moderationReasonSchema } from "./schemas.ts";
 
 /**
@@ -29,7 +34,7 @@ function adminApi(): AdminApi {
 
 /** Read the log, newest first, narrowed to a subject or to an actor. */
 export const listModerationActionsFn = createServerFn({ method: "GET" })
-  .middleware([requirePermission({ user: ["list"] })])
+  .middleware([requirePermission({ moderation: ["read-log"] })])
   .validator(moderationLogRequestSchema)
   .handler(async ({ data }) => ({ actions: await listModerationActions(data) }));
 
@@ -39,11 +44,17 @@ export const listModerationActionsFn = createServerFn({ method: "GET" })
  * The write goes through the plugin so that the plugin stays the one thing
  * that knows how the column is shaped. The record is written after it: these
  * two are not one transaction, because the write is not ours to batch.
+ *
+ * The user must stand below the actor, so an admin cannot change another
+ * admin's role or their own, and the role given must not stand above the
+ * actor's.
  */
 export const setUserRoleFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["set-role"] })])
   .validator(userRoleUpdateSchema)
   .handler(async ({ data, context }) => {
+    requireMayGrant(context.actor, data.role);
+    await requireOutranks(context.actor, data.userId);
     await adminApi().setRole({
       body: { userId: data.userId, role: data.role },
       headers: getRequest().headers,
@@ -73,6 +84,7 @@ export const banUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
   .validator(banUserRequestSchema)
   .handler(async ({ data, context }) => {
+    await requireOutranks(context.actor, data.userId);
     await adminApi().banUser({
       body: {
         userId: data.userId,
@@ -96,6 +108,7 @@ export const unbanUserFn = createServerFn({ method: "POST" })
   .middleware([requirePermission({ user: ["ban"] })])
   .validator(z.object({ userId: z.string().min(1), reason: moderationReasonSchema }))
   .handler(async ({ data, context }) => {
+    await requireOutranks(context.actor, data.userId);
     await adminApi().unbanUser({
       body: { userId: data.userId },
       headers: getRequest().headers,

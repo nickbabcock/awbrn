@@ -7,6 +7,7 @@ import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "#/db/global.ts";
 import { ac, ADMIN_ROLES, DEFAULT_ROLE, ROLES } from "./access.ts";
+import { adminGuard } from "./admin_guard.ts";
 import type { Session } from "./session";
 
 let _auth: Auth<BetterAuthOptions> | undefined;
@@ -34,6 +35,7 @@ const authOptions: BetterAuthOptions = {
       defaultRole: DEFAULT_ROLE,
       adminRoles: ADMIN_ROLES,
     }),
+    adminGuard,
     tanstackStartCookies(),
   ],
 };
