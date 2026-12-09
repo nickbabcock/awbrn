@@ -14,3 +14,5 @@ The texture sheets under `assets/textures` are built, not checked in: run
 missing from an older build fails the web build and draws nothing on desktop.
 
 Drop replay onto window (eg: `assets/replays`)
+
+Deploying the web app: see [web/DEPLOY.md](web/DEPLOY.md).

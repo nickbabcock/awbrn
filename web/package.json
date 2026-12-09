@@ -14,7 +14,7 @@
     "db:generate-player": "drizzle-kit generate --config drizzle-player.config.ts",
     "dev": "vite dev",
     "build": "pnpm run theme:build && pnpm run cf-typegen && vite build && tsc -b",
-    "preview": "vite preview",
+    "preview": "test -f dist/server/wrangler.json || { echo 'No build to preview: run `mise run build:web` first.' >&2; exit 1; } && wrangler dev --port 4173 --var AUTH_URL:http://localhost:4173 --var AUTH_LOCAL_PREVIEW:true",
     "test": "vitest run",
     "test:watch": "vitest",
     "theme:build": "pnpm exec astryx theme build src/themes/awbrnTheme.ts && pnpm exec oxfmt src/themes"
