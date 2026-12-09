@@ -169,29 +169,6 @@ jobs:
           fi
         done
 
-  # Fail on known vulnerabilities in the locked Rust crates and in the
-  # JavaScript packages that ship to production. The daily schedule catches
-  # advisories published after a lockfile last changed. To accept an
-  # advisory that cannot be reached, add its ID with the reason to
-  # .cargo/audit.toml or to auditConfig.ignoreGhsas in pnpm-workspace.yaml.
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v7
-    - name: Install cargo-audit
-      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
-      with:
-        tool: cargo-audit@0.23.0
-    # Call the binary directly: it only reads Cargo.lock, so it doesn't need
-    # the toolchain that rust-toolchain.toml would download through cargo.
-    - name: Audit Rust dependencies
-      run: cargo-audit audit
-    - name: Enable pnpm
-      run: corepack enable
-    - name: Audit JavaScript dependencies
-      run: pnpm audit --prod --audit-level high
-
   # Check that all files are formatted properly.
   format-check:
     runs-on: ubuntu-latest

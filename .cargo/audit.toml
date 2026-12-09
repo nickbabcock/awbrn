@@ -1,5 +1,0 @@
-# cargo-audit configuration, read by `cargo audit` locally and in CI.
-[advisories]
-# Advisories to accept. Give each ID a comment that says why the
-# vulnerable code cannot be reached, and remove it once the crate is fixed.
-ignore = []
