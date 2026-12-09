@@ -29,8 +29,16 @@ import { SeatSummaries } from "./seat_summaries.ts";
 import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { matchResults, matches } from "#/db/global.ts";
-import { getRequestSession } from "#/auth/auth.server.ts";
-import { resolveActor } from "#/auth/actor.server.ts";
+import { resolveActor, resolveSignedIn } from "#/auth/actor.server.ts";
+import {
+  closeForEndedSession,
+  EndedSessions,
+  readSocketSession,
+  socketHeldBySession,
+  socketSessionExpired,
+  socketSessionOf,
+  type SocketSession,
+} from "#/auth/socket_session.ts";
 import { matchViewAnyGrant } from "./match_authz.ts";
 import { canViewMatch } from "./match_visibility.ts";
 import { ownedSlotIndices, selectOwnedPerspectiveSlot } from "./hotseat.ts";
@@ -52,7 +60,7 @@ import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn
 import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 
-interface WebSocketAttachment {
+interface WebSocketAttachment extends SocketSession {
   userId: string;
   slotIndex: number | null;
   /** When the socket was opened, so a person's oldest can be told apart. */
@@ -233,6 +241,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private publishing: Promise<void> = Promise.resolve();
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  /** Sessions ended while this object is awake, which no upgrade may accept. */
+  private readonly endedSessions = new EndedSessions();
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -263,8 +273,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // The worker has already limited this user's upgrades, before it
       // looked the match up, so a limit reached here cannot say whether a
       // match somebody may not watch exists.
-      const session = await getRequestSession(request);
-      if (!session) {
+      //
+      // The session is read past the cookie's cache, here where the socket is
+      // made rather than in the worker, so a session that was signed out or
+      // revoked, or a user who was banned, cannot open one in the minutes the
+      // cache would still vouch for them.
+      const signedIn = await resolveSignedIn(request);
+      if (!signedIn) {
         return new Response("Unauthorized", { status: 401 });
       }
 
@@ -273,7 +288,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return new Response("Match not initialized", { status: 503 });
       }
 
-      const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
+      const response = await this.handleWebSocketUpgrade(
+        request,
+        signedIn.actor.userId,
+        setup,
+        socketSessionOf(signedIn.session),
+      );
       if (response.status !== 101) {
         // A refused upgrade costs the match nothing more.
         return response;
@@ -292,7 +312,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       closeStale(ws);
       return;
     }
-    const { slotIndex } = deserializeAttachment(ws);
+    const attachment = deserializeAttachment(ws);
+    const { slotIndex } = attachment;
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -307,6 +328,22 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // question it was, never as a failed order: the page reads an untied
     // error as its own move refused, and undoes it.
     const question = parseReviewRequest(command);
+    // Ending a session closes its sockets as it ends; one that simply ran
+    // out has nobody to tell, so it is noticed the next time it speaks. The
+    // expiry kept is the one the session had when the socket opened, and a
+    // session in use slides forward, so this may be a session still good:
+    // the message is refused as what it was, so the page does not count an
+    // order as played, and the page reconnects under the session it holds.
+    if (socketSessionExpired(attachment)) {
+      sendJson(
+        ws,
+        question
+          ? reviewRefusal(question, slotIndex, "refused")
+          : { type: "error", message: "your session ended" },
+      );
+      closeForEndedSession(ws);
+      return;
+    }
     const game = this.loadGame();
     if (game === null) {
       sendJson(
@@ -441,12 +478,18 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     request: Request,
     userId: string,
     setup: MatchSetup,
+    session: SocketSession = readSocketSession(null),
   ): Promise<Response> {
     const ownedSlots = ownedSlotIndices(setup, userId);
     // The same answer the match's page gives somebody who may not read it,
     // so a refusal does not say that the match exists.
     if (ownedSlots.length === 0 && !(await this.mayWatch(request, userId, setup))) {
       return new Response("match not found", { status: 404 });
+    }
+    // Nothing below waits, so a session ended while the checks above did is
+    // caught here, before the socket is accepted.
+    if (this.endedSessions.refuses(session)) {
+      return new Response("Unauthorized", { status: 401 });
     }
 
     // After a deploy every open tab is a page of another build, so it is
@@ -489,6 +532,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
+      ...session,
       userId,
       slotIndex: playerSlotIndex,
       openedAt: Date.now(),
@@ -509,6 +553,39 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
     this.closeExcessSockets(userId, server);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Close the sockets a user opened under sessions that have just ended.
+   *
+   * A session ends when its user signs out and when it is revoked; a ban
+   * ends all of them at once. Whoever ended them calls this on the matches the
+   * user plays in, so the socket stops at once rather than when the user next
+   * tries it. Returns how many were closed.
+   */
+  closeSessionSockets(userId: string, sessionIds: string[]): number {
+    this.endedSessions.add(sessionIds);
+    let closed = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = deserializeAttachment(ws);
+      if (attachment.userId !== userId || !socketHeldBySession(attachment, sessionIds)) continue;
+      closeForEndedSession(ws);
+      closed += 1;
+    }
+    return closed;
+  }
+
+  /**
+   * The sockets a broadcast reaches. One whose session ran out is closed
+   * instead: a seat that only listens never speaks, so it would otherwise go
+   * on hearing its seat's view for as long as the tab stays open.
+   */
+  private liveSockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => {
+      if (!socketSessionExpired(deserializeAttachment(ws))) return true;
+      closeForEndedSession(ws);
+      return false;
+    });
   }
 
   /**
@@ -801,7 +878,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return text;
     };
 
-    for (const target of this.ctx.getWebSockets()) {
+    for (const target of this.liveSockets()) {
       try {
         const attachment = deserializeAttachment(target);
         const { userId, slotIndex } = attachment;
@@ -1127,7 +1204,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (clock === null || (before !== null && isSameClock(before, clock))) {
       return;
     }
-    sendToAll(this.ctx.getWebSockets(), JSON.stringify(matchClockMessage(clock)));
+    sendToAll(this.liveSockets(), JSON.stringify(matchClockMessage(clock)));
   }
 
   /** When the setup event was written, which is when the first turn opened. */
@@ -1358,7 +1435,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
   /** Tell every open socket the match is over and how it ended. */
   private broadcastMatchOver(results: MatchResults): void {
-    sendToAll(this.ctx.getWebSockets(), JSON.stringify({ type: "matchOver", results }));
+    sendToAll(this.liveSockets(), JSON.stringify({ type: "matchOver", results }));
   }
 
   /** Persist a result without reporting database errors to the player. */
@@ -1457,6 +1534,7 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
+    ...readSocketSession(value),
   };
 }
 

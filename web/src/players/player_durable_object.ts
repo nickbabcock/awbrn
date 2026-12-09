@@ -4,7 +4,16 @@ import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import migrations from "../../drizzle/player/migrations";
 import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
-import { getRequestSession } from "#/auth/auth.server.ts";
+import { resolveSignedIn } from "#/auth/actor.server.ts";
+import {
+  closeForEndedSession,
+  EndedSessions,
+  readSocketSession,
+  socketHeldBySession,
+  socketSessionExpired,
+  socketSessionOf,
+  type SocketSession,
+} from "#/auth/socket_session.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
@@ -22,7 +31,7 @@ import {
   type PlayerSocketMessage,
 } from "./player_protocol.ts";
 
-interface PlayerSocketAttachment {
+interface PlayerSocketAttachment extends SocketSession {
   /** Whether the tab holding this socket is the one the player is looking at. */
   visible: boolean;
   /** The build that accepted the socket, or `null` for one from before builds were kept. */
@@ -68,6 +77,8 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   private readonly db: DrizzleSqliteDODatabase;
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  /** Sessions ended while this object is awake, which no upgrade may accept. */
+  private readonly endedSessions = new EndedSessions();
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -98,10 +109,14 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       return new Response("Not found", { status: 404 });
     }
 
-    const session = await getRequestSession(request);
-    if (!session) {
+    // Read past the session cookie's cache, so a session that was signed out
+    // or revoked, or a user who was banned, cannot open a socket in the
+    // minutes the cache would still vouch for them.
+    const signedIn = await resolveSignedIn(request);
+    if (!signedIn) {
       return new Response("Unauthorized", { status: 401 });
     }
+    const { session } = signedIn;
 
     // The worker addresses this object by the name it derives from the session
     // it just checked. Recording who that was, and refusing anyone else, means
@@ -121,18 +136,28 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       throw response;
     }
 
-    return this.handleWebSocketUpgrade(request);
+    return this.handleWebSocketUpgrade(request, socketSessionOf(session));
   }
 
-  private handleWebSocketUpgrade(request: Request): Response {
+  private handleWebSocketUpgrade(
+    request: Request,
+    socketSession: SocketSession = readSocketSession(null),
+  ): Response {
     const stale = staleUpgrade(this.buildId, request);
     if (stale !== null) return stale;
+
+    // The limiter is waited on, and a session ended while it was is caught
+    // here, before the socket is accepted.
+    if (this.endedSessions.refuses(socketSession)) {
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       visible: true,
       buildId: this.buildId,
+      ...socketSession,
     } satisfies PlayerSocketAttachment);
     // A ping is answered without waking this object, so a tab may hold the
     // socket open for days at no cost.
@@ -147,6 +172,12 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       closeStale(ws);
       return;
     }
+    const attachment = readAttachment(ws);
+    if (socketSessionExpired(attachment)) {
+      closeForEndedSession(ws);
+      return;
+    }
+
     let parsed: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -160,7 +191,7 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
     ws.serializeAttachment({
-      ...readAttachment(ws),
+      ...attachment,
       visible: client.visible,
     } satisfies PlayerSocketAttachment);
   }
@@ -417,8 +448,30 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     this.db.delete(pendingTurnsTable).where(inArray(pendingTurnsTable.matchId, matchIds)).run();
   }
 
+  /**
+   * Close the sockets opened under sessions that have just ended: signed out,
+   * revoked, or every one of the player's when they are banned. Returns how
+   * many were closed.
+   */
+  closeSessionSockets(sessionIds: string[]): number {
+    this.endedSessions.add(sessionIds);
+    let closed = 0;
+    for (const socket of this.ctx.getWebSockets()) {
+      if (!socketHeldBySession(readAttachment(socket), sessionIds)) continue;
+      closeForEndedSession(socket);
+      closed += 1;
+    }
+    return closed;
+  }
+
   private broadcast(message: PlayerSocketMessage): void {
     for (const socket of this.currentSockets()) {
+      // A socket whose session ran out is told nothing more. Nobody ends a
+      // session by letting it lapse, so this is where it is noticed.
+      if (socketSessionExpired(readAttachment(socket))) {
+        closeForEndedSession(socket);
+        continue;
+      }
       try {
         sendJson(socket, message);
       } catch {
@@ -429,7 +482,12 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
 
   /** True while at least one of the player's tabs is in front of them. */
   private hasVisibleTab(): boolean {
-    return this.currentSockets().some((socket) => readAttachment(socket).visible);
+    // A socket whose session ran out is closed rather than told, so it is
+    // not a tab the player reads.
+    return this.currentSockets().some((socket) => {
+      const attachment = readAttachment(socket);
+      return attachment.visible && !socketSessionExpired(attachment);
+    });
   }
 
   /**
@@ -472,6 +530,7 @@ function readAttachment(ws: WebSocket): PlayerSocketAttachment {
   return {
     visible: value?.visible === true,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
+    ...readSocketSession(value),
   };
 }
 

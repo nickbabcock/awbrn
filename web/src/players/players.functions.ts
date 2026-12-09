@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
+import { actorMiddleware } from "#/auth/permission.middleware.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import { requireFnRateLimit } from "#/rate_limit.ts";
 import { listCompletedMatches } from "#/matches/matches.server.ts";
@@ -26,12 +27,11 @@ export const pushConfigFn = createServerFn({ method: "GET" }).handler(() => {
 });
 
 export const subscribePushFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware])
+  .middleware([actorMiddleware])
   .validator(pushSubscriptionSchema)
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Response("Unauthorized", { status: 401 });
-    await requireFnRateLimit(env.PUSH_SUBSCRIBE_RATE_LIMITER, `user:${context.session.user.id}`);
-    await getPlayerStub(context.session.user.id).addPushSubscription(data);
+    await requireFnRateLimit(env.PUSH_SUBSCRIBE_RATE_LIMITER, `user:${context.actor.userId}`);
+    await getPlayerStub(context.actor.userId).addPushSubscription(data);
     return { subscribed: true };
   });
 

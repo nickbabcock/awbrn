@@ -1,7 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { resolveActor } from "#/auth/actor.server.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import {
   actorMiddleware,
@@ -108,19 +106,22 @@ export const createMatchFn = createServerFn({ method: "POST" })
     return result.value;
   });
 
+/**
+ * The session names who is acting, with the name their seat is shown by. The
+ * actor is what lets them act at all: it is read past the session cookie's
+ * cache, so a ban or a signed-out session stops a lobby change at once.
+ */
 export const mutateMatchFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware])
+  .middleware([sessionMiddleware, actorMiddleware])
   .validator(z.object({ matchId: matchIdSchema, action: matchMutationRequestSchema }))
   .handler(async ({ data, context }) => {
     if (!context.session) throw new UserFacingError("you must be signed in to update a lobby");
+    const viewer = { id: context.actor.userId, name: context.session.user.name };
     await Promise.all([
+      requireFnRateLimit(rateLimitBindings().LOBBY_WRITE_RATE_LIMITER, `user:${viewer.id}`),
       requireFnRateLimit(
         rateLimitBindings().LOBBY_WRITE_RATE_LIMITER,
-        `user:${context.session.user.id}`,
-      ),
-      requireFnRateLimit(
-        rateLimitBindings().LOBBY_WRITE_RATE_LIMITER,
-        `match:${data.matchId}:user:${context.session.user.id}`,
+        `match:${data.matchId}:user:${viewer.id}`,
       ),
     ]);
 
@@ -142,9 +143,10 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
       throw new UserFacingError("factionId must reference a valid faction");
     }
 
-    const result = await mutateMatch(data.matchId, context.session.user, action, () =>
-      resolveActor(getRequest()),
-    );
+    // The actor was read for the middleware already, so masking a lobby
+    // closed in the meantime reads it from there.
+    const { actor } = context;
+    const result = await mutateMatch(data.matchId, viewer, action, async () => actor);
     if (!result.ok) throw resultError(result.error);
     return result.value;
   });

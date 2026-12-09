@@ -122,3 +122,23 @@ describe("runMatchmakingPass", () => {
     expect(leftovers?.n).toBe(0);
   });
 });
+
+describe("runMatchmakingPass with a banned seeker", () => {
+  it("pairs nobody with a player whose ban holds, and pairs one whose ban has run out", async () => {
+    await seed(1);
+    await env.DB.prepare("UPDATE user SET banned = 1, banExpires = NULL WHERE id = 'second'").run();
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pairedRevisions()).toEqual([]);
+
+    await env.DB.prepare("UPDATE user SET banExpires = ? WHERE id = 'second'")
+      .bind(seconds(NOW) + 60)
+      .run();
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+
+    await env.DB.prepare("UPDATE user SET banExpires = ? WHERE id = 'second'")
+      .bind(seconds(NOW) - 60)
+      .run();
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+  });
+});
