@@ -6,7 +6,12 @@ export const Route = createFileRoute("/api/auth/$")({
   server: {
     handlers: {
       GET: ({ request }) => getAuth().handler(request),
-      POST: async ({ request }) => (await limitAuthRequest(request)) ?? getAuth().handler(request),
+      POST: async ({ request }) => {
+        // Auth is made first, so a deploy that fails its production check
+        // refuses every call before the limiters key anything by its secret.
+        const auth = getAuth();
+        return (await limitAuthRequest(request)) ?? auth.handler(request);
+      },
     },
   },
 });
