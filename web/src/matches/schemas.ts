@@ -433,10 +433,11 @@ export const matchSetupPlayerSchema = z.object({
   coId: z.number().int(),
 });
 
-/** How a match's secret seed is stored: 64 lowercase hexadecimal digits. */
-export const MATCH_RNG_SEED_PATTERN = /^[0-9a-f]{64}$/;
+/** How a match's secret seed is stored: 16 lowercase hexadecimal digits. */
+export const MATCH_RNG_SEED_PATTERN = /^[0-9a-f]{16}$/;
 
-export const matchSetupSchema = z.object({
+/** A match's setup without its seed: what starts a match, and what an archive holds. */
+export const unseededMatchSetupSchema = z.object({
   matchId: matchIdSchema,
   mapId: z.string().length(MAP_ID_LENGTH),
   revision: z.number().int().positive(),
@@ -450,17 +451,20 @@ export const matchSetupSchema = z.object({
   pool: rankedPoolSchema.nullable().default(null),
   season: z.number().int().positive().nullable().default(null),
   clock: matchClockSchema,
+});
+
+export const matchSetupSchema = unseededMatchSetupSchema.extend({
   /**
-   * The match's secret, which every roll of its luck comes from: 32 bytes the
+   * The match's secret, which every roll of its luck comes from: 8 bytes the
    * match host makes as it starts the match (see `match_seed.ts`). It stays
    * with the match's own log. Nothing sends it to a seat or a watcher, and
-   * the replay archive is written without it. Absent only from a match
-   * started before matches had one, which is given one when it is next read.
+   * the replay archive is written without it.
    */
-  rngSeed: z.string().regex(MATCH_RNG_SEED_PATTERN).optional(),
+  rngSeed: z.string().regex(MATCH_RNG_SEED_PATTERN),
 });
 
 export type MatchSetupPlayer = z.infer<typeof matchSetupPlayerSchema>;
+export type UnseededMatchSetup = z.input<typeof unseededMatchSetupSchema>;
 export type MatchSetup = z.input<typeof matchSetupSchema>;
 
 /** One seat in a finished match, with the result recorded for it. */

@@ -41,7 +41,7 @@ export const FOG_STRIP_UNITS = [
  * A fixed secret for a match a test builds, so that every run rolls the same
  * luck. A match the host starts is given a fresh one.
  */
-export const TEST_RNG_SEED = "5eed".repeat(16);
+export const TEST_RNG_SEED = "5eed".repeat(4);
 
 /**
  * A plain under fog. Orange Star holds one Infantry at 3, 2, which sees two

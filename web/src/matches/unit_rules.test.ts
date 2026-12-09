@@ -16,7 +16,7 @@ import {
 initSync({ module: serverWasmModule });
 
 /** A fixed seed, so every run rolls the same. */
-const SEED_ONE = "01" + "00".repeat(31);
+const SEED_ONE = "0000000000000001";
 
 const settings = { fogEnabled: false, startingFunds: 0, clock: defaultMatchClock };
 

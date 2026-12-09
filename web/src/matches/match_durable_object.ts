@@ -19,7 +19,7 @@ import {
   type WasmActionResponse,
 } from "./match_protocol";
 import { matchSetupSchema } from "./schemas";
-import type { MatchCreateResponse, MatchSetup } from "./schemas";
+import type { MatchCreateResponse, MatchSetup, UnseededMatchSetup } from "./schemas";
 import type {
   ReviewRequest,
   ReviewSummariesMessage,
@@ -404,7 +404,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     console.error("WebSocket error in match DO:", error);
   }
 
-  async initializeMatch(created: MatchSetup): Promise<MatchResult<MatchCreateResponse>> {
+  async initializeMatch(created: UnseededMatchSetup): Promise<MatchResult<MatchCreateResponse>> {
     try {
       const matchId = extractMatchId(created);
 
@@ -721,24 +721,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return null;
     }
     const event = parseMatchEvent(row);
-    if (event?.kind !== "setup") {
-      return null;
-    }
-    if (event.payload.rngSeed !== undefined) {
-      return event.payload;
-    }
-    // A match started before matches had a secret drew its luck from one key
-    // that every match shared, so anybody could work its next roll out. It is
-    // given a secret of its own now, and keeps it. What it has already played
-    // reads back the same, because every roll was recorded with its action;
-    // only the rolls still to come change.
-    const rngSeed = newMatchRngSeed();
-    this.db
-      .update(matchEventsTable)
-      .set({ payload: { ...(row.payload as object), rngSeed } })
-      .where(eq(matchEventsTable.seq, 1))
-      .run();
-    return { ...event.payload, rngSeed };
+    return event?.kind === "setup" ? event.payload : null;
   }
 
   private loadGame(): WasmMatch | null {

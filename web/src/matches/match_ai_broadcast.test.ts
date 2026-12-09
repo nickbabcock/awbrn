@@ -8,7 +8,7 @@ import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 initSync({ module: serverWasmModule });
 
 /** A fixed seed, so a seat the server plays decides the same way every run. */
-const SEED_ONE = "01" + "00".repeat(31);
+const SEED_ONE = "0000000000000001";
 
 /** A two-seat match on a real map, with or without fog. */
 function newMatch(fogEnabled: boolean): WasmMatch {

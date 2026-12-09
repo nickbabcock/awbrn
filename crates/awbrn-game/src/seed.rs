@@ -1,39 +1,16 @@
 //! Where a match's luck comes from.
 //!
-//! Every match is keyed by its own secret, a [`MatchSeed`], and every action
-//! the match accepts draws from its own ChaCha20 stream under that key: the
-//! stream numbered by how many actions came before it. Two things follow.
-//!
-//! The draws cannot be worked out from the draws already seen. ChaCha20 is a
-//! stream cipher, so the luck a seat watched land on earlier attacks says
-//! nothing about the luck still to come, nor about the key. A generator that
-//! could be run backwards from its output would let a seat that counts the
-//! rolls know the next one, and attack only when it is high.
-//!
-//! An action's draws depend on nothing but the key and where the action sits
-//! in the log. A match rebuilt from its log, which reads each action's luck
-//! back from the tokens recorded with it and draws nothing, is therefore
-//! exactly where the match it rebuilds was, and its next action draws what
-//! that one would have.
-//!
-//! The seed is a secret for as long as the match lasts, and the host never
-//! needs to show it to anybody after: playback reads the recorded tokens, not
-//! the seed.
+//! Each match has its own seed. Each action seeds a xorshift from the match
+//! seed and the number of actions before it, so a match rebuilt from its log
+//! draws next what the original would have.
 
 use std::fmt;
 
-use chacha20::ChaCha20Rng;
-use chacha20::rand_core::{Rng, SeedableRng};
+/// The hexadecimal digits a [`MatchSeed`] is written as.
+const HEX_DIGITS: usize = 16;
 
-/// The bytes a [`MatchSeed`] is made of.
-pub const MATCH_SEED_BYTES: usize = 32;
-
-/// The stream a seat the server plays takes its own seed from.
-///
-/// Actions number their streams from zero, and no match comes near this many,
-/// so the seats' seed is drawn from a stream no action ever draws luck from.
-/// What a seat does is seen by everyone, and keeping it on its own stream is
-/// what stops it saying anything about the luck.
+/// The action index a seat the server plays takes its own seed from. No match
+/// comes near this many actions, so no action draws the same.
 const AI_STREAM: u64 = u64::MAX;
 
 /// The secret one match's entropy is keyed by.
@@ -42,63 +19,41 @@ const AI_STREAM: u64 = u64::MAX;
 /// There is no `Default`: a match that was given no secret must not quietly
 /// play on one that every such match shares.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct MatchSeed([u8; MATCH_SEED_BYTES]);
+pub struct MatchSeed(u64);
 
 impl MatchSeed {
-    pub const fn from_bytes(bytes: [u8; MATCH_SEED_BYTES]) -> Self {
-        Self(bytes)
-    }
-
     /// A seed made from a small number, for tests and tools that want a
-    /// repeatable match. A match people play is keyed by 32 random bytes,
+    /// repeatable match. A match people play is seeded with 8 random bytes,
     /// which the host makes.
     pub const fn from_u64(value: u64) -> Self {
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        let little = value.to_le_bytes();
-        let mut index = 0;
-        while index < little.len() {
-            bytes[index] = little[index];
-            index += 1;
-        }
-        Self(bytes)
+        Self(value)
     }
 
-    /// Read a seed written as 64 lowercase hexadecimal digits, which is how
+    /// Read a seed written as 16 lowercase hexadecimal digits, which is how
     /// the host stores it.
     pub fn from_hex(text: &str) -> Result<Self, String> {
-        let digits = text.as_bytes();
-        if digits.len() != MATCH_SEED_BYTES * 2 {
+        if text.len() != HEX_DIGITS
+            || !text
+                .bytes()
+                .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+        {
             return Err(format!(
-                "rngSeed must be {} hexadecimal digits",
-                MATCH_SEED_BYTES * 2
+                "rngSeed must be {HEX_DIGITS} lowercase hexadecimal digits"
             ));
         }
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        let (pairs, _) = digits.as_chunks::<2>();
-        for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
-            let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low)) else {
-                return Err(String::from(
-                    "rngSeed must hold lowercase hexadecimal digits only",
-                ));
-            };
-            *byte = (high << 4) | low;
-        }
-        Ok(Self(bytes))
+        u64::from_str_radix(text, 16)
+            .map(Self)
+            .map_err(|error| error.to_string())
     }
 
-    /// The seed a seat the server plays decides its turns from.
-    ///
-    /// It comes from the match's key on a stream of its own, so a match's
-    /// seats play the same way when it is rebuilt from its log, and watching
-    /// them play gives nobody the luck.
+    /// The seed a seat the server plays decides its turns from, the same
+    /// when the match is rebuilt from its log.
     pub fn ai_seed(&self) -> u64 {
-        let mut rng = ChaCha20Rng::from_seed(self.0);
-        rng.set_stream(AI_STREAM);
-        rng.next_u64()
+        GameRng::for_action(*self, AI_STREAM).next_u64()
     }
 }
 
-/// A seed is read as the host stores it, 64 lowercase hexadecimal digits.
+/// A seed is read as the host stores it, 16 lowercase hexadecimal digits.
 ///
 /// There is deliberately no `Serialize`: nothing the engine writes out, which
 /// is everything a seat or a watcher is sent, can carry the seed.
@@ -121,53 +76,39 @@ impl fmt::Debug for MatchSeed {
     }
 }
 
-fn hex_digit(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        _ => None,
-    }
-}
-
 /// The entropy one action draws from.
-///
-/// The stream is not started until the action first draws from it, so the
-/// many actions that roll nothing (a move, a build, most of what a turn is)
-/// cost no keystream.
 pub struct GameRng {
-    seed: MatchSeed,
-    action: u64,
-    stream: Option<ChaCha20Rng>,
+    state: u64,
 }
 
 impl fmt::Debug for GameRng {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GameRng")
-            .field("action", &self.action)
-            .finish_non_exhaustive()
+        f.write_str("GameRng(..)")
     }
 }
 
 impl GameRng {
     /// The draws of the action that has `action` accepted actions before it.
     pub const fn for_action(seed: MatchSeed, action: u64) -> Self {
+        // One splitmix64 step spreads neighboring actions apart.
+        let mut z = seed
+            .0
+            .wrapping_add(action)
+            .wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        // Xorshift never leaves zero.
         Self {
-            seed,
-            action,
-            stream: None,
+            state: if z == 0 { 0x9e37_79b9_7f4a_7c15 } else { z },
         }
     }
 
     fn next_u64(&mut self) -> u64 {
-        let seed = self.seed;
-        let action = self.action;
-        self.stream
-            .get_or_insert_with(|| {
-                let mut rng = ChaCha20Rng::from_seed(seed.0);
-                rng.set_stream(action);
-                rng
-            })
-            .next_u64()
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        self.state
     }
 
     /// Returns a uniformly distributed value in `0..range`.
@@ -222,25 +163,25 @@ mod tests {
 
     #[test]
     fn a_seed_reads_back_from_its_hex() {
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = (index as u8).wrapping_mul(37).wrapping_add(5);
-        }
-        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(MatchSeed::from_hex(&hex), Ok(MatchSeed::from_bytes(bytes)));
+        let value = 0x0123_4567_89ab_cdef;
+        assert_eq!(
+            MatchSeed::from_hex(&format!("{value:016x}")),
+            Ok(MatchSeed::from_u64(value))
+        );
     }
 
     #[test]
-    fn a_seed_that_is_not_64_lowercase_hex_digits_is_refused() {
-        let good = "0123456789abcdef".repeat(4);
+    fn a_seed_that_is_not_16_lowercase_hex_digits_is_refused() {
+        let good = "0123456789abcdef".to_string();
         MatchSeed::from_hex(&good).unwrap();
         for bad in [
             String::new(),
-            good[..63].to_string(),
+            good[..15].to_string(),
             format!("{good}0"),
             good.to_uppercase(),
-            format!("{}g", &good[..63]),
-            format!("{}é", &good[..62]),
+            format!("{}g", &good[..15]),
+            format!("+{}", &good[..15]),
+            format!("{}é", &good[..14]),
         ] {
             MatchSeed::from_hex(&bad).expect_err(&format!("{bad:?} was read"));
         }
@@ -248,11 +189,9 @@ mod tests {
 
     #[test]
     fn a_seed_deserializes_from_its_hex_and_nothing_else() {
-        let hex = "00".repeat(31) + "2a";
-        let mut bytes = [0; MATCH_SEED_BYTES];
-        bytes[31] = 42;
+        let hex = "000000000000002a";
         let seed: MatchSeed = serde_json::from_value(serde_json::json!(hex)).unwrap();
-        assert_eq!(seed, MatchSeed::from_bytes(bytes));
+        assert_eq!(seed, MatchSeed::from_u64(42));
         for bad in [serde_json::json!(42), serde_json::json!("2a")] {
             let error = serde_json::from_value::<MatchSeed>(bad).unwrap_err();
             assert!(!error.to_string().contains("2a"), "{error}");
@@ -261,10 +200,11 @@ mod tests {
 
     #[test]
     fn a_seed_does_not_print_itself() {
-        let seed = MatchSeed::from_bytes([0xab; MATCH_SEED_BYTES]);
+        let value = 0xabab_abab_abab_abab_u64;
+        let seed = MatchSeed::from_u64(value);
         let printed = format!("{seed:?} {:?}", GameRng::for_action(seed, 3));
         assert!(!printed.contains("ab"), "{printed}");
-        assert!(!printed.contains("171"), "{printed}");
+        assert!(!printed.contains(&value.to_string()), "{printed}");
     }
 
     fn draws(seed: MatchSeed, action: u64) -> Vec<u8> {
@@ -283,9 +223,7 @@ mod tests {
     #[test]
     fn the_seats_seed_is_not_an_actions_draw() {
         let seed = MatchSeed::from_u64(7);
-        let mut first_action = ChaCha20Rng::from_seed(seed.0);
-        first_action.set_stream(0);
-        assert_ne!(seed.ai_seed(), first_action.next_u64());
+        assert_ne!(seed.ai_seed(), GameRng::for_action(seed, 0).next_u64());
         assert_ne!(seed.ai_seed(), MatchSeed::from_u64(8).ai_seed());
     }
 

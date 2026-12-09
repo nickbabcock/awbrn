@@ -1,10 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { fogSetup, unit } from "../../test/match_host_fixture.ts";
-import { matchEventsTable } from "#/db/match.ts";
 import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
 import type { MatchDurableObject } from "./match_durable_object.ts";
 import { newMatchRngSeed, unseededMatchSetup } from "./match_seed.ts";
@@ -66,7 +64,7 @@ function storedSetup(stub: DurableObjectStub<MatchDurableObject>): Promise<Match
 }
 
 describe("a match's secret seed", () => {
-  it("is 64 lowercase hex digits from the platform's random source, fresh every time", () => {
+  it("is 16 lowercase hex digits from the platform's random source, fresh every time", () => {
     const seeds = new Set(Array.from({ length: 64 }, () => newMatchRngSeed()));
     expect(seeds.size).toBe(64);
     for (const seed of seeds) {
@@ -77,7 +75,7 @@ describe("a match's secret seed", () => {
   it("is checked as the setup is read", () => {
     const setup = duelSetup();
     expect(matchSetupSchema.safeParse({ ...setup, rngSeed: newMatchRngSeed() }).success).toBe(true);
-    for (const bad of [1, "", "ab", "A".repeat(64), "g".repeat(64), "0".repeat(65)]) {
+    for (const bad of [undefined, 1, "", "ab", "A".repeat(16), "g".repeat(16), "0".repeat(17)]) {
       expect(matchSetupSchema.safeParse({ ...setup, rngSeed: bad }).success).toBe(false);
     }
   });
@@ -92,7 +90,7 @@ describe("a match's secret seed", () => {
   });
 
   it("is not one the caller gets to choose", async () => {
-    const chosen = "0".repeat(64);
+    const chosen = "0".repeat(16);
     const stored = await storedSetup(await startMatch({ ...duelSetup(), rngSeed: chosen }));
 
     expect(stored?.rngSeed).toMatch(MATCH_RNG_SEED_PATTERN);
@@ -129,42 +127,11 @@ describe("a match's secret seed", () => {
     }
   });
 
-  it("is given to a match stored without one, which keeps it and reads back as before", async () => {
-    // Played on some key, and stored, as a match from before secrets was,
-    // without one.
-    const setup = unseededMatchSetup(duelSetup());
-    const game = new WasmMatch({ ...setup, rngSeed: newMatchRngSeed() });
-    const events = COLUMNS.map((x) => game.process_action(0, attackAt(game, x)).storedActionEvent);
-    const board = game.playerGameState(1);
-    game.free();
-
-    const stub = stubFor("legacy");
-    await runInDurableObject(stub, (instance) => {
-      instance["appendEvent"]({ kind: "setup", payload: setup });
-      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
-
-      const first = instance["readSetupEvent"]();
-      expect(first?.rngSeed).toMatch(MATCH_RNG_SEED_PATTERN);
-      expect(instance["readSetupEvent"]()?.rngSeed).toBe(first?.rngSeed);
-
-      // The row keeps what it was written with, and gains the seed.
-      const row = instance["db"]
-        .select()
-        .from(matchEventsTable)
-        .where(eq(matchEventsTable.seq, 1))
-        .get();
-      expect(row?.payload).toEqual({ ...setup, rngSeed: first?.rngSeed });
-
-      // The match it had played reads back as it was played.
-      expect(instance["loadGame"]()!.playerGameState(1)).toEqual(board);
-    });
-  });
-
   it("is required by the engine, which plays no match on a key it was not given", () => {
-    const setup = unseededMatchSetup(duelSetup());
-    expect(() => new WasmMatch(setup)).toThrow(/rngSeed is required/);
-    expect(() => WasmMatch.reconstructFromEvents(setup, [])).toThrow(/rngSeed is required/);
-    expect(() => new WasmMatchReview(setup, [])).toThrow(/rngSeed is required/);
+    const setup = unseededMatchSetup(duelSetup()) as MatchSetup;
+    expect(() => new WasmMatch(setup)).toThrow(/rngSeed/);
+    expect(() => WasmMatch.reconstructFromEvents(setup, [])).toThrow(/rngSeed/);
+    expect(() => new WasmMatchReview(setup, [])).toThrow(/rngSeed/);
   });
 
   it("is in nothing a seat or a watcher is sent", () => {

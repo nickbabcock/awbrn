@@ -17,7 +17,7 @@ pub use command::{GameCommand, PostMoveAction, PowerLevel, UnmappedCommand, game
 pub use error::CommandError;
 pub use player::PlayerId;
 pub use replay::{ReplayEventError, StoredActionEvent};
-pub use seed::{MATCH_SEED_BYTES, MatchSeed};
+pub use seed::MatchSeed;
 pub use setup::{GameSetup, PlayerSetup, SetupError};
 pub use setup_state::{faction_players, semantic_player_id, state_from_setup};
 pub use unit_id::ServerUnitId;

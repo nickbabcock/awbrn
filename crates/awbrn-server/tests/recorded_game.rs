@@ -19,7 +19,7 @@ const MAP: &str = include_str!("../../../assets/maps/61748.json");
 
 /// The 64-bit FNV-1a hash of the played events as compact JSON with sorted
 /// keys. `web/src/matches/ai_parity.test.ts` pins it too: change both together.
-const DIGEST: &str = "3894b2f6e0a56f2b";
+const DIGEST: &str = "fc78b3e2ac586832";
 
 /// Turns played, both seats counted.
 const TURNS: usize = 16;
