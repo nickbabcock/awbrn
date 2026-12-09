@@ -232,3 +232,134 @@ describe("seeks numbered for their answers", () => {
     expect(seek.target(ids[1]!)).toBe(1);
   });
 });
+
+describe("the least time between two seeks", () => {
+  /** A clock the test moves by hand, running what waits on it as it passes. */
+  function handClock() {
+    let now = 0;
+    let waits: { at: number; run: () => void }[] = [];
+    return {
+      now: () => now,
+      after(ms: number, run: () => void) {
+        const wait = { at: now + ms, run };
+        waits.push(wait);
+        return () => {
+          waits = waits.filter((other) => other !== wait);
+        };
+      },
+      advance(ms: number) {
+        now += ms;
+        const due = waits.filter((wait) => wait.at <= now);
+        waits = waits.filter((wait) => wait.at > now);
+        for (const wait of due) wait.run();
+      },
+      get waiting() {
+        return waits.length;
+      },
+    };
+  }
+
+  function gapped(clock: ReturnType<typeof handClock>) {
+    const sent: (number | null)[] = [];
+    const heard: boolean[] = [];
+    const seek = new LatestSeek<number | null>(
+      (target) => {
+        sent.push(target);
+        return true;
+      },
+      (inFlight) => heard.push(inFlight),
+      {
+        window: 3,
+        overlaps: (target) => target !== null,
+        supersedes: (target) => target === null,
+        minGapMs: 100,
+        clock,
+      },
+    );
+    return { seek, sent, heard };
+  }
+
+  it("asks a drag whose answers come back at once no oftener than the gap, the newest moment each time", () => {
+    const clock = handClock();
+    const { seek, sent } = gapped(clock);
+    // Two seconds of a drag that crosses a moment every sixtieth of a
+    // second, each answered as soon as it is asked.
+    let moment = 0;
+    for (let tick = 0; tick < 120; tick += 1) {
+      seek.request(moment++);
+      while (seek.flying !== null) seek.settle();
+      clock.advance(1_000 / 60);
+    }
+    expect(sent.length).toBeLessThanOrEqual(21);
+    expect(sent.length).toBeGreaterThanOrEqual(19);
+    // Each one sent is the newest moment the thumb had crossed.
+    expect(sent[1]).toBeGreaterThan(sent[0]!);
+    clock.advance(100);
+    expect(sent.at(-1)).toBe(moment - 1);
+  });
+
+  it("counts a target waiting out the gap as in flight, so the keys stay busy", () => {
+    const clock = handClock();
+    const { seek, sent, heard } = gapped(clock);
+    seek.request(1);
+    seek.settle();
+    seek.request(2);
+    expect(sent).toEqual([1]);
+    expect(heard).toEqual([true, false, true]);
+    clock.advance(100);
+    expect(sent).toEqual([1, 2]);
+    seek.settle();
+    expect(heard.at(-1)).toBe(false);
+  });
+
+  it("never holds the way out for the gap, with nothing out, nor lets a later target take its place", () => {
+    const clock = handClock();
+    const { seek, sent } = gapped(clock);
+    seek.request(1);
+    seek.settle();
+    seek.request(null);
+    expect(sent).toEqual([1, null]);
+    seek.request(2);
+    seek.settle();
+    clock.advance(100);
+    expect(sent).toEqual([1, null, 2]);
+  });
+
+  it("never holds back the way out, and drops what was waiting with it", () => {
+    const clock = handClock();
+    const { seek, sent } = gapped(clock);
+    seek.request(1);
+    seek.request(2);
+    expect(sent).toEqual([1]);
+    seek.request(null);
+    expect(sent).toEqual([1, null]);
+    expect(clock.waiting).toBe(0);
+    clock.advance(100);
+    expect(sent).toEqual([1, null]);
+  });
+
+  it("sends nothing waiting once it has been reset", () => {
+    const clock = handClock();
+    const { seek, sent, heard } = gapped(clock);
+    seek.request(1);
+    seek.settle();
+    seek.request(2);
+    seek.reset();
+    expect(clock.waiting).toBe(0);
+    expect(heard.at(-1)).toBe(false);
+    clock.advance(100);
+    expect(sent).toEqual([1]);
+  });
+
+  it("waits nothing out with no gap set", () => {
+    const sent: number[] = [];
+    const seek = new LatestSeek<number>((target) => {
+      sent.push(target);
+      return true;
+    });
+    seek.request(1);
+    seek.settle();
+    seek.request(2);
+    expect(sent).toEqual([1, 2]);
+  });
+});

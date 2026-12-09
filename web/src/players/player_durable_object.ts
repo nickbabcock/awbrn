@@ -8,6 +8,12 @@ import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import {
+  admitSocketMessage,
+  closeSocket,
+  SocketBudgets,
+  type MessageRate,
+} from "#/sockets/socket_limits.ts";
+import {
   checkVapidKeys,
   readVapidKeys,
   sendWebPush,
@@ -18,6 +24,7 @@ import {
 import {
   buildTurnDigest,
   parsePlayerClientMessage,
+  PLAYER_SOCKET_SUPERSEDED,
   type PlayerNotification,
   type PlayerSocketMessage,
 } from "./player_protocol.ts";
@@ -27,6 +34,8 @@ interface PlayerSocketAttachment {
   visible: boolean;
   /** The build that accepted the socket, or `null` for one from before builds were kept. */
   buildId: string | null;
+  /** When the socket was opened, so the oldest can be told apart. */
+  openedAt: number;
 }
 
 const IDENTITY_KEY = "identity";
@@ -56,6 +65,24 @@ const PUSH_RETRY_BASE_MS = 60_000;
 const MAX_PUSH_RETRY_MS = 60 * 60_000;
 
 /**
+ * The most sockets a player keeps open: one for each tab, and far more tabs
+ * than anybody reads at once. A tab that is closed without saying so leaves
+ * its socket open until the platform notices, so a player who opens another
+ * past this has one closed rather than being refused the new one: the oldest
+ * of those out of view, and only then the oldest in view.
+ */
+const MAX_SOCKETS = 16;
+
+/** The longest message read, in characters. A tab only ever says whether it is in view. */
+const MAX_MESSAGE_LENGTH = 1024;
+
+/**
+ * What one socket may send. A tab speaks when it comes into or out of view,
+ * which nobody does many times a second for long.
+ */
+const SOCKET_MESSAGE_RATE: MessageRate = { burst: 20, perSecond: 5 };
+
+/**
  * One player's connection to the rest of the site.
  *
  * Whose turn it is lives in each match, and a player in ten matches cannot hold
@@ -68,6 +95,8 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   private readonly db: DrizzleSqliteDODatabase;
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  /** What each socket has left to send. */
+  private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -133,13 +162,30 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     server.serializeAttachment({
       visible: true,
       buildId: this.buildId,
+      openedAt: Date.now(),
     } satisfies PlayerSocketAttachment);
     // A ping is answered without waking this object, so a tab may hold the
     // socket open for days at no cost.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     sendJson(server, { type: "ready" });
+    this.closeExcessSockets(server);
 
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Close sockets beyond {@link MAX_SOCKETS}, keeping `newest`, the one just
+   * opened: tabs out of view before tabs in view, and the oldest first.
+   */
+  private closeExcessSockets(newest: WebSocket): void {
+    const older = this.ctx
+      .getWebSockets()
+      .filter((ws) => ws !== newest)
+      .map((ws) => ({ ws, ...readAttachment(ws) }))
+      .sort((a, b) => Number(a.visible) - Number(b.visible) || a.openedAt - b.openedAt);
+    for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS - 1)))) {
+      closeSocket(ws, PLAYER_SOCKET_SUPERSEDED, "opened in too many places");
+    }
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -147,6 +193,8 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       closeStale(ws);
       return;
     }
+    const limits = { maxLength: MAX_MESSAGE_LENGTH, budgets: this.socketBudgets, now: Date.now() };
+    if (!admitSocketMessage(ws, message, limits)) return;
     let parsed: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -467,11 +515,13 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   }
 }
 
+/** A socket's attachment. One from before sockets kept when they opened reads as the oldest. */
 function readAttachment(ws: WebSocket): PlayerSocketAttachment {
   const value = ws.deserializeAttachment() as Partial<PlayerSocketAttachment> | null;
   return {
     visible: value?.visible === true,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
+    openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
   };
 }
 

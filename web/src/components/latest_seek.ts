@@ -17,7 +17,32 @@ export interface LatestSeekOptions<T> {
   merge?: (waiting: T, next: T) => T | null;
   /** A target that goes at once, in place of every seek out and the one waiting. */
   supersedes?: (target: T) => boolean;
+  /**
+   * The least time between two seeks sent, in milliseconds. A seek asked for
+   * sooner waits, as the newest target, until the gap has passed: a drag
+   * whose answers come back quickly still asks no faster than this. Waiting
+   * out the gap counts as a seek in flight. A target that `supersedes` never
+   * waits.
+   */
+  minGapMs?: number;
+  /** The clock the gap is measured and waited out on. */
+  clock?: SeekClock;
 }
+
+/** What {@link LatestSeek} reads the time from and waits on. */
+export interface SeekClock {
+  now(): number;
+  /** Run `run` after `ms`, unless the returned cancel is called first. */
+  after(ms: number, run: () => void): () => void;
+}
+
+const REAL_CLOCK: SeekClock = {
+  now: () => Date.now(),
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+};
 
 /**
  * Seeks paced by their answers: one in flight, or a few that overlap, and
@@ -45,6 +70,14 @@ export class LatestSeek<T> {
   private readonly overlaps: (target: T) => boolean;
   private readonly merge: (waiting: T, next: T) => T | null;
   private readonly supersedes: (target: T) => boolean;
+  private readonly minGapMs: number;
+  private readonly clock: SeekClock;
+  /** When the last seek was sent. */
+  private lastSentAt = Number.NEGATIVE_INFINITY;
+  /** Cancels the wait for the gap to pass, while the target waiting waits on it. */
+  private gapWait: (() => void) | null = null;
+  /** What `onInFlight` last heard. */
+  private isBusy = false;
 
   /**
    * `send` reports whether the seek got out, and so whether an answer is
@@ -59,6 +92,8 @@ export class LatestSeek<T> {
       overlaps = () => false,
       merge = () => null,
       supersedes = () => false,
+      minGapMs = 0,
+      clock = REAL_CLOCK,
     }: LatestSeekOptions<T> = {},
   ) {
     this.isSame = isSame;
@@ -66,6 +101,8 @@ export class LatestSeek<T> {
     this.overlaps = overlaps;
     this.merge = merge;
     this.supersedes = supersedes;
+    this.minGapMs = minGapMs;
+    this.clock = clock;
   }
 
   /** The oldest seek that is out, whose answer comes back next. */
@@ -88,20 +125,22 @@ export class LatestSeek<T> {
   }
 
   request(target: T): void {
-    if (this.flight.length > 0 && this.supersedes(target)) {
+    if (this.supersedes(target)) {
       // The seeks out are let go, still counted as in flight: this one takes
-      // their place before anyone hears the flight end.
+      // their place before anyone hears the flight end. It waits out no gap,
+      // and nothing waiting takes its place.
       this.flight.length = 0;
       this.waiting = null;
       this.sent = null;
+      this.cancelGapWait();
       this.lastId += 1;
       const id = this.lastId;
       if (this.send(target, id)) {
         this.flight.push({ id, target });
         this.sent = { target };
-      } else {
-        this.onInFlight(false);
+        this.lastSentAt = this.clock.now();
       }
+      this.report();
       return;
     }
     if (!this.canSend(target)) {
@@ -109,12 +148,25 @@ export class LatestSeek<T> {
       this.waiting = { target: (waiting && this.merge(waiting.target, target)) ?? target };
       return;
     }
+    const wait = this.lastSentAt + this.minGapMs - this.clock.now();
+    if (wait > 0) {
+      const waiting = this.waiting;
+      this.waiting = { target: (waiting && this.merge(waiting.target, target)) ?? target };
+      this.gapWait ??= this.clock.after(wait, () => {
+        this.gapWait = null;
+        this.sendWaiting();
+        this.report();
+      });
+      this.report();
+      return;
+    }
     this.lastId += 1;
     const id = this.lastId;
     if (!this.send(target, id)) return;
     this.flight.push({ id, target });
     this.sent = { target };
-    if (this.flight.length === 1) this.onInFlight(true);
+    this.lastSentAt = this.clock.now();
+    this.report();
   }
 
   /**
@@ -126,9 +178,13 @@ export class LatestSeek<T> {
   settle(id?: number): void {
     const at = id === undefined ? 0 : this.flight.findIndex((out) => out.id === id);
     if (at < 0) return;
-    if (this.flight.splice(0, at + 1).length > 0 && this.flight.length === 0) {
-      this.onInFlight(false);
-    }
+    this.flight.splice(0, at + 1);
+    this.report();
+    if (this.gapWait === null) this.sendWaiting();
+  }
+
+  /** Send the target waiting, if it may go now and is not where the board went. */
+  private sendWaiting(): void {
     const waiting = this.waiting;
     if (waiting === null || !this.canSend(waiting.target)) return;
     this.waiting = null;
@@ -153,11 +209,24 @@ export class LatestSeek<T> {
    * so an answer to one is never taken for a later seek's.
    */
   reset(): void {
-    const wasInFlight = this.flight.length > 0;
     this.flight.length = 0;
     this.waiting = null;
     this.sent = null;
-    if (wasInFlight) this.onInFlight(false);
+    this.cancelGapWait();
+    this.report();
+  }
+
+  private cancelGapWait(): void {
+    this.gapWait?.();
+    this.gapWait = null;
+  }
+
+  /** Tell `onInFlight` when a seek starts or stops being out, or waiting out the gap. */
+  private report(): void {
+    const isBusy = this.flight.length > 0 || this.gapWait !== null;
+    if (isBusy === this.isBusy) return;
+    this.isBusy = isBusy;
+    this.onInFlight(isBusy);
   }
 
   private canSend(target: T): boolean {
