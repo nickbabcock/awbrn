@@ -126,7 +126,10 @@ export function MapVisibilityKey({
             : "Hide from the catalog"
       }
       note={isHidden ? undefined : "You can put it back later."}
-      onReload={onReload}
+      // On the map's own page there is no player to read again, so the key
+      // reads the map.
+      onReload={onReload ?? (() => void invalidateMap(queryClient))}
+      reloadLabel={onReload ? undefined : "Reload map"}
       size={size}
       subject="map"
       title={

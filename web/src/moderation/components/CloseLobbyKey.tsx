@@ -26,14 +26,16 @@ export function CloseLobbyKey({
   size?: "sm" | "md";
 }) {
   const queryClient = useQueryClient();
+  const reread = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: matchKeys.all }),
+      queryClient.invalidateQueries({ queryKey: moderationKeys.all }),
+    ]);
   return (
     <ReasonedActKey
       act={async (reason) => {
         await closeLobbyFn({ data: { matchId, reason } });
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: matchKeys.all }),
-          queryClient.invalidateQueries({ queryKey: moderationKeys.all }),
-        ]);
+        await reread();
       }}
       actName="the lobby closed"
       cancelLabel="Keep it open"
@@ -43,7 +45,10 @@ export function CloseLobbyKey({
       keyName={name ? `Close lobby ${name}` : undefined}
       label={name ? "Close lobby…" : "Close lobby"}
       onDone={onDone}
-      onReload={onReload}
+      // On the lobby's own page there is no player to read again, so the key
+      // reads the lobby.
+      onReload={onReload ?? (() => void reread())}
+      reloadLabel={onReload ? undefined : "Reload lobby"}
       size={size}
       subject="lobby"
       title={name ? `Close the lobby ${name}?` : "Close the lobby"}

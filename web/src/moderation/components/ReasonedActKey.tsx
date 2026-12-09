@@ -10,7 +10,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/Stack";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   MODERATION_REASON_MAX_LENGTH,
   MODERATION_REASON_MIN_LENGTH,
@@ -36,6 +36,7 @@ export function ReasonedActKey({
   onDone,
   onOpen,
   onReload,
+  reloadLabel = "Reload player",
   size = "sm",
   subject,
   title,
@@ -68,6 +69,8 @@ export function ReasonedActKey({
    * subject or the viewer's standing changed since the screen was drawn.
    */
   onReload?: () => void;
+  /** The key that runs `onReload`, named for what it reads again. */
+  reloadLabel?: string;
   size?: "sm" | "md";
   /** What the act is done to, which picks the words for a refusal. */
   subject: ActSubject;
@@ -78,6 +81,16 @@ export function ReasonedActKey({
   const [isOpen, setIsOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<ActRefusal | null>(null);
+  // Counts each opening of the sheet. An act answers only the sheet that sent
+  // it: one canceled and opened again is not closed or emptied by the old act.
+  const opening = useRef(0);
+
+  function open(): void {
+    opening.current += 1;
+    setError(null);
+    onOpen?.();
+    setIsOpen(true);
+  }
 
   async function handleConfirm(): Promise<void> {
     if (reason.trim().length < MODERATION_REASON_MIN_LENGTH) {
@@ -90,29 +103,22 @@ export function ReasonedActKey({
       return;
     }
     setError(null);
+    const sentFrom = opening.current;
     try {
       await act(reason.trim());
+      if (sentFrom !== opening.current) return;
       setIsOpen(false);
       setReason("");
       onDone?.();
     } catch (actError) {
+      if (sentFrom !== opening.current) return;
       setError(actRefusal(actError, { act: actName, subject }));
     }
   }
 
   return (
     <>
-      <Button
-        aria-label={keyName}
-        label={label}
-        onClick={() => {
-          setError(null);
-          onOpen?.();
-          setIsOpen(true);
-        }}
-        size={size}
-        variant="secondary"
-      />
+      <Button aria-label={keyName} label={label} onClick={open} size={size} variant="secondary" />
       <ModalSheet
         footer={
           <>
@@ -158,7 +164,7 @@ export function ReasonedActKey({
               action={
                 error.needsReload && onReload ? (
                   <Button
-                    label="Reload player"
+                    label={reloadLabel}
                     onClick={() => {
                       setIsOpen(false);
                       onReload();
