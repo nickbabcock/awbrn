@@ -6,6 +6,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { deleteExpiredAuthRows } from "#/auth/expired_rows.server.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -24,7 +25,7 @@ const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
   pathname: "/api/player/ws",
 });
 
-export default createServerEntry({
+const entry = createServerEntry({
   async fetch(request) {
     // A local database starts with no maps and nobody to be, so development
     // fills the catalog and the cast before it answers. The branch is dropped
@@ -53,3 +54,12 @@ export default createServerEntry({
     return handler.fetch(request);
   },
 });
+
+// Awaited, so a failed delete marks the cron run as failed.
+const scheduled: ExportedHandlerScheduledHandler<CloudflareBindings> = async () => {
+  await deleteExpiredAuthRows();
+};
+
+// The worker answers requests through Start, and the cron trigger in
+// wrangler.jsonc through `scheduled`.
+export default { fetch: entry.fetch, scheduled };

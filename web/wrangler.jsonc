@@ -114,7 +114,39 @@
       "namespace_id": "73184207",
       "simple": { "limit": 10, "period": 60 },
     },
+    // The auth limiters are read in front of better-auth, in
+    // src/auth/auth_rate_limit.server.ts, which says what each one counts.
+    {
+      "name": "AUTH_SIGN_IN_RATE_LIMITER",
+      "namespace_id": "73184301",
+      "simple": { "limit": 10, "period": 60 },
+    },
+    {
+      "name": "AUTH_ACCOUNT_RATE_LIMITER",
+      "namespace_id": "73184302",
+      "simple": { "limit": 15, "period": 60 },
+    },
+    {
+      "name": "AUTH_ACCOUNT_NETWORK_RATE_LIMITER",
+      "namespace_id": "73184305",
+      "simple": { "limit": 5, "period": 60 },
+    },
+    {
+      "name": "AUTH_SIGN_UP_RATE_LIMITER",
+      "namespace_id": "73184303",
+      "simple": { "limit": 5, "period": 60 },
+    },
+    {
+      "name": "AUTH_SENSITIVE_RATE_LIMITER",
+      "namespace_id": "73184304",
+      "simple": { "limit": 5, "period": 60 },
+    },
   ],
+  // Once a day the worker deletes sign-in sessions and verification tokens
+  // that have expired, along with the addresses and browsers sessions keep.
+  "triggers": {
+    "crons": ["23 4 * * *"],
+  },
   "r2_buckets": [
     {
       "binding": "CONTENT",
