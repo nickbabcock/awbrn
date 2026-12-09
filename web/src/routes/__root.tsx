@@ -21,6 +21,16 @@ import { DevStyleXInject } from "#/styles/DevStyleXInject.tsx";
 import resetCss from "#/styles/reset.css?url";
 import { awbrnTheme } from "#/themes/awbrn.js";
 
+/**
+ * Zod probes for eval (`Function("")`) as soon as a module defines an object
+ * schema, to compile faster parsers. The page's content policy refuses eval and
+ * reports the probe, though Zod catches the refusal. Zod reads its settings
+ * from this global, and this script runs before any module does, so it is set
+ * before the first schema is defined. The router runs it again after
+ * hydration, so it changes the one setting and keeps the object Zod holds.
+ */
+const ZOD_JITLESS = "(globalThis.__zod_globalConfig ??= {}).jitless = true;";
+
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
 }>()({
@@ -39,6 +49,7 @@ export const Route = createRootRouteWithContext<{
       { rel: "stylesheet", href: resetCss },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
+    scripts: [{ children: ZOD_JITLESS }],
   }),
   loader: async ({ context }) => {
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
