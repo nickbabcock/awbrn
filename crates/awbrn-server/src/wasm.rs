@@ -52,6 +52,12 @@ pub struct LoggingOptions {
     pub span_durations: bool,
 }
 
+/// Runs each time the instance is made, so a panic says what it was and where.
+#[wasm_bindgen(start)]
+fn start() {
+    crate::console_writer::install_panic_hook();
+}
+
 #[wasm_bindgen(js_name = initLogging)]
 pub fn init_logging(options: Ts<LoggingOptions>) -> Result<(), JsError> {
     let options = read_input("options", options)?;

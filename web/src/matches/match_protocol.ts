@@ -423,13 +423,29 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
 export const MATCH_SOCKET_SUPERSEDED = 4008;
 
 /**
+ * The close code of a match socket whose match cannot be loaded: its log does
+ * not read back. Retrying at once would get the same answer, so the page does
+ * not, and offers to try again.
+ */
+export const MATCH_SOCKET_UNREADABLE = 4010;
+
+/**
+ * The close code of a match socket whose match a moderator voided while it
+ * was being played. The match takes nothing more, so the page does not
+ * reconnect.
+ */
+export const MATCH_SOCKET_VOIDED = 4011;
+
+/**
  * Why the socket closed for good, rather than to be retried:
  * - `superseded`: the same person opened too many others on the match.
  * - `stale`: the site has a new version, which this page is not.
  * - `failed`: the page could not take a message the match sent, and stopped
  *   rather than going on from a board it may have left half updated.
+ * - `unreadable`: the match's log does not read back, so it cannot be loaded.
+ * - `voided`: a moderator voided the match while it was being played.
  */
-export type MatchSocketStop = "superseded" | "stale" | "failed";
+export type MatchSocketStop = "superseded" | "stale" | "failed" | "unreadable" | "voided";
 
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,

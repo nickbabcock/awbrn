@@ -450,14 +450,22 @@ function isDuplicateVoid(error: unknown): boolean {
  * The state and its record are written in one batch, so the log cannot end
  * up missing an act that landed.
  *
+ * A match still being played is stopped first: it takes no more orders and
+ * keeps no clock, and it ends here, with no result, since none of it counts.
+ * Stopping it changes nothing the second time, so a void whose write fails
+ * is made again whole.
+ *
  * `match_voids` holds one row for each match, so a second void that comes in
  * while the first is still in flight breaks on the key rather than writing a
- * second record. The read before the write is there for the message it gives
- * and not for the rule, which the key holds.
+ * second record. A void asked for again, whether to finish one that answered
+ * with a failure or by a second moderator, answers with the void in place and
+ * says it already was: the void it asked for holds either way.
  */
-export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ voidedAt: string }>> {
+export async function voidMatch(
+  input: VoidMatchInput,
+): Promise<MatchResult<{ voidedAt: string; alreadyVoided: boolean }>> {
   const row = await db
-    .select({ id: matches.id, startedAt: matches.startedAt })
+    .select({ id: matches.id, startedAt: matches.startedAt, phase: matches.phase })
     .from(matches)
     .where(eq(matches.id, input.matchId))
     .get();
@@ -468,13 +476,17 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     return err("matchNotVoidable", "a match that never started cannot be voided", 409);
   }
 
-  const existing = await db
-    .select({ matchId: matchVoids.matchId })
-    .from(matchVoids)
-    .where(eq(matchVoids.matchId, input.matchId))
-    .get();
+  const existing = await voidInPlace(input.matchId);
   if (existing) {
-    return err("matchAlreadyVoided", "this match is already voided", 409);
+    return existing;
+  }
+
+  // The match is stopped before the void is written, never after: a void
+  // written first, over a match that would not stop, could not be made again
+  // to stop it, and the match would play on as one already voided.
+  const stopped = row.phase === ACTIVE_MATCH_PHASE;
+  if (stopped) {
+    await getMatchStub(input.matchId).stopVoided();
   }
 
   const now = new Date();
@@ -485,6 +497,18 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
         publicReason: input.publicReason,
         voidedAt: now,
       }),
+      // It stops counting as a match waiting on a player, or holding one of
+      // their ranked places, in the same write that voids it.
+      db
+        .update(matches)
+        .set({
+          phase: "completed",
+          completedAt: now,
+          updatedAt: now,
+          activeSlotIndex: null,
+          turnDeadlineAt: null,
+        })
+        .where(and(eq(matches.id, input.matchId), eq(matches.phase, ACTIVE_MATCH_PHASE))),
       db.insert(moderationActions).values(
         moderationEntry({
           actor: input.actor,
@@ -498,13 +522,39 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
       ),
     ]);
   } catch (error) {
-    if (isDuplicateVoid(error)) {
-      return err("matchAlreadyVoided", "this match is already voided", 409);
+    const raced = isDuplicateVoid(error) ? await voidInPlace(input.matchId) : null;
+    if (raced) {
+      return raced;
     }
-    throw error;
+    if (!stopped) {
+      throw error;
+    }
+    // The match has stopped and nothing says why. Voiding it again finishes
+    // the void, since stopping it again changes nothing.
+    console.error("A match was stopped for a void that was not written:", {
+      matchId: input.matchId,
+      error,
+    });
+    return err(
+      "matchVoidUnwritten",
+      "the match was stopped but the void was not saved; void it again to finish",
+      503,
+    );
   }
 
-  return ok({ voidedAt: now.toISOString() });
+  return ok({ voidedAt: now.toISOString(), alreadyVoided: false });
+}
+
+/** The void a match already has, as `voidMatch` answers with it, if it has one. */
+async function voidInPlace(
+  matchId: string,
+): Promise<MatchResult<{ voidedAt: string; alreadyVoided: boolean }> | null> {
+  const existing = await db
+    .select({ voidedAt: matchVoids.voidedAt })
+    .from(matchVoids)
+    .where(eq(matchVoids.matchId, matchId))
+    .get();
+  return existing ? ok({ voidedAt: existing.voidedAt.toISOString(), alreadyVoided: true }) : null;
 }
 
 export interface CloseLobbyInput {

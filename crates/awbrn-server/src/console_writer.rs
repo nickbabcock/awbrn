@@ -30,6 +30,19 @@ pub fn init_logging(config: LoggingConfig) {
     }
 }
 
+/// Writes a panic's message, and where it happened, to `console.error`.
+///
+/// A wasm build aborts on a panic, and the default hook writes to a stderr the
+/// instance does not have, so without this the host sees only
+/// `RuntimeError: unreachable`. The hook writes to the console itself rather
+/// than through tracing, because the panic may have come from inside the
+/// subscriber while it held its lock.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        console_error(&format!("awbrn-server {info}"))
+    }));
+}
+
 /// Writes to the console, at the method that matches the level.
 struct ConsoleOutput;
 
