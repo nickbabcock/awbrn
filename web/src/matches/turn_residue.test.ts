@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { describeTurnResidue, isEndTurnAskSettled, readinessOfTurn } from "./turn_residue";
+import {
+  describeTurnResidue,
+  endTurnAnswer,
+  isEndTurnAskSettled,
+  readinessOfTurn,
+} from "./turn_residue";
 
 describe("describeTurnResidue", () => {
   it("keeps unknown readiness separate from an empty turn", () => {
@@ -69,8 +74,33 @@ describe("isEndTurnAskSettled", () => {
     expect(isEndTurnAskSettled({ ...open, viewerSlot: null })).toBe(true);
   });
 
+  it("never leaves a watcher a question, on a finished match included", () => {
+    const watched = { ...open, residue: null, ask: "chord" as const, viewerSlot: null };
+    expect(isEndTurnAskSettled(watched)).toBe(true);
+    expect(isEndTurnAskSettled({ ...watched, activeSlot: null })).toBe(true);
+    expect(isEndTurnAskSettled({ ...watched, viewerSlot: undefined })).toBe(true);
+  });
+
   it("puts a question about what was left away once nothing is", () => {
     expect(isEndTurnAskSettled({ ...open, residue: null })).toBe(true);
     expect(isEndTurnAskSettled({ ...open, readiness: undefined })).toBe(true);
+  });
+});
+
+describe("endTurnAnswer", () => {
+  const chord = { key: "Enter", ctrlKey: true, repeat: false };
+
+  it("confirms on a second press of the chord", () => {
+    expect(endTurnAnswer(chord, false)).toBe("confirm");
+  });
+
+  it("swallows the chord held down, and one while the turn is ending", () => {
+    expect(endTurnAnswer({ ...chord, repeat: true }, false)).toBe("swallow");
+    expect(endTurnAnswer(chord, true)).toBe("swallow");
+  });
+
+  it("leaves every other key to the dialog", () => {
+    expect(endTurnAnswer({ ...chord, ctrlKey: false }, false)).toBe("ignore");
+    expect(endTurnAnswer({ ...chord, key: "Escape" }, false)).toBe("ignore");
   });
 });

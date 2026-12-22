@@ -601,7 +601,7 @@ export function MatchActivePage({
             });
           }}
           results={matchResults}
-          viewerSlotIndex={viewerSlotIndex ?? null}
+          viewerSlotIndex={ownSlot}
         />
       ) : null}
     </>

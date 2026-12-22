@@ -16,6 +16,7 @@ import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import type { TurnReadinessChanged } from "#/wasm/awbrn_wasm.js";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { endTurnAnswer } from "#/matches/turn_residue.ts";
 
 /** What ending the turn leaves: idle units, bases that can still build, a power. */
 function residueLabel(readiness: TurnReadinessChanged, isPowerReady: boolean): string {
@@ -208,14 +209,12 @@ export function EndTurnDialog({
   // On a phone the question rises over the key that asked it: "Keep playing"
   // is the one under the thumb.
   const isCompactTouch = useCompactTouch();
-  // The chord that asked answers too, where the player means it: a second
-  // Ctrl+Enter, and not the first held down.
   const answer = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Enter" || !event.ctrlKey) return;
-    // The key in focus is "Keep playing", which Enter would press.
+    const does = endTurnAnswer(event, isEnding);
+    if (does === "ignore") return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat && !isEnding) onConfirm();
+    if (does === "confirm") onConfirm();
   });
   useEffect(() => {
     if (!isOpen) return;

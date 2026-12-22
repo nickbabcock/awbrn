@@ -60,7 +60,7 @@ export function MatchOverDialog({
   onOpenChange: (isOpen: boolean) => void;
   onWatchReplay: () => void;
   results: MatchResults;
-  /** The seat the viewer holds, or null when they only watched. */
+  /** The viewer's own seat, or null when they only watched or hold several. */
   viewerSlotIndex: number | null;
 }) {
   const ratingChange = useRatingChange(matchId);
