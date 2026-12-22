@@ -753,12 +753,13 @@ fn run_tiles() -> Result<()> {
         TILESHEET_COLUMNS,
         tilesheet_rows,
     );
-    fs::write(&spritesheet_rs, spritesheet_contents).context("Writing spritesheet_index.rs")?;
+    write_if_changed(&spritesheet_rs, spritesheet_contents)
+        .context("Writing spritesheet_index.rs")?;
 
     // Generate terrain animation data
     let terrain_anim_rs = generated_dir.join("terrain_animation_data.rs");
     let terrain_anim_contents = render_terrain_animation_data(&ordered_tiles);
-    fs::write(&terrain_anim_rs, terrain_anim_contents)
+    write_if_changed(&terrain_anim_rs, terrain_anim_contents)
         .context("Writing terrain_animation_data.rs")?;
 
     Ok(())
@@ -799,7 +800,7 @@ fn run_units() -> Result<()> {
     fs::create_dir_all(&generated_dir).context("Creating generated output directory")?;
     let units_rs = generated_dir.join("unit_animation_data.rs");
     let units_contents = render_unit_animation_data(&unit_definitions, unitsheet, spent_rows);
-    fs::write(&units_rs, units_contents).context("Writing unit_animation_data.rs")?;
+    write_if_changed(&units_rs, units_contents).context("Writing unit_animation_data.rs")?;
     write_unit_atlas_manifest(&unit_definitions, unitsheet, &units_manifest_path)?;
 
     Ok(())
@@ -901,7 +902,8 @@ fn run_ui() -> Result<()> {
 
     let data = ui_atlas_data(&sprites, &placements, atlas_width, atlas_height)?;
     write_ui_atlas_data(&data, &data_path)?;
-    fs::write(&generated_path, render_ui_atlas_frames(&data)?).context("Writing ui_atlas.rs")?;
+    write_if_changed(&generated_path, render_ui_atlas_frames(&data)?)
+        .context("Writing ui_atlas.rs")?;
 
     Ok(())
 }
@@ -970,7 +972,7 @@ fn run_co_portraits() -> Result<()> {
 
     fs::create_dir_all(&generated_dir).context("Creating generated output directory")?;
     let generated_path = generated_dir.join("co_portraits.rs");
-    fs::write(
+    write_if_changed(
         &generated_path,
         render_co_portrait_lookup(&portraits, spritesheet),
     )
@@ -1430,7 +1432,7 @@ fn write_ui_atlas_data(data: &UiAtlasData, output_path: &Path) -> Result<()> {
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).context("Creating UI atlas data directory")?;
     }
-    fs::write(output_path, content).context("Writing UI atlas data")?;
+    write_if_changed(output_path, content).context("Writing UI atlas data")?;
 
     Ok(())
 }
@@ -1643,7 +1645,7 @@ fn write_faction_catalog_json(metadata: &[FactionMetadataEntry], output_path: &P
         fs::create_dir_all(parent).context("Creating faction catalog output directory")?;
     }
 
-    fs::write(output_path, content).context("Writing faction catalog data")?;
+    write_if_changed(output_path, content).context("Writing faction catalog data")?;
     Ok(())
 }
 
@@ -1655,7 +1657,7 @@ fn write_generated_faction_lookup(
         fs::create_dir_all(parent).context("Creating generated faction lookup directory")?;
     }
 
-    fs::write(output_path, render_faction_lookup(metadata))
+    write_if_changed(output_path, render_faction_lookup(metadata))
         .context("Writing generated faction lookup")?;
     Ok(())
 }
@@ -1905,7 +1907,7 @@ fn write_terrain_atlas_manifest(spritesheet: SpritesheetBuild, output_path: &Pat
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).context("Creating terrain atlas manifest directory")?;
     }
-    fs::write(output_path, content).context("Writing terrain atlas manifest")?;
+    write_if_changed(output_path, content).context("Writing terrain atlas manifest")?;
 
     Ok(())
 }
@@ -1963,7 +1965,7 @@ fn write_unit_atlas_manifest(
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).context("Creating unit atlas manifest directory")?;
     }
-    fs::write(output_path, content).context("Writing unit atlas manifest")?;
+    write_if_changed(output_path, content).context("Writing unit atlas manifest")?;
 
     Ok(())
 }
@@ -2563,6 +2565,16 @@ fn extrude_rect(sheet: &mut RgbaImage, x: u32, y: u32, width: u32, height: u32, 
     }
 }
 
+/// Write a generated text file, leaving it alone if it already has these
+/// contents: Cargo rebuilds what includes a file whose time has changed.
+fn write_if_changed(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let contents = contents.as_ref();
+    if fs::read(path).is_ok_and(|current| current == contents) {
+        return Ok(());
+    }
+    fs::write(path, contents)
+}
+
 fn optimize_png(path: &Path) -> Result<()> {
     let options = Options::from_preset(3);
     oxipng::optimize(
@@ -2583,7 +2595,7 @@ fn write_co_portrait_data(data: &CoPortraitAtlasData, output_path: &Path) -> Res
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).context("Creating CO portrait atlas data directory")?;
     }
-    fs::write(output_path, content).context("Writing CO portrait atlas data")?;
+    write_if_changed(output_path, content).context("Writing CO portrait atlas data")?;
     Ok(())
 }
 
@@ -3089,6 +3101,28 @@ mod tests {
                 assert!(actual == expected, "{unit:?} of {faction:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_file_with_the_same_contents_keeps_its_time() {
+        let path = env::temp_dir().join(format!("awbrn-write-{}.rs", std::process::id()));
+        let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let modified = || fs::metadata(&path).unwrap().modified().unwrap();
+        fs::write(&path, "one").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+
+        write_if_changed(&path, "one").unwrap();
+        assert_eq!(modified(), past);
+        write_if_changed(&path, "two").unwrap();
+        assert_ne!(modified(), past);
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+
+        fs::remove_file(&path).unwrap();
     }
 
     /// A block kept off one edge by a clear row is still a flattened frame,
