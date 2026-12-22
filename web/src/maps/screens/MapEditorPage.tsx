@@ -160,9 +160,10 @@ function MapEditor({
   const isSelectable = (faction: string) =>
     roster.includes(faction) || (state?.armies.some((army) => army.faction === faction) ?? false);
   const isChosenSelectable = isSelectable(factionCode);
+  const firstArmy = roster[0];
   useEffect(() => {
-    if (roster.length > 0 && !isChosenSelectable) setFactionCode(roster[0] ?? "os");
-  }, [isChosenSelectable, roster]);
+    if (firstArmy !== undefined && !isChosenSelectable) setFactionCode(firstArmy);
+  }, [firstArmy, isChosenSelectable]);
 
   const cells = useMemo(
     () => trayCells(tab, editor.palette, editor.neutralPalette),

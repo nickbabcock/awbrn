@@ -4,7 +4,6 @@ members = ["crates/*"]
 
 [workspace.dependencies]
 anyhow = "1.0.104"
-approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
 bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }
@@ -90,6 +89,26 @@ codegen-units = 4
 [profile.ci.package."*"]
 opt-level = 0
 
+# The tests play whole games with these, which takes far longer unoptimized
+# than they take to optimize.
+[profile.ci.package.awvm]
+opt-level = 2
+
+[profile.ci.package.awbrn-ai]
+opt-level = 2
+
+[profile.ci.package.awbrn-map]
+opt-level = 2
+
+[profile.ci.package.serde_json]
+opt-level = 2
+
+[profile.ci.package.phpserz]
+opt-level = 2
+
+[profile.ci.package.zlib-rs]
+opt-level = 2
+
 # Optimized build to fit under cloudflare 25 MB limit
 [profile.release]
 opt-level = 's'
@@ -104,9 +123,6 @@ strip = "debuginfo"
 # the renderless build, so switching features does not rebuild either.
 [profile.release-bevy]
 inherits = "release"
-
-[profile.ci-bevy]
-inherits = "ci"
 
 # Optimize benchmarks for execution speed.
 # Keep function symbols so that Callgrind can find benchmark entry points.

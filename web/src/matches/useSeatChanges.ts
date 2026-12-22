@@ -6,7 +6,9 @@ export function useSeatChanges(
   save: (slotIndex: number, patch: SeatPatch) => Promise<void>,
   refresh: () => Promise<unknown>,
 ) {
-  // Each controller keeps the match and user that created it.
+  // Each controller keeps the match and user that created it, so only a new
+  // identity makes another: the callbacks are new functions on every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const changes = useMemo(() => new SeatChanges(save, refresh), [identity]);
   useEffect(() => {
     changes.start();

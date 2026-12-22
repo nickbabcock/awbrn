@@ -1,0 +1,90 @@
+name: nightly
+on:
+  schedule:
+  - cron: '00 01 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A scheduled run is skipped if the last good one had this commit. A new beta
+  # Rust or runner image then waits for the next commit, or a manual run.
+  changed:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.last.outputs.run }}
+    steps:
+    - name: Compare with the last successful run
+      id: last
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        run=true
+        if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 --json headSha --jq '.[].headSha')
+          if [ "$last" = "$GITHUB_SHA" ]; then run=false; fi
+        fi
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        # Find problems with the next Rust release before we change
+        # rust-toolchain.toml.
+        - build: beta
+          os: ubuntu-latest
+          rust: beta
+        - build: macos
+          os: macos-latest
+        - build: win-msvc
+          os: windows-latest
+        - build: linux-arm64
+          os: ubuntu-24.04-arm
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+    - name: Install Rust
+      run: rustup toolchain install ${{ matrix.rust }}
+    # A directory override has priority over rust-toolchain.toml.
+    - name: Use matrix Rust toolchain
+      if: matrix.rust
+      run: rustup override set ${{ matrix.rust }}
+
+    # https://github.com/bevyengine/bevy_github_ci_template/blob/667143cd049befd33c05eb75d538248904625e2c/.github/workflows/ci.yaml#L34
+    - name: Install Ubuntu dependencies
+      if: startsWith(matrix.os, 'ubuntu')
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+
+    - run: cargo test --locked --workspace --all-targets --profile ci --no-fail-fast --verbose
+      if: matrix.build != 'win-msvc'
+    - run: cargo test --locked --all-targets --profile ci --no-fail-fast --verbose -p awbrn-desktop --no-default-features && cargo test --locked --workspace --all-targets --profile ci --no-fail-fast --verbose --exclude awbrn-desktop
+      if: matrix.build == 'win-msvc'
+
+  # Ensures that our assets pipeline results in the same generated files on
+  # windows as on linux.
+  assets-windows:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: windows-latest
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+      with:
+        submodules: true
+    - name: Install Rust
+      run: rustup toolchain install
+    - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+    - name: Build assets
+      run: mise run assets
+    - name: Run diagnostics visual tests
+      run: cargo test --locked -p awbrn-ai-diagnostics --all-targets -- --ignored
+    - name: Ensure no git diff
+      run: git diff --exit-code

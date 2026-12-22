@@ -86,11 +86,12 @@ export function useReviewEscape({
   /** The press this hook answered as it came, which the stack then passes over. */
   const [answered] = useState(() => new WeakSet<Event>());
   const pressing = useRef<KeyboardEvent | null>(null);
-  const answer = useEffectEvent((target: EventTarget | null) => {
+  const answer = (target: EventTarget | null) => {
     const does = escapeAnswer(hasUnitRead(), isBoard(target));
     if (does === "leave") onLeave();
     else if (does === "letGo") onLetGo();
-  });
+  };
+  const answerFirst = useEffectEvent(answer);
   const isPresent = useEffectEvent(() => isReviewing);
   const isAnswered = () => pressing.current !== null && answered.has(pressing.current);
   useLayerDismissal({
@@ -101,7 +102,7 @@ export function useReviewEscape({
     getContainer: () => document.body,
     onDismiss: () => {
       const press = pressing.current;
-      if (!isAnswered() && isReviewEscape(press, isPresent(), layerOpen)) {
+      if (!isAnswered() && isReviewEscape(press, isReviewing, layerOpen)) {
         answer(press?.target ?? null);
       }
     },
@@ -111,7 +112,7 @@ export function useReviewEscape({
       pressing.current = event;
       if (!isReviewEscape(event, isPresent(), layerOpen)) return;
       answered.add(event);
-      answer(event.target);
+      answerFirst(event.target);
       // Letting a unit go presses Escape on the board, heard here meanwhile.
       pressing.current = event;
     };

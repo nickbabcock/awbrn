@@ -3705,38 +3705,59 @@ fn the_planners_predict_their_games_with_mean_luck() {
 /// the turn so far at each greedy decision of an own line (the orders played
 /// in the turn, then the opening, contest and other prefix plays of the
 /// line, then the greedy orders); the planner statistics show that lines,
-/// replies and rollout turns ran.
-#[test]
-fn the_move2_planners_play_lines_replies_and_rollouts() {
-    let replies = PlannerConfig {
+/// replies and rollout turns ran. Each game is its own test, so that they
+/// run at the same time.
+fn check_move2_game(config: PlannerConfig, fog: bool) {
+    let (commands, state, stats, invalid) = rollout_game(config, fog, 12);
+    assert_eq!(invalid, 0);
+    assert!(stats.candidates > 0, "lines");
+    if config.rollout.is_some() {
+        assert!(stats.rollout_checks > 0, "rollouts");
+        assert_eq!(stats.rollout_failed, 0);
+    } else {
+        assert!(stats.evaluations > stats.candidates, "replies");
+    }
+    let (again, again_state, again_stats, _) = rollout_game(config, fog, 12);
+    assert_eq!(commands, again, "the game repeats");
+    assert_eq!(state, again_state);
+    assert_eq!(stats, again_stats);
+}
+
+fn move2_replies() -> PlannerConfig {
+    PlannerConfig {
         rollout: None,
         ..move2_combo(true)
-    };
-    for fog in [false, true] {
-        for (config, rollouts) in [
-            (replies, false),
-            (move2_combo(true), true),
-            (move2_combo(false), true),
-        ] {
-            let (commands, state, stats, invalid) = rollout_game(config, fog, 12);
-            let name = config.identifier;
-            assert_eq!(invalid, 0, "{name} fog {fog}");
-            assert!(stats.candidates > 0, "{name} fog {fog}: lines");
-            if rollouts {
-                assert!(stats.rollout_checks > 0, "{name} fog {fog}: rollouts");
-                assert_eq!(stats.rollout_failed, 0, "{name} fog {fog}");
-            } else {
-                assert!(
-                    stats.evaluations > stats.candidates,
-                    "{name} fog {fog}: replies"
-                );
-            }
-            let (again, again_state, again_stats, _) = rollout_game(config, fog, 12);
-            assert_eq!(commands, again, "{name} fog {fog} repeats");
-            assert_eq!(state, again_state);
-            assert_eq!(stats, again_stats);
-        }
     }
+}
+
+#[test]
+fn the_move2_planner_plays_replies() {
+    check_move2_game(move2_replies(), false);
+}
+
+#[test]
+fn the_move2_planner_plays_replies_in_fog() {
+    check_move2_game(move2_replies(), true);
+}
+
+#[test]
+fn the_move2_planner_with_the_unit_model_plays_rollouts() {
+    check_move2_game(move2_combo(true), false);
+}
+
+#[test]
+fn the_move2_planner_with_the_unit_model_plays_rollouts_in_fog() {
+    check_move2_game(move2_combo(true), true);
+}
+
+#[test]
+fn the_move2_planner_without_the_unit_model_plays_rollouts() {
+    check_move2_game(move2_combo(false), false);
+}
+
+#[test]
+fn the_move2_planner_without_the_unit_model_plays_rollouts_in_fog() {
+    check_move2_game(move2_combo(false), true);
 }
 
 /// With the margin of the march guard, [`march::powered_captures_with`] reads

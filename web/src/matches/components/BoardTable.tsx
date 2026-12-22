@@ -194,6 +194,8 @@ function useDeviceGridNudge(ref: RefObject<HTMLElement | null>) {
   const reread = useRef<number | undefined>(undefined);
   useEffect(() => () => cancelAnimationFrame(reread.current ?? 0), []);
 
+  // After every render, and it ends: a null nudge or a spent budget sets nothing.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
