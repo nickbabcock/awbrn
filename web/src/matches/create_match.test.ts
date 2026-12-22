@@ -17,6 +17,7 @@ import awbwMap from "../../../assets/maps/61748.json";
 import foreignInvasion from "../../../assets/maps/162795.json";
 import normandie from "../../../assets/maps/67073.json";
 import { coRoster } from "#/co_roster.ts";
+import { crowdedAwbwMap } from "../../test/match_host_fixture.ts";
 import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 
 const db = drizzle(env.DB);
@@ -94,6 +95,18 @@ async function seedMap(
   return { mapId, revision: 1 };
 }
 
+/** A host of its own, for a test whose lobby would count against the shared one's. */
+async function seedHost(id: string): Promise<{ id: string; name: string }> {
+  await db.insert(user).values({
+    id,
+    name: id,
+    email: `${id}@example.com`,
+    emailVerified: true,
+    updatedAt: new Date(),
+  });
+  return { id, name: id };
+}
+
 describe("createMatch", () => {
   it("refuses a map a moderator hid", async () => {
     const hidden = await seedMap(awbwMap, "cmtesthidden");
@@ -164,6 +177,31 @@ describe("createMatch", () => {
     );
 
     expect(result.ok).toBe(true);
+  });
+
+  it("creates a lobby with every other seat of a sixteen-player map played by the server", async () => {
+    const map = await seedMap(crowdedAwbwMap(), "cmtestcrowd1");
+    const created = await createMatch(
+      matchCreateRequestSchema.parse({
+        ...request,
+        map,
+        aiSeats: Array.from({ length: 15 }, (_, index) => ({
+          slotIndex: index + 1,
+          profileId: "ai-easy-v2",
+        })),
+      }),
+      await seedHost("cmt-crowd-host"),
+    );
+    if (!created.ok) throw new Error(created.error.message);
+
+    const seats = await db
+      .select({ slotIndex: matchParticipants.slotIndex })
+      .from(matchParticipants)
+      .where(eq(matchParticipants.matchId, created.value.matchId))
+      .orderBy(matchParticipants.slotIndex);
+    expect(seats.map((seat) => seat.slotIndex)).toEqual(
+      Array.from({ length: 15 }, (_, index) => index + 1),
+    );
   });
 
   it("gives an AI seat the army the host's roster chose, and refuses an unknown one", async () => {

@@ -275,6 +275,48 @@ describe("applyPendingRatings", () => {
     expect(stray!.n).toBe(0);
   });
 
+  it("rates a full batch of matches between players who share none of them", async () => {
+    const ids = Array.from({ length: 50 }, (_, index) => String(index).padStart(2, "0"));
+    await env.DB.batch(
+      ids.flatMap((id) => [
+        insertUser(`winner-${id}`, `Winner ${id}`),
+        insertUser(`loser-${id}`, `Loser ${id}`),
+        insertMatch(`match-${id}`),
+        insertResult(`match-${id}`, 0, `winner-${id}`, "win"),
+        insertResult(`match-${id}`, 1, `loser-${id}`, "loss"),
+      ]),
+    );
+
+    const { applied } = await applyPendingRatings(env.DB, "async", NOW);
+
+    expect(applied).toHaveLength(100);
+    expect((await ratingOf("winner-49"))!.rating).toBeGreaterThan(1500);
+  });
+
+  it("stamps a full batch of voided matches and a full batch it cannot rate in one pass", async () => {
+    const ids = Array.from({ length: 50 }, (_, index) => String(index).padStart(2, "0"));
+    await env.DB.batch(
+      ids.flatMap((id) => [
+        insertMatch(`void-${id}`),
+        insertResult(`void-${id}`, 0, "alpha", "win"),
+        env.DB.prepare(
+          "INSERT INTO match_voids (matchId, publicReason, voidedAt) VALUES (?, 'testing', ?)",
+        ).bind(`void-${id}`, seconds(NOW)),
+        insertMatch(`lone-${id}`),
+        insertResult(`lone-${id}`, 0, "alpha", "win"),
+      ]),
+    );
+
+    // Voided results are read by row and lone ones by match. One seat each
+    // makes that fifty of both, stamped by one statement.
+    await applyPendingRatings(env.DB, "async", NOW);
+
+    const waiting = await env.DB.prepare(
+      "SELECT count(*) AS n FROM match_results WHERE ratedAt IS NULL",
+    ).first<{ n: number }>();
+    expect(waiting!.n).toBe(0);
+  });
+
   it("stamps a result it cannot rate rather than reading it on every wake", async () => {
     // One seat, which is a match with nobody to rate it against.
     await env.DB.batch([insertMatch("match-1"), insertResult("match-1", 0, "alpha", "win")]);
@@ -439,6 +481,23 @@ describe("captureClosedSeasons", () => {
 
     // A season is frozen once. A later pass finds nothing left to freeze.
     expect(await captureClosedSeasons(env.DB, "async", NOW)).toEqual([]);
+  });
+
+  it("freezes a ladder of more places than one statement can write", async () => {
+    await closeSeason();
+    const ids = Array.from({ length: 25 }, (_, index) => `player-${index}`);
+    await env.DB.batch(
+      ids.flatMap((id, index) => [insertUser(id, id), settledRating(id, 1700 - index)]),
+    );
+
+    expect(await captureClosedSeasons(env.DB, "async", NOW)).toEqual([1]);
+
+    const frozen = await env.DB.prepare(
+      "SELECT rank, userId FROM season_standings ORDER BY rank",
+    ).all<{ rank: number; userId: string }>();
+    expect(frozen.results).toEqual(ids.map((userId, index) => ({ rank: index + 1, userId })));
+    const capture = await env.DB.prepare("SELECT placeCount FROM season_captures").first();
+    expect(capture).toEqual({ placeCount: 25 });
   });
 
   it("freezes the season which closed, not the ladder the next season moved", async () => {

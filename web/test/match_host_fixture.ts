@@ -3,6 +3,7 @@
  * and sockets that record what the host sends them.
  */
 import { vi } from "vitest";
+import type { AwbwMapData } from "#/awbw/schemas.ts";
 import { awbrnMapDocumentSchema, type AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import { defaultMatchClock, type MatchSetup } from "#/matches/schemas.ts";
@@ -42,6 +43,44 @@ export const FOG_STRIP_UNITS = [
  * luck. A match the host starts is given a fresh one.
  */
 export const TEST_RNG_SEED = "5eed".repeat(16);
+
+/** The armies of `crowdedAwbwMap`, by id, each with the terrain id of its HQ. */
+export const CROWDED_ARMIES = [
+  { factionId: 1, hq: 42 },
+  { factionId: 2, hq: 47 },
+  { factionId: 3, hq: 52 },
+  { factionId: 4, hq: 57 },
+  { factionId: 6, hq: 85 },
+  { factionId: 7, hq: 90 },
+  { factionId: 5, hq: 95 },
+  { factionId: 8, hq: 100 },
+  { factionId: 9, hq: 120 },
+  { factionId: 10, hq: 125 },
+  { factionId: 16, hq: 153 },
+  { factionId: 17, hq: 160 },
+  { factionId: 19, hq: 167 },
+  { factionId: 20, hq: 174 },
+  { factionId: 21, hq: 185 },
+  { factionId: 22, hq: 192 },
+] as const;
+
+/**
+ * A plain that seats sixteen, the most a map on AWBW does, with an HQ for
+ * each army along its top edge.
+ */
+export function crowdedAwbwMap(): AwbwMapData {
+  return {
+    Name: "Crowd",
+    Author: "test",
+    "Player Count": CROWDED_ARMIES.length,
+    "Published Date": "2026-01-01",
+    "Size X": CROWDED_ARMIES.length,
+    "Size Y": 5,
+    // AWBW lists a map's terrain by column.
+    "Terrain Map": CROWDED_ARMIES.map(({ hq }) => [hq, PLAIN, PLAIN, PLAIN, PLAIN]),
+    "Predeployed Units": [],
+  };
+}
 
 /**
  * A plain under fog. Orange Star holds one Infantry at 3, 2, which sees two

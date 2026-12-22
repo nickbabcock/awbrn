@@ -79,6 +79,7 @@ import {
   user,
 } from "#/db/global.ts";
 import { publicMapName } from "#/maps/hidden_map.ts";
+import { insertRuns } from "#/db/bind_limit.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
 import {
@@ -257,22 +258,19 @@ export async function createMatch(
 
       // Ready with a CO already chosen: nobody is going to ready these seats
       // up, and a lobby that cannot reach every seat ready never starts.
-      const seatInsert =
-        aiSeats.length > 0
-          ? db.insert(matchParticipants).values(
-              aiSeats.map((seat, index) => ({
-                matchId,
-                userId: null,
-                aiProfileId: seat.profileId,
-                slotIndex: seat.slotIndex,
-                factionId: aiArmies[index]!,
-                coId: chooseAiCo(seatBans(settings, seat.slotIndex), matchId, seat.slotIndex),
-                ready: true,
-                joinedAt: now,
-                updatedAt: now,
-              })),
-            )
-          : null;
+      const seatInserts = insertRuns(
+        aiSeats.map((seat, index) => ({
+          matchId,
+          userId: null,
+          aiProfileId: seat.profileId,
+          slotIndex: seat.slotIndex,
+          factionId: aiArmies[index]!,
+          coId: chooseAiCo(seatBans(settings, seat.slotIndex), matchId, seat.slotIndex),
+          ready: true,
+          joinedAt: now,
+          updatedAt: now,
+        })),
+      ).map((run) => db.insert(matchParticipants).values(run));
 
       // The lobby is taken back when it is one more than its host may hold
       // open. Counting after the write, in the same batch, is what makes the
@@ -316,9 +314,7 @@ export async function createMatch(
 
       // The match and its seats land together. A seat write that failed on its
       // own would leave a lobby short of the opponents it was created with.
-      const results = seatInsert
-        ? await db.batch([matchInsert, seatInsert, overQuota, onHiddenMap])
-        : await db.batch([matchInsert, overQuota, onHiddenMap]);
+      const results = await db.batch([matchInsert, ...seatInserts, overQuota, onHiddenMap]);
 
       // D1 counts the seats a delete takes with it, so any change at all is
       // the lobby taken back.
