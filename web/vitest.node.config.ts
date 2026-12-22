@@ -24,6 +24,7 @@ export default defineProject({
       "src/matches/components/review_key_rules.test.ts",
       "src/matches/components/review_return.test.ts",
       "src/matches/components/tap_guard.test.ts",
+      "src/ui/pageLayout.test.ts",
       "src/**/*.test.tsx",
     ],
   },

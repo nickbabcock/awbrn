@@ -41,11 +41,14 @@ export const pageLayout = stylex.defineConsts({
    * style that differs between them (StyleX does not keep overlapping
    * queries in the order they are written): on its side, shorter than
    * 500px, as narrow as a phone, with the tab bar, or wider, without it; and
-   * upright, which is any other phone width.
+   * upright, which is any other phone width. A window under 480px wide is no
+   * phone on its side but a corner of a screen, or a page zoomed far in: it
+   * has no width to share, so it is laid out upright.
    */
   uprightPhoneMedia:
-    "@media (width <= 720px) and (orientation: portrait), (width <= 720px) and (height >= 500px)",
-  sidewaysPhoneMedia: "@media (orientation: landscape) and (height < 500px) and (width <= 720px)",
+    "@media (width <= 720px) and (orientation: portrait), (width <= 720px) and (height >= 500px), (width < 480px)",
+  sidewaysPhoneMedia:
+    "@media (orientation: landscape) and (height < 500px) and (480px <= width <= 720px)",
   sidewaysWidePhoneMedia:
     "@media (orientation: landscape) and (height < 500px) and (width > 720px)",
   coarseMedia: "@media (pointer: coarse)",

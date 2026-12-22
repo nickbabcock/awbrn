@@ -351,13 +351,16 @@ function shownPart(element: HTMLElement): { top: number; bottom: number } {
 /**
  * Scroll the nearest scrolling ancestor of `element` just far enough to bring
  * its foot into view, or as far as it goes. Says whether it scrolled.
+ *
+ * It does not go farther than the column is tall: on a phone held sideways
+ * that would open the rail on the log, with your funds and power above it.
  */
 function revealFoot(element: HTMLElement): boolean {
   const column = scrollingAncestor(element);
   if (!column || column.scrollHeight <= column.clientHeight) return false;
   const fold = Math.min(column.getBoundingClientRect().bottom, window.innerHeight);
   const below = element.getBoundingClientRect().bottom - fold;
-  if (below <= 0) return false;
+  if (below <= 0 || below > column.clientHeight) return false;
   const from = column.scrollTop;
   column.scrollTop += Math.ceil(below);
   return column.scrollTop !== from;

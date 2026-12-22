@@ -8,6 +8,7 @@ import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
 import { useQuietTip } from "#/components/tip_quiet.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -526,7 +527,10 @@ const styles = stylex.create({
     gap: spacingVars["--spacing-3"],
     minInlineSize: 0,
     blockSize: "100%",
-    paddingBlock: spacingVars["--spacing-2"],
+    paddingBlock: {
+      default: spacingVars["--spacing-2"],
+      [pageLayout.sidewaysWidePhoneMedia]: 0,
+    },
     paddingInline: spacingVars["--spacing-4"],
     backgroundColor: awbrnVars.ink900,
     borderBlockStartColor: awbrnVars.ink800,
@@ -537,17 +541,28 @@ const styles = stylex.create({
   keys: {
     flexShrink: 0,
   },
+  // On a phone held sideways the foot crosses the screen, with room for keys
+  // a finger hits.
   footKey: {
-    inlineSize: matchLayout.stepKey,
-    minInlineSize: matchLayout.stepKey,
-    blockSize: matchLayout.stepKey,
+    inlineSize: {
+      default: matchLayout.stepKey,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+    },
+    minInlineSize: {
+      default: matchLayout.stepKey,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+    },
+    blockSize: {
+      default: matchLayout.stepKey,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+    },
     paddingInline: 0,
   },
   dockKey: {
     inlineSize: "100%",
     // A replay's dock holds seven keys on the narrowest phone.
     minInlineSize: matchLayout.target,
-    blockSize: "52px",
+    blockSize: { default: "52px", [pageLayout.sidewaysPhoneMedia]: matchLayout.target },
     paddingInline: 0,
   },
   dockGlyph: {
@@ -560,7 +575,10 @@ const styles = stylex.create({
     fontVariantNumeric: "tabular-nums",
   },
   speedFoot: {
-    blockSize: matchLayout.stepKey,
+    blockSize: {
+      default: matchLayout.stepKey,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+    },
   },
   speedPhone: {
     blockSize: matchLayout.target,
@@ -570,7 +588,7 @@ const styles = stylex.create({
     color: awbrnVars.ink950,
   },
   dockWide: {
-    blockSize: "52px",
+    blockSize: { default: "52px", [pageLayout.sidewaysPhoneMedia]: matchLayout.target },
     minInlineSize: 0,
   },
   // Room for "Your turn" over "Live", so the scrubber keeps its length.
@@ -681,12 +699,27 @@ const styles = stylex.create({
     inlineSize: `${chars}ch`,
     minInlineSize: `${chars}ch`,
   }),
+  // Held sideways, the scrubber stands beside the line over it, so the bar is
+  // two rows and the board keeps the height.
   phoneBar: {
     display: "grid",
-    gap: spacingVars["--spacing-1"],
-    paddingBlock: spacingVars["--spacing-2"],
+    flexGrow: 1,
+    minInlineSize: 0,
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr)",
+      [pageLayout.sidewaysPhoneMedia]: "minmax(auto, 1fr) minmax(0, 1fr)",
+    },
+    columnGap: spacingVars["--spacing-3"],
+    rowGap: spacingVars["--spacing-1"],
+    paddingBlockStart: {
+      default: spacingVars["--spacing-2"],
+      [pageLayout.sidewaysPhoneMedia]: spacingVars["--spacing-0-5"],
+    },
     paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
+    paddingBlockEnd: {
+      default: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
+      [pageLayout.sidewaysPhoneMedia]: `calc(${spacingVars["--spacing-1-5"]} + env(safe-area-inset-bottom, 0px))`,
+    },
     backgroundColor: awbrnVars.ink900,
     borderBlockStartColor: awbrnVars.ink800,
     borderBlockStartStyle: "solid",
@@ -694,6 +727,7 @@ const styles = stylex.create({
     color: awbrnVars.textOnInk,
   },
   phoneTop: {
+    minInlineSize: 0,
     gap: awbrnVars.spacing2_5,
     minBlockSize: "20px",
   },
@@ -706,6 +740,7 @@ const styles = stylex.create({
     fontSize: awbrnVars.text13_5,
   },
   phoneKeys: {
+    gridColumn: "1 / -1",
     display: "grid",
     gridAutoColumns: "minmax(0, 1fr)",
     gridAutoFlow: "column",
