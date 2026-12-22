@@ -129,6 +129,15 @@ run = [
     "pnpm run dev",
 ]
 
+# Cargo's dev profile compiles incrementally and wasm-opt is left out, so an
+# edit reaches a running dev:web in seconds rather than a minute.
+[tasks."dev:wasm"]
+description = "Build the engine's Wasm quickly, for a running dev:web"
+run = [
+    "cargo build --locked --target wasm32-unknown-unknown -p awbrn-wasm --no-default-features --features draw-list",
+    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/debug/awbrn_wasm.wasm --out-dir ./web/src/wasm",
+]
+
 [tasks."preview:web"]
 description = "Serve the last web build (build:web) locally at http://localhost:4173"
 depends = ["pnpm-install"]
