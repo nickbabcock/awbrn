@@ -33,20 +33,14 @@ run = [
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/release/awbrn_server.wasm --out-dir ./web/src/wasm",
 ]
 
-[tasks."build:wasm:ci:compile"]
-hide = true
+# The web tests and the build need only the renderless build of awbrn-wasm.
+[tasks."build:wasm:ci"]
+description = "Build the Wasm bundle for ci"
 run = [
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-wasm --no-default-features --features draw-list",
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_wasm.wasm --out-dir ./web/src/wasm",
     "cargo build --locked --profile ci --target wasm32-unknown-unknown --verbose -p awbrn-server",
     "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci/awbrn_server.wasm --out-dir ./web/src/wasm",
-]
-
-[tasks."build:wasm:ci:bevy:compile"]
-hide = true
-run = [
-    "cargo build --locked --profile ci-bevy --target wasm32-unknown-unknown --verbose -p awbrn-wasm --features draw-list",
-    "wasm-bindgen --target web ./target/wasm32-unknown-unknown/ci-bevy/awbrn_wasm.wasm --out-dir ./web/src/wasm_bevy",
 ]
 
 [tasks."build:wasm"]
@@ -75,10 +69,6 @@ depends = [
     "build:wasm:opt wasm/awbrn_wasm",
     "build:wasm:opt wasm_bevy/awbrn_wasm",
 ]
-
-[tasks."build:wasm:ci"]
-description = "Build the Wasm bundle"
-depends = ["build:wasm:ci:compile", "build:wasm:ci:bevy:compile"]
 
 [tasks."build:wasm:opt"]
 hide = true

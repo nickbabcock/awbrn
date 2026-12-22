@@ -4,104 +4,42 @@ on:
   push:
     branches:
     - master
-  schedule:
-  - cron: '00 01 * * *'
 
 # principle of least privilege
 # https://github.com/BurntSushi/jiff/blob/86bff5f10fd3bf24a8fc77b5199dc4f0ca4e2c88/.github/workflows/ci.yml#L10
 permissions:
   contents: read
 
+# A new push to a pull request ends the run of the last one. Each push to
+# master has a group of its own, so every merge is tested to the end.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  awvm:
+  # Other platforms and the next Rust release run in nightly.yml.
+  test:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
     - name: Install Rust
       run: rustup toolchain install
-    - name: Enable pnpm
-      run: corepack enable
-    - name: Install JavaScript dependencies
-      run: pnpm install --frozen-lockfile
-    - name: Check fixture formatting
-      run: pnpm exec oxfmt --check spec/fixtures
-    - name: Validate schemas and ruleset data
-      run: |
-        node spec/tools/validate-json.mjs
-        node spec/tools/validate-ruleset.mjs
-    - name: Check generated ruleset tables are current
-      run: cargo run --locked --package xtask-ruleset -- --check
-    - name: Check Rust implementation
-      run: |
-        cargo fmt --all -- --check
-        cargo clippy --locked -p awvm --all-targets -- -D warnings
-        cargo test --locked -p awvm --all-targets
-        cargo build --locked -p awvm --bins
-    - name: Run conformance suite
-      run: target/debug/awvm-conformance target/debug/awvm-jsonl spec/fixtures
-
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - build: linux
-          os: ubuntu-latest
-        # Find problems with the next Rust release before we change
-        # rust-toolchain.toml.
-        - build: beta
-          os: ubuntu-latest
-          rust: beta
-        - build: macos
-          os: macos-latest
-        - build: win-msvc
-          os: windows-latest
-        - build: linux-arm64
-          os: ubuntu-24.04-arm
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup toolchain install ${{ matrix.rust }}
-    # A directory override has priority over rust-toolchain.toml.
-    - name: Use matrix Rust toolchain
-      if: matrix.rust
-      run: rustup override set ${{ matrix.rust }}
 
     # https://github.com/bevyengine/bevy_github_ci_template/blob/667143cd049befd33c05eb75d538248904625e2c/.github/workflows/ci.yaml#L34
     - name: Install Ubuntu dependencies
-      if: startsWith(matrix.os, 'ubuntu')
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
 
     - run: cargo test --locked --workspace --all-targets --profile ci --no-fail-fast --verbose
-      if: matrix.build != 'win-msvc'
-    - run: cargo test --locked --all-targets --profile ci --no-fail-fast --verbose -p awbrn-desktop --no-default-features && cargo test --locked --workspace --all-targets --profile ci --no-fail-fast --verbose --exclude awbrn-desktop
-      if: matrix.build == 'win-msvc'
+    # The tests run the fixtures in the process. This runs them through the
+    # JSON lines protocol, as another implementation of the spec would.
+    - name: Run conformance suite
+      run: target/ci/awvm-conformance target/ci/awvm-jsonl spec/fixtures
 
-  build:
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v7
-    - name: Install Rust
-      run: rustup toolchain install
-
-    # https://github.com/bevyengine/bevy_github_ci_template/blob/667143cd049befd33c05eb75d538248904625e2c/.github/workflows/ci.yaml#L34
-    - name: Install Ubuntu dependencies
-      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
-
-    - run: cargo build --profile ci --locked --verbose -p awbrn-desktop
-
-  # Ensures that our assets pipeline results in the same generated files on
-  # linux and windows.
+  # Ensures that our assets pipeline results in the generated files that are
+  # checked in. nightly.yml does the same on windows.
   assets:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+    runs-on: ubuntu-latest
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -132,7 +70,7 @@ jobs:
         cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list --all-targets -- -D warnings
         cargo clippy --locked -p awbrn-wasm --target wasm32-unknown-unknown --features draw-list --all-targets -- -D warnings
     - name: Test the draw list export
-      run: cargo test --locked -p awbrn-wasm --lib --no-default-features --features draw-list
+      run: cargo test --locked --profile ci -p awbrn-wasm --lib --no-default-features --features draw-list
     - name: Check that nothing depends on Bevy's renderer
       run: |
         check_tree() {
@@ -147,7 +85,7 @@ jobs:
         check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list
 
   # Cloudflare serves no file over 25 MiB, so both optimized Wasm builds of
-  # the page must fit. The web job's unoptimized builds say nothing of this.
+  # the page must fit. The web job's unoptimized build says nothing of this.
   wasm-size:
     runs-on: ubuntu-latest
     steps:
@@ -168,6 +106,12 @@ jobs:
             exit 1
           fi
         done
+    # The page loads either Wasm build through the same bindings. Only the
+    # raw exports after InitInput differ, as Bevy's renderer adds closures.
+    - name: Check that both Wasm builds export the same API
+      run: |
+        api() { sed '/^export type InitInput/,$d' "$1"; }
+        diff -u <(api web/src/wasm/awbrn_wasm.d.ts) <(api web/src/wasm_bevy/awbrn_wasm.d.ts)
 
   # Check that all files are formatted properly.
   format-check:
@@ -190,8 +134,17 @@ jobs:
     - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
     - name: Install Ubuntu dependencies
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
-    - name: Run clippy
+    - name: Run clippy and oxlint
       run: mise run lint
+    # The workspace turns on awvm's features. The crate must also build alone.
+    - name: Lint awvm without features
+      run: cargo clippy --locked -p awvm --all-targets -- -D warnings
+    - name: Validate schemas and ruleset data
+      run: |
+        node spec/tools/validate-json.mjs
+        node spec/tools/validate-ruleset.mjs
+    - name: Check generated ruleset tables are current
+      run: cargo xtask-ruleset --check
 
   web:
     runs-on: ubuntu-latest
@@ -207,11 +160,5 @@ jobs:
       run: mise run assets
     - name: Build web
       run: mise run build:web:ci
-    # The page loads either Wasm build through the same bindings. Only the
-    # raw exports after InitInput differ, as Bevy's renderer adds closures.
-    - name: Check that both Wasm builds export the same API
-      run: |
-        api() { sed '/^export type InitInput/,$d' "$1"; }
-        diff -u <(api web/src/wasm/awbrn_wasm.d.ts) <(api web/src/wasm_bevy/awbrn_wasm.d.ts)
     - name: Run web tests
       run: mise run test:web
