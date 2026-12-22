@@ -1,36 +1,44 @@
 //! Where a match's luck comes from.
 //!
-//! Each match has its own seed. Each action seeds a xorshift from the match
-//! seed and the number of actions before it, so a match rebuilt from its log
-//! draws next what the original would have.
+//! Each match has its own secret, in two halves. Each action seeds a xorshift
+//! from the luck half and the number of actions before it, so a match rebuilt
+//! from its log draws next what the original would have. A seat the server
+//! plays decides from the other half.
 
 use std::fmt;
 
 /// The hexadecimal digits a [`MatchSeed`] is written as.
-const HEX_DIGITS: usize = 16;
-
-/// The action index a seat the server plays takes its own seed from. No match
-/// comes near this many actions, so no action draws the same.
-const AI_STREAM: u64 = u64::MAX;
+const HEX_DIGITS: usize = 32;
 
 /// The secret one match's entropy is keyed by.
+///
+/// The two halves are independent. Neither generator here is a cipher, so its
+/// seed can be worked back from what it draws, and everybody sees how a seat
+/// the server plays decides. Were that seat's seed made from the luck, its
+/// play would lead back to every roll still to come.
 ///
 /// `Debug` does not print it, so a setup that is logged does not give it away.
 /// There is no `Default`: a match that was given no secret must not quietly
 /// play on one that every such match shares.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct MatchSeed(u64);
+pub struct MatchSeed {
+    luck: u64,
+    ai: u64,
+}
 
 impl MatchSeed {
     /// A seed made from a small number, for tests and tools that want a
-    /// repeatable match. A match people play is seeded with 8 random bytes,
-    /// which the host makes.
+    /// repeatable match. Both halves are the same number, where a match people
+    /// play is seeded with 16 random bytes, which the host makes.
     pub const fn from_u64(value: u64) -> Self {
-        Self(value)
+        Self {
+            luck: value,
+            ai: value,
+        }
     }
 
-    /// Read a seed written as 16 lowercase hexadecimal digits, which is how
-    /// the host stores it.
+    /// Read a seed written as 32 lowercase hexadecimal digits, which is how
+    /// the host stores it: the luck's half, then the server's seats'.
     pub fn from_hex(text: &str) -> Result<Self, String> {
         if text.len() != HEX_DIGITS
             || !text
@@ -41,19 +49,21 @@ impl MatchSeed {
                 "rngSeed must be {HEX_DIGITS} lowercase hexadecimal digits"
             ));
         }
-        u64::from_str_radix(text, 16)
-            .map(Self)
-            .map_err(|error| error.to_string())
+        let secret = u128::from_str_radix(text, 16).map_err(|error| error.to_string())?;
+        Ok(Self {
+            luck: (secret >> 64) as u64,
+            ai: secret as u64,
+        })
     }
 
     /// The seed a seat the server plays decides its turns from, the same
     /// when the match is rebuilt from its log.
-    pub fn ai_seed(&self) -> u64 {
-        GameRng::for_action(*self, AI_STREAM).next_u64()
+    pub const fn ai_seed(&self) -> u64 {
+        self.ai
     }
 }
 
-/// A seed is read as the host stores it, 16 lowercase hexadecimal digits.
+/// A seed is read as the host stores it, 32 lowercase hexadecimal digits.
 ///
 /// There is deliberately no `Serialize`: nothing the engine writes out, which
 /// is everything a seat or a watcher is sent, can carry the seed.
@@ -92,7 +102,7 @@ impl GameRng {
     pub const fn for_action(seed: MatchSeed, action: u64) -> Self {
         // One splitmix64 step spreads neighboring actions apart.
         let mut z = seed
-            .0
+            .luck
             .wrapping_add(action)
             .wrapping_add(0x9e37_79b9_7f4a_7c15);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -163,25 +173,27 @@ mod tests {
 
     #[test]
     fn a_seed_reads_back_from_its_hex() {
-        let value = 0x0123_4567_89ab_cdef;
         assert_eq!(
-            MatchSeed::from_hex(&format!("{value:016x}")),
-            Ok(MatchSeed::from_u64(value))
+            MatchSeed::from_hex("0123456789abcdeffedcba9876543210"),
+            Ok(MatchSeed {
+                luck: 0x0123_4567_89ab_cdef,
+                ai: 0xfedc_ba98_7654_3210,
+            })
         );
     }
 
     #[test]
-    fn a_seed_that_is_not_16_lowercase_hex_digits_is_refused() {
-        let good = "0123456789abcdef".to_string();
+    fn a_seed_that_is_not_32_lowercase_hex_digits_is_refused() {
+        let good = "0123456789abcdef".repeat(2);
         MatchSeed::from_hex(&good).unwrap();
         for bad in [
             String::new(),
-            good[..15].to_string(),
+            good[..31].to_string(),
             format!("{good}0"),
             good.to_uppercase(),
-            format!("{}g", &good[..15]),
-            format!("+{}", &good[..15]),
-            format!("{}é", &good[..14]),
+            format!("{}g", &good[..31]),
+            format!("+{}", &good[..31]),
+            format!("{}é", &good[..30]),
         ] {
             MatchSeed::from_hex(&bad).expect_err(&format!("{bad:?} was read"));
         }
@@ -189,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_seed_deserializes_from_its_hex_and_nothing_else() {
-        let hex = "000000000000002a";
+        let hex = "000000000000002a".repeat(2);
         let seed: MatchSeed = serde_json::from_value(serde_json::json!(hex)).unwrap();
         assert_eq!(seed, MatchSeed::from_u64(42));
         for bad in [serde_json::json!(42), serde_json::json!("2a")] {
@@ -221,10 +233,15 @@ mod tests {
     }
 
     #[test]
-    fn the_seats_seed_is_not_an_actions_draw() {
-        let seed = MatchSeed::from_u64(7);
-        assert_ne!(seed.ai_seed(), GameRng::for_action(seed, 0).next_u64());
-        assert_ne!(seed.ai_seed(), MatchSeed::from_u64(8).ai_seed());
+    fn the_seats_seed_and_the_luck_say_nothing_of_each_other() {
+        let seed = MatchSeed { luck: 7, ai: 7 };
+        let other_luck = MatchSeed { luck: 8, ..seed };
+        assert_eq!(seed.ai_seed(), other_luck.ai_seed());
+        assert_ne!(draws(seed, 0), draws(other_luck, 0));
+
+        let other_ai = MatchSeed { ai: 8, ..seed };
+        assert_ne!(seed.ai_seed(), other_ai.ai_seed());
+        assert_eq!(draws(seed, 0), draws(other_ai, 0));
     }
 
     /// Luck is drawn as a value in 0..=9 and every value should turn up about

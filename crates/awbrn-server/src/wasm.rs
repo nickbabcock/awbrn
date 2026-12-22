@@ -476,9 +476,9 @@ pub struct WasmMatch {
     server: GameServer,
     /// The opponent seated in each slot, by slot index. `None` is a person.
     seats: Vec<Option<&'static AiProfile>>,
-    /// Where a seat's own seed comes from: drawn from the match's secret on a
-    /// stream no roll of luck uses. Holding it here is what lets a seat play
-    /// the same way after the match is rebuilt from its log.
+    /// Where a seat's own seed comes from: the half of the match's secret no
+    /// roll of luck uses. Holding it here is what lets a seat play the same way
+    /// after the match is rebuilt from its log.
     ai_seed: u64,
 }
 
@@ -1316,9 +1316,10 @@ pub struct MatchSetupInput {
     pub players: Vec<PlayerSetupInput>,
     pub fog_enabled: bool,
     pub starting_funds: u32,
-    /// The match's secret, as 16 lowercase hexadecimal digits: 8 bytes the
+    /// The match's secret, as 32 lowercase hexadecimal digits: 16 bytes the
     /// host makes from a cryptographic source as it starts the match. Every
-    /// roll of the match's luck comes from it, so it is never sent to a seat
+    /// roll of the match's luck comes from the first half, and the play of the
+    /// seats the server holds from the second, so it is never sent to a seat
     /// or a watcher.
     #[tsify(type = "string")]
     pub rng_seed: MatchSeed,

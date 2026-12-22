@@ -65,7 +65,7 @@ function storedSetup(stub: DurableObjectStub<MatchDurableObject>): Promise<Match
 }
 
 describe("a match's secret seed", () => {
-  it("is 16 lowercase hex digits from the platform's random source, fresh every time", () => {
+  it("is 32 lowercase hex digits from the platform's random source, fresh every time", () => {
     const seeds = new Set(Array.from({ length: 64 }, () => newMatchRngSeed()));
     expect(seeds.size).toBe(64);
     for (const seed of seeds) {
@@ -76,7 +76,7 @@ describe("a match's secret seed", () => {
   it("is checked as the setup is read", () => {
     const setup = duelSetup();
     expect(matchSetupSchema.safeParse({ ...setup, rngSeed: newMatchRngSeed() }).success).toBe(true);
-    for (const bad of [undefined, 1, "", "ab", "A".repeat(16), "g".repeat(16), "0".repeat(17)]) {
+    for (const bad of [undefined, 1, "", "ab", "A".repeat(32), "g".repeat(32), "0".repeat(33)]) {
       expect(matchSetupSchema.safeParse({ ...setup, rngSeed: bad }).success).toBe(false);
     }
   });
@@ -91,7 +91,7 @@ describe("a match's secret seed", () => {
   });
 
   it("is not one the caller gets to choose", async () => {
-    const chosen = "0".repeat(16);
+    const chosen = "0".repeat(32);
     const stored = await storedSetup(await startMatch({ ...duelSetup(), rngSeed: chosen }));
 
     expect(stored?.rngSeed).toMatch(MATCH_RNG_SEED_PATTERN);

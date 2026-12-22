@@ -33,7 +33,7 @@ const setup = {
   creatorUserId: "user-1",
 } satisfies UnseededMatchSetup;
 
-const rngSeed = "5e".repeat(8);
+const rngSeed = "5e".repeat(16);
 
 describe("match replay archive", () => {
   it("uploads a versioned replay under its public path", async () => {
