@@ -254,6 +254,8 @@ pub struct InspectedUnitReadout {
     pub unit: awvm::ruleset::UnitKind,
     pub name: String,
     pub faction_code: String,
+    /// Where the unit stands, which is not always the tile the pointer is on.
+    pub position: Tile,
     /// Movement points, after fuel and the commander.
     pub movement: u32,
     /// Whether the unit has moved or acted this turn. Its movement is then

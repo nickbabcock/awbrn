@@ -846,6 +846,37 @@ function ReachGrid({
   );
 }
 
+/**
+ * The reach of the unit being read, under the tile's own figures. Off that
+ * unit's tile it is headed by the unit: unnamed, its figures would read as
+ * those of the tile, or the unit, just above them.
+ */
+export function ReachBlock({
+  reach,
+  tile,
+  headStyle,
+  xstyle,
+}: {
+  reach: InspectedUnitReadout;
+  tile: HoveredTile | null;
+  headStyle?: stylex.StyleXStyles;
+  xstyle?: stylex.StyleXStyles;
+}) {
+  const isUnderPointer = tile?.x === reach.position.x && tile.y === reach.position.y;
+  return (
+    <>
+      {isUnderPointer ? null : (
+        <ArtBlock
+          art={<UnitArt factionCode={reach.factionCode} unit={reach.unit} />}
+          name={reach.name}
+          xstyle={headStyle}
+        />
+      )}
+      <ReachGrid reach={reach} xstyle={xstyle} />
+    </>
+  );
+}
+
 // Raw spans: an inline atlas crop, which no Astryx component takes.
 function TerrainArt({ tile }: { tile: HoveredTile }) {
   return (
@@ -953,7 +984,7 @@ function ArtBlock({
   xstyle,
 }: {
   art: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   name: string;
   xstyle: stylex.StyleXStyles;
 }) {
@@ -1034,7 +1065,9 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
       {lab !== null && tile?.terrainName === "Lab" ? (
         <LabLine lab={lab} xstyle={docked.ruled} />
       ) : null}
-      {reach === null ? null : <ReachGrid reach={reach} />}
+      {reach === null ? null : (
+        <ReachBlock headStyle={[docked.windowLine, docked.ruled]} reach={reach} tile={tile} />
+      )}
     </section>
   );
 }
@@ -1214,7 +1247,14 @@ export function TileDetails() {
           )}
         </ArtBlock>
       )}
-      {reach === null ? null : <ReachGrid reach={reach} xstyle={docked.sheetReach} />}
+      {reach === null ? null : (
+        <ReachBlock
+          headStyle={docked.sheetLine}
+          reach={reach}
+          tile={tile}
+          xstyle={docked.sheetReach}
+        />
+      )}
     </VStack>
   );
 }
