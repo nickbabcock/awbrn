@@ -4,12 +4,11 @@
 //! stored log is read with [`GameCommand`]'s own `Deserialize`, which is
 //! lenient the way serde is: it takes an array for an object, drops a field it
 //! does not know, and reads a `null` action as none. That leniency is harmless
-//! in a log the host wrote itself, and it has to stay so that every log ever
-//! written still replays. It is not harmless at the edge, where a check the
-//! host makes on the message's own shape can be stepped around by writing the
-//! same command another way. So a seat's command is held to the one spelling
-//! the log records, and the host-only command is refused here, on the command
-//! as read, whatever it was written as.
+//! in a log the host wrote itself. It is not harmless at the edge, where a
+//! check the host makes on the message's own shape can be stepped around by
+//! writing the same command another way. So a seat's command is held to the
+//! one spelling the log records, and the host-only command is refused here, on
+//! the command as read, whatever it was written as.
 
 use awbrn_game::GameCommand;
 use serde::Deserialize;

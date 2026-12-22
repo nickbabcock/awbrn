@@ -335,12 +335,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
 
-    if (isTimeoutCommand(command)) {
-      // The clock belongs to the host. A seat that wants out resigns instead.
-      sendJson(ws, { type: "error", message: "only the server may time a seat out" });
-      return;
-    }
-
     const setup = this.readSetupEvent();
     if (!setup) {
       sendJson(ws, { type: "error", message: "match not initialized" });
@@ -1459,15 +1453,6 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
-}
-
-function isTimeoutCommand(command: unknown): boolean {
-  return (
-    typeof command === "object" &&
-    command !== null &&
-    "type" in command &&
-    command.type === "timeout"
-  );
 }
 
 function sendJson(ws: WebSocket, message: unknown): void {

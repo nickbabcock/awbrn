@@ -675,9 +675,8 @@ describe("an order a seat sends", () => {
         instance["appendEvent"]({ kind: "setup", payload: setup });
         const onTurn = socket(0, "user_os");
         const offTurn = socket(1, "user_bm");
-        // serde reads an array as the object it spells, and the host's own
-        // check reads only an object, so the array once reached the engine
-        // as the host's order.
+        // serde reads an array as the object it spells, so the engine refuses
+        // the host's order however a seat writes it.
         const timeouts = [["timeout"], { type: "timeout" }, { type: "timeout", player: 1 }];
         for (const seat of [onTurn, offTurn]) {
           for (const order of timeouts) {
