@@ -446,6 +446,8 @@ function MenuKeyboardScope({
         restoreFocus();
       }
     };
+    // Only the menu's opening places the keyboard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleKeyDown = useCallback(

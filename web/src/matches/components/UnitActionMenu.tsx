@@ -233,17 +233,18 @@ export function UnitActionMenu({
   // returns the caret to the Unload row that was armed.
   const bodyRef = useRef<HTMLElement>(null);
   const armedRow = useRef<number | undefined>(undefined);
+  const unloadingRow = unloading?.index;
   useEffect(() => {
     const previous = armedRow.current;
-    armedRow.current = unloading?.index;
-    if (unloading && previous === undefined) {
+    armedRow.current = unloadingRow;
+    if (unloadingRow !== undefined && previous === undefined) {
       onRestoreFocus();
-    } else if (!unloading && previous !== undefined) {
+    } else if (unloadingRow === undefined && previous !== undefined) {
       bodyRef.current
         ?.querySelector<HTMLButtonElement>(`[data-order-index="${previous}"]`)
         ?.focus(scriptFocusOptions());
     }
-  }, [onRestoreFocus, unloading]);
+  }, [onRestoreFocus, unloadingRow]);
 
   const announcement = (
     <VisuallyHidden aria-live="polite">
