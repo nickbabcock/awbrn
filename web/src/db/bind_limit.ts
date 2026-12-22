@@ -1,12 +1,12 @@
 /*
- * D1 refuses a statement that binds more than a hundred values, and nothing
- * catches one before it runs with that many. A statement whose size follows
- * the data is written through here.
+ * D1 and a Durable Object's own SQLite both refuse a statement that binds more
+ * than a hundred values, and nothing catches one before it runs with that many.
+ * A statement whose size follows the data is written through here.
  */
 
 import { sql, type Column, type SQL } from "drizzle-orm";
 
-/** How many values D1 binds into one statement. */
+/** How many values either database binds into one statement. */
 const MAX_BOUND_VALUES = 100;
 
 /**
