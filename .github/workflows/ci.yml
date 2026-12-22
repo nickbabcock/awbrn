@@ -84,8 +84,9 @@ jobs:
         check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features
         check_tree -p awbrn-wasm --target wasm32-unknown-unknown --no-default-features --features draw-list
 
-  # Cloudflare serves no file over 25 MiB, so both optimized Wasm builds of
-  # the page must fit. The web job's unoptimized build says nothing of this.
+  # Players download the renderless Wasm build, so it has a size limit near
+  # its size, and Cloudflare serves no file over 25 MiB. The web job's
+  # unoptimized build says nothing of either.
   wasm-size:
     runs-on: ubuntu-latest
     steps:
@@ -97,15 +98,7 @@ jobs:
     - name: Build Wasm
       run: mise run build:wasm:engines
     - name: Check the Wasm sizes
-      run: |
-        for wasm in web/src/wasm/awbrn_wasm_bg.wasm web/src/wasm_bevy/awbrn_wasm_bg.wasm; do
-          size=$(stat -c %s "$wasm")
-          echo "$wasm: $size bytes"
-          if [ "$size" -ge 26214400 ]; then
-            echo "error: $wasm is over Cloudflare's 25 MiB limit" >&2
-            exit 1
-          fi
-        done
+      run: node scripts/check-wasm-size.ts
     # The page loads either Wasm build through the same bindings. Only the
     # raw exports after InitInput differ, as Bevy's renderer adds closures.
     - name: Check that both Wasm builds export the same API
