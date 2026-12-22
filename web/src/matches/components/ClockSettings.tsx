@@ -1,5 +1,5 @@
 import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
 import { VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -25,6 +25,12 @@ const UNIT_MS: Record<ClockUnit, number> = {
   hours: HOUR_MS,
   days: DAY_MS,
 };
+
+const UNIT_OPTIONS = [
+  { value: "minutes", label: "Minutes" },
+  { value: "hours", label: "Hours" },
+  { value: "days", label: "Days" },
+];
 
 /** One of the clock's three terms, as the host is typing it. */
 interface DurationDraft {
@@ -210,17 +216,15 @@ function DurationField({
         onChange={(count) => onChange({ ...value, count })}
         value={value.count}
       />
-      <SegmentedControl
+      <Selector
+        isLabelHidden
         label={`${label} unit`}
-        layout="fill"
         onChange={(unit) => onChange({ ...value, unit: unit as ClockUnit })}
-        size="sm"
+        options={UNIT_OPTIONS}
+        presentation="adaptive"
         value={value.unit}
-      >
-        <SegmentedControlItem label="Min" value="minutes" />
-        <SegmentedControlItem label="Hours" value="hours" />
-        <SegmentedControlItem label="Days" value="days" />
-      </SegmentedControl>
+        width="100%"
+      />
     </VStack>
   );
 }
@@ -280,12 +284,12 @@ const styles = stylex.create({
   },
   fields: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))",
     gap: "12px",
   },
   field: {
     display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) 128px",
+    alignItems: "end",
     gap: "8px",
-    alignContent: "start",
   },
 });
