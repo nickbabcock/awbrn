@@ -342,6 +342,49 @@ describe("createMatch", () => {
     });
     expect(switched.ok ? null : switched.error.code).toBe("participantInvalid");
   });
+
+  it("lets one of two seats that switch to the same army at once have it", async () => {
+    await seed();
+    const host = await seedHost("cmt-army-host");
+    const created = await createMatch(
+      matchCreateRequestSchema.parse({
+        ...request,
+        settings: { ...request.settings, hotseatEnabled: true },
+        map: mapRef,
+      }),
+      host,
+    );
+    if (!created.ok) throw new Error(created.error.message);
+    const { matchId } = created.value;
+    for (const slotIndex of [0, 1]) {
+      const joined = await mutateMatch(matchId, host, {
+        action: "join",
+        slotIndex,
+        factionId: slotIndex + 1,
+      });
+      expect(joined.ok).toBe(true);
+    }
+
+    const switched = await Promise.all(
+      [0, 1].map((slotIndex) =>
+        mutateMatch(matchId, host, { action: "updateParticipant", slotIndex, factionId: 3 }),
+      ),
+    );
+
+    expect(switched.filter((result) => result.ok)).toHaveLength(1);
+    expect(switched.flatMap((result) => (result.ok ? [] : [result.error]))).toEqual([
+      expect.objectContaining({
+        code: "participantInvalid",
+        message: "another seat already has that army",
+        httpStatus: 409,
+      }),
+    ]);
+    const seats = await db
+      .select({ factionId: matchParticipants.factionId })
+      .from(matchParticipants)
+      .where(eq(matchParticipants.matchId, matchId));
+    expect(new Set(seats.map((seat) => seat.factionId)).size).toBe(2);
+  });
 });
 
 describe("teams and per-seat bans", () => {

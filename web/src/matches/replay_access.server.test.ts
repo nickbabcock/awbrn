@@ -101,8 +101,8 @@ async function storeMatch(options: StoredMatch): Promise<string> {
       env.DB.prepare(`
         INSERT INTO match_participants
           (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
-        VALUES (?, ?, ?, 1, 1, 1, ?, ?)
-      `).bind(id, userId, slotIndex, now, now),
+        VALUES (?, ?, ?, ?, 1, 1, ?, ?)
+      `).bind(id, userId, slotIndex, slotIndex + 1, now, now),
     ),
   ]);
   if (options.archived ?? true) {

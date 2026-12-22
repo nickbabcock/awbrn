@@ -85,6 +85,7 @@ CREATE TABLE `match_participants` (
 --> statement-breakpoint
 CREATE INDEX `match_participants_match_idx` ON `match_participants` (`matchId`);--> statement-breakpoint
 CREATE INDEX `match_participants_match_user_idx` ON `match_participants` (`matchId`,`userId`);--> statement-breakpoint
+CREATE UNIQUE INDEX `match_participants_army_unique` ON `match_participants` (`matchId`,`factionId`);--> statement-breakpoint
 CREATE INDEX `match_participants_user_match_idx` ON `match_participants` (`userId`,`matchId`);--> statement-breakpoint
 CREATE TABLE `match_results` (
 	`matchId` text NOT NULL,

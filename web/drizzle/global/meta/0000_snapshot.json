@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "300d7ee5-3e24-49cc-89e2-4e71a1e61763",
+  "id": "d3ed3712-82a5-47ad-910f-063daccb26fc",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account": {
@@ -506,6 +506,11 @@
           "name": "match_participants_match_user_idx",
           "columns": ["matchId", "userId"],
           "isUnique": false
+        },
+        "match_participants_army_unique": {
+          "name": "match_participants_army_unique",
+          "columns": ["matchId", "factionId"],
+          "isUnique": true
         },
         "match_participants_user_match_idx": {
           "name": "match_participants_user_match_idx",

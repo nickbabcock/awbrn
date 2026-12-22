@@ -214,6 +214,9 @@ export const matchParticipants = sqliteTable(
     primaryKey({ columns: [t.matchId, t.slotIndex] }),
     index("match_participants_match_idx").on(t.matchId),
     index("match_participants_match_user_idx").on(t.matchId, t.userId),
+    // Holdings are handed out by army at setup, so a shared army would give
+    // one seat everything and the other nothing.
+    uniqueIndex("match_participants_army_unique").on(t.matchId, t.factionId),
     index("match_participants_user_match_idx").on(t.userId, t.matchId),
     check(
       "match_participants_one_occupant",

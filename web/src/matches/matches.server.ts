@@ -436,6 +436,22 @@ function isDuplicateVoid(error: unknown): boolean {
 }
 
 /**
+ * Whether a seat's write lost the race for an army to another seat.
+ *
+ * Drizzle wraps what a single statement throws, so the message SQLite wrote
+ * is on the cause.
+ */
+function isArmyTaken(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : null;
+  return (
+    cause instanceof Error &&
+    /UNIQUE constraint failed: match_participants\.matchId, match_participants\.factionId/i.test(
+      cause.message,
+    )
+  );
+}
+
+/**
  * Mark a match as not counting, without changing the result it recorded.
  *
  * The seats keep the outcome they earned, because a void is a statement
@@ -938,11 +954,6 @@ async function insertParticipant(
             sql`${slotIndex} >= 0`,
             sql`${slotIndex} < ${matches.maxPlayers}`,
             or(eq(matches.isPrivate, false), sql`${matches.joinSlug} = ${joinSlug}`),
-            sql`NOT EXISTS (
-              SELECT 1 FROM match_participants other
-              WHERE other.matchId = ${matches.id}
-                AND other.factionId = ${factionId}
-            )`,
             sql`(
               COALESCE(json_extract(${matches.settings}, '$.hotseatEnabled'), 0) = 1
               OR NOT EXISTS (
@@ -1024,14 +1035,15 @@ async function updateParticipant(
     nextReady = false;
   }
 
-  // Holdings are handed out by army at setup, so a shared army would give
-  // one seat everything and the other nothing.
+  // Read for the usual refusal. A seat that takes the army after this read is
+  // caught by the key on the seats' armies when the write lands.
+  const armyTaken = err("participantInvalid", "another seat already has that army", 409);
   if (
     match.participants.some(
       (entry) => entry.slotIndex !== slotIndex && entry.factionId === nextFactionId,
     )
   ) {
-    return err("participantInvalid", "another seat already has that army", 409);
+    return armyTaken;
   }
 
   if (nextCoId !== null && seatBans(match.settings, slotIndex).has(nextCoId)) {
@@ -1042,23 +1054,31 @@ async function updateParticipant(
     return err("participantInvalid", "select a CO before readying up", 409);
   }
 
-  const result = await db
-    .update(matchParticipants)
-    .set({
-      factionId: nextFactionId,
-      coId: nextCoId,
-      ready: nextReady,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(matchParticipants.matchId, matchId),
-        eq(matchParticipants.userId, userId),
-        eq(matchParticipants.slotIndex, slotIndex),
-        whileLobby(matchId),
-      ),
-    )
-    .run();
+  let result;
+  try {
+    result = await db
+      .update(matchParticipants)
+      .set({
+        factionId: nextFactionId,
+        coId: nextCoId,
+        ready: nextReady,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(matchParticipants.matchId, matchId),
+          eq(matchParticipants.userId, userId),
+          eq(matchParticipants.slotIndex, slotIndex),
+          whileLobby(matchId),
+        ),
+      )
+      .run();
+  } catch (error) {
+    if (isArmyTaken(error)) {
+      return armyTaken;
+    }
+    throw error;
+  }
 
   if (result.meta.changes === 1) {
     return ok(undefined);
