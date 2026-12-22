@@ -22,7 +22,7 @@ use awbrn_bevy::world::{
 };
 use awbrn_client::core::coords::tile_center_world_position;
 use awbrn_client::core::view::{PointerInput, ViewTransform, Viewport};
-use awbrn_client::core::{AppState, GameMode};
+use awbrn_client::core::{AppState, DrawLayer, GameMode};
 use awbrn_client::features::event_bus::Dismissal;
 use awbrn_client::features::input::{
     BoardPoint, KeyboardCursor, PointerGesture, PointerGestureKind, PointerIsCoarse, TileCursor,
@@ -1059,7 +1059,11 @@ fn replay_strike() {
     navigate(&mut app, ReplayTarget::Action(1));
     frames(&mut app, 9);
     insta::assert_snapshot!("replay_strike_travel", strike_scene(&mut app, &FOUGHT));
-    frames(&mut app, 18);
+    // The shot has just landed: the attacker is thrown at its target, the
+    // target reddens as it is thrown back, and what it lost rises over it.
+    frames(&mut app, 10);
+    insta::assert_snapshot!("replay_strike_impact", strike_scene(&mut app, &FOUGHT));
+    frames(&mut app, 8);
     insta::assert_snapshot!("replay_strike_counter", strike_scene(&mut app, &FOUGHT));
 
     // A press during the beat finishes it and takes its own step.
@@ -1079,6 +1083,258 @@ fn replay_strike_kill() {
     frames(&mut app, 26);
     let fought = [Pos::new(8, 12), Pos::new(8, 11)];
     insta::assert_snapshot!(strike_scene(&mut app, &fought));
+}
+
+/// A missile silo's strike, in the archive with missiles and bombs: one fire,
+/// farther gone at its center than at its edge, under the units it reached,
+/// with the HP each lost over it. Nothing is held up while it burns out.
+#[test]
+fn a_silo_strike_burns_from_its_center_out() {
+    let mut app = replay_app(MISSILE_BOMB);
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    let launch = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::Launch { .. })
+    });
+    navigate(&mut app, ReplayTarget::Jump(launch));
+    let before = units_on_board(&mut app);
+    navigate(&mut app, ReplayTarget::Action(1));
+    let burning = |app: &mut App| -> Vec<(usize, Vec3)> {
+        let first = awbrn_content::UiFrame::EffectsBlast0.index();
+        let world = app.world_mut();
+        world
+            .query::<(&BoardEffect, &Transform)>()
+            .iter(world)
+            .filter(|(effect, _)| effect.frame().name().starts_with("Effects/Blast"))
+            .map(|(effect, at)| (effect.frame().index() - first, at.translation))
+            .collect()
+    };
+    // The launcher walks to its silo before the missile lands.
+    let mut fire = Vec::new();
+    for _ in 0..200 {
+        app.update();
+        fire = burning(&mut app);
+        if fire.iter().any(|(frame, _)| *frame == 3) {
+            break;
+        }
+    }
+    assert_eq!(fire.len(), 13, "every tile within two of its center");
+    let center = fire.iter().map(|(_, at)| at.truncate()).sum::<Vec2>() / 13.0;
+    for (frame, at) in &fire {
+        let ring = (at.truncate() - center).abs();
+        let ring = ((ring.x + ring.y) / 16.0).round() as usize;
+        assert!(
+            (3 - ring..=4 - ring).contains(frame),
+            "{ring} out: {fire:?}"
+        );
+        assert!(at.z < f32::from(DrawLayer::UNIT), "under the units");
+    }
+    let shown = effect_frames(&mut app);
+    let bursts = |frame: &awbrn_content::UiFrame| frame.name().contains("Explosion");
+    assert_eq!(shown.iter().filter(|frame| bursts(frame)).count(), 1);
+    let after = units_on_board(&mut app);
+    let hurt = before
+        .iter()
+        .filter(|(tile, unit)| after.iter().any(|(at, now)| at == tile && now != unit))
+        .count();
+    let told = shown
+        .iter()
+        .filter(|frame| **frame == awbrn_content::UiFrame::EffectsMinus)
+        .count();
+    assert!(hurt > 0);
+    assert_eq!(told, hurt, "each unit it hurt says what it lost");
+    assert!(!advance_locked(&app), "the fire holds nothing up");
+    frames(&mut app, 60);
+    assert_eq!(effects_on_board(&mut app), 0);
+}
+
+/// A black boat's or an APC's supply is marked on each unit it filled, and
+/// holds nothing up.
+#[test]
+fn a_supply_is_marked_on_the_units_it_fills() {
+    for reduced_motion in [false, true] {
+        let mut app = replay_app("1403019.zip");
+        app.insert_resource(ReducedMotion(reduced_motion));
+        set_replay_viewpoint(app.world_mut(), None, true);
+        let supply = first_action(&app, |action| {
+            matches!(action, awbw_replay::turn_models::Action::Supply { .. })
+        });
+        navigate(&mut app, ReplayTarget::Jump(supply));
+        navigate(&mut app, ReplayTarget::Action(1));
+        let marked = (0..200).any(|_| {
+            app.update();
+            effect_frames(&mut app).contains(&awbrn_content::UiFrame::Fuel)
+        });
+        assert!(marked, "{reduced_motion}");
+        assert!(!advance_locked(&app));
+        frames(&mut app, 60);
+        assert_eq!(effects_on_board(&mut app), 0);
+    }
+}
+
+/// A playing archive at 4× marks a supply too, and steps on under the mark
+/// after its usual hold.
+#[test]
+fn a_supply_at_four_times_the_speed_is_marked_without_a_wait() {
+    use awbrn_client::modes::replay::playback::{
+        ReplaySpeed, set_replay_playing, set_replay_speed,
+    };
+
+    let mut app = replay_app("1403019.zip");
+    app.insert_resource(ReducedMotion(false));
+    set_replay_viewpoint(app.world_mut(), None, true);
+    set_replay_speed(app.world_mut(), ReplaySpeed::Four);
+    let supply = first_action(&app, |action| {
+        matches!(action, awbw_replay::turn_models::Action::Supply { .. })
+    });
+    navigate(&mut app, ReplayTarget::Jump(supply));
+    set_replay_playing(app.world_mut(), true);
+    let marked = (0..200).any(|_| {
+        app.update();
+        effect_frames(&mut app).contains(&awbrn_content::UiFrame::Fuel)
+    });
+    assert!(marked);
+    let next = |app: &App| app.world().resource::<ReplayState>().next_action_index;
+    assert_eq!(next(&app), supply + 1);
+    let waited = (1..60).find(|_| {
+        app.update();
+        next(&app) > supply + 1
+    });
+    let hold = ReplaySpeed::Four.hold().div_duration_f32(FRAME).ceil() as usize;
+    assert!(
+        waited.is_some_and(|frames| frames <= hold + 1),
+        "{waited:?}"
+    );
+}
+
+/// Each two shots in a row at one tile in `replay`, by the number of the
+/// first.
+fn focused_fire(replay: &awbw_replay::AwbwReplay) -> Vec<usize> {
+    let target = |action: &awbw_replay::turn_models::Action| {
+        let awbw_replay::turn_models::Action::Fire { fire_action, .. } = action else {
+            return None;
+        };
+        fire_action
+            .combat_info_vision
+            .values()
+            .find_map(|vision| vision.combat_info.defender.get_value())
+            .map(|unit| (unit.units_x, unit.units_y))
+    };
+    (replay.turns.windows(2).enumerate())
+        .filter(|(_, pair)| target(&pair[0]).is_some_and(|at| target(&pair[1]) == Some(at)))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Runs `app` for `count` frames, checking on each that no two glyphs of the
+/// notes on the board overlap. Returns how many notes of HP lost it showed.
+fn watch_notes(app: &mut App, count: usize, case: &str) -> usize {
+    let mut losses = std::collections::BTreeSet::new();
+    for frame in 0..count {
+        app.update();
+        let world = app.world_mut();
+        let glyphs: Vec<(Entity, awbrn_content::UiFrame, Vec2)> = world
+            .query::<(Entity, &BoardEffect, &Transform)>()
+            .iter(world)
+            .map(|(entity, effect, at)| (entity, effect.frame(), at.translation.truncate()))
+            .filter(|(_, frame, _)| UNIT_NOTES.iter().any(|note| frame.name().starts_with(note)))
+            .collect();
+        for (index, (_, one, at)) in glyphs.iter().enumerate() {
+            for (_, other, beside) in &glyphs[index + 1..] {
+                let apart = (*at - *beside).abs();
+                assert!(
+                    apart.x >= 4.0 || apart.y >= 7.0,
+                    "{case}, frame {frame}: {one:?} and {other:?} at {at}"
+                );
+            }
+        }
+        losses.extend(
+            glyphs
+                .iter()
+                .filter(|(_, frame, _)| *frame == awbrn_content::UiFrame::EffectsMinus)
+                .map(|(entity, ..)| *entity),
+        );
+    }
+    losses.len()
+}
+
+/// Shots at one unit, one after another, on an archive that plays itself:
+/// what the second took is written in the place of what the first did.
+#[test]
+fn a_playing_archive_writes_one_number_on_a_tile_at_a_time() {
+    use awbrn_client::modes::replay::playback::{
+        ReplaySpeed, set_replay_playing, set_replay_speed,
+    };
+
+    for reduced_motion in [false, true] {
+        let mut app = replay_app(D_DAY);
+        app.insert_resource(ReducedMotion(reduced_motion));
+        set_replay_viewpoint(app.world_mut(), None, true);
+        set_replay_speed(app.world_mut(), ReplaySpeed::Two);
+        let replay = &app
+            .world()
+            .resource::<awbrn_client::loading::LoadedReplay>()
+            .0;
+        let pairs = focused_fire(replay.awbw().unwrap());
+        assert!(pairs.len() > 10);
+        let mut losses = 0;
+        for &pair in pairs.iter().take(12) {
+            set_replay_playing(app.world_mut(), false);
+            navigate(&mut app, ReplayTarget::Jump(pair as u32));
+            set_replay_playing(app.world_mut(), true);
+            let case = format!("action {pair}, less motion: {reduced_motion}");
+            losses += watch_notes(&mut app, 180, &case);
+        }
+        assert!(losses > 24, "both shots of a pair are told: {losses}");
+    }
+}
+
+/// The same on a live board, whose moves wait for no more than the beat of
+/// the one before.
+#[test]
+fn a_live_board_writes_one_number_on_a_tile_at_a_time() {
+    let bytes = std::fs::read(assets_root().join("replays").join(D_DAY)).unwrap();
+    let replay = awbw_replay::ReplayParser::new().parse(&bytes).unwrap();
+    let pairs = focused_fire(&replay);
+    let mut adapter = awvm_awbw::RecordedAdapter::new(&replay, &map_of(&replay)).unwrap();
+    let viewer = adapter.state().players[0].id().clone();
+    let mut played = 0;
+    let mut losses = 0;
+    let shown = pairs.iter().take(6);
+    let shots = shown.len() * 2 * 2;
+    for &pair in shown {
+        while played < pair {
+            adapter.advance(&replay.turns[played]).unwrap();
+            played += 1;
+        }
+        let before = adapter.state().clone();
+        let mut moves = Vec::new();
+        while played < pair + 2 {
+            let transition = adapter.advance(&replay.turns[played]).unwrap();
+            moves.push(transition.observe(&viewer).unwrap());
+            played += 1;
+        }
+        for reduced_motion in [false, true] {
+            let mut app = scene_app();
+            ask(&mut app, live_board_at(&replay, &before, "live", 0, false));
+            load(&mut app);
+            app.insert_resource(ReducedMotion(reduced_motion));
+            frames(&mut app, 2);
+            for (index, transition) in moves.iter().enumerate() {
+                app.world_mut()
+                    .resource_mut::<awbrn_client::LiveFeed>()
+                    .offer("live", index as u32 + 1, transition.clone());
+            }
+            let case = format!("live action {pair}, less motion: {reduced_motion}");
+            losses += watch_notes(&mut app, 240, &case);
+            assert_eq!(effects_on_board(&mut app), 0, "{case}");
+        }
+    }
+    // One too light to change the digit writes nothing.
+    assert!(
+        losses > shots / 2,
+        "both shots of a pair are told: {losses}"
+    );
 }
 
 /// Snow, with the camera zoomed in off the middle of the board.
@@ -1713,6 +1969,12 @@ fn d_day_live(seat: usize, keep_view: bool) -> LiveMatch {
     live_board(&replay, "D-Day", seat, keep_view)
 }
 
+/// The map `replay` is played on.
+fn map_of(replay: &awbw_replay::AwbwReplay) -> AwbwMapData {
+    let path = format!("maps/{}.json", replay.games[0].maps_id.as_u32());
+    serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap()
+}
+
 /// The opening of `replay` as a live board, as seat `seat` is shown it.
 fn live_board(
     replay: &awbw_replay::AwbwReplay,
@@ -1720,14 +1982,23 @@ fn live_board(
     seat: usize,
     keep_view: bool,
 ) -> LiveMatch {
+    let state = awvm_awbw::initial_state(replay, &map_of(replay)).unwrap();
+    live_board_at(replay, &state, name, seat, keep_view)
+}
+
+/// `replay` as a live board standing at `state`, as seat `seat` is shown it.
+fn live_board_at(
+    replay: &awbw_replay::AwbwReplay,
+    state: &awvm::semantic::State,
+    name: &str,
+    seat: usize,
+    keep_view: bool,
+) -> LiveMatch {
     let game = &replay.games[0];
-    let path = format!("maps/{}.json", game.maps_id.as_u32());
-    let map: AwbwMapData =
-        serde_json::from_slice(&std::fs::read(assets_root().join(path)).unwrap()).unwrap();
-    let state = awvm_awbw::initial_state(replay, &map).unwrap();
+    let map = map_of(replay);
     let viewer = state.players[seat].id();
     let observation =
-        awvm::semantic::observe(&awvm::semantic::AwbwVisibility, &state, viewer).unwrap();
+        awvm::semantic::observe(&awvm::semantic::AwbwVisibility, state, viewer).unwrap();
     let players = game
         .players
         .iter()
@@ -2577,6 +2848,30 @@ fn a_new_viewpoint_during_a_beat_finishes_it() {
     assert_eq!(app.world().resource::<ReplayState>().next_action_index, 363);
 }
 
+/// The frames of the effects on the board.
+fn effect_frames(app: &mut App) -> Vec<awbrn_content::UiFrame> {
+    let world = app.world_mut();
+    world
+        .query::<&BoardEffect>()
+        .iter(world)
+        .map(BoardEffect::frame)
+        .collect()
+}
+
+/// Where each effect on the board is drawn.
+fn effect_places(app: &mut App) -> Vec<Vec3> {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&Transform, With<BoardEffect>>()
+        .iter(world)
+        .map(|transform| transform.translation)
+        .collect()
+}
+
+/// What the frames of a note on a unit are named: its HP lost or got back, or
+/// its supplies.
+const UNIT_NOTES: [&str; 4] = ["Healthv2/", "Effects/Plus", "Effects/Minus", "Fuel"];
+
 /// A join takes its source off the board into the unit it joined, which is
 /// no loss: nothing explodes or is marked where the source stood.
 #[test]
@@ -2595,10 +2890,17 @@ fn a_join_shows_no_loss() {
         set_replay_viewpoint(app.world_mut(), None, true);
         navigate(&mut app, ReplayTarget::Jump(join));
         navigate(&mut app, ReplayTarget::Action(1));
+        let mut shown = Vec::new();
         for _ in 0..60 {
-            assert_eq!(effects_on_board(&mut app), 0, "{reduced_motion}");
+            shown.extend(effect_frames(&mut app));
             app.update();
         }
+        assert!(
+            shown
+                .iter()
+                .all(|frame| UNIT_NOTES.iter().any(|note| frame.name().starts_with(note))),
+            "only the HP the join pooled is noted: {reduced_motion}, {shown:?}"
+        );
         assert_eq!(
             app.world().resource::<ReplayState>().next_action_index,
             join + 1
@@ -2622,16 +2924,24 @@ fn reduced_motion_shows_a_kill_at_once_under_a_still_mark() {
             .any(|(tile, _)| *tile == Pos::new(8, 11)),
         "the defender is gone"
     );
-    let marks: Vec<_> = {
-        let world = app.world_mut();
-        world
-            .query::<&BoardEffect>()
-            .iter(world)
-            .map(BoardEffect::frame)
-            .collect()
-    };
-    assert_eq!(marks, [awbrn_content::UiFrame::EffectsTarget]);
-    frames(&mut app, 30);
+    use awbrn_content::UiFrame;
+    let mut marks = effect_frames(&mut app);
+    marks.sort_by_key(|frame| frame.index());
+    let stood = effect_frames(&mut app).len();
+    assert_eq!(
+        marks,
+        [
+            UiFrame::EffectsTarget,
+            UiFrame::Health1,
+            UiFrame::EffectsMinus
+        ],
+        "the mark, and the last HP it took"
+    );
+    let places = effect_places(&mut app);
+    frames(&mut app, 10);
+    assert_eq!(effects_on_board(&mut app), stood);
+    assert_eq!(effect_places(&mut app), places, "none of it moves");
+    frames(&mut app, 40);
     assert_eq!(effects_on_board(&mut app), 0);
 }
 

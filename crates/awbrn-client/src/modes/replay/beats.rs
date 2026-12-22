@@ -10,16 +10,19 @@
 //! lock until its last effect is over, and a press that arrives first
 //! finishes it on the spot (see [`FinishPresentation`]).
 //!
+//! Some effects outlast the beat and hold nothing: the HP a unit lost, the
+//! fire of an area strike. The next action can begin under them.
+//!
 //! The timings follow the AWBW Replay Player (`AttackUnitAction.cs`,
 //! `GameMap.cs`): a reticle travels to its target, the counter's is two
 //! thirds as long, and each explosion plays at its own length. Under reduced
 //! motion nothing travels or flashes: the board shows the outcome at once,
-//! with a still mark where it happened.
+//! with a still mark where it happened and the HP it cost.
 
 use std::time::Duration;
 
 use awbrn_bevy::world::{
-    Ammo, BoardIndex, CaptureProgress, GameMap, GraphicalHp, StrongIdMap, Unit,
+    Ammo, BoardIndex, CaptureProgress, Fuel, GameMap, GraphicalHp, StrongIdMap, Unit,
 };
 use awbrn_bevy::world::{UnitId, ViewerVisibility};
 use awbrn_map::Pos;
@@ -31,7 +34,8 @@ use awvm::semantic::{
 };
 use bevy::prelude::*;
 
-use crate::core::coords::{TILE_SIZE, tile_center_world_position};
+use crate::core::VisualFootprint;
+use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::view::Viewport;
 use crate::features::ReducedMotion;
 use crate::features::camera::shows_a_place_whole;
@@ -43,7 +47,7 @@ use crate::modes::replay::presentation::{
 use crate::visuals::UiAtlasResource;
 use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::effects::{
-    self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth,
+    self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth, Nudge,
 };
 
 /// How far apart the rings of a power set out, unit by unit, as the source
@@ -74,6 +78,16 @@ pub const COUNTER_TRAVEL: Duration = Duration::from_millis(220);
 /// shot's spark is at its brightest. The source tool has no such pause;
 /// without it the two reticles read as one movement there and back.
 pub const COUNTER_DELAY: Duration = Duration::from_millis(100);
+/// How long a unit takes to be thrown off its tile and come home. Shorter
+/// than the spark it happens under, so it holds nothing up.
+pub const NUDGE_LENGTH: Duration = Duration::from_millis(100);
+/// How far a unit is thrown toward its target as it fires, in texels.
+const RECOIL: i8 = 2;
+/// How long after one ring of an area strike the next, a tile farther out,
+/// catches.
+pub const BLAST_STEP: Duration = Duration::from_millis(40);
+/// How long after one strike of a power the next lands.
+pub const BLAST_STAGGER: Duration = Duration::from_millis(120);
 /// How long a capture count shows the points left before the capture.
 pub const COUNT_BEFORE: Duration = Duration::from_millis(200);
 /// How long it shows the points left after.
@@ -126,6 +140,11 @@ pub(crate) fn follow_action(
     let mut watched = facts.tiles();
     if watched.is_empty() && !facts.power.is_empty() {
         watched = army_to_frame(&facts.power, world);
+    }
+    // What a turn or a power does to units all over the board is told there,
+    // but is no one place to go to.
+    if ActionView::new(transitions, world).moment().is_none() {
+        watched.extend(facts.changes.iter().map(|change| change.tile));
     }
     if !watched.is_empty() || touches_seen_tile(transitions, world) {
         // Something the viewer sees changed, held or not.
@@ -382,6 +401,10 @@ pub(crate) struct Combatant {
     /// Whether the viewer can see its tile.
     pub(crate) seen: bool,
     pub(crate) outcome: Outcome,
+    /// The HP the shot took, on the scale of the unit's digit, or `None`
+    /// when the viewer cannot tell: a digit hidden from them, or one they
+    /// had not been shown.
+    pub(crate) lost: Option<u8>,
     pub(crate) domain: UnitDomain,
 }
 
@@ -415,6 +438,8 @@ pub(crate) enum Counter {
 pub(crate) struct SeamStrike {
     /// Where the attacker fired from, when the viewer can see it.
     pub(crate) attacker: Option<Pos>,
+    /// The attacker itself, when the viewer can see it.
+    pub(crate) unit: Option<Entity>,
     pub(crate) seam: Pos,
     /// Whether the shot broke the seam open.
     pub(crate) broken: bool,
@@ -427,6 +452,26 @@ pub(crate) struct CaptureTick {
     pub(crate) before: u8,
     pub(crate) after: u8,
     pub(crate) flipped: bool,
+}
+
+/// What an action did to a unit that did not fight in it: a repair, a supply,
+/// a power's heal or harm, an area strike's damage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnitChange {
+    pub(crate) tile: Pos,
+    pub(crate) unit: Entity,
+    /// The change of its digit, when the viewer sees both of its values, and
+    /// what the digit shows after.
+    pub(crate) hp: Option<(i8, GraphicalHp)>,
+    /// Whether it was given fuel or ammunition.
+    pub(crate) supplied: bool,
+}
+
+/// One area strike, which every viewer is told of in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Blast {
+    pub(crate) center: Pos,
+    pub(crate) radius: u8,
 }
 
 /// Everything in one action that a beat shows, as the viewer saw it happen.
@@ -445,6 +490,10 @@ pub(crate) struct BeatFacts {
     /// The units a commander's power rings, in the order the rings set out:
     /// the army's units the viewer can see.
     pub(crate) power: Vec<Pos>,
+    /// The area strikes that landed, in order.
+    pub(crate) blasts: Vec<Blast>,
+    /// What happened to units that did not fight.
+    pub(crate) changes: Vec<UnitChange>,
 }
 
 impl BeatFacts {
@@ -465,6 +514,7 @@ impl BeatFacts {
         tiles.extend(self.explosions.iter().map(|(tile, _)| *tile));
         tiles.extend(self.captures.iter().map(|capture| capture.tile));
         tiles.extend(self.arrivals.iter().copied());
+        tiles.extend(self.blasts.iter().map(|blast| blast.center));
         tiles
     }
 }
@@ -502,6 +552,44 @@ pub(crate) enum Cue {
     PowerRing {
         at: Pos,
     },
+    /// The unit thrown off the tile it stands on, `at`, by `throw` texels
+    /// right and up: toward its target as it fires, or back as it is `hurt`.
+    Nudge {
+        unit: Entity,
+        at: Pos,
+        throw: (i8, i8),
+        hurt: bool,
+        lasts: Duration,
+    },
+    /// The HP the unit on `at` lost or got back.
+    HpChange {
+        at: Pos,
+        change: i8,
+    },
+    /// The unit on `at` was refueled and rearmed.
+    Supplied {
+        at: Pos,
+    },
+    /// The tiles `ring` out from the center of the `strike`th area strike
+    /// catch fire, and the center goes up with them when the strike `bursts`
+    /// there.
+    Blast {
+        strike: u8,
+        center: Pos,
+        ring: u8,
+        bursts: bool,
+    },
+}
+
+impl Cue {
+    /// Whether what the cue shows stays on once its beat is over, holding
+    /// nothing.
+    fn outlasts_beat(&self) -> bool {
+        matches!(
+            self,
+            Cue::HpChange { .. } | Cue::Supplied { .. } | Cue::Blast { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -551,7 +639,15 @@ impl BeatScript {
                     effects::quickened_length(effects::explosion_length(*domain), pace)
                 }
                 Cue::PowerRing { .. } => quickened_ring_length(pace),
-                Cue::Hold { .. } | Cue::Mark { .. } => Duration::ZERO,
+                Cue::Nudge { lasts, .. } => {
+                    *lasts /= pace;
+                    *lasts
+                }
+                Cue::Hold { .. }
+                | Cue::Mark { .. }
+                | Cue::HpChange { .. }
+                | Cue::Supplied { .. }
+                | Cue::Blast { .. } => Duration::ZERO,
             };
             ends_at = ends_at.max(*at + lasts);
         }
@@ -586,9 +682,29 @@ impl ScriptBuilder {
     }
 
     /// A shot landing on `target` at `at`: its spark, its HP, and its
-    /// explosion if it is destroyed.
-    fn land(&mut self, target: Combatant, at: Duration) {
+    /// explosion if it is destroyed. The unit is thrown back from `from`, or,
+    /// hit by a unit the viewer cannot see, straight up, which says nothing
+    /// of where the shot came from.
+    fn land(&mut self, target: Combatant, from: Option<Pos>, at: Duration) {
         self.cue(at, Cue::Spark { at: target.tile }, effects::spark_length());
+        if let Some(unit) = target.unit {
+            let (x, y) = from.map_or((0, 1), |from| heading(from, target.tile));
+            let texels = knock(target);
+            self.cue(
+                at,
+                Cue::Nudge {
+                    unit,
+                    at: target.tile,
+                    throw: (x * texels, y * texels),
+                    hurt: true,
+                    lasts: NUDGE_LENGTH,
+                },
+                NUDGE_LENGTH,
+            );
+        }
+        if let Some(lost) = target.lost.filter(|lost| *lost > 0) {
+            self.hp_change(target.tile, -(lost as i8), at);
+        }
         self.commit_no_earlier_than(at);
         let held = match target.outcome {
             Outcome::Unharmed => None,
@@ -601,6 +717,30 @@ impl ScriptBuilder {
         if target.outcome == Outcome::Destroyed {
             self.explode(target.tile, target.domain, at);
         }
+    }
+
+    /// `unit` on `tile` thrown toward `target` as it fires the shot that
+    /// lands at `at`: out as the shot goes, home as it hits.
+    fn recoil(&mut self, unit: Option<Entity>, tile: Pos, target: Pos, at: Duration) {
+        let Some(unit) = unit else {
+            return;
+        };
+        let (x, y) = heading(tile, target);
+        self.cue(
+            at.saturating_sub(NUDGE_LENGTH / 2),
+            Cue::Nudge {
+                unit,
+                at: tile,
+                throw: (x * RECOIL, y * RECOIL),
+                hurt: false,
+                lasts: NUDGE_LENGTH,
+            },
+            NUDGE_LENGTH,
+        );
+    }
+
+    fn hp_change(&mut self, at: Pos, change: i8, when: Duration) {
+        self.cue(when, Cue::HpChange { at, change }, Duration::ZERO);
     }
 
     fn explode(&mut self, tile: Pos, domain: UnitDomain, at: Duration) {
@@ -623,6 +763,33 @@ impl ScriptBuilder {
             ends_at: self.ends_at,
             pace: 1,
         })
+    }
+}
+
+/// Which way `to` lies from `from`, right and up, as the nearest of the eight
+/// ways a unit can be thrown.
+fn heading(from: Pos, to: Pos) -> (i8, i8) {
+    let right = i32::from(to.x) - i32::from(from.x);
+    let up = i32::from(from.y) - i32::from(to.y);
+    let most = right.abs().max(up.abs());
+    // A way is taken when it is at least half of the way there.
+    let toward = |along: i32| {
+        if most > 0 && along.abs() * 2 >= most {
+            along.signum() as i8
+        } else {
+            0
+        }
+    };
+    (toward(right), toward(up))
+}
+
+/// How far a shot throws the unit it hits, in texels: farther the more it
+/// took. A hit that shows no loss says no more than that it landed.
+fn knock(target: Combatant) -> i8 {
+    match (target.outcome, target.lost) {
+        (Outcome::Destroyed, _) => 3,
+        (_, Some(4..)) | (_, None) => 2,
+        (_, Some(_)) => 1,
     }
 }
 
@@ -661,17 +828,14 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
     {
         // A shot from a unit the viewer cannot see lands without coming
         // from anywhere, as the source tool shows it.
-        let from = if attacker.seen {
-            attacker.tile
-        } else {
-            defender.tile
-        };
+
         // One reticle and its landing, and when the next may set out.
         let fire = |script: &mut ScriptBuilder,
                     start: Duration,
-                    from: Pos,
+                    firer: Combatant,
                     target: Combatant,
                     travel: Duration| {
+            let from = if firer.seen { firer.tile } else { target.tile };
             script.cue(
                 start,
                 Cue::Reticle {
@@ -681,7 +845,11 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
                 },
                 travel,
             );
-            script.land(target, start + travel);
+            if firer.seen {
+                script.recoil(firer.unit, firer.tile, target.tile, start + travel);
+            }
+            let from = firer.seen.then_some(firer.tile);
+            script.land(target, from, start + travel);
             start + travel + COUNTER_DELAY
         };
         let counter = countered(strike);
@@ -689,15 +857,21 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             let next = fire(
                 &mut script,
                 Duration::ZERO,
-                defender.tile,
+                defender,
                 attacker,
                 COUNTER_TRAVEL,
             );
-            fire(&mut script, next, from, defender, STRIKE_TRAVEL);
+            fire(&mut script, next, attacker, defender, STRIKE_TRAVEL);
         } else {
-            let next = fire(&mut script, Duration::ZERO, from, defender, STRIKE_TRAVEL);
+            let next = fire(
+                &mut script,
+                Duration::ZERO,
+                attacker,
+                defender,
+                STRIKE_TRAVEL,
+            );
             if counter {
-                fire(&mut script, next, defender.tile, attacker, COUNTER_TRAVEL);
+                fire(&mut script, next, defender, attacker, COUNTER_TRAVEL);
             }
         }
     } else if let Some(Strike { attacker, .. }) = facts.strike
@@ -715,7 +889,7 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             },
             COUNTER_TRAVEL,
         );
-        script.land(attacker, COUNTER_TRAVEL);
+        script.land(attacker, None, COUNTER_TRAVEL);
     }
     if let Some(seam) = facts.seam {
         // A shot at a seam lands as one at a unit does. A seam it breaks
@@ -736,6 +910,9 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             effects::spark_length(),
         );
         script.commit_no_earlier_than(STRIKE_TRAVEL);
+        if let Some(attacker) = seam.attacker {
+            script.recoil(seam.unit, attacker, seam.seam, STRIKE_TRAVEL);
+        }
         if seam.broken {
             script.explode(seam.seam, UnitDomain::Ground, STRIKE_TRAVEL);
         }
@@ -793,7 +970,62 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
             effects::power_ring_length(),
         );
     }
+    plan_blasts(facts, &mut script);
     script.finish()
+}
+
+/// The area strikes of an action, one after another, each a ring of fire from
+/// its center out, and what became of the units that did not fight: struck as
+/// the fire last reaches them, and all else at once.
+fn plan_blasts(facts: &BeatFacts, script: &mut ScriptBuilder) {
+    // A power's strikes land once its last ring has set out.
+    let first = if facts.power.is_empty() {
+        Duration::ZERO
+    } else {
+        POWER_RING_SPREAD
+    };
+    let lands = |index: usize| first + BLAST_STAGGER * index as u32;
+    for (index, blast) in facts.blasts.iter().enumerate() {
+        // A bomb goes up in its own explosion.
+        let bursts = !facts
+            .explosions
+            .iter()
+            .any(|(tile, _)| *tile == blast.center);
+        for ring in 0..=blast.radius {
+            let at = lands(index) + BLAST_STEP * u32::from(ring);
+            let cue = Cue::Blast {
+                strike: u8::try_from(index).unwrap_or(u8::MAX),
+                center: blast.center,
+                ring,
+                bursts: bursts && ring == 0,
+            };
+            script.cue(at, cue, Duration::ZERO);
+            script.commit_no_earlier_than(at);
+        }
+    }
+    for change in &facts.changes {
+        let reached = facts
+            .blasts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, blast)| {
+                let ring = blast.center.distance(change.tile);
+                (ring <= u64::from(blast.radius)).then(|| lands(index) + BLAST_STEP * ring as u32)
+            })
+            .max()
+            .unwrap_or_default();
+        if let Some((by, hp)) = change.hp {
+            script.hp_change(change.tile, by, reached);
+            // The board commits as the last strike lands: until then the
+            // digit shows what this one left.
+            if !facts.blasts.is_empty() {
+                let unit = change.unit;
+                script.cue(reached, Cue::Hold { unit, hp }, Duration::ZERO);
+            }
+        } else if change.supplied {
+            script.cue(reached, Cue::Supplied { at: change.tile }, Duration::ZERO);
+        }
+    }
 }
 
 /// Still marks over the outcome, for a viewer who asked for less motion.
@@ -823,11 +1055,39 @@ fn plan_marks(facts: &BeatFacts) -> Option<BeatScript> {
             mark(Cue::Mark { at: attacker.tile });
         }
     }
+    let lost = facts
+        .strike
+        .iter()
+        .flat_map(|strike| [strike.attacker, strike.defender])
+        .filter(|combatant| combatant.seen)
+        .filter_map(|combatant| Some((combatant.tile, combatant.lost.filter(|lost| *lost > 0)?)));
+    for (at, lost) in lost {
+        mark(Cue::HpChange {
+            at,
+            change: -(lost as i8),
+        });
+    }
     if let Some(seam) = facts.seam {
         mark(Cue::Mark { at: seam.seam });
     }
     for &(tile, _) in &facts.explosions {
         mark(Cue::Mark { at: tile });
+    }
+    for blast in &facts.blasts {
+        // A bomb's own loss has marked it.
+        if !facts.explosions.iter().any(|(at, _)| *at == blast.center) {
+            mark(Cue::Mark { at: blast.center });
+        }
+    }
+    for change in &facts.changes {
+        if let Some((by, _)) = change.hp {
+            mark(Cue::HpChange {
+                at: change.tile,
+                change: by,
+            });
+        } else if change.supplied {
+            mark(Cue::Supplied { at: change.tile });
+        }
     }
     for capture in &facts.captures {
         mark(Cue::Count {
@@ -948,10 +1208,17 @@ pub(crate) struct EffectOf(pub(crate) Entity);
 #[relationship_target(relationship = EffectOf, linked_spawn)]
 pub(crate) struct BeatEffects(Vec<Entity>);
 
-/// A still mark shown over an outcome without a beat, which the next action
-/// clears.
+/// An effect no beat holds: a still mark shown over an outcome, or what
+/// outlasts the beat that showed it. It leaves when its time is up, or
+/// sooner when the viewer presses on. A board that goes on by itself, as a
+/// playing archive and a live board do, leaves it up under the next action.
 #[derive(Component, Debug)]
 pub(crate) struct OutcomeMark;
+
+/// An effect written across the top of the tile it names: a count, a change
+/// of HP, a supply. A tile has one note at a time.
+#[derive(Component, Debug)]
+pub(crate) struct TileNote(Pos);
 
 /// Show an action's transitions with its beat, or apply them now when the
 /// board draws no effects or nothing in them is shown with one.
@@ -974,7 +1241,8 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
         apply_deferred_transitions(&transitions, world);
         return;
     };
-    let script = script.quickened(beat_pace(world));
+    let pace = beat_pace(world);
+    let script = script.quickened(pace);
 
     let now = board_clock(world);
     if !script.holds_board() {
@@ -993,7 +1261,10 @@ pub(crate) fn present_with_beat(transitions: DeferredTransitions, world: &mut Wo
             };
             spawn_cue(world, None, cue, Duration::ZERO, now, 1);
         }
-        note_step_shown(world, mark);
+        // At 4× an archive goes on under them.
+        if pace == 1 {
+            note_step_shown(world, mark);
+        }
         return;
     }
 
@@ -1212,9 +1483,28 @@ fn spawn_cue(
     // flipbooks quicken as they spawn.
     let flipbook = matches!(
         cue,
-        Cue::Spark { .. } | Cue::Explosion { .. } | Cue::PowerRing { .. }
+        Cue::Spark { .. } | Cue::Explosion { .. } | Cue::PowerRing { .. } | Cue::Blast { .. }
     );
+    let outlasts_beat = cue.outlasts_beat();
+    let noted = match cue {
+        Cue::Count { at, .. } | Cue::HpChange { at, .. } | Cue::Supplied { at } => Some(at),
+        _ => None,
+    };
     let mark = mark_length(world);
+    let still = world
+        .get_resource::<ReducedMotion>()
+        .is_some_and(|reduced| reduced.0);
+    // A note on a unit stands as long as it takes to read, at the pace of the
+    // beat, or of the archive when no beat plays.
+    let note = match beat {
+        Some(_) => effects::HP_CHANGE_LENGTH / pace,
+        None => at_replay_speed(world, effects::HP_CHANGE_LENGTH),
+    };
+    if matches!(cue, Cue::Blast { ring: 0, .. }) {
+        // The fire burns on once the board is free, and a playing archive
+        // lets it.
+        note_step_shown(world, effects::explosion_length(UnitDomain::Ground) / pace);
+    }
     let effects = {
         let game_map = world.resource::<GameMap>();
         match cue {
@@ -1229,6 +1519,42 @@ fn spawn_cue(
                     unit.insert(HeldHealth(hp));
                 }
                 return;
+            }
+            Cue::Nudge {
+                unit,
+                at,
+                throw: (right, up),
+                hurt,
+                lasts,
+            } => {
+                let home = world
+                    .get::<VisualFootprint>(unit)
+                    .map(|size| position_to_world_translation(size, at, game_map));
+                if let (Some(home), Ok(mut unit)) = (home, world.get_entity_mut(unit)) {
+                    unit.insert(Nudge {
+                        home,
+                        throw: Vec2::new(right.into(), up.into()),
+                        hurt,
+                        born: now - late,
+                        lasts,
+                    });
+                }
+                return;
+            }
+            Cue::HpChange { at, change } => effects::hp_change(at, change, note, !still, game_map),
+            Cue::Supplied { at } => effects::supplied(at, note, game_map),
+            Cue::Blast {
+                strike,
+                center,
+                ring,
+                bursts,
+            } => {
+                let burst =
+                    bursts.then(|| effects::explosion(center, UnitDomain::Ground, game_map));
+                ring_tiles(center, ring, game_map)
+                    .map(|tile| effects::blast(tile, strike, game_map))
+                    .chain(burst)
+                    .collect()
             }
         }
     };
@@ -1246,13 +1572,27 @@ fn spawn_cue(
             effects::effect_bundle(effect.started(late).born(now - late), depth, ui_atlas)
         })
         .collect();
+    if let Some(tile) = noted {
+        drop_note(world, tile);
+    }
     for bundle in bundles {
         let mut effect = world.spawn(bundle);
-        match beat {
+        if let Some(tile) = noted {
+            effect.insert(TileNote(tile));
+        }
+        match beat.filter(|_| !outlasts_beat) {
             Some(beat) => effect.insert(EffectOf(beat)),
             None => effect.insert(OutcomeMark),
         };
     }
+}
+
+/// The tiles of the board exactly `ring` tiles from `center`.
+fn ring_tiles(center: Pos, ring: u8, game_map: &GameMap) -> impl Iterator<Item = Pos> {
+    let (width, height) = (game_map.width(), game_map.height());
+    (0..height)
+        .flat_map(move |y| (0..width).map(move |x| Pos::new(x, y)))
+        .filter(move |tile| center.distance(*tile) == u64::from(ring))
 }
 
 fn release_held_health(world: &mut World) {
@@ -1278,6 +1618,7 @@ fn commit_beat(world: &mut World, beat: Entity) {
 }
 
 fn end_beat(world: &mut World, beat: Entity) {
+    effects::settle_nudges(world);
     world.resource_mut::<ReplayAdvanceLock>().release_for(beat);
     if let Ok(beat) = world.get_entity_mut(beat) {
         beat.despawn();
@@ -1368,6 +1709,7 @@ pub(crate) fn drop_presentation(world: &mut World) {
             entity.despawn();
         }
     }
+    effects::settle_nudges(world);
     release_held_health(world);
     world.insert_resource(ReplayAdvanceLock::default());
     world.insert_resource(ArchivedStrike::default());
@@ -1385,6 +1727,18 @@ fn clear_outcome_marks(world: &mut World) {
         .collect();
     for mark in marks {
         world.entity_mut(mark).despawn();
+    }
+}
+
+fn drop_note(world: &mut World, tile: Pos) {
+    let glyphs: Vec<Entity> = world
+        .query::<(Entity, &TileNote)>()
+        .iter(world)
+        .filter(|(_, note)| note.0 == tile)
+        .map(|(entity, _)| entity)
+        .collect();
+    for glyph in glyphs {
+        world.entity_mut(glyph).despawn();
     }
 }
 
@@ -1493,6 +1847,8 @@ pub(crate) fn gather_facts(
         strike,
         seam,
         explosions,
+        blasts: view.blasts(),
+        changes: view.changes(&fought),
         captures: view.captures(),
         arrivals: view.arrivals(),
         path: view.watched_path(),
@@ -1602,6 +1958,106 @@ impl<'a> ActionView<'a> {
         tiles.sort_by_key(|tile| (tile.y, tile.x));
         tiles.dedup();
         tiles
+    }
+
+    /// The area strikes of the action, in the order they landed. Every viewer
+    /// is told of each in full, whatever fog hides of the units it hits.
+    fn blasts(&self) -> Vec<Blast> {
+        let mut blasts: Vec<(usize, Blast)> = Vec::new();
+        for event in &self.events {
+            if let ObservedEvent::AreaStrikeResolved {
+                strike,
+                center,
+                radius,
+                ..
+            } = event
+            {
+                let blast = Blast {
+                    center: *center,
+                    radius: u8::try_from(*radius).unwrap_or(u8::MAX),
+                };
+                // A viewer with no seat is told of it once for each army.
+                if !blasts.contains(&(*strike, blast)) {
+                    blasts.push((*strike, blast));
+                }
+            }
+        }
+        blasts.into_iter().map(|(_, blast)| blast).collect()
+    }
+
+    /// What the action did to the units standing on tiles other than
+    /// `fought`, as far as the viewer can tell: those they saw before it and
+    /// see after it.
+    fn changes(&self, fought: &[Pos]) -> Vec<UnitChange> {
+        let mut changes: Vec<UnitChange> = Vec::new();
+        let posted = match self.selected {
+            Some(selected) => std::slice::from_ref(selected),
+            None => self.transitions,
+        };
+        for unit in posted.iter().flat_map(|posted| &posted.post.units) {
+            let Location::Board { position: tile } = unit.location else {
+                continue;
+            };
+            if fought.contains(&tile) || !self.seen(tile) {
+                continue;
+            }
+            // A unit another joins stands where the other's walk ends.
+            let stood = self
+                .world
+                .get_resource::<BoardIndex>()
+                .and_then(|index| index.unit_entity(tile).ok().flatten());
+            let Some(entity) = stood.or_else(|| self.unit_at(tile)) else {
+                continue;
+            };
+            if !self.known_before(entity)
+                || (self.world.get::<Unit>(entity)).is_none_or(|before| before.0 != unit.kind)
+            {
+                continue;
+            }
+            let after = GraphicalHp::from(unit.hp);
+            let hp = (self.world.get::<GraphicalHp>(entity).copied())
+                .and_then(|before| Some((before.visible()?, after.visible()?)))
+                .map(|(before, after)| after.get() as i8 - before.get() as i8)
+                .filter(|change| *change != 0)
+                .map(|change| (change, after));
+            // A join pools what the two units carried: nothing was supplied.
+            let joined = stood.is_some() && self.moves().any(|(_, _, to, _)| to == tile);
+            let gained = |before: Option<u32>, after: u64| {
+                before.is_some_and(|before| after > u64::from(before))
+            };
+            let supplied = !joined
+                && (gained(self.world.get(entity).map(Fuel::value), unit.fuel)
+                    || gained(self.world.get(entity).map(Ammo::value), unit.ammo));
+            if hp.is_none() && !supplied {
+                continue;
+            }
+            let change = UnitChange {
+                tile,
+                unit: entity,
+                hp,
+                supplied,
+            };
+            // A viewer with no seat reads each unit from the first army that
+            // shows its HP.
+            match changes.iter_mut().find(|known| known.tile == tile) {
+                Some(known) if known.hp.is_none() => *known = change,
+                Some(_) => {}
+                None => changes.push(change),
+            }
+        }
+        changes
+    }
+
+    /// Whether the board showed the viewer `unit`, and so its digit, before
+    /// the action.
+    fn known_before(&self, unit: Entity) -> bool {
+        self.world
+            .get_resource::<ViewerVisibility>()
+            .is_none_or(|viewer| {
+                self.world
+                    .get::<UnitId>(unit)
+                    .is_some_and(|id| viewer.unit_visible(id.0))
+            })
     }
 
     fn seen(&self, tile: Pos) -> bool {
@@ -1767,11 +2223,14 @@ impl<'a> ActionView<'a> {
             matches!(event, ObservedEvent::TileChanged { position, tile, .. }
                 if *position == seam && tile.terrain != awvm::ruleset::Terrain::PipeSeam)
         });
+        // The firer as a shot at a unit judges it: a hidden unit on a tile in
+        // sight is not seen there.
+        let attacker = attacker
+            .and_then(|tile| self.combatant(tile))
+            .filter(|attacker| attacker.seen);
         Some(SeamStrike {
-            // The firer as a shot at a unit judges it: a hidden unit on a tile
-            // in sight is not seen there.
-            attacker: attacker
-                .filter(|tile| self.combatant(*tile).is_some_and(|attacker| attacker.seen)),
+            attacker: attacker.map(|attacker| attacker.tile),
+            unit: attacker.and_then(|attacker| attacker.unit),
             seam,
             broken,
         })
@@ -1856,11 +2315,22 @@ impl<'a> ActionView<'a> {
             (Some(before), Some(after)) if after != before => Outcome::Damaged(after),
             _ => Outcome::Unharmed,
         };
+        let left = match outcome {
+            Outcome::Destroyed => Some(0),
+            _ => after.and_then(GraphicalHp::visible).map(|hp| hp.get()),
+        };
+        let lost = unit
+            .filter(|unit| seen && self.known_before(*unit))
+            .and(before)
+            .and_then(GraphicalHp::visible)
+            .zip(left)
+            .map(|(before, left)| before.get().saturating_sub(left));
         Some(Combatant {
             tile,
             unit,
             seen,
             outcome,
+            lost,
             domain: unit.map_or(UnitDomain::Ground, |unit| self.domain(unit)),
         })
     }
@@ -2156,6 +2626,11 @@ mod tests {
             unit: Some(Entity::from_raw_u32(unit).unwrap()),
             seen: true,
             outcome,
+            lost: match outcome {
+                Outcome::Unharmed => Some(0),
+                Outcome::Damaged(hp) => hp.visible().map(|hp| 10 - hp.get()),
+                Outcome::Destroyed => Some(10),
+            },
             domain: UnitDomain::Ground,
         }
     }
@@ -2179,13 +2654,287 @@ mod tests {
         Duration::from_millis(value)
     }
 
-    /// The cues as (time, cue) pairs, for reading against the timeline.
+    /// The cues as (time, cue) pairs, for reading against the timeline,
+    /// without the feel of a hit or the notes on it (see [`flourishes`]).
     fn timeline(script: &BeatScript) -> Vec<(u64, Cue)> {
+        timed(script, false)
+    }
+
+    /// The nudges and notes alone, as (time, cue) pairs.
+    fn flourishes(script: &BeatScript) -> Vec<(u64, Cue)> {
+        timed(script, true)
+    }
+
+    fn timed(script: &BeatScript, flourish: bool) -> Vec<(u64, Cue)> {
         script
             .cues
             .iter()
+            .filter(|cue| {
+                let is_flourish = matches!(
+                    cue.cue,
+                    Cue::Nudge { .. } | Cue::HpChange { .. } | Cue::Supplied { .. }
+                );
+                is_flourish == flourish
+            })
             .map(|cue| (cue.at.as_millis() as u64, cue.cue.clone()))
             .collect()
+    }
+
+    fn nudge(unit: u32, at: Pos, throw: (i8, i8), hurt: bool) -> Cue {
+        Cue::Nudge {
+            unit: Entity::from_raw_u32(unit).unwrap(),
+            at,
+            throw,
+            hurt,
+            lasts: NUDGE_LENGTH,
+        }
+    }
+
+    /// The attacker is thrown toward its target as it fires, and the target
+    /// away from it, farther the more it lost. The loss is told as the digit
+    /// changes, and none of it makes the beat any longer.
+    #[test]
+    fn a_shot_throws_both_units_and_says_what_it_took() {
+        let script = plan_beat(
+            &strike(Outcome::Damaged(hp(80)), Outcome::Damaged(hp(40))),
+            false,
+        )
+        .unwrap();
+        let lost = |at, change| Cue::HpChange { at, change };
+        assert_eq!(
+            flourishes(&script),
+            [
+                (250, nudge(1, ATTACKER, (2, 0), false)),
+                (300, nudge(2, DEFENDER, (2, 0), true)),
+                (300, lost(DEFENDER, -6)),
+                (570, nudge(2, DEFENDER, (-2, 0), false)),
+                (620, nudge(1, ATTACKER, (-1, 0), true)),
+                (620, lost(ATTACKER, -2)),
+            ]
+        );
+        assert_eq!(script.ends_at, ms(770));
+
+        let kill = plan_beat(&strike(Outcome::Unharmed, Outcome::Destroyed), false).unwrap();
+        assert!(flourishes(&kill).contains(&(300, nudge(2, DEFENDER, (3, 0), true))));
+        assert!(flourishes(&kill).contains(&(300, lost(DEFENDER, -10))));
+    }
+
+    #[test]
+    fn a_unit_is_thrown_the_nearest_of_eight_ways() {
+        let from = Pos::new(5, 5);
+        for (x, y, way) in [
+            (6, 5, (1, 0)),
+            (5, 4, (0, 1)),
+            (5, 9, (0, -1)),
+            (3, 6, (-1, -1)),
+            (2, 6, (-1, 0)),
+            (5, 5, (0, 0)),
+        ] {
+            assert_eq!(heading(from, Pos::new(x, y)), way, "{x},{y}");
+        }
+    }
+
+    /// A hit whose loss the viewer cannot know throws the unit all the same,
+    /// and always as far, and a hit that leaves the digit as it was says no
+    /// number.
+    #[test]
+    fn a_loss_the_viewer_cannot_know_is_not_told() {
+        for (lost, texels) in [(None, 2), (Some(0), 1)] {
+            let mut facts = strike(Outcome::Unharmed, Outcome::Unharmed);
+            facts.strike.as_mut().unwrap().defender.lost = lost;
+            let script = plan_beat(&facts, false).unwrap();
+            assert_eq!(
+                flourishes(&script),
+                [
+                    (250, nudge(1, ATTACKER, (2, 0), false)),
+                    (300, nudge(2, DEFENDER, (texels, 0), true)),
+                ],
+                "{lost:?}"
+            );
+            let still = plan_beat(&facts, true).unwrap();
+            assert_eq!(flourishes(&still), [], "{lost:?}");
+        }
+    }
+
+    /// The way a unit is thrown would give away where an unseen firer
+    /// stands, so it is thrown straight up.
+    #[test]
+    fn a_hit_from_an_unseen_firer_says_nothing_of_where_it_came_from() {
+        let mut facts = strike(Outcome::Unharmed, Outcome::Damaged(hp(70)));
+        facts.strike.as_mut().unwrap().attacker.seen = false;
+        let script = plan_beat(&facts, false).unwrap();
+        assert_eq!(
+            flourishes(&script),
+            [
+                (300, nudge(2, DEFENDER, (0, 1), true)),
+                (
+                    300,
+                    Cue::HpChange {
+                        at: DEFENDER,
+                        change: -3
+                    }
+                ),
+            ]
+        );
+    }
+
+    fn change(tile: Pos, unit: u32, by: i8, left: u8) -> UnitChange {
+        UnitChange {
+            tile,
+            unit: Entity::from_raw_u32(unit).unwrap(),
+            hp: Some((by, hp(left))),
+            supplied: false,
+        }
+    }
+
+    /// A silo's strike is one fire from its center out. Each unit loses its
+    /// HP as the fire reaches it, and the board is free as the last tile
+    /// catches, while the fire burns on.
+    #[test]
+    fn an_area_strike_is_one_fire_from_its_center_out() {
+        let center = Pos::new(5, 5);
+        let near = Pos::new(5, 6);
+        let far = Pos::new(7, 5);
+        let facts = BeatFacts {
+            blasts: vec![Blast { center, radius: 2 }],
+            changes: vec![change(near, 1, -3, 70), change(far, 2, -3, 20)],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        let fire = |ring, bursts| Cue::Blast {
+            strike: 0,
+            center,
+            ring,
+            bursts,
+        };
+        let hold = |unit, left| Cue::Hold {
+            unit: Entity::from_raw_u32(unit).unwrap(),
+            hp: hp(left),
+        };
+        assert_eq!(
+            timeline(&script),
+            [
+                (0, fire(0, true)),
+                (40, fire(1, false)),
+                (40, hold(1, 70)),
+                (80, fire(2, false)),
+                (80, hold(2, 20)),
+            ]
+        );
+        assert_eq!(
+            flourishes(&script),
+            [
+                (
+                    40,
+                    Cue::HpChange {
+                        at: near,
+                        change: -3
+                    }
+                ),
+                (
+                    80,
+                    Cue::HpChange {
+                        at: far,
+                        change: -3
+                    }
+                ),
+            ]
+        );
+        assert_eq!((script.commit_at, script.ends_at), (ms(80), ms(80)));
+
+        let quick = script.quickened(2);
+        assert_eq!((quick.commit_at, quick.ends_at), (ms(40), ms(40)));
+
+        // With less motion the center is marked, and nothing burns.
+        let still = plan_beat(&facts, true).unwrap();
+        assert!(!still.holds_board());
+        assert_eq!(timeline(&still), [(0, Cue::Mark { at: center })]);
+        assert_eq!(flourishes(&still).len(), 2);
+    }
+
+    /// A bomb goes up in its own explosion, so its strike adds only the fire.
+    #[test]
+    fn a_bombs_own_explosion_is_its_strikes_center() {
+        let center = Pos::new(5, 5);
+        let facts = BeatFacts {
+            blasts: vec![Blast { center, radius: 3 }],
+            explosions: vec![(center, UnitDomain::Air)],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        assert!(
+            !timeline(&script)
+                .iter()
+                .any(|(_, cue)| matches!(cue, Cue::Blast { bursts: true, .. }))
+        );
+        let marks = plan_beat(&facts, true).unwrap();
+        assert_eq!(timeline(&marks), [(0, Cue::Mark { at: center })]);
+    }
+
+    /// A power's strikes land one after another once its rings have set out,
+    /// and a unit two of them reach is told its whole loss at the later.
+    #[test]
+    fn a_powers_strikes_follow_its_rings() {
+        let (first, second) = (Pos::new(5, 5), Pos::new(7, 5));
+        let between = Pos::new(6, 5);
+        let facts = BeatFacts {
+            power: vec![Pos::new(0, 0), Pos::new(1, 0)],
+            blasts: [first, second]
+                .map(|center| Blast { center, radius: 2 })
+                .to_vec(),
+            changes: vec![change(between, 1, -6, 40)],
+            ..BeatFacts::default()
+        };
+        let script = plan_beat(&facts, false).unwrap();
+        let caught: Vec<u64> = timeline(&script)
+            .into_iter()
+            .filter(|(_, cue)| matches!(cue, Cue::Blast { ring: 0, .. }))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(caught, [300, 420]);
+        assert_eq!(flourishes(&script)[0].0, 460);
+        assert_eq!(script.commit_at, ms(500));
+        assert!(script.ends_at <= ms(600), "over with the power's pill");
+    }
+
+    /// A repair, a supply or a join changes the board at once and is only
+    /// noted on it, so it never holds the next order up.
+    #[test]
+    fn a_repair_and_a_supply_are_noted_without_holding_the_board() {
+        let supplied = Pos::new(4, 4);
+        let facts = BeatFacts {
+            changes: vec![
+                // A repair brings supplies with it, which goes without saying.
+                UnitChange {
+                    supplied: true,
+                    ..change(ATTACKER, 1, 2, 90)
+                },
+                UnitChange {
+                    hp: None,
+                    supplied: true,
+                    ..change(supplied, 2, 0, 0)
+                },
+            ],
+            ..BeatFacts::default()
+        };
+        for reduced_motion in [false, true] {
+            let script = plan_beat(&facts, reduced_motion).unwrap();
+            assert!(!script.holds_board());
+            assert_eq!(
+                flourishes(&script),
+                [
+                    (
+                        0,
+                        Cue::HpChange {
+                            at: ATTACKER,
+                            change: 2
+                        }
+                    ),
+                    (0, Cue::Supplied { at: supplied }),
+                ]
+            );
+            assert_eq!(timeline(&script), []);
+        }
     }
 
     #[test]
@@ -2603,6 +3352,106 @@ mod tests {
 
     fn cues(script: &BeatScript) -> Vec<Cue> {
         script.cues.iter().map(|cue| cue.cue.clone()).collect()
+    }
+
+    /// What the viewer is told of units that did not fight: only of those the
+    /// board showed them before, and only the change their digits show.
+    #[test]
+    fn a_change_is_told_only_of_a_unit_the_viewer_was_shown() {
+        let piece = |id, seat, hp, x| Piece {
+            id,
+            kind: awbrn_types::Unit::Tank,
+            seat,
+            hp,
+            tile: Pos::new(x, 0),
+        };
+        // The viewer's own, repaired; one hit too lightly to show; an enemy
+        // in sight, and one that was not, whose loss is not theirs to know.
+        let before = [
+            piece(1, "0", 55, 0),
+            piece(2, "0", 99, 1),
+            piece(3, "1", 100, 2),
+            piece(4, "1", 100, 3),
+        ];
+        let after = [
+            piece(1, "0", 75, 0),
+            piece(2, "0", 92, 1),
+            piece(3, "1", 70, 2),
+            piece(4, "1", 70, 3),
+        ];
+        let sight: Vec<Pos> = (0..6).map(|x| Pos::new(x, 0)).collect();
+        let world = board_before(&before, &sight, &[1, 2, 3]);
+        let shown = shown_after(&after, &sight, Vec::new());
+        let facts = gather_facts(std::slice::from_ref(&shown), None, &world);
+        let told: Vec<_> = facts
+            .changes
+            .iter()
+            .map(|change| (change.tile.x, change.hp.map(|(by, _)| by)))
+            .collect();
+        assert_eq!(told, [(0, Some(2)), (2, Some(-3))]);
+    }
+
+    /// A fight can disclose an enemy the board had not shown, on a tile in
+    /// sight. What it lost would say what it had before.
+    #[test]
+    fn a_fighters_loss_is_told_only_if_the_viewer_was_shown_it_before() {
+        let piece = |id, seat, hp, x| Piece {
+            id,
+            kind: awbrn_types::Unit::Tank,
+            seat,
+            hp,
+            tile: Pos::new(x, 0),
+        };
+        let (tank, enemy) = (piece(1, "0", 100, 1), piece(2, "1", 100, 2));
+        let both = [tank.tile, enemy.tile];
+        let hint = Some(StrikeHint {
+            attacker: Some(enemy.tile),
+            defender: tank.tile,
+            seam: false,
+        });
+        let transition = shown_after(
+            &[Piece { hp: 60, ..tank }, Piece { hp: 70, ..enemy }],
+            &both,
+            Vec::new(),
+        );
+        let lost = |shown_before: &[u32]| {
+            let world = board_before(&[tank, enemy], &both, shown_before);
+            let strike = gather_facts(std::slice::from_ref(&transition), hint, &world)
+                .strike
+                .unwrap();
+            assert_eq!(strike.attacker.outcome, Outcome::Damaged(hp(70)));
+            (strike.attacker.lost, strike.defender.lost)
+        };
+        assert_eq!(lost(&[tank.id, enemy.id]), (Some(3), Some(4)));
+        assert_eq!(lost(&[tank.id]), (None, Some(4)));
+    }
+
+    /// A strike is public, so its fire is shown where it lands even in fog,
+    /// and the units fog hides there are not.
+    #[test]
+    fn an_area_strike_in_fog_burns_without_giving_a_unit_away() {
+        let center = Pos::new(4, 0);
+        let hidden = |hp| Piece {
+            id: 1,
+            kind: awbrn_types::Unit::Tank,
+            seat: "1",
+            hp,
+            tile: center,
+        };
+        let strike = ObservedEvent::AreaStrikeResolved {
+            strike: 0,
+            policy: awvm::commander::AreaStrikePolicy::UnitHp,
+            center,
+            radius: 2,
+            damage: 30,
+        };
+        let world = board_before(&[hidden(100)], &[], &[]);
+        let mut shown = shown_after(&[hidden(70)], &[], vec![strike.clone(), strike]);
+        shown.post.units.clear();
+        let facts = gather_facts(std::slice::from_ref(&shown), None, &world);
+        assert_eq!(facts.blasts, [Blast { center, radius: 2 }], "told once");
+        assert_eq!(facts.changes, []);
+        assert_eq!(facts.tiles(), [center], "the camera goes to it");
     }
 
     /// A third seat looks on as a Sub it cannot see fires from a tile it
@@ -3568,6 +4417,8 @@ mod tests {
                     BeatStep::Cue(Cue::Reticle { .. }, _) => "reticle",
                     BeatStep::Cue(Cue::Spark { .. }, _) => "spark",
                     BeatStep::Cue(Cue::Hold { .. }, _) => "hold",
+                    BeatStep::Cue(Cue::Nudge { .. }, _) => "nudge",
+                    BeatStep::Cue(Cue::HpChange { .. }, _) => "loss",
                     BeatStep::Cue(..) => "other",
                     BeatStep::Moment(_) => "moment",
                     BeatStep::Commit => "commit",
@@ -3576,12 +4427,15 @@ mod tests {
                 .collect()
         };
         assert_eq!(kinds(beat.advance_to(start)), ["reticle"]);
-        assert_eq!(kinds(beat.advance_to(start + ms(299))), Vec::<&str>::new());
-        assert_eq!(kinds(beat.advance_to(start + ms(316))), ["spark", "hold"]);
+        assert_eq!(kinds(beat.advance_to(start + ms(299))), ["nudge"]);
+        assert_eq!(
+            kinds(beat.advance_to(start + ms(316))),
+            ["spark", "nudge", "loss", "hold"]
+        );
         assert_eq!(kinds(beat.advance_to(start + ms(400))), ["reticle"]);
         assert_eq!(
             kinds(beat.advance_to(start + ms(620))),
-            ["spark", "hold", "commit"]
+            ["nudge", "spark", "nudge", "loss", "hold", "commit"]
         );
         assert_eq!(kinds(beat.advance_to(start + ms(769))), Vec::<&str>::new());
         assert_eq!(kinds(beat.advance_to(start + ms(770))), ["end"]);
@@ -3606,7 +4460,7 @@ mod tests {
         let script =
             plan_beat(&strike(Outcome::Unharmed, Outcome::Damaged(hp(60))), false).unwrap();
         let mut beat = ActionBeat::new(script, Duration::ZERO);
-        beat.advance_to(Duration::ZERO);
+        beat.advance_to(ms(299));
         let steps = beat.advance_to(ms(316));
         assert!(matches!(steps[0], BeatStep::Cue(Cue::Spark { .. }, late) if late == ms(16)));
     }
