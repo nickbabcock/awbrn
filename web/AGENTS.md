@@ -15,7 +15,7 @@ the tests with `TMPDIR` on disk there, such as `TMPDIR=/var/tmp`.
 Staff act through the server functions in `src/moderation/`; the admin
 plugin's `/api/auth/admin/*` endpoints are closed to the network. Acts with
 no path in the app (anything done to an admin, password resets) are done
-against D1 by hand, following [STAFF.md](STAFF.md).
+against D1 by hand.
 
 <!-- ASTRYX:START -->
 

@@ -54,7 +54,7 @@ export function checkAuthDeployment(
     console.error(
       `Auth is not configured for production, so it will not start:\n${problems
         .map((problem) => `- ${problem}`)
-        .join("\n")}\nSee web/DEPLOY.md.`,
+        .join("\n")}`,
     );
     throw new Error("Auth is not configured for production; see the server log.");
   }
