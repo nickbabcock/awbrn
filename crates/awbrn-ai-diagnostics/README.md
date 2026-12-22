@@ -233,8 +233,9 @@ Hard profile seats `planner-v9` (below). The experiments that were
 not kept are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
 `planner-v8` is `planner-v7` with:
 
-- the wider search of `planner-v7-wide`: no work threshold, and about four
-  times the plans and reply checks. One plan uses at most 215 nodes, so its
+- the wider search of `planner-v7-wide`: no work threshold (`planner-v8-move`
+  has one, see "Bound the turn time"), and about four times the plans and
+  reply checks. One plan uses at most 215 nodes, so its
   plans set a node budget of 256;
 - the build model fitted to human builds
   (`assets/ai-diagnostics/build-policy/README.md`), with a term for the
@@ -302,8 +303,71 @@ no command was invalid:
 | Fog | Andy | 280 | +0.529 ± 0.071 |
 | Fog | Sami | 280 | +0.545 ± 0.065 |
 
-A turn takes several times as long as a turn of `planner-v8-move`;
-`planner_timing <manifest> <pairs> v9` measures it.
+These runs, and those of `planner-v8-move` against `planner-v8`, had no work
+threshold, so their plans set `"turn_work": 0`.
+
+A decision takes several times as long as one of `planner-v8-move`;
+`planner_timing <manifest> <pairs> hard` measures it.
+
+## Bound the turn time
+
+Cloudflare stops a Worker that computes too long, and a Worker cannot read
+the time while it computes. So a work threshold bounds a turn by its simulated
+greedy decisions (`turn_work` and `duel_turn_work` of `PlannerConfig`). After
+it, the greedy policy plays the rest of the turn.
+
+| Planner | Two seats | More seats |
+| --- | --- | --- |
+| `planner-v8-move` | 20,000 | 20,000 |
+| `planner-v9` | 16,000 | 8,000 |
+
+The values come from the most expensive turns of games of `planner-v9` with no
+threshold: the planner in every seat on the maps for five and six seats, and
+against fixed Hard on the development maps. The times are the CPU time of one
+thread, in Wasm under Node on an i7-14700 that also ran other work. Those
+turns took up to 73 s and 25 s. The time follows the work: stopped at 8,000
+decisions, one decision takes a median of 0.6 ms (at most 1.1 ms) on the larger
+maps and 0.35 ms (at most 0.7 ms) on the maps for two seats. A simulation that
+has started finishes, and no turn passed the threshold by more than 150
+decisions.
+
+With the thresholds, one game to day 35 in the optimized Wasm build of the
+server took these CPU seconds for each turn. The host was busy, which made the
+same turns take about 1.5 times as long as on a quieter one:
+
+| Profile | Map | Seats | Median | p95 | Longest |
+| --- | --- | --- | --- | --- | --- |
+| Hard | 162795 | 5 | 2.25 | 10.56 | 13.43 |
+| Hard | 168602 | 5 | 6.64 | 11.23 | 13.64 |
+| Hard | 108806 | 6 | 5.31 | 13.77 | 18.16 |
+| Hard | 186800 | 6 | 1.12 | 11.05 | 16.39 |
+| Medium | 162795 | 5 | 0.18 | 3.75 | 6.28 |
+| Medium | 168602 | 5 | 0.53 | 8.33 | 9.90 |
+| Medium | 108806 | 6 | 0.60 | 8.80 | 11.76 |
+| Medium | 186800 | 6 | 0.10 | 3.16 | 6.29 |
+
+The plans `planner-v9-capped-vs-uncapped-fixed140.json` and
+`planner-v8-move-capped-vs-uncapped-fixed56.json` measure what the thresholds
+cost with two seats: each planner against itself with no threshold, on the 14
+development maps, Andy, no fog, with an agent built again in each turn. Mean
+pair differential with the descriptive 95% half width:
+
+| Planner | Threshold | Pairs | Score |
+| --- | --- | --- | --- |
+| `planner-v8-move` | 20,000 | 56 | 0, every pair level |
+| `planner-v9` | 8,000 | 56 | −0.134 ± 0.159 |
+| `planner-v9` | 16,000 | 140 | −0.039 ± 0.078 |
+
+The first `planner-v9` run led to the higher threshold for two seats, so the
+last run has new seeds. The first one is its plan with `"turn_work": 8000` in
+the candidate and the run seed 2026122200001. Both intervals of `planner-v9`
+include zero, so neither run proves a loss, but the last one does not rule out
+a loss of up to about 0.12: 210 of its 280 games reached the threshold in some
+turn. The 56 pairs are the first 56 of longer runs, stopped for time. No run
+had fog or a commander other than Andy.
+
+There is no measure of the cost with more than two seats, where the threshold
+stops far more turns: the SPRT runner seats two agents.
 
 ## Run a search budget sweep
 

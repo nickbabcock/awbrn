@@ -105,6 +105,14 @@ pub struct PlannerConfig {
     /// host. A Worker does not advance its clock during computation, so a
     /// wall-clock limit cannot stop a turn there.
     pub turn_work: Option<u64>,
+    /// The threshold in place of [`PlannerConfig::turn_work`] in a match of
+    /// two seats. `None` keeps that threshold.
+    ///
+    /// The maps for two seats hold fewer units, so a decision takes less time
+    /// and a turn can use more of them. A larger match keeps the other
+    /// threshold when only two seats are left, because its armies stay large.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duel_turn_work: Option<u64>,
     /// The score margin an alternative must have over the seed plan.
     pub seed_margin: f64,
     /// The number of best alternatives that a simulated Hard reply checks
@@ -369,6 +377,7 @@ impl PlannerConfig {
         block_plans: 3,
         plans_per_turn: 12,
         turn_work: None,
+        duel_turn_work: None,
         seed_margin: 0.0,
         hard_reply_top: 0,
         reroute_units: 0,
@@ -498,8 +507,11 @@ impl PlannerConfig {
     /// the model plays the seed plan, completes the other own lines, makes
     /// the fallback and plays the simulated replies. In fog games, the
     /// greedy policy uses the fog model with the known map.
+    ///
+    /// A turn has the work threshold [`TURN_WORK_V8_MOVE`].
     pub const V8_MOVE: Self = Self {
         identifier: "planner-v8-move",
+        turn_work: Some(TURN_WORK_V8_MOVE),
         baseline: crate::profile::V8_MOVE_GREEDY_CONFIG,
         ..Self::V8
     };
@@ -519,11 +531,14 @@ impl PlannerConfig {
     ///   [`PlannerConfig::march_guard`] and [`PlannerConfig::run`].
     /// - The rollout check of three turns ([`RolloutConfig::THREE_TURNS`]) in
     ///   place of the Hard reply check.
+    /// - The work thresholds [`TURN_WORK_V9`] and [`DUEL_TURN_WORK_V9`].
     ///
     /// Use a node budget of 256. The rollouts do not spend it, and a turn
     /// takes several times as long as a turn of planner-v8-move.
     pub const V9: Self = Self {
         identifier: "planner-v9",
+        turn_work: Some(TURN_WORK_V9),
+        duel_turn_work: Some(DUEL_TURN_WORK_V9),
         baseline: crate::profile::V9_GREEDY_CONFIG,
         fog_repair: true,
         last_days: true,
@@ -550,6 +565,13 @@ impl PlannerConfig {
         ..Self::V6
     };
 
+    /// The work threshold of a turn in `state`.
+    fn work_limit(&self, state: &State) -> Option<u64> {
+        self.duel_turn_work
+            .filter(|_| state.players.len() <= 2)
+            .or(self.turn_work)
+    }
+
     /// Return a stable fingerprint of all configuration values.
     pub fn fingerprint(&self) -> String {
         let bytes = serde_json::to_vec(&(self, self.property_values_key()))
@@ -574,6 +596,25 @@ pub const TURN_WORK: u64 = 1_000;
 /// The work threshold of [`PlannerConfig::V4`], in simulated greedy decisions
 /// and reroute screens.
 pub const TURN_WORK_V4: u64 = 2_000;
+
+/// The work threshold of [`PlannerConfig::V8_MOVE`], in simulated greedy
+/// decisions and reroute screens.
+///
+/// It keeps the longest turns of maps for five and six seats near 10 seconds
+/// in Wasm, where one decision takes up to 0.5 ms. Games of two seats rarely
+/// reach it.
+pub const TURN_WORK_V8_MOVE: u64 = 20_000;
+
+/// The work threshold of [`PlannerConfig::V9`] with more than two seats, in
+/// simulated greedy decisions and reroute screens.
+///
+/// It keeps the longest turns of maps for five and six seats near 10 seconds
+/// in Wasm, where one decision takes 0.6 ms and up to 1.1 ms.
+pub const TURN_WORK_V9: u64 = 8_000;
+
+/// The work threshold of [`PlannerConfig::V9`] in a match of two seats, for
+/// turns near the same time: one decision takes 0.35 ms and up to 0.7 ms.
+pub const DUEL_TURN_WORK_V9: u64 = 16_000;
 
 /// Which generator made a plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -919,12 +960,12 @@ impl PlannerAgent {
         self.fog.as_ref().map(|(_, estimate)| Arc::clone(estimate))
     }
 
-    fn may_plan(&self) -> bool {
+    fn may_plan(&self, state: &State) -> bool {
         if self.plans_this_turn >= self.config.plans_per_turn {
             return false;
         }
         self.config
-            .turn_work
+            .work_limit(state)
             .is_none_or(|limit| self.work_this_turn < limit)
     }
 
@@ -941,7 +982,7 @@ impl PlannerAgent {
             .seat(&session.state().turn.active_player)?;
         let work_left = self
             .config
-            .turn_work
+            .work_limit(session.state())
             .map(|limit| limit.saturating_sub(self.work_this_turn));
         let modeled = (self.config.fog_memory && session.state().settings.fog)
             .then(|| Session::new(self.memory.planning_state(session.state())));
@@ -1065,7 +1106,8 @@ impl PlannerAgent {
             self.positions.clear();
             self.next = 0;
             let fog = self.fog_estimate(session);
-            if !self.may_plan() || self.build(session, budget, fog.clone()).is_none() {
+            if !self.may_plan(session.state()) || self.build(session, budget, fog.clone()).is_none()
+            {
                 self.stats.fallbacks += 1;
                 self.fallback.set_fog(fog);
                 self.fallback.set_power_hold(self.hold);

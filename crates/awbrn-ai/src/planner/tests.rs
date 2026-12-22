@@ -837,7 +837,8 @@ const MARCH_ONLY: PlannerConfig = PlannerConfig {
 };
 
 /// The new fields and configurations do not change the fingerprints of the
-/// earlier configurations. The fingerprints of planner-v9 are pinned too.
+/// earlier configurations. The fingerprints of the seated planners,
+/// planner-v8-move and planner-v9, are pinned too, with their work thresholds.
 #[test]
 fn the_earlier_fingerprints_do_not_change() {
     use crate::baseline::BaselineConfig;
@@ -854,8 +855,8 @@ fn the_earlier_fingerprints_do_not_change() {
         (PlannerConfig::V6_FOG, "3aac2b950e552bab"),
         // The value of origin/master before the move model.
         (PlannerConfig::V8, "6534db27e716693b"),
-        (PlannerConfig::V8_MOVE, "879c2d92802bcffb"),
-        (PlannerConfig::V9, "28d8ff58a45920e7"),
+        (PlannerConfig::V8_MOVE, "ca4bda7ea85faf04"),
+        (PlannerConfig::V9, "2da5cc1e3dc9e5e5"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -871,6 +872,49 @@ fn the_earlier_fingerprints_do_not_change() {
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
+}
+
+/// The seated planners stop at their work threshold. A simulation that has
+/// started finishes, so a turn can pass it, but only by the decisions of one
+/// line, reply or rollout. The greedy policy plays the rest of the turn.
+#[test]
+fn the_seated_planners_stop_at_the_work_threshold() {
+    const LIMIT: u64 = 100;
+    for config in [PlannerConfig::V8_MOVE, PlannerConfig::V9] {
+        let config = PlannerConfig {
+            turn_work: Some(LIMIT),
+            duel_turn_work: None,
+            ..config
+        };
+        let state = replay_fixture("amber-valley-day10");
+        let (stats, invalid) = mean_luck_game(state, [config; 2], 3, 11);
+        assert_eq!(invalid, 0, "{}", config.identifier);
+        for stats in stats {
+            assert!(
+                (LIMIT..LIMIT + 200).contains(&stats.max_turn_work),
+                "{}: {}",
+                config.identifier,
+                stats.max_turn_work
+            );
+        }
+    }
+}
+
+/// The threshold for two seats applies to a match of two seats, and not to a
+/// larger match with two seats left.
+#[test]
+fn the_work_threshold_reads_the_seats_of_the_match() {
+    let v9 = PlannerConfig::V9;
+    assert_eq!(v9.work_limit(&arena(false, 1)), Some(DUEL_TURN_WORK_V9));
+    let (mut state, seats) = five_seats([1, 2, 3, 4, 5]);
+    assert_eq!(v9.work_limit(&state), Some(TURN_WORK_V9));
+    for seat in &seats[2..] {
+        state.player_mut(*seat).status = awvm::semantic::PlayerStatus::Eliminated;
+    }
+    assert_eq!(live_seats(&state), 2);
+    assert_eq!(v9.work_limit(&state), Some(TURN_WORK_V9));
+    let medium = PlannerConfig::V8_MOVE;
+    assert_eq!(medium.work_limit(&arena(false, 1)), Some(TURN_WORK_V8_MOVE));
 }
 
 /// The largest number of nodes that one plan can use.
@@ -3902,7 +3946,8 @@ fn a_decisive_lab_capture_is_worth_a_headquarters() {
 /// planner-v9 is planner-v8 with the tree move model and the next-unit
 /// model, the contest switches with the two greedy switches, and the
 /// rollout check of three turns: the configuration that the tests above
-/// play as `move2_combo(true)`, under its own names.
+/// play as `move2_combo(true)`, under its own names and with its work
+/// thresholds.
 #[test]
 fn planner_v9_adds_only_its_parts() {
     let v9 = PlannerConfig::V9;
@@ -3910,6 +3955,8 @@ fn planner_v9_adds_only_its_parts() {
     assert_eq!(
         PlannerConfig {
             identifier: combo.identifier,
+            turn_work: combo.turn_work,
+            duel_turn_work: combo.duel_turn_work,
             baseline: crate::baseline::BaselineConfig {
                 identifier: combo.baseline.identifier,
                 ..v9.baseline
