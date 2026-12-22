@@ -17,7 +17,7 @@ function forecast(overrides: Partial<AttackForecast> = {}): AttackForecast {
     mayDestroy: false,
     counterDestroys: false,
     counterMayDestroy: false,
-    assumesFullHealth: false,
+    healthHidden: false,
     ...overrides,
   };
 }
@@ -90,8 +90,8 @@ describe("engagementLabel", () => {
     );
   });
 
-  // Read at full health, the strike's floor and the reply's ceiling hold
-  // whatever the hidden health is; nothing else in the brackets does.
+  // Over every health a hidden unit may have, the brackets are too wide to
+  // choose by. The strike's floor and the reply's ceiling still are not.
   it("states bounds against hidden health", () => {
     expect(
       engagementLabel(
@@ -106,7 +106,7 @@ describe("engagementLabel", () => {
           },
           damage: { low: 52, high: 61 },
           counter: { low: 5, high: 7 },
-          assumesFullHealth: true,
+          healthHidden: true,
         }),
       ),
     ).toBe(
@@ -124,20 +124,25 @@ describe("engagementLabel", () => {
         forecast({
           damage: { low: 160, high: 175 },
           counter: { low: 110, high: 122 },
-          assumesFullHealth: true,
+          healthHidden: true,
         }),
       ),
     ).toBe("Fire Blue Moon Tank, health hidden, dealing at least 100%, taking at most 100% back");
   });
 
-  it("claims no kill against hidden health", () => {
+  it("claims only a certain kill against hidden health", () => {
     expect(
       engagementLabel(
         "Fire",
-        forecast({ counter: undefined, destroys: true, assumesFullHealth: true }),
+        forecast({
+          damage: { low: 104, high: 175 },
+          counter: undefined,
+          destroys: true,
+          healthHidden: true,
+        }),
       ),
-    ).toBe("Fire Blue Moon Tank, health hidden, dealing at least 65%, with no reply");
-    expect(engagementLabel("Fire", forecast({ mayDestroy: true, assumesFullHealth: true }))).toBe(
+    ).toBe("Fire Blue Moon Tank, health hidden, dealing at least 100%, destroying it");
+    expect(engagementLabel("Fire", forecast({ mayDestroy: true, healthHidden: true }))).toBe(
       "Fire Blue Moon Tank, health hidden, dealing at least 65%, taking at most 22% back",
     );
   });
@@ -165,11 +170,6 @@ describe("counterLoss", () => {
     expect(engagementLabel("Fire", forecast({ counterMayDestroy: true }))).toBe(
       "Fire Blue Moon Tank at 7 HP, dealing 65 – 75%, taking 18 – 22% back, possibly losing your unit",
     );
-  });
-
-  // Against hidden health the reply is the most it could be.
-  it("reads a loss against hidden health as only a risk", () => {
-    expect(counterLoss(forecast({ counterDestroys: true, assumesFullHealth: true }))).toBe("risk");
   });
 
   it("says nothing of a reply the unit survives", () => {

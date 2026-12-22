@@ -18,11 +18,10 @@ export function formatBracket(bracket: DamageBracket): string {
 
 /**
  * Whether the reply can finish the unit that fires: `lost` when even its
- * weakest roll does, `risk` when its strongest does. Against hidden health
- * the reply is the most it could be, so a loss is only ever a risk.
+ * weakest roll does, `risk` when its strongest does.
  */
 export function counterLoss(forecast: AttackForecast): "lost" | "risk" | null {
-  if (forecast.counterDestroys) return forecast.assumesFullHealth ? "risk" : "lost";
+  if (forecast.counterDestroys) return "lost";
   return forecast.counterMayDestroy ? "risk" : null;
 }
 
@@ -62,16 +61,16 @@ export function engagementLabel(
   ownerOf?: (factionCode: string) => string | null,
 ): string {
   const target = forecast.target;
-  const isBound = forecast.assumesFullHealth;
+  const isBound = forecast.healthHidden;
   // The tile tells two targets of one kind and health apart.
   const on = tile ? ` on ${tile.x + 1}, ${tile.y + 1}` : "";
   const who =
     target.type === "unit"
       ? `${targetName(target.name, target.factionCode, ownerOf)}${on}${isBound ? ", health hidden" : ` at ${target.health} HP`}`
       : `${target.name}${on}`;
-  // Against hidden health neither kill can be known, so neither is claimed.
-  const destroys = forecast.destroys && !isBound;
-  const outcome = destroys
+  // A unit whose health is hidden may be at its last point, so nearly every
+  // strike possibly destroys it, and saying so says nothing.
+  const outcome = forecast.destroys
     ? ", destroying it"
     : forecast.mayDestroy && !isBound
       ? ", possibly destroying it"
@@ -85,7 +84,7 @@ export function engagementLabel(
   const loss = counterLoss(forecast);
   const reply = forecast.counter
     ? `, taking ${isBound ? `at most ${shownBound(forecast.counter.high)}%` : formatBracket(forecast.counter)}${forecast.counterFirst ? " first" : " back"}${loss === "lost" ? ", losing your unit" : loss === "risk" ? ", possibly losing your unit" : ""}`
-    : destroys
+    : forecast.destroys
       ? ""
       : ", with no reply";
   return `${name} ${who}, dealing ${dealing}${outcome}${reply}`;

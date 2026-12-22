@@ -76,7 +76,7 @@ describe("an action as a seat was shown it", () => {
       attacker: { type: "friendly", unit: 7 },
       defender: { type: "enemy", position: [6, 5] },
     };
-    const target = enemy("infantry", [6, 5], 40);
+    const target = enemy("infantry", [6, 5], 4);
     const attacked = {
       unit: "tank",
       verb: "Attacked",
@@ -241,8 +241,8 @@ describe("an action as a seat was shown it", () => {
       unit: { type: "friendly", unit: 3 },
       reason: "combat",
     };
-    const pre = board([enemy("recon", [7, 2], 100), { ...unit(3, "infantry", [7, 7]), hp: 40 }]);
-    const post = board([enemy("recon", [7, 6], 100)]);
+    const pre = board([enemy("recon", [7, 2], 10), { ...unit(3, "infantry", [7, 7]), hp: 40 }]);
+    const post = board([enemy("recon", [7, 6], 10)]);
 
     it("names the attacker, the unit lost and where it stood", () => {
       expect(seenActionSummary({ post, events: [enemyMoved, fire, fell] }, pre)).toEqual({
@@ -321,13 +321,13 @@ describe("an action as a seat was shown it", () => {
       expect(outcome?.type === "attack" && "owner" in outcome.defender).toBe(false);
       // The seat's own Recon fires on another's: that one is named by its
       // player in the log line, as one of a different kind would not be.
-      const own = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 100)]);
+      const own = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 10)]);
       const shot: ObservedEvent = {
         type: "combat-engaged",
         attacker: { type: "friendly", unit: 3 },
         defender: { type: "enemy", position: [7, 6] },
       };
-      const hurt = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 40)]);
+      const hurt = board([unit(3, "recon", [7, 7]), enemy("recon", [7, 6], 4)]);
       expect(seenActionSummary({ post: hurt, events: [shot] }, own, "seat", nameOf)).toMatchObject({
         unit: "recon",
         verb: "Attacked",
@@ -338,8 +338,8 @@ describe("an action as a seat was shown it", () => {
       const line = seenLogLine({ post: hurt, events: [shot] }, own, "seat");
       expect(line).toMatchObject({ target: { isOwn: false, unit: "recon", owner: "p2" } });
       expect(shown(line, () => null)?.object).toBe("enemy Recon");
-      const tank = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 100)]);
-      const tankHurt = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 40)]);
+      const tank = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 10)]);
+      const tankHurt = board([unit(3, "tank", [7, 7]), enemy("recon", [7, 6], 4)]);
       const other = seenLogLine({ post: tankHurt, events: [shot] }, tank, "seat");
       expect(other).toMatchObject({ unit: "tank", target: { isOwn: false, unit: "recon" } });
       expect(shown(other, nameOf)).toMatchObject({
@@ -355,7 +355,7 @@ describe("an action as a seat was shown it", () => {
         attacker: { type: "enemy", position: [7, 4] },
         defender: { type: "friendly", unit: 3 },
       };
-      const shooter = enemy("artillery", [7, 4], 100);
+      const shooter = enemy("artillery", [7, 4], 10);
       expect(
         seenActionSummary(
           { post: board([shooter]), events: [artilleryFire, fell] },
@@ -381,9 +381,9 @@ describe("an action as a seat was shown it", () => {
       unit: { type: "friendly", unit: 7 },
       reason: "combat-counter",
     };
-    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 10 }, enemy("tank", [6, 5], 100)]);
+    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 10 }, enemy("tank", [6, 5], 10)]);
     expect(
-      seenActionSummary({ post: board([enemy("tank", [6, 5], 100)]), events: [combat, fell] }, pre),
+      seenActionSummary({ post: board([enemy("tank", [6, 5], 10)]), events: [combat, fell] }, pre),
     ).toEqual({ unit: "infantry", verb: "Lost to", object: "Tank", tile: { x: 6, y: 5 } });
   });
 
@@ -494,12 +494,12 @@ describe("an action as a seat was shown it", () => {
     };
     const appeared = {
       type: "unit-appeared",
-      unit: enemy("mech", [7, 3], 100),
+      unit: enemy("mech", [7, 3], 10),
       position: [7, 3],
     } as unknown as ObservedEvent;
     expect(
       seenActionSummary(
-        seen([enemyMoved, appeared], [enemy("apc", [6, 3], 100), enemy("mech", [7, 3], 100)]),
+        seen([enemyMoved, appeared], [enemy("apc", [6, 3], 10), enemy("mech", [7, 3], 10)]),
       ),
     ).toEqual(landed.summary);
   });
@@ -536,15 +536,15 @@ describe("an action as a seat was shown it", () => {
   it("says an enemy transport that came into sight and unloaded, and only the cargo of one unseen", () => {
     const apcCame = {
       type: "unit-appeared",
-      unit: enemy("apc", [11, 3], 100),
+      unit: enemy("apc", [11, 3], 10),
       position: [11, 3],
     } as unknown as ObservedEvent;
     const infantryCame = {
       type: "unit-appeared",
-      unit: enemy("infantry", [11, 4], 100),
+      unit: enemy("infantry", [11, 4], 10),
       position: [11, 4],
     } as unknown as ObservedEvent;
-    const both = [enemy("apc", [11, 3], 100), enemy("infantry", [11, 4], 100)];
+    const both = [enemy("apc", [11, 3], 10), enemy("infantry", [11, 4], 10)];
     expect(seenActionSummary(seen([apcCame, infantryCame], both))).toEqual({
       unit: "apc",
       verb: "Unloaded",
@@ -552,7 +552,7 @@ describe("an action as a seat was shown it", () => {
       tile: { x: 11, y: 4 },
     });
     // The transport stayed in the fog: the seat sees only its cargo arrive.
-    expect(seenActionSummary(seen([infantryCame], [enemy("infantry", [11, 4], 100)]))).toEqual({
+    expect(seenActionSummary(seen([infantryCame], [enemy("infantry", [11, 4], 10)]))).toEqual({
       unit: "infantry",
       verb: "Came into sight",
       tile: { x: 11, y: 4 },
@@ -560,7 +560,7 @@ describe("an action as a seat was shown it", () => {
     // A unit that cannot carry what came beside it unloaded nothing.
     const tankCame = {
       type: "unit-appeared",
-      unit: enemy("tank", [11, 3], 100),
+      unit: enemy("tank", [11, 3], 10),
       position: [11, 3],
     } as unknown as ObservedEvent;
     expect(seenActionSummary(seen([tankCame, infantryCame], both))?.verb).toBe("Came into sight");
@@ -569,10 +569,10 @@ describe("an action as a seat was shown it", () => {
   it("says an enemy coming into sight, and going out of it, under fog", () => {
     const appeared = {
       type: "unit-appeared",
-      unit: enemy("recon", [6, 14], 100),
+      unit: enemy("recon", [6, 14], 10),
       position: [6, 14],
     } as unknown as ObservedEvent;
-    expect(seenActionSummary(seen([appeared], [enemy("recon", [6, 14], 100)]))).toEqual({
+    expect(seenActionSummary(seen([appeared], [enemy("recon", [6, 14], 10)]))).toEqual({
       unit: "recon",
       verb: "Came into sight",
       tile: { x: 6, y: 14 },
@@ -584,7 +584,7 @@ describe("an action as a seat was shown it", () => {
     };
     const fogged = board([], [["plain"]]);
     expect(
-      seenActionSummary({ post: fogged, events: [left] }, board([enemy("recon", [6, 14], 100)])),
+      seenActionSummary({ post: fogged, events: [left] }, board([enemy("recon", [6, 14], 10)])),
     ).toEqual({
       unit: "recon",
       verb: "Went out of sight",
@@ -595,11 +595,11 @@ describe("an action as a seat was shown it", () => {
       post: { units: [], board: { tiles: [] }, settings: { fog: false } } as unknown as Observation,
     };
     expect(
-      seenActionSummary({ ...clear, events: [left] }, board([enemy("infantry", [6, 14], 100)])),
+      seenActionSummary({ ...clear, events: [left] }, board([enemy("infantry", [6, 14], 10)])),
     ).toEqual({ unit: "infantry", verb: "Loaded into", object: "a transport", tile: null });
     // Unless it may have hidden, as a Sub that dives does.
     expect(
-      seenActionSummary({ ...clear, events: [left] }, board([enemy("sub", [6, 14], 100)])),
+      seenActionSummary({ ...clear, events: [left] }, board([enemy("sub", [6, 14], 10)])),
     ).toEqual({ unit: "sub", verb: "Went out of sight", tile: { x: 6, y: 14 } });
     // Or one the board before does not show, which may be such a Sub.
     expect(seenActionSummary({ ...clear, events: [left] })).toEqual({
@@ -650,7 +650,7 @@ describe("an action as a seat was shown it", () => {
   });
 
   it("says a kill read back without the board before it, by what the events say", () => {
-    const tank = enemy("tank", [16, 9], 90);
+    const tank = enemy("tank", [16, 9], 9);
     const fire: ObservedEvent = {
       type: "combat-engaged",
       attacker: { type: "enemy", position: [16, 9] },
@@ -694,14 +694,14 @@ describe("an action as a seat was shown it", () => {
       unit: { type: "enemy", position: [2, 1] },
       position: [2, 1],
     };
-    const apc = enemy("apc", [3, 1], 100);
+    const apc = enemy("apc", [3, 1], 10);
     const sight = (visibility: string) =>
       Array.from({ length: 12 }, () =>
         Array.from({ length: 12 }, () => ({ terrain: "plain", visibility })),
       );
     const post = (visibility: string) =>
       ({ units: [apc], board: { tiles: sight(visibility) } }) as unknown as Observation;
-    const pre = board([enemy("infantry", [2, 1], 100), apc]);
+    const pre = board([enemy("infantry", [2, 1], 10), apc]);
     expect(seenActionSummary({ post: post("visible"), events: [left] }, pre)).toEqual({
       unit: "infantry",
       verb: "Loaded into",
@@ -721,7 +721,7 @@ describe("an action as a seat was shown it", () => {
       unit: { type: "enemy", position: [2, 1] },
       position: [2, 1],
     };
-    const lander = enemy("lander", [3, 1], 100);
+    const lander = enemy("lander", [3, 1], 10);
     const post = (teleporter: boolean) =>
       ({
         units: [lander],
@@ -734,7 +734,7 @@ describe("an action as a seat was shown it", () => {
           ),
         },
       }) as unknown as Observation;
-    const pre = board([enemy("tank", [2, 1], 100), lander]);
+    const pre = board([enemy("tank", [2, 1], 10), lander]);
     expect(seenActionSummary({ post: post(false), events: [left] }, pre)).toEqual({
       unit: "tank",
       verb: "Loaded into",
@@ -752,7 +752,7 @@ describe("an action as a seat was shown it", () => {
       unit: { type: "enemy", position: [5, 5] },
       position: [5, 5],
     };
-    const apc = enemy("apc", [4, 5], 100);
+    const apc = enemy("apc", [4, 5], 10);
     // In sight within three steps of where the infantry stood; fogged beyond.
     const tiles = (terrainAt: (x: number, y: number) => string = () => "plain") =>
       Array.from({ length: 12 }, (_, y) =>
@@ -769,7 +769,7 @@ describe("an action as a seat was shown it", () => {
           { id: "p2", commanders: [], power_state: powered ? { type: "cop" } : { type: "none" } },
         ],
       }) as unknown as Observation;
-    const pre = board([enemy("infantry", [5, 5], 100), apc]);
+    const pre = board([enemy("infantry", [5, 5], 10), apc]);
     const loaded = { unit: "infantry", verb: "Loaded into", object: "APC", tile: { x: 4, y: 5 } };
     expect(seenActionSummary({ post: post(false), events: [left] }, pre)).toEqual(loaded);
     // A power could carry it two tiles further, into the fog.
@@ -789,8 +789,8 @@ describe("an action as a seat was shown it", () => {
   });
 
   it("says an enemy transport in sight that unloads where it stands", () => {
-    const apc = enemy("apc", [8, 10], 100);
-    const infantry = enemy("infantry", [8, 11], 100);
+    const apc = enemy("apc", [8, 10], 10);
+    const infantry = enemy("infantry", [8, 11], 10);
     const appeared = {
       type: "unit-appeared",
       unit: infantry,
@@ -834,12 +834,13 @@ describe("an action as a seat was shown it", () => {
   });
 });
 
+/** An enemy unit, shown at `hp` from 1 to 10 or with its health hidden. */
 function enemy(kind: ObservedUnit["kind"], position: [number, number], hp: number | "hidden") {
   return {
     ...unit(0, kind, position),
     ref: { type: "enemy", position },
     owner: "p2",
-    hp,
+    hp: hp === "hidden" ? hp : { displayed: hp },
   } as unknown as ObservedUnit;
 }
 
@@ -858,8 +859,8 @@ describe("what an action came to, as a seat was shown it", () => {
   };
 
   it("counts what an attack took off each side from the board before it", () => {
-    const pre = board([{ ...unit(7, "tank", [4, 5]), hp: 100 }, enemy("infantry", [6, 5], 100)]);
-    const post = board([{ ...unit(7, "tank", [5, 5]), hp: 81 }, enemy("infantry", [6, 5], 31)]);
+    const pre = board([{ ...unit(7, "tank", [4, 5]), hp: 100 }, enemy("infantry", [6, 5], 10)]);
+    const post = board([{ ...unit(7, "tank", [5, 5]), hp: 81 }, enemy("infantry", [6, 5], 4)]);
     expect(seenActionOutcome({ post, events: [moved(7, [4, 5], [5, 5]), combat] }, pre)).toEqual({
       type: "attack",
       tile: { x: 6, y: 5 },
@@ -876,7 +877,7 @@ describe("what an action came to, as a seat was shown it", () => {
   });
 
   it("says a target destroyed, named from the board before it", () => {
-    const pre = board([unit(7, "tank", [5, 5]), enemy("infantry", [6, 5], 30)]);
+    const pre = board([unit(7, "tank", [5, 5]), enemy("infantry", [6, 5], 3)]);
     const post = board([unit(7, "tank", [5, 5])]);
     const removed: ObservedEvent = {
       type: "unit-removed",
@@ -925,8 +926,8 @@ describe("what an action came to, as a seat was shown it", () => {
   });
 
   it("says an attacker the reply destroyed", () => {
-    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 20 }, enemy("tank", [6, 5], 100)]);
-    const post = board([enemy("tank", [6, 5], 100)]);
+    const pre = board([{ ...unit(7, "infantry", [5, 5]), hp: 20 }, enemy("tank", [6, 5], 10)]);
+    const post = board([enemy("tank", [6, 5], 10)]);
     const fell: ObservedEvent = {
       type: "unit-removed",
       unit: { type: "friendly", unit: 7 },
@@ -962,7 +963,7 @@ describe("what an action came to, as a seat was shown it", () => {
       unit: { type: "enemy", position: [1, 3] },
       reason: "combat-counter",
     };
-    const pre = board([enemy("recon", [1, 3], 10), unit(2, "infantry", [4, 3])]);
+    const pre = board([enemy("recon", [1, 3], 1), unit(2, "infantry", [4, 3])]);
     const post = {
       ...board([{ ...unit(2, "infantry", [4, 3]), hp: 85 }]),
       board: {
@@ -997,7 +998,7 @@ describe("what an action came to, as a seat was shown it", () => {
     });
 
     it("does not take a hidden attacker that left sight for destroyed", () => {
-      const hidden = { ...enemy("stealth", [1, 3], 100), concealment: "hidden" } as ObservedUnit;
+      const hidden = { ...enemy("stealth", [1, 3], 10), concealment: "hidden" } as ObservedUnit;
       const outcome = seenActionOutcome(
         { post, events: [left, fire] },
         board([hidden, unit(2, "infantry", [4, 3])]),
@@ -1137,8 +1138,8 @@ describe("an attack whose defender's commander fired first", () => {
       state: unit(3, "tank", [6, 5]),
       reason: "combat-counter",
     } as unknown as ObservedEvent;
-    const seatPre = board([enemy("mech", [5, 5], 100), unit(3, "tank", [6, 5])]);
-    const hurt = board([enemy("mech", [5, 5], 40), { ...unit(3, "tank", [6, 5]), hp: 90 }]);
+    const seatPre = board([enemy("mech", [5, 5], 10), unit(3, "tank", [6, 5])]);
+    const hurt = board([enemy("mech", [5, 5], 4), { ...unit(3, "tank", [6, 5]), hp: 90 }]);
     expect(seenActionSummary({ post: hurt, events: [ownFired, attacked] }, seatPre)).toEqual({
       unit: "mech",
       verb: "Attacked",
@@ -1196,7 +1197,7 @@ describe("an attack whose defender's commander fired first", () => {
       unit: { type: "enemy", position: [1, 3] },
       reason: "combat-counter",
     };
-    const fogPre = board([enemy("recon", [1, 3], 30), unit(2, "tank", [4, 3])]);
+    const fogPre = board([enemy("recon", [1, 3], 3), unit(2, "tank", [4, 3])]);
     const fogPost = board([unit(2, "tank", [4, 3])]);
 
     it("says the attacker lost to the seat's unit", () => {
