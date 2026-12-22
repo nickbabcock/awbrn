@@ -295,8 +295,11 @@ impl ReplayTimeline {
     }
 
     /// Apply one action, projecting it for every player only when `observe`
-    /// is set. A seek passes through actions nobody is shown, and projecting
-    /// them is most of what replaying them costs.
+    /// is set. A seek passes through actions nobody is shown, and deriving
+    /// what each changed and projecting it is most of what replaying them
+    /// costs.
+    ///
+    /// An error without `observe` can leave the current state half changed.
     fn apply(
         &mut self,
         archive: &ReplayArchive,
@@ -323,14 +326,15 @@ impl ReplayTimeline {
                 // acted starts at the same action as the next, so each turn
                 // that starts here passes, in order.
                 let first = replay.turn_starts.partition_point(|start| *start < index);
-                let begun = (first.max(1)..replay.turn_starts.len())
+                let begins = (first.max(1)..replay.turn_starts.len())
                     .take_while(|turn| replay.turn_starts[*turn] == index)
-                    .filter_map(|turn| replay.games.get(turn))
-                    .map(|game| current.begin_turn(game).map_err(|error| error.to_string()))
-                    .filter_map(Result::transpose)
-                    .collect::<Result<Vec<_>, String>>()?;
-                let transition = current.advance(action).map_err(|error| error.to_string())?;
+                    .filter_map(|turn| replay.games.get(turn));
                 let observations = if observe {
+                    let begun = begins
+                        .map(|game| current.begin_turn(game).map_err(|error| error.to_string()))
+                        .filter_map(Result::transpose)
+                        .collect::<Result<Vec<_>, String>>()?;
+                    let transition = current.advance(action).map_err(|error| error.to_string())?;
                     transition
                         .post_state()
                         .players
@@ -354,6 +358,12 @@ impl ReplayTimeline {
                         })
                         .collect::<Result<_, String>>()?
                 } else {
+                    for game in begins {
+                        current
+                            .skip_turn_start(game)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    current.skip(action).map_err(|error| error.to_string())?;
                     Vec::new()
                 };
                 if completed.is_multiple_of(CHECKPOINT_INTERVAL) {
@@ -410,7 +420,31 @@ impl ReplayTimeline {
         archive: &ReplayArchive,
         target: usize,
     ) -> Result<Vec<ObservedTransition>, String> {
-        let start = match self {
+        let start = self.stand_at_checkpoint(target)?;
+        for index in start..target {
+            if let Err(error) = self.apply(archive, index, false) {
+                // The action can be half applied, and the checkpoint is whole.
+                self.stand_at_checkpoint(start)?;
+                return Err(error);
+            }
+        }
+        let observations = match self {
+            Self::Awbw { current, .. } => observe_awbw_state(current)?,
+            Self::Awbrn { current, .. } => observe_authority(current)?,
+        };
+        Ok(observations
+            .into_iter()
+            .map(|post| ObservedTransition {
+                post,
+                events: Vec::new(),
+            })
+            .collect())
+    }
+
+    /// Stand at the nearest checkpoint that is not past `target`, and return
+    /// how many actions come before it.
+    fn stand_at_checkpoint(&mut self, target: usize) -> Result<usize, String> {
+        Ok(match self {
             Self::Awbw {
                 initial,
                 current,
@@ -438,21 +472,7 @@ impl ReplayTimeline {
                     0
                 }
             },
-        };
-        for index in start..target {
-            self.apply(archive, index, false)?;
-        }
-        let observations = match self {
-            Self::Awbw { current, .. } => observe_awbw_state(current)?,
-            Self::Awbrn { current, .. } => observe_authority(current)?,
-        };
-        Ok(observations
-            .into_iter()
-            .map(|post| ObservedTransition {
-                post,
-                events: Vec::new(),
-            })
-            .collect())
+        })
     }
 }
 
@@ -497,6 +517,7 @@ fn observe_awbw_state(adapter: &awvm_awbw::RecordedAdapter) -> Result<Vec<Observ
 mod tests {
     use super::*;
     use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData};
+    use awbw_replay::{AwbwUnitId, turn_models::Action};
     use serde_json::json;
 
     /// The archive as the server writes it: a stored AWBRN map document, and
@@ -654,6 +675,49 @@ mod tests {
         );
     }
 
+    /// A seek applies actions in place, so one that fails part of the way
+    /// through must not leave its half on the board.
+    #[test]
+    fn a_seek_that_fails_stands_at_the_checkpoint_it_began_from() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let ReplayArchive::Awbw(mut replay) =
+            ReplayArchive::parse(&std::fs::read(assets.join("replays/1362397.zip")).unwrap())
+                .unwrap()
+        else {
+            panic!("a zip should use the AWBW adapter");
+        };
+        let map: AwbwMapData =
+            serde_json::from_slice(&std::fs::read(assets.join("maps/162795.json")).unwrap())
+                .unwrap();
+        // The cargo is put down before its transport is looked for.
+        let (broken, transport) = replay
+            .turns
+            .iter_mut()
+            .enumerate()
+            .skip(CHECKPOINT_INTERVAL)
+            .find_map(|(index, action)| match action {
+                Action::Unload { transport_id, .. } => Some((index, transport_id)),
+                _ => None,
+            })
+            .unwrap();
+        *transport = AwbwUnitId::new(1);
+        let adapter = awvm_awbw::RecordedAdapter::new(&replay, &map).unwrap();
+        let archive = ReplayArchive::Awbw(replay);
+        let start = broken / CHECKPOINT_INTERVAL * CHECKPOINT_INTERVAL;
+        let mut expected = ReplayTimeline::from(adapter.clone());
+        expected.rebuild(&archive, start).unwrap();
+
+        let mut timeline = ReplayTimeline::from(adapter);
+        timeline.rebuild(&archive, broken).unwrap();
+        timeline.rebuild(&archive, broken + 1).unwrap_err();
+
+        let state = |timeline: &ReplayTimeline| match timeline {
+            ReplayTimeline::Awbw { current, .. } => current.state().clone(),
+            ReplayTimeline::Awbrn { .. } => unreachable!("the timeline is of an AWBW archive"),
+        };
+        assert!(state(&timeline) == state(&expected));
+    }
+
     #[test]
     fn each_turn_a_clock_ran_out_on_before_its_army_acted_passes() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -682,13 +746,10 @@ mod tests {
         ));
         let day = u64::from(replay.games[empty + 1].day);
         let archive = ReplayArchive::Awbw(replay);
-        let mut timeline = ReplayTimeline::from(
-            awvm_awbw::RecordedAdapter::new(archive.awbw().unwrap(), &map).unwrap(),
-        );
+        let adapter = awvm_awbw::RecordedAdapter::new(archive.awbw().unwrap(), &map).unwrap();
+        let mut timeline = ReplayTimeline::from(adapter.clone());
 
-        for index in 0..540 {
-            timeline.apply(&archive, index, false).unwrap();
-        }
+        timeline.rebuild(&archive, 540).unwrap();
         let shown = timeline.advance(&archive, 540).unwrap();
 
         for transition in &shown {
@@ -712,6 +773,17 @@ mod tests {
                 transition.post.recipient
             );
         }
+
+        // A seek past the same action takes both turns too.
+        let sought = ReplayTimeline::from(adapter)
+            .rebuild(&archive, 541)
+            .unwrap();
+        assert!(
+            sought
+                .iter()
+                .map(|landed| &landed.post)
+                .eq(shown.iter().map(|stepped| &stepped.post))
+        );
     }
 
     #[test]

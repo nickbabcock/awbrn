@@ -28,10 +28,13 @@ fn every_turn_begins_with_its_army_holding_it() {
             && turn > 0
         {
             let game = &replay.games[turn];
+            let mut skipped = adapter.clone();
+            skipped.skip_turn_start(game).unwrap();
             if adapter.begin_turn(game).unwrap().is_some() {
                 begun.push(index);
             }
             let state = adapter.state();
+            assert!(skipped.state() == state, "turn {turn} at {index}");
             assert_eq!(
                 state.turn.active_player,
                 player_id(awbw_replay::AwbwGamePlayerId::new(game.turn)),
