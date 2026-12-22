@@ -44,7 +44,7 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::combat::{self, Forecast};
+use crate::combat::{self, Forecast, HpRange};
 use crate::commander::{self, AreaStrikePolicy, Holdings, InstantEffect, PowerLevel};
 use crate::event::AttackTarget;
 use crate::ruleset::{self, CommanderKind, FireMode, MovementClass, TerrainTrait};
@@ -2338,24 +2338,32 @@ pub(crate) fn recipient_may_command(observation: &Observation) -> bool {
         && matches!(observation.match_state, ObservedMatch::Active { .. })
 }
 
-/// One target's forecast, dispatched on what is standing there.
+/// One target's forecast, dispatched on what is standing there. `known_hp`
+/// says what the reader knows of each fighter's health.
 pub(crate) fn forecast_at(
     state: &State,
     holdings: &Holdings<'_>,
     player: &PlayerId,
     index: usize,
-    unit: UnitId,
     from: Pos,
     target: Pos,
+    known_hp: impl Fn(&Unit) -> HpRange,
 ) -> Option<Forecast> {
-    let occupant = state
-        .units
-        .iter()
-        .find(|candidate| candidate.id != unit && board_position(candidate) == Some(target));
+    let occupant = state.units.iter().find(|candidate| {
+        candidate.id != state.units[index].id && board_position(candidate) == Some(target)
+    });
     match occupant {
-        Some(defender) => {
-            forecast_unit_attack(state, holdings, player, index, from, defender.id).ok()
-        }
+        Some(defender) => forecast_unit_attack(
+            state,
+            holdings,
+            player,
+            index,
+            from,
+            defender.id,
+            known_hp(&state.units[index]),
+            known_hp(defender),
+        )
+        .ok(),
         None => forecast_tile_attack(state, holdings, player, &state.units[index], from, target)
             .ok()
             .flatten(),
@@ -2681,9 +2689,10 @@ fn reified_unit(
         id,
         kind: observed.kind,
         owner,
-        // Use full health when the observation does not disclose HP.
-        // Forecasts for these values are disabled.
-        hp: observed.hp.exact().unwrap_or(100),
+        // The most the unit may have. Displayed bars give every rule but
+        // survival the same answer for all ten values they allow, and a kill
+        // that holds against the most holds against the rest.
+        hp: observed.hp.possible().high,
         fuel: observed.fuel,
         ammo: observed.ammo,
         action: observed.action,

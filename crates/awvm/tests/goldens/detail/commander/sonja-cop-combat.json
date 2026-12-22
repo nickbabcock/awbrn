@@ -286,7 +286,9 @@
           "ammo": 0,
           "concealment": "exposed",
           "fuel": 99,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "infantry",
           "location": {
             "position": [
@@ -601,7 +603,9 @@
               "ammo": 0,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 21,
+              "hp": {
+                "displayed": 3
+              },
               "kind": "infantry",
               "location": {
                 "position": [
@@ -789,7 +793,9 @@
               "ammo": 0,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 21,
+              "hp": {
+                "displayed": 3
+              },
               "kind": "infantry",
               "location": {
                 "position": [

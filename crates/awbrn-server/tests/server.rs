@@ -74,9 +74,9 @@ fn position_of(observation: &Observation, id: ServerUnitId) -> Option<Pos> {
 /// The HP an observed unit shows, on the 1-10 scale, or `None` where it is
 /// hidden from the recipient.
 fn shown_hp(unit: &ObservedUnit) -> Option<u8> {
-    unit.hp
-        .exact()
-        .map(|hp| awbrn_types::ExactHp::new(hp).visual().get())
+    awbrn_types::GraphicalHp::from(unit.hp)
+        .visible()
+        .map(|hp| hp.get())
 }
 
 /// Whether a seat's share of a command shows it a combat engagement.
@@ -1397,6 +1397,25 @@ fn attack_reduces_hp_without_killing() {
         assert!(engaged(share), "{player:?}");
         assert!(!removed(share), "{player:?}");
     }
+    // Each player is sent the exact HP of their own unit only, and a watcher
+    // that of neither.
+    for (audience, position, exact) in [
+        (p1(), Pos::new(0, 0), true),
+        (p1(), Pos::new(1, 0), false),
+        (p2(), Pos::new(0, 0), false),
+        (p2(), Pos::new(1, 0), true),
+    ] {
+        let unit = unit_at(&seat_share(&step, audience).post, position).unwrap();
+        assert_eq!(unit.hp.exact().is_some(), exact, "{audience:?} {position}");
+        assert!(shown_hp(unit).is_some(), "{audience:?} {position}");
+    }
+    let watched = server.spectator_observation().unwrap();
+    assert!(
+        watched
+            .units
+            .iter()
+            .all(|unit| unit.hp.exact().is_none() && shown_hp(unit).is_some())
+    );
     let share = seat_share(&step, p1());
     assert!(
         unit_at(&share.post, Pos::new(1, 0))

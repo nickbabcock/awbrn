@@ -19,7 +19,7 @@
 //! attacks is choosing between two trades, and a percentage cannot say whether
 //! 60% of a Mega Tank is worth 90% of a Recon.
 
-use crate::combat::{CounterStep, DamageRange, Weapon};
+use crate::combat::{CounterStep, DamageRange, HEALTH_STEP, HpRange, Weapon};
 use crate::commander::{Holdings, PowerLevel};
 use crate::ruleset::{self, CommanderKind, Terrain, UnitKind};
 use crate::semantic::{
@@ -72,15 +72,22 @@ pub struct SideContext {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fighter {
     pub unit: UnitKind,
-    /// Health in points on the 0-100 scale the reducer works in, not the 1-10
-    /// figure the board draws. A unit at 7 bars is 70 here, and a unit that took
-    /// exact damage in a real match keeps the exact number it has.
+    /// Health in points on the 0-100 scale the reducer works in, read as the
+    /// bar the board draws it in. A unit at 7 bars is 70 here, and is scored as
+    /// any unit shown at 7: the player asking cannot see an opponent's chip
+    /// damage, so a kill is certain only when it holds for the whole bar.
     pub hp: u8,
     /// `None` takes the unit's full magazine, which is what an unspecified unit
     /// in a calculator means. It is not cosmetic: a Tank out of shells fires its
     /// machine gun instead, and against another Tank that is a different attack.
     pub ammo: Option<u64>,
     pub terrain: Terrain,
+}
+
+impl Fighter {
+    fn known_hp(&self) -> HpRange {
+        HpRange::displayed(self.hp.div_ceil(HEALTH_STEP))
+    }
 }
 
 /// One attacker, its context, and every target it is being weighed against.
@@ -148,9 +155,11 @@ pub struct Engagement {
     /// Whether the defending commander answers before the shot that provoked
     /// it, which is what makes the attacker's own damage depend on the reply.
     pub counter_first: bool,
-    /// Whether even the weakest roll finishes the target.
+    /// Whether even the weakest roll finishes the target, wherever in its bar
+    /// it is.
     pub destroys: bool,
-    /// Whether the strongest roll finishes it, when the weakest does not.
+    /// Whether some roll finishes it at some health in its bar, when the
+    /// weakest does not finish the whole bar.
     pub may_destroy: bool,
     /// Funds taken off the target. Priced on what lands, not on the raw figure:
     /// overkill is real information about the attack and no information at all
@@ -248,7 +257,7 @@ fn validate(request: &BattleRequest) -> Result<(), CalculatorError> {
 fn value_of(fighter: Fighter) -> u64 {
     ruleset::profile(fighter.unit)
         .cost
-        .saturating_mul(u64::from(fighter.hp))
+        .saturating_mul(u64::from(fighter.known_hp().high))
         / 100
 }
 
@@ -257,16 +266,19 @@ fn value_of(fighter: Fighter) -> u64 {
 /// Damage is clamped to what the target has before it is priced. The raw figure
 /// says how decisively an attack lands; it does not say what the attack is
 /// worth, because nothing is paid for the part of a shot that hits a unit that
-/// has already been destroyed.
+/// has already been destroyed. A destroyed unit costs what its bars are worth,
+/// so a strike that may destroy it is worth that at best.
 fn price(target: Fighter, damage: DamageRange) -> FundsRange {
     let cost = ruleset::profile(target.unit).cost;
-    let landed = |points: u16| {
-        let capped = u64::from(points).min(u64::from(target.hp));
-        cost.saturating_mul(capped) / 100
-    };
+    let hp = target.known_hp();
+    let priced = |points: u16| cost.saturating_mul(u64::from(points.min(u16::from(hp.high)))) / 100;
     FundsRange {
-        low: landed(damage.low),
-        high: landed(damage.high),
+        low: priced(damage.low),
+        high: priced(if damage.high >= u16::from(hp.low) {
+            u16::from(hp.high)
+        } else {
+            damage.high
+        }),
     }
 }
 
@@ -300,6 +312,8 @@ fn score(
         attacker_index,
         origin,
         defender_id,
+        request.attacking_unit.known_hp(),
+        target.known_hp(),
     )
     .map_err(|error| CalculatorError::Layout(error.to_string()))?;
 
@@ -323,9 +337,8 @@ fn score(
         damage: forecast.attack,
         counter: forecast.counter,
         counter_first: forecast.counter_first,
-        destroys: u64::from(forecast.attack.low) >= u64::from(target.hp),
-        may_destroy: u64::from(forecast.attack.low) < u64::from(target.hp)
-            && u64::from(forecast.attack.high) >= u64::from(target.hp),
+        destroys: forecast.destroys(),
+        may_destroy: forecast.may_destroy(),
         value_dealt,
         value_taken,
         counter_steps: forecast.counter_steps,
@@ -834,5 +847,90 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A forecast over bars is the span of the forecasts of every exact health
+    /// in them, for every commander at every power level on either side.
+    #[test]
+    fn a_forecast_over_bars_spans_every_exact_health_in_them() {
+        let nobody = DamageRange { low: 0, high: 0 };
+        let (mut counter_first, mut chances) = (0, 0);
+        for commander in CommanderKind::ALL {
+            for power in [None, Some(PowerLevel::Cop), Some(PowerLevel::Scop)] {
+                let side = SideContext {
+                    commander: Some(commander),
+                    power,
+                    funds: 20_000,
+                    properties: 10,
+                    com_towers: 2,
+                };
+                for (attacker, defender) in [
+                    (side, SideContext::default()),
+                    (SideContext::default(), side),
+                ] {
+                    let request = BattleRequest {
+                        attacker,
+                        defender,
+                        ..request(UnitKind::Tank, &[UnitKind::Tank])
+                    };
+                    let target = request.defending_units[0];
+                    let (state, attacker, defender) = lay_out(&request, target).expect("laid out");
+                    let holdings = Holdings::tally(&state);
+                    let forecast = |attacker_hp, target_hp| {
+                        transition::forecast_unit_attack(
+                            &state,
+                            &holdings,
+                            &PlayerId::from(ATTACKING_PLAYER),
+                            state.units.index_of(attacker).expect("placed"),
+                            attacker_position(&request),
+                            defender,
+                            attacker_hp,
+                            target_hp,
+                        )
+                        .expect("scorable")
+                    };
+                    for (ours, theirs) in [1, 4, 7, 10]
+                        .into_iter()
+                        .flat_map(|ours| [1, 2, 5, 6, 10].map(|theirs| (ours, theirs)))
+                    {
+                        let (ours, theirs) = (HpRange::displayed(ours), HpRange::displayed(theirs));
+                        let known = forecast(ours, theirs);
+                        let exact: Vec<_> = (ours.low..=ours.high)
+                            .flat_map(|hp| (theirs.low..=theirs.high).map(move |of| (hp, of)))
+                            .map(|(hp, of)| forecast(HpRange::exact(hp), HpRange::exact(of)))
+                            .collect();
+                        let span = |range: fn(&crate::combat::Forecast) -> DamageRange| {
+                            let ends = exact.iter().map(range);
+                            DamageRange {
+                                low: ends.clone().map(|range| range.low).min().expect("some"),
+                                high: ends.map(|range| range.high).max().expect("some"),
+                            }
+                        };
+                        let case = format!("{commander:?} at {power:?}: {known:?}");
+                        assert_eq!(known.attack, span(|exact| exact.attack), "{case}");
+                        assert_eq!(
+                            known.counter.unwrap_or(nobody),
+                            span(|exact| exact.counter.unwrap_or(DamageRange { low: 0, high: 0 })),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            known.destroys(),
+                            exact.iter().all(|exact| exact.destroys()),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            known.destroys() || known.may_destroy(),
+                            exact
+                                .iter()
+                                .any(|exact| exact.destroys() || exact.may_destroy()),
+                            "{case}"
+                        );
+                        counter_first += u32::from(known.counter_first);
+                        chances += u32::from(known.may_destroy());
+                    }
+                }
+            }
+        }
+        assert!(counter_first > 0 && chances > 0);
     }
 }

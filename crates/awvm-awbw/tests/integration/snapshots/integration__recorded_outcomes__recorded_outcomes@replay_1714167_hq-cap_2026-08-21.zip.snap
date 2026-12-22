@@ -3,9 +3,9 @@ source: crates/awvm-awbw/tests/integration/recorded_outcomes.rs
 expression: outcome.snapshot
 input_file: assets/replays/replay_1714167_hq-cap_2026-08-21.zip
 ---
-00001 d=1 p=4117806 End        s=eacf9643612ede25 o=1d749e135d7c0435
-00002 d=2 p=4117805 End        s=19db382e27d7af7f o=6e6980efb09efa05
-00004 d=2 p=4117806 End        s=2540116608d48a11 o=049179f06dd87f4a
-00005 d=3 p=4117805 End        s=9e939d19bd355c0a o=a414bcb7bca537aa
-00006 d=3 p=4117805 Capt       s=2e7af288d1535365 o=0f1c7ef677fef716
+00001 d=1 p=4117806 End        s=eacf9643612ede25 o=1ed3c0da49cb2a34
+00002 d=2 p=4117805 End        s=19db382e27d7af7f o=fe170d3e0db1d95f
+00004 d=2 p=4117806 End        s=2540116608d48a11 o=1412657a22df50c4
+00005 d=3 p=4117805 End        s=9e939d19bd355c0a o=95554c5f8fa8cb81
+00006 d=3 p=4117805 Capt       s=2e7af288d1535365 o=8dadd3797f935a69
 final {"day":3,"match":{"outcome":{"reason":"hq-capture","type":"victory","winners":["player:4117805"]},"status":"finished"},"phase":"finished","players":[["4117805","active",2],["4117806","eliminated",0]]}

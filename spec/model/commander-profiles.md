@@ -61,8 +61,9 @@ units owned by that source's player; it does not spread to allied players'
 vision sources.
 
 `hides_hp` is a day-to-day player flag. When true, recipient observations hide
-the HP of that player's units from opponents. The player and the player's
-allies still receive exact HP. The flag remains active during COP and SCOP.
+even the displayed HP of that player's units from opponents
+(`model/observation.md`). The player and the player's allies still receive
+exact HP. The flag remains active during COP and SCOP.
 
 Build-cost states select one rational multiplier: the active COP/SCOP value
 replaces the day-to-day value when present, otherwise day-to-day is inherited.

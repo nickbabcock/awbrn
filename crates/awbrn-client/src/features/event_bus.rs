@@ -521,18 +521,22 @@ pub struct AttackForecast {
     /// Whether the defender's commander answers before the shot that provoked
     /// it, which is what makes this attacker's own damage depend on the reply.
     pub counter_first: bool,
-    /// Whether even the weakest roll finishes the target.
+    /// Whether even the weakest roll finishes the target, whatever exact health
+    /// the bars it is shown in allow.
     pub destroys: bool,
-    /// Whether the strongest roll finishes it, when the weakest does not.
+    /// Whether some roll finishes it at some health its bars allow, when that
+    /// is not certain. It covers the luck and the unseen chip damage alike.
     pub may_destroy: bool,
     /// Whether even the weakest reply finishes the attacker.
     pub counter_destroys: bool,
     /// Whether the strongest reply finishes the attacker, when the weakest
     /// does not.
     pub counter_may_destroy: bool,
-    /// Whether the target's health is hidden and was read as full. The
-    /// damage is then the least the strike does and the counter the most.
-    pub assumes_full_health: bool,
+    /// Whether the target's commander hides its health. The ranges then cover
+    /// every health from 1 to 100, which is worth saying only at the ends that
+    /// bound the player: the least the strike does and the most the reply
+    /// takes.
+    pub health_hidden: bool,
 }
 
 /// The exchange the pointer is currently aimed at.
@@ -984,7 +988,7 @@ mod tests {
                     may_destroy: false,
                     counter_destroys: false,
                     counter_may_destroy: false,
-                    assumes_full_health: false,
+                    health_hidden: false,
                 },
                 target: Pos::new(4, 1).into(),
                 attacker: Some(badge()),

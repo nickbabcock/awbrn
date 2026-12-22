@@ -287,7 +287,7 @@
           "ammo": 6,
           "concealment": "exposed",
           "fuel": 60,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [1, 0]
@@ -612,7 +612,7 @@
                 "ammo": 6,
                 "concealment": "hidden",
                 "fuel": 60,
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "ref": {
                   "type": "enemy",
                   "position": [1, 0]
@@ -656,7 +656,7 @@
                 },
                 "kind": "sub",
                 "owner": "p2",
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "fuel": 60,
                 "ammo": 6,
                 "action": "spent",

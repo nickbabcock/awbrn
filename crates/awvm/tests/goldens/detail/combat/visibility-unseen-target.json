@@ -130,7 +130,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 50,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "artillery",
           "location": {
             "position": [
@@ -420,7 +422,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 50,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "artillery",
               "location": {
                 "position": [

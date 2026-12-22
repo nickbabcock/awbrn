@@ -142,7 +142,9 @@
           "ammo": 6,
           "concealment": "exposed",
           "fuel": 60,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "sub",
           "location": {
             "position": [
@@ -308,7 +310,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 99,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "cruiser",
           "location": {
             "position": [
@@ -622,7 +626,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "cruiser",
               "location": {
                 "position": [

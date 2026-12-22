@@ -370,11 +370,11 @@ mod tests {
     fn the_amber_valley_match_is_the_same_match_every_time() {
         let record = play_amber_valley_match(amber_valley_match_case());
 
-        assert_eq!(record.turns, 41);
-        assert_eq!(record.days, 21);
-        assert_eq!(record.commands, 566);
+        assert_eq!(record.turns, 25);
+        assert_eq!(record.days, 13);
+        assert_eq!(record.commands, 291);
         assert_eq!(record.refusals, 0);
-        assert_eq!(record.units, 26);
+        assert_eq!(record.units, 35);
         let outcome = record.outcome.expect("the match ends in a victory");
         assert_eq!(
             format!("{outcome:?}"),

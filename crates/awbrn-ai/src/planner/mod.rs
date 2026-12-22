@@ -2505,13 +2505,32 @@ fn block(session: &Session, seat: PlayerIdx, cell: CellIdx) -> Option<Play> {
     })
 }
 
+/// `state` with each enemy health as a session on the view of `player` holds
+/// it.
+fn shown(state: &State, player: &awvm::semantic::PlayerId) -> State {
+    let mut shown = state.clone();
+    let Some(seat) = state.players.seat(player) else {
+        return shown;
+    };
+    for unit in shown.units.iter_mut() {
+        if crate::threat::hostile(state, seat, unit.owner) {
+            unit.hp = awvm::semantic::ObservedUnitHp::disclosed(state, unit, false)
+                .possible()
+                .high;
+        }
+    }
+    shown
+}
+
 /// The position before each play of a line, and one more before the end of
 /// the turn if the turn is still active after the plays.
 ///
 /// The planner scores many lines but keeps only one, so only that line keeps
 /// its positions. The plays use mean luck, as in [`TurnPlanner::line`], so the
 /// replay gets the same positions. Fog models record each position through
-/// the player's view, so modeled facts do not enter the comparison.
+/// the player's view, so modeled facts do not enter the comparison. The other
+/// positions hold each enemy health as the player's view will show it, which
+/// has no exact value.
 fn line_positions(root: &Session, plays: &[Play], projected: bool) -> Option<Vec<State>> {
     let mut session = Session::new(root.state().clone());
     let friendly = session.state().turn.active_player.clone();
@@ -2523,7 +2542,7 @@ fn line_positions(root: &Session, plays: &[Play], projected: bool) -> Option<Vec
                 awvm::semantic::observe(&awvm::semantic::AwbwVisibility, state, &friendly).ok()?;
             awvm::query::reify(&view).ok()
         } else {
-            Some(state.clone())
+            Some(shown(state, &friendly))
         }
     };
     for play in plays {

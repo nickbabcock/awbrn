@@ -3,20 +3,20 @@ source: crates/awvm-awbw/tests/integration/recorded_outcomes.rs
 expression: outcome.snapshot
 input_file: assets/replays/replay_799996_legacy-turn-start.zip
 ---
-00004 d=1 p=1957717 End        s=10ad62af4dc86833 o=40a3aa8cc6866390
-00010 d=2 p=1957716 End        s=47a490e030e6c3f4 o=aead70df39691e7f
-00017 d=2 p=1957717 End        s=3d13dd4bd7507801 o=def736c7b11c4aac
-00026 d=3 p=1957716 End        s=6efbd50276094df0 o=80954fdcc2c5faa8
-00037 d=3 p=1957717 End        s=c4d3d4613be1b2c2 o=e0f5ef62c9932322
-00050 d=4 p=1957716 End        s=88a7e8471b3a5e6d o=1356ec587c5df910
-00065 d=4 p=1957717 End        s=fc87a6e1a429ce5b o=9317ba5c641dfca6
-00082 d=5 p=1957716 End        s=e1195d19ace0ccd9 o=421355a4caaecc01
-00101 d=5 p=1957717 End        s=778fcbed0b4604c2 o=497c1cda34c1f8cb
-00122 d=6 p=1957716 End        s=a05773a8cf1137c3 o=499d50c1bf20ff34
-00145 d=6 p=1957717 End        s=9cafc5cd8050bbc2 o=8a0cb9c0a858fd30
-00170 d=7 p=1957716 End        s=88bf96b32c9c2156 o=fab745207c66f10d
-00196 d=7 p=1957717 End        s=9fc08f1c4a2b644c o=6f981b16583ff0d4
-00225 d=8 p=1957716 End        s=adcf6de11d5b1c94 o=a8522977fb46ca71
-00255 d=8 p=1957717 End        s=007706aecb8415d7 o=c126b4f37e5484b5
-00259 d=8 p=1957717 Resign     s=6a1997c9ad1cdc41 o=102c18eaf1a1d7f5
+00004 d=1 p=1957717 End        s=10ad62af4dc86833 o=f27c158bf5700619
+00010 d=2 p=1957716 End        s=47a490e030e6c3f4 o=117845c2037c8eac
+00017 d=2 p=1957717 End        s=3d13dd4bd7507801 o=31a3ef849e1ce763
+00026 d=3 p=1957716 End        s=6efbd50276094df0 o=eb443a46bae223f6
+00037 d=3 p=1957717 End        s=c4d3d4613be1b2c2 o=0b059d159f4bc71a
+00050 d=4 p=1957716 End        s=88a7e8471b3a5e6d o=da5b8d0d50d2fa42
+00065 d=4 p=1957717 End        s=fc87a6e1a429ce5b o=256423c1ca6da183
+00082 d=5 p=1957716 End        s=e1195d19ace0ccd9 o=f66d45ec988d8c41
+00101 d=5 p=1957717 End        s=778fcbed0b4604c2 o=83021dc4e8e67de3
+00122 d=6 p=1957716 End        s=a05773a8cf1137c3 o=5813da7a959567d9
+00145 d=6 p=1957717 End        s=9cafc5cd8050bbc2 o=3aef53a8e9de32d1
+00170 d=7 p=1957716 End        s=88bf96b32c9c2156 o=0fc099c273907c4d
+00196 d=7 p=1957717 End        s=9fc08f1c4a2b644c o=ee10a54b57037b71
+00225 d=8 p=1957716 End        s=adcf6de11d5b1c94 o=035a0deb2a8b0a74
+00255 d=8 p=1957717 End        s=007706aecb8415d7 o=bc48de0f48f6acd9
+00259 d=8 p=1957717 Resign     s=6a1997c9ad1cdc41 o=641f43f8d1820db9
 final {"day":8,"match":{"outcome":{"reason":"resignation","type":"victory","winners":["player:1957716"]},"status":"finished"},"phase":"finished","players":[["1957716","active",23],["1957717","resigned",22]]}

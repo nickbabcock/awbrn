@@ -166,7 +166,7 @@ fn generate_candidates(
     let repair = agents.get(seed, Weights::BASELINE);
     planner.repair(repair, &mut working_missions)?;
     let base_plays = planner.plays.clone();
-    let exact_health = view.units.iter().all(|unit| unit.hp.exact().is_some());
+    let shown_health = planner.session.is_shown_all_health();
 
     let mut candidates = Vec::with_capacity(changed_strata.len() * Script::ALL.len());
     for changed in changed_strata {
@@ -186,7 +186,7 @@ fn generate_candidates(
             let mut reused = false;
             for (index, stratum) in Stratum::ALL.into_iter().enumerate().skip(changed_index) {
                 if index > changed_index
-                    && exact_health
+                    && shown_health
                     && planner.reuse_suffix(&checkpoints[index], &candidate_missions, &base_plays)
                 {
                     reused = true;
@@ -205,7 +205,7 @@ fn generate_candidates(
                 continue;
             }
             if !reused {
-                reused = exact_health
+                reused = shown_health
                     && planner.reuse_suffix(
                         &checkpoints[Stratum::ALL.len()],
                         &candidate_missions,

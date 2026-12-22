@@ -40,8 +40,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
-use crate::combat::Forecast;
-use crate::commander::PowerLevel;
+use crate::combat::{Forecast, HpRange};
+use crate::commander::{self, PowerLevel};
 use crate::event::{AttackTarget, Event};
 use crate::query::{
     self, MoveField, MoveScratch, PreparedMoveField, Sweep, Travel, TurnMaps, TurnTables,
@@ -50,7 +50,8 @@ use crate::query::{
 use crate::random::Entropy;
 use crate::ruleset::{self, UnitKind as UnitKindId};
 use crate::semantic::{
-    CellIdx, Location, Observation, PlayerIdx, Pos, State, Unit, UnitAction, UnitId,
+    CellIdx, Location, Observation, ObservedPlayer, ObservedUnitHp, PlayerIdx, Pos, State, Unit,
+    UnitAction, UnitId,
 };
 use crate::transition::{
     ActiveTurn, Command, ExecuteError, ExecuteOutcome, PreparedDestination, PreparedProductionSite,
@@ -342,13 +343,6 @@ pub struct Production {
     pub affordable: bool,
 }
 
-/// A forecast, and whether it took a hidden health as full.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Estimate {
-    pub forecast: Forecast,
-    pub assumes_full_health: bool,
-}
-
 /// One cargo a transport may put down, and the tile it lands on.
 ///
 /// [`OrderKind::Unload`] names the slot, because a slot is one byte and an
@@ -507,12 +501,10 @@ pub struct Session {
     /// Whether the holder of this session may act on the position at all. Only
     /// [`Session::from_observation`] can set this false. See it for why.
     commandable: bool,
-    /// Tiles holding a unit whose exact health this session's holder does not
-    /// know, sorted. Empty for an authoritative session, which knows all of it.
-    ///
-    /// A forecast against a guessed health is a lie, so [`Legal::forecast`]
-    /// refuses on these tiles.
-    uncertain: Vec<CellIdx>,
+    /// The seats that show this session's holder bars rather than exact
+    /// health, or nothing under a commander that hides it. Empty for an
+    /// authoritative session, which knows all of it.
+    opponents: Vec<PlayerIdx>,
 }
 
 impl Session {
@@ -527,7 +519,7 @@ impl Session {
             reach: RefCell::new(Reach::default()),
             epoch: 0,
             commandable: true,
-            uncertain: Vec::new(),
+            opponents: Vec::new(),
         }
     }
 
@@ -568,21 +560,17 @@ impl Session {
         let commandable = recipient_may_command(observation);
         let changed_permission = self.commandable != commandable;
         self.commandable = commandable;
-        let previous_uncertain = self.uncertain.clone();
-        let dimensions = self.state.board.dimensions();
-        self.uncertain.clear();
-        self.uncertain.extend(
-            observation
-                .units
-                .iter()
-                .filter(|unit| unit.hp.exact().is_none())
-                .filter_map(|unit| match unit.location {
-                    Location::Board { position } => dimensions.cell_index(position),
-                    Location::Cargo { .. } => None,
-                }),
-        );
-        self.uncertain.sort_unstable();
-        if changed_permission || previous_uncertain != self.uncertain {
+        let opponents: Vec<_> = observation
+            .players
+            .iter()
+            .filter_map(|player| match player {
+                ObservedPlayer::Public { id, .. } => self.state.players.seat(id),
+                ObservedPlayer::Private { .. } => None,
+            })
+            .collect();
+        let changed_opponents = self.opponents != opponents;
+        self.opponents = opponents;
+        if changed_permission || changed_opponents {
             self.epoch += 1;
         }
     }
@@ -608,11 +596,27 @@ impl Session {
         self.commandable
     }
 
-    /// Whether this session's holder knows the exact health of every unit.
+    /// Whether this session's holder is shown the health of every unit, exact
+    /// or in bars. False while an opponent's commander hides it.
     ///
     /// Always true for an authoritative session.
-    pub const fn knows_all_health(&self) -> bool {
-        self.uncertain.is_empty()
+    pub fn is_shown_all_health(&self) -> bool {
+        !self
+            .opponents
+            .iter()
+            .any(|seat| commander::hides_hp(&self.state, Some(*seat)))
+    }
+
+    /// Every exact health `unit` may have, as far as this session's holder is
+    /// shown it.
+    fn known_hp(&self, unit: &Unit) -> HpRange {
+        if !self.opponents.contains(&unit.owner) {
+            HpRange::exact(unit.hp)
+        } else if commander::hides_hp(&self.state, Some(unit.owner)) {
+            HpRange::ANY
+        } else {
+            ObservedUnitHp::displayed(unit.hp).possible()
+        }
     }
 
     /// How deep the undo stack is, which is how many applied orders a rewind
@@ -631,7 +635,7 @@ impl Session {
         self.state = state;
         self.prior.clear();
         self.commandable = true;
-        self.uncertain.clear();
+        self.opponents.clear();
         self.epoch += 1;
     }
 
@@ -1574,43 +1578,58 @@ impl<'a> Legal<'a> {
         rows_at(&bound, out);
     }
 
-    /// What a strike from `from` onto `target` would do.
+    /// What a strike from `from` onto `target` would do in the position as the
+    /// session holds it, for a search that goes on to play it.
+    ///
+    /// A session opened on an observation holds an opponent at the top of the
+    /// bar it is shown in. The strike's own range does not depend on where in
+    /// the bar the target is, and a kill or a counter's high end that holds
+    /// from there holds for the whole bar. A counter's low end may not: what a
+    /// player is shown is [`Legal::forecast_as_known`].
     ///
     /// `None` when nothing can be forecast, either because the mover cannot
-    /// fire on that tile from there, or because the target's exact health is
-    /// hidden from a session opened on an observation. A forecast against a
-    /// guessed health would be a lie rather than an estimate.
+    /// fire on that tile from there, or because the target's commander hides
+    /// its health, and the session holds no more than a guess of it.
     ///
     /// This is a preview and not an offer. Ask [`Legal::targets`] what may be
     /// fired on. This says what would happen if it were.
     pub fn forecast(&self, unit: UnitIdx, from: CellIdx, target: CellIdx) -> Option<Forecast> {
-        if self.session.uncertain.binary_search(&target).is_ok() {
-            return None;
+        if !self.session.is_shown_all_health() {
+            let state = &self.session.state;
+            let position = state.board.dimensions().position_of(target)?;
+            let hidden = state
+                .units
+                .iter()
+                .find(|unit| unit.location == Location::Board { position })
+                .is_some_and(|unit| self.session.known_hp(unit) == HpRange::ANY);
+            if hidden {
+                return None;
+            }
         }
-        self.forecast_as_reified(unit, from, target)
+        self.forecast_with(unit, from, target, |unit| HpRange::exact(unit.hp))
     }
 
-    /// What a strike would do, reading a target whose health is hidden as a
-    /// unit at full health.
+    /// What a strike would do, over every exact health the session's holder
+    /// may be looking at.
     ///
-    /// This is the estimate a player is shown where [`Legal::forecast`]
-    /// declines. Terrain defense scales with the defender's health, so against
-    /// full health the attack is the least the strike can do, and the counter
-    /// the most it can return. `None` only when nothing can be forecast at all.
-    pub fn estimate(&self, unit: UnitIdx, from: CellIdx, target: CellIdx) -> Option<Estimate> {
-        Some(Estimate {
-            forecast: self.forecast_as_reified(unit, from, target)?,
-            assumes_full_health: self.session.uncertain.binary_search(&target).is_ok(),
-        })
-    }
-
-    /// A reified observation holds a hidden health as full, so this is the
-    /// forecast against what the session believes.
-    fn forecast_as_reified(
+    /// This is the forecast a player is shown. It says no more than the
+    /// observation does: two positions that differ only in an opponent's chip
+    /// damage get the same one.
+    pub fn forecast_as_known(
         &self,
         unit: UnitIdx,
         from: CellIdx,
         target: CellIdx,
+    ) -> Option<Forecast> {
+        self.forecast_with(unit, from, target, |unit| self.session.known_hp(unit))
+    }
+
+    fn forecast_with(
+        &self,
+        unit: UnitIdx,
+        from: CellIdx,
+        target: CellIdx,
+        known_hp: impl Fn(&Unit) -> HpRange,
     ) -> Option<Forecast> {
         let turn = self.turn.as_ref()?;
         crate::benchmark::record_forecast_calculated();
@@ -1628,9 +1647,9 @@ impl<'a> Legal<'a> {
             turn.maps().holdings(),
             player,
             index,
-            subject.id,
             from,
             target,
+            known_hp,
         )
     }
 

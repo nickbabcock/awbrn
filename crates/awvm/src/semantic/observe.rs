@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::combat::{HEALTH_STEP, HpRange};
 use crate::commander;
 use crate::commander::AreaStrikePolicy;
 use crate::event::{AttackTarget, Event, ObservedReason, PublicEventKind};
@@ -73,20 +74,79 @@ pub struct ObservedUnit {
 }
 
 /// HP as disclosed to an observation recipient.
+///
+/// The exact value belongs to a unit's owner and allies. Everybody else gets
+/// the bars the board draws, or nothing where the owner's commander hides HP.
+/// [`ObservedUnitHp::disclosed`] is the only place that chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 #[serde(untagged)]
 pub enum ObservedUnitHp {
     Exact(u8),
+    Displayed(DisplayedUnitHp),
     Hidden(HiddenUnitHp),
 }
 
 impl ObservedUnitHp {
+    /// What a recipient who is or is not `friendly` to `unit` is told of its
+    /// HP in `state`.
+    pub fn disclosed(state: &State, unit: &Unit, friendly: bool) -> Self {
+        if friendly {
+            Self::Exact(unit.hp)
+        } else if commander::hides_hp(state, Some(unit.owner)) {
+            Self::Hidden(HiddenUnitHp::Hidden)
+        } else {
+            Self::displayed(unit.hp)
+        }
+    }
+
+    /// The bars drawn for a unit with this exact HP.
+    pub const fn displayed(exact: u8) -> Self {
+        Self::Displayed(DisplayedUnitHp {
+            displayed: exact.div_ceil(HEALTH_STEP),
+        })
+    }
+
     pub const fn exact(self) -> Option<u8> {
         match self {
             Self::Exact(hp) => Some(hp),
-            Self::Hidden(_) => None,
+            Self::Displayed(_) | Self::Hidden(_) => None,
         }
+    }
+
+    /// Every exact HP this disclosure allows.
+    pub const fn possible(self) -> HpRange {
+        match self {
+            Self::Exact(hp) => HpRange::exact(hp),
+            Self::Displayed(hp) => HpRange::displayed(hp.displayed),
+            Self::Hidden(_) => HpRange::ANY,
+        }
+    }
+}
+
+/// The 1-10 HP the board draws: `ceil(hp / 10)`.
+///
+/// It names itself on the wire, because a bare 7 would read as 7 exact points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(deny_unknown_fields)]
+pub struct DisplayedUnitHp {
+    #[serde(deserialize_with = "deserialize_bars")]
+    displayed: u8,
+}
+
+impl DisplayedUnitHp {
+    pub const fn get(self) -> u8 {
+        self.displayed
+    }
+}
+
+fn deserialize_bars<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    let bars = u8::deserialize(deserializer)?;
+    if (1..=10).contains(&bars) {
+        Ok(bars)
+    } else {
+        Err(serde::de::Error::custom("displayed HP is from 1 to 10"))
     }
 }
 
@@ -1014,12 +1074,7 @@ fn project_into(
             } else {
                 owner.id.clone()
             };
-            let snapshot = observed_unit_snapshot_owned(
-                u,
-                friendly,
-                friendly || !commander::hides_hp(state, Some(u.owner)),
-                name,
-            );
+            let snapshot = observed_unit_snapshot_owned(state, u, friendly, name);
             if let Some(previous) = units.get_mut(count) {
                 *previous = snapshot;
             } else {
@@ -1276,11 +1331,42 @@ impl<V: Viewpoint> Projection<'_, V> {
             let reason = event.reason();
             match event {
                 Event::UnitActionChanged { unit, .. }
-                | Event::UnitDamaged { unit, .. }
-                | Event::UnitRepaired { unit, .. }
                 | Event::UnitResourced { unit, .. }
-                | Event::ConcealmentChanged { unit, .. }
-                | Event::AutomaticRepair { unit, .. } => self.unit_fact(*unit, reason),
+                | Event::ConcealmentChanged { unit, .. } => self.unit_fact(*unit, reason),
+                Event::UnitDamaged {
+                    unit,
+                    from_hp,
+                    to_hp,
+                    reason: cause,
+                } => {
+                    // A strike damages its target whatever HP it has, and its
+                    // cause says which side fired, so it is always reported.
+                    if matches!(
+                        cause,
+                        Reason::Known(KnownReason::Combat | KnownReason::CombatCounter)
+                    ) || self.hp_change_shows(*unit, *from_hp, *to_hp)
+                    {
+                        self.unit_fact(*unit, reason);
+                    }
+                }
+                Event::UnitRepaired {
+                    unit,
+                    from_hp,
+                    to_hp,
+                    ..
+                } => {
+                    if self.hp_change_shows(*unit, *from_hp, *to_hp) {
+                        self.unit_fact(*unit, reason);
+                    }
+                }
+                Event::AutomaticRepair {
+                    unit, hp_restored, ..
+                } => {
+                    let to_hp = self.next_state.units.get(*unit).map_or(0, |unit| unit.hp);
+                    if self.hp_change_shows(*unit, to_hp.saturating_sub(*hp_restored), to_hp) {
+                        self.unit_fact(*unit, reason);
+                    }
+                }
                 Event::AutomaticSupply { units, .. } => {
                     for unit in units {
                         self.unit_fact(*unit, reason.clone());
@@ -1530,6 +1616,21 @@ impl<V: Viewpoint> Projection<'_, V> {
         );
     }
 
+    /// Whether a change from one exact HP to another shows in what the
+    /// recipient is told of this unit's HP.
+    ///
+    /// A repair or a commander's blast leaves some HP unchanged, such as a
+    /// whole unit or one at its last point. Reporting the rest to an opponent
+    /// whose own reading did not move would tell them the unit was chipped.
+    fn hp_change_shows(&self, id: UnitId, from: u8, to: u8) -> bool {
+        self.next_state.units.get(id).is_some_and(|unit| {
+            let friendly = self.owns_seat(unit.owner);
+            let told =
+                |hp| ObservedUnitHp::disclosed(self.next_state, &Unit { hp, ..*unit }, friendly);
+            told(from) != told(to)
+        })
+    }
+
     /// Project an ordinary fact about one unit: a change if the recipient could
     /// see it throughout, otherwise the appearance or disappearance that
     /// crossing the visibility boundary amounts to.
@@ -1540,12 +1641,7 @@ impl<V: Viewpoint> Projection<'_, V> {
         match (self.visible_pre(id), self.visible_post(id)) {
             (true, true) => {
                 let friendly = self.owns_seat(unit.owner);
-                let snapshot = observed_unit_snapshot(
-                    unit,
-                    friendly,
-                    friendly || !commander::hides_hp(self.next_state, Some(unit.owner)),
-                    self.next_state.player_id(unit.owner),
-                );
+                let snapshot = observed_unit_snapshot(self.next_state, unit, friendly);
                 self.output.push(ObservedEvent::UnitChanged {
                     unit: snapshot.reference,
                     state: snapshot,
@@ -1656,12 +1752,7 @@ impl<V: Viewpoint> Projection<'_, V> {
     fn push_appeared(&mut self, unit: &Unit, position: Pos, friendly: bool) {
         if self.appeared.insert(unit.id) {
             self.output.push(ObservedEvent::UnitAppeared {
-                unit: observed_unit_snapshot(
-                    unit,
-                    friendly,
-                    friendly || !commander::hides_hp(self.next_state, Some(unit.owner)),
-                    self.next_state.player_id(unit.owner),
-                ),
+                unit: observed_unit_snapshot(self.next_state, unit, friendly),
                 position,
             });
         }
@@ -1677,20 +1768,15 @@ impl<V: Viewpoint> Projection<'_, V> {
     }
 }
 
-fn observed_unit_snapshot(
-    unit: &Unit,
-    friendly: bool,
-    disclose_hp: bool,
-    owner: &PlayerId,
-) -> ObservedUnit {
-    observed_unit_snapshot_owned(unit, friendly, disclose_hp, owner.clone())
+fn observed_unit_snapshot(state: &State, unit: &Unit, friendly: bool) -> ObservedUnit {
+    observed_unit_snapshot_owned(state, unit, friendly, state.player_id(unit.owner).clone())
 }
 
 #[inline(always)]
 fn observed_unit_snapshot_owned(
+    state: &State,
     unit: &Unit,
     friendly: bool,
-    disclose_hp: bool,
     owner: PlayerId,
 ) -> ObservedUnit {
     ObservedUnit {
@@ -1703,11 +1789,7 @@ fn observed_unit_snapshot_owned(
         },
         kind: unit.kind,
         owner,
-        hp: if disclose_hp {
-            ObservedUnitHp::Exact(unit.hp)
-        } else {
-            ObservedUnitHp::Hidden(HiddenUnitHp::Hidden)
-        },
+        hp: ObservedUnitHp::disclosed(state, unit, friendly),
         fuel: unit.fuel,
         ammo: unit.ammo,
         action: unit.action,
@@ -1952,6 +2034,30 @@ mod tests {
             serde_json::from_value::<ObservedUnitHp>(json!("hidden")).unwrap(),
             ObservedUnitHp::Hidden(HiddenUnitHp::Hidden)
         );
+    }
+
+    /// A bare 7 is 7 exact points, so displayed bars must say what they are.
+    #[test]
+    fn displayed_hp_cannot_be_read_as_exact_hp() {
+        for (exact, bars) in [
+            (1, 1),
+            (10, 1),
+            (61, 7),
+            (70, 7),
+            (71, 8),
+            (91, 10),
+            (100, 10),
+        ] {
+            let hp = ObservedUnitHp::displayed(exact);
+            let wire = serde_json::to_value(hp).unwrap();
+            assert_eq!(wire, json!({ "displayed": bars }));
+            assert_eq!(serde_json::from_value::<ObservedUnitHp>(wire).unwrap(), hp);
+            assert_eq!(hp.exact(), None);
+            assert_eq!(hp.possible(), HpRange::displayed(bars));
+        }
+        for bars in [0, 11] {
+            serde_json::from_value::<ObservedUnitHp>(json!({ "displayed": bars })).unwrap_err();
+        }
     }
 
     /// `self` is a Rust keyword and the schema's value for the recipient's own

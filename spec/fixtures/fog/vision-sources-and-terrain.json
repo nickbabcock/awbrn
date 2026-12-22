@@ -489,7 +489,7 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 99,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [2, 2]
@@ -506,7 +506,7 @@
           "ammo": 0,
           "concealment": "exposed",
           "fuel": 80,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [4, 1]
@@ -523,7 +523,7 @@
           "ammo": 0,
           "concealment": "exposed",
           "fuel": 70,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [5, 1]
@@ -540,7 +540,7 @@
           "ammo": 6,
           "concealment": "hidden",
           "fuel": 60,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [6, 2]
@@ -1061,7 +1061,7 @@
                 "ammo": 9,
                 "concealment": "exposed",
                 "fuel": 99,
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "ref": {
                   "type": "enemy",
                   "position": [2, 2]
@@ -1078,7 +1078,7 @@
                 "ammo": 0,
                 "concealment": "exposed",
                 "fuel": 80,
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "ref": {
                   "type": "enemy",
                   "position": [4, 1]
@@ -1095,7 +1095,7 @@
                 "ammo": 0,
                 "concealment": "exposed",
                 "fuel": 70,
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "ref": {
                   "type": "enemy",
                   "position": [5, 1]
@@ -1112,7 +1112,7 @@
                 "ammo": 6,
                 "concealment": "hidden",
                 "fuel": 60,
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "ref": {
                   "type": "enemy",
                   "position": [6, 2]

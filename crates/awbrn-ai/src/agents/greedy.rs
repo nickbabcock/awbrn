@@ -2119,7 +2119,7 @@ impl GreedyAgent {
                 !RECORD
                     && scope.is_none()
                     && self.policy2_out.is_none()
-                    && session.knows_all_health()
+                    && session.is_shown_all_health()
             })
             .map(|memo| (position_hash(session.state()), memo));
         if let Some((hash, memo)) = memo.as_mut() {
@@ -3847,8 +3847,8 @@ impl Scorer<'_> {
                 counter: None,
                 counter_steps: Vec::new(),
                 counter_first: false,
-                attacker_hp: unit.hp,
-                target_hp: defender.hp,
+                attacker_hp: combat::HpRange::exact(unit.hp),
+                target_hp: combat::HpRange::exact(defender.hp),
             };
             let denial = self.denial(cell, defender, &perfect).max(0.0).next_up();
             if self.policy.preserve_denial_sacrifice
@@ -4050,7 +4050,7 @@ impl Scorer<'_> {
         parts.immediate_reply_threat = reply_threat;
 
         let Some(forecast) = forecast else {
-            // A fogged defender has no exact health, so there is nothing to
+            // The defender's commander hides its health, so there is nothing to
             // forecast against. A strike is still usually worth making, and
             // this says so without pretending to know how much.
             parts.exchange = weights.blind_attack * weights.funds * cost(defender.kind);
@@ -4061,7 +4061,7 @@ impl Scorer<'_> {
         };
 
         let mean = |low: u16, high: u16| f64::from(low + high) / 2.0;
-        let target_hp = f64::from(forecast.target_hp);
+        let target_hp = f64::from(forecast.target_hp.high);
         let dealt_damage = mean(forecast.attack.low, forecast.attack.high).min(target_hp);
         let damage_fraction = if target_hp > 0.0 {
             (dealt_damage / target_hp).clamp(0.0, 1.0)
@@ -4072,7 +4072,7 @@ impl Scorer<'_> {
         let taken = forecast
             .counter
             .map(|counter| {
-                mean(counter.low, counter.high).min(f64::from(forecast.attacker_hp)) / 100.0
+                mean(counter.low, counter.high).min(f64::from(forecast.attacker_hp.high)) / 100.0
             })
             .unwrap_or(0.0);
 
@@ -4081,11 +4081,11 @@ impl Scorer<'_> {
         let mut score = parts.exchange;
         // A kill is worth the count as well as the funds, and only the worst
         // roll proves one. The best roll destroying it is a hope.
-        if f64::from(forecast.attack.low) >= f64::from(forecast.target_hp) {
+        if forecast.destroys() {
             parts.guaranteed_removal = weights.unit_count;
             score += weights.unit_count;
         }
-        let attacker_is_lost = taken * 100.0 >= f64::from(forecast.attacker_hp);
+        let attacker_is_lost = taken * 100.0 >= f64::from(forecast.attacker_hp.high);
         if attacker_is_lost {
             parts.attacker_loss = -weights.unit_count;
             score -= weights.unit_count;
@@ -4214,13 +4214,13 @@ impl Scorer<'_> {
         let before = self.urgency(points, rate(capture_progress(defender)));
         // A kill resets the tile, so the whole of the urgency goes away. The
         // worst roll is what proves one.
-        let after = if f64::from(forecast.attack.low) >= f64::from(forecast.target_hp) {
+        let after = if forecast.destroys() {
             0.0
         } else {
             let dealt = u8::try_from(forecast.attack.low).unwrap_or(u8::MAX);
             self.urgency(
                 points,
-                rate(forecast.target_hp.saturating_sub(dealt).div_ceil(10)),
+                rate(forecast.target_hp.high.saturating_sub(dealt).div_ceil(10)),
             )
         };
 
