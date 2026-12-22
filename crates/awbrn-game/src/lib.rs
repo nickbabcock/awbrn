@@ -10,7 +10,7 @@ mod setup;
 mod setup_state;
 mod unit_id;
 
-pub use authority::{AcceptedTransition, Authority, awvm_commands};
+pub use authority::{AcceptedTransition, Authority, awvm_command};
 pub use awbrn_map::AwbrnMap;
 pub use awbrn_map::semantic_terrain;
 pub use command::{GameCommand, PostMoveAction, PowerLevel, UnmappedCommand, game_command};

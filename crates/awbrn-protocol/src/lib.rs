@@ -17,11 +17,6 @@ pub enum PostMoveAction {
     Capture,
     /// Load into a transport at the destination.
     Load { transport_id: u64 },
-    /// Unload a carried unit after moving.
-    ///
-    /// New clients use the standalone unload command. This variant remains so
-    /// the server can replay stored matches from before that command existed.
-    Unload { cargo_id: u64, position: Tile },
     /// Supply adjacent friendly units.
     Supply,
     /// Repair and resupply one adjacent friendly unit.

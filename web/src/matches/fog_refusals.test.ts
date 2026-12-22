@@ -3,7 +3,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { FOG_STRIP_UNITS, fogSetup, socket, unit } from "../../test/match_host_fixture.ts";
-import { WasmMatch, WasmMatchReview, type GameCommand } from "#/wasm/awbrn_server.js";
+import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
+import type { PlayerCommand } from "./match_protocol.ts";
 
 /** An engine error as the server wasm throws it, with `message` as its text. */
 function engineError(code: string, message: string): Error {
@@ -31,7 +32,7 @@ function orangeInfantry(units: typeof FOG_STRIP_UNITS): number {
 /** What Orange Star's socket is sent for one order, on a match of `units`. */
 async function answer(
   units: typeof FOG_STRIP_UNITS,
-  order: (infantry: number) => GameCommand,
+  order: (infantry: number) => PlayerCommand,
 ): Promise<unknown[]> {
   const command = order(orangeInfantry(units));
   const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
@@ -45,7 +46,7 @@ async function answer(
 
 const fireAt =
   (x: number, y: number) =>
-  (infantry: number): GameCommand => ({
+  (infantry: number): PlayerCommand => ({
     type: "moveUnit",
     unit_id: infantry,
     path: [{ x: 3, y: 2 }],

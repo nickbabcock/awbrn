@@ -10,8 +10,8 @@
 
 use awbrn_map::{AwbrnMap, Deployment, Dimensions, Pos, Tile};
 use awbrn_server::{
-    Co, CommandError, GameCommand, GameServer, GameSetup, PlayerId, PlayerSetup, PostMoveAction,
-    ServerUnitId, StoredActionEvent, reconstruct_from_events,
+    Co, CommandError, GameCommand, GameServer, GameSetup, MatchSeed, PlayerId, PlayerSetup,
+    PostMoveAction, ServerUnitId, StoredActionEvent, reconstruct_from_events,
 };
 use awbrn_types::{GraphicalTerrain, PlayerFaction, SeaDirection, Unit, VisualHp};
 use awvm::semantic::{Location, UnitAction, UnitId};
@@ -61,7 +61,7 @@ fn setup(
             seat(PlayerFaction::BlueMoon),
         ],
         fog_enabled: fog,
-        rng_seed: 0,
+        rng_seed: MatchSeed::from_u64(0),
         unit_bans: Vec::new(),
         lab_units: Vec::new(),
     }
@@ -390,94 +390,4 @@ fn a_move_to_fire_trapped_on_the_way_fires_no_shot() {
     let enemy = clear.unit_at(target);
     clear.play(ORANGE, attack(infantry, &ROAD, target));
     assert!(clear.unit(enemy).unwrap().hp < 100);
-}
-
-/// Orange Star's APC at 0, 1, with the Infantry from 0, 2 loaded into it, and
-/// `others` on the board besides.
-fn loaded_apc(
-    terrain: &[(Pos, GraphicalTerrain)],
-    others: &[(Pos, Unit, PlayerFaction)],
-) -> (Match, ServerUnitId) {
-    let apc = Pos::new(0, 1);
-    let cargo = Pos::new(0, 2);
-    let mut units = vec![
-        (apc, Unit::Apc, PlayerFaction::OrangeStar),
-        (cargo, Unit::Infantry, PlayerFaction::OrangeStar),
-    ];
-    units.extend_from_slice(others);
-    let mut game = Match::new(setup(true, terrain, &units));
-    let transport = game.unit_at(apc);
-    let infantry = game.unit_at(cargo);
-    game.play(
-        ORANGE,
-        GameCommand::MoveUnit {
-            unit_id: infantry,
-            path: tiles(&[cargo, apc]),
-            action: Some(PostMoveAction::Load {
-                transport_id: transport.0,
-            }),
-        },
-    );
-    (game, infantry)
-}
-
-fn move_and_unload(game: &Match, cargo: ServerUnitId, path: &[Pos], drop: Pos) -> GameCommand {
-    GameCommand::MoveUnit {
-        unit_id: game.unit_at(path[0]),
-        path: tiles(path),
-        action: Some(PostMoveAction::Unload {
-            cargo_id: cargo.0,
-            position: drop.into(),
-        }),
-    }
-}
-
-/// The legacy order that moves a transport and unloads it in one go rolled
-/// both halves back when the unload was refused, so a trap on the route, or a
-/// hidden unit on a drop tile the move would have uncovered, refused the
-/// order and said so. No client sends it any more, and a seat that does is
-/// refused whatever the board holds.
-#[test]
-fn a_move_that_unloads_is_refused_live() {
-    let wood = Pos::new(4, 1);
-    let route = [
-        Pos::new(0, 1),
-        Pos::new(1, 1),
-        Pos::new(2, 1),
-        Pos::new(3, 1),
-    ];
-    let terrain = [(wood, GraphicalTerrain::Wood)];
-    let (mut occupied, cargo) =
-        loaded_apc(&terrain, &[(wood, Unit::Infantry, PlayerFaction::BlueMoon)]);
-    let (mut empty, _) = loaded_apc(&terrain, &[]);
-
-    let (hidden, nothing) = refusals(&mut occupied, &mut empty, |game| {
-        move_and_unload(game, cargo, &route, wood)
-    });
-    assert_eq!(hidden, nothing);
-    assert_eq!(
-        occupied.location(occupied.unit_at(route[0])),
-        Location::Board { position: route[0] }
-    );
-}
-
-/// A match log written while clients still sent a move that unloads replays as
-/// it was played, so the match it records reads back the same.
-#[test]
-fn a_stored_move_that_unloads_replays_as_it_was_played() {
-    let route = [Pos::new(0, 1), Pos::new(1, 1), Pos::new(2, 1)];
-    let drop = Pos::new(2, 2);
-    let (game, cargo) = loaded_apc(&[], &[]);
-    let mut events = game.events.clone();
-    events.push(StoredActionEvent {
-        player: ORANGE,
-        command: move_and_unload(&game, cargo, &route, drop),
-        random: Vec::new(),
-    });
-
-    let replayed = reconstruct_from_events(game.setup.clone(), &events).expect("the log replays");
-    let apc = game.unit_at(route[0]);
-    let unit = |id: ServerUnitId| replayed.state().units.get(vm_unit(id)).unwrap().location;
-    assert_eq!(unit(apc), Location::Board { position: route[2] });
-    assert_eq!(unit(cargo), Location::Board { position: drop });
 }

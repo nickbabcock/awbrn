@@ -13,7 +13,7 @@ use awvm::semantic::{
     Viewpoint, Visibility,
 };
 use awvm::transition::{
-    Command, ExecuteError, ExecuteOutcome, Withdrawal, execute, execute_with, withdraw,
+    Command, ExecuteError, ExecuteOutcome, Execution, Withdrawal, execute, execute_with, withdraw,
     withdraw_with,
 };
 
@@ -93,50 +93,14 @@ impl Authority {
         command: &GameCommand,
     ) -> Result<AcceptedTransition, CommandError> {
         let mut entropy = Recording::new(GameRng::for_action(self.seed, self.accepted));
-        if let Some(cause) = withdrawal(command) {
-            let leaving = player_id(player);
-            let outcome = withdraw_with(&self.state, &leaving, cause, &mut entropy);
-            let transition = self.accept(outcome, &leaving)?;
-            self.took(entropy.into_parts().1);
-            return Ok(transition);
-        }
-        if moves_then_unloads(command) {
-            return Err(CommandError::InvalidAction {
-                reason: "a move that unloads is sent as a move, then an unload".to_owned(),
-            });
-        }
-        let commands = commands(player, command, &self.state)?;
-        let mut prior = None;
-        let mut events = Vec::new();
-
-        for command in commands {
-            let context = command.clone();
-            match execute_with(&self.state, command, &mut entropy) {
-                Ok(ExecuteOutcome::Accepted(execution)) => {
-                    let previous = std::mem::replace(&mut self.state, execution.state);
-                    prior.get_or_insert(previous);
-                    events.extend(execution.events);
-                }
-                Ok(ExecuteOutcome::Rejected(violation)) => {
-                    if let Some(prior) = prior {
-                        self.state = prior;
-                    }
-                    return Err(command_error(&context, violation));
-                }
-                Err(error) => {
-                    if let Some(prior) = prior {
-                        self.state = prior;
-                    }
-                    return Err(execute_error(error));
-                }
-            }
-        }
-
-        self.took(entropy.into_parts().1);
-        Ok(AcceptedTransition {
-            prior: prior.expect("every server command lowers to at least one AWVM command"),
-            events,
-        })
+        let player = player_id(player);
+        let order = awvm_command(player.clone(), command, &self.state)?;
+        let outcome = match withdrawal(command) {
+            Some(cause) => withdraw_with(&self.state, &player, cause, &mut entropy),
+            None => execute_with(&self.state, order.clone(), &mut entropy),
+        };
+        let execution = accepted(&order, outcome)?;
+        Ok(self.take(execution, entropy.into_parts().1))
     }
 
     pub fn execute_recorded(
@@ -145,108 +109,39 @@ impl Authority {
         command: &GameCommand,
         random: &[RandomToken],
     ) -> Result<AcceptedTransition, CommandError> {
-        if let Some(cause) = withdrawal(command) {
-            let leaving = player_id(player);
-            let outcome = withdraw(&self.state, &leaving, cause, random);
-            // A recorded withdrawal must read the whole tape it was given, the
-            // same as any other recorded command. Nothing has touched the state
-            // yet, so a short read stops before the seat leaves.
-            if let Ok(ExecuteOutcome::Accepted(execution)) = &outcome
-                && execution.random_consumed != random.len()
-            {
-                return Err(CommandError::InvalidAction {
-                    reason: format!(
-                        "recorded command consumed {} of {} random tokens",
-                        execution.random_consumed,
-                        random.len()
-                    ),
-                });
-            }
-            let transition = self.accept(outcome, &leaving)?;
-            self.took(random.to_vec());
-            return Ok(transition);
-        }
-        let commands = commands(player, command, &self.state)?;
-        let mut consumed = 0;
-        let mut prior = None;
-        let mut events = Vec::new();
-        for command in commands {
-            match execute(&self.state, command.clone(), &random[consumed..]) {
-                Ok(ExecuteOutcome::Accepted(execution)) => {
-                    consumed += execution.random_consumed;
-                    let previous = std::mem::replace(&mut self.state, execution.state);
-                    prior.get_or_insert(previous);
-                    events.extend(execution.events);
-                }
-                Ok(ExecuteOutcome::Rejected(violation)) => {
-                    if let Some(prior) = prior {
-                        self.state = prior;
-                    }
-                    return Err(command_error(&command, violation));
-                }
-                Err(error) => {
-                    if let Some(prior) = prior {
-                        self.state = prior;
-                    }
-                    return Err(execute_error(error));
-                }
-            }
-        }
-        if consumed != random.len() {
-            if let Some(prior) = prior {
-                self.state = prior;
-            }
+        let player = player_id(player);
+        let order = awvm_command(player.clone(), command, &self.state)?;
+        let outcome = match withdrawal(command) {
+            Some(cause) => withdraw(&self.state, &player, cause, random),
+            None => execute(&self.state, order.clone(), random),
+        };
+        let execution = accepted(&order, outcome)?;
+        // A recorded command must read the whole tape it was given. Nothing
+        // has touched the state yet, so a short read changes nothing.
+        if execution.random_consumed != random.len() {
             return Err(CommandError::InvalidAction {
                 reason: format!(
-                    "recorded command consumed {consumed} of {} random tokens",
+                    "recorded command consumed {} of {} random tokens",
+                    execution.random_consumed,
                     random.len()
                 ),
             });
         }
-        self.took(random.to_vec());
-        Ok(AcceptedTransition {
-            prior: prior.expect("every server command lowers to at least one AWVM command"),
-            events,
-        })
+        Ok(self.take(execution, random.to_vec()))
     }
 
-    /// Count an action accepted, live or from the log, and keep what it drew.
+    /// Keep the state an accepted action left, live or from the log, with what
+    /// it drew.
     ///
     /// A recorded action counts the same as a live one, though it draws
     /// nothing, so a match rebuilt from its log hands its next action the
     /// stream the match it rebuilds would have.
-    fn took(&mut self, random: Vec<RandomToken>) {
+    fn take(&mut self, execution: Execution, random: Vec<RandomToken>) -> AcceptedTransition {
         self.accepted += 1;
         self.last_random = random;
-    }
-
-    /// Take the outcome of a host-decided exit, and keep the state it left.
-    ///
-    /// A withdrawal is one transition rather than a sequence, so there is no
-    /// half-applied state to roll back: either the seat left or nothing
-    /// happened. The rejection is reported against the resignation the seat
-    /// asked for, which is the command a player would have sent to leave on
-    /// their own turn.
-    fn accept(
-        &mut self,
-        outcome: Result<ExecuteOutcome, ExecuteError>,
-        leaving: &PlayerId,
-    ) -> Result<AcceptedTransition, CommandError> {
-        match outcome {
-            Ok(ExecuteOutcome::Accepted(execution)) => {
-                let prior = std::mem::replace(&mut self.state, execution.state);
-                Ok(AcceptedTransition {
-                    prior,
-                    events: execution.events,
-                })
-            }
-            Ok(ExecuteOutcome::Rejected(violation)) => Err(command_error(
-                &Command::Resign {
-                    player: leaving.clone(),
-                },
-                violation,
-            )),
-            Err(error) => Err(execute_error(error)),
+        AcceptedTransition {
+            prior: std::mem::replace(&mut self.state, execution.state),
+            events: execution.events,
         }
     }
 
@@ -323,6 +218,18 @@ fn execute_error(error: ExecuteError) -> CommandError {
     }
 }
 
+/// The execution of `command`, or why it was refused.
+fn accepted(
+    command: &Command,
+    outcome: Result<ExecuteOutcome, ExecuteError>,
+) -> Result<Execution, CommandError> {
+    match outcome {
+        Ok(ExecuteOutcome::Accepted(execution)) => Ok(execution),
+        Ok(ExecuteOutcome::Rejected(violation)) => Err(command_error(command, violation)),
+        Err(error) => Err(execute_error(error)),
+    }
+}
+
 fn command_error(command: &Command, violation: awvm::violation::Violation) -> CommandError {
     use awvm::violation::Violation;
 
@@ -383,32 +290,6 @@ fn command_error(command: &Command, violation: awvm::violation::Violation) -> Co
     }
 }
 
-/// Whether `command` is the legacy move that unloads in the same order.
-///
-/// It is the one wire command that is two AWVM commands, a move and then an
-/// unload, and the authority rolls both back when the second is refused. That
-/// makes it a free look through the fog. A trap on the route ends a move and
-/// suppresses what the order meant to do next (`spec/semantics/movement.md`),
-/// but here the unload still ran from wherever the trap left the transport,
-/// and its refusal took the trap back too. And a drop tile beside the
-/// destination may be one the transport could not see when the order was
-/// given, so a hidden unit on it refused the unload, and the move with it.
-///
-/// No client sends it any more: a transport moves, and then unloads as an
-/// order of its own once the move has landed, so a refused unload leaves the
-/// move standing. A seat that sends it live is refused. A match log written
-/// before that may still hold it, and [`Authority::execute_recorded`] replays
-/// it as it was played, so an old match reads back the same.
-fn moves_then_unloads(command: &GameCommand) -> bool {
-    matches!(
-        command,
-        GameCommand::MoveUnit {
-            action: Some(PostMoveAction::Unload { .. }),
-            ..
-        }
-    )
-}
-
 /// The exit a wire command asks the host to make, when it asks for one.
 ///
 /// Resignation is the one order a seat may send that AWVM's command surface
@@ -426,58 +307,49 @@ fn withdrawal(command: &GameCommand) -> Option<Withdrawal> {
     }
 }
 
-pub(crate) fn commands(
-    player: ServerPlayerId,
-    command: &GameCommand,
-    state: &State,
-) -> Result<Vec<Command>, CommandError> {
-    awvm_commands(player_id(player), command, state)
-}
-
-/// The AWVM commands that `player` gives with the wire command `command` on
-/// `state`, in the order that they execute.
+/// The AWVM command that `player` gives with the wire command `command` on
+/// `state`.
 ///
 /// A client that runs AWVM locally, such as a move planner, uses this to
 /// read a board order the same way that the authority reads it.
-pub fn awvm_commands(
+pub fn awvm_command(
     player: PlayerId,
     command: &GameCommand,
     state: &State,
-) -> Result<Vec<Command>, CommandError> {
-    let one = |command| Ok(vec![command]);
-    match command {
+) -> Result<Command, CommandError> {
+    Ok(match command {
         GameCommand::Build {
             position,
             unit_type,
-        } => one(Command::ProduceUnit {
+        } => Command::ProduceUnit {
             player,
             position: (*position).into(),
             kind: *unit_type,
-        }),
-        GameCommand::ActivatePower { level } => one(Command::ActivatePower {
+        },
+        GameCommand::ActivatePower { level } => Command::ActivatePower {
             player,
             level: *level,
-        }),
-        GameCommand::EndTurn => one(Command::EndTurn { player }),
+        },
+        GameCommand::EndTurn => Command::EndTurn { player },
         // The resignation AWBW itself records: the one a player sends while
-        // holding the turn. A seat leaving on any other turn never reaches
-        // here, because the host applies it through the adapter instead.
-        GameCommand::Resign => one(Command::Resign { player }),
-        GameCommand::Timeout => one(Command::Timeout { player }),
-        GameCommand::DeleteUnit { unit_id } => one(Command::DeleteUnit {
+        // holding the turn. The host applies one from any seat through the
+        // adapter instead, and reports a refusal against this.
+        GameCommand::Resign => Command::Resign { player },
+        GameCommand::Timeout => Command::Timeout { player },
+        GameCommand::DeleteUnit { unit_id } => Command::DeleteUnit {
             player,
             unit: command_unit_id(unit_id.0)?,
-        }),
+        },
         GameCommand::Unload {
             transport_id,
             cargo_id,
             position,
-        } => one(Command::Unload {
+        } => Command::Unload {
             player,
             transport: command_unit_id(transport_id.0)?,
             cargo: command_unit_id(cargo_id.0)?,
             destination: (*position).into(),
-        }),
+        },
         GameCommand::MoveUnit {
             unit_id: server_unit_id,
             path,
@@ -488,59 +360,46 @@ pub fn awvm_commands(
             match action {
                 Some(PostMoveAction::Attack { target }) => {
                     let target = attack_target(state, &player, Pos::from(*target));
-                    one(Command::MoveAttack {
+                    Command::MoveAttack {
                         player,
                         unit,
                         path,
                         target,
-                    })
+                    }
                 }
-                Some(PostMoveAction::Capture) => one(Command::MoveCapture { player, unit, path }),
-                Some(PostMoveAction::Load { transport_id }) => one(Command::MoveLoad {
+                Some(PostMoveAction::Capture) => Command::MoveCapture { player, unit, path },
+                Some(PostMoveAction::Load { transport_id }) => Command::MoveLoad {
                     player,
                     unit,
                     path,
                     transport: command_unit_id(*transport_id)?,
-                }),
-                Some(PostMoveAction::Unload { cargo_id, position }) => Ok(vec![
-                    Command::MoveWait {
-                        player: player.clone(),
-                        unit,
-                        path,
-                    },
-                    Command::Unload {
-                        player,
-                        transport: unit,
-                        cargo: command_unit_id(*cargo_id)?,
-                        destination: (*position).into(),
-                    },
-                ]),
-                Some(PostMoveAction::Supply) => one(Command::MoveSupply { player, unit, path }),
-                Some(PostMoveAction::Repair { target_id }) => one(Command::MoveRepair {
+                },
+                Some(PostMoveAction::Supply) => Command::MoveSupply { player, unit, path },
+                Some(PostMoveAction::Repair { target_id }) => Command::MoveRepair {
                     player,
                     unit,
                     path,
                     target: command_unit_id(*target_id)?,
-                }),
-                Some(PostMoveAction::Hide) => one(Command::MoveHide { player, unit, path }),
-                Some(PostMoveAction::Unhide) => one(Command::MoveReveal { player, unit, path }),
-                Some(PostMoveAction::Join { target_id }) => one(Command::MoveJoin {
+                },
+                Some(PostMoveAction::Hide) => Command::MoveHide { player, unit, path },
+                Some(PostMoveAction::Unhide) => Command::MoveReveal { player, unit, path },
+                Some(PostMoveAction::Join { target_id }) => Command::MoveJoin {
                     player,
                     unit,
                     path,
                     target: command_unit_id(*target_id)?,
-                }),
-                Some(PostMoveAction::Launch { target }) => one(Command::MoveLaunch {
+                },
+                Some(PostMoveAction::Launch { target }) => Command::MoveLaunch {
                     player,
                     unit,
                     path,
                     target: (*target).into(),
-                }),
-                Some(PostMoveAction::Explode) => one(Command::MoveExplode { player, unit, path }),
-                Some(PostMoveAction::Wait) | None => one(Command::MoveWait { player, unit, path }),
+                },
+                Some(PostMoveAction::Explode) => Command::MoveExplode { player, unit, path },
+                Some(PostMoveAction::Wait) | None => Command::MoveWait { player, unit, path },
             }
         }
-    }
+    })
 }
 
 /// What `player` fires on when it names the tile at `position`.
@@ -674,56 +533,12 @@ mod tests {
         ];
 
         for command in wire {
-            let expanded = commands(ServerPlayerId(0), &command, &state)
-                .unwrap_or_else(|error| panic!("{command:?} does not expand: {error}"));
-            let [single] = expanded.as_slice() else {
-                panic!("{command:?} expands to {} commands", expanded.len());
-            };
-            let round_tripped = game_command(single, &state)
-                .unwrap_or_else(|error| panic!("{single:?} has no wire form: {error}"));
+            let read = awvm_command(player_id(ServerPlayerId(0)), &command, &state)
+                .unwrap_or_else(|error| panic!("{command:?} does not read: {error}"));
+            let round_tripped = game_command(&read, &state)
+                .unwrap_or_else(|error| panic!("{read:?} has no wire form: {error}"));
             assert_eq!(round_tripped, command);
         }
-    }
-
-    /// The one wire command that is two AWVM commands. It reads back as the
-    /// pair a client sends today rather than as the shape it replaced.
-    #[test]
-    fn a_move_that_unloads_reads_back_as_the_two_commands_it_is() {
-        let state = state();
-        let expanded = commands(
-            ServerPlayerId(0),
-            &GameCommand::MoveUnit {
-                unit_id: ServerUnitId(3),
-                path: vec![Tile::new(1, 1)],
-                action: Some(PostMoveAction::Unload {
-                    cargo_id: 7,
-                    position: Tile::new(2, 1),
-                }),
-            },
-            &state,
-        )
-        .expect("the command expands");
-
-        let wire: Vec<_> = expanded
-            .iter()
-            .map(|command| game_command(command, &state).expect("each half has a wire form"))
-            .collect();
-
-        assert_eq!(
-            wire,
-            vec![
-                GameCommand::MoveUnit {
-                    unit_id: ServerUnitId(3),
-                    path: vec![Tile::new(1, 1)],
-                    action: Some(PostMoveAction::Wait),
-                },
-                GameCommand::Unload {
-                    transport_id: ServerUnitId(3),
-                    cargo_id: ServerUnitId(7),
-                    position: Tile::new(2, 1),
-                },
-            ]
-        );
     }
 
     /// A command outside the wire vocabulary is a fault in the caller, and
