@@ -120,7 +120,8 @@ export function turnLogBoundaries(boundaries: readonly TurnBoundary[]): LogBound
 /**
  * A live match's log with what this page saw each action do, where the
  * outline itself does not say: a turn's end says itself, and an action the
- * page never saw still says only who took it.
+ * page never saw still says only who took it. A seat that left on its own
+ * turn passed it on too, but leaving is what it did.
  */
 export function withSeenActions(
   boundaries: readonly LogBoundary[],
@@ -128,7 +129,9 @@ export function withSeenActions(
 ): LogBoundary[] {
   if (seen.size === 0) return [...boundaries];
   return boundaries.map((boundary, index) => {
-    const summary = boundary.summary ?? seen.get(index) ?? null;
+    const line = seen.get(index) ?? null;
+    const hasLeft = line?.kind === "resigned" || line?.kind === "timedOut";
+    const summary = hasLeft ? line : (boundary.summary ?? line);
     return summary === (boundary.summary ?? null) ? boundary : { ...boundary, summary };
   });
 }

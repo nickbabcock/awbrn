@@ -47,9 +47,11 @@ export function shallowSlice<T>(
  * there renders nothing here.
  */
 export const pageSlice = shallowSlice((state: MatchSessionState) => ({
-  activeSlot: state.activeSlot,
+  // A match that is over is on nobody's turn, and no clock runs, whatever its
+  // last action left.
+  activeSlot: state.results === null ? state.activeSlot : null,
   boardError: boardFailure(state),
-  clock: state.clock,
+  clock: state.results === null ? state.clock : null,
   falls: state.falls,
   initialBoard: state.initialBoard,
   isResultOpen: state.isResultOpen,

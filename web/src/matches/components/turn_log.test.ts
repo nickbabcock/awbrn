@@ -118,4 +118,15 @@ describe("a live match's log with the actions this page saw", () => {
     expect(log[1]?.summary).toEqual(moved);
     expect(withSeenActions(live, new Map())).toEqual(live);
   });
+
+  it("says a seat left, over the turn it passed on by leaving", () => {
+    const passed: LogBoundary[] = [
+      { day: 1, actingSlot: null },
+      { day: 1, actingSlot: 0, summary: { kind: "endedTurn" } },
+    ];
+    for (const kind of ["resigned", "timedOut"] as const) {
+      const log = withSeenActions(passed, new Map<number, LogLine>([[1, { kind }]]));
+      expect(log[1]?.summary).toEqual({ kind });
+    }
+  });
 });

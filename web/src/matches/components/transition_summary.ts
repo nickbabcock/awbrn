@@ -4,6 +4,7 @@ import type {
   ObservedUnit,
   ObservedUnitRef,
   PlayerId,
+  PlayerStatus,
   Terrain,
   UnitKind,
 } from "#/wasm/awbrn_wasm.js";
@@ -40,6 +41,9 @@ export function seenLogLine(
   viewer: Viewer = "seat",
 ): LogLine | null {
   const { events, post } = action;
+  // A seat that leaves on its own turn passes it on, so this is asked first.
+  const departure = departureLine(action, pre);
+  if (departure !== null) return departure;
   // A turn's end carries the next turn's start: its repairs and supplies are
   // the new turn's, not an action of the army that ended it.
   if (events.some((event) => event.type === "public-event" && event.kind === "turn-selected")) {
@@ -281,6 +285,27 @@ export function seenLogLine(
       : { kind: "loaded", unit: gone?.kind ?? null, into: boarded.into, tile: tileAt(boarded.at) };
   }
   return null;
+}
+
+/**
+ * The line of a seat that left the match by resigning or running out of time,
+ * or null when none did. A seat routed or captured out leaves by the action
+ * that took it, which says itself. Without the board before, a seat is known
+ * to have left now only where no other had.
+ */
+function departureLine({ events, post }: SeenAction, pre: Observation | null): LogLine | null {
+  const isReported = events.some(
+    (event) => event.type === "public-event" && event.kind === "player-status-changed",
+  );
+  if (!isReported) return null;
+  const hasLeft = (status: PlayerStatus) => status === "resigned" || status === "timed-out";
+  const left = post.players.filter(({ id, status }) => {
+    const before = pre?.players.find((player) => player.id === id);
+    return hasLeft(status) && !(before !== undefined && hasLeft(before.status));
+  });
+  const [player] = left;
+  if (player === undefined || (pre === null && left.length > 1)) return null;
+  return { kind: player.status === "resigned" ? "resigned" : "timedOut" };
 }
 
 /**

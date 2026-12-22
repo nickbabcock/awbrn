@@ -363,6 +363,8 @@ export interface MatchParticipantSnapshot {
   ready: boolean;
   joinedAt: string;
   updatedAt: string;
+  /** How the seat came out of the match, or null until it is over. */
+  outcome: MatchOutcome | null;
 }
 
 export interface MatchSnapshot {

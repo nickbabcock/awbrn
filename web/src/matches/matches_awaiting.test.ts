@@ -9,7 +9,7 @@
 
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { countMatchesAwaitingViewer, listMyMatches } from "./matches.server.ts";
+import { countMatchesAwaitingViewer, getMatchSnapshot, listMyMatches } from "./matches.server.ts";
 
 const OPENED_AT = new Date("2026-08-28T18:00:00.000Z");
 const DEADLINE = new Date("2026-09-04T18:00:00.000Z");
@@ -82,6 +82,7 @@ async function awaiting(): Promise<number> {
 
 beforeEach(async () => {
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM match_results"),
     env.DB.prepare("DELETE FROM match_participants"),
     env.DB.prepare("DELETE FROM matches"),
     env.DB.prepare("DELETE FROM map_revisions"),
@@ -186,5 +187,47 @@ describe("listMyMatches", () => {
     await env.DB.batch([insertMatch("done", "completed"), insertSeat("done", "viewer", 0, READY)]);
 
     expect(await mine()).toEqual({ matches: [], hasPlayed: true });
+  });
+});
+
+describe("the seats of a match read back", () => {
+  const outcomes = async (matchId: string) => {
+    const result = await getMatchSnapshot(matchId, "viewer", null);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value.participants.map(({ outcome, slotIndex }) => [slotIndex, outcome]);
+  };
+
+  it("carry how each came out once the match is over, and nothing before", async () => {
+    await env.DB.batch([
+      insertMatch("done", "completed"),
+      insertSeat("done", "viewer", 0, READY),
+      insertSeat("done", "rival", 1, READY),
+      insertMatch("playing", "active", { activeSlotIndex: 0 }),
+      insertSeat("playing", "viewer", 0, READY),
+      insertSeat("playing", "rival", 1, READY),
+      ...[
+        { slot: 0, user: "viewer", outcome: "loss" },
+        { slot: 1, user: "rival", outcome: "win" },
+      ].map(({ slot, user, outcome }) =>
+        env.DB.prepare(
+          "INSERT INTO match_results (matchId, slotIndex, userId, outcome, placement, reason) VALUES ('done', ?, ?, ?, ?, ?)",
+        ).bind(
+          slot,
+          user,
+          outcome,
+          outcome === "win" ? 1 : 2,
+          outcome === "win" ? null : "resignation",
+        ),
+      ),
+    ]);
+
+    expect(await outcomes("done")).toEqual([
+      [0, "loss"],
+      [1, "win"],
+    ]);
+    expect(await outcomes("playing")).toEqual([
+      [0, null],
+      [1, null],
+    ]);
   });
 });

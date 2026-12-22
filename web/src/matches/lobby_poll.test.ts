@@ -56,6 +56,7 @@ function snapshot(overrides: Partial<MatchSnapshot> = {}): MatchSnapshot {
         ready: false,
         joinedAt: "2026-08-03T00:00:00.000Z",
         updatedAt: "2026-08-03T00:00:00.000Z",
+        outcome: null,
       },
     ],
     ...overrides,

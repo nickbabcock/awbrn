@@ -26,6 +26,7 @@ function participant(
     ready: false,
     joinedAt: "2026-08-28T18:00:00.000Z",
     updatedAt: "2026-08-28T18:00:00.000Z",
+    outcome: null,
     ...overrides,
   };
 }

@@ -73,6 +73,7 @@ export function ReplayScreen({
   archiveKey,
   back,
   error,
+  heading,
   locatorSrc,
   map,
   onRetry,
@@ -91,6 +92,8 @@ export function ReplayScreen({
    * asked for it was told.
    */
   error: string | null;
+  /** What heads the page, where it is not the map's name. */
+  heading?: string;
   locatorSrc: string | null;
   map: { width: number; height: number } | null;
   /** Reads the archive again after it could not be read. */
@@ -478,7 +481,7 @@ export function ReplayScreen({
             keys={fullscreenKey}
             notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
             sub={viewingAs}
-            title={title}
+            title={heading ?? title}
           />
         }
         surfaceRef={surfaceRef}
@@ -512,7 +515,7 @@ export function ReplayScreen({
                 {isFullscreenEnabled ? fullscreenKey : null}
               </>
             }
-            title={title}
+            title={heading ?? title}
           />
         }
       />

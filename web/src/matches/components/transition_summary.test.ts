@@ -1235,3 +1235,39 @@ describe("an attack whose defender's commander fired first", () => {
     });
   });
 });
+
+describe("a seat leaving the match", () => {
+  const STATUS: ObservedEvent = { type: "public-event", kind: "player-status-changed" };
+  const seats = (...statuses: string[]) =>
+    ({
+      units: [],
+      players: statuses.map((status, index) => ({ id: `p${index}`, status })),
+    }) as unknown as Observation;
+  const leaves = (post: Observation, pre: Observation | null, events = [STATUS]) =>
+    seenLogLine({ post, events }, pre);
+
+  it("is said, on its own turn, off it, and as it ends the match", () => {
+    const before = seats("active", "active", "active");
+    const turn: ObservedEvent = { type: "public-event", kind: "turn-selected" };
+    expect(leaves(seats("active", "resigned", "active"), before)).toEqual({ kind: "resigned" });
+    expect(leaves(seats("resigned", "active", "active"), before, [STATUS, turn])).toEqual({
+      kind: "resigned",
+    });
+    expect(leaves(seats("timed-out", "active", "active"), before, [STATUS, turn])).toEqual({
+      kind: "timedOut",
+    });
+  });
+
+  it("is told from the seats that had left before", () => {
+    const before = seats("resigned", "active", "active");
+    expect(leaves(seats("resigned", "timed-out", "active"), before)).toEqual({ kind: "timedOut" });
+    // With no board before, only a lone seat gone is known to be this one.
+    expect(leaves(seats("active", "resigned"), null)).toEqual({ kind: "resigned" });
+    expect(leaves(seats("resigned", "timed-out", "active"), null)).toBeNull();
+  });
+
+  it("is not said of a seat the action itself took out", () => {
+    const before = seats("active", "active");
+    expect(leaves(seats("active", "eliminated"), before)).toBeNull();
+  });
+});

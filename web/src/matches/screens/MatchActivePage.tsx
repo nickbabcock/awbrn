@@ -189,6 +189,7 @@ import {
   useBackToLive,
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
+import { matchHeadline } from "#/matches/match_headline.ts";
 import { matchMapName } from "#/matches/match_map_name.ts";
 
 export function MatchActivePage({
@@ -541,6 +542,7 @@ export function MatchActivePage({
         reviewReturns={reviewReturns}
         tapGuard={tapGuard}
         onResign={handleResign}
+        result={matchResults ? matchHeadline(matchResults.seats, ownSlot) : null}
         onDismissMatchError={() => matchSession.dismissMatchError()}
         onReturnToLive={() => matchSession.returnToLive()}
         players={livePlayers}
@@ -864,6 +866,7 @@ function ActiveMatchScreen({
   isResigning,
   isReviewing,
   isTurnReadinessKnown,
+  result,
   isTurnSpent,
   isViewerOut,
   hasLog,
@@ -906,6 +909,8 @@ function ActiveMatchScreen({
   isResigning: boolean;
   isReviewing: boolean;
   isTurnReadinessKnown: boolean;
+  /** How the match ended, once it has, which heads the page in place of a turn. */
+  result: string | null;
   isTurnSpent: boolean;
   isViewerOut: boolean;
   /** Whether the turn log is shown: the host has said the outline, and reading is offered. */
@@ -1075,8 +1080,9 @@ function ActiveMatchScreen({
   );
   // Whose units the board reads to this viewer as "yours".
   const ownSeat = yourSeat(viewerArmy ?? undefined, armies);
-  const title =
-    isOwed && !isHotseat
+  const title = result
+    ? result
+    : isOwed && !isHotseat
       ? "Your turn"
       : mover
         ? `${callName(mover, armies)}'s turn`
@@ -1137,6 +1143,9 @@ function ActiveMatchScreen({
     onLeave: leaveReview,
   });
   const factionCode = viewerArmy?.entry.displayFactionCode ?? "os";
+  // A seat that may still act: not a watcher's, a fallen army's, or any once
+  // the match is over.
+  const isSeatPlaying = isPlayer && !isViewerOut && result === null;
   const labUnits = match.settings.labUnits ?? [];
   const labReadout =
     viewerArmy && labUnits.length > 0
@@ -1438,7 +1447,7 @@ function ActiveMatchScreen({
         label="Calculator"
         onPress={() => setIsCalculatorOpen(true)}
       />
-      {isPlayer && !isViewerOut ? (
+      {isSeatPlaying ? (
         <>
           <InkIconKey
             icon={IconMore}
@@ -1589,7 +1598,7 @@ function ActiveMatchScreen({
           label="Calculator"
           onPress={() => setIsCalculatorOpen(true)}
         />
-        {isPlayer && !isViewerOut ? (
+        {isSeatPlaying ? (
           <DockKey icon={IconMore} label="Match" onPress={() => setIsMatchMenuOpen(true)} />
         ) : null}
         {connection === "signedOut" ? (
@@ -1615,7 +1624,7 @@ function ActiveMatchScreen({
               <DockKey icon={IconRefresh} label="Reconnect" onPress={reconnect} />
             ) : null}
           </>
-        ) : isPlayer && !isViewerOut && isViewerTurn ? (
+        ) : isSeatPlaying && isViewerTurn ? (
           isSelecting && !hasBuild ? (
             <DockKey
               icon={IconClose}
@@ -1759,7 +1768,7 @@ function ActiveMatchScreen({
         : null}
 
       <MatchMenu
-        canResign={isPlayer && !isViewerOut}
+        canResign={isSeatPlaying}
         clockTerms={clockTerms(match.settings.clock)}
         disabledReason={isConnected ? undefined : "Reconnect to the match before resigning."}
         funds={match.settings.startingFunds}
