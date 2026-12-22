@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   stepTapGuard,
   tapGuard,
@@ -22,10 +22,12 @@ function tell(guard: { current: TapGuard }, event: TapGuardEvent, now = performa
 
 /**
  * The page's {@link TapGuard}, held for its life and shared by the dock and
- * the end-turn question, which hears every pointer press first. `returns` is
- * the session's count of returns to live as the page opens.
+ * the end-turn question, which hears every pointer press first. It lets go
+ * of the second half of a double tap itself, before the key it landed on
+ * hears it, so every key the page swaps in is covered. `returns` is the
+ * session's count of returns to live as the page opens, on a page with one.
  */
-export function useReviewTapGuard(returns: number): { current: TapGuard } {
+export function useTapGuard(returns = 0): { current: TapGuard } {
   const [guard] = useState(() => ({ current: tapGuard(returns) }));
   useEffect(() => {
     const down = (event: PointerEvent) =>
@@ -34,22 +36,52 @@ export function useReviewTapGuard(returns: number): { current: TapGuard } {
         pointerId: event.pointerId,
         isOnBar:
           event.target instanceof Element && event.target.closest(`[${REVIEW_BAR}]`) !== null,
+        place: {
+          x: event.clientX,
+          y: event.clientY,
+          key: keyUnder(event.target),
+          isMouse: event.pointerType === "mouse",
+        },
       });
+    const click = (event: MouseEvent) => {
+      const press = tell(guard, {
+        type: "click",
+        detail: event.detail,
+        pointerId: pointerOf(event),
+      });
+      if (press === "act") return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     window.addEventListener("pointerdown", down, { capture: true });
-    return () => window.removeEventListener("pointerdown", down, { capture: true });
+    window.addEventListener("click", click, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("click", click, { capture: true });
+    };
   }, [guard]);
   return guard;
+}
+
+/** The key a press landed on, whichever part of it was under the pointer. */
+function keyUnder(target: EventTarget | null): EventTarget | null {
+  return target instanceof Element ? (target.closest("a, button") ?? target) : target;
+}
+
+/** The pointer a click came from, or null where the browser does not say. */
+function pointerOf(event: MouseEvent): number | null {
+  return typeof PointerEvent !== "undefined" && event instanceof PointerEvent
+    ? event.pointerId
+    : null;
 }
 
 /** What a click on `key` does, by the {@link TapGuard}. */
 export function pressGuard(
   guard: { current: TapGuard },
   key: GuardedKey,
-  event: MouseEvent<HTMLElement>,
+  event: ReactMouseEvent<HTMLElement>,
 ): DockPress {
-  const native = event.nativeEvent;
-  const pointerId =
-    typeof PointerEvent !== "undefined" && native instanceof PointerEvent ? native.pointerId : null;
+  const pointerId = pointerOf(event.nativeEvent);
   return tell(guard, { type: "press", key, detail: event.detail, pointerId });
 }
 
@@ -76,7 +108,7 @@ export function useDockSettle(
     const timer = window.setTimeout(() => setSettleMs(0), settleMs);
     return () => window.clearTimeout(timer);
   }, [settleMs]);
-  const onClickCapture = (event: MouseEvent<HTMLElement>) => {
+  const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
     if (guard === null) return;
     const target = event.target instanceof Element ? event.target : null;
     const key: GuardedKey =

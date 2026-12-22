@@ -49,6 +49,7 @@ import {
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { AttackPreview } from "#/matches/components/AttackPreview.tsx";
+import { useTapGuard } from "#/matches/components/dock_settle.ts";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { useBoardCover } from "#/matches/components/useBoardCover.ts";
@@ -144,6 +145,7 @@ export function PlannerPage() {
   const runner = useReplayRunner();
   const currentRunner = useCurrentReplayRunner();
   const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
+  useTapGuard();
   const playerRoster = useGameStore((state) => state.playerRoster);
   const areaStrikes = useGameStore((state) => state.areaStrikes);
   // Why there is no board: it would not open, or would not load. The map

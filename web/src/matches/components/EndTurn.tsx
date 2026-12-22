@@ -4,7 +4,7 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { infantrySpriteStyle } from "#/components/game_sprites.ts";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
@@ -186,7 +186,6 @@ export function EndTurnDialog({
   factionCode,
   guard = null,
   isEnding,
-  isGuarded = false,
   isOpen,
   isPowerReady,
   onConfirm,
@@ -198,8 +197,6 @@ export function EndTurnDialog({
   /** The page's {@link TapGuard}. */
   guard?: { current: TapGuard } | null;
   isEnding: boolean;
-  /** Put for a press the guard held: "Keep playing" sits under the thumb. */
-  isGuarded?: boolean;
   isOpen: boolean;
   isPowerReady: boolean;
   onConfirm: () => void;
@@ -208,6 +205,24 @@ export function EndTurnDialog({
   /** What ending the turn leaves, said in words (`describeTurnResidue`), or null for nothing. */
   residue: string | null;
 }) {
+  // On a phone the question rises over the key that asked it: "Keep playing"
+  // is the one under the thumb.
+  const isCompactTouch = useCompactTouch();
+  // The chord that asked answers too, where the player means it: a second
+  // Ctrl+Enter, and not the first held down.
+  const answer = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Enter" || !event.ctrlKey) return;
+    // The key in focus is "Keep playing", which Enter would press.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !isEnding) onConfirm();
+  });
+  useEffect(() => {
+    if (!isOpen) return;
+    const down = (event: KeyboardEvent) => answer(event);
+    window.addEventListener("keydown", down, { capture: true });
+    return () => window.removeEventListener("keydown", down, { capture: true });
+  }, [isOpen]);
   // What the dialog says is held from the moment it is answered: the turn it
   // ends passes on while it leaves, and the next army's residue would show in
   // it as it goes.
@@ -227,7 +242,7 @@ export function EndTurnDialog({
               onOpenChange(false);
             }}
             variant="secondary"
-            xstyle={isGuarded && styles.underThumb}
+            xstyle={isCompactTouch && styles.underThumb}
           />
           <Button
             isLoading={isEnding}
@@ -239,11 +254,11 @@ export function EndTurnDialog({
               onConfirm();
             }}
             variant="primary"
-            xstyle={isGuarded && styles.overThumb}
+            xstyle={isCompactTouch && styles.overThumb}
           />
         </>
       }
-      isFootStacked={isGuarded}
+      isFootStacked={isCompactTouch}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title="End your turn?"

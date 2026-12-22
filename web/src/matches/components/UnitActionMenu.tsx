@@ -410,16 +410,23 @@ function needsConfirmation(option: UnitActionOption): boolean {
   return option.action.type === "delete";
 }
 
+/** What deleting a unit costs beyond the unit, when it is the army's last. */
+function lastUnitWarning(option: UnitActionOption): string | null {
+  return option.action.type === "delete" && option.action.last_unit
+    ? "Your last unit. Without it you lose the match."
+    : null;
+}
+
 /**
- * The second press: the way out and the way through.
+ * The second press: the way through and the way out.
  *
- * It carries no warning. The header names the order, the key that commits it is
- * the one red key in the system, and a menu that asks again is already saying
- * the order is final; a sentence repeating that is a sentence a player learns
- * to skip. The one thing delete does that a player cannot see is take a
- * transport's cargo with it, and the order does not say whether this unit is
- * loaded, so that warning waits for an order that does rather than being shown
- * on every delete until it stops being read.
+ * It warns only of the last unit. The header names the order, the key that
+ * commits it is the one red key in the system, and a menu that asks again is
+ * already saying the order is final; a sentence repeating that is a sentence
+ * a player learns to skip.
+ *
+ * The way out is the lower key: Delete is the last order in the list, so a
+ * second press where the first one landed keeps the unit.
  *
  * It replaces the list inside the same menu rather than opening a window over
  * it, so the board menu stays one object under the cursor. (A finger's orders
@@ -436,8 +443,25 @@ function ConfirmOrder({
   onConfirm: () => void;
   option: UnitActionOption;
 }) {
+  const warning = lastUnitWarning(option);
   return (
     <VStack gap={0} xstyle={boardMenuStyles.list}>
+      {warning ? (
+        <VStack gap={0} paddingBlock={2} paddingInline={3} xstyle={boardMenuStyles.notice}>
+          <Text type="supporting">{warning}</Text>
+        </VStack>
+      ) : null}
+      <button
+        disabled={!isEnabled}
+        onClick={onConfirm}
+        onPointerMove={followPointerCursor}
+        type="button"
+        {...stylex.props(boardMenuStyles.row, styles.rowCommit)}
+      >
+        <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+          {option.name}
+        </Text>
+      </button>
       <button
         // The board menu carries a cursor, and it opens on the harmless answer,
         // so the key that committed nothing a moment ago still commits nothing.
@@ -452,17 +476,6 @@ function ConfirmOrder({
       >
         <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
           Cancel
-        </Text>
-      </button>
-      <button
-        disabled={!isEnabled}
-        onClick={onConfirm}
-        onPointerMove={followPointerCursor}
-        type="button"
-        {...stylex.props(boardMenuStyles.row, styles.rowCommit)}
-      >
-        <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-          {option.name}
         </Text>
       </button>
     </VStack>
@@ -886,6 +899,7 @@ function OrderDock({
   // than the page. The arrows walk the orders alone: Close is a Tab away,
   // and Escape does what it does.
   const rowsRef = useRef<HTMLElement>(null);
+  const warning = pending ? lastUnitWarning(pending) : null;
   const alike = lookAlikes(options);
   const restoreFocus = useEffectEvent(onRestoreFocus);
   useEffect(() => {
@@ -965,6 +979,7 @@ function OrderDock({
       {!isEnabled && disabledReason ? (
         <p {...stylex.props(styles.dockNotice)}>{disabledReason}</p>
       ) : null}
+      {warning ? <p {...stylex.props(styles.dockNotice)}>{warning}</p> : null}
       <Stack as="span" ref={rowsRef} xstyle={styles.dockRows}>
         {unloading ? (
           <>
@@ -988,6 +1003,16 @@ function OrderDock({
         ) : pending ? (
           <>
             <button
+              disabled={!isEnabled}
+              onClick={onConfirmPending}
+              type="button"
+              {...stylex.props(boardMenuStyles.row, styles.dockRow, styles.rowCommit)}
+            >
+              <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
+                {pending.name}
+              </Text>
+            </button>
+            <button
               // A confirmation opens on the safe key.
               autoFocus
               onClick={onCancelPending}
@@ -996,16 +1021,6 @@ function OrderDock({
             >
               <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
                 Keep {attacker?.name ?? "the unit"}
-              </Text>
-            </button>
-            <button
-              disabled={!isEnabled}
-              onClick={onConfirmPending}
-              type="button"
-              {...stylex.props(boardMenuStyles.row, styles.dockRow, styles.rowCommit)}
-            >
-              <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
-                {pending.name}
               </Text>
             </button>
           </>

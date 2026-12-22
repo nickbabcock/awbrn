@@ -29,7 +29,7 @@ import { useReviewEscape, useReviewKeys } from "#/matches/components/review_keys
 import { REVIEW_BOARD_HINT } from "#/matches/components/board_announcements.ts";
 import { SessionMomentAnnouncer } from "#/matches/components/SessionMomentAnnouncer.tsx";
 import { reviewSaying } from "#/matches/components/session_moment.ts";
-import { useReviewTapGuard } from "#/matches/components/dock_settle.ts";
+import { useTapGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { useYourTurnTitle } from "#/players/player_notifications.ts";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
@@ -344,7 +344,7 @@ export function MatchActivePage({
     return () => runner.setLiveCommandHandler(undefined);
   }, [matchSession, runner]);
   const reviewReturns = useSession(matchSession, (state) => state.reviewReturns);
-  const tapGuard = useReviewTapGuard(reviewReturns);
+  const tapGuard = useTapGuard(reviewReturns);
 
   const handleActivatePower = useCallback(
     (level: ActivatablePowerLevel) => {
@@ -572,7 +572,6 @@ export function MatchActivePage({
         factionCode={viewerArmy?.entry.displayFactionCode ?? "os"}
         guard={tapGuard}
         isEnding={pending.endTurn}
-        isGuarded={endTurnAsk === "guarded"}
         isOpen={isConfirmingEndTurn}
         isPowerReady={isPowerReady}
         onConfirm={() => {

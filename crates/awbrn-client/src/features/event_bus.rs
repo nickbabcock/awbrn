@@ -626,7 +626,11 @@ pub enum UnitOrder {
         cargo_id: u32,
         tiles: Vec<Tile>,
     },
-    Delete,
+    Delete {
+        /// The army has no other unit, counting out what this one carries: an
+        /// army with none left is routed.
+        last_unit: bool,
+    },
 }
 
 /// The destination menu implied by the current proposal, or its closing.
