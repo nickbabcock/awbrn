@@ -470,23 +470,30 @@ fn build_options(
         _ => None,
     });
 
-    for (target, forecast) in attacks {
-        let Some(position) = dimensions.position_of(*target) else {
-            continue;
-        };
-        options.push(UnitActionOption {
-            name: "Fire".to_string(),
-            action: UnitOrder::Move {
-                action: PostMoveAction::Attack {
-                    target: position.into(),
-                },
+    let fire = |(position, forecast): (Pos, &Option<awvm::combat::Forecast>)| UnitActionOption {
+        name: "Fire".to_string(),
+        action: UnitOrder::Move {
+            action: PostMoveAction::Attack {
+                target: position.into(),
             },
-            forecast: forecast
-                .clone()
-                .and_then(|forecast| describe_forecast(forecast, position, unit_selection)),
-            cargo: None,
+        },
+        forecast: forecast
+            .clone()
+            .and_then(|forecast| describe_forecast(forecast, position, unit_selection)),
+        cargo: None,
+    };
+    // A pipe seam is shot at by choice, and seldom, so it waits behind the
+    // capture: the first row is the order a hurried Enter gives.
+    let (units, seams): (Vec<_>, Vec<_>) = attacks
+        .iter()
+        .filter_map(|(target, forecast)| Some((dimensions.position_of(*target)?, forecast)))
+        .partition(|(position, _)| {
+            !matches!(
+                forecast_target(*position, unit_selection),
+                Some(ForecastTarget::Tile { .. })
+            )
         });
-    }
+    options.extend(units.into_iter().map(fire));
     if offers(OrderKind::Capture) {
         options.push(UnitActionOption::plain(
             "Capture",
@@ -495,6 +502,7 @@ fn build_options(
             },
         ));
     }
+    options.extend(seams.into_iter().map(fire));
     if offers(OrderKind::Supply) {
         options.push(UnitActionOption::plain(
             "Supply",
@@ -1368,6 +1376,74 @@ mod tests {
             == UnitOrder::Move {
                 action: PostMoveAction::Capture,
             }));
+    }
+
+    /// Infantry on a city with an enemy above and a pipe seam beside it: the
+    /// enemy is offered first, then the capture, then the seam, so a hurried
+    /// Enter beside a seam alone captures rather than wasting the unit on it.
+    #[test]
+    fn a_pipe_seam_is_offered_after_the_capture() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 3, 3);
+        for (at, terrain) in [
+            (
+                Pos::new(1, 1),
+                GraphicalTerrain::Property(awbrn_types::Property::City(
+                    awbrn_types::Faction::Neutral,
+                )),
+            ),
+            (
+                Pos::new(2, 1),
+                GraphicalTerrain::PipeSeam(awbrn_types::PipeSeamType::Vertical),
+            ),
+        ] {
+            app.world_mut()
+                .resource_mut::<GameMap>()
+                .set_terrain(at, terrain);
+        }
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        for (at, faction) in [
+            (Pos::new(1, 1), PlayerFaction::OrangeStar),
+            (Pos::new(1, 0), PlayerFaction::BlueMoon),
+        ] {
+            spawn_unit(
+                &mut app,
+                at,
+                awbrn_types::Unit::Infantry,
+                faction,
+                true,
+                Some(99),
+            );
+        }
+        let menus = capture::<UnitActionsChanged>(&mut app);
+
+        click_tile(&mut app, Pos::new(1, 1));
+        click_tile(&mut app, Pos::new(1, 1));
+
+        let menus = menus.lock().unwrap();
+        let menu = menus.last().and_then(|event| event.menu.as_ref()).unwrap();
+        let orders: Vec<_> = (menu.options.iter())
+            .filter_map(|option| match &option.action {
+                UnitOrder::Move { action } => Some(action.clone()),
+                _ => None,
+            })
+            .take(3)
+            .collect();
+        assert_eq!(
+            orders,
+            [
+                PostMoveAction::Attack {
+                    target: Pos::new(1, 0).into()
+                },
+                PostMoveAction::Capture,
+                PostMoveAction::Attack {
+                    target: Pos::new(2, 1).into()
+                },
+            ]
+        );
     }
 
     #[test]
