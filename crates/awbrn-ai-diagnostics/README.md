@@ -323,28 +323,40 @@ it, the greedy policy plays the rest of the turn.
 
 The values come from the most expensive turns of games of `planner-v9` with no
 threshold: the planner in every seat on the maps for five and six seats, and
-against fixed Hard on the development maps. The times are the CPU time of one
-thread, in Wasm under Node on an i7-14700 that also ran other work. Those
-turns took up to 73 s and 25 s. The time follows the work: stopped at 8,000
-decisions, one decision takes a median of 0.6 ms (at most 1.1 ms) on the larger
-maps and 0.35 ms (at most 0.7 ms) on the maps for two seats. A simulation that
-has started finishes, and no turn passed the threshold by more than 150
-decisions.
+against fixed Hard on the development maps. Those turns took up to 73 s and
+25 s of CPU time in Wasm under Node, on an i7-14700 that was busy with other
+work. The time follows the work. A simulation that has started finishes, and
+no turn passed the threshold by more than 200 decisions.
 
-With the thresholds, one game to day 35 in the optimized Wasm build of the
-server took these CPU seconds for each turn. The host was busy, which made the
-same turns take about 1.5 times as long as on a quieter one:
+With the thresholds, `planner_timing` in Wasm on the same machine, with little
+other work, took these CPU seconds for each turn of one game to day 35:
 
-| Profile | Map | Seats | Median | p95 | Longest |
-| --- | --- | --- | --- | --- | --- |
-| Hard | 162795 | 5 | 2.25 | 10.56 | 13.43 |
-| Hard | 168602 | 5 | 6.64 | 11.23 | 13.64 |
-| Hard | 108806 | 6 | 5.31 | 13.77 | 18.16 |
-| Hard | 186800 | 6 | 1.12 | 11.05 | 16.39 |
-| Medium | 162795 | 5 | 0.18 | 3.75 | 6.28 |
-| Medium | 168602 | 5 | 0.53 | 8.33 | 9.90 |
-| Medium | 108806 | 6 | 0.60 | 8.80 | 11.76 |
-| Medium | 186800 | 6 | 0.10 | 3.16 | 6.29 |
+| Profile | Map | Seats | Fog | Median | p95 | Longest |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hard | 162795 | 5 | no | 0.52 | 4.27 | 5.34 |
+| Hard | 168602 | 5 | no | 1.89 | 3.57 | 4.05 |
+| Hard | 108806 | 6 | no | 1.40 | 3.30 | 3.73 |
+| Hard | 186800 | 6 | no | 0.14 | 2.97 | 3.56 |
+| Hard | 162795 | 5 | yes | 0.07 | 6.22 | 10.10 |
+| Hard | 168602 | 5 | yes | 0.47 | 4.18 | 5.44 |
+| Hard | 108806 | 6 | yes | 0.21 | 3.19 | 4.79 |
+| Hard | 186800 | 6 | yes | 0.02 | 2.88 | 5.77 |
+| Medium | 162795 | 5 | no | 0.10 | 1.76 | 2.84 |
+| Medium | 168602 | 5 | no | 0.07 | 1.96 | 2.84 |
+| Medium | 108806 | 6 | no | 0.11 | 1.76 | 2.98 |
+| Medium | 186800 | 6 | no | 0.03 | 1.14 | 2.96 |
+| Medium | 162795 | 5 | yes | 0.01 | 2.96 | 4.41 |
+| Medium | 168602 | 5 | yes | 0.01 | 0.16 | 0.70 |
+| Medium | 108806 | 6 | yes | 0.03 | 0.95 | 1.49 |
+| Medium | 186800 | 6 | yes | 0.00 | 0.67 | 4.20 |
+
+In the longest turns, one decision of Hard took 0.4 to 0.7 ms without fog and
+up to 1.2 ms in fog, and one of Medium at most 0.22 ms. On the development
+maps, for two seats, the longest turn of Hard was 6.38 s, at 0.4 ms for each
+decision. The most in 16 consecutive turns was 64 s.
+
+Compare times only from a quiet host: the same games took up to five times as
+long while other builds and tests ran. The work counts do not change.
 
 The plans `planner-v9-capped-vs-uncapped-fixed140.json` and
 `planner-v8-move-capped-vs-uncapped-fixed56.json` measure what the thresholds

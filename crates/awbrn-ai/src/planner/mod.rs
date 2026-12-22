@@ -600,8 +600,8 @@ pub const TURN_WORK_V4: u64 = 2_000;
 /// The work threshold of [`PlannerConfig::V8_MOVE`], in simulated greedy
 /// decisions and reroute screens.
 ///
-/// It keeps the longest turns of maps for five and six seats near 10 seconds
-/// in Wasm, where one decision takes up to 0.5 ms. Games of two seats rarely
+/// It keeps the longest turns of maps for five and six seats below 5 seconds
+/// in Wasm, where one decision takes up to 0.22 ms. Games of two seats rarely
 /// reach it.
 pub const TURN_WORK_V8_MOVE: u64 = 20_000;
 
@@ -609,11 +609,12 @@ pub const TURN_WORK_V8_MOVE: u64 = 20_000;
 /// simulated greedy decisions and reroute screens.
 ///
 /// It keeps the longest turns of maps for five and six seats near 10 seconds
-/// in Wasm, where one decision takes 0.6 ms and up to 1.1 ms.
+/// in Wasm, where one decision of such a turn takes 0.4 to 0.7 ms, and up to
+/// 1.2 ms in fog.
 pub const TURN_WORK_V9: u64 = 8_000;
 
 /// The work threshold of [`PlannerConfig::V9`] in a match of two seats, for
-/// turns near the same time: one decision takes 0.35 ms and up to 0.7 ms.
+/// turns near the same time: one decision of the longest turns takes 0.4 ms.
 pub const DUEL_TURN_WORK_V9: u64 = 16_000;
 
 /// Which generator made a plan.
