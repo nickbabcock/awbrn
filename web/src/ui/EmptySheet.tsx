@@ -9,17 +9,20 @@ import { IconRefresh } from "#/ui/icons.tsx";
 export function EmptySheet({
   action,
   art,
+  description,
   headingLevel = 2,
   title,
 }: {
   action?: ReactNode;
   art?: ReactNode;
+  description?: string;
   headingLevel?: 1 | 2 | 3 | 4;
   title: string;
 }) {
   return (
     <EmptyState
       actions={action}
+      description={description}
       headingLevel={headingLevel}
       icon={art}
       title={title}

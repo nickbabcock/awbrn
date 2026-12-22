@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tansta
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
+import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { coTierListFor } from "#/co_tiers.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
@@ -24,6 +25,7 @@ import {
   lobbySignature,
   STARTING_POLL_INTERVAL_MS,
 } from "#/matches/lobby_poll.ts";
+import { lobbyStatus } from "#/matches/lobby_status.ts";
 import { ordinal } from "#/matches/match_history.ts";
 import { banDraft, seatBans, seatsAlike, type BanDraft } from "#/matches/co_bans.ts";
 import { BanEditor, BanLines } from "#/matches/components/SeatBans.tsx";
@@ -31,7 +33,7 @@ import { TeamKey, TeamShape, TeamTag } from "#/matches/components/Teams.tsx";
 import { CoRow, RuleWell, UnitRow } from "#/matches/components/UnitRules.tsx";
 import { labTiles } from "#/matches/unit_rules.ts";
 import { mutateMatchFn } from "#/matches/matches.functions.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { useActor } from "#/auth/useActor.ts";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
@@ -72,8 +74,9 @@ export function MatchLobbyPage({
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
   // A ranked pairing is canceled when its window closes, and lands here: it
   // owes nothing now, so it is a banner back to Ranked. A canceled lobby was
-  // closed, by a moderator or by its host's ban, and its banner leads back to
-  // Play. The server sends anyone but staff a fixed name in place of its own.
+  // closed, by its host, its last player leaving, a moderator or its host's
+  // ban, and its banner leads back to Play. The server sends anyone but staff
+  // a fixed name in place of its own.
   if (match.phase === "cancelled") {
     return match.pool === null ? (
       <ClosedLobby name={match.name} />
@@ -108,11 +111,13 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const queryClient = useQueryClient();
   const session = useAppSession();
   const actor = useActor();
+  const signInSearch = useSignInSearch();
   const briefId = useId();
   const seatsId = useId();
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [leavingSlot, setLeavingSlot] = useState<number | null>(null);
+  const [isCloseOpen, setIsCloseOpen] = useState(false);
   const [lastChangeAt, setLastChangeAt] = useState(() => Date.now());
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
   const [previewCoId, setPreviewCoId] = useState<number | null>(null);
@@ -148,9 +153,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.browse() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
+        invalidateMatchLists(queryClient),
       ]),
   );
   useEffect(() => {
@@ -175,16 +178,6 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   // The origin is unknown while rendering on the server. Resolving it after
   // mount keeps the row present in the first paint.
   const [origin, setOrigin] = useState("");
-
-  useEffect(() => {
-    setActionError(null);
-    setPendingAction(null);
-    setLeavingSlot(null);
-    // An open ban editor drafted another match's lists; closing it must not
-    // save them here.
-    setBanEdit(null);
-    setLastChangeAt(Date.now());
-  }, [matchId, joinSlug]);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -270,11 +263,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     onSuccess: async (response) => {
       await queryClient.cancelQueries({ queryKey: detailQueryOptions.queryKey });
       queryClient.setQueryData(detailQueryOptions.queryKey, response.match);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: matchKeys.browse() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-      ]);
+      await invalidateMatchLists(queryClient);
     },
   });
 
@@ -369,6 +358,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     (savingIntent?.patch.ready !== undefined &&
       savingIntent.patch.coId === undefined &&
       savingIntent.patch.factionId === undefined);
+  // The server closes a lobby its last player leaves.
+  const isLastSeat = match.participants.filter((entry) => entry.userId !== null).length === 1;
   const isLeaveLocked = pendingAction !== null || seatChanges.isSaving || !isLobby;
 
   /**
@@ -438,11 +429,13 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
       />
     ) : null;
   const firstOpen = openSlots[0];
+  // Whoever an invite brings most likely has no account yet. The form it opens
+  // has Sign in beside it, and both come back here.
   const claimKey = (isDock: boolean) =>
     session === null ? (
       <RouterButton
-        label="Sign in"
-        search={{ mode: undefined }}
+        label={firstOpen === undefined ? "Sign in" : "Create account to join"}
+        search={firstOpen === undefined ? signInSearch : { ...signInSearch, mode: "register" }}
         size="lg"
         to="/auth"
         variant="primary"
@@ -507,7 +500,16 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           <Heading level={1} xstyle={setupStyles.title}>
             {match.name}
           </Heading>
-          {isLobby && actor?.can({ match: ["void"] }) ? <CloseLobbyKey matchId={matchId} /> : null}
+          {!isLobby ? null : isHost ? (
+            <Button
+              isDisabled={isLeaveLocked}
+              isLoading={pendingAction === "close"}
+              label="Close lobby"
+              onClick={() => setIsCloseOpen(true)}
+            />
+          ) : actor?.can({ match: ["void"] }) ? (
+            <CloseLobbyKey matchId={matchId} />
+          ) : null}
         </HStack>
       </header>
 
@@ -634,10 +636,9 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             </Sheet>
           </VStack>
 
-          {/* In a team match a phone shows allies and every seat's bans
-              before the pick, and the host's team keys within reach; with
-              unit settings, what nobody builds and what a Lab unlocks. */}
-          <VStack xstyle={[setupStyles.after, (isTeamMatch || hasUnitRules) && styles.seatsFirst]}>
+          {/* On a phone the seats come before the pick: who is here, the link
+              that brings a friend, and the bans and sides a pick answers to. */}
+          <VStack xstyle={styles.seats}>
             <Sheet aria-labelledby={seatsId}>
               <SheetHead>
                 <HStack xstyle={styles.seatsTitle}>
@@ -822,12 +823,18 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           line={
             <>
               <SeatStamp coId={shownCoId} factionCode={faction?.code ?? null} />
-              {faction ? (
-                <HStack as="span" xstyle={styles.dockArmy}>
-                  <b>{faction.displayName}</b>
-                  {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
-                </HStack>
-              ) : null}
+              <VStack as="span" xstyle={styles.dockText}>
+                {faction ? (
+                  <HStack as="span" xstyle={styles.dockArmy}>
+                    <b>{faction.displayName}</b>
+                    {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
+                  </HStack>
+                ) : null}
+                {/* It changes without the viewer acting, so it is announced. */}
+                <output {...stylex.props(styles.dockStatus)}>
+                  {lobbyStatus(match, currentUserId!)}
+                </output>
+              </VStack>
             </>
           }
         />
@@ -868,7 +875,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
               onClick={() => {
                 const slotIndex = leavingSlot;
                 setLeavingSlot(null);
-                if (slotIndex !== null) void submitAction({ action: "leave", slotIndex }, "leave");
+                if (slotIndex !== null)
+                  void submitAction({ action: "leave", slotIndex, joinSlug }, "leave");
               }}
               variant="destructive"
               xstyle={styles.armed}
@@ -880,10 +888,35 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           if (!isOpen) setLeavingSlot(null);
         }}
         purpose="form"
-        title="Leave this seat?"
+        title={isLastSeat ? "Leave and close the lobby?" : "Leave this seat?"}
       >
         <Text as="p" color="secondary" xstyle={styles.modalBody}>
-          Someone else may take it.
+          {isLastSeat ? "No other player is seated here." : "Someone else may take it."}
+        </Text>
+      </ModalSheet>
+
+      <ModalSheet
+        footer={
+          <>
+            <Button label="Keep it open" onClick={() => setIsCloseOpen(false)} />
+            <Button
+              label="Close lobby"
+              onClick={() => {
+                setIsCloseOpen(false);
+                void submitAction({ action: "close" }, "close");
+              }}
+              variant="destructive"
+              xstyle={styles.armed}
+            />
+          </>
+        }
+        isOpen={isCloseOpen}
+        onOpenChange={setIsCloseOpen}
+        purpose="form"
+        title="Close this lobby?"
+      >
+        <Text as="p" color="secondary" xstyle={styles.modalBody}>
+          Nobody can join or start it after that.
         </Text>
       </ModalSheet>
     </Page>
@@ -1046,7 +1079,7 @@ const styles = stylex.create({
   seatTeams: {
     gridTemplateColumns: "16px 44px minmax(0, 1fr) auto auto",
   },
-  seatsFirst: {
+  seats: {
     order: {
       default: null,
       [pageLayout.phoneMedia]: 1,
@@ -1091,6 +1124,16 @@ const styles = stylex.create({
       default: null,
       [pageLayout.phoneMedia]: "44px",
     },
+  },
+  dockText: {
+    minInlineSize: 0,
+  },
+  dockStatus: {
+    overflow: "hidden",
+    color: colorVars["--color-text-secondary"],
+    fontSize: awbrnVars.text13_5,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   dockArmy: {
     display: "inline-flex",

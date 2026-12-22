@@ -5,10 +5,12 @@ import { Page } from "#/ui/Page.tsx";
 import { sectionForPath } from "#/ui/site_sections.ts";
 
 export function NotFound({
+  description,
   title = "Page not found",
   to = "/",
   label = "Home",
 }: {
+  description?: string;
   title?: string;
   to?: string;
   label?: string;
@@ -17,6 +19,7 @@ export function NotFound({
     <Page width="narrow">
       <EmptySheet
         action={<RouterButton label={label} to={to} variant="ink" />}
+        description={description}
         headingLevel={1}
         title={title}
       />
@@ -28,8 +31,10 @@ export function NotFound({
  * A thing that does not exist ("Match not found") leads to the section it
  * would have been in, since trying again never finds it.
  */
-export function SectionNotFound({ title }: { title: string }) {
+export function SectionNotFound({ description, title }: { description?: string; title: string }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const section = sectionForPath(pathname);
-  return <NotFound label={section?.label} title={title} to={section?.to} />;
+  return (
+    <NotFound description={description} label={section?.label} title={title} to={section?.to} />
+  );
 }

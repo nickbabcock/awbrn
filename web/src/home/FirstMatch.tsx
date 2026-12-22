@@ -32,7 +32,7 @@ import { mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { aiProfileDisplays, DEFAULT_AI_PROFILE_ID } from "#/matches/ai_profiles.ts";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import { defaultMatchClock, type AiProfileId, type MatchBrowseSummary } from "#/matches/schemas.ts";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
@@ -137,11 +137,7 @@ function CpuCard({ map }: { map: MapCatalogEntry }) {
     const factionId = playerFactionFor(revision);
     // Home offers this card until the player has a match, so a stale list
     // would offer a second first match on the way back.
-    const refreshLists = () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.browse() }),
-      ]);
+    const refreshLists = () => invalidateMatchLists(queryClient);
     let matchId: string | null = null;
     try {
       const created = await createMatchFn({
