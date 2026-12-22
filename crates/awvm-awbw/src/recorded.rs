@@ -19,7 +19,7 @@ use awbw_replay::turn_models::{
     MoveAction, PowerAction, RepairedUnit, TargetedPlayer, UnitChange, UnitMap, UnitProperty,
     UpdatedInfo, WeatherCode,
 };
-use awvm::commander::{self, PowerLevel};
+use awvm::commander::{self, AreaStrikePolicy, PowerLevel};
 use awvm::event::Event;
 use awvm::ruleset::{
     AreaStrikeProfile, Domain, KnownReason, MISSILE_SILO_STRIKE, Terrain, UNIT_EXPLOSION,
@@ -71,15 +71,17 @@ impl RecordedAdapter {
         // rejected payload cannot leave the adapter holding a half-applied
         // state: the candidate is simply dropped and `self` never moved.
         let mut next = self.state.clone();
-        let cause = apply_recorded(&mut next, action)?;
+        let mut strikes = Vec::new();
+        let cause = apply_recorded(&mut next, action, &mut strikes)?;
         next.validate()?;
-        let recorded_events = diff_events(
+        let mut recorded_events = diff_events(
             &self.state,
             &next,
             &recorded_paths(action),
             recorded_join(action),
             cause,
         );
+        recorded_events.extend(strikes);
         let post = next.clone();
         Ok(RecordedTransition {
             prior: std::mem::replace(&mut self.state, next),
@@ -126,7 +128,7 @@ impl RecordedAdapter {
     /// The action is applied in place, so an error can leave it half applied:
     /// the adapter must then be dropped or replaced.
     pub fn skip(&mut self, action: &Action) -> Result<(), RecordedAdapterError> {
-        apply_recorded(&mut self.state, action)?;
+        apply_recorded(&mut self.state, action, &mut Vec::new())?;
         self.state.validate()?;
         Ok(())
     }
@@ -261,10 +263,13 @@ pub enum RecordedAdapterError {
     Observation(#[from] ObserveError),
 }
 
-/// Apply one action and retain any elimination cause for derived events.
+/// Apply one action and retain any elimination cause for derived events. Each
+/// area strike the action names goes in `strikes`: where one lands is on the
+/// record, and no difference between two states would show it.
 fn apply_recorded(
     state: &mut State,
     action: &Action,
+    strikes: &mut Vec<Event>,
 ) -> Result<Option<VictoryReason>, RecordedAdapterError> {
     let mut cause = None;
     if let Some(movement) = action.move_action() {
@@ -427,13 +432,14 @@ fn apply_recorded(
                 .get_mut(silo)
                 .ok_or(RecordedAdapterError::OffBoard(silo))?
                 .silo = Some(Silo::Spent);
-            apply_area(
-                state,
+            let center = pos(launch_action.target_x, launch_action.target_y)?;
+            apply_area(state, MISSILE_SILO_STRIKE, center, launch_action.hp, None);
+            strikes.push(area_strike(
+                0,
+                AreaStrikePolicy::UnitHp,
+                center,
                 MISSILE_SILO_STRIKE,
-                pos(launch_action.target_x, launch_action.target_y)?,
-                launch_action.hp,
-                None,
-            );
+            ));
         }
         Action::Load { load_action, .. } => {
             let cargo = targeted_hidden(&load_action.loaded)
@@ -500,10 +506,16 @@ fn apply_recorded(
                     explode_action.hp,
                     Some(exploding),
                 );
+                strikes.push(area_strike(
+                    0,
+                    AreaStrikePolicy::UnitHp,
+                    center,
+                    UNIT_EXPLOSION,
+                ));
             }
             remove_unit(state, exploding)?;
         }
-        Action::Power(power_action) => apply_power(state, power_action)?,
+        Action::Power(power_action) => apply_power(state, power_action, strikes)?,
         Action::Repair { repair_action, .. } => {
             let repairing = targeted_hidden(&repair_action.unit)
                 .ok_or(RecordedAdapterError::Missing("repairing unit"))?;
@@ -821,7 +833,11 @@ fn apply_combat_unit(
     Ok(())
 }
 
-fn apply_power(state: &mut State, action: &PowerAction) -> Result<(), RecordedAdapterError> {
+fn apply_power(
+    state: &mut State,
+    action: &PowerAction,
+    strikes: &mut Vec<Event>,
+) -> Result<(), RecordedAdapterError> {
     let owner = player_id(action.player_id);
     let player = state
         .find_player_mut(&owner)
@@ -878,6 +894,17 @@ fn apply_power(state: &mut State, action: &PowerAction) -> Result<(), RecordedAd
             .as_deref()
             .ok_or(RecordedAdapterError::Missing("immobilizing strike center"))?;
         apply_immobilizing_strike(state, &owner, strike, centers, &replaced)?;
+    }
+    if let Some((area, policies)) = commander::power_area_strikes(commander_kind, level) {
+        for (index, center) in action.missile_coords.iter().flatten().enumerate() {
+            // Each strike of a power is aimed by the next of its policies.
+            let policy = policies
+                .get(index)
+                .copied()
+                .unwrap_or(AreaStrikePolicy::UnitValue);
+            let center = pos(center.x, center.y)?;
+            strikes.push(area_strike(index, policy, center, area));
+        }
     }
     // AWBW omits loaded units from Jess power recipient rows even though
     // Turbo Charge and Overdrive resupply their internal cargo state. The
@@ -1422,6 +1449,22 @@ fn apply_immobilizing_strike(
         unit.action = UnitAction::Immobilized;
     }
     Ok(())
+}
+
+/// The event for one recorded area strike, as the rules engine reports its own.
+fn area_strike(
+    strike: usize,
+    policy: AreaStrikePolicy,
+    center: Pos,
+    area: AreaStrikeProfile,
+) -> Event {
+    Event::AreaStrikeResolved {
+        strike,
+        policy,
+        center,
+        radius: area.radius,
+        damage: area.damage,
+    }
 }
 
 /// Spread one recorded area effect over the units the ruleset says it reaches.

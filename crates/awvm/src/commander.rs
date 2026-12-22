@@ -793,6 +793,34 @@ pub fn power_immobilizing_strike(
         })
 }
 
+/// The area of each strike the commander's `level` power fires, and how each
+/// is aimed, in the order they land. `None` for a power that fires none.
+///
+/// A recorded game names only the strikes' centers.
+pub fn power_area_strikes(
+    commander: CommanderKind,
+    level: PowerLevel,
+) -> Option<(ruleset::AreaStrikeProfile, Vec<AreaStrikePolicy>)> {
+    let activation = power_activation(commander, level, 0).ok().flatten()?;
+    activation
+        .instant_effects
+        .iter()
+        .find_map(|effect| match effect {
+            InstantEffect::FireAreaStrikes {
+                radius,
+                damage,
+                selection_policies,
+                ..
+            } => Some((*radius, *damage, selection_policies.clone())),
+            InstantEffect::FireTargetedAreaStrike { radius, damage, .. }
+            | InstantEffect::FireImmobilizingAreaStrike { radius, damage, .. } => {
+                Some((*radius, *damage, vec![AreaStrikePolicy::UnitValue]))
+            }
+            _ => None,
+        })
+        .map(|(radius, damage, policies)| (ruleset::AreaStrikeProfile { radius, damage }, policies))
+}
+
 /// Return the charge that one power star is worth at the given use count.
 ///
 /// A power meter is drawn in stars, so a renderer needs the value of one

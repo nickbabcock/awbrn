@@ -49,6 +49,23 @@ impl std::io::Write for CountingHasher<'_> {
     }
 }
 
+/// Where each area strike the transition reports landed, and how far it
+/// reached.
+pub fn area_strikes(
+    transition: &awvm_awbw::RecordedTransition,
+) -> Vec<(awvm::semantic::Pos, usize)> {
+    transition
+        .recorded_events()
+        .iter()
+        .filter_map(|event| match event {
+            awvm::event::Event::AreaStrikeResolved { center, radius, .. } => {
+                Some((*center, *radius))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn map_path(file_name: &str) -> PathBuf {
     workspace_path("assets/maps").join(file_name)
 }
