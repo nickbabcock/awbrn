@@ -130,8 +130,10 @@ which for a rejected step is the unchanged current state. A step's
 passing the state the step began in, the state the adapter returned, and the
 events the adapter returned.
 
-An equivalence case runs each side independently through `execute`, then applies
-its declared assertion after every corresponding step:
+An equivalence case runs each side independently through `execute`. Every step
+must be accepted on both sides, because two rejected commands compare equal and
+test nothing. The case's declared assertion applies after every corresponding
+step:
 `equal-observations` compares `observe` on both sides for the case's
 `recipient`; `equal-observations-and-events` additionally compares
 `observe-events`. Empty step arrays compare the initial observations only. The

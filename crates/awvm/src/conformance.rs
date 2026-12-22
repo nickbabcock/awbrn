@@ -418,20 +418,18 @@ impl Run<'_> {
                 "operation":"execute", "ruleset":case["ruleset"], "state":right_pre,
                 "command":right_step["command"], "random":right_step["random"]
             }))?;
-            let left_events = left_result
-                .get("events")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            let right_events = right_result
-                .get("events")
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            if left_result["status"] == "accepted" {
-                left = left_result["state"].clone();
+            let left_events = left_result["events"].clone();
+            let right_events = right_result["events"].clone();
+            // Two refused commands would compare equal and test nothing.
+            for (side, result) in [("left", &left_result), ("right", &right_result)] {
+                if result["status"] != "accepted" {
+                    return Err(
+                        format!("{id}: {side} step {index} was not accepted: {result}").into(),
+                    );
+                }
             }
-            if right_result["status"] == "accepted" {
-                right = right_result["state"].clone();
-            }
+            left = left_result["state"].clone();
+            right = right_result["state"].clone();
             self.equivalence_observations(
                 case,
                 &left,
