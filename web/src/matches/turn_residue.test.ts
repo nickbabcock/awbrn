@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeTurnResidue, isEndTurnAskSettled } from "./turn_residue";
+import { describeTurnResidue, isEndTurnAskSettled, readinessOfTurn } from "./turn_residue";
 
 describe("describeTurnResidue", () => {
   it("keeps unknown readiness separate from an empty turn", () => {
@@ -27,6 +27,24 @@ describe("describeTurnResidue", () => {
     expect(describeTurnResidue({ idleUnits: 0, freeSites: 0 }, true)).toBe(
       "Your CO power is ready. Ending the turn cannot be undone.",
     );
+  });
+});
+
+describe("readinessOfTurn", () => {
+  const drawn = (action: number | undefined) => ({ idleUnits: 0, freeSites: 0, action });
+
+  it("is unknown until the board has drawn the action the turn began with", () => {
+    expect(readinessOfTurn(drawn(4), 7)).toBeUndefined();
+    expect(readinessOfTurn(drawn(6), 7)).toBeUndefined();
+    expect(readinessOfTurn(drawn(7), 7)).toEqual(drawn(7));
+    // The turn goes on: the viewer's own orders leave it known.
+    expect(readinessOfTurn(drawn(9), 7)).toEqual(drawn(9));
+  });
+
+  it("is unknown on a board being read, before one is laid, and before the match has said", () => {
+    expect(readinessOfTurn(drawn(undefined), 7)).toBeUndefined();
+    expect(readinessOfTurn(undefined, 7)).toBeUndefined();
+    expect(readinessOfTurn(drawn(7), null)).toBeUndefined();
   });
 });
 

@@ -246,25 +246,57 @@ fn turn_readiness(
     TurnReadinessChanged {
         idle_units: idle_units as u32,
         free_sites: sites.tiles.len() as u32,
+        action: None,
     }
 }
 
-/// Tell the page what is still in hand, when it changes.
+/// Tell the page what is still in hand, when it changes, and which action of
+/// a live match it is true after.
+///
+/// An action is drawn once its walk and its beats are over. Until then the
+/// page keeps the last action drawn, however the counts change.
 pub(crate) fn emit_turn_readiness(
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     sites: Res<BuildableSites>,
+    feed: Option<Res<feed::LiveFeed>>,
+    lock: Res<ReplayAdvanceLock>,
     mut emitted: ResMut<EmittedTurnReadiness>,
     sink: Option<Res<EventSink<TurnReadinessChanged>>>,
 ) {
     let Some(sink) = sink.as_deref() else {
         return;
     };
-    let readiness = turn_readiness(&unit_selection, &sites);
+    let action = feed
+        .as_deref()
+        .filter(|feed| feed.is_live())
+        .and_then(|feed| {
+            feed.stands_at()
+                .filter(|_| !lock.is_active())
+                .or_else(|| emitted.0.and_then(|told| told.action))
+        });
+    let readiness = TurnReadinessChanged {
+        action,
+        ..turn_readiness(&unit_selection, &sites)
+    };
     if emitted.0 == Some(readiness) {
         return;
     }
     emitted.0 = Some(readiness);
     sink.emit(readiness);
+}
+
+/// A board being read is no longer one the page may end a turn on, nor is it
+/// on coming back until the match is drawn on it again.
+pub(crate) fn withdraw_turn_readiness(
+    mut emitted: ResMut<EmittedTurnReadiness>,
+    sink: Option<Res<EventSink<TurnReadinessChanged>>>,
+) {
+    if let Some(told) = emitted.0.as_mut()
+        && told.action.take().is_some()
+        && let Some(sink) = sink
+    {
+        sink.emit(*told);
+    }
 }
 
 #[derive(SystemParam)]
@@ -1223,7 +1255,8 @@ impl Plugin for PlayPlugin {
                     // board before the steps land, and after a press is
                     // recalled on the board this frame.
                     review::take_review_steps,
-                    cleanup_play_selection.run_if(review::board_review_started),
+                    (cleanup_play_selection, withdraw_turn_readiness)
+                        .run_if(review::board_review_started),
                 )
                     .chain()
                     .in_set(FrameSet::Step)
@@ -1437,6 +1470,172 @@ mod tests {
     use crate::modes::play::test_support::*;
     use awbrn_types::{GraphicalTerrain, PlayerFaction};
     use awvm::semantic::PlayerId;
+    use std::sync::{Arc, Mutex};
+
+    /// A live board of match "a" standing at action 4 with one unit yet to
+    /// act, and what it tells the page.
+    fn live_readiness_board() -> (App, Arc<Mutex<Vec<TurnReadinessChanged>>>) {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 5, 5);
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        idle_infantry(&mut app, Pos::new(1, 1));
+        sync_test_observation(&mut app);
+        let post = observed(&app);
+        let mut feed = LiveFeed::default();
+        feed.play(feed::LiveKey::of("a", &post), 4, post);
+        app.insert_resource(feed);
+        let told = capture::<TurnReadinessChanged>(&mut app);
+        (app, told)
+    }
+
+    fn idle_infantry(app: &mut App, at: Pos) {
+        spawn_unit(
+            app,
+            at,
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(99),
+        );
+    }
+
+    fn observed(app: &App) -> awvm::semantic::Observation {
+        app.world()
+            .resource::<awbrn_bevy::replay::RecipientObservations>()
+            .for_player(&PlayerId::from("0"))
+            .unwrap()
+            .clone()
+    }
+
+    fn offer(app: &mut App, index: u32) {
+        let post = observed(app);
+        app.world_mut().resource_mut::<LiveFeed>().offer(
+            "a",
+            index,
+            awvm::semantic::ObservedTransition {
+                post,
+                events: Vec::new(),
+            },
+        );
+    }
+
+    /// What is in hand, and the action it is told as true after.
+    fn latest(told: &Mutex<Vec<TurnReadinessChanged>>) -> (u32, Option<u32>) {
+        let told = told.lock().unwrap();
+        let last = told.last().expect("the page was told");
+        (last.idle_units, last.action)
+    }
+
+    /// The page is told of an action before the board draws it. While one
+    /// draws the counts go on being told, but as of the last action drawn, so
+    /// a turn cannot be ended on the board the opponent's moves have yet to
+    /// reach.
+    #[test]
+    fn readiness_names_the_last_action_drawn_while_others_wait() {
+        let (mut app, told) = live_readiness_board();
+        app.update();
+        assert_eq!(latest(&told), (1, Some(4)));
+
+        // Action 5 is on the board and its walk is still going; 6 waits.
+        let walk = app.world_mut().spawn_empty().id();
+        offer(&mut app, 5);
+        app.world_mut().resource_mut::<LiveFeed>().next().unwrap();
+        offer(&mut app, 6);
+        app.world_mut()
+            .resource_mut::<ReplayAdvanceLock>()
+            .hold_for_test(walk);
+        idle_infantry(&mut app, Pos::new(3, 3));
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(latest(&told), (2, Some(4)));
+        }
+
+        app.world_mut()
+            .resource_mut::<ReplayAdvanceLock>()
+            .release_for(walk);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(latest(&told), (2, Some(6)));
+    }
+
+    /// A number the host skipped is passed: the board stands at the next one,
+    /// and says so, rather than leaving the page waiting for the one lost.
+    #[test]
+    fn readiness_passes_a_skipped_action() {
+        let (mut app, told) = live_readiness_board();
+        app.update();
+        offer(&mut app, 7);
+        app.update();
+        app.update();
+        assert_eq!(latest(&told), (1, Some(7)));
+    }
+
+    /// A reconnect lays the match again further on: nothing is told as drawn
+    /// between the board asked for and the board laid.
+    #[test]
+    fn readiness_waits_for_the_board_a_reconnect_lays() {
+        let (mut app, told) = live_readiness_board();
+        app.update();
+        app.world_mut().resource_mut::<LiveFeed>().stop();
+        app.update();
+        assert_eq!(latest(&told), (1, None));
+
+        let post = observed(&app);
+        app.world_mut().resource_mut::<LiveFeed>().play(
+            feed::LiveKey::of("a", &post),
+            9,
+            post.clone(),
+        );
+        app.update();
+        assert_eq!(latest(&told), (1, Some(9)));
+    }
+
+    /// A board being read is no board to end a turn on, and is not one again
+    /// until the match stands on it, moves made meanwhile and all. A landing
+    /// plays its moment first.
+    #[test]
+    fn readiness_is_withdrawn_while_the_board_is_read() {
+        use review::{ReviewStep, ask_review};
+
+        let (mut app, told) = live_readiness_board();
+        app.update();
+        ask_review(app.world_mut(), 0, ReviewStep::Enter);
+        app.update();
+        assert_eq!(latest(&told), (1, None));
+        offer(&mut app, 5);
+        app.update();
+        assert_eq!(latest(&told), (1, None));
+
+        let walk = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<ReplayAdvanceLock>()
+            .hold_for_test(walk);
+        ask_review(app.world_mut(), 0, ReviewStep::Exit);
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(latest(&told), (1, None), "the moment read still plays");
+        }
+        app.world_mut()
+            .resource_mut::<ReplayAdvanceLock>()
+            .release_for(walk);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(latest(&told), (1, Some(5)));
+    }
+
+    /// A board of no live match, as the planner's, has no action to name.
+    #[test]
+    fn readiness_off_a_live_match_names_no_action() {
+        let (mut app, told) = live_readiness_board();
+        app.world_mut().remove_resource::<LiveFeed>();
+        app.update();
+        assert_eq!(latest(&told), (1, None));
+    }
 
     /// A board sent again to keep its view, in the very frame a reload
     /// would open: the request is taken as the frame begins, so the game is

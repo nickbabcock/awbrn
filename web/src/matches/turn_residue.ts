@@ -43,6 +43,21 @@ export function describeTurnResidue(
 }
 
 /**
+ * What the board says is left of the turn that began with action
+ * `turnBegan`, or undefined until it has drawn that action. The match moves
+ * on as the host says so, and the board plays each move after: a readiness
+ * from before is of the last turn, with nothing left in it, and End turn
+ * would light over the opponent's moves.
+ */
+export function readinessOfTurn(
+  readiness: TurnReadinessChanged | undefined,
+  turnBegan: number | null,
+): TurnReadinessChanged | undefined {
+  const drawn = readiness?.action;
+  return turnBegan === null || drawn === undefined || drawn < turnBegan ? undefined : readiness;
+}
+
+/**
  * Why the end-turn question is open: something is left to do, the board's
  * chord asked, or the dock's guard held the press (tap_guard.ts).
  */

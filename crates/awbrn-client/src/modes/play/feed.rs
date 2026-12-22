@@ -191,6 +191,20 @@ impl LiveFeed {
         Some(transition)
     }
 
+    /// Whether a live board is in play.
+    pub(crate) fn is_live(&self) -> bool {
+        self.in_play.is_some()
+    }
+
+    /// The action the board in play stands at, or none while it is still to
+    /// be given back from being read.
+    pub(crate) fn stands_at(&self) -> Option<u32> {
+        self.in_play
+            .as_ref()
+            .filter(|_| self.given_back.is_none())
+            .map(|in_play| in_play.at)
+    }
+
     /// How many moves the board in play will take now, one after another.
     pub(crate) fn ready(&self) -> usize {
         usize::from(self.given_back.is_some()) + self.held_for_play()

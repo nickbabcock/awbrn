@@ -63,6 +63,7 @@ export const pageSlice = shallowSlice((state: MatchSessionState) => ({
   reviewError: state.reviewError,
   socket: state.socket,
   spectatorFogActive: state.spectatorFogActive,
+  turnBegan: state.turnBegan,
   viewerSlot: state.viewerSlot,
 }));
 

@@ -252,6 +252,11 @@ export interface MatchSessionState {
   boardLoad: BoardLoad;
   boardAsk: BoardAsk;
   activeSlot: number | null;
+  /**
+   * The action that began the turn the match is on, or null before a board:
+   * the board has yet to draw the turn while it stands at an earlier one.
+   */
+  turnBegan: number | null;
   clock: MatchClockMessage | null;
   /**
    * How the match ended, once it has. Held rather than acted on: the result
@@ -322,6 +327,7 @@ export function createInitialSession(): MatchSessionState {
     boardLoad: BOARD_WAITING,
     boardAsk: NO_BOARD_ASKED,
     activeSlot: null,
+    turnBegan: null,
     clock: null,
     results: null,
     isResultOpen: false,
@@ -789,6 +795,7 @@ function liveAction(
   const isTurnPassing =
     state.livePost !== null &&
     (message.activePlayerSlot !== state.activeSlot || day !== state.livePost.turn.day);
+  const turnBegan = isTurnPassing || state.livePost === null ? index : state.turnBegan;
   let { review } = state;
   const sayings: SessionEffect[] = [];
   if (review.phase !== "live" && isTurnPassing) {
@@ -811,6 +818,7 @@ function liveAction(
     state: {
       ...state,
       activeSlot: message.activePlayerSlot,
+      turnBegan,
       outline,
       outlineStatus,
       seen,
@@ -1012,6 +1020,7 @@ export function reduceSession(state: MatchSessionState, event: SessionEvent): Se
         boardLoad: state.boardLoad.status === "failed" ? { status: "reloading" } : state.boardLoad,
         initialBoard: event,
         activeSlot: event.gameState?.activePlayerSlot ?? null,
+        turnBegan: event.gameState?.latestIndex ?? null,
         livePost: opening,
         liveIndex: event.gameState?.latestIndex ?? null,
         falls: opening ? recordFalls(state.falls, opening, true) : state.falls,
