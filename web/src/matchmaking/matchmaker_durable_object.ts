@@ -126,6 +126,7 @@ export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
     }
     return total;
   }
+
   private async serialized<T>(operation: () => Promise<T>): Promise<T> {
     const previous = this.tail;
     let release!: () => void;
