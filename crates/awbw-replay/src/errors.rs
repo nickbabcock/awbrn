@@ -45,6 +45,18 @@ pub enum ReplayErrorKind {
     },
 }
 
+impl ReplayError {
+    /// Say where in the archive the error is, when it does not say already.
+    pub(crate) fn with_context(mut self, place: DeserializationContext) -> Self {
+        if let ReplayErrorKind::Php { context, .. } | ReplayErrorKind::InvalidTurnData { context } =
+            &mut self.kind
+        {
+            context.get_or_insert(place);
+        }
+        self
+    }
+}
+
 impl std::error::Error for ReplayError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.kind {

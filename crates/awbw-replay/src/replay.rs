@@ -190,11 +190,9 @@ pub struct ReplayEntries<T, R> {
 }
 
 impl<T, R: BufRead> ReplayEntries<T, R> {
-    /// Read the next PHP record from the gzip stream.
-    pub fn next_entry<'a>(
-        &mut self,
-        sink: &'a mut Vec<u8>,
-    ) -> Result<Option<ReplayEntry<'a, T>>, errors::ReplayError> {
+    /// Move to the next PHP record, and return false when there are no more.
+    /// Record boundaries can differ from gzip member boundaries.
+    fn has_next(&mut self) -> Result<bool, errors::ReplayError> {
         loop {
             while self
                 .data
@@ -207,7 +205,7 @@ impl<T, R: BufRead> ReplayEntries<T, R> {
                 break;
             }
             if self.reader.fill_buf()?.is_empty() {
-                return Ok(None);
+                return Ok(false);
             }
 
             let reader = flate2::bufread::MultiGzDecoder::new(&mut self.reader);
@@ -224,55 +222,37 @@ impl<T, R: BufRead> ReplayEntries<T, R> {
             }
             self.position = 0;
         }
+        Ok(true)
+    }
+}
 
-        // PHP record boundaries can differ from gzip member boundaries.
-        let data = &self.data[self.position..];
-        let php_data = if data.starts_with(b"p:") {
-            TurnContent::from_slice(data)
-                .ok_or(ReplayError {
-                    kind: ReplayErrorKind::InvalidTurnData { context: None },
-                })?
-                .data
-        } else {
-            data
-        };
-        let mut deser = phpserz::PhpDeserializer::new(php_data);
-        serde::de::IgnoredAny::deserialize(&mut deser)?;
-        let len = data.len() - php_data.len() + deser.into_parser().position();
-        sink.clear();
-        sink.extend_from_slice(&data[..len]);
+impl<R: BufRead> ReplayEntries<GameKind, R> {
+    /// Read the next game with `read`, which must read one whole PHP value.
+    /// The game comes with the bytes it was read from.
+    pub fn next_game<T>(
+        &mut self,
+        read: impl FnOnce(&mut phpserz::PhpDeserializer<'_>) -> Result<T, errors::ReplayError>,
+    ) -> Result<Option<(T, &[u8])>, errors::ReplayError> {
+        if !self.has_next()? {
+            return Ok(None);
+        }
+        let mut deser = phpserz::PhpDeserializer::new(&self.data[self.position..]);
+        let game = read(&mut deser)?;
+        let start = self.position;
+        self.position += deser.into_parser().position();
+        Ok(Some((game, &self.data[start..self.position])))
+    }
+}
+
+impl<R: BufRead> ReplayEntries<TurnKind, R> {
+    /// Read the next turn.
+    pub fn next_turn(&mut self) -> Result<Option<TurnContent<'_>>, errors::ReplayError> {
+        if !self.has_next()? {
+            return Ok(None);
+        }
+        let (turn, len) = TurnContent::read(&self.data[self.position..])?;
         self.position += len;
-
-        Ok(Some(ReplayEntry {
-            data: sink,
-            marker: std::marker::PhantomData,
-        }))
-    }
-}
-
-#[derive(Debug)]
-pub struct ReplayEntry<'a, T> {
-    data: &'a [u8],
-    marker: std::marker::PhantomData<T>,
-}
-
-impl<'a, T> ReplayEntry<'a, T> {
-    pub fn data(&self) -> &'a [u8] {
-        self.data
-    }
-}
-
-impl<'a> ReplayEntry<'a, GameKind> {
-    pub fn deserializer(&self) -> phpserz::PhpDeserializer<'a> {
-        phpserz::PhpDeserializer::new(self.data())
-    }
-}
-
-impl<'a> ReplayEntry<'a, TurnKind> {
-    pub fn parse(&self) -> Result<TurnContent<'a>, errors::ReplayError> {
-        TurnContent::from_slice(self.data).ok_or(ReplayError {
-            kind: ReplayErrorKind::InvalidTurnData { context: None },
-        })
+        Ok(Some(turn))
     }
 }
 
@@ -297,7 +277,6 @@ impl ReplayParser {
         let mut games = Vec::new();
         let mut turns = Vec::new();
         let mut turn_starts = Vec::new();
-        let mut buf = Vec::new();
 
         for (file_entry_index, file_entry) in file.iter().enumerate() {
             let reader = std::io::BufReader::new(file_entry.get_reader()?);
@@ -305,61 +284,37 @@ impl ReplayParser {
             match ReplayEntriesKind::classify(reader)? {
                 ReplayEntriesKind::Game(mut entries) => {
                     let mut game_index = 0;
-                    while let Some(entry) = entries.next_entry(&mut buf)? {
-                        let mut deser = entry.deserializer();
-                        let game = if self.debug {
-                            let mut track = serde_path_to_error::Track::new();
-                            let path_deser =
-                                serde_path_to_error::Deserializer::new(&mut deser, &mut track);
-                            AwbwGame::deserialize(path_deser).map_err(|error| ReplayError {
-                                kind: ReplayErrorKind::Php {
-                                    error,
-                                    path: Some(track.path()),
-                                    context: Some(errors::DeserializationContext {
-                                        file_entry_index,
-                                        entry_kind: errors::EntryKind::Game { game_index },
-                                    }),
-                                },
-                            })?
-                        } else {
-                            AwbwGame::deserialize(&mut deser).map_err(|error| ReplayError {
-                                kind: ReplayErrorKind::Php {
-                                    error,
-                                    path: None,
-                                    context: Some(errors::DeserializationContext {
-                                        file_entry_index,
-                                        entry_kind: errors::EntryKind::Game { game_index },
-                                    }),
-                                },
-                            })?
-                        };
-
+                    while let Some((game, _)) = entries
+                        .next_game(|deser| self.parse_game(deser))
+                        .map_err(|error| {
+                            error.with_context(errors::DeserializationContext {
+                                file_entry_index,
+                                entry_kind: errors::EntryKind::Game { game_index },
+                            })
+                        })?
+                    {
                         games.push(game);
                         game_index += 1;
                     }
                 }
                 ReplayEntriesKind::Turn(mut entries) => {
                     let mut turn_index = 0;
-                    while let Some(entry) = entries.next_entry(&mut buf)? {
-                        let turn = entry.parse().map_err(|_| ReplayError {
-                            kind: ReplayErrorKind::InvalidTurnData {
-                                context: Some(errors::DeserializationContext {
-                                    file_entry_index,
-                                    entry_kind: errors::EntryKind::Turn {
-                                        turn_index,
-                                        player_id: 0,
-                                        day: 0,
-                                        action_index: None,
-                                    },
-                                }),
+                    while let Some(turn) = entries.next_turn().map_err(|error| {
+                        error.with_context(errors::DeserializationContext {
+                            file_entry_index,
+                            entry_kind: errors::EntryKind::Turn {
+                                turn_index,
+                                player_id: 0,
+                                day: 0,
+                                action_index: None,
                             },
-                        })?;
-
+                        })
+                    })? {
                         let player_id = turn.player_id();
                         let day = turn.day();
                         turn_starts.push(turns.len());
 
-                        for element in turn.actions()? {
+                        for element in turn.actions() {
                             let action = self.parse_action(
                                 &element,
                                 errors::DeserializationContext {
@@ -384,6 +339,24 @@ impl ReplayParser {
             games,
             turns,
             turn_starts,
+        })
+    }
+
+    fn parse_game(
+        &self,
+        deser: &mut phpserz::PhpDeserializer<'_>,
+    ) -> Result<AwbwGame, ReplayError> {
+        if !self.debug {
+            return Ok(AwbwGame::deserialize(deser)?);
+        }
+        let mut track = serde_path_to_error::Track::new();
+        let path_deser = serde_path_to_error::Deserializer::new(deser, &mut track);
+        AwbwGame::deserialize(path_deser).map_err(|error| ReplayError {
+            kind: ReplayErrorKind::Php {
+                error,
+                path: Some(track.path()),
+                context: None,
+            },
         })
     }
 
@@ -419,11 +392,59 @@ impl ReplayParser {
 pub struct TurnContent<'a> {
     player_id: u32,
     day: u32,
-    data: &'a [u8],
+    actions: Vec<&'a [u8]>,
 }
 
 impl<'a> TurnContent<'a> {
-    fn from_slice(data: &'a [u8]) -> Option<Self> {
+    /// Read the turn at the start of `data`, with its length.
+    fn read(data: &'a [u8]) -> Result<(Self, usize), ReplayError> {
+        let invalid = || ReplayError {
+            kind: ReplayErrorKind::InvalidTurnData { context: None },
+        };
+        let (player_id, day, content) = Self::read_header(data).ok_or_else(invalid)?;
+
+        // The content is an array of the player and the day again, and the
+        // array of the actions, each of them a string.
+        let mut parser = PhpParser::new(content);
+        let expect = |parser: &mut PhpParser<'a>, token| {
+            if parser.read_token()? == token {
+                Ok(())
+            } else {
+                Err(invalid())
+            }
+        };
+        expect(&mut parser, PhpToken::Array { elements: 3 })?;
+        for index in 0..2 {
+            expect(&mut parser, PhpToken::Integer(index))?;
+            let PhpToken::Integer(_) = parser.read_token()? else {
+                return Err(invalid());
+            };
+        }
+        expect(&mut parser, PhpToken::Integer(2))?;
+        let PhpToken::Array { elements } = parser.read_token()? else {
+            return Err(invalid());
+        };
+        let mut actions = Vec::new();
+        for index in 0..elements {
+            expect(&mut parser, PhpToken::Integer(index.into()))?;
+            let PhpToken::String(action) = parser.read_token()? else {
+                return Err(invalid());
+            };
+            actions.push(action.as_bytes());
+        }
+        expect(&mut parser, PhpToken::End)?;
+        expect(&mut parser, PhpToken::End)?;
+
+        let turn = TurnContent {
+            player_id,
+            day,
+            actions,
+        };
+        Ok((turn, data.len() - content.len() + parser.position()))
+    }
+
+    /// Read the player and the day before a turn's content.
+    fn read_header(data: &[u8]) -> Option<(u32, u32, &[u8])> {
         let (player_kind, data) = data.split_first_chunk::<2>()?;
         if player_kind != b"p:" {
             return None;
@@ -445,15 +466,7 @@ impl<'a> TurnContent<'a> {
             return None;
         }
 
-        Some(TurnContent {
-            player_id,
-            day: day as u32,
-            data,
-        })
-    }
-
-    pub fn data(&self) -> &[u8] {
-        self.data
+        Some((player_id, day as u32, data))
     }
 
     pub fn player_id(&self) -> u32 {
@@ -464,12 +477,8 @@ impl<'a> TurnContent<'a> {
         self.day
     }
 
-    pub fn actions(&'a self) -> Result<impl Iterator<Item = ActionData<'a>>, errors::ReplayError> {
-        let mut deser = phpserz::PhpDeserializer::new(self.data());
-        let (_, _, action_data): (serde::de::IgnoredAny, serde::de::IgnoredAny, Vec<&'a [u8]>) =
-            Deserialize::deserialize(&mut deser)?;
-
-        Ok(action_data.into_iter().map(|data| ActionData { data }))
+    pub fn actions(&self) -> impl Iterator<Item = ActionData<'a>> {
+        self.actions.iter().map(|data| ActionData { data })
     }
 }
 
@@ -503,6 +512,17 @@ mod tests {
         data
     }
 
+    /// The bytes of the next game record.
+    fn next_game<'a>(
+        entries: &'a mut ReplayEntries<GameKind, &[u8]>,
+    ) -> Result<Option<&'a [u8]>, ReplayError> {
+        let record = entries.next_game(|deser| {
+            serde::de::IgnoredAny::deserialize(deser)?;
+            Ok(())
+        })?;
+        Ok(record.map(|((), data)| data))
+    }
+
     #[test]
     fn packed_gzip_members_yield_all_game_records() {
         let first = b"O:4:\"Game\":1:{s:3:\"day\";i:1;}";
@@ -515,14 +535,10 @@ mod tests {
         else {
             panic!("expected game records");
         };
-        let mut sink = Vec::new();
         for expected in [first, second, third] {
-            assert_eq!(
-                entries.next_entry(&mut sink).unwrap().unwrap().data(),
-                expected
-            );
+            assert_eq!(next_game(&mut entries).unwrap().unwrap(), expected);
         }
-        assert!(entries.next_entry(&mut sink).unwrap().is_none());
+        assert!(next_game(&mut entries).unwrap().is_none());
     }
 
     #[test]
@@ -537,19 +553,13 @@ mod tests {
         else {
             panic!("expected turn records");
         };
-        let mut sink = Vec::new();
         for (player, day, action) in [(1, 1, b"p:2;".as_slice()), (2, 1, b"bb"), (1, 2, b"cc")] {
-            let entry = entries.next_entry(&mut sink).unwrap().unwrap();
-            let turn = entry.parse().unwrap();
+            let turn = entries.next_turn().unwrap().unwrap();
             assert_eq!((turn.player_id(), turn.day()), (player, day));
-            let actions = turn
-                .actions()
-                .unwrap()
-                .map(|action| action.data)
-                .collect::<Vec<_>>();
+            let actions = turn.actions().map(|action| action.data).collect::<Vec<_>>();
             assert_eq!(actions, [action]);
         }
-        assert!(entries.next_entry(&mut sink).unwrap().is_none());
+        assert!(entries.next_turn().unwrap().is_none());
     }
 
     #[test]
@@ -564,15 +574,14 @@ mod tests {
             else {
                 panic!("expected game records");
             };
-            let mut sink = Vec::new();
             for expected in [first.as_slice(), second.as_slice()] {
                 assert_eq!(
-                    entries.next_entry(&mut sink).unwrap().unwrap().data(),
+                    next_game(&mut entries).unwrap().unwrap(),
                     expected,
                     "gzip member boundary at {split}"
                 );
             }
-            assert!(entries.next_entry(&mut sink).unwrap().is_none());
+            assert!(next_game(&mut entries).unwrap().is_none());
         }
     }
 
@@ -588,15 +597,15 @@ mod tests {
             else {
                 panic!("expected turn records");
             };
-            let mut sink = Vec::new();
-            for expected in [first.as_slice(), second.as_slice()] {
+            for expected in [(1, b"p:2;".as_slice()), (2, b"bb")] {
+                let turn = entries.next_turn().unwrap().unwrap();
                 assert_eq!(
-                    entries.next_entry(&mut sink).unwrap().unwrap().data(),
+                    (turn.player_id(), turn.actions[0]),
                     expected,
                     "gzip member boundary at {split}"
                 );
             }
-            assert!(entries.next_entry(&mut sink).unwrap().is_none());
+            assert!(entries.next_turn().unwrap().is_none());
         }
     }
 
@@ -610,12 +619,8 @@ mod tests {
         else {
             panic!("expected game records");
         };
-        let mut sink = Vec::new();
-        assert_eq!(
-            entries.next_entry(&mut sink).unwrap().unwrap().data(),
-            first
-        );
-        entries.next_entry(&mut sink).unwrap_err();
+        assert_eq!(next_game(&mut entries).unwrap().unwrap(), first);
+        next_game(&mut entries).unwrap_err();
     }
 
     fn padded_game_stream(size: usize) -> Vec<u8> {
@@ -641,13 +646,12 @@ mod tests {
             else {
                 panic!("expected game records");
             };
-            let mut sink = Vec::new();
             assert_eq!(
-                entries.next_entry(&mut sink).unwrap().unwrap().data(),
+                next_game(&mut entries).unwrap().unwrap(),
                 b"O:4:\"Game\":1:{s:3:\"day\";i:1;}"
             );
             assert_eq!(entries.data.len(), size);
-            assert!(entries.next_entry(&mut sink).unwrap().is_none());
+            assert!(next_game(&mut entries).unwrap().is_none());
         }
     }
 
@@ -659,7 +663,7 @@ mod tests {
         else {
             panic!("expected game records");
         };
-        let error = entries.next_entry(&mut Vec::new()).unwrap_err();
+        let error = next_game(&mut entries).unwrap_err();
         let ReplayErrorKind::Io(error) = error.kind else {
             panic!("expected an IO error");
         };
@@ -699,20 +703,18 @@ mod tests {
     #[test]
     fn test_turn_header() {
         let data = b"p:3189812;d:11;a:HELLO_WORLD";
-        let header = TurnContent::from_slice(data).unwrap();
-        assert_eq!(header.player_id, 3189812);
-        assert_eq!(header.day, 11);
-        assert_eq!(header.data, b"HELLO_WORLD");
+        let header = TurnContent::read_header(data).unwrap();
+        assert_eq!(header, (3189812, 11, b"HELLO_WORLD".as_slice()));
     }
 
     #[test]
     fn test_turn_actions_with_multiple_entries() {
         let data =
             b"p:3189394;d:1;a:a:3:{i:0;i:3189394;i:1;i:1;i:2;a:3:{i:0;s:2:\"aa\";i:1;s:2:\"bb\";i:2;s:2:\"cc\";}}";
-        let turn = TurnContent::from_slice(data).unwrap();
+        let (turn, len) = TurnContent::read(data).unwrap();
+        assert_eq!(len, data.len());
         let actions = turn
             .actions()
-            .unwrap()
             .map(|action| action.data().to_vec())
             .collect::<Vec<_>>();
 
@@ -720,5 +722,82 @@ mod tests {
             actions,
             vec![b"aa".to_vec(), b"bb".to_vec(), b"cc".to_vec()]
         );
+    }
+
+    #[test]
+    fn turn_content_of_another_shape_is_refused() {
+        for content in [
+            b"a:2:{i:0;i:1;i:1;i:1;}".as_slice(),
+            b"a:3:{i:0;i:1;i:1;a:0:{}i:2;a:0:{}}",
+            b"a:3:{i:0;i:1;i:2;i:1;i:1;a:0:{}}",
+            b"a:3:{i:0;i:1;i:1;i:1;i:2;i:3;}",
+            b"a:3:{i:0;i:1;i:1;i:1;i:2;a:1:{i:0;i:1;}}",
+            b"a:3:{i:0;i:1;i:1;i:1;i:2;a:1:{i:1;s:2:\"aa\";}}",
+            b"a:3:{i:0;i:1;i:1;i:1;i:2;a:0:{i:0;s:2:\"aa\";}}",
+        ] {
+            let data = [b"p:1;d:1;a:".as_slice(), content].concat();
+            let error = TurnContent::read(&data).unwrap_err();
+            assert!(
+                matches!(error.kind, ReplayErrorKind::InvalidTurnData { .. }),
+                "{error}"
+            );
+        }
+    }
+
+    /// A zip of `contents`, deflated.
+    fn zip(contents: &[u8]) -> Vec<u8> {
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(contents).unwrap();
+        let deflated = encoder.finish().unwrap();
+        let mut crc = flate2::Crc::new();
+        crc.update(contents);
+
+        // The version, flags, method, time, checksum and sizes of the one
+        // file, which has a name of one byte.
+        let mut header = vec![20, 0, 0, 0, 8, 0, 0, 0, 0, 0];
+        header.extend_from_slice(&crc.sum().to_le_bytes());
+        header.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+        header.extend_from_slice(&(contents.len() as u32).to_le_bytes());
+        header.extend_from_slice(&[1, 0, 0, 0]);
+
+        let mut data = [b"PK\x03\x04", header.as_slice(), b"a", &deflated].concat();
+        let directory = data.len() as u32;
+        data.extend_from_slice(b"PK\x01\x02\x14\0");
+        data.extend_from_slice(&header);
+        data.extend_from_slice(&[0; 14]);
+        data.push(b'a');
+        let len = data.len() as u32 - directory;
+        data.extend_from_slice(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+        data.extend_from_slice(&len.to_le_bytes());
+        data.extend_from_slice(&directory.to_le_bytes());
+        data.extend_from_slice(&[0, 0]);
+        data
+    }
+
+    /// The error of a record that cannot be read names the record.
+    #[test]
+    fn a_record_that_cannot_be_read_is_named() {
+        let turn = b"p:1;d:1;a:a:3:{i:0;i:1;i:1;i:1;i:2;a:0:{}}";
+        for (records, words) in [
+            (b"O:4:\"Game\":1:{".to_vec(), "PHP error at file[0] game[0]"),
+            (
+                [turn.as_slice(), b"\np:1;d:2;a:a:2:{}"].concat(),
+                "Invalid turn data at file[0] turn[1]",
+            ),
+            (
+                [turn.as_slice(), b"\np:1;d:2;a:a:3:{i:0;"].concat(),
+                "PHP error at file[0] turn[1]",
+            ),
+        ] {
+            for debug in [false, true] {
+                let error = ReplayParser::new()
+                    .with_debug(debug)
+                    .parse(&zip(&gzip_members(&[&records])))
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.starts_with(words), "{error}");
+            }
+        }
     }
 }
