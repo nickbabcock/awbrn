@@ -4,7 +4,7 @@ expression: render_scene(&mut app)
 ---
 camera at=(0,0,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
-layout textures/ui.png 241x439 frames=86
+layout textures/ui.png 241x457 frames=93
 layout textures/units.png 1598x2338 frames=5760
 layout textures/units_spent.png 1598x206 frames=512
 drawn=809

@@ -4,7 +4,7 @@ expression: render_scene(&mut app)
 ---
 camera at=(0,0,0) scale=0.25 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
-layout textures/ui.png 241x439 frames=86
+layout textures/ui.png 241x457 frames=93
 layout textures/units.png 1598x2338 frames=5760
 drawn=233
 BoardFrame | blank rgba(0.1569,0.2392,0.4706,1) size=(161,0.75) alpha=Opaque shown at=(0,72.125,-2)

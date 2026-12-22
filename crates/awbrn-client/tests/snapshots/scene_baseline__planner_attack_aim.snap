@@ -4,7 +4,7 @@ expression: render_scene(&mut app)
 ---
 camera at=(0,28,0) scale=0.5 scaling=WindowSize clear=#0A1128
 layout textures/tiles.png 1024x1024 frames=2048
-layout textures/ui.png 241x439 frames=86
+layout textures/ui.png 241x457 frames=93
 layout textures/units.png 1598x2338 frames=5760
 drawn=1524
 AttackTargetHighlight | blank rgba(1,0.68,0.7,0.95) size=(16,1) shown at=(-160,175.5,5.011)

@@ -886,7 +886,9 @@ fn run_ui() -> Result<()> {
         .collect();
     // Frames added since the sheet was packed go in rows beneath it, so
     // every frame already on it keeps its place and its index.
-    let appended = collect_power_select_sprites(&effects_root.join("PowerSelect"))?;
+    let mut appended = collect_power_select_sprites(&effects_root.join("PowerSelect"))?;
+    appended.extend(count_sign_sprites());
+    appended.extend(blast_sprites());
     let (atlas_width, atlas_height) =
         append_ui_rows(&appended, atlas_width, atlas_height, &mut placements);
     sprites.extend(appended);
@@ -1186,6 +1188,85 @@ fn hit_spark_sprites() -> Vec<UiSprite> {
                 width: SIZE,
                 height: SIZE,
             }
+        })
+        .collect()
+}
+
+/// The signs a change of HP is written with, in the inks and on the grid of
+/// the HP digits they stand before.
+const COUNT_SIGNS: [(&str, [&str; 7]); 2] = [
+    (
+        "Minus",
+        [
+            "........", "........", ".kkkkkk.", ".kwwwwk.", ".kkkkkk.", "........", "........",
+        ],
+    ),
+    (
+        "Plus",
+        [
+            "..kkkk..", "..kwwk..", "kkkwwkkk", "kwwwwwwk", "kkkwwkkk", "..kwwk..", "..kkkk..",
+        ],
+    ),
+];
+
+fn count_sign_sprites() -> Vec<UiSprite> {
+    COUNT_SIGNS
+        .iter()
+        .map(|(name, rows)| {
+            let (width, height) = (rows[0].len() as u32, rows.len() as u32);
+            let mut image = RgbaImage::new(width, height);
+            for (y, row) in rows.iter().enumerate() {
+                for (x, texel) in row.bytes().enumerate() {
+                    let color = match texel {
+                        b'w' => [253, 251, 253, 255],
+                        b'k' => [3, 2, 4, 255],
+                        _ => continue,
+                    };
+                    image.put_pixel(x as u32, y as u32, image::Rgba(color));
+                }
+            }
+            UiSprite {
+                name: format!("Effects/{name}.png"),
+                image,
+                width,
+                height,
+            }
+        })
+        .collect()
+}
+
+/// How a tile an area strike reaches burns out, a frame at a time: the share
+/// of its texels, in sixteenths, that burn white, yellow and orange. The rest
+/// are clear.
+const BLAST_FRAMES: [[u32; 3]; 5] = [[12, 4, 0], [3, 10, 3], [0, 5, 8], [0, 1, 7], [0, 0, 3]];
+
+/// The order the texels of each square of four go out in, last to first, so
+/// the fire thins evenly and a tile's edge meets the next one's.
+const BLAST_ORDER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// The fire an area strike leaves on each tile it reaches. The source tool
+/// has none, so it is drawn here in the spark's inks.
+fn blast_sprites() -> Vec<UiSprite> {
+    const SIZE: u32 = 16;
+    BLAST_FRAMES
+        .iter()
+        .enumerate()
+        .map(|(frame, &[white, yellow, orange])| UiSprite {
+            name: format!("Effects/Blast-{frame}.png"),
+            image: RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+                let order = BLAST_ORDER[(y % 4) as usize][(x % 4) as usize];
+                image::Rgba(if order < white {
+                    [255, 255, 255, 255]
+                } else if order < white + yellow {
+                    [255, 236, 112, 255]
+                } else if order < white + yellow + orange {
+                    [248, 160, 48, 255]
+                } else {
+                    [0, 0, 0, 0]
+                })
+            }),
+            width: SIZE,
+            height: SIZE,
         })
         .collect()
 }
@@ -2940,6 +3021,34 @@ mod tests {
             ui_frame_variant("Effects/Explosion-Land-9.png"),
             "EffectsExplosionLand9"
         );
+    }
+
+    /// The signs stand in a row with the HP digits, so they are cut to the
+    /// digits' size, and only in the inks the palette names.
+    #[test]
+    fn count_signs_are_on_the_digits_grid() {
+        for (_, rows) in COUNT_SIGNS {
+            for row in rows {
+                assert_eq!(row.len(), 8, "{row}");
+                assert!(row.bytes().all(|texel| b".wk".contains(&texel)));
+            }
+        }
+        let sprites = count_sign_sprites();
+        assert_eq!(ui_frame_variant(&sprites[0].name), "EffectsMinus");
+        assert_eq!(ui_frame_variant(&sprites[1].name), "EffectsPlus");
+    }
+
+    /// A struck tile starts covered and only ever thins, so the wave reads as
+    /// a fire going out and not as a flicker.
+    #[test]
+    fn a_blast_starts_whole_and_burns_out() {
+        let burning: Vec<usize> = blast_sprites()
+            .iter()
+            .map(|sprite| sprite.image.pixels().filter(|texel| texel[3] > 0).count())
+            .collect();
+        assert_eq!(burning[0], 16 * 16);
+        assert!(burning.is_sorted_by(|a, b| a >= b), "{burning:?}");
+        assert!(burning.last().is_some_and(|left| *left < 16 * 16 / 4));
     }
 
     /// A flattened frame keeps its art and loses only its background.
