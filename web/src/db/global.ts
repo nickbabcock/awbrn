@@ -10,7 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import { aiProfileIds, matchOutcomes } from "#/matches/schemas.ts";
+import { matchOutcomes } from "#/matches/schemas.ts";
 import { rankedPools } from "#/matches/schemas.ts";
 import { pairingStatuses } from "#/matches/schemas.ts";
 import type {
@@ -165,9 +165,6 @@ export const matches = sqliteTable(
     index("matches_ranked_active_idx")
       .on(t.pool, t.phase)
       .where(sql`${t.pool} is not null`),
-    index("matches_active_turn_idx")
-      .on(t.activeSlotIndex)
-      .where(sql`${t.phase} = 'active' and ${t.activeSlotIndex} is not null`),
     check(
       "matches_ranked_identity_complete",
       sql`(${t.pool} is null and ${t.season} is null) or (${t.pool} is not null and ${t.season} is not null)`,
@@ -200,7 +197,8 @@ export const matchParticipants = sqliteTable(
      *
      * A versioned engine profile id and not a difficulty word, so a finished
      * match records which opponent it was against even after the tier that
-     * offered it is retuned.
+     * offered it is retuned. Which ids there are is checked where a request
+     * is read and not here: a new version would otherwise rebuild the table.
      */
     aiProfileId: text("aiProfileId").$type<AiProfileId>(),
     slotIndex: integer("slotIndex").notNull(),
@@ -212,8 +210,6 @@ export const matchParticipants = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.matchId, t.slotIndex] }),
-    index("match_participants_match_idx").on(t.matchId),
-    index("match_participants_match_user_idx").on(t.matchId, t.userId),
     // Holdings are handed out by army at setup, so a shared army would give
     // one seat everything and the other nothing.
     uniqueIndex("match_participants_army_unique").on(t.matchId, t.factionId),
@@ -221,10 +217,6 @@ export const matchParticipants = sqliteTable(
     check(
       "match_participants_one_occupant",
       sql`(${t.userId} is null) <> (${t.aiProfileId} is null)`,
-    ),
-    check(
-      "match_participants_ai_vocabulary",
-      sql`${t.aiProfileId} is null or ${t.aiProfileId} in (${sqlLiterals(aiProfileIds)})`,
     ),
   ],
 );
@@ -274,9 +266,6 @@ export const matchResults = sqliteTable(
     index("match_results_unrated_idx")
       .on(t.pool, t.recordedAt)
       .where(sql`${t.pool} is not null and ${t.ratedAt} is null`),
-    index("match_results_pool_idx")
-      .on(t.pool, t.recordedAt)
-      .where(sql`${t.pool} is not null`),
     check(
       "match_results_placement_matches_outcome",
       // SQLite stores fractional values as REAL. Reject them before checking rank.
@@ -284,10 +273,6 @@ export const matchResults = sqliteTable(
     ),
     check("match_results_outcome_vocabulary", sql`${t.outcome} in (${sqlLiterals(matchOutcomes)})`),
     check("match_results_one_occupant", sql`(${t.userId} is null) <> (${t.aiProfileId} is null)`),
-    check(
-      "match_results_ai_vocabulary",
-      sql`${t.aiProfileId} is null or ${t.aiProfileId} in (${sqlLiterals(aiProfileIds)})`,
-    ),
     // A match the server took a seat in is not ranked, so it never carries a
     // pool. Ratings are between people.
     check("match_results_ai_is_never_ranked", sql`${t.aiProfileId} is null or ${t.pool} is null`),
@@ -459,7 +444,6 @@ export const rankedMaps = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.season, t.pool, t.mapId] }),
-    index("ranked_maps_pool_idx").on(t.season, t.pool),
     check("ranked_maps_pool_vocabulary", sql`${t.pool} in (${sqlLiterals(rankedPools)})`),
   ],
 );

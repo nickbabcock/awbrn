@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d3ed3712-82a5-47ad-910f-063daccb26fc",
+  "id": "dc89a2bc-a917-4e34-aff9-4c68d2a32a99",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account": {
@@ -497,16 +497,6 @@
         }
       },
       "indexes": {
-        "match_participants_match_idx": {
-          "name": "match_participants_match_idx",
-          "columns": ["matchId"],
-          "isUnique": false
-        },
-        "match_participants_match_user_idx": {
-          "name": "match_participants_match_user_idx",
-          "columns": ["matchId", "userId"],
-          "isUnique": false
-        },
         "match_participants_army_unique": {
           "name": "match_participants_army_unique",
           "columns": ["matchId", "factionId"],
@@ -549,10 +539,6 @@
         "match_participants_one_occupant": {
           "name": "match_participants_one_occupant",
           "value": "(\"match_participants\".\"userId\" is null) <> (\"match_participants\".\"aiProfileId\" is null)"
-        },
-        "match_participants_ai_vocabulary": {
-          "name": "match_participants_ai_vocabulary",
-          "value": "\"match_participants\".\"aiProfileId\" is null or \"match_participants\".\"aiProfileId\" in ('ai-easy-v2', 'ai-medium-v2', 'ai-hard-v5')"
         }
       }
     },
@@ -649,12 +635,6 @@
           "columns": ["pool", "recordedAt"],
           "isUnique": false,
           "where": "\"match_results\".\"pool\" is not null and \"match_results\".\"ratedAt\" is null"
-        },
-        "match_results_pool_idx": {
-          "name": "match_results_pool_idx",
-          "columns": ["pool", "recordedAt"],
-          "isUnique": false,
-          "where": "\"match_results\".\"pool\" is not null"
         }
       },
       "foreignKeys": {
@@ -696,10 +676,6 @@
         "match_results_one_occupant": {
           "name": "match_results_one_occupant",
           "value": "(\"match_results\".\"userId\" is null) <> (\"match_results\".\"aiProfileId\" is null)"
-        },
-        "match_results_ai_vocabulary": {
-          "name": "match_results_ai_vocabulary",
-          "value": "\"match_results\".\"aiProfileId\" is null or \"match_results\".\"aiProfileId\" in ('ai-easy-v2', 'ai-medium-v2', 'ai-hard-v5')"
         },
         "match_results_ai_is_never_ranked": {
           "name": "match_results_ai_is_never_ranked",
@@ -915,12 +891,6 @@
           "columns": ["pool", "phase"],
           "isUnique": false,
           "where": "\"matches\".\"pool\" is not null"
-        },
-        "matches_active_turn_idx": {
-          "name": "matches_active_turn_idx",
-          "columns": ["activeSlotIndex"],
-          "isUnique": false,
-          "where": "\"matches\".\"phase\" = 'active' and \"matches\".\"activeSlotIndex\" is not null"
         }
       },
       "foreignKeys": {
@@ -1278,13 +1248,7 @@
           "default": "(unixepoch())"
         }
       },
-      "indexes": {
-        "ranked_maps_pool_idx": {
-          "name": "ranked_maps_pool_idx",
-          "columns": ["season", "pool"],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "ranked_maps_season_seasons_number_fk": {
           "name": "ranked_maps_season_seasons_number_fk",
