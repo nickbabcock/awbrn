@@ -170,7 +170,13 @@ export const matchMutationRequestSchema = z.discriminatedUnion("action", [
     factionId: z.number().int(),
     joinSlug: z.string().nullable().optional(),
   }),
-  z.object({ action: z.literal("leave"), slotIndex: z.number().int().nonnegative() }),
+  z.object({
+    action: z.literal("leave"),
+    slotIndex: z.number().int().nonnegative(),
+    joinSlug: z.string().nullable().optional(),
+  }),
+  // Host only, in the lobby: call the match off.
+  z.object({ action: z.literal("close") }),
   // Host only, in the lobby: move a seat to another side.
   z.object({
     action: z.literal("setTeam"),
@@ -331,7 +337,7 @@ export interface MyMatchSummary {
 export interface MyMatchesResponse {
   /** The viewer's ongoing matches. */
   matches: MyMatchSummary[];
-  /** The viewer has held a seat in any match, finished ones included. */
+  /** The viewer has held a seat in any match that was not canceled, finished ones included. */
   hasPlayed: boolean;
 }
 

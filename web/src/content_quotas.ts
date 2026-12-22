@@ -34,9 +34,9 @@ export const LOBBY_QUOTA = {
   open: 10,
   /**
    * How far back an open lobby counts, and how long the public list shows
-   * one. Nothing closes a lobby nobody joins, so without this a host whose
-   * lobbies went unanswered could never open another, and the list would
-   * keep every lobby anybody ever left waiting.
+   * one. A lobby closes when its last player leaves or its host closes it,
+   * but nothing closes one whose host just stops coming back, and without
+   * this the list would keep every one of those.
    */
   windowMs: 7 * DAY_MS,
 } as const;
@@ -98,4 +98,4 @@ export function roomIn(oldest: Date | null, now: Date): string {
 }
 
 /** What a host is told when they hold as many open lobbies as they may. */
-export const LOBBY_QUOTA_REFUSAL = `you already have ${LOBBY_QUOTA.open} lobbies waiting for players; open another once one of them starts, or a week after you opened it`;
+export const LOBBY_QUOTA_REFUSAL = `you already have ${LOBBY_QUOTA.open} lobbies waiting for players; close one, or open another once one of them starts or turns a week old`;
