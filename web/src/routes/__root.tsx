@@ -51,6 +51,8 @@ export const Route = createRootRouteWithContext<{
         staleTime: Number.POSITIVE_INFINITY,
       });
     }
+    // The time the page is drawn at, for `usePageNow`.
+    return { renderedAt: Date.now() };
   },
   errorComponent: DefaultCatchBoundary,
   notFoundComponent: () => <NotFound />,

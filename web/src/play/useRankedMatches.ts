@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { clockTickMs } from "#/matches/match_clock.ts";
 import { rankedOverviewQueryOptions } from "#/matchmaking/matchmaking.queries.ts";
+import { usePageNow } from "#/utils/usePageNow.ts";
 
 export interface RankedMatchFacts {
   /** The window each pending pairing has to be confirmed in, by match. */
@@ -43,7 +44,7 @@ export function useRankedMatches(isSignedIn: boolean): RankedMatchFacts {
  * and a live turn in its last minute ticks every second.
  */
 export function useListNow(deadlines: readonly (number | null)[]): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, refresh] = usePageNow();
   const next = useMemo(
     () =>
       deadlines
@@ -54,9 +55,9 @@ export function useListNow(deadlines: readonly (number | null)[]): number {
 
   useEffect(() => {
     if (next === undefined) return;
-    const timer = setTimeout(() => setNow(Date.now()), clockTickMs(next - now));
+    const timer = setTimeout(refresh, clockTickMs(next - now));
     return () => clearTimeout(timer);
-  }, [next, now]);
+  }, [next, now, refresh]);
 
   return now;
 }

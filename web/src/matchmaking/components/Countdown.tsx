@@ -7,10 +7,11 @@
  * each second.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { clockTickMs } from "#/matches/match_clock.ts";
 import { timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
+import { usePageNow } from "#/utils/usePageNow.ts";
 
 export function Countdown({
   deadlineAt,
@@ -28,7 +29,7 @@ export function Countdown({
   tone?: "default" | "urgent" | "theirs";
 }) {
   const deadlineMs = Date.parse(deadlineAt);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, refresh] = usePageNow();
   const remaining = deadlineMs - now;
 
   const onExpireRef = useRef(onExpire);
@@ -42,9 +43,9 @@ export function Countdown({
 
   useEffect(() => {
     if (remaining <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), clockTickMs(remaining));
+    const timer = setTimeout(refresh, clockTickMs(remaining));
     return () => clearTimeout(timer);
-  }, [remaining]);
+  }, [refresh, remaining]);
 
   return (
     <TimeLeft
