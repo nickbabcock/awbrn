@@ -73,7 +73,7 @@
             {
               "id": "andy",
               "active": true,
-              "power_charge": 3000,
+              "power_charge": 27000,
               "power_uses": 0
             }
           ],
@@ -239,7 +239,7 @@
             {
               "id": "andy",
               "active": true,
-              "power_charge": 3000,
+              "power_charge": 27000,
               "power_uses": 0
             }
           ],
