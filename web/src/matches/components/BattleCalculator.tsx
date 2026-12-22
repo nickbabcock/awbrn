@@ -1471,7 +1471,7 @@ const styles = stylex.create({
       default: colorVars["--color-accent"],
       ":hover": { default: null, [pageLayout.hoverMedia]: colorVars["--color-accent"] },
     },
-    color: colorVars["--color-text-primary"],
+    color: colorVars["--color-on-accent"],
   },
   sprite: {
     position: "relative",
