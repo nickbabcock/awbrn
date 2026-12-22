@@ -107,7 +107,8 @@ pub struct BattleSide {
 #[serde(rename_all = "camelCase")]
 pub struct BattleFighter {
     pub unit: UnitKind,
-    /// Health in points on the 0-100 scale, not the 1-10 the board draws.
+    /// Health in points on the 0-100 scale. The exchange reads only the bar it
+    /// falls in, so 61 through 70 all stand for 7 displayed HP.
     pub health: u8,
     /// `null` takes the unit's full magazine.
     #[tsify(optional)]
@@ -182,7 +183,7 @@ pub struct BattleResult {
     /// there is no spread: a reply that lands first is scored at full health,
     /// and a target that never survives never answers.
     pub counter_steps: Vec<BattleCounterStep>,
-    /// What the target is worth whole, at the health it is standing at.
+    /// What the target is worth at the top of the health bar it stands in.
     pub target_value: u64,
     pub net: NetFundsBracket,
 }

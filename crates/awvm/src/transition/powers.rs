@@ -69,7 +69,7 @@ pub(crate) fn area_strike_centers(
                     if center.distance(*position) > radius as u64 {
                         continue;
                     }
-                    let exact_hp = i128::from(unit.hp);
+                    let displayed_hp = i128::from(unit.hp.div_ceil(10));
                     let loss = missile_loss(unit.hp);
                     let cost = i128::from(*cost);
                     let value = match policy {
@@ -105,13 +105,13 @@ pub(crate) fn area_strike_centers(
                         let tie_value = match policy {
                             AreaStrikePolicy::InfantryHp => 0,
                             AreaStrikePolicy::UnitValue => {
-                                exact_hp.checked_mul(cost).ok_or_else(|| {
+                                displayed_hp.checked_mul(cost).ok_or_else(|| {
                                     ExecuteError::InvalidState(
                                         "area-strike cost tiebreak overflow".into(),
                                     )
                                 })?
                             }
-                            AreaStrikePolicy::UnitHp => exact_hp,
+                            AreaStrikePolicy::UnitHp => displayed_hp,
                         };
                         enemy_tiebreak =
                             enemy_tiebreak.checked_add(tie_value).ok_or_else(|| {
@@ -949,7 +949,7 @@ fn fire_immobilizing_area_strike(
                 if center.distance(*position) > radius as u64 {
                     continue;
                 }
-                let exact_hp = i128::from(unit.hp);
+                let displayed_hp = i128::from(unit.hp.div_ceil(10));
                 let cost = i128::from(*cost);
                 let value = missile_loss(unit.hp).checked_mul(cost).ok_or_else(|| {
                     ExecuteError::InvalidState("immobilizing area-strike score overflow".into())
@@ -964,7 +964,7 @@ fn fire_immobilizing_area_strike(
                 })?;
                 if !friendly {
                     enemy_tiebreak = enemy_tiebreak
-                        .checked_add(exact_hp.checked_mul(cost).ok_or_else(|| {
+                        .checked_add(displayed_hp.checked_mul(cost).ok_or_else(|| {
                             ExecuteError::InvalidState(
                                 "immobilizing area-strike tiebreak overflow".into(),
                             )

@@ -26,7 +26,8 @@ use std::path::PathBuf;
 use awvm::conformance::{InProcess, Peer, collect_json};
 use awvm::prelude::*;
 use awvm::semantic::{
-    DrawReason, Match, ObserveError, ObservedUnitHp, Outcome, RulesetRevision, observe_into,
+    DrawReason, Location, Match, ObserveError, ObservedUnitHp, Outcome, RulesetRevision,
+    observe_into,
 };
 use serde_json::{Value, json};
 
@@ -686,4 +687,62 @@ fn chip_damage_is_never_shown_to_an_opponent() {
         }
     }
     assert!(exact > 0 && chipped > 0 && compared > chipped);
+}
+
+/// Every recipient is told where an area strike lands, so its aim must not say
+/// which of two foes showing the same HP is the chipped one.
+#[test]
+fn area_strikes_do_not_aim_by_chip_damage() {
+    for (relative, near, far) in [
+        ("commander/rachel-scop.json", 3, 13),
+        ("commander/von-bolt-scop.json", 0, 7),
+    ] {
+        let text = std::fs::read_to_string(fixture_root().join(relative)).unwrap();
+        let case: Value = serde_json::from_str(&text).unwrap();
+        let mut state: State = serde_json::from_value(case["initial_state"].clone()).unwrap();
+        let command: Command = serde_json::from_value(case["steps"][0]["command"].clone()).unwrap();
+        let active = state.turn.active_player.clone();
+        let foes: Vec<_> = state
+            .units
+            .iter()
+            .filter(|unit| state.player(unit.owner).id() != &active)
+            .take(2)
+            .cloned()
+            .collect();
+        while let Some(index) = state
+            .units
+            .iter()
+            .position(|unit| foes.iter().all(|foe| foe.id != unit.id))
+        {
+            state.units.remove(index);
+        }
+        for bars in 1..=10 {
+            let centers = [(bars * 10, bars * 10 - 1), (bars * 10 - 1, bars * 10)].map(|hp| {
+                let mut state = state.clone();
+                for (foe, (x, hp)) in foes.iter().zip([(near, hp.0), (far, hp.1)]) {
+                    let unit = state.units.get_mut(foe.id).unwrap();
+                    unit.kind = foes[0].kind;
+                    unit.hp = hp;
+                    unit.location = Location::Board {
+                        position: Pos::new(x, 0),
+                    };
+                }
+                let ExecuteOutcome::Accepted(execution) =
+                    execute(&state, command.clone(), &[]).unwrap()
+                else {
+                    panic!("{relative}: the power is refused");
+                };
+                execution
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::AreaStrikeResolved { center, .. } => Some(*center),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert!(!centers[0].is_empty(), "{relative}: nothing is struck");
+            assert_eq!(centers[0], centers[1], "{relative}: at {bars} bars");
+        }
+    }
 }
