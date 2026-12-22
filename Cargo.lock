@@ -423,6 +423,7 @@ dependencies = [
  "anyhow",
  "awbrn-ai",
  "awbrn-ai-diagnostic-types",
+ "awbrn-game",
  "awbrn-image",
  "awbrn-map",
  "awbrn-types",

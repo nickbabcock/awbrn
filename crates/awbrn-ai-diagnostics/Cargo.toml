@@ -21,3 +21,6 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+awbrn-game = { path = "../awbrn-game" }

@@ -204,8 +204,8 @@ Node 24.14.1 and V8 is 1,599.1 ms. The work counts and game lengths match.
 These measurements use a local virtual machine. They do not measure the
 service host.
 
-Run `mise run ai:timing` on an idle host for native turn times. To measure
-Wasm turn times with Node and V8, run:
+Run `mise run ai:timing` on an idle host for native turn times of the Hard
+profile. To measure Wasm turn times with Node and V8, run:
 
 ```text
 rustup target add wasm32-wasip1
@@ -213,11 +213,14 @@ cargo build --release -p awbrn-ai-diagnostics --example planner_timing \
   --target wasm32-wasip1
 node scripts/run-wasi.mjs \
   target/wasm32-wasip1/release/examples/planner_timing.wasm . \
-  /w/assets/ai-diagnostics/global-league-pool/manifest.json 1 v7
+  /w/assets/ai-diagnostics/global-league-pool/manifest.json 1 hard
 ```
 
-The timing example plays one pair per map on one thread; a last argument
-`fog` plays the games in fog. Compare work counts between builds before
+The timing example plays on one thread: one pair per map for two seats,
+against fixed Hard, then one game with the planner in every seat on each of
+four maps for five and six seats, which have the longest turns. `medium`
+measures the Medium profile, and a last argument `fog` plays the games in
+fog. Compare work counts between builds before
 comparing times. Host load affects elapsed
 time. Measure the service host before setting a runtime requirement.
 Wall-clock limits are excluded from CI; tests check deterministic work limits.
