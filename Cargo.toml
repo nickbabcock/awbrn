@@ -4,7 +4,6 @@ members = ["crates/*"]
 
 [workspace.dependencies]
 anyhow = "1.0.104"
-approx = "0.5.1"
 bevy = { version = "0.20.1", default-features = false }
 bitflags = "2.13.2"
 criterion = { version = "0.8", default-features = false }

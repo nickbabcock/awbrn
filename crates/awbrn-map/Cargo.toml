@@ -7,14 +7,12 @@ edition = "2024"
 workspace = true
 
 [features]
-bevy = ["dep:bevy"]
 # Generated TypeScript declarations for the editor wire types.
 typescript = ["dep:tsify", "dep:wasm-bindgen", "awvm/typescript", "awbrn-types/typescript"]
 
 [dependencies]
 awbrn-types.path = "../awbrn-types"
 awvm.path = "../awvm"
-bevy = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

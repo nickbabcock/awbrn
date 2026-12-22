@@ -11,7 +11,6 @@ workspace = true
 anyhow.workspace = true
 awbrn-ai = { path = "../awbrn-ai" }
 awbrn-ai-diagnostic-types = { path = "../awbrn-ai-diagnostic-types" }
-awbrn-game = { path = "../awbrn-game" }
 awbrn-image = { path = "../awbrn-image" }
 awbrn-map = { path = "../awbrn-map" }
 awbw-replay = { path = "../awbw-replay" }

@@ -15,7 +15,7 @@ render = ["bevy/bevy_render", "bevy/bevy_sprite_render"]
 awbrn-content = { path = "../awbrn-content", features = ["bevy"] }
 awbrn-bevy = { path = "../awbrn-bevy" }
 awbrn-game = { path = "../awbrn-game" }
-awbrn-map = { path = "../awbrn-map", features = ["bevy", "typescript"] }
+awbrn-map = { path = "../awbrn-map", features = ["typescript"] }
 awbrn-protocol = { path = "../awbrn-protocol" }
 awbrn-types = { path = "../awbrn-types", features = ["bevy", "typescript"] }
 awbw-types = { path = "../awbw-types" }
@@ -43,7 +43,6 @@ wasm-bindgen.workspace = true
 [dev-dependencies]
 # The replay tests compare semantic snapshots.
 awbrn-bevy = { path = "../awbrn-bevy", features = ["snapshot"] }
-approx.workspace = true
 highway.workspace = true
 insta.workspace = true
 # System names, which the schedule ambiguity check names its pairs by, and

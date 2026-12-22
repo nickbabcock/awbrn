@@ -423,7 +423,6 @@ dependencies = [
  "anyhow",
  "awbrn-ai",
  "awbrn-ai-diagnostic-types",
- "awbrn-game",
  "awbrn-image",
  "awbrn-map",
  "awbrn-types",
@@ -445,8 +444,6 @@ dependencies = [
  "awbrn-types",
  "awvm",
  "bevy",
- "indexmap",
- "insta",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -456,7 +453,6 @@ dependencies = [
 name = "awbrn-client"
 version = "0.1.0"
 dependencies = [
- "approx",
  "awbrn-bevy",
  "awbrn-content",
  "awbrn-game",
@@ -496,8 +492,6 @@ name = "awbrn-desktop"
 version = "0.1.0"
 dependencies = [
  "awbrn-client",
- "awbrn-map",
- "awbw-replay",
  "bevy",
 ]
 
@@ -538,7 +532,6 @@ version = "0.1.0"
 dependencies = [
  "awbrn-types",
  "awvm",
- "bevy",
  "insta",
  "rstest",
  "serde",
@@ -567,11 +560,9 @@ dependencies = [
  "awbrn-game",
  "awbrn-image",
  "awbrn-map",
- "awbrn-protocol",
  "awbrn-types",
  "awbw-types",
  "awvm",
- "insta",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
