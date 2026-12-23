@@ -8,13 +8,14 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "cf-typegen": "wrangler types worker-configuration.d.ts --env-interface CloudflareBindings",
+    "cf-typegen": "cf workers types",
     "db:generate": "drizzle-kit generate",
     "db:generate-do": "drizzle-kit generate --config drizzle-do.config.ts",
     "db:generate-player": "drizzle-kit generate --config drizzle-player.config.ts",
+    "db:migrate": "cf d1 migrations apply 95989cc7-1264-48ae-af48-46608f5553fb --local --dir drizzle/global",
     "dev": "vite dev",
-    "build": "pnpm run theme:build && pnpm run cf-typegen && vite build && tsc -b",
-    "preview": "test -f dist/server/wrangler.json || { echo 'No build to preview: run `mise run build:web` first.' >&2; exit 1; } && wrangler dev --port 4173 --var AUTH_URL:http://localhost:4173 --var AUTH_LOCAL_PREVIEW:true",
+    "build": "pnpm run theme:build && vite build && tsc -b",
+    "preview": "vite build --mode local-preview && vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "test:watch": "vitest",
     "theme:build": "pnpm exec astryx theme build src/themes/awbrnTheme.ts && pnpm exec oxfmt src/themes"
@@ -40,18 +41,18 @@
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.7.16",
-    "@cloudflare/vite-plugin": "1.72.1",
-    "@cloudflare/vitest-plugin": "1.10.4",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/vitest-plugin": "1.13.2",
     "@stylexjs/unplugin": "0.19.2",
     "@types/node": "catalog:",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "cf": "1.3.0",
     "drizzle-kit": "0.31.11",
     "typescript": "catalog:",
     "unplugin": "2.3.11",
     "vite": "8.3.8",
-    "vitest": "5.1.0",
-    "wrangler": "4.171.1"
+    "vitest": "5.1.0"
   }
 }

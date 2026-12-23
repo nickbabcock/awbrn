@@ -125,7 +125,7 @@ depends = ["pnpm-install"]
 dir = "web"
 run = [
     "node ../scripts/setup-dev.ts",
-    "pnpm exec wrangler d1 migrations apply awbrn-db --local",
+    "pnpm run db:migrate",
     "pnpm run dev",
 ]
 
@@ -139,11 +139,11 @@ run = [
 ]
 
 [tasks."preview:web"]
-description = "Serve the last web build (build:web) locally at http://localhost:4173"
+description = "Build the web frontend for this machine and serve it at http://localhost:4173, after build:wasm"
 depends = ["pnpm-install"]
 dir = "web"
 run = [
-    "pnpm exec wrangler d1 migrations apply awbrn-db --local",
+    "pnpm run db:migrate",
     "pnpm run preview",
 ]
 

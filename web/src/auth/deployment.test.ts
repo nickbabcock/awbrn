@@ -1,7 +1,7 @@
 import type { BetterAuthOptions } from "better-auth/types";
 import { describe, expect, it, vi } from "vitest";
 import devVarsExample from "../../.dev.vars.example?raw";
-import wranglerConfig from "../../wrangler.jsonc?raw";
+import config from "../../cloudflare.config.ts";
 import { checkAuthDeployment, EXAMPLE_AUTH_SECRET } from "./deployment.ts";
 
 const strongSecret = "k3Jx9vQ2mN8pR5tW1yB4cF7hL0sD6gA2eZ";
@@ -34,6 +34,16 @@ function refusal(start: () => unknown): string {
   } finally {
     log.mockRestore();
   }
+}
+
+/** The Worker a build in this mode makes. */
+function workerBuiltWith(mode: string) {
+  return config({ mode, isPreview: false }).worker;
+}
+
+/** The bindings a build in this mode is given. */
+function builtWith(mode: string) {
+  return workerBuiltWith(mode).env;
 }
 
 describe("checking auth's deployment", () => {
@@ -91,11 +101,10 @@ describe("checking auth's deployment", () => {
     expect(refusal(() => production("play.example.com"))).toMatch(/is not a URL/);
   });
 
-  it("refuses wrangler.jsonc's placeholder address, and accepts the address that replaces it", () => {
-    const shipped = /"AUTH_URL":\s*"([^"]*)"/.exec(wranglerConfig)?.[1];
+  it("refuses the config's placeholder address, and accepts the address that replaces it", () => {
+    const shipped = builtWith("production").AUTH_URL.value;
 
-    expect(shipped).toBeDefined();
-    if (shipped?.endsWith(".invalid")) {
+    if (shipped.endsWith(".invalid")) {
       expect(refusal(() => production(shipped))).toMatch(/placeholder host/);
     } else {
       expect(production(shipped).baseURL).toBe(shipped);
@@ -105,7 +114,7 @@ describe("checking auth's deployment", () => {
   it("refuses production with no secret", () => {
     expect(
       refusal(() => checkAuthDeployment({ baseURL: "https://play.example.com" }, deployed)),
-    ).toMatch(/AUTH_SECRET is not set/);
+    ).toMatch(/AUTH_SECRET is not set\. Run `cf .* --type secret_text`/);
     expect(refusal(() => production("https://play.example.com", ""))).toMatch(
       /AUTH_SECRET is not set/,
     );
@@ -166,7 +175,25 @@ describe("checking auth's deployment", () => {
     ).toMatch(/AUTH_SECRET is the example value/);
   });
 
-  it("never sets the local preview flag in what a deploy ships", () => {
-    expect(wranglerConfig).not.toContain("AUTH_LOCAL_PREVIEW");
+  it("sets the local preview flag only in a build for this machine", () => {
+    expect(builtWith("production").AUTH_LOCAL_PREVIEW).toBe(false);
+
+    const { AUTH_URL, AUTH_LOCAL_PREVIEW } = builtWith("local-preview");
+    expect(AUTH_LOCAL_PREVIEW).toMatchObject({ value: "true" });
+    expect(production(AUTH_URL.value, strongSecret, preview).baseURL).toBe(AUTH_URL.value);
+  });
+
+  // Both builds go to the one folder that `cf deploy --prebuilt` ships.
+  it.each([
+    ["production", "awbrn-web"],
+    ["local-preview", "awbrn-web-local"],
+  ])("names a %s build's Worker, and the owner of its Durable Objects, %s", (mode, name) => {
+    const worker = workerBuiltWith(mode);
+    const owners = Object.values(worker.env).flatMap((binding) =>
+      binding && binding.type === "durable-object" ? [binding.worker.name] : [],
+    );
+
+    expect(worker.name).toBe(name);
+    expect(new Set(owners)).toEqual(new Set([name]));
   });
 });

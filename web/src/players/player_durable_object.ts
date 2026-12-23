@@ -73,13 +73,13 @@ const SOCKET_MESSAGE_RATE: MessageRate = { burst: 20, perSecond: 5 };
  * no tab is open: the push subscriptions live in its own storage, so a match
  * that moves while the player is away still reaches them.
  */
-export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
+export class PlayerDurableObject extends DurableObject<Env> {
   private readonly db: DrizzleSqliteDODatabase;
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
   private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
 
-  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.db = drizzle(ctx.storage);
     ctx.blockConcurrencyWhile(async () => {

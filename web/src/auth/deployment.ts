@@ -14,9 +14,10 @@ export interface AuthDeploymentMode {
   /** Built by `vite build` rather than served by `vite dev` or the tests. */
   production: boolean;
   /**
-   * `AUTH_LOCAL_PREVIEW=true`, which `pnpm run preview` passes: a production
-   * build run on this machine, signing in at a loopback `AUTH_URL`. It is never
-   * set in wrangler.jsonc, and with any other address it stops auth instead.
+   * `AUTH_LOCAL_PREVIEW=true`, which `pnpm run preview` builds with: a
+   * production build run on this machine, signing in at a loopback `AUTH_URL`.
+   * No other mode of cloudflare.config.ts sets it, and with any other address
+   * it stops auth instead.
    */
   localPreview: boolean;
 }
@@ -77,7 +78,7 @@ function localPreviewUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[
 
 function authUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
   if (typeof baseURL !== "string" || baseURL === "") {
-    return ["AUTH_URL is not set. Set it to the site's https:// address in wrangler.jsonc."];
+    return ["AUTH_URL is not set. Set it to the site's https:// address in cloudflare.config.ts."];
   }
 
   let url: URL;
@@ -102,7 +103,7 @@ function authUrlProblems(baseURL: BetterAuthOptions["baseURL"]): string[] {
 /**
  * A host no visitor reaches the site at: this machine, or a name reserved so
  * that it never resolves (RFC 6761), such as the `.invalid` placeholder that
- * wrangler.jsonc ships with.
+ * cloudflare.config.ts ships with.
  */
 function isLocalOrPlaceholderHost(hostname: string): boolean {
   const host = normalHost(hostname);
@@ -128,7 +129,9 @@ function normalHost(hostname: string): string {
 
 function authSecretProblems(secret: string | undefined): string[] {
   if (!secret) {
-    return ["AUTH_SECRET is not set. Run `wrangler secret put AUTH_SECRET`."];
+    return [
+      "AUTH_SECRET is not set. Run `cf workers secrets update AUTH_SECRET --worker awbrn-web --type secret_text`.",
+    ];
   }
   if (secret === EXAMPLE_AUTH_SECRET) {
     return ["AUTH_SECRET is the example value from .dev.vars.example. Generate a new one."];

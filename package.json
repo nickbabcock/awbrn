@@ -7,7 +7,7 @@
     "format": "oxfmt web spec/fixtures spec/schema spec/rulesets",
     "format:check": "oxfmt --check web spec/fixtures spec/schema spec/rulesets",
     "lint": "oxlint",
-    "typecheck": "tsc --build"
+    "typecheck": "pnpm --filter awbrn-web run cf-typegen && tsc --build"
   },
   "devDependencies": {
     "@types/node": "catalog:",

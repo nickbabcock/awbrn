@@ -69,7 +69,7 @@ class GatewayBusy extends Error {}
  * fetch of whoever holds the most. So one requester's backlog is served
  * between everyone else's, never ahead of it.
  */
-export class AwbwGatewayDurableObject extends DurableObject<CloudflareBindings> {
+export class AwbwGatewayDurableObject extends DurableObject<Env> {
   private activeRequests = 0;
   /** The start count at which each requester with a fetch queued or running was last served. */
   private readonly lastServed = new Map<string, number>();
