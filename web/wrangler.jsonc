@@ -20,6 +20,11 @@
   // TODO(owner): the site's custom domain, once chosen. Until then a deploy
   // uploads the Worker but nothing routes to it.
   // "routes": [{ "pattern": "<domain>", "custom_domain": true }],
+  // An AI turn can compute for about 10 seconds, and one wake of a match
+  // may play several. The default limit of 30 seconds could stop the object in
+  // the middle, so this is the most that Cloudflare allows. The turn_work
+  // values in crates/awbrn-ai/src/planner/mod.rs are what bound one turn.
+  "limits": { "cpu_ms": 300000 },
   "secrets": {
     // AUTH_SECRET signs sessions: `openssl rand -base64 32 | wrangler secret
     // put AUTH_SECRET`. A production build refuses one shorter than 32

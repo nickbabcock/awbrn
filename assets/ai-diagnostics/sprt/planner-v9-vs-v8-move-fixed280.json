@@ -4,12 +4,14 @@
   "candidate": {
     "kind": "planner",
     "identifier": "planner-v9",
-    "configuration": "v9"
+    "configuration": "v9",
+    "turn_work": 0
   },
   "baseline": {
     "kind": "planner",
     "identifier": "planner-v8-move",
-    "configuration": "v8-move"
+    "configuration": "v8-move",
+    "turn_work": 0
   },
   "map_manifest": "../global-league-pool/manifest.json",
   "maps": [

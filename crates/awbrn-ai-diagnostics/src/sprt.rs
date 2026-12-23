@@ -1569,6 +1569,36 @@ mod tests {
         assert_eq!(plans, 2);
     }
 
+    /// The plans that measure the work threshold play a seated planner against
+    /// itself with no threshold.
+    #[test]
+    fn capped_plans_differ_only_in_the_work_threshold() {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ai-diagnostics/sprt");
+        for (planner, pairs) in [("planner-v8-move", 56), ("planner-v9", 140)] {
+            let name = format!("{planner}-capped-vs-uncapped-fixed{pairs}");
+            let path = directory.join(format!("{name}.json"));
+            let plan = read_sprt_plan(&path).unwrap();
+            assert_eq!(plan.run_id, name);
+            assert_eq!(plan.maps.len(), 14);
+            assert_eq!(plan.max_pairs, pairs);
+            assert!(plan.rebuild_agent_each_turn);
+            let registry = plan_registry(&plan, &path).unwrap();
+            assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
+            let (capped, _) = plan.candidate.materialize(&path).unwrap();
+            let (uncapped, _) = plan.baseline.materialize(&path).unwrap();
+            assert_eq!(capped.identity().identifier, planner);
+            assert_eq!(
+                uncapped.identity().identifier,
+                format!("{planner}-uncapped")
+            );
+            assert_ne!(
+                capped.identity().configuration_fingerprint,
+                uncapped.identity().configuration_fingerprint
+            );
+        }
+    }
+
     #[test]
     fn old_sprt_plans_keep_role_seeded_json() {
         let directory =

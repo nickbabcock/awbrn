@@ -4,7 +4,8 @@
   "candidate": {
     "kind": "planner",
     "identifier": "planner-v8-move",
-    "configuration": "v8-move"
+    "configuration": "v8-move",
+    "turn_work": 0
   },
   "baseline": {
     "kind": "planner",

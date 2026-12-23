@@ -204,8 +204,8 @@ Node 24.14.1 and V8 is 1,599.1 ms. The work counts and game lengths match.
 These measurements use a local virtual machine. They do not measure the
 service host.
 
-Run `mise run ai:timing` on an idle host for native turn times. To measure
-Wasm turn times with Node and V8, run:
+Run `mise run ai:timing` on an idle host for native turn times of the Hard
+profile. To measure Wasm turn times with Node and V8, run:
 
 ```text
 rustup target add wasm32-wasip1
@@ -213,11 +213,14 @@ cargo build --release -p awbrn-ai-diagnostics --example planner_timing \
   --target wasm32-wasip1
 node scripts/run-wasi.mjs \
   target/wasm32-wasip1/release/examples/planner_timing.wasm . \
-  /w/assets/ai-diagnostics/global-league-pool/manifest.json 1 v7
+  /w/assets/ai-diagnostics/global-league-pool/manifest.json 1 hard
 ```
 
-The timing example plays one pair per map on one thread; a last argument
-`fog` plays the games in fog. Compare work counts between builds before
+The timing example plays on one thread: one pair per map for two seats,
+against fixed Hard, then one game with the planner in every seat on each of
+four maps for five and six seats, which have the longest turns. `medium`
+measures the Medium profile, and a last argument `fog` plays the games in
+fog. Compare work counts between builds before
 comparing times. Host load affects elapsed
 time. Measure the service host before setting a runtime requirement.
 Wall-clock limits are excluded from CI; tests check deterministic work limits.
@@ -230,8 +233,9 @@ Hard profile seats `planner-v9` (below). The experiments that were
 not kept are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
 `planner-v8` is `planner-v7` with:
 
-- the wider search of `planner-v7-wide`: no work threshold, and about four
-  times the plans and reply checks. One plan uses at most 215 nodes, so its
+- the wider search of `planner-v7-wide`: no work threshold (`planner-v8-move`
+  has one, see "Bound the turn time"), and about four times the plans and
+  reply checks. One plan uses at most 215 nodes, so its
   plans set a node budget of 256;
 - the build model fitted to human builds
   (`assets/ai-diagnostics/build-policy/README.md`), with a term for the
@@ -299,8 +303,83 @@ no command was invalid:
 | Fog | Andy | 280 | +0.529 ± 0.071 |
 | Fog | Sami | 280 | +0.545 ± 0.065 |
 
-A turn takes several times as long as a turn of `planner-v8-move`;
-`planner_timing <manifest> <pairs> v9` measures it.
+These runs, and those of `planner-v8-move` against `planner-v8`, had no work
+threshold, so their plans set `"turn_work": 0`.
+
+A decision takes several times as long as one of `planner-v8-move`;
+`planner_timing <manifest> <pairs> hard` measures it.
+
+## Bound the turn time
+
+Cloudflare stops a Worker that computes too long, and a Worker cannot read
+the time while it computes. So a work threshold bounds a turn by its simulated
+greedy decisions (`turn_work` and `duel_turn_work` of `PlannerConfig`). After
+it, the greedy policy plays the rest of the turn.
+
+| Planner | Two seats | More seats |
+| --- | --- | --- |
+| `planner-v8-move` | 20,000 | 20,000 |
+| `planner-v9` | 16,000 | 8,000 |
+
+The values come from the most expensive turns of games of `planner-v9` with no
+threshold: the planner in every seat on the maps for five and six seats, and
+against fixed Hard on the development maps. Those turns took up to 73 s and
+25 s of CPU time in Wasm under Node, on an i7-14700 that was busy with other
+work. The time follows the work. A simulation that has started finishes, and
+no turn passed the threshold by more than 200 decisions.
+
+With the thresholds, `planner_timing` in Wasm on the same machine, with little
+other work, took these CPU seconds for each turn of one game to day 35:
+
+| Profile | Map | Seats | Fog | Median | p95 | Longest |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hard | 162795 | 5 | no | 0.52 | 4.27 | 5.34 |
+| Hard | 168602 | 5 | no | 1.89 | 3.57 | 4.05 |
+| Hard | 108806 | 6 | no | 1.40 | 3.30 | 3.73 |
+| Hard | 186800 | 6 | no | 0.14 | 2.97 | 3.56 |
+| Hard | 162795 | 5 | yes | 0.07 | 6.22 | 10.10 |
+| Hard | 168602 | 5 | yes | 0.47 | 4.18 | 5.44 |
+| Hard | 108806 | 6 | yes | 0.21 | 3.19 | 4.79 |
+| Hard | 186800 | 6 | yes | 0.02 | 2.88 | 5.77 |
+| Medium | 162795 | 5 | no | 0.10 | 1.76 | 2.84 |
+| Medium | 168602 | 5 | no | 0.07 | 1.96 | 2.84 |
+| Medium | 108806 | 6 | no | 0.11 | 1.76 | 2.98 |
+| Medium | 186800 | 6 | no | 0.03 | 1.14 | 2.96 |
+| Medium | 162795 | 5 | yes | 0.01 | 2.96 | 4.41 |
+| Medium | 168602 | 5 | yes | 0.01 | 0.16 | 0.70 |
+| Medium | 108806 | 6 | yes | 0.03 | 0.95 | 1.49 |
+| Medium | 186800 | 6 | yes | 0.00 | 0.67 | 4.20 |
+
+In the longest turns, one decision of Hard took 0.4 to 0.7 ms without fog and
+up to 1.2 ms in fog, and one of Medium at most 0.22 ms. On the development
+maps, for two seats, the longest turn of Hard was 6.38 s, at 0.4 ms for each
+decision. The most in 16 consecutive turns was 64 s.
+
+Compare times only from a quiet host: the same games took up to five times as
+long while other builds and tests ran. The work counts do not change.
+
+The plans `planner-v9-capped-vs-uncapped-fixed140.json` and
+`planner-v8-move-capped-vs-uncapped-fixed56.json` measure what the thresholds
+cost with two seats: each planner against itself with no threshold, on the 14
+development maps, Andy, no fog, with an agent built again in each turn. Mean
+pair differential with the descriptive 95% half width:
+
+| Planner | Threshold | Pairs | Score |
+| --- | --- | --- | --- |
+| `planner-v8-move` | 20,000 | 56 | 0, every pair level |
+| `planner-v9` | 8,000 | 56 | −0.134 ± 0.159 |
+| `planner-v9` | 16,000 | 140 | −0.039 ± 0.078 |
+
+The first `planner-v9` run led to the higher threshold for two seats, so the
+last run has new seeds. The first one is its plan with `"turn_work": 8000` in
+the candidate and the run seed 2026122200001. Both intervals of `planner-v9`
+include zero, so neither run proves a loss, but the last one does not rule out
+a loss of up to about 0.12: 210 of its 280 games reached the threshold in some
+turn. The 56 pairs are the first 56 of longer runs, stopped for time. No run
+had fog or a commander other than Andy.
+
+There is no measure of the cost with more than two seats, where the threshold
+stops far more turns: the SPRT runner seats two agents.
 
 ## Run a search budget sweep
 

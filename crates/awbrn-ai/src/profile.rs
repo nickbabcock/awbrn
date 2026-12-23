@@ -470,15 +470,28 @@ mod tests {
         assert_eq!(HARD.node_budget(), NodeBudget::TWO_HUNDRED_FIFTY_SIX);
     }
 
+    /// A Worker stops a turn that computes too long, and only the work
+    /// threshold bounds a planner turn.
+    #[test]
+    fn every_seated_planner_has_a_work_threshold() {
+        for profile in CURRENT_PROFILES {
+            if let Some(planner) = profile.planner {
+                assert!(planner.turn_work.is_some(), "{}", profile.id);
+            }
+        }
+    }
+
     /// `planner-v8-move` is `planner-v8` with the move model in its greedy
-    /// policy, and nothing else: the two configurations are the same except
-    /// for the identifiers and the move model strength.
+    /// policy and a work threshold, and nothing else: the two configurations
+    /// are the same except for the identifiers, the move model strength and
+    /// the threshold.
     #[test]
     fn the_v8_move_planner_adds_only_the_move_model() {
         let strip = |config: PlannerConfig| {
             let mut value = serde_json::to_value(config).unwrap();
             let fields = value.as_object_mut().unwrap();
             fields.remove("identifier");
+            fields.remove("turn_work");
             let baseline = fields["baseline"].as_object_mut().unwrap();
             baseline.remove("identifier");
             baseline["weights"]
@@ -490,13 +503,14 @@ mod tests {
         assert_eq!(strip(PlannerConfig::V8_MOVE), strip(PlannerConfig::V8));
         assert_eq!(PlannerConfig::V8.baseline.weights.move_policy, 0.0);
         assert_eq!(PlannerConfig::V8_MOVE.baseline.weights.move_policy, 0.5);
+        assert_eq!(PlannerConfig::V8.turn_work, None);
     }
 
     #[test]
     fn current_profile_fingerprints_are_locked() {
         assert_eq!(EASY.configuration_fingerprint(), "1f129fffc6556ade");
-        assert_eq!(MEDIUM.configuration_fingerprint(), "118f27a898d39767");
-        assert_eq!(HARD.configuration_fingerprint(), "19f1aab4bf5537bf");
+        assert_eq!(MEDIUM.configuration_fingerprint(), "e40321c8c4668b76");
+        assert_eq!(HARD.configuration_fingerprint(), "32ad483235df914a");
     }
 
     #[test]

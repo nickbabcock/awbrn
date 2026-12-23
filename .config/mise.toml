@@ -222,8 +222,8 @@ usage = 'arg "states" help="Raw or derived states.jsonl"; arg "output" help="Fea
 run = 'cargo run --profile diag -p awbrn-ai-diagnostics --bin ai-diagnostics -- features --states "{{ usage.states }}" --output "{{ usage.output }}"'
 
 [tasks."ai:timing"]
-description = "Report AI turn times on one thread"
-run = "cargo run --release -p awbrn-ai-diagnostics --example planner_timing -- assets/ai-diagnostics/global-league-pool/manifest.json 1 v8"
+description = "Report the turn times of the Hard AI on one thread, on maps for two, five and six seats"
+run = "cargo run --release -p awbrn-ai-diagnostics --example planner_timing -- assets/ai-diagnostics/global-league-pool/manifest.json 1 hard"
 
 # The fit tasks use uv, which installs Python and the versions that each
 # script names. Other tasks do not install these tools.

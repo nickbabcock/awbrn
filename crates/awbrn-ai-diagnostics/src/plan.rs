@@ -556,6 +556,7 @@ impl AgentSpec {
                 }
                 if let Some(value) = turn_work {
                     config.turn_work = (*value > 0).then_some(*value);
+                    config.duel_turn_work = None;
                 }
                 if let Some(value) = plans_per_turn {
                     if *value == 0 {
@@ -737,17 +738,19 @@ mod tests {
     /// The agent identities of the measured runs do not change. The values
     /// come from the result files of the runs, except planner-v9: its runs
     /// were measured as `5f66d922728e7e26`, before `Weights::move2` was
-    /// written as a bool. The play is the same.
+    /// written as a bool. The play is the same. The runs of planner-v8-move
+    /// and planner-v9 had no work threshold, so their plans turn it off.
     #[test]
     fn the_measured_planner_identities_do_not_change() {
-        for (name, identifier, expected) in [
-            ("v7", "planner-v7", "40093fcd6d29e46f"),
-            ("v8", "planner-v8", "b49a8d012bf9d12e"),
-            ("v8-move", "planner-v8-move", "5ff8c2c6aa41cc2f"),
-            ("v9", "planner-v9", "0509d77ac4aaf179"),
+        for (name, identifier, turn_work, expected) in [
+            ("v7", "planner-v7", None, "40093fcd6d29e46f"),
+            ("v8", "planner-v8", None, "b49a8d012bf9d12e"),
+            ("v8-move", "planner-v8-move", Some(0), "5ff8c2c6aa41cc2f"),
+            ("v9", "planner-v9", Some(0), "0509d77ac4aaf179"),
         ] {
             let spec: AgentSpec = serde_json::from_value(serde_json::json!({
-                "kind": "planner", "identifier": identifier, "configuration": name
+                "kind": "planner", "identifier": identifier, "configuration": name,
+                "turn_work": turn_work
             }))
             .unwrap();
             let (factory, _) = spec.materialize(Path::new("plan.json")).unwrap();
