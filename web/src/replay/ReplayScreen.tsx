@@ -510,6 +510,7 @@ export function ReplayScreen({
         ) : null}
       </ModalSheet>
       <ArmySheet
+        hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}
         isOpen={isArmySheetOpen && sheetView !== null}
         onOpenChange={setIsArmySheetOpen}
         view={sheetView}

@@ -5,7 +5,6 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import {
-  borderVars,
   colorVars,
   durationVars,
   spacingVars,
@@ -13,8 +12,9 @@ import {
   typeScaleVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useId, type ReactNode } from "react";
+import { use, useId, type ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
@@ -32,6 +32,7 @@ export function ModalSheet({
   hasCloseKey = true,
   head,
   headStart,
+  isFootStacked = false,
   isOpen,
   onOpenChange,
   purpose = "info",
@@ -45,6 +46,8 @@ export function ModalSheet({
   /** Drawn in place of the heading, as tabs are; `title` stays the sheet's name. */
   head?: ReactNode;
   headStart?: ReactNode;
+  /** The foot's keys one over the other, the first of them last, across the foot. */
+  isFootStacked?: boolean;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   /** `form` blocks light dismiss. */
@@ -56,10 +59,16 @@ export function ModalSheet({
 }) {
   const isCompactTouch = useCompactTouch();
   const titleId = useId();
+  const army = use(SheetArmy);
 
   const content = (
-    <VStack gap={0}>
-      <HStack align="center" gap={3} justify="between" xstyle={styles.head}>
+    <VStack gap={0} xstyle={army !== null && armyGround.ground(army)}>
+      <HStack
+        align="center"
+        gap={3}
+        justify="between"
+        xstyle={[styles.head, army !== null && armyGround.head(army)]}
+      >
         {head ?? (
           <HStack align="center" gap={2} xstyle={styles.headTitle}>
             {headStart}
@@ -89,7 +98,13 @@ export function ModalSheet({
         {children}
       </VStack>
       {footer ? (
-        <HStack align="center" gap={2} justify="end" wrap="wrap" xstyle={styles.footer}>
+        <HStack
+          align="center"
+          gap={2}
+          justify="end"
+          wrap="wrap"
+          xstyle={[styles.footer, isFootStacked && styles.footerStacked]}
+        >
           {footer}
         </HStack>
       ) : null}
@@ -108,6 +123,7 @@ export function ModalSheet({
         xstyle={[
           styles.sheetPanel,
           Boolean(footer) && styles.sheetPanelUnderFooter,
+          army !== null && armyGround.panel(army),
           overlayMotion.sheet,
           !isOpen && overlayMotion.sheetLeaving,
         ]}
@@ -183,12 +199,6 @@ function CaretGlyph() {
   );
 }
 
-const rule = {
-  borderBlockStartColor: awbrnVars.rule,
-  borderBlockStartStyle: "solid",
-  borderBlockStartWidth: borderVars["--border-width"],
-} as const;
-
 const styles = stylex.create({
   // The head holds still while a long body scrolls under it, so a sheet's
   // tabs and close key stay in reach.
@@ -199,7 +209,7 @@ const styles = stylex.create({
     minBlockSize: awbrnVars.sheetHead,
     flexShrink: 0,
     paddingBlock: awbrnVars.spacing2_5,
-    paddingInlineStart: awbrnVars.spacing3_5,
+    paddingInlineStart: awbrnVars.spacing4_5,
     paddingInlineEnd: spacingVars["--spacing-1-5"],
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
@@ -211,10 +221,10 @@ const styles = stylex.create({
     [colorVars["--color-background-surface"]]: awbrnVars.ink900,
   },
   // Astryx pads the panel by the home-indicator inset, below the content. Under
-  // a footer that band is paper, so the foot runs to the screen's edge; the grip
+  // a footer that band is the foot's, so it runs to the screen's edge; the grip
   // still paints the surface (ink).
   sheetPanelUnderFooter: {
-    backgroundColor: awbrnVars.paper,
+    backgroundColor: awbrnVars.sheet,
   },
   body: {
     backgroundColor: awbrnVars.sheet,
@@ -225,19 +235,28 @@ const styles = stylex.create({
   },
   title: {
     minInlineSize: 0,
+    fontSize: "24px",
+    fontStretch: "125%",
+    fontWeight: 900,
+    letterSpacing: "-0.025em",
+    lineHeight: 1.15,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   close: {
-    color: awbrnVars.textOnInkStrong,
+    color: "inherit",
   },
   footer: {
-    ...rule,
-    paddingBlockStart: awbrnVars.spacing3_5,
-    paddingBlockEnd: awbrnVars.spacing3_5,
-    paddingInline: awbrnVars.spacing5_5,
-    backgroundColor: awbrnVars.paper,
+    paddingBlock: `${spacingVars["--spacing-1"]} ${spacingVars["--spacing-4"]}`,
+    paddingInline: awbrnVars.spacing4_5,
+    backgroundColor: awbrnVars.sheet,
+  },
+  // In DOM order the safe key still comes first, for the keyboard and the
+  // focus it opens on.
+  footerStacked: {
+    flexDirection: "column-reverse",
+    alignItems: "stretch",
   },
   row: {
     display: "grid",
@@ -250,14 +269,12 @@ const styles = stylex.create({
       "@media (pointer: coarse)": "56px",
     },
     paddingBlock: spacingVars["--spacing-2"],
-    paddingInlineStart: awbrnVars.spacing2_5,
-    paddingInlineEnd: awbrnVars.spacing3_5,
+    paddingInline: awbrnVars.spacing4_5,
     borderStyle: "none",
-    ...rule,
     backgroundColor: {
       default: awbrnVars.sheet,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paper },
-      ":active": awbrnVars.paper,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
+      ":active": awbrnVars.paperWell,
     },
     color: "inherit",
     fontFamily: awbrnVars.fontUi,

@@ -542,7 +542,7 @@ export const awbrnTheme = {
       },
       base: {
         backgroundColor: "#0c0a12",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "dashed",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -605,7 +605,7 @@ export const awbrnTheme = {
       "variant:ghost": {
         backgroundColor: "transparent",
         borderColor: "transparent",
-        color: "#cdc8d6",
+        color: "var(--color-text-secondary)",
       },
     },
     badge: {
@@ -667,8 +667,8 @@ export const awbrnTheme = {
     "segmented-control": {
       base: {
         padding: "3px",
-        backgroundColor: "#2c2934",
-        borderColor: "#3b3646",
+        backgroundColor: "var(--color-paper-well)",
+        borderColor: "var(--color-rule)",
         borderStyle: "solid",
         borderWidth: "1px",
         borderRadius: "var(--radius-element)",
@@ -727,7 +727,7 @@ export const awbrnTheme = {
         boxShadow: "none",
       },
       "variant:muted": {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         borderColor: "transparent",
         boxShadow: "none",
       },
@@ -737,7 +737,7 @@ export const awbrnTheme = {
         boxShadow: "none",
       },
       "variant:well": {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         borderColor: "transparent",
         boxShadow: "none",
       },
@@ -818,7 +818,7 @@ export const awbrnTheme = {
         boxShadow: "none",
       },
       "variant:muted": {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         borderRadius: "var(--radius-container)",
         boxShadow: "none",
       },
@@ -841,7 +841,7 @@ export const awbrnTheme = {
     },
     skeleton: {
       base: {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         opacity: "1",
         animationName: "none",
       },
@@ -851,7 +851,7 @@ export const awbrnTheme = {
         transitionTimingFunction: "steps(2, jump-start)",
         transitionDuration: "90ms",
         backgroundColor: "transparent",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -910,7 +910,7 @@ export const awbrnTheme = {
     },
     popover: {
       base: {
-        backgroundColor: "#1f1c26",
+        backgroundColor: "var(--color-sheet)",
         borderStyle: "none",
         borderRadius: "var(--radius-container)",
         boxShadow: "0 0 0 2px #ffffff",
@@ -927,7 +927,7 @@ export const awbrnTheme = {
     "empty-state": {
       base: {
         backgroundColor: "#1f1c26",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "dashed",
         borderWidth: "1px",
         borderRadius: "var(--radius-container)",
@@ -943,7 +943,7 @@ export const awbrnTheme = {
     },
     code: {
       base: {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         borderStyle: "none",
         borderRadius: "var(--radius-inner)",
         fontFamily: "var(--font-family-code)",
@@ -959,17 +959,17 @@ export const awbrnTheme = {
     },
     "metadata-list": {
       base: {
-        borderTop: "1px solid #3b3646",
+        borderTop: "1px solid var(--color-rule)",
       },
     },
     "metadata-list-item": {
       base: {
-        borderBottom: "1px solid #3b3646",
+        borderBottom: "1px solid var(--color-rule)",
       },
     },
     list: {
       base: {
-        backgroundColor: "#1f1c26",
+        backgroundColor: "var(--color-sheet)",
         borderColor: "transparent",
         borderStyle: "solid",
         borderWidth: "1px",
@@ -980,7 +980,7 @@ export const awbrnTheme = {
     },
     "list-item": {
       base: {
-        borderBottom: "1px solid #3b3646",
+        borderBottom: "1px solid var(--color-rule)",
       },
     },
     "table-header-cell": {
@@ -1019,7 +1019,7 @@ export const awbrnTheme = {
         paddingInline: "8px",
       },
       "color:default": {
-        backgroundColor: "#2c2934",
+        backgroundColor: "var(--color-paper-well)",
         color: "#cdc8d6",
       },
       "color:faction-os": {
@@ -1152,7 +1152,7 @@ export const awbrnTheme = {
     "text-input": {
       base: {
         backgroundColor: "#0c0a12",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -1163,7 +1163,7 @@ export const awbrnTheme = {
     "number-input": {
       base: {
         backgroundColor: "#0c0a12",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -1174,7 +1174,7 @@ export const awbrnTheme = {
     "text-area": {
       base: {
         backgroundColor: "#0c0a12",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -1184,7 +1184,7 @@ export const awbrnTheme = {
     selector: {
       base: {
         backgroundColor: "#0c0a12",
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -1194,7 +1194,7 @@ export const awbrnTheme = {
     },
     "checkbox-indicator": {
       base: {
-        borderColor: "#8f8b98",
+        borderColor: "var(--color-rule-strong)",
         borderRadius: "var(--radius-inner)",
       },
     },

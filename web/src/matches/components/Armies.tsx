@@ -1,34 +1,30 @@
-import { HStack, Stack } from "@astryxdesign/core/Stack";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
-import {
-  borderVars,
-  colorVars,
-  radiusVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
+import { CoArt } from "#/components/CoArt.tsx";
 import { PortraitSprite } from "#/components/CoFace.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
-import { UiSprite } from "#/components/UiSprite.tsx";
 import { getCoAbilities } from "#/co_abilities.ts";
 import type { MatchArmy } from "#/matches/match_armies.ts";
 import { teamFromId, teamLetter } from "#/matches/teams.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import type { ArmyFall } from "#/matches/components/army_falls.ts";
-import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
+import { matchType } from "#/matches/components/matchLayout.stylex.ts";
 import {
   canActivatePower,
   readPowerMeter,
   type ActivatablePowerLevel,
 } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { SheetArmy } from "#/ui/armyGround.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 export interface ArmyClock {
@@ -147,6 +143,7 @@ export function PowerStars({
   entry,
   gain,
   isShort = false,
+  level,
   size,
 }: {
   entry: PlayerRosterEntry;
@@ -157,6 +154,8 @@ export function PowerStars({
   gain?: { low: number };
   /** Only the stars of the first power, where there is no room for the rest. */
   isShort?: boolean;
+  /** Only what this power costs, where each stands on its own row. */
+  level?: ActivatablePowerLevel;
   size: number;
 }) {
   const meter = readPowerMeter(entry);
@@ -180,6 +179,14 @@ export function PowerStars({
       ))}
     </HStack>
   );
+  if (level !== undefined) {
+    const cost = meter[level]?.stars ?? 0;
+    return (
+      <HStack aria-label={`${cost} stars`} as="span" role="img" xstyle={starStyles.meter}>
+        {stars(0, cost)}
+      </HStack>
+    );
+  }
   return (
     <HStack
       as="span"
@@ -265,13 +272,16 @@ export function armyFigures(entry: PlayerRosterEntry): { label: string; value: s
 
 /* ---------------------------------------------------------------- army sheet */
 
-/** The army sheet an army opens wherever it stands. */
+/** The army sheet an army opens wherever it stands, on its own ground. */
 export function ArmySheet({
+  hasMoney,
   isOpen,
   onOpenChange,
   power,
   view,
 }: {
+  /** The funds and the income, where the screen has no room for them. */
+  hasMoney: boolean;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   power?: PowerControl;
@@ -280,104 +290,130 @@ export function ArmySheet({
   // No army has been opened yet. Once one has, it stays while the sheet closes.
   if (view === null) return null;
   const entry = view.army.entry;
-  const meter = readPowerMeter(entry);
-  const figures = armyFigures(entry);
+  const code = entry.displayFactionCode;
+  const team = teamName(entry);
+  const figures = armyFigures(entry).filter(
+    ({ label }) => hasMoney || (label !== "Funds" && label !== "Income"),
+  );
 
   return (
-    <ModalSheet
-      headStart={<ArmyFace entry={entry} />}
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      title={view.army.name}
-      titleContent={
-        view.army.userId ? (
-          <PlayerLink
-            onClick={() => onOpenChange(false)}
-            userId={view.army.userId}
-            xstyle={sheetStyles.nameLink}
-          >
-            {view.army.name}
-            <Icon icon={IconNext} size="sm" xstyle={sheetStyles.nameChevron} />
-          </PlayerLink>
-        ) : undefined
-      }
-    >
-      <HStack as="span" xstyle={sheetStyles.who}>
-        <FactionCrest
-          factionCode={entry.displayFactionCode}
-          onChange={view.onFactionChange}
-          size={16}
-        />
-        {coName(entry)} · {entry.displayFactionName}
-        {teamName(entry) ? ` · ${teamName(entry)}` : null}
-        {entry.eliminated ? (
-          <Text color="inherit" type="inherit" xstyle={sheetStyles.out}>
-            {outMark(view.fall)}
-            {view.fall?.reason ? ` · ${view.fall.reason}` : ""}
-          </Text>
-        ) : null}
-      </HStack>
-      {/* A meter or a figure the viewer is not told, as somebody watching a
-          fogged match is told none, leaves no empty row in its place. */}
-      {entry.activePower === undefined && meter ? (
-        <HStack as="span" xstyle={sheetStyles.meterRow}>
-          <PowerStars entry={entry} size={26} />
-        </HStack>
-      ) : null}
-      {figures.length > 0 ? (
-        <dl {...stylex.props(sheetStyles.stats)}>
-          {figures.map(({ label, value }) => (
-            <Stack as="span" key={label}>
-              <dt {...stylex.props(sheetStyles.statLabel)}>{label}</dt>
-              <dd {...stylex.props(figureStyles.figure, sheetStyles.statValue)}>{value}</dd>
-            </Stack>
-          ))}
-        </dl>
-      ) : null}
-      {meter ? (
-        <Stack as="span" xstyle={sheetStyles.powers}>
-          {(["cop", "scop"] as const).map((level) => {
-            const cost = level === "scop" ? meter.scop : meter.cop;
-            if (cost === null) return null;
-            const isReady = canActivatePower(entry, level);
-            const canPress = isReady && power?.onActivate !== undefined;
-            const name = powerName(entry, level);
-            const isOn = entry.activePower === level;
-            const effect = coPower(entry, level)?.effect ?? "";
-            return (
-              <button
-                aria-label={
-                  canPress
-                    ? activateLabel(entry, level)
-                    : `${name}${isOn ? ", in effect" : isReady ? ", ready" : ""}: ${effect}`
-                }
-                disabled={!canPress || power?.activating !== undefined}
-                key={level}
-                onClick={() => {
-                  if (!canPress) return;
-                  power?.onActivate?.(level);
-                  onOpenChange(false);
-                }}
-                type="button"
-                {...stylex.props(
-                  sheetStyles.power,
-                  isReady && sheetStyles.powerReady,
-                  isOn && sheetStyles.powerOn,
-                )}
-              >
-                <UiSprite name={level === "scop" ? "SuperPower.png" : "NormalPower.png"} />
-                <Text color="inherit" type="inherit" xstyle={sheetStyles.powerName}>
-                  <b>{name}</b>
-                </Text>
-                <Text color="inherit" type="inherit" xstyle={sheetStyles.powerEffect}>
-                  {effect}
-                </Text>
-              </button>
-            );
-          })}
+    <SheetArmy value={code}>
+      <ModalSheet
+        isOpen={isOpen}
+        onOpenChange={onOpenChange}
+        title={view.army.name}
+        titleContent={
+          view.army.userId ? (
+            <PlayerLink
+              onClick={() => onOpenChange(false)}
+              userId={view.army.userId}
+              xstyle={sheetStyles.nameLink}
+            >
+              {view.army.name}
+              <Icon icon={IconNext} size="sm" />
+            </PlayerLink>
+          ) : undefined
+        }
+      >
+        <Stack xstyle={[sheetStyles.who, sheetStyles.stand(factionColorVar(code, "soft"))]}>
+          <CoArt coKey={entry.coKey} facing="left" isOut={entry.eliminated} x="76%" y={14} />
+          <b {...stylex.props(sheetStyles.co)}>{coName(entry)}</b>
+          {team || entry.eliminated ? (
+            <Text color="inherit" type="inherit" xstyle={sheetStyles.state}>
+              {[
+                team,
+                entry.eliminated ? outMark(view.fall) : null,
+                entry.eliminated ? view.fall?.reason : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          ) : null}
+          {/* What the viewer is not told, as somebody watching a fogged match
+              is told none, leaves no empty row in its place. */}
+          {figures.length > 0 ? (
+            <dl {...stylex.props(sheetStyles.stats)}>
+              {figures.map(({ label, value }) => (
+                <Stack as="span" key={label}>
+                  <dt {...stylex.props(sheetStyles.statLabel)}>{label}</dt>
+                  <dd {...stylex.props(figureStyles.figure, sheetStyles.statValue)}>{value}</dd>
+                </Stack>
+              ))}
+            </dl>
+          ) : null}
+          <FactionCrest
+            factionCode={code}
+            keyWord="Change"
+            onChange={view.onFactionChange}
+            size={16}
+          />
         </Stack>
-      ) : null}
-    </ModalSheet>
+        {readPowerMeter(entry) === null ? null : (
+          <VStack gap={0} xstyle={sheetStyles.powers}>
+            {(["cop", "scop"] as const).map((level) => (
+              <PowerRow
+                entry={entry}
+                key={level}
+                level={level}
+                onPress={
+                  power?.onActivate &&
+                  power.activating === undefined &&
+                  canActivatePower(entry, level)
+                    ? () => {
+                        power.onActivate?.(level);
+                        onOpenChange(false);
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </VStack>
+        )}
+      </ModalSheet>
+    </SheetArmy>
+  );
+}
+
+/** One power: what it costs in stars, as far as they are charged, its name and what it does. */
+function PowerRow({
+  entry,
+  level,
+  onPress,
+}: {
+  entry: PlayerRosterEntry;
+  level: ActivatablePowerLevel;
+  onPress?: () => void;
+}) {
+  const cost = readPowerMeter(entry)?.[level];
+  if (!cost) return null;
+  const code = entry.displayFactionCode;
+  const isOn = entry.activePower === level;
+  const words = (
+    <>
+      <PowerStars entry={entry} level={level} size={20} />
+      <b {...stylex.props(sheetStyles.powerName)}>{powerName(entry, level)}</b>
+      {isOn ? <VisuallyHidden> in effect</VisuallyHidden> : null}
+      <span {...stylex.props(sheetStyles.powerEffect)}>{coPower(entry, level)?.effect}</span>
+    </>
+  );
+  return onPress ? (
+    <button
+      aria-label={activateLabel(entry, level)}
+      onClick={onPress}
+      type="button"
+      {...stylex.props(sheetStyles.power, sheetStyles.powerReady)}
+    >
+      {words}
+    </button>
+  ) : (
+    <Stack
+      xstyle={[
+        sheetStyles.power,
+        isOn && sheetStyles.powerOn(factionColorVar(code, "accent"), factionColorVar(code, "on")),
+      ]}
+    >
+      {words}
+    </Stack>
   );
 }
 
@@ -431,116 +467,97 @@ const faceStyles = stylex.create({
 });
 
 const sheetStyles = stylex.create({
-  // On the sheet's ink head: the name, a chevron, and a 44px target.
+  // The name, a chevron, and a 44px target.
   nameLink: {
     display: "inline-flex",
     alignItems: "center",
     gap: spacingVars["--spacing-1"],
     maxInlineSize: "100%",
     minBlockSize: "44px",
-    color: {
-      default: "inherit",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
-    },
-    textDecorationColor: awbrnVars.mark,
-    outlineColor: awbrnVars.mark,
+    color: "inherit",
+    textDecorationColor: "currentColor",
+    outlineColor: "currentColor",
   },
-  nameChevron: {
-    flexShrink: 0,
-    color: awbrnVars.textOnInkSecondary,
-  },
+  // The commander stands at the end; what is said of them keeps clear.
   who: {
+    position: "relative",
     display: "flex",
-    alignItems: "center",
+    flexDirection: "column",
+    alignItems: "flex-start",
     gap: spacingVars["--spacing-2"],
-    paddingBlock: spacingVars["--spacing-3"],
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.rule,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
-    color: colorVars["--color-text-secondary"],
+    minBlockSize: "210px",
+    overflow: "hidden",
+    paddingBlock: awbrnVars.spacing4_5,
+    paddingInlineStart: awbrnVars.spacing4_5,
+    paddingInlineEnd: "48%",
+  },
+  stand: (ground: string) => ({ backgroundColor: ground }),
+  co: {
+    fontSize: "20px",
+    fontStretch: "112%",
+    fontWeight: 900,
+    lineHeight: 1.1,
+  },
+  state: {
     fontSize: matchType.small,
-  },
-  out: {
-    marginInlineStart: "auto",
-    color: colorVars["--color-text-secondary"],
     fontWeight: 700,
-  },
-  meterRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacingVars["--spacing-3"],
-    paddingBlock: `${awbrnVars.spacing3_5} ${spacingVars["--spacing-3"]}`,
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.rule,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
   },
   stats: {
     display: "grid",
-    gridTemplateColumns: "1fr 1fr",
-    gap: spacingVars["--spacing-3"],
+    gridTemplateColumns: "auto auto",
+    gap: `${spacingVars["--spacing-3"]} ${spacingVars["--spacing-5"]}`,
     margin: 0,
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: spacingVars["--spacing-4"],
+    marginBlockEnd: "auto",
   },
   statLabel: {
-    color: colorVars["--color-text-secondary"],
+    color: awbrnVars.textOnInkSecondary,
     fontSize: matchType.label,
     fontWeight: 650,
   },
   statValue: {
     margin: 0,
-    fontSize: "26px",
+    fontSize: "30px",
     fontStretch: "62%",
-    fontWeight: 850,
+    fontWeight: 900,
     lineHeight: 1,
   },
   powers: {
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr",
-    gap: spacingVars["--spacing-2"],
-    paddingBlockEnd: spacingVars["--spacing-4"],
-    paddingInline: spacingVars["--spacing-4"],
+    paddingBlock: spacingVars["--spacing-2"],
   },
   power: {
     display: "grid",
     justifyItems: "start",
-    alignContent: "center",
     gap: spacingVars["--spacing-1"],
-    minBlockSize: matchLayout.footHeight,
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInline: spacingVars["--spacing-3"],
-    borderColor: awbrnVars.ruleStrong,
-    borderRadius: radiusVars["--radius-element"],
-    borderStyle: "solid",
-    borderWidth: borderVars["--border-width"],
-    backgroundColor: awbrnVars.paperWell,
-    color: colorVars["--color-text-secondary"],
+    inlineSize: "100%",
+    paddingBlock: spacingVars["--spacing-3"],
+    paddingInline: awbrnVars.spacing4_5,
+    borderStyle: "none",
+    backgroundColor: "transparent",
+    color: "inherit",
     fontFamily: "inherit",
     textAlign: "start",
-    cursor: {
-      default: "pointer",
-      ":disabled": "default",
-    },
   },
   powerReady: {
-    borderColor: awbrnVars.ink950,
-    backgroundColor: awbrnVars.ink950,
+    backgroundColor: awbrnVars.ink900,
     boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
     color: awbrnVars.textOnInkStrong,
+    cursor: "pointer",
+    outlineColor: awbrnVars.mark,
+    outlineOffset: "-6px",
   },
-  powerOn: {
-    borderColor: awbrnVars.ink900,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
+  powerOn: (ground: string, text: string) => ({
+    backgroundColor: ground,
+    color: text,
+  }),
   powerName: {
-    fontSize: matchType.body,
+    fontSize: "18px",
+    fontStretch: "112%",
+    fontWeight: 900,
+    lineHeight: 1.15,
   },
   powerEffect: {
     fontSize: matchType.detail,
-    lineHeight: 1.3,
+    fontWeight: 600,
+    lineHeight: 1.35,
   },
 });

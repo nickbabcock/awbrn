@@ -16,7 +16,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
+import {
+  useCanvasCourierSurface,
+  usePageBoardKeys,
+  pressBoardKey,
+} from "#/canvas_courier/index.ts";
 import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
@@ -182,6 +186,7 @@ import {
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import type { Dismissal, Tile, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { SheetArmy } from "#/ui/armyGround.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import {
@@ -541,7 +546,7 @@ export function MatchActivePage({
     void queryClient.invalidateQueries({ queryKey: matchKeys.detail(matchId, joinSlug) });
   };
   return (
-    <>
+    <SheetArmy value={viewerArmy?.entry.displayFactionCode ?? null}>
       {/* A reading of the past says each step as the replay does; out of a
           reading it follows the match quietly. Seats held alike are each
           named, the seat up now too. */}
@@ -622,7 +627,7 @@ export function MatchActivePage({
           viewerSlotIndex={ownSlot}
         />
       ) : null}
-    </>
+    </SheetArmy>
   );
 }
 
@@ -1028,6 +1033,7 @@ function ActiveMatchScreen({
     host: runner.host,
     canvasClassName: stylex.props(styles.gameCanvas).className ?? "",
   });
+  usePageBoardKeys(() => runner.host.canvas, layerOpen);
   const engineFailure = useEngineFailure(runner);
   // The phone's orders cover the board's foot while they stand; the engine
   // keeps the unit's tile above them.
@@ -1913,6 +1919,7 @@ function ActiveMatchScreen({
       </MatchMenu>
 
       <ArmySheet
+        hasMoney={isPhone || (sheetView !== flanks.near && sheetView !== flanks.far)}
         isOpen={isArmySheetOpen && sheetView !== null}
         onOpenChange={setIsArmySheetOpen}
         power={sheetView?.isViewer ? power : undefined}

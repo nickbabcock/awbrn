@@ -1,14 +1,12 @@
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
-import { Dialog } from "@astryxdesign/core/Dialog";
 import { VStack } from "@astryxdesign/core/Stack";
-import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
-import { overlayMotion } from "#/ui/overlayMotion.ts";
+import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
@@ -66,78 +64,6 @@ export function EndTurnKey({
   );
 }
 
-/**
- * A paper dialog (desktop) or a hugging bottom sheet (phone). A confirmation
- * opens on its safe key: mark that key `data-autofocus`.
- */
-export function PaperDialog({
-  children,
-  footer,
-  headEnd,
-  headStart,
-  isFootStacked = false,
-  isOpen,
-  onOpenChange,
-  title,
-}: {
-  children?: ReactNode;
-  footer: ReactNode;
-  headEnd?: ReactNode;
-  headStart?: ReactNode;
-  /** The foot's keys one over the other, the first of them last, across the foot. */
-  isFootStacked?: boolean;
-  isOpen: boolean;
-  onOpenChange: (isOpen: boolean) => void;
-  title: string;
-}) {
-  const isCompactTouch = useCompactTouch();
-  const titleId = useId();
-  const content = (
-    <VStack xstyle={styles.dialog}>
-      <header {...stylex.props(styles.dialogHead)}>
-        {headStart}
-        <h2 id={titleId} {...stylex.props(styles.dialogTitle)}>
-          {title}
-        </h2>
-        {headEnd}
-      </header>
-      {children ? <VStack xstyle={styles.dialogBody}>{children}</VStack> : null}
-      <footer {...stylex.props(styles.dialogFoot, isFootStacked && styles.dialogFootStacked)}>
-        {footer}
-      </footer>
-    </VStack>
-  );
-
-  if (isCompactTouch) {
-    return (
-      <BottomSheet
-        height="hug"
-        isOpen={isOpen}
-        label={title}
-        onOpenChange={onOpenChange}
-        padding={0}
-        purpose="info"
-        xstyle={[styles.sheetPanel, overlayMotion.sheet, !isOpen && overlayMotion.sheetLeaving]}
-      >
-        {content}
-      </BottomSheet>
-    );
-  }
-  return (
-    <Dialog
-      aria-labelledby={titleId}
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      padding={0}
-      purpose="info"
-      width={420}
-      xstyle={[overlayMotion.dialog, isOpen && overlayMotion.dialogOpen]}
-    >
-      {content}
-    </Dialog>
-  );
-}
-
 export function EndTurnDialog({
   guard = null,
   isEnding,
@@ -178,7 +104,7 @@ export function EndTurnDialog({
   if (isOpen && held !== residue) setHeld(residue);
   const shown = isOpen ? residue : held;
   return (
-    <PaperDialog
+    <ModalSheet
       footer={
         <>
           <Button
@@ -205,14 +131,17 @@ export function EndTurnDialog({
           />
         </>
       }
+      hasCloseKey={false}
       isFootStacked={isCompactTouch}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title="End your turn?"
     >
-      {shown === null ? null : <b {...stylex.props(styles.residue)}>{shown}</b>}
-      <p {...stylex.props(styles.undone)}>This cannot be undone.</p>
-    </PaperDialog>
+      <VStack xstyle={styles.question}>
+        {shown === null ? null : <b {...stylex.props(styles.residue)}>{shown}</b>}
+        <p {...stylex.props(styles.undone)}>This cannot be undone.</p>
+      </VStack>
+    </ModalSheet>
   );
 }
 
@@ -271,54 +200,9 @@ const styles = stylex.create({
     fontSize: "16px",
     fontStretch: "105%",
   },
-  dialog: {
-    display: "grid",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
-  },
-  dialogHead: {
-    display: "flex",
-    alignItems: "center",
-    gap: awbrnVars.spacing3_5,
-    paddingBlock: `${spacingVars["--spacing-5"]} ${spacingVars["--spacing-2"]}`,
-    paddingInline: "22px",
-  },
-  dialogTitle: {
-    flexGrow: 1,
-    margin: 0,
-    fontSize: awbrnVars.textTitle,
-    fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1.05,
-    letterSpacing: "-0.025em",
-  },
-  dialogBody: {
-    display: "grid",
+  question: {
     gap: awbrnVars.spacing2_5,
-    paddingBlock: `${spacingVars["--spacing-2"]} ${awbrnVars.spacing4_5}`,
-    paddingInline: "22px",
-  },
-  // Astryx pads the panel by the home-indicator inset, under the paper foot.
-  sheetPanel: {
-    backgroundColor: awbrnVars.paper,
-  },
-  dialogFoot: {
-    display: "flex",
-    justifyContent: "flex-end",
-    flexWrap: "wrap",
-    gap: awbrnVars.spacing2_5,
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: "22px",
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-    backgroundColor: awbrnVars.paper,
-  },
-  // The foot's keys one over the other, the first last: in DOM order the
-  // safe key still comes first, for the keyboard and the focus it opens on.
-  dialogFootStacked: {
-    flexDirection: "column-reverse",
-    alignItems: "stretch",
+    padding: awbrnVars.spacing4_5,
   },
   underThumb: {
     inlineSize: "100%",

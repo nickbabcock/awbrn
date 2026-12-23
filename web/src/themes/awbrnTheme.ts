@@ -84,7 +84,7 @@ const wideHeading = {
 
 const field = {
   backgroundColor: ink[950],
-  borderColor: paper.ruleStrong,
+  borderColor: "var(--color-rule-strong)",
   borderStyle: "solid",
   borderWidth: "2px",
   borderRadius: "var(--radius-element)",
@@ -476,7 +476,7 @@ export const awbrnTheme = defineTheme({
       "variant:ghost": {
         backgroundColor: "transparent",
         borderColor: "transparent",
-        color: text.secondary,
+        color: "var(--color-text-secondary)",
       },
       "variant:destructive": {
         backgroundColor: "transparent",
@@ -488,7 +488,7 @@ export const awbrnTheme = defineTheme({
     // -- Placeholders: nothing pulses ------------------------------------------
     skeleton: {
       base: {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         opacity: "1",
         animationName: "none",
       },
@@ -498,7 +498,7 @@ export const awbrnTheme = defineTheme({
     card: {
       base: sheet,
       "variant:muted": {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         borderColor: "transparent",
         boxShadow: "none",
       },
@@ -508,7 +508,7 @@ export const awbrnTheme = defineTheme({
         boxShadow: "none",
       },
       "variant:well": {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         borderColor: "transparent",
         boxShadow: "none",
       },
@@ -521,7 +521,7 @@ export const awbrnTheme = defineTheme({
       base: {
         ...stepped,
         backgroundColor: "transparent",
-        borderColor: paper.ruleStrong,
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "solid",
         borderWidth: "2px",
         borderRadius: "var(--radius-element)",
@@ -538,7 +538,7 @@ export const awbrnTheme = defineTheme({
     section: {
       "variant:section": sheet,
       "variant:muted": {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         borderRadius: "var(--radius-container)",
         boxShadow: "none",
       },
@@ -579,7 +579,7 @@ export const awbrnTheme = defineTheme({
     },
     popover: {
       base: {
-        backgroundColor: paper.sheet,
+        backgroundColor: "var(--color-sheet)",
         borderStyle: "none",
         borderRadius: "var(--radius-container)",
         boxShadow: FLOAT_EDGE,
@@ -596,7 +596,7 @@ export const awbrnTheme = defineTheme({
     "empty-state": {
       base: {
         backgroundColor: paper.sheet,
-        borderColor: paper.ruleStrong,
+        borderColor: "var(--color-rule-strong)",
         borderStyle: "dashed",
         borderWidth: "1px",
         borderRadius: "var(--radius-container)",
@@ -642,7 +642,7 @@ export const awbrnTheme = defineTheme({
     },
     code: {
       base: {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         borderStyle: "none",
         borderRadius: "var(--radius-inner)",
         fontFamily: "var(--font-family-code)",
@@ -659,16 +659,16 @@ export const awbrnTheme = defineTheme({
 
     // -- Rows -------------------------------------------------------------------
     "metadata-list": {
-      base: { borderTop: `1px solid ${paper.rule}` },
+      base: { borderTop: "1px solid var(--color-rule)" },
     },
     "metadata-list-item": {
-      base: { borderBottom: `1px solid ${paper.rule}` },
+      base: { borderBottom: "1px solid var(--color-rule)" },
     },
     list: {
-      base: { ...sheet, overflow: "hidden" },
+      base: { ...sheet, backgroundColor: "var(--color-sheet)", overflow: "hidden" },
     },
     "list-item": {
-      base: { borderBottom: `1px solid ${paper.rule}` },
+      base: { borderBottom: "1px solid var(--color-rule)" },
     },
     "table-header-cell": {
       base: smallHeading,
@@ -712,7 +712,7 @@ export const awbrnTheme = defineTheme({
       // otherwise make a 36px tag.
       "size:sm": { height: "22px", paddingInline: "8px" },
       "color:default": {
-        backgroundColor: paper.well,
+        backgroundColor: "var(--color-paper-well)",
         color: text.secondary,
       },
       ...factionTokenVariants,
@@ -747,8 +747,8 @@ export const awbrnTheme = defineTheme({
     },
     "segmented-control": {
       base: {
-        backgroundColor: paper.well,
-        borderColor: paper.rule,
+        backgroundColor: "var(--color-paper-well)",
+        borderColor: "var(--color-rule)",
         borderStyle: "solid",
         borderWidth: "1px",
         borderRadius: "var(--radius-element)",
@@ -787,7 +787,7 @@ export const awbrnTheme = defineTheme({
     },
     "checkbox-indicator": {
       base: {
-        borderColor: paper.ruleStrong,
+        borderColor: "var(--color-rule-strong)",
         borderRadius: "var(--radius-inner)",
       },
     },

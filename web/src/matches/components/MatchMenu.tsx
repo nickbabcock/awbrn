@@ -2,7 +2,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Link } from "@tanstack/react-router";
-import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
@@ -14,8 +14,8 @@ import { Terms } from "#/ui/Terms.tsx";
 
 /**
  * What a player can do to the match itself rather than to a unit on it: the
- * terms said once (`Live 5m +2m`, the funds, the map as a link), Turn alerts,
- * and Resign, asked twice.
+ * map it is on, as a link, the terms said once (`Live 5m +2m`, the funds),
+ * Turn alerts, and Resign, asked twice.
  */
 export function MatchMenu({
   children,
@@ -68,12 +68,19 @@ export function MatchMenu({
   }, [isConfirming]);
 
   return (
-    <ModalSheet isOpen={isOpen} onOpenChange={onOpenChange} title="Match" width={360}>
-      <HStack as="span" xstyle={styles.terms}>
-        <Terms clock={clockTerms} funds={funds} hasFog={hasFog} />
+    <ModalSheet
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      title={mapName ?? "Match"}
+      titleContent={
         <Link params={{ mapId }} to="/maps/$mapId" {...stylex.props(styles.mapLink)}>
           {mapName ?? "The map"}
         </Link>
+      }
+      width={360}
+    >
+      <HStack as="span" xstyle={styles.terms}>
+        <Terms clock={clockTerms} funds={funds} hasFog={hasFog} />
       </HStack>
       {/* The switch names itself, and draws nothing where alerts cannot
           work, so its row goes with it. */}
@@ -137,14 +144,13 @@ const styles = stylex.create({
     flexWrap: "wrap",
     gap: `${spacingVars["--spacing-1-5"]} ${spacingVars["--spacing-3"]}`,
     paddingBlock: spacingVars["--spacing-3"],
-    paddingInline: awbrnVars.spacing3_5,
-    backgroundColor: awbrnVars.paperWell,
+    paddingInline: awbrnVars.spacing4_5,
+    color: awbrnVars.textOnInkSecondary,
   },
   mapLink: {
-    color: awbrnVars.mark,
-    fontSize: awbrnVars.text13,
-    fontWeight: 650,
-    textUnderlineOffset: "3px",
+    color: "inherit",
+    textDecorationThickness: "2px",
+    textUnderlineOffset: "4px",
   },
   alerts: {
     display: {
@@ -152,10 +158,7 @@ const styles = stylex.create({
       ":empty": "none",
     },
     paddingBlock: spacingVars["--spacing-1"],
-    paddingInline: awbrnVars.spacing3_5,
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
+    paddingInline: awbrnVars.spacing4_5,
     fontSize: awbrnVars.text15_5,
   },
   resign: {
@@ -165,12 +168,7 @@ const styles = stylex.create({
   confirm: {
     display: "grid",
     gap: awbrnVars.spacing2_5,
-    paddingBlock: awbrnVars.spacing3_5,
-    paddingInline: awbrnVars.spacing3_5,
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-    backgroundColor: awbrnVars.paper,
+    padding: awbrnVars.spacing4_5,
   },
   confirmText: {
     fontSize: awbrnVars.text14,

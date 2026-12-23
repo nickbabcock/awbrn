@@ -26,7 +26,8 @@ function question(isPhone: boolean): string {
 }
 
 /** The opening tag of the question's foot. */
-const footOf = (html: string) => /<footer\b[^>]*>/.exec(html)?.[0] ?? "";
+const footOf = (html: string) =>
+  /<(\w+)\b[^>]*>(?=<button\b[^>]*data-autofocus)/.exec(html)?.[0] ?? "";
 
 describe("the end-turn question the dock asks", () => {
   it("says what is left, and that ending cannot be undone", () => {

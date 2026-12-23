@@ -682,7 +682,7 @@
 
     .astryx-file-input {
       background-color: #0c0a12;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: dashed;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -779,7 +779,7 @@
     .astryx-button[data-variant="ghost"] {
       background-color: transparent;
       border-color: transparent;
-      color: #cdc8d6;
+      color: var(--color-text-secondary);
     }
 
     .astryx-badge[data-variant="neutral"] {
@@ -850,8 +850,8 @@
 
     .astryx-segmented-control {
       padding: 3px;
-      background-color: #2c2934;
-      border-color: #3b3646;
+      background-color: var(--color-paper-well);
+      border-color: var(--color-rule);
       border-style: solid;
       border-width: 1px;
       border-radius: var(--radius-element);
@@ -914,7 +914,7 @@
     }
 
     .astryx-card[data-variant="muted"] {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       border-color: transparent;
       box-shadow: none;
     }
@@ -926,7 +926,7 @@
     }
 
     .astryx-card[data-variant="well"] {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       border-color: transparent;
       box-shadow: none;
     }
@@ -1029,7 +1029,7 @@
     }
 
     .astryx-section[data-variant="muted"] {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       border-radius: var(--radius-container);
       box-shadow: none;
     }
@@ -1048,7 +1048,7 @@
     }
 
     .astryx-skeleton {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       opacity: 1;
       animation-name: none;
     }
@@ -1057,7 +1057,7 @@
       transition-timing-function: steps(2, jump-start);
       transition-duration: 90ms;
       background-color: transparent;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: solid;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -1116,7 +1116,7 @@
     }
 
     .astryx-popover {
-      background-color: #1f1c26;
+      background-color: var(--color-sheet);
       border-style: none;
       border-radius: var(--radius-container);
       box-shadow: 0 0 0 2px #ffffff;
@@ -1132,7 +1132,7 @@
 
     .astryx-empty-state {
       background-color: #1f1c26;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: dashed;
       border-width: 1px;
       border-radius: var(--radius-container);
@@ -1146,7 +1146,7 @@
     }
 
     .astryx-code {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       border-style: none;
       border-radius: var(--radius-inner);
       font-family: var(--font-family-code);
@@ -1160,15 +1160,15 @@
     }
 
     .astryx-metadata-list {
-      border-top: 1px solid #3b3646;
+      border-top: 1px solid var(--color-rule);
     }
 
     .astryx-metadata-list-item {
-      border-bottom: 1px solid #3b3646;
+      border-bottom: 1px solid var(--color-rule);
     }
 
     .astryx-list {
-      background-color: #1f1c26;
+      background-color: var(--color-sheet);
       border-color: transparent;
       border-style: solid;
       border-width: 1px;
@@ -1178,7 +1178,7 @@
     }
 
     .astryx-list-item {
-      border-bottom: 1px solid #3b3646;
+      border-bottom: 1px solid var(--color-rule);
     }
 
     .astryx-table-header-cell {
@@ -1217,7 +1217,7 @@
     }
 
     .astryx-token[data-color="default"] {
-      background-color: #2c2934;
+      background-color: var(--color-paper-well);
       color: #cdc8d6;
     }
 
@@ -1365,7 +1365,7 @@
 
     .astryx-text-input {
       background-color: #0c0a12;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: solid;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -1375,7 +1375,7 @@
 
     .astryx-number-input {
       background-color: #0c0a12;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: solid;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -1386,7 +1386,7 @@
 
     .astryx-text-area {
       background-color: #0c0a12;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: solid;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -1395,7 +1395,7 @@
 
     .astryx-selector {
       background-color: #0c0a12;
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-style: solid;
       border-width: 2px;
       border-radius: var(--radius-element);
@@ -1404,7 +1404,7 @@
     }
 
     .astryx-checkbox-indicator {
-      border-color: #8f8b98;
+      border-color: var(--color-rule-strong);
       border-radius: var(--radius-inner);
     }
 
