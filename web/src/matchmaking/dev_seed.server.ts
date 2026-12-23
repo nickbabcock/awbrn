@@ -10,8 +10,11 @@
  *
  * Nothing here needs to be re-run or re-stamped. A pairing that already
  * exists stops another one being made, because the matchmaking pass refuses a
- * pair that already holds a live match, and a match that has been played out
- * pairs the two of them again the next time the server starts.
+ * pair that already holds a live match. Once a match has been played out, the
+ * two are paired again a day after their last pairing was made, because the
+ * rematch cooldown holds them apart until then and the matchmaker wakes for
+ * its end on its own. To pair them sooner, delete their confirmed rows from
+ * `pairings` in the local database and restart the server.
  */
 
 import { activeSeasonNumber, startSeek } from "./matchmaking.server.ts";
