@@ -73,7 +73,7 @@ export function useBoardMap(): { width: number; height: number } | null {
   );
 }
 
-/** True while every tile of the map is inside the canvas; read once per change. */
+/** True while the canvas shows all but a part row of the map; read once per change. */
 export function useMapFits(): boolean {
   return useGameStore((state) => state.boardView !== null && viewHoldsMap(state.boardView));
 }
@@ -83,17 +83,11 @@ export function useHasBoardView(): boolean {
   return useGameStore((state) => state.boardView !== null);
 }
 
-function viewHoldsMap(bv: BoardView): boolean {
-  const { map, view } = bv;
-  // The overhang row above the first tile row is not map; a pixel of the art
-  // of slack keeps a snapped camera from reading as cropped.
-  const slack = 1 / 16;
-  return (
-    view.x <= slack &&
-    view.y <= slack &&
-    view.x + view.width >= map.width - slack &&
-    view.y + view.height >= map.height - slack
-  );
+/** Less than a row or a column of the map is out of view, all edges together. */
+function viewHoldsMap({ map, view }: BoardView): boolean {
+  const hidden = (from: number, length: number, size: number) =>
+    Math.max(from, 0) + Math.max(size - from - length, 0);
+  return hidden(view.x, view.width, map.width) < 1 && hidden(view.y, view.height, map.height) < 1;
 }
 
 /**
@@ -507,8 +501,8 @@ export function useTableLayout(
 
 /**
  * Open each desktop board at the layout's scale, on what the engine opens it
- * on: the player's army in a match, else the middle of the table, once (see
- * `opensView`). A phone keeps the engine's own opening and its touch floor.
+ * on: the player's army in a match, else the middle of the table, and again as
+ * the table grows or shrinks under a scale the viewer left alone (`opensView`). A phone keeps the engine's own opening and its touch floor.
  */
 export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): void {
   const hasView = useGameStore((state) => state.boardView !== null);
@@ -520,8 +514,10 @@ export function useOpeningView(runner: GameRunner, layout: TableLayout, board: u
       opened.current = null;
       return;
     }
-    if (scale === null || !opensView(opened.current, board)) return;
-    opened.current = { board };
+    const view = useGameStore.getState().boardView;
+    const shown = view === null || view.wholeMap ? null : view.scale;
+    if (scale === null || !opensView(opened.current, board, scale, shown)) return;
+    opened.current = { board, scale };
     void runner.openView(scale).catch((error: unknown) => {
       console.error("Error opening the board view:", error);
     });

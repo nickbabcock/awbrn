@@ -1735,7 +1735,38 @@ fn open_on_places(
             (place_extent(*place), taken)
         })
         .collect();
-    rest_showing(framed, extents, OPENING_MARGIN, game_map, viewport, scale)
+    let rest = rest_showing(framed, extents, OPENING_MARGIN, game_map, viewport, scale);
+    level_rows(rest, places, game_map, viewport, scale)
+}
+
+/// The most of a tile or a unit [`level_rows`] may leave past the view's edge.
+const LEVEL_CUT: f32 = 4.0;
+
+/// `center`, or the same with the first and last rows as far from the view's
+/// edges, where all but part of a row is in view. The board then opens filled
+/// to the top, rather than under the empty row the tallest terrain rises
+/// into. A unit of `places` that would lose its top keeps the view as it is.
+fn level_rows(
+    center: Vec2,
+    places: &[Vec2],
+    game_map: &GameMap,
+    viewport: &Viewport,
+    scale: f32,
+) -> Vec2 {
+    let half = viewport.size.y * 0.5 / scale.max(f32::EPSILON);
+    let rows = f32::from(game_map.height()) * TILE_SIZE * 0.5;
+    if half > rows || rows - half >= TILE_SIZE * 0.5 {
+        return center;
+    }
+    let level = MAP_CENTER_WORLD.y - TILE_SIZE * 0.5;
+    let is_cut = |place: &Vec2| {
+        let extent = place_extent(*place);
+        extent.max.y - LEVEL_CUT > level + half || extent.min.y + LEVEL_CUT < level - half
+    };
+    if places.iter().any(is_cut) {
+        return center;
+    }
+    Vec2::new(center.x, level)
 }
 
 /// Where the view rests near `wanted` showing each extent marked taken
@@ -2905,7 +2936,7 @@ fn apply_camera_commands(
                 // stays where the player was looking.
                 let center = match framed {
                     Some(framed) => framed,
-                    None if opening => MAP_CENTER_WORLD,
+                    None if opening => level_rows(MAP_CENTER_WORLD, &[], game_map, viewport, scale),
                     None => keep_center_on_map(current.center, game_map, viewport, scale),
                 };
                 motion.cut(&mut view, ViewTransform { scale, center }, by);
@@ -4970,6 +5001,25 @@ mod tests {
                 center: looking,
                 scale: 3.0,
             }
+        );
+    }
+
+    #[test]
+    fn a_board_a_part_of_a_row_too_tall_opens_with_its_rows_level() {
+        // 19 rows of 48 pixels in 900: 6 pixels past each edge once level.
+        let game_map = test_map(21, 19);
+        let viewport = test_viewport(1010, 900);
+        let at = |y: u8| tile_center_world_position(Pos::new(10, y), &game_map).to_vec2();
+        let open = |places: &[Vec2]| open_on_places(at(9), places, &game_map, &viewport, 3.0).y;
+        let level = (at(0).y + at(18).y) * 0.5;
+        assert_eq!(open(&[at(1), at(18)]), level);
+        // A unit on the first row would lose its head.
+        let raised = open(&[at(0)]);
+        assert!(raised + 150.0 >= place_extent(at(0)).max.y, "{raised}");
+        // A map with more than a row to hide opens on its army alone.
+        assert_ne!(
+            open_on_places(at(2), &[at(2)], &game_map, &test_viewport(1010, 600), 3.0).y,
+            level
         );
     }
 
