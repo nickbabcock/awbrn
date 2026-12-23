@@ -260,7 +260,9 @@ export function WatchingTag({ hasFog }: { hasFog: boolean }) {
  * The desktop turn strip. `isDayNew` lands the postmark: the live day just
  * changed. `isLive` cancels the postmark and rings it with today's date: the
  * live match's day is being played; a replay or a review shows the day alone,
- * since today is not when it was played.
+ * since today is not when it was played. `notice` heads the second line for
+ * the moment it shows; on a phone held sideways, where the strip is no wider
+ * than the rail, the clock makes room for it.
  */
 export function TurnStrip({
   clock,
@@ -269,6 +271,7 @@ export function TurnStrip({
   isLive = false,
   isOwed,
   keys,
+  notice,
   sub,
   title,
 }: {
@@ -278,6 +281,7 @@ export function TurnStrip({
   isLive?: boolean;
   isOwed: boolean;
   keys?: ReactNode;
+  notice?: ReactNode;
   sub?: ReactNode;
   title: string;
 }) {
@@ -295,21 +299,23 @@ export function TurnStrip({
             ringText={(isLive && ringText) || undefined}
             tone="ink"
             word="DAY"
+            xstyle={styles.stripPostmark}
           />
           {isLive ? <CancelMark xstyle={styles.cancel} /> : null}
         </HStack>
       )}
       <HStack as="span" xstyle={styles.who}>
         <h1 {...stylex.props(styles.title, styles.stripTitle)}>{title}</h1>
-        {sub ? (
+        {sub || notice ? (
           <HStack as="span" xstyle={styles.sub}>
+            {notice}
             {sub}
           </HStack>
         ) : null}
       </HStack>
       <HStack as="span" xstyle={styles.stripEnd}>
         {clock ? (
-          <HStack as="span" xstyle={styles.stripClock}>
+          <HStack as="span" xstyle={[styles.stripClock, notice != null && styles.clockUnderNotice]}>
             {clock}
           </HStack>
         ) : null}
@@ -645,15 +651,21 @@ const styles = stylex.create({
     display: "grid",
     gridTemplateColumns: {
       default: `minmax(0, 1fr) ${matchLayout.railWidth}`,
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+      [pageLayout.uprightPhoneMedia]: "minmax(0, 1fr)",
+      [pageLayout.sidewaysPhoneMedia]: `minmax(0, 1fr) ${matchLayout.sidewaysColumn}`,
     },
     gridTemplateRows: {
       default: `${matchLayout.stripHeight} minmax(0, 1fr) ${matchLayout.footHeight}`,
-      [pageLayout.phoneMedia]: "auto auto minmax(0, 1fr) auto auto",
+      [pageLayout.uprightPhoneMedia]: "auto auto minmax(0, 1fr) auto auto",
+      [pageLayout.sidewaysPhoneMedia]: "auto minmax(0, 1fr) auto auto",
+      [pageLayout.sidewaysWidePhoneMedia]: `${matchLayout.stripHeightSideways} minmax(0, 1fr) ${matchLayout.footHeightSideways}`,
     },
     gridTemplateAreas: {
       default: '"strip rail" "table rail" "foot rail"',
-      [pageLayout.phoneMedia]: '"turnline" "armies" "table" "tilerow" "dock"',
+      [pageLayout.uprightPhoneMedia]: '"turnline" "armies" "table" "tilerow" "dock"',
+      [pageLayout.sidewaysPhoneMedia]:
+        '"table turnline" "table armies" "table tilerow" "dock dock"',
+      [pageLayout.sidewaysWidePhoneMedia]: '"table strip" "table rail" "foot foot"',
     },
     blockSize: {
       default: `calc(100dvh - ${pageLayout.topBarHeight} - ${INSET_TOP} - ${INSET_BOTTOM})`,
@@ -663,9 +675,12 @@ const styles = stylex.create({
       default: 0,
       [pageLayout.phoneMedia]: `calc(-1 * ${INSET_BOTTOM})`,
     },
+    // Upright, the rows about the board stand over each other, and a window
+    // too short for them scrolls. No other layout may outgrow the window: a
+    // finger on the board pans it, so End turn past the fold is out of reach.
     minBlockSize: {
-      default: matchLayout.screenMinHeight,
-      [pageLayout.phoneMedia]: matchLayout.screenMinHeightPhone,
+      default: null,
+      [pageLayout.uprightPhoneMedia]: matchLayout.screenMinHeightPhone,
     },
     inlineSize: "100%",
     // A phone in landscape gets this grid; keep it clear of the notch and corners.
@@ -677,24 +692,32 @@ const styles = stylex.create({
   noFoot: {
     gridTemplateRows: {
       default: `${matchLayout.stripHeight} minmax(0, 1fr)`,
-      [pageLayout.phoneMedia]: "auto auto minmax(0, 1fr) auto auto",
+      [pageLayout.uprightPhoneMedia]: "auto auto minmax(0, 1fr) auto auto",
+      [pageLayout.sidewaysPhoneMedia]: "auto minmax(0, 1fr) auto auto",
+      [pageLayout.sidewaysWidePhoneMedia]: `${matchLayout.stripHeightSideways} minmax(0, 1fr)`,
     },
     gridTemplateAreas: {
       default: '"strip rail" "table rail"',
-      [pageLayout.phoneMedia]: '"turnline" "armies" "table" "tilerow" "dock"',
+      [pageLayout.uprightPhoneMedia]: '"turnline" "armies" "table" "tilerow" "dock"',
+      [pageLayout.sidewaysPhoneMedia]:
+        '"table turnline" "table armies" "table tilerow" "dock dock"',
+      [pageLayout.sidewaysWidePhoneMedia]: '"table strip" "table rail"',
     },
   },
-  // Out of the shell, nothing above pads the top inset; the screen does.
+  // Out of the shell, nothing around the screen pads its insets; the screen
+  // does. A phone's dock pads the bottom one itself.
   fullscreen: {
     blockSize: "100dvh",
+    // Nothing scrolls round a full screen.
+    minBlockSize: 0,
     marginBlockEnd: 0,
     paddingBlockStart: INSET_TOP,
+    paddingBlockEnd: { default: INSET_BOTTOM, [pageLayout.phoneMedia]: 0 },
   },
   immersive: {
     position: "fixed",
     inset: 0,
     zIndex: 100,
-    paddingBlock: `${INSET_TOP} 0`,
   },
   strip: {
     gridArea: "strip",
@@ -725,6 +748,10 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "block",
     },
     minInlineSize: 0,
+    // On its side the armies take what the rows about them leave, and scroll.
+    minBlockSize: 0,
+    overflowY: { default: "visible", [pageLayout.sidewaysPhoneMedia]: "auto" },
+    overscrollBehavior: "contain",
   },
   table: {
     gridArea: "table",
@@ -785,7 +812,10 @@ const styles = stylex.create({
     gridArea: "dock",
     display: {
       default: "none",
-      [pageLayout.phoneMedia]: "block",
+      [pageLayout.uprightPhoneMedia]: "block",
+      // What stands over the dock upright (a replay's viewpoint) stands
+      // beside it, so the board keeps the height.
+      [pageLayout.sidewaysPhoneMedia]: "flex",
     },
     minInlineSize: 0,
   },
@@ -810,7 +840,10 @@ const styles = stylex.create({
     scrollbarWidth: "thin",
   },
   railFoot: {
-    paddingBlock: `${awbrnVars.spacing3_5} ${spacingVars["--spacing-4"]}`,
+    paddingBlock: {
+      default: `${awbrnVars.spacing3_5} ${spacingVars["--spacing-4"]}`,
+      [pageLayout.sidewaysWidePhoneMedia]: spacingVars["--spacing-1-5"],
+    },
     paddingInline: spacingVars["--spacing-4"],
     borderBlockStartColor: awbrnVars.ink800,
     borderBlockStartStyle: "solid",
@@ -823,9 +856,16 @@ const styles = stylex.create({
     alignItems: "center",
     gap: spacingVars["--spacing-4"],
     blockSize: "100%",
-    paddingBlock: spacingVars["--spacing-3"],
+    paddingBlock: {
+      default: spacingVars["--spacing-3"],
+      // Clear of the airmail band along its top.
+      [pageLayout.sidewaysWidePhoneMedia]: `${spacingVars["--spacing-1-5"]} 0`,
+    },
     paddingInlineStart: spacingVars["--spacing-4"],
-    paddingInlineEnd: spacingVars["--spacing-5"],
+    paddingInlineEnd: {
+      default: spacingVars["--spacing-5"],
+      [pageLayout.sidewaysWidePhoneMedia]: spacingVars["--spacing-3"],
+    },
     backgroundColor: awbrnVars.ink900,
     borderBlockEndColor: awbrnVars.ink800,
     borderBlockEndStyle: "solid",
@@ -838,7 +878,18 @@ const styles = stylex.create({
     gap: awbrnVars.spacing2_5,
     flexShrink: 0,
   },
+  stripPostmark: {
+    inlineSize: {
+      default: matchLayout.stripPostmark,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.stripPostmarkSideways,
+    },
+    blockSize: {
+      default: matchLayout.stripPostmark,
+      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.stripPostmarkSideways,
+    },
+  },
   cancel: {
+    display: { default: null, [pageLayout.sidewaysWidePhoneMedia]: "none" },
     inlineSize: matchLayout.cancelWidth,
     blockSize: matchLayout.cancelHeight,
     color: awbrnVars.violetOnInk,
@@ -862,14 +913,22 @@ const styles = stylex.create({
   },
   stripTitle: {
     margin: 0,
-    fontSize: matchType.stripTitle,
+    fontSize: {
+      default: matchType.stripTitle,
+      [pageLayout.sidewaysWidePhoneMedia]: matchType.lineTitle,
+    },
   },
+  // One line, which the match's name gives way on: the strip has no height
+  // for a second, which would push the title out of it.
   sub: {
     display: "flex",
     alignItems: "center",
-    flexWrap: "wrap",
-    gap: `${spacingVars["--spacing-1-5"]} ${awbrnVars.spacing2_5}`,
+    gap: awbrnVars.spacing2_5,
     minInlineSize: 0,
+    // The connection dot's halo ends the line.
+    paddingInlineEnd: spacingVars["--spacing-1"],
+    overflow: "hidden",
+    whiteSpace: "nowrap",
     color: awbrnVars.textOnInkSecondary,
     fontSize: matchType.detail,
   },
@@ -883,6 +942,9 @@ const styles = stylex.create({
   stripClock: {
     display: "inline-flex",
     marginInlineEnd: spacingVars["--spacing-2"],
+  },
+  clockUnderNotice: {
+    display: { default: "inline-flex", [pageLayout.sidewaysWidePhoneMedia]: "none" },
   },
   clock: {
     display: "inline-flex",
@@ -1038,9 +1100,16 @@ const styles = stylex.create({
     fontWeight: 700,
   },
   dockRow: {
-    paddingBlock: awbrnVars.spacing2_5,
+    flexGrow: 1,
+    paddingBlockStart: {
+      default: awbrnVars.spacing2_5,
+      [pageLayout.sidewaysPhoneMedia]: spacingVars["--spacing-1-5"],
+    },
     paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + ${INSET_BOTTOM})`,
+    paddingBlockEnd: {
+      default: `calc(${spacingVars["--spacing-3"]} + ${INSET_BOTTOM})`,
+      [pageLayout.sidewaysPhoneMedia]: `calc(${spacingVars["--spacing-1-5"]} + ${INSET_BOTTOM})`,
+    },
     backgroundColor: awbrnVars.ink900,
     borderBlockStartColor: awbrnVars.ink800,
     borderBlockStartStyle: "solid",

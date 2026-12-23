@@ -449,6 +449,9 @@ export function PlannerPage() {
     if (!planner || !canOpenBoard) return;
     setError(null);
     setBoardFailure(null);
+    // The key is at the foot of the setup, which with its armies filled in is
+    // screens below the board.
+    surfaceRef.current?.scrollIntoView({ block: "start" });
     try {
       setIsBoardRequested(true);
       const board = runner.loadMovePlanner(planner.data, {
@@ -1266,6 +1269,11 @@ const styles = stylex.create({
   },
   gameSurface: {
     position: "relative",
+    // Clear of the top bar, which stays on screen, when it is scrolled to.
+    scrollMarginBlockStart: {
+      default: `calc(${pageLayout.topBarHeight} + env(safe-area-inset-top, 0px))`,
+      [pageLayout.phoneMedia]: `calc(${pageLayout.topBarHeightPhone} + env(safe-area-inset-top, 0px))`,
+    },
     aspectRatio: "3 / 2",
     backgroundColor: awbrnVars.ink950,
   },

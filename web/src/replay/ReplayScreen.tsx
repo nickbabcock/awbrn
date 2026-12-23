@@ -476,7 +476,8 @@ export function ReplayScreen({
             day={day}
             isOwed={false}
             keys={fullscreenKey}
-            sub={isImmersiveNotice ? <ImmersiveNoticeLine /> : viewingAs}
+            notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
+            sub={viewingAs}
             title={title}
           />
         }
@@ -612,6 +613,8 @@ const styles = stylex.create({
   },
   // The dock's own ink, as the rest of the dock is.
   phoneViewpoint: {
+    display: "grid",
+    alignContent: "center",
     paddingBlock: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-3"],
     backgroundColor: awbrnVars.ink900,
@@ -620,6 +623,7 @@ const styles = stylex.create({
     borderBlockStartWidth: borderVars["--border-width"],
   },
   emptyDock: {
+    flexGrow: 1,
     paddingBlock: awbrnVars.spacing2_5,
     paddingInline: spacingVars["--spacing-3"],
     paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,

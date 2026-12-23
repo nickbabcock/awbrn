@@ -181,7 +181,7 @@ import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { IconCalculator, IconClose, IconMore, IconRefresh, IconReplay } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { PHONE_QUERY } from "#/ui/layout.ts";
+import { PHONE_QUERY, SIDEWAYS_WIDE_PHONE_QUERY } from "#/ui/layout.ts";
 import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
   isScrubberFocused,
@@ -967,6 +967,7 @@ function ActiveMatchScreen({
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameActions().setProductionOptions;
   const isPhone = useMediaQuery(PHONE_QUERY);
+  const isSidewaysWide = useMediaQuery(SIDEWAYS_WIDE_PHONE_QUERY);
   // Heard by this match's socket or the player's own, and said here alone.
   const isNewVersionOut = useNewVersionSaidHere();
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
@@ -1088,8 +1089,8 @@ function ActiveMatchScreen({
         reviewed.boundaries,
         reviewed.currentIndex,
         (slot) => callNameOf(armies, slot),
-        // The phone's review bar says how far in, under a heading with no room.
-        !isPhone,
+        // A phone's review bar says how far in, and its heading has no room to.
+        !isPhone && !isSidewaysWide,
         reviewed.total,
       )
     : title;
@@ -1354,11 +1355,12 @@ function ActiveMatchScreen({
   const tileMessage =
     columnNotices ??
     (alertsOffer.isOffering ? <TurnAlertsOffer onDismiss={alertsOffer.dismiss} /> : null);
+  const dockedForecast = isSidewaysWide ? null : <DockedAttackPreview />;
   const side = (
     <>
       <BoardKeys runner={runner} />
       {tileMessage ?? <TileWindow lab={labReadout} />}
-      <DockedAttackPreview />
+      {dockedForecast}
     </>
   );
 
@@ -1419,7 +1421,7 @@ function ActiveMatchScreen({
       )}
       {layout.mode === "none" ? (
         <RailView locator={locator} runner={runner} tile={tileMessage ?? <TileLine hasNames />}>
-          <DockedAttackPreview />
+          {dockedForecast}
         </RailView>
       ) : null}
       {hasLog ? (
@@ -1686,7 +1688,8 @@ function ActiveMatchScreen({
         railFoot={railFoot}
         strip={
           <TurnStrip
-            clock={stripClock}
+            // The moment read needs the short strip's whole line.
+            clock={isSidewaysWide && isReviewing ? null : stripClock}
             day={headingDay}
             isDayNew={isDayNew}
             isLive={!isReviewing}
@@ -1697,12 +1700,8 @@ function ActiveMatchScreen({
                 {fullscreenKey}
               </>
             }
-            sub={
-              <>
-                {subLine}
-                {isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
-              </>
-            }
+            notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
+            sub={subLine}
             title={heading}
           />
         }
@@ -1720,9 +1719,12 @@ function ActiveMatchScreen({
               <>
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
-                {/* A phone has no column to dock the forecast in, so it stands
-                    beside the target, as the planner's does. */}
-                {isPhone ? <AttackPreview surfaceRef={canvasContainerRef} /> : null}
+                {/* A phone has no column to dock the forecast in, and on its
+                    side only a short one that scrolls, so it stands beside the
+                    target, as the planner's does. The orders give their own. */}
+                {isPhone || (isSidewaysWide && !hasOrders) ? (
+                  <AttackPreview surfaceRef={canvasContainerRef} />
+                ) : null}
               </>
             }
             side={side}

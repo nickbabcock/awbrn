@@ -245,9 +245,17 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
 }
 
 /** One of the rail's blocks under the armies, ruled off from the next. */
-export function RailSection({ children, label }: { children: ReactNode; label: string }) {
+export function RailSection({
+  children,
+  label,
+  xstyle,
+}: {
+  children: ReactNode;
+  label: string;
+  xstyle?: stylex.StyleXStyles;
+}) {
   return (
-    <section aria-label={label} {...stylex.props(styles.railSection)}>
+    <section aria-label={label} {...stylex.props(styles.railSection, xstyle)}>
       {children}
     </section>
   );
@@ -260,7 +268,9 @@ export function RailSection({ children, label }: { children: ReactNode; label: s
  * The tile's line keeps its place while no tile is pointed at, so the log
  * under it holds still as the pointer comes and goes. A short window folds the
  * locator away before the log is squeezed past a line: the zoom keys and the
- * whole map key still find the way.
+ * whole map key still find the way. On a phone held sideways the rail shows
+ * little more than this block, so it stands first, over the armies: a notice
+ * takes the tile's line, and must not wait under them.
  */
 export function RailView({
   children,
@@ -275,7 +285,7 @@ export function RailView({
   tile: ReactNode;
 }) {
   return (
-    <RailSection label="View">
+    <RailSection label="View" xstyle={styles.railView}>
       <Stack as="span" xstyle={styles.tileSlot}>
         {tile}
       </Stack>
@@ -706,6 +716,9 @@ const styles = stylex.create({
     borderBlockEndColor: awbrnVars.ink800,
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: borderVars["--border-width"],
+  },
+  railView: {
+    order: { default: null, [pageLayout.sidewaysWidePhoneMedia]: -1 },
   },
   // The tile line's room is kept while it comes and goes, however short the
   // rail: the keys under it must not move as the pointer crosses the board.
