@@ -4,8 +4,9 @@ import { drizzle } from "drizzle-orm/d1";
 import { mayGrant, outranks } from "#/auth/access.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { isBanned } from "#/auth/ban.ts";
+import { claimDisplayName, isDuplicateName, NAME_TAKEN } from "#/auth/display_name.server.ts";
+import { displayNameKey } from "#/auth/display_name.ts";
 import { maps, matches, moderationActions, user } from "#/db/global.ts";
-import { mapSearchPattern } from "#/maps/map_catalog.ts";
 import { MODERATION_CONSOLE_PERMISSIONS } from "./console_access.ts";
 import { generateModerationId } from "./moderation_id.ts";
 import {
@@ -88,6 +89,58 @@ export async function requireOutranks(actor: Actor, targetUserId: string): Promi
 /** Stops a role being given by someone who stands below it. */
 export function requireMayGrant(actor: Actor, role: string): void {
   if (!mayGrant(actor.role, role)) throw new Response("Forbidden", { status: 403 });
+}
+
+export interface RenameUserInput {
+  actor: Actor;
+  userId: string;
+  name: string;
+  reason: string;
+}
+
+/**
+ * Give a player a new name, as staff who stand above them. It starts the
+ * player's own wait, so they cannot take the old name straight back.
+ *
+ * The record is written first and reads the old name in the same transaction,
+ * so it is right even when two renames are sent at once.
+ */
+export async function renameUser(
+  input: RenameUserInput,
+): Promise<{ ok: true; name: string } | { ok: false; error: { message: string } }> {
+  await requireOutranks(input.actor, input.userId);
+  const claim = await claimDisplayName(input.name, input.userId);
+  if (!claim.ok) return claim;
+
+  const isTarget = eq(user.id, input.userId);
+  const current = await db.select({ name: user.name }).from(user).where(isTarget).get();
+  if (current?.name === claim.name) {
+    return { ok: false, error: { message: "They already have that name" } };
+  }
+  const now = new Date();
+
+  try {
+    await db.batch([
+      db.insert(moderationActions).values({
+        ...moderationEntry({
+          actor: input.actor,
+          action: "user.rename",
+          subjectType: "user",
+          subjectId: input.userId,
+          reason: input.reason,
+        }),
+        details: sql`json_object('from', (select "name" from "user" where "id" = ${input.userId}), 'to', ${claim.name})`,
+      }),
+      db
+        .update(user)
+        .set({ name: claim.name, nameKey: claim.nameKey, nameChangedAt: now, updatedAt: now })
+        .where(isTarget),
+    ]);
+  } catch (error) {
+    if (isDuplicateName(error)) return NAME_TAKEN;
+    throw error;
+  }
+  return { ok: true, name: claim.name };
 }
 
 /**
@@ -261,8 +314,9 @@ export function toModerationPlayer(row: PlayerRow, now: Date): ModerationPlayer 
 }
 
 /**
- * Players whose id is the query, or whose name holds it, with the case of
- * A to Z ignored.
+ * Players whose id is the query, or whose name holds it, whatever the case,
+ * accents or separators. The name is searched as shown too, because the key
+ * folds "rn" into one letter and a query can end between the two.
  *
  * An exact id comes first, then an exact name, then the rest by name. The
  * name match is a scan, which is fine for a screen only staff open.
@@ -276,14 +330,21 @@ export async function findPlayersForModeration(
   const text = query.trim();
   if (text.length === 0) return [];
   const lowered = sqliteLower(text);
-  const pattern = mapSearchPattern(lowered);
+  // Separators alone have an empty key, which would match every name.
+  const key = displayNameKey(text) || lowered;
 
   const rows = await db
     .select(playerColumns)
     .from(user)
-    .where(or(eq(user.id, text), sql`lower(${user.name}) like ${pattern} escape '\\'`))
+    .where(
+      or(
+        eq(user.id, text),
+        sql`instr(lower(${user.name}), ${lowered}) > 0`,
+        sql`instr(${user.nameKey}, ${key}) > 0`,
+      ),
+    )
     .orderBy(
-      sql`case when ${user.id} = ${text} then 0 when lower(${user.name}) = ${lowered} then 1 else 2 end`,
+      sql`case when ${user.id} = ${text} then 0 when lower(${user.name}) = ${lowered} or ${user.nameKey} = ${key} then 1 else 2 end`,
       asc(user.name),
       asc(user.id),
     )

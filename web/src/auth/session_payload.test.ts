@@ -70,18 +70,22 @@ function cookiesFrom(response: Response): string {
  */
 async function signedUpRequest(): Promise<{
   email: string;
+  name: string;
   cookie: string;
   request: Request;
   signUp: Record<string, unknown>;
   userId: string;
 }> {
-  const email = `payload-${crypto.randomUUID()}@example.com`;
-  const response = await authPost("/sign-up/email", { email, name: "Payload", password: PASSWORD });
+  const id = crypto.randomUUID();
+  const email = `payload-${id}@example.com`;
+  const name = `Payload ${id.slice(0, 8)}`;
+  const response = await authPost("/sign-up/email", { email, name, password: PASSWORD });
   expect(response.status).toBe(200);
   const signUp: Record<string, unknown> & { user: { id: string } } = await response.json();
   const cookie = cookiesFrom(response);
   return {
     email,
+    name,
     cookie,
     request: new Request(env.AUTH_URL, { headers: { ...BROWSER, cookie } }),
     signUp,
@@ -93,7 +97,7 @@ describe("the session page code receives", () => {
   // The root loader reads it on every page, and the query cache it lands in
   // is serialized into the HTML of every server-rendered document.
   it("names the user's id, name and role and nothing else", async () => {
-    const { email, request, userId } = await signedUpRequest();
+    const { email, name, request, userId } = await signedUpRequest();
     // What the server holds has what must not leave it, so the absences
     // below are absences and not a session that never had them.
     const session = await getRequestSession(request);
@@ -106,7 +110,7 @@ describe("the session page code receives", () => {
 
     const client = await readClientSession(request);
 
-    expect(client).toStrictEqual({ user: { id: userId, name: "Payload", role: "user" } });
+    expect(client).toStrictEqual({ user: { id: userId, name, role: "user" } });
     expect(Object.keys(client!)).toEqual(["user"]);
     expect(Object.keys(client!.user).sort()).toEqual(["id", "name", "role"]);
     const serialized = JSON.stringify(client);
@@ -155,7 +159,7 @@ describe("the session page code receives", () => {
 // Server code calls the same endpoints through `auth.api` and gets all of it.
 describe("better-auth's answers over HTTP", () => {
   it("give get-session the page's view of the session", async () => {
-    const { cookie, email, request, userId } = await signedUpRequest();
+    const { cookie, email, name, request, userId } = await signedUpRequest();
     const session = (await getRequestSession(request))!;
     const { token, ipAddress } = session.session;
     expect(token).toBeTruthy();
@@ -166,7 +170,7 @@ describe("better-auth's answers over HTTP", () => {
     const response = await authFetch("/get-session", cookie);
     expect(response.status).toBe(200);
     const text = await response.text();
-    expect(JSON.parse(text)).toStrictEqual({ user: { id: userId, name: "Payload", role: "user" } });
+    expect(JSON.parse(text)).toStrictEqual({ user: { id: userId, name, role: "user" } });
     for (const secret of [token, ipAddress!, USER_AGENT, email]) {
       expect(text).not.toContain(secret);
     }

@@ -5,10 +5,11 @@ import { forwardPlayerSocket } from "./player_socket.ts";
 
 /** A user, signed in, as the cookie a browser would send. */
 async function signedIn(): Promise<string> {
+  const id = crypto.randomUUID();
   const response = await getAuth().api.signUpEmail({
     body: {
-      email: `player-socket-${crypto.randomUUID()}@example.com`,
-      name: "Socket",
+      email: `player-socket-${id}@example.com`,
+      name: `Socket ${id.slice(0, 8)}`,
       password: "correct-horse-battery",
     },
     asResponse: true,

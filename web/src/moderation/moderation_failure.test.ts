@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { matchCloseRequestSchema } from "#/matches/schemas.ts";
 import { pageSafeError } from "#/server_error_middleware.ts";
-import { SERVER_FAILURE_MESSAGE } from "#/user_facing_error.ts";
+import { SERVER_FAILURE_MESSAGE, UserFacingError } from "#/user_facing_error.ts";
 import { actRefusal, failureStatus, isAlreadyDone } from "./moderation_failure.ts";
 import { MODERATION_REASON_MAX_LENGTH, refusingReasons } from "./schemas.ts";
 
@@ -48,6 +48,15 @@ describe("actRefusal", () => {
         subject: "map",
       }).title,
     ).toBe("We couldn't confirm the map was hidden");
+  });
+
+  it("repeats a refusal the sheet was given in words", () => {
+    expect(actRefusal(new UserFacingError("That name is reserved"), ban)).toEqual({
+      title: "That name is reserved",
+      description: "Nothing was changed.",
+      needsReload: false,
+      outcome: "unchanged",
+    });
   });
 
   it("asks for a new sign-in without a reload", () => {

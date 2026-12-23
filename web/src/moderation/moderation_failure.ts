@@ -3,10 +3,13 @@
  *
  * A server function refuses in one of two shapes: a `Response` thrown by a
  * permission check, which reaches the browser with its status, or an error
- * whose message is the text the server wrote. Both are read here. Every sheet
- * that acts puts what went wrong into words through `actRefusal`, so the
- * console has one place that reads a refusal.
+ * whose message is the text the server wrote. A sheet handed a refusal as a
+ * value throws it as a `UserFacingError`. Every sheet that acts puts what went
+ * wrong into words through `actRefusal`, so the console has one place that
+ * reads a refusal.
  */
+
+import { UserFacingError } from "#/user_facing_error.ts";
 
 /** What an act was done to, which picks the words for a refusal. */
 export type ActSubject = "account" | "map" | "lobby";
@@ -85,6 +88,14 @@ export function actRefusal(
   if (/reason/i.test(message)) {
     return {
       title: "The reason is too short or too long",
+      description: "Nothing was changed.",
+      needsReload: false,
+      outcome: "unchanged",
+    };
+  }
+  if (error instanceof UserFacingError) {
+    return {
+      title: error.message,
       description: "Nothing was changed.",
       needsReload: false,
       outcome: "unchanged",

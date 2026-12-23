@@ -127,6 +127,7 @@ beforeAll(async () => {
       emailVerified: true,
       createdAt: NOW,
       updatedAt: NOW,
+      nameKey: person.id,
       ...person,
     });
   }
@@ -244,6 +245,7 @@ describe("the log", () => {
     await db.insert(user).values({
       id: SUBJECT,
       name: "Reversed Player",
+      nameKey: SUBJECT,
       email: `${SUBJECT}@example.com`,
       emailVerified: true,
       createdAt: NOW,

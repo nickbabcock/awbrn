@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
+import { displayNameKey } from "#/auth/display_name.ts";
 import { mapRevisions, maps, matches, user } from "#/db/global.ts";
 import { defaultMatchClock, type MatchPhase } from "#/matches/schemas.ts";
 import { mayOpenModerationConsole } from "./console_access.ts";
@@ -24,6 +25,8 @@ beforeAll(async () => {
     { id: TARGET, name: "Griefer 100%", role: null },
     { id: "console-other", name: "griefer", role: null },
     { id: "console-accented", name: "Éric Ölund", role: null },
+    { id: "console-stern", name: "Stern", role: null },
+    { id: "console-long", name: "さくらんぼのたねをまくひとたちのうたごえ", role: null },
     {
       id: "console-banned",
       name: "Banned Griefer",
@@ -46,6 +49,7 @@ beforeAll(async () => {
       email: `${person.id}@example.com`,
       emailVerified: true,
       updatedAt: NOW,
+      nameKey: displayNameKey(person.name),
       ...person,
     });
   }
@@ -141,11 +145,15 @@ describe("looking a player up", () => {
     expect(byId.map((found) => found.id)).toEqual([TARGET]);
   });
 
-  it("finds a name with letters past A to Z by its exact text, its plain letters in any case", async () => {
-    const exact = await findPlayersForModeration(moderator, "Éric Ölund", NOW);
-    expect(exact.map((row) => row.id)).toEqual(["console-accented"]);
-    const plainInAnyCase = await findPlayersForModeration(moderator, "RIC ÖL", NOW);
-    expect(plainInAnyCase.map((row) => row.id)).toEqual(["console-accented"]);
+  it.each([
+    ["its exact text", "Éric Ölund", "console-accented"],
+    ["another case", "éric öl", "console-accented"],
+    ["no accents", "eric_olund", "console-accented"],
+    ["a part that stops inside rn", "Ster", "console-stern"],
+    ["a name as long as one may be", "さくらんぼのたねをまくひとたちのうたごえ", "console-long"],
+  ])("finds a name by %s", async (_what, query, id) => {
+    const found = await findPlayersForModeration(moderator, query, NOW);
+    expect(found.map((row) => row.id)).toEqual([id]);
   });
 
   it("reads a percent sign as itself, not as a wildcard", async () => {

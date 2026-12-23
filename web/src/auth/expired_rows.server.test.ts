@@ -10,8 +10,9 @@ import { getAuth } from "./auth.server.ts";
 
 it("deletes expired sessions and verification tokens on the cron trigger, and keeps the rest", async () => {
   const auth = await getAuth().$context;
+  const account = crypto.randomUUID();
   const user = await auth.internalAdapter.createUser(
-    { email: `expiry-${crypto.randomUUID()}@example.com`, name: "Expiry" },
+    { email: `expiry-${account}@example.com`, name: `Expiry ${account.slice(0, 8)}` },
     { method: "test" },
   );
   const now = Math.floor(Date.now() / 1000);
