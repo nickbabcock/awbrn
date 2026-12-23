@@ -1577,8 +1577,17 @@ async function queryParticipantRows(matchId: string) {
         ready: matchParticipants.ready,
         joinedAt: matchParticipants.joinedAt,
         updatedAt: matchParticipants.updatedAt,
+        outcome: matchResults.outcome,
       })
       .from(matchParticipants)
+      // A seat has a result only once the match is over.
+      .leftJoin(
+        matchResults,
+        and(
+          eq(matchResults.matchId, matchParticipants.matchId),
+          eq(matchResults.slotIndex, matchParticipants.slotIndex),
+        ),
+      )
       // Left, because a seat the server plays has no user row to join to and
       // dropping it would leave a full lobby looking half empty.
       .leftJoin(user, eq(user.id, matchParticipants.userId))
@@ -1808,6 +1817,7 @@ function toParticipantSnapshot(row: MatchParticipantRow): MatchParticipantSnapsh
     ready: row.ready,
     joinedAt: row.joinedAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    outcome: row.outcome,
   };
 }
 

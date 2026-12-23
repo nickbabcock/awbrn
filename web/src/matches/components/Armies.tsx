@@ -197,7 +197,8 @@ function StarMeter({
           </HStack>
         ))}
       </HStack>
-      {hasReadout ? (
+      {/* A full meter says so in stars, and the keys it lights need the room. */}
+      {hasReadout && meter.charged < meter.totalStars ? (
         <Text
           color="inherit"
           type="inherit"

@@ -254,6 +254,8 @@ pub struct InspectedUnitReadout {
     pub unit: awvm::ruleset::UnitKind,
     pub name: String,
     pub faction_code: String,
+    /// Where the unit stands, which is not always the tile the pointer is on.
+    pub position: Tile,
     /// Movement points, after fuel and the commander.
     pub movement: u32,
     /// Whether the unit has moved or acted this turn. Its movement is then
@@ -343,6 +345,13 @@ pub struct TurnReadinessChanged {
     pub idle_units: u32,
     /// Properties the viewer could still build from.
     pub free_sites: u32,
+    /// The action of a live match the counts are true after: the last one the
+    /// board has finished drawing. Absent off a live match, and from when the
+    /// board is read until it is the match's again. The page is told of an
+    /// action before the board draws it, so counts from before the action
+    /// that began the turn are not of that turn, whatever they say.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub action: Option<u32>,
 }
 
 /// The board turned down a destination the player picked.
@@ -619,7 +628,11 @@ pub enum UnitOrder {
         cargo_id: u32,
         tiles: Vec<Tile>,
     },
-    Delete,
+    Delete {
+        /// The army has no other unit, counting out what this one carries: an
+        /// army with none left is routed.
+        last_unit: bool,
+    },
 }
 
 /// The destination menu implied by the current proposal, or its closing.

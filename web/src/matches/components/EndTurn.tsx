@@ -4,7 +4,7 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { infantrySpriteStyle } from "#/components/game_sprites.ts";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
@@ -16,6 +16,7 @@ import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 import type { TurnReadinessChanged } from "#/wasm/awbrn_wasm.js";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
+import { endTurnAnswer } from "#/matches/turn_residue.ts";
 
 /** What ending the turn leaves: idle units, bases that can still build, a power. */
 function residueLabel(readiness: TurnReadinessChanged, isPowerReady: boolean): string {
@@ -186,7 +187,6 @@ export function EndTurnDialog({
   factionCode,
   guard = null,
   isEnding,
-  isGuarded = false,
   isOpen,
   isPowerReady,
   onConfirm,
@@ -198,8 +198,6 @@ export function EndTurnDialog({
   /** The page's {@link TapGuard}. */
   guard?: { current: TapGuard } | null;
   isEnding: boolean;
-  /** Put for a press the guard held: "Keep playing" sits under the thumb. */
-  isGuarded?: boolean;
   isOpen: boolean;
   isPowerReady: boolean;
   onConfirm: () => void;
@@ -208,6 +206,22 @@ export function EndTurnDialog({
   /** What ending the turn leaves, said in words (`describeTurnResidue`), or null for nothing. */
   residue: string | null;
 }) {
+  // On a phone the question rises over the key that asked it: "Keep playing"
+  // is the one under the thumb.
+  const isCompactTouch = useCompactTouch();
+  const answer = useEffectEvent((event: KeyboardEvent) => {
+    const does = endTurnAnswer(event, isEnding);
+    if (does === "ignore") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (does === "confirm") onConfirm();
+  });
+  useEffect(() => {
+    if (!isOpen) return;
+    const down = (event: KeyboardEvent) => answer(event);
+    window.addEventListener("keydown", down, { capture: true });
+    return () => window.removeEventListener("keydown", down, { capture: true });
+  }, [isOpen]);
   // What the dialog says is held from the moment it is answered: the turn it
   // ends passes on while it leaves, and the next army's residue would show in
   // it as it goes.
@@ -227,7 +241,7 @@ export function EndTurnDialog({
               onOpenChange(false);
             }}
             variant="secondary"
-            xstyle={isGuarded && styles.underThumb}
+            xstyle={isCompactTouch && styles.underThumb}
           />
           <Button
             isLoading={isEnding}
@@ -239,11 +253,11 @@ export function EndTurnDialog({
               onConfirm();
             }}
             variant="primary"
-            xstyle={isGuarded && styles.overThumb}
+            xstyle={isCompactTouch && styles.overThumb}
           />
         </>
       }
-      isFootStacked={isGuarded}
+      isFootStacked={isCompactTouch}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title="End your turn?"

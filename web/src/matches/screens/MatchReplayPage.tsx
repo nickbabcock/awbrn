@@ -11,6 +11,7 @@ import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
+import { matchHeadline } from "#/matches/match_headline.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
 import { matchPlayers } from "#/matches/seat_armies.ts";
 import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
@@ -128,6 +129,11 @@ export function MatchReplayPage({
     },
   }));
 
+  // A finished match is headed by how it ended, as the live page left it.
+  const results = match.participants.flatMap(({ outcome, slotIndex }) =>
+    outcome === null ? [] : [{ outcome, slotIndex }],
+  );
+
   return (
     <ReplayScreen
       archiveKey={
@@ -146,6 +152,7 @@ export function MatchReplayPage({
         )
       }
       error={loadError}
+      heading={results.length === 0 ? undefined : matchHeadline(results, viewerSeat)}
       locatorSrc={minimap}
       map={mapEntry ? { width: mapEntry.width, height: mapEntry.height } : null}
       onRetry={() => setAttempt((count) => count + 1)}

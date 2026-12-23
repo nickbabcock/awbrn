@@ -10,6 +10,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { CoStamp } from "#/components/CoStamp.tsx";
 import { PaperDialog } from "#/matches/components/EndTurn.tsx";
+import { matchHeadline } from "#/matches/match_headline.ts";
 import type { MatchArmy } from "#/matches/match_armies.ts";
 import type { MatchResults, SeatResult } from "#/matches/match_protocol.ts";
 import { seatStatus } from "#/matches/match_results.ts";
@@ -59,7 +60,7 @@ export function MatchOverDialog({
   onOpenChange: (isOpen: boolean) => void;
   onWatchReplay: () => void;
   results: MatchResults;
-  /** The seat the viewer holds, or null when they only watched. */
+  /** The viewer's own seat, or null when they only watched or hold several. */
   viewerSlotIndex: number | null;
 }) {
   const ratingChange = useRatingChange(matchId);
@@ -128,7 +129,7 @@ export function MatchOverDialog({
       }
       isOpen={isOpen}
       onOpenChange={onOpenChange}
-      title={headline(viewerSeat, seats)}
+      title={matchHeadline(seats, viewerSlotIndex)}
     >
       <ul {...stylex.props(styles.seats)}>
         {sides(seats).flatMap(({ team, members }) => {
@@ -204,22 +205,6 @@ function sides(seats: SeatResult[]): { team: number | null; members: SeatResult[
     else groups.push({ team, members: [seat] });
   }
   return groups;
-}
-
-function headline(viewerSeat: SeatResult | null, seats: SeatResult[]): string {
-  if (viewerSeat === null) {
-    const winners = seats.filter((seat) => seat.outcome === "win");
-    if (winners.length === 0) return "A draw";
-    return "Match over";
-  }
-  switch (viewerSeat.outcome) {
-    case "win":
-      return "You won";
-    case "loss":
-      return "You lost";
-    case "draw":
-      return "A draw";
-  }
 }
 
 function outcomeLabel(outcome: SeatOutcome): string {

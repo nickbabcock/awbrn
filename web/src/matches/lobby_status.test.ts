@@ -15,6 +15,7 @@ function seat(slotIndex: number, userId: string | null, ready: boolean): MatchPa
     factionId: slotIndex + 1,
     coId: null,
     ready,
+    outcome: null,
     joinedAt: at,
     updatedAt: at,
   };

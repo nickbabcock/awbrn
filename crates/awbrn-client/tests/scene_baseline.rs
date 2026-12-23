@@ -1868,6 +1868,7 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
     let nothing = ev::TurnReadinessChanged {
         idle_units: 0,
         free_sites: 0,
+        action: Some(0),
     };
     assert_eq!(*told.lock().unwrap(), [nothing]);
     frames(&mut app, 3);

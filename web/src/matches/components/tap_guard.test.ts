@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCK_SETTLE_MS,
+  DOUBLE_TAP_MS,
   PRESS_KEPT_MS,
+  SAME_PLACE_MOUSE_PX,
+  SAME_PLACE_PX,
   stepTapGuard,
   tapGuard,
   type GuardedKey,
@@ -10,6 +13,9 @@ import {
 } from "#/matches/components/tap_guard.ts";
 
 type Key = "Back to live" | "Calculator" | "End turn" | "Keep playing";
+
+/** One place and key for every press: what is under it is told by the page. */
+const PLACE = { x: 0, y: 0, key: null, isMouse: false };
 
 /**
  * A live match on a phone, as the page's guard hears it: the review bar while
@@ -64,12 +70,12 @@ function phone({ isEndTurnDisabled = false } = {}) {
     did,
     /** A tap at `at` with the first finger: it comes down, then the click. */
     tap(at: number, key: Key) {
-      tell({ type: "pointerDown", pointerId: 1, isOnBar: isReviewing }, at);
+      tell({ type: "pointerDown", pointerId: 1, isOnBar: isReviewing, place: PLACE }, at);
       click(key, 1, 1, at);
     },
     /** Finger `pointerId` comes down at `at`, off the bar, and stays down. */
     down(at: number, pointerId: number) {
-      tell({ type: "pointerDown", pointerId, isOnBar: false }, at);
+      tell({ type: "pointerDown", pointerId, isOnBar: false, place: PLACE }, at);
     },
     /** The click of finger `pointerId`, let go at `at`; null for a browser that names none. */
     click(at: number, key: Key, pointerId: number | null) {
@@ -92,7 +98,7 @@ function phone({ isEndTurnDisabled = false } = {}) {
     },
     /** A press at `at` on the desktop foot, which stays at live. */
     footDown(at: number) {
-      tell({ type: "pointerDown", pointerId: 1, isOnBar: true }, at);
+      tell({ type: "pointerDown", pointerId: 1, isOnBar: true, place: PLACE }, at);
     },
     /** The page opens the question itself, as for what the turn leaves. */
     ask() {
@@ -263,9 +269,17 @@ describe("the dock come back from a review", () => {
 describe("a dock that did not come back from a review", () => {
   it("opens no window for the returns counted before the page opened", () => {
     let guard = tapGuard(3);
-    guard = stepTapGuard(guard, { type: "pointerDown", pointerId: 1, isOnBar: true }, 1000).state;
+    guard = stepTapGuard(
+      guard,
+      { type: "pointerDown", pointerId: 1, isOnBar: true, place: PLACE },
+      1000,
+    ).state;
     guard = stepTapGuard(guard, { type: "returned", returns: 3 }, 1100).state;
-    guard = stepTapGuard(guard, { type: "pointerDown", pointerId: 1, isOnBar: false }, 1200).state;
+    guard = stepTapGuard(
+      guard,
+      { type: "pointerDown", pointerId: 1, isOnBar: false, place: PLACE },
+      1200,
+    ).state;
     const click = { type: "press", key: "dock", detail: 1, pointerId: 1 } as const;
     expect(stepTapGuard(guard, click, 1200).press).toBe("act");
   });
@@ -340,5 +354,79 @@ describe("the presses the guard keeps", () => {
     // A browser that names no pointer judges by the last press, kept as long.
     match.click(PRESS_KEPT_MS + 1601, "End turn", null);
     expect(match.did).toEqual(["exit", "endTurn", "endTurn"]);
+  });
+});
+
+describe("the second half of a double tap", () => {
+  /** Presses as [ms, x, key], and which of their clicks reached a key. */
+  function clicks(
+    presses: readonly (readonly [at: number, x: number, key: string])[],
+    { detail = 1, isMouse = false, pointerId = 1 as number | null } = {},
+  ): string[] {
+    let guard = tapGuard(0);
+    const reached: string[] = [];
+    for (const [at, x, key] of presses) {
+      guard = stepTapGuard(
+        guard,
+        { type: "pointerDown", pointerId: 1, isOnBar: false, place: { x, y: 0, key, isMouse } },
+        at,
+      ).state;
+      const { press } = stepTapGuard(guard, { type: "click", detail, pointerId }, at + 60);
+      if (press === "act") reached.push(key);
+    }
+    return reached;
+  }
+
+  it("never answers the key that took the first one's place", () => {
+    const double = [
+      [1000, 200, "End turn"],
+      [1000 + DOUBLE_TAP_MS - 1, 210, "question End turn"],
+    ] as const;
+    expect(clicks(double)).toEqual(["End turn"]);
+    expect(clicks(double, { pointerId: null })).toEqual(["End turn"]);
+  });
+
+  it("holds a thumb that keeps tapping until it pauses", () => {
+    expect(
+      clicks([
+        [1000, 200, "Delete"],
+        [1300, 200, "confirm Delete"],
+        [1600, 200, "confirm Delete"],
+        [1900, 200, "confirm Delete"],
+        [1900 + DOUBLE_TAP_MS, 200, "confirm Delete"],
+      ]),
+    ).toEqual(["Delete", "confirm Delete"]);
+  });
+
+  it("leaves alone a key pressed twice, a press elsewhere and one after a pause", () => {
+    const next = (at: number, x: number, key: string) =>
+      clicks([
+        [1000, 200, "Next"],
+        [at, x, key],
+      ]);
+    expect(next(1150, 200, "Next")).toEqual(["Next", "Next"]);
+    expect(next(1150, 200 + SAME_PLACE_PX + 1, "End turn")).toEqual(["Next", "End turn"]);
+    expect(next(1000 + DOUBLE_TAP_MS, 200, "End turn")).toEqual(["Next", "End turn"]);
+  });
+
+  it("lets a quick mouse go from one key to the next, and holds its double click", () => {
+    const mouse = (x: number) =>
+      clicks(
+        [
+          [1000, 200, "Zoom in"],
+          [1200, x, "Zoom out"],
+        ],
+        { isMouse: true },
+      );
+    expect(mouse(200 + SAME_PLACE_MOUSE_PX + 1)).toEqual(["Zoom in", "Zoom out"]);
+    expect(mouse(201)).toEqual(["Zoom in"]);
+  });
+
+  it("never holds a click no pointer made", () => {
+    const double = [
+      [1000, 200, "Delete"],
+      [1100, 200, "confirm Delete"],
+    ] as const;
+    expect(clicks(double, { detail: 0 })).toEqual(["Delete", "confirm Delete"]);
   });
 });

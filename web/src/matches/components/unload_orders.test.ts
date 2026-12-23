@@ -71,7 +71,10 @@ describe("dockRows", () => {
       name: "Repair",
       action: { type: "move", action: { type: "repair", target_id: 1 } },
     };
-    const remove: UnitActionOption = { name: "Delete", action: { type: "delete" } };
+    const remove: UnitActionOption = {
+      name: "Delete",
+      action: { type: "delete", last_unit: false },
+    };
     expect(dockRows([repair, repair, unload(1, 2), wait, remove])).toEqual([[2], [0, 1, 3], [4]]);
   });
 });

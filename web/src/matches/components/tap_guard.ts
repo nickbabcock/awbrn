@@ -7,6 +7,20 @@
  */
 export const DOCK_SETTLE_MS = 1000;
 
+/**
+ * How soon after a press another in the same place is the second half of a
+ * double tap. The key it lands on may be one the first press brought there:
+ * the question's under End turn, Delete's own under Delete, End turn's under
+ * Deselect.
+ */
+export const DOUBLE_TAP_MS = 400;
+
+/** How far apart two presses may land and be in the same place, in CSS pixels: a finger's width. */
+export const SAME_PLACE_PX = 44;
+
+/** The same of a mouse, which a double click hardly moves: the next key over is another place. */
+export const SAME_PLACE_MOUSE_PX = 6;
+
 /** How long a pointer's press is kept for the click it ends in: a later click acts. */
 export const PRESS_KEPT_MS = 60_000;
 
@@ -32,6 +46,12 @@ export type DockPress = "act" | "ask" | "ignore";
  * click from the keyboard, a switch or a screen reader (no pointer behind
  * it), and one whose pointer's press is no longer kept, always acts. A click
  * that names no pointer is judged by the last press anywhere.
+ *
+ * Apart from any review, the second half of a double tap is never a choice
+ * ({@link DOUBLE_TAP_MS}): a press in the place of the last one, on another
+ * key than it, lands on what the first press put there, and its click is let
+ * go wherever it lands. A thumb that keeps tapping holds every key it reaches
+ * that way until it pauses.
  */
 export interface TapGuard {
   /** The session's count of returns the window was last opened for. */
@@ -39,11 +59,27 @@ export interface TapGuard {
   /** When a pointer last came down on the review bar. */
   readonly barPressedAt: number;
   /** When each pointer last came down, by its id, for {@link PRESS_KEPT_MS}. */
-  readonly pressedAt: ReadonlyMap<number, number>;
-  /** When a pointer last came down anywhere. */
-  readonly lastPressedAt: number;
+  readonly presses: ReadonlyMap<number, Press>;
+  /** The last press of any pointer, or null before the first. */
+  readonly lastPress: Press | null;
   /** When the window ends. */
   readonly until: number;
+}
+
+/** Where a pointer came down, and the key under it: whatever tells it from the next. */
+export interface PressPlace {
+  x: number;
+  y: number;
+  key: unknown;
+  isMouse: boolean;
+}
+
+/** One pointer's press. */
+interface Press {
+  at: number;
+  place: PressPlace;
+  /** The second half of a double tap, on a key the first half brought there. */
+  isEcho: boolean;
 }
 
 /** The guard of a page opened when the session had counted `returns`. */
@@ -51,8 +87,8 @@ export function tapGuard(returns: number): TapGuard {
   return {
     armedFor: returns,
     barPressedAt: -Infinity,
-    pressedAt: new Map(),
-    lastPressedAt: -Infinity,
+    presses: new Map(),
+    lastPress: null,
     until: -Infinity,
   };
 }
@@ -67,14 +103,16 @@ export type GuardedKey =
   | "questionEndTurn";
 
 export type TapGuardEvent =
-  | { type: "pointerDown"; pointerId: number; isOnBar: boolean }
+  | { type: "pointerDown"; pointerId: number; isOnBar: boolean; place: PressPlace }
   /** The session's count of returns is `returns`. */
   | { type: "returned"; returns: number }
   /**
    * A click on `key`; `detail` is its count, 0 for one no pointer made.
    * `pointerId` is null where the browser does not say.
    */
-  | { type: "press"; key: GuardedKey; detail: number; pointerId: number | null };
+  | { type: "press"; key: GuardedKey; detail: number; pointerId: number | null }
+  /** A click anywhere on the page, before the key it landed on hears it. */
+  | { type: "click"; detail: number; pointerId: number | null };
 
 /** What a press the guard holds does, by the key it landed on. */
 const HELD_PRESS: Record<Exclude<GuardedKey, "dockDisabled">, DockPress> = {
@@ -92,16 +130,17 @@ export function stepTapGuard(
 ): { state: TapGuard; press: DockPress } {
   switch (event.type) {
     case "pointerDown": {
-      const pressedAt = new Map<number, number>();
-      for (const [pointer, at] of state.pressedAt) {
-        if (at > now - PRESS_KEPT_MS) pressedAt.set(pointer, at);
+      const presses = new Map<number, Press>();
+      for (const [pointer, press] of state.presses) {
+        if (press.at > now - PRESS_KEPT_MS) presses.set(pointer, press);
       }
-      pressedAt.set(event.pointerId, now);
+      const press = { at: now, place: event.place, isEcho: isEcho(state.lastPress, event, now) };
+      presses.set(event.pointerId, press);
       return {
         state: {
           ...state,
-          pressedAt,
-          lastPressedAt: now,
+          presses,
+          lastPress: press,
           barPressedAt: event.isOnBar ? now : state.barPressedAt,
         },
         press: "act",
@@ -119,8 +158,7 @@ export function stepTapGuard(
       };
     case "press": {
       if (event.key === "dockDisabled" || event.detail <= 0) return { state, press: "act" };
-      const pressedAt =
-        event.pointerId === null ? state.lastPressedAt : state.pressedAt.get(event.pointerId);
+      const pressedAt = pressOf(state, event.pointerId)?.at;
       // A press no longer kept acts, though no press since has let it go.
       if (pressedAt === undefined || pressedAt <= now - PRESS_KEPT_MS || pressedAt >= state.until) {
         return { state, press: "act" };
@@ -130,7 +168,28 @@ export function stepTapGuard(
         press: HELD_PRESS[event.key],
       };
     }
+    case "click": {
+      const press = event.detail <= 0 ? undefined : pressOf(state, event.pointerId);
+      const isHeld = press !== undefined && press.isEcho && press.at > now - PRESS_KEPT_MS;
+      return { state, press: isHeld ? "ignore" : "act" };
+    }
     default:
       return event satisfies never;
   }
+}
+
+/** The press a click ends, by the pointer it names, or the last one where it names none. */
+function pressOf(state: TapGuard, pointerId: number | null): Press | undefined {
+  return pointerId === null ? (state.lastPress ?? undefined) : state.presses.get(pointerId);
+}
+
+/** Whether a press of `place` at `now` is the second half of a double tap `last` began. */
+function isEcho(last: Press | null, { place }: { place: PressPlace }, now: number): boolean {
+  return (
+    last !== null &&
+    now - last.at < DOUBLE_TAP_MS &&
+    Math.hypot(place.x - last.place.x, place.y - last.place.y) <=
+      (place.isMouse ? SAME_PLACE_MOUSE_PX : SAME_PLACE_PX) &&
+    (last.isEcho || place.key !== last.place.key)
+  );
 }

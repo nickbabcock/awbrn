@@ -43,6 +43,21 @@ export function describeTurnResidue(
 }
 
 /**
+ * What the board says is left of the turn that began with action
+ * `turnBegan`, or undefined until it has drawn that action. The match moves
+ * on as the host says so, and the board plays each move after: a readiness
+ * from before is of the last turn, with nothing left in it, and End turn
+ * would light over the opponent's moves.
+ */
+export function readinessOfTurn(
+  readiness: TurnReadinessChanged | undefined,
+  turnBegan: number | null,
+): TurnReadinessChanged | undefined {
+  const drawn = readiness?.action;
+  return turnBegan === null || drawn === undefined || drawn < turnBegan ? undefined : readiness;
+}
+
+/**
  * Why the end-turn question is open: something is left to do, the board's
  * chord asked, or the dock's guard held the press (tap_guard.ts).
  */
@@ -52,7 +67,8 @@ export type EndTurnAsk = "residue" | "chord" | "guarded";
  * Whether an open end-turn question has been answered by the board: the
  * readiness is gone, the turn it was put in has passed (by the clock, or from
  * another tab), or it asked about what was left and nothing is. A question
- * kept open past its turn would end the next one.
+ * kept open past its turn would end the next one. A watcher has no turn to
+ * end, and the board's chord asks whoever presses it.
  */
 export function isEndTurnAskSettled(question: {
   readiness: TurnReadinessChanged | undefined;
@@ -63,7 +79,22 @@ export function isEndTurnAskSettled(question: {
 }): boolean {
   return (
     question.readiness === undefined ||
+    typeof question.viewerSlot !== "number" ||
     question.viewerSlot !== question.activeSlot ||
     (question.residue === null && question.ask === "residue")
   );
+}
+
+/**
+ * What a key does on the open end-turn question. The chord that asked answers
+ * too, where the player means it: a second Ctrl+Enter confirms, and the first
+ * held down, or one while the turn is already ending, is swallowed. It never
+ * goes on to the key in focus, "Keep playing", which Enter would press.
+ */
+export function endTurnAnswer(
+  event: { key: string; ctrlKey: boolean; repeat: boolean },
+  isEnding: boolean,
+): "ignore" | "swallow" | "confirm" {
+  if (event.key !== "Enter" || !event.ctrlKey) return "ignore";
+  return event.repeat || isEnding ? "swallow" : "confirm";
 }

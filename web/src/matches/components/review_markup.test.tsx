@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { END_TURN_KEY } from "#/matches/components/dock_settle.ts";
 import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
@@ -8,13 +8,16 @@ import { attr, button, buttons, textOf } from "../../../test/markup.ts";
 
 const ignore = () => {};
 
-/** The end-turn question, open, laid out for the thumb (`isGuarded`) or not. */
-function question(isGuarded: boolean): string {
+const { compactTouch } = vi.hoisted(() => ({ compactTouch: vi.fn(() => false) }));
+vi.mock("#/ui/useCompactTouch.ts", () => ({ useCompactTouch: compactTouch }));
+
+/** The end-turn question, open, on a phone or a desktop. */
+function question(isPhone: boolean): string {
+  compactTouch.mockReturnValue(isPhone);
   return renderToStaticMarkup(
     <EndTurnDialog
       factionCode="os"
       isEnding={false}
-      isGuarded={isGuarded}
       isOpen
       isPowerReady={false}
       onConfirm={ignore}
@@ -29,14 +32,14 @@ function question(isGuarded: boolean): string {
 const footOf = (html: string) => /<footer\b[^>]*>/.exec(html)?.[0] ?? "";
 
 describe("the end-turn question the dock asks", () => {
-  it("lays Keep playing across its foot, under the thumb, first for the keyboard", () => {
-    const guarded = question(true);
+  it("lays Keep playing across a phone's foot, under the thumb, first for the keyboard", () => {
+    const phone = question(true);
     // Keep playing comes first, for the keyboard and the focus the question
     // opens on, and is drawn last, at the foot.
-    expect(buttons(guarded).map((key) => key.name)).toEqual(["Keep playing", "End turn"]);
-    expect(attr(button(guarded, "Keep playing").tag, "data-autofocus")).toBe("true");
-    expect(attr(footOf(guarded), "class")).not.toBe(attr(footOf(question(false)), "class"));
-    expect(attr(button(guarded, "Keep playing").tag, "class")).not.toBe(
+    expect(buttons(phone).map((key) => key.name)).toEqual(["Keep playing", "End turn"]);
+    expect(attr(button(phone, "Keep playing").tag, "data-autofocus")).toBe("true");
+    expect(attr(footOf(phone), "class")).not.toBe(attr(footOf(question(false)), "class"));
+    expect(attr(button(phone, "Keep playing").tag, "class")).not.toBe(
       attr(button(question(false), "Keep playing").tag, "class"),
     );
   });

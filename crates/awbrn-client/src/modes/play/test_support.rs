@@ -123,7 +123,11 @@ pub(super) fn sync_test_observation(app: &mut App) {
                         .terrain_at(Pos::new(x, y))
                         .unwrap_or(GraphicalTerrain::Plain);
                     let terrain = awvm_awbw::semantic_terrain(graphical.as_terrain());
-                    serde_json::json!({ "terrain": terrain })
+                    let mut tile = serde_json::json!({ "terrain": terrain });
+                    if terrain == awvm::ruleset::Terrain::PipeSeam {
+                        tile["destructible_hp"] = serde_json::json!(99);
+                    }
+                    tile
                 })
                 .collect()
         })

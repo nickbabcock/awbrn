@@ -916,11 +916,12 @@ pub(crate) fn emit_inspection_readout(
         .0
         .zip(fields.readout)
         .and_then(|(entity, values)| {
-            let (unit, faction, ..) = unit_selection.units.get(entity).ok()?;
+            let (unit, faction, position, ..) = unit_selection.units.get(entity).ok()?;
             Some(InspectedUnitReadout {
                 unit: unit.0,
                 name: unit.0.name().to_string(),
                 faction_code: faction.0.country_code().to_string(),
+                position: position.position().into(),
                 movement: values.movement,
                 moved: values.moved,
                 range_minimum: values.range.map(|(minimum, _)| minimum),

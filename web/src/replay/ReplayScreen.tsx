@@ -74,6 +74,7 @@ export function ReplayScreen({
   archiveKey,
   back,
   error,
+  heading,
   locatorSrc,
   lostOnReload,
   map,
@@ -93,6 +94,8 @@ export function ReplayScreen({
    * asked for it was told.
    */
   error: string | null;
+  /** What heads the page, where it is not the map's name. */
+  heading?: string;
   locatorSrc: string | null;
   /** What a reload of the page loses, said when the engine fails. */
   lostOnReload?: string;
@@ -487,7 +490,7 @@ export function ReplayScreen({
             keys={fullscreenKey}
             notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
             sub={viewingAs}
-            title={title}
+            title={heading ?? title}
           />
         }
         surfaceRef={surfaceRef}
@@ -521,7 +524,7 @@ export function ReplayScreen({
                 {isFullscreenEnabled ? fullscreenKey : null}
               </>
             }
-            title={title}
+            title={heading ?? title}
           />
         }
       />

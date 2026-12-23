@@ -205,6 +205,46 @@ describe("an action landing in a live match", () => {
   });
 });
 
+describe("the action that began the turn", () => {
+  const passes = (index: number, active: number, day = 1) =>
+    update(index, { active, post: board(day) });
+
+  it("moves on as the turn passes, and with no other action", () => {
+    const start = after([opening()]).state;
+    expect(start.turnBegan).toBe(0);
+    const theirs = after([passes(1, 0), passes(2, 1), passes(3, 1)], start).state;
+    expect(theirs.turnBegan).toBe(2);
+    expect(after([passes(4, 0, 2), passes(5, 0, 2)], theirs).state.turnBegan).toBe(4);
+  });
+
+  it("is the one that skipped every other seat back to the same one", () => {
+    const { state } = after([passes(1, 0), passes(2, 0, 2)], after([opening()]).state);
+    expect(state.turnBegan).toBe(2);
+  });
+
+  it("is where a reconnect's board or a handoff's stands, which shows the turn", () => {
+    const { state } = after([passes(1, 1), opening(board(2), 9)], after([opening()]).state);
+    expect(state.turnBegan).toBe(9);
+  });
+
+  it("moves on behind a reading, which the way back must catch up on", () => {
+    const { state } = after([passes(1, 1), passes(2, 0, 2)], reading(seated(1), 0));
+    expect(state.turnBegan).toBe(2);
+  });
+});
+
+describe("a match that is over", () => {
+  it("is on nobody's turn, with no clock, whatever its last action left", () => {
+    const { state } = after([
+      opening(),
+      { type: "connected", slotIndex: 0 },
+      { type: "matchOver", results: { seats: [] } } as unknown as SessionEvent,
+    ]);
+    expect(state.activeSlot).toBe(0);
+    expect(pageSlice(state)).toMatchObject({ activeSlot: null, clock: null });
+  });
+});
+
 describe("the frames that open a connection", () => {
   it("open on the board, its turn and its falls", () => {
     const { state } = after([opening(board(3, [{ status: "timed-out" }, {}]))]);
