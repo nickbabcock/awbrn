@@ -10,8 +10,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
+import { EngineFailedNotice } from "#/components/FailureNotices.tsx";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
-import { useReplayRunner } from "#/engine/runtime_context.tsx";
+import { useEngineFailure, useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
@@ -54,6 +55,8 @@ async function fetchAwbwMap(mapId: number): Promise<AwbwMapSummary | null> {
   };
 }
 
+const FILE_LOST = "A file you chose must be chosen again.";
+
 /** The replay viewer for an AWBW .zip or AWBRN .json archive, read on this device. */
 export function ReplayPage() {
   const playerRoster = useGameStore((state) => state.playerRoster);
@@ -62,6 +65,7 @@ export function ReplayPage() {
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
   const gameActions = useGameActions();
   const runner = useReplayRunner();
+  const engineFailure = useEngineFailure(runner);
   const fileRef = useRef<HTMLInputElement>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [replayError, setReplayError] = useState<string | null>(null);
@@ -251,6 +255,7 @@ export function ReplayPage() {
             />
           }
           error={replayError}
+          lostOnReload={FILE_LOST}
           locatorSrc={mapId ? `/api/awbw/smallmap/${mapId}` : null}
           map={map}
           outline={outline}
@@ -314,7 +319,11 @@ export function ReplayPage() {
           xstyle={styles.column}
         />
       ) : null}
-      {replayError ? (
+      {engineFailure ? (
+        <Stack xstyle={styles.column}>
+          <EngineFailedNotice failure={engineFailure} lost={FILE_LOST} />
+        </Stack>
+      ) : replayError ? (
         <ProblemBanner
           action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
           description={replayError}

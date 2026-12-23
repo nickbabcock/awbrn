@@ -8,7 +8,8 @@ import { Link, notFound, useBlocker, useNavigate } from "@tanstack/react-router"
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useActor } from "#/auth/useActor.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
-import { useMapEditorRunner } from "#/engine/runtime_context.tsx";
+import { EngineFailedNotice } from "#/components/FailureNotices.tsx";
+import { useEngineFailure, useMapEditorRunner } from "#/engine/runtime_context.tsx";
 import { ArmyLedger } from "#/maps/editor/ArmyLedger.tsx";
 import { BoardWell } from "#/maps/editor/BoardWell.tsx";
 import { BrushTray } from "#/maps/editor/BrushTray.tsx";
@@ -98,6 +99,7 @@ function MapEditor({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const runner = useMapEditorRunner();
+  const engineFailure = useEngineFailure(runner);
   const { canvasContainerRef, surfaceRef } = useCanvasCourierSurface({
     host: runner.host,
     canvasClassName: stylex.props(styles.canvas).className ?? "",
@@ -249,7 +251,8 @@ function MapEditor({
 
   const isUnsaved = state !== null && isDirty(state, savedAt, name);
   useBlocker({
-    disabled: !isUnsaved,
+    // A crash has lost the changes already.
+    disabled: !isUnsaved || engineFailure !== null,
     enableBeforeUnload: true,
     shouldBlockFn: () => !window.confirm("Discard unsaved changes?"),
   });
@@ -341,11 +344,24 @@ function MapEditor({
   return (
     <>
       <ShellMode mode="tool" />
-      {/* A save reads the board once, so nothing may change it while one is out. */}
-      <div inert={save.isPending} onClick={onPageClick} {...stylex.props(styles.page)}>
+      {/* A save reads the board once, so nothing may change it while one is out.
+          A crash leaves the save unanswered, and its notice must take a press. */}
+      <div
+        inert={save.isPending && engineFailure === null}
+        onClick={onPageClick}
+        {...stylex.props(styles.page)}
+      >
         <BoardWell
           canvasContainerRef={canvasContainerRef}
           fillCells={fillCells}
+          notice={
+            engineFailure ? (
+              <EngineFailedNotice
+                failure={engineFailure}
+                lost={isUnsaved ? "Your unsaved changes are lost." : undefined}
+              />
+            ) : null
+          }
           onFill={editor.fill}
           onMenuDone={focusBoard}
           onResize={editor.resize}
@@ -419,7 +435,7 @@ function MapEditor({
             isSaving={save.isPending}
             isUnsaved={isUnsaved}
             latestHref={mapId === undefined ? null : `/maps/${mapId}`}
-            notice={editor.error}
+            notice={engineFailure ? null : editor.error}
             onRedo={editor.redo}
             onRetry={submit}
             onSave={submit}
@@ -427,7 +443,7 @@ function MapEditor({
             onUndo={editor.undo}
             problems={problems}
             saveKey={
-              state === null
+              state === null || engineFailure !== null
                 ? { ...saveKey(saveIntent, false), isInert: true }
                 : saveKey(saveIntent, isUnsaved)
             }

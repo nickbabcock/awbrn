@@ -433,7 +433,27 @@ export const createGame = async (
     backend?.resize(width, height),
   );
 
-  const loop = new FrameLoop({ engine: app, memory, input: inputBridge, presenter: backend });
+  const onCrash = (error: unknown) => {
+    loop.stop();
+    console.error("The game engine crashed:", error);
+    onEvents({ crashed: true });
+  };
+  const loop = new FrameLoop({
+    engine: app,
+    memory,
+    input: inputBridge,
+    presenter: backend,
+    onCrash,
+  });
+  // The engine loads assets in tasks of its own, which no call of ours runs:
+  // a trap in one reaches only the worker.
+  const onUncaught = (error: unknown) => {
+    if (error instanceof WebAssembly.RuntimeError) onCrash(error);
+  };
+  globalThis.addEventListener("error", (event) => onUncaught(event.error));
+  globalThis.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) =>
+    onUncaught(event.reason),
+  );
   const debug = proxy<DebugTools>({
     stepFrames: async (count, { frameTime } = {}) => loop.stepFrames(count, frameTime),
     resume: async () => loop.resume(),

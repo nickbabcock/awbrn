@@ -4,9 +4,12 @@ import type { GameEvent } from "#/wasm/awbrn_wasm.js";
  * What the worker tells the page of its boards, in the order it happened:
  * a batch of what one board said, or the mark that the engine took the
  * board the page numbered `asked`, from which the board before it says
- * nothing more.
+ * nothing more. `crashed` is the last of all: the engine crashed.
  */
-export type BoardNews = { board: number; events: GameEvent[] } | { asked: number };
+export type BoardNews =
+  | { board: number; events: GameEvent[] }
+  | { asked: number }
+  | { crashed: true };
 
 /**
  * Sends the engine's events to the page, each batch with the board it is of.

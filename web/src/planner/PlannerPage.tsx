@@ -27,7 +27,11 @@ import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
-import { PlannerErrorNotice, PlannerNoBoardNotice } from "#/components/FailureNotices.tsx";
+import {
+  EngineFailedNotice,
+  PlannerErrorNotice,
+  PlannerNoBoardNotice,
+} from "#/components/FailureNotices.tsx";
 import { coRoster } from "#/co_roster.ts";
 import { loadCoPortraitCatalog } from "#/components/co_portraits.ts";
 import {
@@ -36,7 +40,11 @@ import {
   useImmersiveNotice,
 } from "#/components/GameFullscreen.tsx";
 import { TileInfoBar } from "#/components/TileInfoBar.tsx";
-import { useCurrentReplayRunner, useReplayRunner } from "#/engine/runtime_context.tsx";
+import {
+  useCurrentReplayRunner,
+  useEngineFailure,
+  useReplayRunner,
+} from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import {
   BoardKeys,
@@ -142,6 +150,7 @@ interface BoardPress {
 
 export function PlannerPage() {
   const runner = useReplayRunner();
+  const engineFailure = useEngineFailure(runner);
   const currentRunner = useCurrentReplayRunner();
   const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
   const playerRoster = useGameStore((state) => state.playerRoster);
@@ -784,7 +793,14 @@ export function PlannerPage() {
       <VStack gap={6}>
         <PageHeader title="Plan a turn" />
 
-        {error ? <PlannerErrorNotice words={error} /> : null}
+        {engineFailure ? (
+          <EngineFailedNotice
+            failure={engineFailure}
+            lost={plannerFile ? "Your file must be chosen and the board set up again." : undefined}
+          />
+        ) : error ? (
+          <PlannerErrorNotice words={error} />
+        ) : null}
 
         <Grid align="start" gap={4} xstyle={styles.layout}>
           <Card
@@ -815,7 +831,11 @@ export function PlannerPage() {
                   tableRef={tableRef}
                   // Said over the table until the engine reports its view, as a
                   // match and a replay say it; an error that kept it away, instead.
-                  waiting={isBoardRequested ? (error ?? boardFailure ?? "Loading the board") : null}
+                  waiting={
+                    isBoardRequested && !engineFailure
+                      ? (error ?? boardFailure ?? "Loading the board")
+                      : null
+                  }
                   xstyle={styles.boardTable}
                 />
                 {/* The orders and the builds stand over the board's foot on a

@@ -1,7 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useLocation } from "@tanstack/react-router";
 import { useGameStore } from "./store";
-import { GameRunner } from "./game_runner";
+import { GameRunner, type EngineFailure } from "./game_runner";
 import { GameRuntimeRegistry } from "./runtime_registry";
 
 const GameRuntimeContext = createContext<GameRuntimeRegistry | null>(null);
@@ -75,4 +83,13 @@ export function useActiveMatchRunner() {
 
 export function useMapEditorRunner() {
   return useGameRuntimeRegistry().getMapEditorRunner();
+}
+
+/** Why `runner` has no engine, or null while it has one or one is on its way. */
+export function useEngineFailure(runner: GameRunner): EngineFailure | null {
+  return useSyncExternalStore(
+    runner.onEngineFailure,
+    () => runner.engineFailure,
+    () => null,
+  );
 }

@@ -31,18 +31,22 @@ function harness({ presenter = true, frames = editorFixture.frames.map(fixtureDr
     shouldUpdate: () => visible,
   };
   const ticks: (() => void)[] = [];
+  const crashes: unknown[] = [];
   const model = Object.assign(new ModelBackend(), { render: () => calls.push("render") });
   const loop = new FrameLoop({
     engine,
     memory,
     input,
     presenter: presenter ? model : undefined,
+    onCrash: (error) => crashes.push(error),
     requestFrame: (callback) => ticks.push(callback),
   });
   const tick = () => ticks.shift()!();
   return {
     loop,
+    input,
     calls,
+    crashes,
     tick,
     model,
     frameTimes,
@@ -213,6 +217,18 @@ describe("FrameLoop", () => {
     model.upsertNode = upsert;
     tick();
     expect(loop.frames).toBe(1);
+  });
+
+  it("reports an engine that throws at the input it is handed, before any frame", () => {
+    const { loop, input, calls, crashes, tick } = harness();
+    const borrowed = new Error("recursive use of an object");
+    input.drain = () => {
+      throw borrowed;
+    };
+    loop.start();
+    expect(tick).toThrow(borrowed);
+    expect(crashes).toEqual([borrowed]);
+    expect(calls).toEqual([]);
   });
 
   it("runs a step's `before` just ahead of its own frame", async () => {

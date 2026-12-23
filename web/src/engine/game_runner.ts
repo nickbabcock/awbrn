@@ -30,7 +30,11 @@ import type {
 } from "#/wasm/awbrn_wasm.js";
 import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import type { CanvasPoint, GameSurfaces, PlannerLuck } from "./worker_module";
-import { chooseRendererMode, engineBuildFor } from "./render/choose_renderer";
+import {
+  chooseRendererMode,
+  engineBuildFor,
+  probeRendererCapabilities,
+} from "./render/choose_renderer";
 import { lazyCompanion } from "./render/compare/lazy_companion";
 import type { CompareView } from "./render/compare/lazy_companion";
 import type { RendererMode } from "./render/renderer_mode";
@@ -47,6 +51,12 @@ export type GameDebug = Awaited<ReturnType<GameInstance["debug"]>>;
 
 /** The comparisons of a game that draws with both renderers. */
 export type GameParity = NonNullable<Awaited<ReturnType<GameInstance["parity"]>>>;
+
+/**
+ * Why a page has no engine: it crashed, it could not be started, or this
+ * browser cannot draw its board.
+ */
+export type EngineFailure = "crashed" | "unstarted" | "noWebgl2";
 
 /** The tools asked of one game, kept for as long as it lives. */
 interface GameTools {
@@ -252,6 +262,8 @@ export class GameRunner {
   private disposed = false;
   private mode: RendererMode | undefined;
   private worker: GameWorker | undefined;
+  private failure: EngineFailure | null = null;
+  private readonly failureListeners = new Set<() => void>();
   private readonly motionQuery = reducedMotionQuery();
   private readonly forwardMotionPreference = (event: MediaQueryListEvent) => {
     void this.game?.setReducedMotion(event.matches);
@@ -658,6 +670,24 @@ export class GameRunner {
     });
   }
 
+  /** Why there is no engine, for good: this runner starts no other. */
+  get engineFailure(): EngineFailure | null {
+    return this.failure;
+  }
+
+  /** Calls `listener` once {@link engineFailure} is set; the result stops it. */
+  readonly onEngineFailure = (listener: () => void): (() => void) => {
+    this.failureListeners.add(listener);
+    return () => this.failureListeners.delete(listener);
+  };
+
+  private engineFailed(failure: EngineFailure): void {
+    if (this.failure !== null) return;
+    // Without WebGL2 the renderer fails first, in whichever way it does.
+    this.failure = probeRendererCapabilities().webgl2 ? failure : "noWebgl2";
+    for (const listener of this.failureListeners) listener();
+  }
+
   /** Send what the mailbox holds, in order, up to a board still being read. */
   private deliverMail(): void {
     const game = this.game;
@@ -887,6 +917,7 @@ export class GameRunner {
           if (version === this.surfaceVersion) {
             // Nothing will answer what waits for this engine.
             for (const letter of this.mailbox.splice(0)) letter.drop(error);
+            this.engineFailed("unstarted");
           }
           throw error;
         });
@@ -902,6 +933,12 @@ export class GameRunner {
    * the last match's for is that page's, and is dropped.
    */
   private receiveBoardNews(news: BoardNews): void {
+    if ("crashed" in news) {
+      // What was asked of it goes unanswered, as the page says it crashed.
+      this.rawWorker?.terminate();
+      this.engineFailed("crashed");
+      return;
+    }
     if ("asked" in news) {
       this.supersedeBefore(news.asked);
       return;
@@ -1311,6 +1348,10 @@ export class GameRunner {
     this.refuseIfDisposed();
     if (!this.worker) {
       this.rawWorker = spawnWorker();
+      // A worker whose script did not load answers nothing.
+      this.rawWorker.addEventListener("error", () => {
+        if (!this.game) this.engineFailed("unstarted");
+      });
       this.worker = wrap<GameWorker>(this.rawWorker);
       // First, so the worker loads the build that renderer draws with before
       // anything asks it for the engine.

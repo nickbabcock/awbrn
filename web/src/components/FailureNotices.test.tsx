@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   BoardFailedNotice,
+  EngineFailedNotice,
   PlannerErrorNotice,
   PlannerNoBoardNotice,
   ReplayFailedNotice,
@@ -18,6 +19,22 @@ const ignore = () => {};
 
 /** The roles in `html`, in document order. */
 const roles = (html: string) => Array.from(html.matchAll(/\srole="([^"]*)"/g), ([, role]) => role);
+
+describe("the notice of an engine that failed", () => {
+  it.each([
+    ["crashed", "The game crashed"],
+    ["unstarted", "The game could not start"],
+    ["noWebgl2", "This browser cannot draw the board"],
+  ] as const)("says it %s, what is lost, and to reload", (failure, title) => {
+    const html = renderToStaticMarkup(
+      <EngineFailedNotice failure={failure} lost="Edits are lost." />,
+    );
+    expect(roles(html)).toContain("alert");
+    expect(textOf(html)).toContain(title);
+    expect(textOf(html)).toContain("Edits are lost.");
+    expect(buttons(html).map((key) => key.name)).toEqual(["Reload page"]);
+  });
+});
 
 describe("the match page's notice of a board that failed", () => {
   it("says a board that did not load in the engine's words, with Try again", () => {

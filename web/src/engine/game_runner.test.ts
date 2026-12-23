@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AwbrnMapDocument } from "#/maps/map_document.ts";
 import type { Observation, ObservedTransition } from "#/wasm/awbrn_server.js";
 import {
@@ -8,6 +8,7 @@ import {
   type MatchBoardKey,
 } from "./game_runner.ts";
 import type { BoardNews } from "./event_post.ts";
+import * as chooseRenderer from "./render/choose_renderer.ts";
 import type { CanvasCourierSurface, CanvasCourierTransport } from "#/canvas_courier/index.ts";
 import type { GameWorker } from "./worker_types.ts";
 import type { GameEvent, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
@@ -123,6 +124,45 @@ describe("GameRunner surface lifecycle", () => {
 
     expect(internals.game).toBe(currentGame);
     expect(createGame).toHaveBeenCalledTimes(2);
+    runner.dispose();
+  });
+});
+
+describe("a GameRunner whose engine fails", () => {
+  /** A browser that gives a canvas WebGL2, or does not. */
+  const probes = (webgl2: boolean) =>
+    vi
+      .spyOn(chooseRenderer, "probeRendererCapabilities")
+      .mockReturnValue({ webgl2, webgpu: false });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("ends the worker of a crashed engine, and says so", async () => {
+    probes(true);
+    const { runner, crashes } = await boardFixture({});
+    const terminate = vi.fn();
+    (runner as unknown as { rawWorker: unknown }).rawWorker = { terminate };
+    const heard = vi.fn();
+    runner.onEngineFailure(heard);
+    expect(runner.engineFailure).toBeNull();
+    crashes();
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(runner.engineFailure).toBe("crashed");
+    expect(heard).toHaveBeenCalledOnce();
+    runner.dispose();
+  });
+
+  it.each([
+    [true, "unstarted"],
+    [false, "noWebgl2"],
+  ] as const)("says why an engine was not made (WebGL2: %s): %s", async (webgl2, failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    probes(webgl2);
+    const { runner, fail } = await boardFixture({}, { ready: false });
+    await fail(new Error("no engine"));
+    expect(runner.engineFailure).toBe(failure);
     runner.dispose();
   });
 });
@@ -311,7 +351,21 @@ async function boardFixture<Exports extends Record<string, ReturnType<typeof vi.
     takes(ticket);
     hear(ticket, [{ type: "BoardFailed", generation: ticket, reason }]);
   };
-  return { runner, game: exports, calls, sent, lastSent, hear, takes, opens, fails, ready, fail };
+  const crashes = () => deliver({ crashed: true });
+  return {
+    runner,
+    game: exports,
+    calls,
+    sent,
+    lastSent,
+    hear,
+    takes,
+    opens,
+    fails,
+    ready,
+    fail,
+    crashes,
+  };
 }
 
 /** An export of the game that settles at once. */
