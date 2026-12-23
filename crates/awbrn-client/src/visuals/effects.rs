@@ -1,5 +1,6 @@
 //! Short marks the board draws over an action: a reticle that travels to its
-//! target, the spark a shot lands with, an explosion, a capture count.
+//! target, the spark a shot lands with, an explosion, the fire of an area
+//! strike, a capture count, the HP a unit lost or got back.
 //!
 //! An effect is a sprite from the UI atlas that steps through its frames on
 //! its own clock and leaves when its time is up. It never rotates or scales:
@@ -86,6 +87,29 @@ const POWER_RING: [UiFrame; 9] = [
 /// circle and sparkles over 775 ms; a ring here is the whole of one unit's
 /// part in a moment held to 600 ms, so it plays them at 300 ms.
 pub const POWER_RING_FRAME: Duration = Duration::from_millis(33);
+/// The fire on a tile an area strike reaches, burning out.
+const BLAST: [UiFrame; 5] = [
+    UiFrame::EffectsBlast0,
+    UiFrame::EffectsBlast1,
+    UiFrame::EffectsBlast2,
+    UiFrame::EffectsBlast3,
+    UiFrame::EffectsBlast4,
+];
+const MINUS: [UiFrame; 1] = [UiFrame::EffectsMinus];
+const PLUS: [UiFrame; 1] = [UiFrame::EffectsPlus];
+/// The can of the low-fuel warning, full: what a unit that was supplied got.
+const SUPPLIES: [UiFrame; 1] = [UiFrame::Fuel];
+
+/// How long the HP a unit lost or got back stands over it.
+pub const HP_CHANGE_LENGTH: Duration = Duration::from_millis(700);
+/// How long of that it takes to rise over the unit to where it stands.
+const HP_CHANGE_RISE: Duration = Duration::from_millis(150);
+/// How far it rises, in world units.
+const HP_CHANGE_RISES: f32 = 5.0;
+/// The inks of HP lost and HP got back. The sign says it as well.
+const LOST: Color = Color::srgb(1.0, 0.56, 0.44);
+const RESTORED: Color = Color::srgb(0.60, 1.0, 0.56);
+
 const DIGITS: [[UiFrame; 1]; 10] = [
     [UiFrame::Health0],
     [UiFrame::Health1],
@@ -114,7 +138,7 @@ pub fn explosion_length(domain: UnitDomain) -> Duration {
     EFFECT_FRAME * explosion_frames(domain).len() as u32
 }
 
-/// How long the spark a shot lands with shows.
+/// How long one ring of a power plays.
 pub fn power_ring_length() -> Duration {
     POWER_RING_FRAME * POWER_RING.len() as u32
 }
@@ -126,6 +150,7 @@ pub fn quickened_length(length: Duration, pace: u32) -> Duration {
     EFFECT_FRAME * frames.div_ceil(pace.max(1))
 }
 
+/// How long the spark a shot lands with shows.
 pub fn spark_length() -> Duration {
     EFFECT_FRAME * SPARK.len() as u32
 }
@@ -145,6 +170,9 @@ pub struct HeldHealth(pub GraphicalHp);
 #[derive(Resource, Debug, Default)]
 pub struct EffectsEnabled;
 
+/// How wide each digit and sign is, in world units.
+const GLYPH_WIDTH: f32 = 8.0;
+
 /// What an effect is, which settles where it sits on its tile and which of
 /// two overlapping effects is drawn on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,10 +182,8 @@ pub enum EffectKind {
     Explosion,
     Spark,
     Reticle,
-    /// One digit of a count. `column` is its place from the left of a count
-    /// `width` digits wide.
-    Digit {
-        column: u8,
+    /// A count, a change of HP or a mark of supplies, `width` glyphs wide.
+    Digits {
         width: u8,
     },
 }
@@ -172,7 +198,7 @@ impl EffectKind {
             EffectKind::Explosion => 0.1,
             EffectKind::Spark => 0.3,
             EffectKind::Reticle => 0.5,
-            EffectKind::Digit { .. } => 0.7,
+            EffectKind::Digits { .. } => 0.7,
         }
     }
 
@@ -186,11 +212,8 @@ impl EffectKind {
             // 32 texels square, standing on the bottom of the tile.
             EffectKind::Explosion => Vec2::new(0.0, 8.0),
             EffectKind::PowerRing | EffectKind::Spark | EffectKind::Reticle => Vec2::ZERO,
-            // Eight texels wide, the count across the top of the tile.
-            EffectKind::Digit { column, width } => Vec2::new(
-                (f32::from(column) - f32::from(width.saturating_sub(1)) / 2.0) * 8.0,
-                TILE_SIZE / 2.0 - 3.5,
-            ),
+            // Across the top of the tile.
+            EffectKind::Digits { .. } => Vec2::new(0.0, TILE_SIZE / 2.0 - 3.5),
         }
     }
 }
@@ -203,7 +226,7 @@ impl EffectKind {
             EffectKind::Explosion => Vec2::splat(16.0),
             EffectKind::Spark => Vec2::splat(7.0),
             EffectKind::Reticle => Vec2::splat(13.0),
-            EffectKind::Digit { .. } => Vec2::new(4.0, 3.5),
+            EffectKind::Digits { width } => Vec2::new(f32::from(width) * GLYPH_WIDTH / 2.0, 3.5),
         }
     }
 }
@@ -219,6 +242,10 @@ pub struct BoardEffect {
     from: Vec2,
     to: Vec2,
     travel: Duration,
+    /// Whether it slows as it gets there, rather than speeding up.
+    settles: bool,
+    /// What its art is multiplied by.
+    tint: Color,
     elapsed: Duration,
     /// The board clock when the effect began, which its age is read from.
     born: Duration,
@@ -238,6 +265,8 @@ impl BoardEffect {
             from: at,
             to: at,
             travel: Duration::ZERO,
+            settles: false,
+            tint: Color::WHITE,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
             stride: 1,
@@ -262,6 +291,8 @@ impl BoardEffect {
             from: at,
             to: at,
             travel: Duration::ZERO,
+            settles: false,
+            tint: Color::WHITE,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
             stride: 1,
@@ -278,6 +309,8 @@ impl BoardEffect {
             from,
             to,
             travel,
+            settles: false,
+            tint: Color::WHITE,
             elapsed: Duration::ZERO,
             born: Duration::ZERO,
             stride: 1,
@@ -335,7 +368,12 @@ impl BoardEffect {
             return self.to - self.from;
         }
         let t = (self.elapsed.as_secs_f32() / self.travel.as_secs_f32()).clamp(0.0, 1.0);
-        (self.to - self.from) * t * t * t
+        let gone = if self.settles {
+            1.0 - (1.0 - t).powi(3)
+        } else {
+            t.powi(3)
+        };
+        (self.to - self.from) * gone
     }
 }
 
@@ -425,6 +463,69 @@ fn still_mark_depth(tile: Pos) -> f32 {
     f32::from(DrawLayer::UNIT) - 0.2 + f32::from(tile.y) * 0.001 + f32::from(tile.x) * 0.000_01
 }
 
+/// The fire of an area strike on `tile`, the `strike`th of its action.
+///
+/// It lies under the units, as a still mark does: a struck unit stands out
+/// against it, and the HP digit the strike left stays readable.
+pub fn blast(tile: Pos, strike: u8, game_map: &GameMap) -> (BoardEffect, f32) {
+    let at = tile_center_world_position(tile, game_map).to_vec2();
+    (
+        BoardEffect::flipbook(&BLAST, at),
+        // Over a walked course, and over the fire of the strike before it,
+        // which it can reach the same tile as.
+        f32::from(DrawLayer::UNIT) - 0.35 + f32::from(strike) * 0.01,
+    )
+}
+
+/// The mark that the unit on `tile` was refueled and rearmed: a plus and a
+/// fuel can, in the place a change of its HP is written.
+pub fn supplied(tile: Pos, lifetime: Duration, game_map: &GameMap) -> Vec<(BoardEffect, f32)> {
+    let mut row = glyph_row(vec![&PLUS, &SUPPLIES], tile, lifetime, game_map);
+    let [(plus, _), (can, _)] = row.as_mut_slice() else {
+        unreachable!("a row has an effect a glyph");
+    };
+    plus.tint = RESTORED;
+    // The can is a texel narrower and a texel taller than a digit: half of
+    // each brings it onto the texel grid, inside the tile.
+    can.from -= Vec2::splat(0.5);
+    can.to = can.from;
+    row
+}
+
+/// `glyphs` in a row across the top of `tile` for `lifetime`, each an effect.
+/// The row is kept on the drawn map whole, so no two of its glyphs meet on an
+/// edge tile.
+fn glyph_row(
+    glyphs: Vec<&'static [UiFrame]>,
+    tile: Pos,
+    lifetime: Duration,
+    game_map: &GameMap,
+) -> Vec<(BoardEffect, f32)> {
+    let width = glyphs.len() as u8;
+    let kind = EffectKind::Digits { width };
+    let middle = effect_anchor(kind, tile, game_map);
+    let depth = effect_depth(kind, tile);
+    glyphs
+        .into_iter()
+        .enumerate()
+        .map(|(column, glyph)| {
+            let along = (column as f32 - f32::from(width.saturating_sub(1)) / 2.0) * GLYPH_WIDTH;
+            let at = middle + Vec2::new(along, 0.0);
+            // No glyph overlaps another of its row, but a row can sit over a
+            // spark, so it takes the digits' depth.
+            (BoardEffect::still(glyph, at, lifetime), depth)
+        })
+        .collect()
+}
+
+fn digits(value: u8) -> impl Iterator<Item = &'static [UiFrame]> {
+    value
+        .to_string()
+        .into_bytes()
+        .into_iter()
+        .map(|digit| DIGITS[usize::from(digit - b'0')].as_slice())
+}
+
 /// `value` written across the top of `tile` for `lifetime`, a digit an
 /// effect.
 pub fn count(
@@ -433,43 +534,53 @@ pub fn count(
     lifetime: Duration,
     game_map: &GameMap,
 ) -> Vec<(BoardEffect, f32)> {
-    let digits: Vec<usize> = value
-        .to_string()
-        .bytes()
-        .map(|digit| usize::from(digit - b'0'))
-        .collect();
-    let width = digits.len() as u8;
-    digits
-        .into_iter()
-        .enumerate()
-        .map(|(column, digit)| {
-            let kind = EffectKind::Digit {
-                column: column as u8,
-                width,
-            };
-            (
-                BoardEffect::still(
-                    &DIGITS[digit],
-                    effect_anchor(kind, tile, game_map),
-                    lifetime,
-                ),
-                // A digit never overlaps another of its count, but a count
-                // can sit over a spark, so it takes the digit depth.
-                effect_depth(kind, tile),
-            )
-        })
-        .collect()
+    glyph_row(digits(value).collect(), tile, lifetime, game_map)
+}
+
+/// The HP the unit on `tile` lost or got back, on the scale of its digit,
+/// for `lifetime`: rising to the top of its tile when it `rises`, and
+/// otherwise there from the first.
+///
+/// It keeps to its own tile, whose bottom has the unit's digit, so it hides
+/// no digit, its own or a neighbor's.
+pub fn hp_change(
+    tile: Pos,
+    change: i8,
+    lifetime: Duration,
+    rises: bool,
+    game_map: &GameMap,
+) -> Vec<(BoardEffect, f32)> {
+    let (sign, tint) = if change < 0 {
+        (&MINUS, LOST)
+    } else {
+        (&PLUS, RESTORED)
+    };
+    let glyphs = std::iter::once(sign.as_slice()).chain(digits(change.unsigned_abs()));
+    let mut row = glyph_row(glyphs.collect(), tile, lifetime, game_map);
+    for (effect, _) in &mut row {
+        effect.tint = tint;
+        if rises {
+            effect.from.y -= HP_CHANGE_RISES;
+            effect.travel =
+                HP_CHANGE_RISE * lifetime.as_millis() as u32 / HP_CHANGE_LENGTH.as_millis() as u32;
+            effect.settles = true;
+        }
+    }
+    row
 }
 
 /// The components that draw `effect` at `depth`.
 pub fn effect_bundle(effect: BoardEffect, depth: f32, ui_atlas: &UiAtlasResource) -> impl Bundle {
-    let sprite = Sprite::from_atlas_image(
-        ui_atlas.texture.clone(),
-        TextureAtlas {
-            layout: ui_atlas.layout.clone(),
-            index: effect.frame().index(),
-        },
-    );
+    let sprite = Sprite {
+        color: effect.tint,
+        ..Sprite::from_atlas_image(
+            ui_atlas.texture.clone(),
+            TextureAtlas {
+                layout: ui_atlas.layout.clone(),
+                index: effect.frame().index(),
+            },
+        )
+    };
     let transform = Transform::from_translation(effect.position().extend(depth));
     (sprite, transform, Visibility::Inherited, effect)
 }
@@ -497,7 +608,10 @@ pub(crate) fn animate_board_effects(
             .as_ref()
             .is_some_and(|atlas| atlas.index != frame.index())
         {
-            sprite.set_if_neq(ui_atlas.sprite(frame));
+            sprite.set_if_neq(Sprite {
+                color: effect.tint,
+                ..ui_atlas.sprite(frame)
+            });
         }
         let position = effect.from
             + device_pixel_offset(
@@ -512,6 +626,90 @@ pub(crate) fn animate_board_effects(
     }
 }
 
+/// A unit knocked off its tile for a moment: thrown toward its target as it
+/// fires, or back from a shot that hits it.
+///
+/// It goes the whole way at once, comes most of the way back, and is home
+/// when its time is up, always by whole texels, so its art stays on them.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Nudge {
+    /// Where the unit stands, which it goes back to.
+    pub home: Vec3,
+    /// How far it is thrown, in world units.
+    pub throw: Vec2,
+    /// Whether it reddens at the far end, as a unit that is hit does.
+    pub hurt: bool,
+    /// The board clock when it was thrown.
+    pub born: Duration,
+    pub lasts: Duration,
+}
+
+/// What a unit that is hit is multiplied by as it is thrown. The source tool
+/// tints it too.
+const HURT: Color = Color::srgb(1.0, 0.45, 0.38);
+
+impl Nudge {
+    /// Where the unit is `elapsed` into it, and in what tint, or `None` once
+    /// it is home.
+    fn at(&self, elapsed: Duration) -> Option<(Vec3, Color)> {
+        if elapsed >= self.lasts {
+            return None;
+        }
+        Some(if elapsed * 2 < self.lasts {
+            let tint = if self.hurt { HURT } else { Color::WHITE };
+            (self.home + self.throw.extend(0.0), tint)
+        } else {
+            (
+                self.home + (self.throw / 2.0).trunc().extend(0.0),
+                Color::WHITE,
+            )
+        })
+    }
+}
+
+/// Throw every nudged unit off its tile and bring it home.
+///
+/// The unit's place is written from the tile it stands on, not from where it
+/// is drawn, so a step that puts it back there meanwhile changes nothing.
+pub(crate) fn animate_nudges(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut nudged: Query<(Entity, &Nudge, &mut Transform, &mut Sprite), Without<BoardEffect>>,
+) {
+    for (unit, nudge, mut transform, mut sprite) in &mut nudged {
+        let at = nudge.at(time.elapsed().saturating_sub(nudge.born));
+        let (place, tint) = at.unwrap_or((nudge.home, Color::WHITE));
+        if transform.translation != place {
+            transform.translation = place;
+        }
+        if sprite.color != tint {
+            sprite.color = tint;
+        }
+        if at.is_none() {
+            commands.entity(unit).remove::<Nudge>();
+        }
+    }
+}
+
+/// Put every nudged unit back on its tile, at once.
+pub(crate) fn settle_nudges(world: &mut World) {
+    let nudged: Vec<(Entity, Vec3)> = world
+        .query::<(Entity, &Nudge)>()
+        .iter(world)
+        .map(|(unit, nudge)| (unit, nudge.home))
+        .collect();
+    for (unit, home) in nudged {
+        let mut unit = world.entity_mut(unit);
+        unit.remove::<Nudge>();
+        if let Some(mut transform) = unit.get_mut::<Transform>() {
+            transform.translation = home;
+        }
+        if let Some(mut sprite) = unit.get_mut::<Sprite>() {
+            sprite.color = Color::WHITE;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct EffectsPlugin;
 
@@ -521,7 +719,8 @@ impl Plugin for EffectsPlugin {
             Update,
             // Placed on the view the camera settled on this frame, at its
             // prescale, and on the board as this frame's edits left it.
-            animate_board_effects
+            (animate_board_effects, animate_nudges)
+                .chain()
                 .in_set(crate::core::frame::AnimateSet::Effects)
                 .run_if(in_state(crate::core::AppState::InGame)),
         );
@@ -682,5 +881,146 @@ mod tests {
         let one = count(Pos::new(0, 0), 0, Duration::from_millis(100), &map);
         assert_eq!(one[0].0.frame(), UiFrame::Health0);
         assert_eq!(one[0].0.position() - center, Vec2::new(0.0, 4.5));
+    }
+
+    /// The texels each glyph of a row covers, left to right, and its frame.
+    fn row(effects: &[(BoardEffect, f32)], at: u64) -> Vec<(UiFrame, Vec2)> {
+        effects
+            .iter()
+            .map(|(effect, _)| {
+                let effect = effect.clone().started(Duration::from_millis(at));
+                (effect.frame(), effect.position())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_change_of_hp_rises_over_the_unit_and_stands_there() {
+        let map = map(10, 10);
+        let tile = Pos::new(4, 4);
+        let center = tile_center_world_position(tile, &map).to_vec2();
+        let lost = hp_change(tile, -4, HP_CHANGE_LENGTH, true, &map);
+        let glyphs = [UiFrame::EffectsMinus, UiFrame::Health4];
+        let at = |ms| {
+            row(&lost, ms)
+                .into_iter()
+                .map(|(_, at)| at - center)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            row(&lost, 0).iter().map(|g| g.0).collect::<Vec<_>>(),
+            glyphs
+        );
+        assert_eq!(at(0), [Vec2::new(-4.0, -0.5), Vec2::new(4.0, -0.5)]);
+        assert!(at(75)[0].y > 2.0, "it slows as it rises: {:?}", at(75));
+        assert_eq!(at(150), [Vec2::new(-4.0, 4.5), Vec2::new(4.0, 4.5)]);
+        assert_eq!(at(600), at(150));
+
+        // For less motion it stands there from the first.
+        let still = hp_change(tile, 2, HP_CHANGE_LENGTH, false, &map);
+        assert_eq!(row(&still, 0)[0].0, UiFrame::EffectsPlus);
+        assert_eq!(row(&still, 0), row(&still, 600));
+        assert_eq!(row(&still, 0)[0].1.y - center.y, 4.5);
+        assert_ne!(still[0].0.tint, lost[0].0.tint);
+    }
+
+    #[test]
+    fn a_change_of_hp_on_an_edge_tile_keeps_its_glyphs_apart_and_on_the_map() {
+        let map = map(10, 10);
+        let drawn = Rect::from_center_size(Vec2::ZERO, map_visual_world_size(&map));
+        for (x, y) in [(0, 0), (9, 0), (0, 9), (9, 9)] {
+            let lost = hp_change(Pos::new(x, y), -10, HP_CHANGE_LENGTH, true, &map);
+            for ms in [0, 80, 400] {
+                let glyphs = row(&lost, ms);
+                assert_eq!(glyphs.len(), 3);
+                for pair in glyphs.windows(2) {
+                    assert_eq!(pair[1].1.x - pair[0].1.x, 8.0, "{x},{y}");
+                }
+                for (_, at) in glyphs {
+                    let glyph = Rect::from_center_half_size(at, Vec2::new(4.0, 3.5));
+                    assert_eq!(drawn.union(glyph), drawn, "{x},{y} at {at}");
+                }
+            }
+        }
+    }
+
+    /// A supplied unit's mark hides no digit, its own or a neighbor's: it
+    /// keeps to the top of its own tile, on the map's edge as well.
+    #[test]
+    fn a_supply_mark_keeps_to_the_top_of_its_own_tile() {
+        let map = map(10, 10);
+        for (x, y) in [(4, 4), (9, 4), (0, 0), (9, 9)] {
+            let tile = Pos::new(x, y);
+            let center = tile_center_world_position(tile, &map).to_vec2();
+            let top =
+                Rect::from_corners(center + Vec2::new(-8.0, 0.0), center + Vec2::new(8.0, 8.0));
+            let mark = row(&supplied(tile, HP_CHANGE_LENGTH, &map), 0);
+            let sizes = [
+                (UiFrame::EffectsPlus, Vec2::new(8.0, 7.0)),
+                (UiFrame::Fuel, Vec2::new(7.0, 8.0)),
+            ];
+            assert_eq!(mark.len(), sizes.len());
+            for ((frame, at), (expected, size)) in mark.into_iter().zip(sizes) {
+                assert_eq!(frame, expected);
+                let glyph = Rect::from_center_size(at, size);
+                assert_eq!(top.union(glyph), top, "{frame:?} on {x},{y}");
+                let corner = glyph.min - center;
+                assert_eq!(corner, corner.round(), "on whole texels");
+            }
+        }
+    }
+
+    #[test]
+    fn a_nudged_unit_goes_by_whole_texels_and_comes_home() {
+        let home = Vec3::new(8.5, -4.0, 6.0);
+        let nudge = Nudge {
+            home,
+            throw: Vec2::new(-3.0, 0.0),
+            hurt: true,
+            born: Duration::ZERO,
+            lasts: Duration::from_millis(100),
+        };
+        let at = |ms| nudge.at(Duration::from_millis(ms));
+        assert_eq!(at(0), Some((home + Vec3::new(-3.0, 0.0, 0.0), HURT)));
+        assert_eq!(
+            at(50),
+            Some((home + Vec3::new(-1.0, 0.0, 0.0), Color::WHITE))
+        );
+        assert_eq!(at(100), None);
+    }
+
+    /// Every way a nudge ends leaves the unit where it stands, untinted.
+    #[test]
+    fn a_nudge_cut_short_puts_the_unit_back() {
+        let home = Vec3::new(8.0, 8.0, 6.0);
+        let nudge = Nudge {
+            home,
+            throw: Vec2::new(2.0, 0.0),
+            hurt: true,
+            born: Duration::ZERO,
+            lasts: Duration::from_millis(100),
+        };
+        for cut in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .add_systems(Update, animate_nudges);
+            let unit = app
+                .world_mut()
+                .spawn((nudge, Transform::from_translation(home), Sprite::default()))
+                .id();
+            app.update();
+            let place = |app: &App| app.world().get::<Transform>(unit).unwrap().translation;
+            let tint = |app: &App| app.world().get::<Sprite>(unit).unwrap().color;
+            assert_eq!(place(&app), home + Vec3::X * 2.0);
+            assert_eq!(tint(&app), HURT);
+            if cut {
+                settle_nudges(app.world_mut());
+            } else {
+                (app.world_mut().resource_mut::<Time>()).advance_by(nudge.lasts);
+                app.update();
+            }
+            assert_eq!((place(&app), tint(&app)), (home, Color::WHITE), "{cut}");
+            assert!(app.world().get::<Nudge>(unit).is_none());
+        }
     }
 }

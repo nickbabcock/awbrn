@@ -36,7 +36,7 @@ fn ex_machina_stuns_the_enemy_units_it_does_not_list() {
         }
 
         let before = adapter.state().clone();
-        adapter.advance(action).unwrap();
+        let advanced = adapter.advance(action).unwrap();
         let after = adapter.state();
         let actor = after
             .player_index(&PlayerId::from(power.player_id.as_u32().to_string()))
@@ -48,6 +48,13 @@ fn ex_machina_stuns_the_enemy_units_it_does_not_list() {
             .map(|center| Pos::new(center.x as u8, center.y as u8))
             .collect();
         assert!(!centers.is_empty(), "Ex Machina records its center");
+        assert_eq!(
+            crate::common::area_strikes(&advanced),
+            centers
+                .iter()
+                .map(|center| (*center, 2))
+                .collect::<Vec<_>>()
+        );
         let listed: HashSet<_> = power
             .unit_replace
             .iter()

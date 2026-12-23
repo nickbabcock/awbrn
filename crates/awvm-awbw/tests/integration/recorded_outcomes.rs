@@ -11,7 +11,7 @@ use awbw_replay::{
 use awvm::event::Event;
 use awvm::ruleset::{Domain, KnownReason, profile};
 use awvm::semantic::{
-    Location, Match, ObservedTransition, Outcome, PlayerId, PlayerStatus, PowerState, Reason,
+    Location, Match, ObservedTransition, Outcome, PlayerId, PlayerStatus, Pos, PowerState, Reason,
     UnitAction, UnitId, VictoryReason,
 };
 use awvm_awbw::RecordedAdapter;
@@ -19,7 +19,9 @@ use highway::HighwayHash;
 use rayon::prelude::*;
 use serde::Serialize;
 
-use crate::common::{append_framed, append_framed_json, map_path, replay_path, workspace_path};
+use crate::common::{
+    append_framed, append_framed_json, area_strikes, map_path, replay_path, workspace_path,
+};
 
 /// One replay's per-action digest lines plus the power transitions it exercised.
 struct ReplayOutcome {
@@ -142,6 +144,44 @@ fn a_join_is_recorded_as_one() {
         joins += 1;
     }
     assert!(joins > 0, "the archive holds a join");
+}
+
+/// A missile and a bomb say where they landed, which the HP they took does
+/// not when they hit nothing, and every other action says none did.
+#[test]
+fn a_missile_and_a_bomb_say_where_they_landed() {
+    let path = replay_path("replay_1699315_missle-bomb_2026-07-28.zip");
+    let replay = ReplayParser::new()
+        .parse(&std::fs::read(path).unwrap())
+        .unwrap();
+    let map_id = replay.games[0].maps_id.as_u32();
+    let map: AwbwMapData =
+        serde_json::from_slice(&std::fs::read(map_path(&format!("{map_id}.json"))).unwrap())
+            .unwrap();
+    let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
+    let (mut missiles, mut bombs) = (0, 0);
+    for action in &replay.turns {
+        let landed = match action {
+            Action::Launch { launch_action, .. } => {
+                missiles += 1;
+                let (x, y) = (launch_action.target_x as u8, launch_action.target_y as u8);
+                vec![(Pos::new(x, y), 2)]
+            }
+            Action::Explode { explode_action, .. } => {
+                bombs += 1;
+                let bomb = explode_action
+                    .vision
+                    .values()
+                    .find_map(|bomb| bomb.get_value())
+                    .unwrap();
+                vec![(Pos::new(bomb.x as u8, bomb.y as u8), 3)]
+            }
+            _ => Vec::new(),
+        };
+        let advanced = adapter.advance(action).unwrap();
+        assert_eq!(area_strikes(&advanced), landed);
+    }
+    assert!(missiles > 0 && bombs > 0);
 }
 
 #[test]

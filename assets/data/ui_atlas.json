@@ -1,7 +1,7 @@
 {
   "size": {
     "width": 241,
-    "height": 439
+    "height": 457
   },
   "sprites": [
     {
@@ -605,6 +605,55 @@
       "y": 374,
       "width": 64,
       "height": 64
+    },
+    {
+      "name": "Effects/Minus.png",
+      "x": 199,
+      "y": 374,
+      "width": 8,
+      "height": 7
+    },
+    {
+      "name": "Effects/Plus.png",
+      "x": 209,
+      "y": 374,
+      "width": 8,
+      "height": 7
+    },
+    {
+      "name": "Effects/Blast-0.png",
+      "x": 219,
+      "y": 374,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "Effects/Blast-1.png",
+      "x": 1,
+      "y": 440,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "Effects/Blast-2.png",
+      "x": 19,
+      "y": 440,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "Effects/Blast-3.png",
+      "x": 37,
+      "y": 440,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "Effects/Blast-4.png",
+      "x": 55,
+      "y": 440,
+      "width": 16,
+      "height": 16
     }
   ]
 }
