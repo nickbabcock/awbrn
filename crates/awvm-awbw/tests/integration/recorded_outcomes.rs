@@ -282,6 +282,7 @@ fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
 
     for (index, action) in replay.turns.iter().enumerate() {
         let prior = adapter.state().clone();
+        let mut skipped = adapter.clone();
         let transition = adapter.advance(action).unwrap_or_else(|error| {
             panic!(
                 "{replay_file} action {index} ({}): {error}\n{action:#?}",
@@ -294,6 +295,12 @@ fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
                 action.kind_name()
             )
         });
+        skipped.skip(action).unwrap();
+        assert!(
+            skipped.state() == transition.post_state(),
+            "{replay_file} action {index} ({}) skips to another state than it advances to",
+            action.kind_name()
+        );
 
         let post_key = turn_key(transition.post_state());
         let is_checkpoint = post_key != checkpoint || index == last_index;

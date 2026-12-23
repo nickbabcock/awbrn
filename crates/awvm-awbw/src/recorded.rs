@@ -100,8 +100,7 @@ impl RecordedAdapter {
         &mut self,
         game: &AwbwGame,
     ) -> Result<Option<RecordedTransition>, RecordedAdapterError> {
-        let next_player = player_id(AwbwGamePlayerId::new(game.turn));
-        if self.state.turn.active_player == next_player {
+        if self.has_begun(game) {
             return Ok(None);
         }
         let mut next = self.state.clone();
@@ -114,6 +113,33 @@ impl RecordedAdapter {
             post,
             recorded_events,
         }))
+    }
+
+    /// Whether the turn `game` records the start of is the one being played.
+    fn has_begun(&self, game: &AwbwGame) -> bool {
+        self.state.turn.active_player == player_id(AwbwGamePlayerId::new(game.turn))
+    }
+
+    /// Step as [`advance`](Self::advance) does, deriving no transition, for
+    /// playback that shows the step to nobody.
+    ///
+    /// The action is applied in place, so an error can leave it half applied:
+    /// the adapter must then be dropped or replaced.
+    pub fn skip(&mut self, action: &Action) -> Result<(), RecordedAdapterError> {
+        apply_recorded(&mut self.state, action)?;
+        self.state.validate()?;
+        Ok(())
+    }
+
+    /// Begin a turn as [`begin_turn`](Self::begin_turn) does, deriving no
+    /// transition. An error leaves the adapter as one of [`skip`](Self::skip)
+    /// does.
+    pub fn skip_turn_start(&mut self, game: &AwbwGame) -> Result<(), RecordedAdapterError> {
+        if !self.has_begun(game) {
+            apply_turn_start(&mut self.state, game)?;
+            self.state.validate()?;
+        }
+        Ok(())
     }
 }
 

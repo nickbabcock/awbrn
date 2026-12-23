@@ -1,4 +1,5 @@
 //! What one scrubber seek costs: rebuilding a replay timeline at a boundary.
+//! Also what the outline does, which plays the whole archive as it opens.
 //!
 //! A dragged scrubber asks for a new boundary every frame it can, so a seek
 //! has to fit in a frame. The cost is the actions replayed from the nearest
@@ -112,6 +113,10 @@ pub fn seek(case: &SeekCase, timeline: &mut ReplayTimeline, target: usize) -> us
     timeline.rebuild(&case.archive, target).unwrap().len()
 }
 
+pub fn outline(case: &SeekCase, timeline: &mut ReplayTimeline) -> usize {
+    timeline.outline(&case.archive).unwrap().len()
+}
+
 pub mod criterion_benches {
     use super::*;
     use criterion::{BatchSize, Criterion};
@@ -129,6 +134,13 @@ pub mod criterion_benches {
                     BatchSize::LargeInput,
                 );
             });
+            group.bench_function(format!("{name}/outline_{end}"), |b| {
+                b.iter_batched(
+                    || case.cold(),
+                    |mut timeline| black_box(outline(&case, &mut timeline)),
+                    BatchSize::LargeInput,
+                );
+            });
             let target = case.furthest_from_checkpoint();
             let mut warm = case.warm();
             group.bench_function(format!("{name}/warm_to_{target}"), |b| {
@@ -139,4 +151,26 @@ pub mod criterion_benches {
     }
 
     criterion::criterion_group!(seek_benches, replay_seek);
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub mod gungraun_benches {
+    use super::*;
+    use gungraun::{library_benchmark, library_benchmark_group};
+
+    fn setup() -> (SeekCase, ReplayTimeline) {
+        let case = SeekCase::awbw();
+        let timeline = case.cold();
+        (case, timeline)
+    }
+
+    // The AWBRN case plays out a game to have a log, which Callgrind would
+    // take minutes over.
+    #[library_benchmark]
+    #[bench::awbw(setup())]
+    fn replay_outline((case, mut timeline): (SeekCase, ReplayTimeline)) -> usize {
+        outline(&case, &mut timeline)
+    }
+
+    library_benchmark_group!(name = seek_benches, benchmarks = [replay_outline,]);
 }

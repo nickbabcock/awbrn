@@ -113,11 +113,18 @@ opt-level = 2
 [profile.release]
 opt-level = 's'
 lto = "thin"
+# One unit per crate leaves out copies of the same generic code that several
+# units would each hold, which is a fifth of the browser's Wasm.
+codegen-units = 1
 # Stripping symbols would also drop the wasm `target_features` section, which
 # lists the wasm features rustc enabled. wasm-bindgen reads it to decide
 # whether its JS glue can use multivalue returns. wasm-opt removes the symbol
 # names left in the wasm.
 strip = "debuginfo"
+
+# Reads a replay faster, for 3 KB of Wasm.
+[profile.release.package.zlib-rs]
+opt-level = 3
 
 # The Wasm build with Bevy's renderer. Its own profile keeps it apart from
 # the renderless build, so switching features does not rebuild either.

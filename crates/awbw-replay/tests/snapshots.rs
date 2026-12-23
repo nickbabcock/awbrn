@@ -1,7 +1,7 @@
 use awbw_replay::{ReplayEntriesKind, ReplayFile};
 use highway::HighwayHash;
 use insta::{assert_json_snapshot, glob};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::io::{BufReader, BufWriter};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,30 +32,27 @@ fn test_replay_snapshots() {
         let file = ReplayFile::open(&data).unwrap();
 
         let mut file_entries = Vec::new();
-        let mut sink = Vec::new();
         for entry in file.iter() {
             let entry_reader = BufReader::new(entry.get_reader().unwrap());
             let data = match ReplayEntriesKind::classify(entry_reader).unwrap() {
                 ReplayEntriesKind::Game(mut game_entries) => {
                     let mut entries = 0;
-                    while game_entries.next_entry(&mut sink).unwrap().is_some() {
+                    while game_entries
+                        .next_game(|deser| Ok(IgnoredAny::deserialize(deser)?))
+                        .unwrap()
+                        .is_some()
+                    {
                         entries += 1;
                     }
                     ZipEntryKind::Game { count: entries }
                 }
                 ReplayEntriesKind::Turn(mut turn_entries) => {
                     let mut turns = Vec::new();
-                    while let Some(turn) = turn_entries.next_entry(&mut sink).unwrap() {
-                        let turn_content = turn.parse().unwrap();
-                        let mut elements = 0;
-                        for _ in turn_content.actions().unwrap() {
-                            elements += 1;
-                        }
-
+                    while let Some(turn) = turn_entries.next_turn().unwrap() {
                         turns.push(TurnEntry {
-                            player_id: turn_content.player_id(),
-                            day: turn_content.day(),
-                            elements,
+                            player_id: turn.player_id(),
+                            day: turn.day(),
+                            elements: turn.actions().count(),
                         });
                     }
 
