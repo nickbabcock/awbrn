@@ -596,7 +596,10 @@ fn validate_tile_attack(
     })
 }
 
-fn attack_view<'a>(state: &'a State, player: &PlayerId) -> Result<AwbwView<'a>, ExecuteError> {
+pub(crate) fn attack_view<'a>(
+    state: &'a State,
+    player: &PlayerId,
+) -> Result<AwbwView<'a>, ExecuteError> {
     let team = state
         .find_player(player)
         .map(|candidate| &candidate.team)
@@ -1144,9 +1147,14 @@ fn bars_of(points: u8) -> u8 {
 /// The error cases are the reducer's own: an out-of-range, invisible, or
 /// unarmed engagement reports the violation it would report at execution time,
 /// so a caller cannot forecast an attack that could not be made.
+///
+/// `view` is what the team of `player` sees. A caller with many forecasts of
+/// one position gives the same view to each, because in fog a new one has to
+/// work out the sight of the whole team.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_unit_attack(
     state: &State,
+    view: &AwbwView<'_>,
     holdings: &Holdings<'_>,
     player: &PlayerId,
     attacker_index: usize,
@@ -1159,8 +1167,7 @@ pub(crate) fn forecast_unit_attack(
         .find_player(player)
         .map(|candidate| &candidate.team)
         .ok_or_else(|| ExecuteError::InvalidState("active player is absent".into()))?;
-    let view = AwbwView::new(state, actor_team);
-    let disclosed = disclose_unit_target(state, actor_team, &view, target_id)?;
+    let disclosed = disclose_unit_target(state, actor_team, view, target_id)?;
     let scored = Engagement::open(state, holdings, attacker_index, origin, disclosed)?.scored()?;
     let engagement = &scored.engagement;
     let attacker = engagement.attacker.unit;
@@ -1292,14 +1299,14 @@ pub(crate) fn forecast_unit_attack(
 /// tile is not destructible or the attacker holds nothing that bites it.
 pub(crate) fn forecast_tile_attack(
     state: &State,
+    view: &AwbwView<'_>,
     holdings: &Holdings<'_>,
     player: &PlayerId,
     attacker: &Unit,
     origin: Pos,
     position: Pos,
 ) -> Result<Option<Forecast>, ExecuteError> {
-    let view = attack_view(state, player)?;
-    let target = match validate_tile_attack(state, attacker, origin, position, &view) {
+    let target = match validate_tile_attack(state, attacker, origin, position, view) {
         Ok(target) => target,
         Err(ExecuteError::Violation(_)) => return Ok(None),
         Err(error) => return Err(error),
@@ -1610,6 +1617,7 @@ mod tests {
                 assert_eq!(
                     forecast_tile_attack(
                         &state,
+                        &attack_view(&state, &player).unwrap(),
                         &Holdings::tally(&state),
                         &player,
                         attacker,

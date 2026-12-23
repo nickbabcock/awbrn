@@ -1641,8 +1641,16 @@ impl<'a> Legal<'a> {
         let index = usize::from(unit.get());
         let subject = state.units.at(index)?;
         let player = state.try_player_id(subject.owner)?;
+        let other_view;
+        let view = if state.player(turn.seat()).team == state.player(subject.owner).team {
+            turn.maps().view()
+        } else {
+            other_view = crate::transition::attack_view(state, player).ok()?;
+            &other_view
+        };
         query::forecast_at(
             state,
+            view,
             turn.maps().holdings(),
             player,
             index,
