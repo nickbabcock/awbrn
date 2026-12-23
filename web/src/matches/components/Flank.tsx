@@ -6,7 +6,6 @@ import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
-import { UiSprite } from "#/components/UiSprite.tsx";
 import {
   activateLabel,
   ArmyFace,
@@ -14,7 +13,6 @@ import {
   coName,
   coPower,
   formatFigure,
-  formatStars,
   outMark,
   powerName,
   PowerStars,
@@ -22,16 +20,17 @@ import {
   type ArmyClock,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
+import { FillStar, shortWords } from "#/matches/components/AttackForecast.tsx";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { Kbd, OutlineKey } from "#/matches/components/MatchKeys.tsx";
 import { TeamTag } from "#/matches/components/Teams.tsx";
 import { teamFromId } from "#/matches/teams.ts";
-import { readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
+import { powerReach, readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import type { ChargeGain, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 /** Which side of the board an army stands on. Its commander faces the board. */
 export type FlankSide = "near" | "far";
@@ -54,7 +53,9 @@ export interface PowerArming {
 export function ArmyFlank({
   children,
   foot,
+  gain,
   head,
+  isLit,
   isTimed,
   onOpen,
   power,
@@ -65,7 +66,11 @@ export function ArmyFlank({
 }: {
   children?: ReactNode;
   foot?: ReactNode;
+  /** The power charge an aimed attack gives this army. */
+  gain?: ChargeGain;
   head: ReactNode;
+  /** Wears the full color at its head: the army on the move, unless said. */
+  isLit?: boolean;
   /** A match with clocks. Without them the funds are the big figure. */
   isTimed: boolean;
   /** Opens the army sheet (the CO, the powers, the faction picker). */
@@ -81,7 +86,7 @@ export function ArmyFlank({
   const { army, clock, fall } = view;
   const entry = army.entry;
   const code = entry.displayFactionCode;
-  const isOn = army.isActive;
+  const isOn = isLit ?? army.isActive;
   const team = teamFromId(entry.team);
   const figures = view.isRecordOnly ? [] : armyFigures(entry);
   const big = isTimed ? null : figures.find(({ label }) => label === "Funds");
@@ -155,7 +160,8 @@ export function ArmyFlank({
         </button>
         {entry.eliminated ? (
           <Text color="inherit" type="inherit" xstyle={styles.out}>
-            {[outMark(fall), fall?.reason].filter(Boolean).join(" · ")}
+            {outMark(fall)}
+            {fall?.reason ? <span {...stylex.props(styles.outReason)}>{fall.reason}</span> : null}
           </Text>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
@@ -185,9 +191,9 @@ export function ArmyFlank({
         </dl>
       )}
       {view.isRecordOnly || entry.eliminated ? null : (
-        <PowerBlock entry={entry} isQuiet={side === "far"} power={power} />
+        <PowerBlock entry={entry} gain={gain} isQuiet={side === "far"} power={power} />
       )}
-      {children}
+      <VStack xstyle={styles.rest}>{children}</VStack>
       {foot ? <VStack xstyle={styles.foot}>{foot}</VStack> : null}
     </section>
   );
@@ -270,10 +276,12 @@ function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
  */
 function PowerBlock({
   entry,
+  gain,
   isQuiet,
   power,
 }: {
   entry: PlayerRosterEntry;
+  gain?: ChargeGain;
   /** Across the board: the stars alone, unless a power is on. */
   isQuiet: boolean;
   power?: PowerArming;
@@ -283,24 +291,23 @@ function PowerBlock({
   const active = entry.activePower;
   const ready = power ? readyPowers(entry) : [];
   const armed = power?.armed ?? null;
-  const next = meter.cop && meter.cop.remaining > 0 ? "cop" : "scop";
-  const cost = next === "cop" ? meter.cop : meter.scop;
-  const short = cost === null ? 0 : cost.remaining / meter.starCharge;
+  const next = powerReach(entry, gain ?? { low: 0, high: 0 });
+  const held = readyPowers(entry).at(-1);
 
   return (
     <VStack
       gap={0}
       xstyle={[styles.power, isQuiet && styles.powerQuiet, armed !== null && styles.powerArmed]}
     >
-      {active === undefined ? (
-        <PowerStars entry={entry} size={isQuiet ? 23 : 26} />
-      ) : (
-        <HStack align="center" as="span" gap={2} xstyle={styles.powerName}>
-          <UiSprite name={active === "scop" ? "SuperPower.png" : "NormalPower.png"} />
-          {powerName(entry, active)} on
-        </HStack>
-      )}
-      {armed !== null ? (
+      <PowerStars entry={entry} gain={gain} size={isQuiet ? 23 : 26} />
+      {active !== undefined ? (
+        <>
+          <b {...stylex.props(styles.powerName)}>{powerName(entry, active)}</b>
+          <Text color="inherit" type="inherit" xstyle={styles.note}>
+            In effect
+          </Text>
+        </>
+      ) : armed !== null ? (
         <>
           <b {...stylex.props(styles.powerName)}>{powerName(entry, armed)}</b>
           <Text color="inherit" type="inherit" xstyle={styles.note}>
@@ -322,15 +329,32 @@ function PowerBlock({
             type="button"
             {...stylex.props(styles.arm)}
           >
-            {powerName(entry, level)}
+            <span {...stylex.props(styles.armText)}>
+              {powerName(entry, level)}
+              <span {...stylex.props(styles.note, styles.effect)}>
+                {coPower(entry, level)?.effect}
+              </span>
+            </span>
             {index === ready.length - 1 ? <Kbd>P</Kbd> : null}
           </button>
         ))
-      ) : isQuiet || active !== undefined ? null : (
+      ) : held !== undefined ? (
+        // Somebody else's, or yours off your turn: a fact, not a key.
+        <Text color="inherit" type="inherit" xstyle={styles.ready}>
+          {powerName(entry, held)} ready
+        </Text>
+      ) : isQuiet || next === null ? null : (
         <>
-          <b {...stylex.props(styles.powerName)}>{powerName(entry, next)}</b>
+          <b {...stylex.props(styles.powerName)}>{powerName(entry, next.level)}</b>
           <Text color="inherit" type="inherit" xstyle={styles.note}>
-            {short > 0 ? `${formatStars(Math.max(short, 0.1))} stars to go` : "Ready on your turn"}
+            {next.fills === "no" ? (
+              `${shortWords(next)} ${gain ? "short after this" : "to go"}`
+            ) : (
+              <>
+                <FillStar isMaybe={next.fills === "maybe"} />{" "}
+                {next.fills === "maybe" ? "This attack might fill it" : "This attack fills it"}
+              </>
+            )}
           </Text>
         </>
       )}
@@ -377,8 +401,17 @@ export function OtherArmies({
                 )}
               >
                 <ArmyFace entry={entry} xstyle={styles.otherFace} />
-                <Stack as="span" xstyle={styles.otherText}>
-                  <b {...stylex.props(styles.name, entry.eliminated && styles.struck)}>
+                <Stack
+                  as="span"
+                  xstyle={[styles.otherText, team === null ? null : styles.otherUnderTag]}
+                >
+                  <b
+                    {...stylex.props(
+                      styles.name,
+                      entry.eliminated && styles.struck,
+                      team !== null && styles.otherTagged,
+                    )}
+                  >
                     {army.name}
                   </b>
                   <span {...stylex.props(figureStyles.figure, styles.otherFigure)}>
@@ -429,10 +462,9 @@ const STAND_STEPS =
 const EDGE = { default: "14px", [flankSize.wide]: "28px", [flankSize.side]: "10px" } as const;
 const BLEED = { default: "-14px", [flankSize.wide]: "-28px", [flankSize.side]: "-10px" } as const;
 
-// A figure that changes lands wide and settles narrow.
+// A figure that changes lands a little large, over its own column alone.
 const hit = stylex.keyframes({
-  "0%": { fontStretch: "125%", transform: "scale(1.35)" },
-  "35%": { fontStretch: "100%", transform: "scale(1.15)" },
+  from: { transform: "scale(1.12)" },
 });
 
 const styles = stylex.create({
@@ -461,6 +493,7 @@ const styles = stylex.create({
     backgroundColor: ground,
   }),
   head: {
+    position: "relative",
     flexShrink: 0,
     marginInline: BLEED,
     paddingInline: EDGE,
@@ -491,17 +524,30 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
+  // In a short window with the width for it, at the head's end.
   stand: {
-    position: "relative",
+    position: { default: "relative", [flankSize.shorterRoomy]: "absolute" },
+    insetBlock: { default: null, [flankSize.shorterRoomy]: "48px 0" },
+    insetInlineEnd: { default: null, [flankSize.shorterRoomy]: 0 },
+    inlineSize: { default: null, [flankSize.shorterRoomy]: "104px" },
     display: {
       default: "block",
-      [flankSize.shorter]: "none",
+      [flankSize.shorterNarrow]: "none",
       [flankSize.side]: "none",
     },
     flexShrink: 0,
-    blockSize: { default: "150px", [flankSize.wide]: "190px", [flankSize.short]: "96px" },
-    marginInline: BLEED,
-    marginBlockEnd: "12px",
+    blockSize: {
+      default: "150px",
+      [flankSize.wide]: "190px",
+      [flankSize.short]: "96px",
+      [flankSize.shorterRoomy]: "auto",
+    },
+    marginInline: {
+      default: BLEED.default,
+      [flankSize.wide]: "-28px",
+      [flankSize.shorterRoomy]: 0,
+    },
+    marginBlockEnd: { default: "12px", [flankSize.shorterRoomy]: 0 },
     padding: 0,
     overflow: "hidden",
     borderStyle: "none",
@@ -518,6 +564,7 @@ const styles = stylex.create({
     opacity: 0.7,
   },
   say: {
+    marginBlockStart: { default: null, [flankSize.shorter]: "8px" },
     marginBlockEnd: "7px",
     fontSize: { default: "30px", [flankSize.wide]: "56px", [flankSize.side]: "22px" },
     fontStretch: "125%",
@@ -532,6 +579,7 @@ const styles = stylex.create({
     whiteSpace: "normal",
   },
   who: {
+    position: { default: "relative", [flankSize.side]: "static" },
     display: "flex",
     alignItems: "center",
     gap: "7px",
@@ -550,8 +598,18 @@ const styles = stylex.create({
     outlineOffset: "2px",
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: "2px",
+    // A phone held sideways has no picture to press: all of the head under
+    // its bar is the key.
+    "::after": {
+      content: { default: null, [flankSize.side]: '""' },
+      position: "absolute",
+      insetBlock: "44px 0",
+      insetInline: 0,
+    },
   },
   name: {
+    flexShrink: 0,
+    maxInlineSize: "calc(100% - 21px)",
     minInlineSize: 0,
     overflow: "hidden",
     fontWeight: 850,
@@ -559,7 +617,10 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   co: {
-    flexShrink: 0,
+    display: { default: "inline", [flankSize.side]: "none" },
+    minInlineSize: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   struck: {
@@ -570,8 +631,20 @@ const styles = stylex.create({
     fontSize: "15px",
     fontWeight: 700,
   },
-  clock: {
+  outReason: {
     display: "block",
+  },
+  // One height whatever it says, so nothing under it moves as it runs down.
+  clock: {
+    display: "flex",
+    alignItems: "flex-end",
+    blockSize: {
+      default: "74px",
+      [flankSize.wide]: "93px",
+      [flankSize.short]: "61px",
+      [flankSize.shorter]: "47px",
+      [flankSize.side]: "47px",
+    },
     marginBlockStart: { default: "10px", [flankSize.side]: "6px" },
     marginInlineStart: "-2px",
     fontSize: {
@@ -589,6 +662,12 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   clockOff: {
+    blockSize: {
+      default: "48px",
+      [flankSize.wide]: "77px",
+      [flankSize.shorter]: "39px",
+      [flankSize.side]: "29px",
+    },
     fontSize: {
       default: "60px",
       [flankSize.wide]: "96px",
@@ -597,6 +676,12 @@ const styles = stylex.create({
     },
   },
   clockLong: {
+    blockSize: {
+      default: "45px",
+      [flankSize.wide]: "74px",
+      [flankSize.shorter]: "39px",
+      [flankSize.side]: "34px",
+    },
     fontSize: {
       default: "56px",
       [flankSize.wide]: "92px",
@@ -605,6 +690,11 @@ const styles = stylex.create({
     },
   },
   clockLongOff: {
+    blockSize: {
+      default: "37px",
+      [flankSize.wide]: "58px",
+      [flankSize.side]: "26px",
+    },
     fontSize: { default: "46px", [flankSize.wide]: "72px", [flankSize.side]: "32px" },
   },
   // Nearly out of time: the clock turns inside out.
@@ -617,7 +707,10 @@ const styles = stylex.create({
   },
   figures: {
     display: "grid",
-    gridTemplateColumns: { default: "1fr 1fr", [flankSize.side]: "1fr" },
+    gridTemplateColumns: {
+      default: "repeat(2, minmax(0, 1fr))",
+      [flankSize.side]: "minmax(0, 1fr)",
+    },
     gap: { default: "9px 10px", [flankSize.wide]: "12px 20px" },
     flexShrink: 0,
     margin: 0,
@@ -682,16 +775,34 @@ const styles = stylex.create({
     fontWeight: 600,
     lineHeight: 1.3,
   },
+  ready: {
+    marginBlockStart: "4px",
+    fontSize: { default: "14px", [flankSize.wide]: "17px" },
+    fontWeight: 800,
+    lineHeight: 1.2,
+  },
+  armText: {
+    minInlineSize: 0,
+    lineHeight: 1.1,
+  },
+  effect: {
+    display: "block",
+    fontStretch: "100%",
+    letterSpacing: 0,
+  },
   arm: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacingVars["--spacing-2"],
-    minBlockSize: { default: "36px", [pageLayout.coarseMedia]: "44px" },
-    marginInline: BLEED,
-    paddingBlock: 0,
-    paddingInline: EDGE,
-    borderStyle: "none",
+    minBlockSize: "44px",
+    marginBlockStart: "8px",
+    marginInline: "-6px",
+    paddingBlock: "6px",
+    paddingInline: "8px",
+    borderColor: awbrnVars.mark,
+    borderStyle: "solid",
+    borderWidth: "2px",
     backgroundColor: {
       default: "transparent",
       ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink800 },
@@ -706,18 +817,25 @@ const styles = stylex.create({
     textAlign: "start",
     cursor: "pointer",
     outlineColor: "currentColor",
-    outlineOffset: "-3px",
+    outlineOffset: "2px",
     outlineStyle: { default: "none", ":focus-visible": "solid" },
-    outlineWidth: "3px",
+    outlineWidth: "2px",
   },
   cancel: {
     marginBlockStart: "10px",
     inlineSize: "100%",
   },
+  // The one part that gives way: what stands under the army at its head, and
+  // its lists at its foot over the keys.
+  rest: {
+    flexGrow: 1,
+    flexShrink: 1,
+    gap: "10px",
+    minBlockSize: 0,
+  },
   foot: {
     flexShrink: 0,
     gap: { default: "10px", [flankSize.side]: "6px" },
-    marginBlockStart: "auto",
   },
   others: {
     flexShrink: 0,
@@ -737,9 +855,12 @@ const styles = stylex.create({
     listStyle: "none",
   },
   other: {
-    display: "flex",
+    display: { default: "flex", [flankSize.side]: "grid" },
+    // Held sideways: the face, and beside it the team's letter (or the name)
+    // over the funds.
+    gridTemplateColumns: "32px minmax(0, 1fr)",
     alignItems: "center",
-    gap: "8px",
+    columnGap: "8px",
     inlineSize: "100%",
     blockSize: {
       default: "40px",
@@ -763,7 +884,15 @@ const styles = stylex.create({
   },
   otherFace: {
     alignSelf: "stretch",
+    gridRow: "1 / 3",
     inlineSize: { default: "40px", [flankSize.side]: "32px" },
+  },
+  otherUnderTag: {
+    gridColumn: "2",
+    gridRow: "2",
+  },
+  otherTagged: {
+    display: { default: "inline", [flankSize.side]: "none" },
   },
   otherText: {
     display: "flex",

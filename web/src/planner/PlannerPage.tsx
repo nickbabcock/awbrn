@@ -56,7 +56,7 @@ import {
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
-import { AttackPreview } from "#/matches/components/AttackPreview.tsx";
+import { BoardForecast } from "#/matches/components/AttackForecast.tsx";
 import { useTapGuard } from "#/matches/components/dock_settle.ts";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
@@ -825,7 +825,13 @@ export function PlannerPage() {
                 <BoardTable
                   canvasContainerRef={canvasContainerRef}
                   layout={layout}
-                  overlay={isBoardMenu ? boardMenus : null}
+                  overlay={
+                    <>
+                      {isBoardMenu ? boardMenus : null}
+                      {/* The orders give their own forecast, and their Fire key. */}
+                      {unitActions === null ? <BoardForecast entry={activeArmy ?? null} /> : null}
+                    </>
+                  }
                   tableRef={tableRef}
                   // Said over the table until the engine reports its view, as a
                   // match and a replay say it; an error that kept it away, instead.
@@ -861,7 +867,6 @@ export function PlannerPage() {
                 </Center>
               ) : null}
               {isBoardMenu ? null : boardMenus}
-              <AttackPreview surfaceRef={surfaceRef} />
               {isFullscreen ? boardHud : null}
             </VStack>
             {isFullscreen ? null : boardHud}

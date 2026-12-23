@@ -152,6 +152,28 @@ impl Forecast {
         self.target_hp.may_be_destroyed_by(self.attack)
     }
 
+    /// The least and the most bars of health the target may be left with.
+    pub const fn target_bars_left(&self) -> (u8, u8) {
+        const fn left(hp: u8, damage: u16) -> u8 {
+            ((hp as u16).saturating_sub(damage) as u8).div_ceil(HEALTH_STEP)
+        }
+        (
+            left(self.target_hp.low, self.attack.high),
+            left(self.target_hp.high, self.attack.low),
+        )
+    }
+
+    /// The least damage that destroys the target whatever its HP, when some
+    /// rolls deal that much and some do not.
+    pub const fn destroyed_from(&self) -> Option<u16> {
+        let sure = self.target_hp.high as u16;
+        if self.attack.low < sure && sure <= self.attack.high {
+            Some(sure)
+        } else {
+            None
+        }
+    }
+
     /// Whether the reply destroys the attacker whatever is left to fire it.
     pub const fn counter_destroys(&self) -> bool {
         match self.counter {

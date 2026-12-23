@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canActivatePower, readPowerMeter } from "./power_meter.ts";
+import { canActivatePower, powerReach, readPowerMeter } from "./power_meter.ts";
 import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 
 /** A roster entry with only the fields the meter reads. */
@@ -117,5 +117,31 @@ describe("canActivatePower", () => {
     const player = entry({ powerCharge: 54_000, activePower: "scop", ...costs });
     expect(canActivatePower(player, "cop")).toBe(false);
     expect(canActivatePower(player, "scop")).toBe(false);
+  });
+});
+
+describe("powerReach", () => {
+  const meter = { copCost: 27_000, scopCost: 54_000, powerStarCharge: 9_000 };
+  const reach = (powerCharge: number, low: number, high: number, rest = {}) =>
+    powerReach(entry({ ...meter, powerCharge, ...rest }), { low, high });
+
+  it("fills a power surely only when the least of the gain does", () => {
+    expect(reach(26_000, 1_000, 2_000)).toEqual({
+      level: "cop",
+      fills: "surely",
+      short: { low: 0, high: 0 },
+    });
+    expect(reach(26_000, 900, 1_000)?.fills).toBe("maybe");
+    expect(reach(18_000, 900, 4_500)).toEqual({
+      level: "cop",
+      fills: "no",
+      short: { low: 0.5, high: 0.9 },
+    });
+  });
+
+  it("aims at the super once the CO power is paid for, and at nothing past it", () => {
+    expect(reach(45_000, 9_000, 9_000)).toMatchObject({ level: "scop", fills: "surely" });
+    expect(reach(54_000, 900, 900)).toBeNull();
+    expect(reach(0, 900, 900, { activePower: "cop" })).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ use super::production::BuildableSites;
 use super::{
     AttackTargets, CommittedCommand, CommittedKind, CommittedSnapshot, DropTargets, MoveRange,
     OfferedActions, PendingMoveDestination, PlaySelectionState, PlayUiPhase, ProposedMovePath,
-    return_to_unit_selected,
+    SelectedUnit, return_to_unit_selected,
 };
 use crate::core::coords::{TILE_SIZE, position_to_world_translation, tile_center_world_position};
 use crate::core::{DrawLayer, GameMode, VisualFootprint};
@@ -14,10 +14,11 @@ use crate::modes::replay::navigation::{CourseArrowOf, CourseArrowPiece, CourseFa
 use crate::visuals::animation::UnitPathAnimation;
 use crate::visuals::board_frame::BoardFrame;
 use crate::visuals::course_arrow::{
-    COURSE_ARROW_SPRITE_SIZE, CourseArrowDepth, CourseArrowSpriteKind, build_course_arrow_spawns,
+    COURSE_ARROW_SPRITE_SIZE, CourseArrowLook, CourseArrowSpriteKind, build_course_arrow_spawns,
     course_arrow_piece,
 };
 use crate::visuals::map::MapBackdrop;
+use crate::visuals::outline::{OUTLINE_WIDTH, boundary_edges, inset_segment};
 use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::UnitId;
 use awbrn_bevy::world::{CarriedBy, Faction, GameMap, GraphicalHp, Unit};
@@ -26,66 +27,49 @@ use awbrn_map::Pos;
 use awbrn_types::GraphicalMovement;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use std::collections::HashSet;
 use std::time::Duration;
 
-/// The range's glass. Strong enough to tint deep sea and a gray road, which a
-/// lighter wash left looking untouched, and still clear enough to read the
-/// terrain through.
-pub(crate) const MOVE_RANGE_GLASS_COLOR: Color = Color::srgba(0.2, 0.86, 1.0, 0.4);
+/// The shade over every tile the unit in hand cannot go to: the board goes
+/// dark and the reach stays as it is drawn, so terrain is never tinted where
+/// it is being read. It lies over the terrain and under every unit.
+///
+/// Both renderers blend in linear light, where an alpha darkens less than it
+/// does in sRGB: this one leaves what an ink of two fifths leaves there.
+const OUT_OF_REACH_COLOR: Color = Color::srgba(0.075, 0.067, 0.094, 0.65);
 
-pub(crate) const MOVE_RANGE_GLASS_LIGHT_EDGE: Color = Color::srgba(0.86, 1.0, 1.0, 0.95);
+/// The two lines around a reach: white on the inside, ink on the outside.
+const REACH_LINE_COLOR: Color = Color::WHITE;
+const REACH_INK_COLOR: Color = Color::srgb(0.075, 0.067, 0.094);
 
-/// The bevel's shadow is near-black teal: over sea and shoal, where the light
-/// edge and the fill are close to the water's own blues, the dark side is the
-/// edge that carries.
-pub(crate) const MOVE_RANGE_GLASS_DARK_EDGE: Color = Color::srgba(0.0, 0.2, 0.28, 0.88);
+/// Where the lines of a reach sit over its shade, and under the fields drawn of
+/// a unit being read (see `OUTLINE_Z`).
+const REACH_LINE_Z: f32 = 0.012;
+const REACH_INK_Z: f32 = 0.006;
 
 /// A tile the unit may cross but not stop on, because a unit of its own army
-/// stands there and nothing can be done with it: half the glass, so the
-/// range still reads as one region and the tile does not read as a place to
-/// go.
-const PASS_THROUGH_GLASS_COLOR: Color = Color::srgba(0.2, 0.86, 1.0, 0.14);
-
-/// The pass-through tile's hatching: a line every fourth texel down the tile,
-/// in the glass's light edge.
-const PASS_THROUGH_HATCH_COLOR: Color = Color::srgba(0.86, 1.0, 1.0, 0.7);
+/// stands there and nothing can be done with it: a line every fourth texel
+/// down the tile, so it does not read as a place to go.
+const PASS_THROUGH_HATCH_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.7);
 const PASS_THROUGH_HATCH_PITCH: f32 = 4.0;
 
-const MOVE_RANGE_EDGE_WIDTH: f32 = 1.0;
+const GLASS_EDGE_WIDTH: f32 = 1.0;
 
 /// Where a tile's light edges sit over its glass.
-pub(crate) const LIGHT_EDGE_Z: f32 = 0.01;
+const LIGHT_EDGE_Z: f32 = 0.01;
 
 /// The dark edges sit over the light ones, so the two corners where a light
-/// edge meets a dark one, top right and bottom left, are dark: the shadow of
-/// a bevel lit from the top left runs the whole length of its side. Equal
-/// depths would leave those corners to the renderer, which draws sprites of
-/// one depth in no set order, and so a corner could change from one frame to
-/// the next, or between renderers. Half a row's depth bias, so the edges stay
-/// apart from every other row's.
-pub(crate) const DARK_EDGE_Z: f32 = LIGHT_EDGE_Z + 0.0005;
+/// edge meets a dark one are dark. Equal depths would leave those corners to
+/// the renderer, which draws sprites of one depth in no set order.
+const DARK_EDGE_Z: f32 = LIGHT_EDGE_Z + 0.0005;
 
-/// Drop tiles wear the range's glass, framed at twice its edge: the cyan fill
-/// alone vanishes over sea, shoal and river, where cargo is often put down.
-const DROP_TARGET_EDGE_WIDTH: f32 = MOVE_RANGE_EDGE_WIDTH * 2.0;
-
-/// The base under the cursor has something to build. Gold rather than the
-/// range's cyan or a target's red: it is neither a place a unit may go nor one
-/// it may fire on, and reading it as either would be worse than not seeing it.
+/// The base under the cursor has something to build. Gold,
+/// as it is neither a place a unit may go nor one it may fire on.
 const BUILD_SITE_GLASS_COLOR: Color = Color::srgba(1.0, 0.78, 0.16, 0.30);
 
 const BUILD_SITE_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.95, 0.74, 0.86);
 
 const BUILD_SITE_GLASS_DARK_EDGE: Color = Color::srgba(0.4, 0.26, 0.0, 0.78);
-
-/// A target's glass lies under the unit, so it can be strong: the unit's own
-/// army colors stay whole over it, where a wash laid over the sprite turned
-/// every target the same red.
-const ATTACK_TARGET_GLASS_COLOR: Color = Color::srgba(0.95, 0.1, 0.12, 0.55);
-
-const ATTACK_TARGET_GLASS_LIGHT_EDGE: Color = Color::srgba(1.0, 0.68, 0.7, 0.95);
-
-const ATTACK_TARGET_GLASS_DARK_EDGE: Color = Color::srgba(0.36, 0.0, 0.02, 0.9);
 
 /// How often the reticle breathes out and in. It moves in whole texels and
 /// two steps, so the art never lands between screen pixels.
@@ -102,17 +86,6 @@ pub(super) const MOVE_RANGE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     height: TILE_SIZE,
     z_index: DrawLayer::MOVE_RANGE_OVERLAY,
 };
-
-/// A target's edges stand over the unit, above its status marks, so the
-/// frame closes over the sprite.
-const ATTACK_TARGET_SPRITE_SIZE: VisualFootprint = VisualFootprint {
-    width: TILE_SIZE,
-    height: TILE_SIZE,
-    z_index: DrawLayer::UNIT + 1,
-};
-
-/// A target's fill lies with the range's glass, under the unit.
-const ATTACK_TARGET_FILL_SIZE: VisualFootprint = MOVE_RANGE_SPRITE_SIZE;
 
 const TARGET_RETICLE_SPRITE_SIZE: VisualFootprint = VisualFootprint {
     width: TILE_SIZE,
@@ -158,12 +131,10 @@ pub(crate) fn sync_buildable_site_highlight(
         return;
     };
 
-    let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map);
     spawn_tile_glass(
         &mut commands,
         BuildableSiteHighlight,
-        center,
-        center,
+        position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, &game_map),
         TileGlass {
             fill: BUILD_SITE_GLASS_COLOR,
             light_edge: BUILD_SITE_GLASS_LIGHT_EDGE,
@@ -181,24 +152,20 @@ struct TileGlass {
 }
 
 /// One tile of glass framed on its own, lit from the top left.
-///
-/// The fill and the frame can lie at different depths: `fill` and `frame` are
-/// the middle of the same tile at each.
 fn spawn_tile_glass(
     commands: &mut Commands,
     marker: impl Component + Copy,
-    fill: Vec3,
     center: Vec3,
     glass: TileGlass,
 ) {
     commands.spawn((
         marker,
         Sprite::from_color(glass.fill, Vec2::splat(TILE_SIZE)),
-        Transform::from_translation(fill),
+        Transform::from_translation(center),
     ));
-    let half = (TILE_SIZE - MOVE_RANGE_EDGE_WIDTH) * 0.5;
-    let horizontal = Vec2::new(TILE_SIZE, MOVE_RANGE_EDGE_WIDTH);
-    let vertical = Vec2::new(MOVE_RANGE_EDGE_WIDTH, TILE_SIZE);
+    let half = (TILE_SIZE - GLASS_EDGE_WIDTH) * 0.5;
+    let horizontal = Vec2::new(TILE_SIZE, GLASS_EDGE_WIDTH);
+    let vertical = Vec2::new(GLASS_EDGE_WIDTH, TILE_SIZE);
     let edges = [
         (
             horizontal,
@@ -229,10 +196,6 @@ fn spawn_tile_glass(
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct MoveRangeHighlight;
-
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
-pub struct AttackTargetHighlight;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
@@ -282,13 +245,14 @@ pub(crate) struct LeftBehind {
 /// it holds over dark water.
 const DROP_GHOST_ALPHA: f32 = GHOST_ALPHA;
 
-/// The layer the ghost draws on: above the range wash and above the units, so
-/// it reads as the unit having already arrived.
-const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
+/// How solid the unit looks at the tile it would fire from while a target is
+/// aimed at. The unit itself is drawn as it stands: nothing is chosen yet.
+const AIM_GHOST_ALPHA: f32 = 0.88;
 
-/// The ghost shares the layer of a target's edges and stands a little over
-/// them, and under the reticle a layer up, row bias and all.
-const GHOST_OVER_TARGET_EDGES_Z: f32 = 0.6;
+/// The layer the ghost draws on: above the units, so it reads as the unit
+/// having already arrived, and under the reticle a layer up, row bias and all.
+const DESTINATION_GHOST_Z: i8 = DrawLayer::UNIT + 1;
+const GHOST_OVER_ITS_ROW_Z: f32 = 0.6;
 
 /// Where a ghost of a `footprint` sprite stands on `position`.
 fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) -> Vec3 {
@@ -296,104 +260,148 @@ fn ghost_translation(footprint: &VisualFootprint, position: Pos, map: &GameMap) 
         z_index: DESTINATION_GHOST_Z,
         ..*footprint
     };
-    position_to_world_translation(&footprint, position, map) + Vec3::Z * GHOST_OVER_TARGET_EDGES_Z
+    position_to_world_translation(&footprint, position, map) + Vec3::Z * GHOST_OVER_ITS_ROW_Z
 }
 
+/// What decides the reach the board shows.
+#[derive(SystemParam)]
+pub(crate) struct ShownReach<'w> {
+    selected: Res<'w, SelectedUnit>,
+    move_range: Res<'w, MoveRange>,
+    targets: Res<'w, AttackTargets>,
+    pending: Res<'w, PendingMoveDestination>,
+    drop: Res<'w, DropTargets>,
+}
+
+impl ShownReach<'_> {
+    fn is_changed(&self) -> bool {
+        self.move_range.is_changed()
+            || self.selected.is_changed()
+            || self.targets.is_changed()
+            || self.pending.is_changed()
+            || self.drop.is_changed()
+    }
+
+    /// The tiles outlined, and those lit beside them.
+    ///
+    /// While cargo is being put down, the tiles it may land on take the place
+    /// of the unit's own reach.
+    ///
+    /// The targets lit are those of everywhere the unit could go until the
+    /// player proposes a destination, and from then on only those it can fire
+    /// on from there. An indirect that moves can fire on none.
+    fn tiles(&self) -> (HashSet<Pos>, HashSet<Pos>) {
+        let destination = self.pending.0.as_ref().map(|pending| pending.destination);
+        if !self.drop.tiles.is_empty() {
+            let tiles = self.drop.tiles.iter().copied().chain(destination);
+            return (tiles.collect(), HashSet::new());
+        }
+        let lit = self
+            .targets
+            .approaches
+            .iter()
+            .filter(|(_, approaches)| {
+                destination.is_none_or(|destination| approaches.contains(&destination))
+            })
+            .map(|(target, _)| *target)
+            .collect::<HashSet<_>>();
+        if self.move_range.tiles.is_empty() && lit.is_empty() {
+            return default();
+        }
+        let origin = self.selected.0.map(|selected| selected.origin);
+        let tiles = self.move_range.tiles.keys().copied().chain(origin);
+        (tiles.collect(), lit)
+    }
+}
+
+/// Show where the unit in hand can go and what it can fire on: those tiles as
+/// they are, the rest of the board in shade, and a line around the reach.
 pub(crate) fn sync_move_range_highlights(
     mut commands: Commands,
     game_map: Res<GameMap>,
-    move_range: Res<MoveRange>,
-    drop: Res<DropTargets>,
+    reach: ShownReach,
     highlights: Query<Entity, With<MoveRangeHighlight>>,
-    mut was_hidden: Local<bool>,
+    mut drawn: Local<(HashSet<Pos>, HashSet<Pos>)>,
 ) {
-    // Drop tiles wear the same glass, so the reach steps aside while they are
-    // lit rather than blur into them.
-    let hidden = !drop.tiles.is_empty();
-    if !move_range.is_changed() && *was_hidden == hidden {
+    if !reach.is_changed() {
         return;
     }
-    *was_hidden = hidden;
-
+    // The shade goes with the board, so a reloaded board draws it again.
+    let shown = reach.tiles();
+    if *drawn == shown && highlights.is_empty() == shown.0.is_empty() {
+        return;
+    }
     for entity in &highlights {
         commands.entity(entity).try_despawn();
     }
-    if hidden {
-        return;
-    }
-
-    let mut positions: Vec<_> = move_range.tiles.keys().copied().collect();
-    positions.sort();
-
-    for position in positions {
-        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, position, &game_map);
-        let pass_through = move_range.pass_through.contains_key(&position);
-        commands.spawn((
-            MoveRangeHighlight,
-            Sprite::from_color(
-                if pass_through {
-                    PASS_THROUGH_GLASS_COLOR
-                } else {
-                    MOVE_RANGE_GLASS_COLOR
-                },
-                Vec2::splat(TILE_SIZE),
-            ),
-            Transform::from_translation(center),
-        ));
-        if pass_through {
+    let (tiles, lit) = &shown;
+    spawn_reach(&mut commands, MoveRangeHighlight, tiles, lit, &game_map);
+    if reach.drop.tiles.is_empty() {
+        for tile in reach.move_range.pass_through.keys() {
+            let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
             spawn_hatching(&mut commands, center);
         }
+    }
+    *drawn = shown;
+}
 
-        let neighbors = [
-            (
-                Pos::new(position.x, position.y.saturating_sub(1)),
-                position.y > 0,
-                true,
-            ),
-            (
-                Pos::new(position.x.saturating_sub(1), position.y),
-                position.x > 0,
-                true,
-            ),
-            (Pos::new(position.x, position.y + 1), true, false),
-            (Pos::new(position.x + 1, position.y), true, false),
-        ];
-        for (edge_index, (neighbor, in_bounds, is_light)) in neighbors.into_iter().enumerate() {
-            if in_bounds && move_range.tiles.contains_key(&neighbor) {
+/// Shade the board but for `tiles` and `lit`, and outline `tiles`.
+pub(super) fn spawn_reach<M: Component + Copy>(
+    commands: &mut Commands,
+    marker: M,
+    tiles: &HashSet<Pos>,
+    lit: &HashSet<Pos>,
+    map: &GameMap,
+) {
+    if tiles.is_empty() {
+        return;
+    }
+    let is_shaded = |x: u8, y: u8| {
+        let tile = Pos::new(x, y);
+        !tiles.contains(&tile) && !lit.contains(&tile)
+    };
+    // One rectangle for each run of shaded tiles along a row.
+    for y in 0..map.height() {
+        let mut x = 0;
+        while x < map.width() {
+            let start = x;
+            while x < map.width() && is_shaded(x, y) {
+                x += 1;
+            }
+            let run = f32::from(x - start);
+            if x == start {
+                x += 1;
                 continue;
             }
-            let horizontal = edge_index == 0 || edge_index == 2;
-            let edge_size = if horizontal {
-                Vec2::new(TILE_SIZE, MOVE_RANGE_EDGE_WIDTH)
-            } else {
-                Vec2::new(MOVE_RANGE_EDGE_WIDTH, TILE_SIZE)
-            };
-            let half = (TILE_SIZE - MOVE_RANGE_EDGE_WIDTH) * 0.5;
-            let offset = match edge_index {
-                0 => Vec3::new(0.0, half, LIGHT_EDGE_Z),
-                1 => Vec3::new(-half, 0.0, LIGHT_EDGE_Z),
-                2 => Vec3::new(0.0, -half, DARK_EDGE_Z),
-                _ => Vec3::new(half, 0.0, DARK_EDGE_Z),
-            };
+            let first =
+                position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, Pos::new(start, y), map);
             commands.spawn((
-                MoveRangeHighlight,
-                Sprite::from_color(
-                    if is_light {
-                        MOVE_RANGE_GLASS_LIGHT_EDGE
-                    } else {
-                        MOVE_RANGE_GLASS_DARK_EDGE
-                    },
-                    edge_size,
-                ),
-                Transform::from_translation(center + offset),
+                marker,
+                Sprite::from_color(OUT_OF_REACH_COLOR, Vec2::new(run * TILE_SIZE, TILE_SIZE)),
+                Transform::from_translation(first + Vec3::X * (run - 1.0) * TILE_SIZE * 0.5),
             ));
         }
     }
+    let half_line = OUTLINE_WIDTH * 0.5;
+    let mut tiles_in_order: Vec<_> = tiles.iter().copied().collect();
+    tiles_in_order.sort();
+    for tile in tiles_in_order {
+        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, tile, map);
+        for edge in boundary_edges(tile, tiles) {
+            for (color, inset, z) in [
+                (REACH_LINE_COLOR, half_line, REACH_LINE_Z),
+                (REACH_INK_COLOR, -half_line, REACH_INK_Z),
+            ] {
+                let (size, offset) = inset_segment(tile, edge, tiles, inset);
+                commands.spawn((
+                    marker,
+                    Sprite::from_color(color, size),
+                    Transform::from_translation(center + offset.with_z(z)),
+                ));
+            }
+        }
+    }
 }
-
-/// Where a pass-through tile's hatching sits: over its glass and under both
-/// of its edges, which it meets at the tile's sides.
-const HATCH_Z: f32 = LIGHT_EDGE_Z * 0.5;
 
 /// Rule a pass-through tile across, a line every few texels.
 fn spawn_hatching(commands: &mut Commands, center: Vec3) {
@@ -403,122 +411,8 @@ fn spawn_hatching(commands: &mut Commands, center: Vec3) {
         commands.spawn((
             MoveRangeHighlight,
             Sprite::from_color(PASS_THROUGH_HATCH_COLOR, Vec2::new(TILE_SIZE, 1.0)),
-            Transform::from_translation(center + Vec3::new(0.0, y, HATCH_Z)),
+            Transform::from_translation(center + Vec3::new(0.0, y, REACH_INK_Z * 0.5)),
         ));
-    }
-}
-
-/// Mark the enemies the selected unit can shoot.
-///
-/// The marks stand for everywhere the unit could have gone until the player
-/// proposes a route, and from that moment they are wrong: they name enemies
-/// the destination cannot reach, and for an indirect they name every enemy
-/// over a move that forfeits the shot outright. So once a destination is held
-/// open the marks narrow to it, and an indirect's marks go out entirely,
-/// because that is the truth about the move on the table.
-///
-/// The narrowing happens on the enemies and nowhere else. The tiles a direct
-/// would threaten from the ghost are the four beside it, which the player
-/// already reads off the ghost, and painting them would answer a question with
-/// a copy of itself.
-pub(crate) fn sync_attack_target_highlights(
-    mut commands: Commands,
-    game_map: Res<GameMap>,
-    targets: Res<AttackTargets>,
-    pending: Res<PendingMoveDestination>,
-    highlights: Query<Entity, With<AttackTargetHighlight>>,
-) {
-    if !targets.is_changed() && !pending.is_changed() {
-        return;
-    }
-    for entity in &highlights {
-        commands.entity(entity).try_despawn();
-    }
-
-    let destination = pending.0.as_ref().map(|proposal| proposal.destination);
-    let mut positions: Vec<_> = targets
-        .approaches
-        .iter()
-        .filter(|(_, approaches)| match destination {
-            Some(destination) => approaches.contains(&destination),
-            None => true,
-        })
-        .map(|(target, _)| *target)
-        .collect();
-    positions.sort();
-    for position in positions {
-        spawn_tile_glass(
-            &mut commands,
-            AttackTargetHighlight,
-            position_to_world_translation(&ATTACK_TARGET_FILL_SIZE, position, &game_map),
-            position_to_world_translation(&ATTACK_TARGET_SPRITE_SIZE, position, &game_map),
-            TileGlass {
-                fill: ATTACK_TARGET_GLASS_COLOR,
-                light_edge: ATTACK_TARGET_GLASS_LIGHT_EDGE,
-                dark_edge: ATTACK_TARGET_GLASS_DARK_EDGE,
-            },
-        );
-    }
-}
-
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-#[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
-pub struct DropTargetHighlight;
-
-/// Light where the cargo may land, each tile framed on its own.
-///
-/// The glass is the range's, because these are places a unit may go. Drop
-/// tiles are the transport's neighbors, so no two share an edge and each
-/// carries a whole frame.
-pub(crate) fn sync_drop_target_highlights(
-    mut commands: Commands,
-    game_map: Res<GameMap>,
-    drop: Res<DropTargets>,
-    highlights: Query<Entity, With<DropTargetHighlight>>,
-    mut lit: Local<Vec<Pos>>,
-) {
-    if *lit == drop.tiles {
-        return;
-    }
-    lit.clone_from(&drop.tiles);
-    for entity in &highlights {
-        commands.entity(entity).try_despawn();
-    }
-    for tile in &drop.tiles {
-        let center = position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, *tile, &game_map);
-        commands.spawn((
-            DropTargetHighlight,
-            Sprite::from_color(MOVE_RANGE_GLASS_COLOR, Vec2::splat(TILE_SIZE)),
-            Transform::from_translation(center),
-        ));
-        // Light on all four sides carries over sea, shoal and river; the dark
-        // bevel inside the bottom and right carries over grass.
-        let edge = DROP_TARGET_EDGE_WIDTH;
-        let rim = (TILE_SIZE - edge) * 0.5;
-        let bevel = (TILE_SIZE - 1.0) * 0.5 - edge;
-        let inner = TILE_SIZE - 2.0 * edge;
-        let (light, dark) = (MOVE_RANGE_GLASS_LIGHT_EDGE, MOVE_RANGE_GLASS_DARK_EDGE);
-        let (across, down) = (Vec2::new(TILE_SIZE, edge), Vec2::new(edge, TILE_SIZE));
-        let bars = [
-            (across, Vec2::Y * rim, light, LIGHT_EDGE_Z),
-            (across, Vec2::NEG_Y * rim, light, LIGHT_EDGE_Z),
-            (down, Vec2::NEG_X * rim, light, LIGHT_EDGE_Z),
-            (down, Vec2::X * rim, light, LIGHT_EDGE_Z),
-            (
-                Vec2::new(inner, 1.0),
-                Vec2::NEG_Y * bevel,
-                dark,
-                DARK_EDGE_Z,
-            ),
-            (Vec2::new(1.0, inner), Vec2::X * bevel, dark, DARK_EDGE_Z),
-        ];
-        for (size, offset, color, z) in bars {
-            commands.spawn((
-                DropTargetHighlight,
-                Sprite::from_color(color, size),
-                Transform::from_translation(center + offset.extend(z)),
-            ));
-        }
     }
 }
 
@@ -552,6 +446,26 @@ fn ghosted_destination(
         })
         .filter(|(_, origin, destination)| origin != destination)
         .map(|(unit, _, destination)| (unit, destination))
+}
+
+/// The unit in hand and the tile it would fire from, while a target is aimed
+/// at and that tile is not the one it stands on.
+fn aimed_from(
+    selected: &SelectedUnit,
+    proposed: &ProposedMovePath,
+    phase: &PlayUiPhase,
+) -> Option<(Entity, Pos)> {
+    let selected = selected.0?;
+    let tile = *proposed.path.last()?;
+    (*phase == PlayUiPhase::UnitSelected
+        && proposed.attack_intent.is_some()
+        && tile != selected.origin)
+        .then_some((selected.entity, tile))
+}
+
+/// Whether the destination proposed is the tile to fire on a target from.
+fn holds_an_aim(pending: &PendingMoveDestination) -> bool {
+    (pending.0.as_ref()).is_some_and(|pending| pending.attack_intent.is_some())
 }
 
 /// Whether the unit of the order last sent has set out on its walk.
@@ -590,6 +504,7 @@ pub(crate) struct ShownRoute<'w> {
     phase: Res<'w, PlayUiPhase>,
     walk: Res<'w, CommittedWalk>,
     move_range: Res<'w, MoveRange>,
+    selected: Res<'w, SelectedUnit>,
 }
 
 /// The refusal flashes on the board, and the clock they flash by.
@@ -606,15 +521,12 @@ pub(crate) struct RefusalFlashes<'w, 's> {
 /// same, and keeps it out of sight unless the walk is cut for less motion
 /// (see [`hide_the_walked_route`]): the route goes as the unit sets out.
 ///
-/// While the unit's ghost stands on the last tile, the arrow stops at that
-/// tile's edge: the ghost is where the route leads, and the head drawn
-/// through a ghost seen through came out a smear of the two, red on red for
-/// a red army.
+/// While the unit's ghost stands on the last tile, the route stops at that
+/// tile's edge: the ghost is where the route leads.
 pub(crate) fn sync_proposed_path_arrows(
     mut commands: Commands,
     game_map: Res<GameMap>,
     route: ShownRoute,
-    ui_atlas: UiAtlas,
     arrows: Query<Entity, With<ProposedPathArrow>>,
     flashes: RefusalFlashes,
     mut drawn: Local<(Vec<Pos>, bool, bool, Option<Pos>)>,
@@ -627,6 +539,7 @@ pub(crate) fn sync_proposed_path_arrows(
         phase,
         walk,
         move_range,
+        selected,
     } = route;
     // A drop tile can lie on the route, and the ghost already holds the
     // destination.
@@ -655,7 +568,9 @@ pub(crate) fn sync_proposed_path_arrows(
             (flashes.marks.iter())
                 .any(|mark| mark.tile == *tip && now.saturating_sub(mark.born) < REFUSAL_LENGTH)
         });
-    let ghosted = ghosted_destination(&pending, committed).map(|(_, tile)| tile);
+    let ghosted = ghosted_destination(&pending, committed)
+        .or_else(|| aimed_from(&selected, &proposed, &phase))
+        .map(|(_, tile)| tile);
     let spawns: Vec<_> = build_course_arrow_spawns(path)
         .into_iter()
         .filter(|spawn| spawn.kind != CourseArrowSpriteKind::Tip || Some(spawn.position) != ghosted)
@@ -680,12 +595,12 @@ pub(crate) fn sync_proposed_path_arrows(
     for spawn in spawns {
         let center =
             position_to_world_translation(&COURSE_ARROW_SPRITE_SIZE, spawn.position, &game_map);
-        let depth = if refused {
-            CourseArrowDepth::REFUSED
+        let look = if refused {
+            CourseArrowLook::REFUSED
         } else {
-            CourseArrowDepth::PROPOSED
+            CourseArrowLook::PROPOSED
         };
-        for (sprite, transform) in course_arrow_piece(&spawn, center, depth, &ui_atlas) {
+        for (sprite, transform) in course_arrow_piece(&spawn, center, look) {
             commands.spawn((ProposedPathArrow, sprite, transform));
         }
     }
@@ -757,6 +672,7 @@ pub(crate) fn sync_attack_target_reticle(
     mut commands: Commands,
     game_map: Res<GameMap>,
     proposed: Res<ProposedMovePath>,
+    selected: Res<SelectedUnit>,
     ui_atlas: UiAtlas,
     reticles: Query<Entity, With<AttackTargetReticle>>,
 ) {
@@ -769,6 +685,19 @@ pub(crate) fn sync_attack_target_reticle(
     let Some(target) = proposed.attack_intent else {
         return;
     };
+
+    // The unit aiming, so it is not lost in its own reach.
+    if let Some(unit) = selected.0 {
+        commands.spawn((
+            AttackTargetReticle,
+            ui_atlas.sprite(UiFrame::EffectsSelect),
+            Transform::from_translation(position_to_world_translation(
+                &TARGET_RETICLE_SPRITE_SIZE,
+                unit.origin,
+                &game_map,
+            )),
+        ));
+    }
 
     // Quartered, so it can breathe in whole texels: each quarter steps out
     // from the middle and back, and the art is never scaled or turned.
@@ -825,11 +754,9 @@ pub(crate) fn animate_attack_target_reticle(
 /// Everything a selection draws over the board.
 pub(super) type SelectionMarks = Or<(
     With<MoveRangeHighlight>,
-    With<AttackTargetHighlight>,
     With<AttackTargetReticle>,
     With<ProposedPathArrow>,
     With<DestinationGhost>,
-    With<DropTargetHighlight>,
     With<DropAimGhost>,
     With<RefusalMark>,
 )>;
@@ -869,16 +796,23 @@ pub(crate) fn sync_destination_ghost(
     committed: Res<CommittedCommand>,
     phase: Res<PlayUiPhase>,
     walk: Res<CommittedWalk>,
+    aim: (Res<SelectedUnit>, Res<ProposedMovePath>),
     units: Query<(&Sprite, &VisualFootprint, Has<UnitPathAnimation>), NotAGhost>,
     mut ghosts: Query<(Entity, &mut Sprite), AGhost>,
     mut shown: Local<Option<(Entity, Pos)>>,
 ) {
-    let held = ghosted_destination(&pending, committed_move(&committed, &phase));
+    let aimed = aimed_from(&aim.0, &aim.1, &phase);
+    let held = ghosted_destination(&pending, committed_move(&committed, &phase)).or(aimed);
     let ghost = held.and_then(|(unit, destination)| {
         let (sprite, sprite_size, walking) = units.get(unit).ok()?;
         // Arrived: the unit is standing where the ghost stood.
         let arrived = !walking && walk.set_out && walk.unit == Some(unit);
-        let alpha = if arrived { 0.0 } else { GHOST_ALPHA };
+        let is_aiming = aimed.is_some() || holds_an_aim(&pending);
+        let alpha = match (arrived, is_aiming) {
+            (true, _) => 0.0,
+            (false, true) => AIM_GHOST_ALPHA,
+            (false, false) => GHOST_ALPHA,
+        };
         Some((unit, destination, sprite, sprite_size, alpha))
     });
     let Some((unit, destination, sprite, sprite_size, alpha)) =
@@ -941,9 +875,11 @@ pub(crate) fn fade_the_unit_left_behind(
     mut units: Query<UnitLeftBehind, NotItsGhostOrTheMap>,
     faded: Query<Entity, With<LeftBehind>>,
 ) {
-    // Arrived, the unit stands solid where its ghost stood.
+    // Arrived, the unit stands solid where its ghost stood. While an aim is
+    // held, it stands solid where it is.
     let left = ghosted_destination(&pending, committed_move(&committed, &phase))
         .map(|(unit, _)| unit)
+        .filter(|_| !holds_an_aim(&pending))
         .filter(|unit| {
             units
                 .get(*unit)
@@ -1233,20 +1169,16 @@ mod tests {
     use super::*;
     use crate::features::input::KeyboardCursor;
     use crate::modes::play::test_support::*;
-    use crate::modes::play::{
-        PendingMoveDestinationSelection, SelectedUnit, SelectedUnitSelection,
-    };
+    use crate::modes::play::{PendingMoveDestinationSelection, SelectedUnitSelection};
     use awbrn_bevy::world::FriendlyFactions;
     use awbrn_types::PlayerFaction;
-    use std::collections::HashMap;
 
-    /// A route narrows the marks to what the destination can reach.
+    /// A route narrows the targets left lit to what the destination can reach.
     ///
-    /// The marks stand for everywhere the unit could have gone. Held over a
-    /// proposed route they name enemies it can no longer touch, which is the
-    /// board saying a shot is available that is not.
+    /// They stand for everywhere the unit could have gone. Held over a proposed
+    /// route they would name enemies it can no longer touch.
     #[test]
-    fn a_route_narrows_the_marks_to_the_destination() {
+    fn a_route_narrows_the_lit_targets_to_the_destination() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 8, 3);
         app.world_mut()
@@ -1275,11 +1207,11 @@ mod tests {
         }
 
         click_tile(&mut app, Pos::new(0, 1));
-        assert_eq!(
-            marked_targets(&mut app),
-            2,
+        assert!(
+            !is_shaded(&mut app, near) && !is_shaded(&mut app, far),
             "both are in reach to begin with"
         );
+        assert!(is_shaded(&mut app, Pos::new(7, 0)), "and the rest is not");
 
         // One step, onto a tile beside the near enemy and nowhere near the
         // far one.
@@ -1288,21 +1220,18 @@ mod tests {
             *app.world().resource::<PlayUiPhase>(),
             PlayUiPhase::DestinationSelected
         );
-        assert_eq!(
-            marked_targets(&mut app),
-            1,
-            "the far one is no longer a shot"
-        );
+        assert!(!is_shaded(&mut app, near));
+        assert!(is_shaded(&mut app, far), "the far one is no longer a shot");
         assert_eq!(
             app.world().resource::<AttackTargets>().approaches.len(),
             2,
-            "the narrowing is on the paint; what the unit could reach is unchanged"
+            "the narrowing is on the board; what the unit could reach is unchanged"
         );
     }
 
-    /// An indirect that moves gives up its shot, so its marks go out.
+    /// An indirect that moves gives up its shot, so its targets go dark.
     #[test]
-    fn a_route_takes_every_mark_off_an_indirect() {
+    fn a_route_darkens_an_indirects_targets() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 8, 8);
         app.world_mut()
@@ -1319,7 +1248,7 @@ mod tests {
         );
         spawn_unit(
             &mut app,
-            Pos::new(2, 4),
+            Pos::new(2, 5),
             awbrn_types::Unit::Infantry,
             PlayerFaction::BlueMoon,
             true,
@@ -1327,12 +1256,12 @@ mod tests {
         );
 
         click_tile(&mut app, Pos::new(2, 2));
-        assert_eq!(marked_targets(&mut app), 1);
+        let target = Pos::new(2, 5);
+        assert!(!is_shaded(&mut app, target));
 
         click_tile(&mut app, Pos::new(2, 3));
-        assert_eq!(
-            marked_targets(&mut app),
-            0,
+        assert!(
+            is_shaded(&mut app, target),
             "an indirect fires from a standstill, and this one has moved"
         );
     }
@@ -1347,8 +1276,8 @@ mod tests {
     }
 
     /// The ghost stands where the unit will, over the route that leads there
-    /// and the unit a row down whose sprite reaches into its tile, and over a
-    /// target's edges beside it, under the reticle.
+    /// and the unit a row down whose sprite reaches into its tile, under the
+    /// reticle.
     #[test]
     fn the_ghost_stands_over_its_neighbors_and_under_the_reticle() {
         let mut app = friendly_board(5, 5);
@@ -1392,12 +1321,6 @@ mod tests {
             !arrows.is_empty() && arrows.iter().all(|&z| z < ghost),
             "{arrows:?} under {ghost}"
         );
-        let target = depths::<AttackTargetHighlight>(&mut app);
-        assert_eq!(target.len(), 5, "the enemy beside the ghost is marked");
-        assert!(
-            target.iter().all(|&z| z < ghost),
-            "{target:?} under {ghost}"
-        );
         let map = app.world().resource::<GameMap>();
         let below = position_to_world_translation(&footprint, Pos::new(2, 4), map).z;
         assert!(
@@ -1410,17 +1333,62 @@ mod tests {
         );
     }
 
-    /// How many enemies the board is marking, counted off the paint itself.
-    ///
-    /// One target spawns a red fill and its four glass edges.
-    fn marked_targets(app: &mut App) -> usize {
-        let marks = app
-            .world_mut()
-            .query_filtered::<Entity, With<AttackTargetHighlight>>()
+    /// Whether the shade over the board lies on `tile`.
+    fn is_shaded(app: &mut App, tile: Pos) -> bool {
+        let at = tile_center_world_position(tile, app.world().resource::<GameMap>()).to_vec2();
+        app.world_mut()
+            .query_filtered::<(&Sprite, &Transform), With<MoveRangeHighlight>>()
             .iter(app.world())
-            .count();
-        assert_eq!(marks % 5, 0, "each mark is a fill and four edges");
-        marks / 5
+            .filter(|(sprite, _)| sprite.color == OUT_OF_REACH_COLOR)
+            .any(|(sprite, transform)| {
+                Rect::from_center_size(
+                    transform.translation.truncate(),
+                    sprite.custom_size.unwrap(),
+                )
+                .contains(at)
+            })
+    }
+
+    /// The board is shaded but for the reach and where the unit stands, one
+    /// time over, under the units, and the reach is outlined once: white
+    /// inside its edge and ink outside.
+    #[test]
+    fn the_board_goes_dark_around_the_reach() {
+        let mut app = friendly_board(7, 7);
+        spawn_unit(
+            &mut app,
+            Pos::new(3, 3),
+            awbrn_types::Unit::Infantry,
+            PlayerFaction::OrangeStar,
+            true,
+            Some(2),
+        );
+        click_tile(&mut app, Pos::new(3, 3));
+
+        let reach = |tile: Pos| tile.distance(Pos::new(3, 3)) <= 2;
+        for y in 0..7 {
+            for x in 0..7 {
+                let tile = Pos::new(x, y);
+                assert_eq!(is_shaded(&mut app, tile), !reach(tile), "{tile:?}");
+            }
+        }
+        let marks: Vec<(Color, Vec2, f32)> = app
+            .world_mut()
+            .query_filtered::<(&Sprite, &Transform), With<MoveRangeHighlight>>()
+            .iter(app.world())
+            .map(|(sprite, at)| (sprite.color, sprite.custom_size.unwrap(), at.translation.z))
+            .collect();
+        assert!(marks.iter().all(|(.., z)| *z < f32::from(DrawLayer::UNIT)));
+        let area: f32 = (marks.iter())
+            .filter(|(color, ..)| *color == OUT_OF_REACH_COLOR)
+            .map(|(_, size, _)| size.x * size.y)
+            .sum();
+        assert_eq!(area, (49.0 - 13.0) * TILE_SIZE * TILE_SIZE, "no overlap");
+        // A diamond of radius two has twenty sides.
+        for line in [REACH_LINE_COLOR, REACH_INK_COLOR] {
+            let sides = marks.iter().filter(|(color, ..)| *color == line).count();
+            assert_eq!(sides, 20, "{line:?}");
+        }
     }
 
     #[test]
@@ -1472,7 +1440,7 @@ mod tests {
     }
 
     #[test]
-    fn targetable_units_get_red_glass_and_keep_a_traced_attack_path() {
+    fn a_press_on_a_target_keeps_a_traced_attack_path() {
         let mut app = play_test_app();
         set_plain_map(&mut app, 5, 3);
         app.world_mut()
@@ -1506,53 +1474,6 @@ mod tests {
                 .approaches
                 .contains_key(&target)
         );
-        assert_eq!(
-            app.world_mut()
-                .query_filtered::<Entity, With<AttackTargetHighlight>>()
-                .iter(app.world())
-                .count(),
-            5,
-            "one target has a red fill and four glass edges"
-        );
-
-        let glass = |app: &mut App| {
-            app.world_mut()
-                .query_filtered::<(Entity, &Sprite, &Transform), With<AttackTargetHighlight>>()
-                .iter(app.world())
-                .map(|(entity, sprite, transform)| {
-                    (entity, sprite.custom_size, transform.translation.truncate())
-                })
-                .collect::<Vec<_>>()
-        };
-        let unit_glass = glass(&mut app);
-        let unit_targets = app.world().resource::<AttackTargets>().clone();
-        let tile_target = Pos::new(4, 2);
-        app.world_mut().resource_mut::<AttackTargets>().approaches =
-            HashMap::from([(tile_target, vec![Pos::new(3, 2)])]);
-        app.update();
-        let tile_glass = glass(&mut app);
-        assert_eq!(
-            tile_glass.len(),
-            5,
-            "a legal tile target has the same red glass as a unit target"
-        );
-        assert!(
-            unit_glass
-                .iter()
-                .all(|(entity, ..)| app.world().get_entity(*entity).is_err()),
-            "the unit target's glass is gone"
-        );
-        let fill = tile_glass
-            .iter()
-            .find(|(_, size, _)| *size == Some(Vec2::splat(TILE_SIZE)))
-            .unwrap();
-        let center = crate::core::coords::tile_center_world_position(
-            tile_target,
-            app.world().resource::<GameMap>(),
-        );
-        assert_eq!(fill.2, center.to_vec2());
-        *app.world_mut().resource_mut::<AttackTargets>() = unit_targets;
-
         let traced = vec![
             Pos::new(0, 1),
             Pos::new(0, 0),
@@ -1712,14 +1633,14 @@ mod tests {
             [(Pos::new(1, 0), RefusalReason::CannotJoin)],
             "a full-health unit of its own kind cannot be joined"
         );
-        // The pass-through tile is drawn as its own kind of glass.
-        let pass_through_glass = app
+        // The pass-through tile is drawn as ruled across.
+        let hatching = app
             .world_mut()
             .query_filtered::<&Sprite, With<MoveRangeHighlight>>()
             .iter(app.world())
-            .filter(|sprite| sprite.color == PASS_THROUGH_GLASS_COLOR)
+            .filter(|sprite| sprite.color == PASS_THROUGH_HATCH_COLOR)
             .count();
-        assert_eq!(pass_through_glass, 1);
+        assert_eq!(hatching, 3);
         // Pointed at, the route to it wears the badge.
         app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 0));
         app.update();
@@ -2169,10 +2090,10 @@ mod tests {
     }
 
     /// The route to a tile the unit can only pass lies under the unit there,
-    /// faded, with the refusal badge in its tip's corner over that unit; a
+    /// gray, with the refusal badge in its tip's corner over that unit; a
     /// route to a tile it can stop on is drawn whole, and has no badge.
     #[test]
-    fn a_route_to_a_dead_end_is_faded_and_crossed_out() {
+    fn a_route_to_a_dead_end_is_gray_and_crossed_out() {
         let mut app = friendly_board(6, 1);
         app.insert_resource(crate::visuals::UiAtlasResource {
             texture: Handle::default(),
@@ -2212,8 +2133,8 @@ mod tests {
             vec![Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0)],
         );
         assert!(!open.is_empty());
-        for (color, z) in &open {
-            assert_eq!(color.alpha(), 1.0);
+        assert!(open.iter().any(|(color, _)| *color == Color::WHITE));
+        for (_, z) in &open {
             assert!(*z < f32::from(DrawLayer::UNIT), "under the units: {z}");
         }
 
@@ -2221,15 +2142,8 @@ mod tests {
         let (pieces, crossed): (Vec<_>, Vec<_>) = dead_end
             .iter()
             .partition(|(_, z)| *z < f32::from(DrawLayer::UNIT));
-        assert_eq!(pieces.len(), 5, "the tip, cased");
-        for (color, z) in pieces {
-            assert_eq!(color.alpha(), 1.0);
-            assert!(
-                z > f32::from(DrawLayer::TERRAIN) + 0.5
-                    && z < f32::from(DrawLayer::MOVE_RANGE_OVERLAY),
-                "over the ground and under the range's glass: {z}"
-            );
-        }
+        assert!(!pieces.is_empty());
+        assert!(pieces.iter().all(|(color, _)| *color != Color::WHITE));
         assert_eq!(crossed.len(), BADGE_SQUARES);
         assert!(
             crossed
@@ -2294,8 +2208,8 @@ mod tests {
         let proposed = arrows(&mut app);
         assert_eq!(
             proposed.len(),
-            5,
-            "two pieces, each cased, the head given over to the ghost"
+            2,
+            "one straight piece and its ink, the end given over to the ghost"
         );
         assert_eq!(ghost_alpha(&mut app), Some(GHOST_ALPHA));
         assert_eq!(
@@ -2400,44 +2314,6 @@ mod tests {
         assert_eq!(ghost_alpha(&mut app), None);
         assert!(arrows(&mut app).is_empty());
         assert_eq!(unit_alpha(&app, unit), 1.0, "solid where it stands");
-    }
-
-    /// A target's glass lies under the unit and its frame over it.
-    #[test]
-    fn a_targets_fill_lies_under_the_unit_and_its_frame_over_it() {
-        let mut app = friendly_board(5, 3);
-        spawn_unit(
-            &mut app,
-            Pos::new(1, 1),
-            awbrn_types::Unit::Tank,
-            PlayerFaction::OrangeStar,
-            true,
-            Some(99),
-        );
-        spawn_unit(
-            &mut app,
-            Pos::new(3, 1),
-            awbrn_types::Unit::Infantry,
-            PlayerFaction::BlueMoon,
-            true,
-            Some(99),
-        );
-        click_tile(&mut app, Pos::new(1, 1));
-        let glass: Vec<(Option<Vec2>, f32)> = app
-            .world_mut()
-            .query_filtered::<(&Sprite, &Transform), With<AttackTargetHighlight>>()
-            .iter(app.world())
-            .map(|(sprite, transform)| (sprite.custom_size, transform.translation.z))
-            .collect();
-        assert_eq!(glass.len(), 5);
-        let unit = f32::from(DrawLayer::UNIT);
-        for (size, z) in glass {
-            if size == Some(Vec2::splat(TILE_SIZE)) {
-                assert!(z < unit, "the fill at {z}");
-            } else {
-                assert!(z > unit + 1.0, "an edge at {z}, over the unit's marks");
-            }
-        }
     }
 
     /// The board says a base is free before the player has to ask it.

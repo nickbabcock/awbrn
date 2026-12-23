@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type {
   AreaStrikesPreviewed,
-  AttackAim,
+  AttackPreviewChanged,
   BoardMoment,
   BoardView,
   PlannerSelectedUnit,
@@ -25,8 +25,8 @@ interface BoardState {
   turnReadiness: TurnReadinessChanged | undefined;
   /** The orders offered at a proposed destination, or null when none is. */
   unitActions: UnitActionsMenu | null;
-  /** What the pointer is aimed at costs both sides, or null when it aims at nothing. */
-  attackPreview: AttackAim | null;
+  /** What each target in reach would cost both sides, or null with none in reach. */
+  attackPreview: AttackPreviewChanged | null;
   /** What the unit being read reaches, or null when none is being read. */
   inspectedUnit: InspectedUnitReadout | null;
   /** Where the viewer is standing in a loaded archive, or null without one. */
@@ -101,7 +101,7 @@ interface GameActions {
   setHoveredTile: (hoveredTile: HoveredTile | null) => void;
   setTurnReadiness: (turnReadiness: TurnReadinessChanged | undefined) => void;
   setUnitActions: (unitActions: UnitActionsMenu | null) => void;
-  setAttackPreview: (attackPreview: AttackAim | null) => void;
+  setAttackPreview: (attackPreview: AttackPreviewChanged) => void;
   setInspectedUnit: (inspectedUnit: InspectedUnitReadout | null) => void;
   setReplayPosition: (replayPosition: ReplayPositionChanged | null) => void;
   setReplayViewpoint: (replayViewpoint: ReplayViewpointChanged | null) => void;
@@ -167,7 +167,8 @@ export const useGameStore = create<GameState & { actions: GameActions }>((set) =
     setHoveredTile: (hoveredTile) => set({ hoveredTile }),
     setTurnReadiness: (turnReadiness) => set({ turnReadiness }),
     setUnitActions: (unitActions) => set({ unitActions }),
-    setAttackPreview: (attackPreview) => set({ attackPreview }),
+    setAttackPreview: (preview) =>
+      set({ attackPreview: preview.targets.length === 0 ? null : preview }),
     setInspectedUnit: (inspectedUnit) => set({ inspectedUnit }),
     setReplayPosition: (replayPosition) => set({ replayPosition }),
     setReplayViewpoint: (replayViewpoint) => set({ replayViewpoint }),

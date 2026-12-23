@@ -25,7 +25,7 @@ const INSET_TOP = "env(safe-area-inset-top, 0px)";
 const INSET_BOTTOM = "env(safe-area-inset-bottom, 0px)";
 
 /** What the board leaves each army on a desktop, at the least. */
-const FLANK_MIN = 188;
+const FLANK_MIN = 208;
 export const FLANKS_MIN = 2 * FLANK_MIN;
 /** The step keys under a replay's board, which the board leaves room for. */
 export const FOOT_HEIGHT = 56;

@@ -1085,6 +1085,18 @@ impl BevyApp {
             .write_message(awbrn_client::modes::play::UnitActionChosen { index });
     }
 
+    /// Hold the aim of the unit in hand on the target on this tile, or fire on
+    /// it.
+    #[wasm_bindgen]
+    pub fn name_target(&mut self, tile_x: u8, tile_y: u8, fires: bool) {
+        self.app
+            .world_mut()
+            .write_message(awbrn_client::modes::play::TargetNamed {
+                target: Pos::new(tile_x, tile_y),
+                fires,
+            });
+    }
+
     /// Let go of the destination menu: a step back, or out of it altogether.
     #[wasm_bindgen]
     pub fn dismiss_unit_action(

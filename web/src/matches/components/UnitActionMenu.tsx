@@ -41,6 +41,7 @@ import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts"
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { AttackEngagement, Attacker, UnitSprite } from "#/matches/components/AttackEngagement.tsx";
+import { useCoverReport } from "#/matches/components/useBoardCover.ts";
 import { engagementLabel } from "#/matches/components/attack_forecast.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { tileWords } from "#/matches/components/board_announcements.ts";
@@ -925,26 +926,7 @@ function OrderDock({
       focusPreferredOrder(rowsRef.current);
     }
   }, [isArmed, pending]);
-  // Where the dock begins, told while it stands and again whenever it or the
-  // window changes size, so the board keeps the unit's tile above it. It is
-  // read once more as it lands, its rise being a transform.
-  const cover = useEffectEvent((top: number | null) => onCover?.(top));
-  useEffect(() => {
-    const dock = ref.current;
-    if (!dock) return;
-    const measure = () => cover(dock.getBoundingClientRect().top);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(dock);
-    window.addEventListener("resize", measure);
-    dock.addEventListener("animationend", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-      dock.removeEventListener("animationend", measure);
-      cover(null);
-    };
-  }, [ref]);
+  useCoverReport(ref, onCover);
 
   return (
     // The same window the board opens beside the tile, docked at the foot:

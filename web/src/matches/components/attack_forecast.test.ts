@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   counterLoss,
+  dealFigure,
   engagementLabel,
   formatBracket,
+  healthBoxes,
+  isHeldAim,
+  outcomeWords,
+  replyWords,
   shownBound,
+  takeFigure,
 } from "#/matches/components/attack_forecast.ts";
 import type { AttackForecast } from "#/wasm/awbrn_wasm.js";
 
@@ -174,5 +180,64 @@ describe("counterLoss", () => {
 
   it("says nothing of a reply the unit survives", () => {
     expect(counterLoss(forecast())).toBeNull();
+  });
+});
+
+describe("a target's few words", () => {
+  const hidden = { healthHidden: true, damage: { low: 52, high: 610 } };
+
+  it("bounds both figures against hidden health, and never past the whole unit", () => {
+    expect(dealFigure(forecast())).toBe("65–75");
+    expect(takeFigure(forecast({ counter: { low: 6, high: 6 } }))).toBe("6");
+    expect(dealFigure(forecast(hidden))).toBe("52+");
+    expect(takeFigure(forecast({ ...hidden, counter: { low: 0, high: 140 } }))).toBe("up to 100");
+    expect(takeFigure(forecast({ counter: undefined }))).toBeNull();
+  });
+
+  it("says a roll destroys only where the engine says it always does", () => {
+    expect(outcomeWords(forecast())).toBe("Survives every roll");
+    expect(outcomeWords(forecast({ mayDestroy: true }))).toBe("Might be destroyed");
+    expect(outcomeWords(forecast({ mayDestroy: true, destroyedFrom: 70 }))).toBe(
+      "Destroyed on 70+",
+    );
+    expect(outcomeWords(forecast({ destroys: true, mayDestroy: true, destroyedFrom: 61 }))).toBe(
+      "Destroyed on every roll",
+    );
+    // A roll that might finish hidden health says nothing of it.
+    expect(outcomeWords(forecast({ ...hidden, mayDestroy: true }))).toBe("HP hidden");
+  });
+
+  it("says a reply that finishes the unit, and one that might", () => {
+    expect(replyWords(forecast(), "Recon")).toBeNull();
+    expect(replyWords(forecast({ counterMayDestroy: true }), "Recon")).toBe(
+      "Its reply might destroy your Recon",
+    );
+    expect(replyWords(forecast({ counterMayDestroy: true, counterDestroys: true }), "Recon")).toBe(
+      "Its reply destroys your Recon",
+    );
+  });
+
+  it("tells the HP sure to be left from the HP that might be", () => {
+    expect(healthBoxes(forecast({ healthLeft: { low: 2, high: 4 } }))?.join(" ")).toBe(
+      "left left might might gone gone gone gone gone gone",
+    );
+    expect(healthBoxes(forecast())).toBeNull();
+  });
+});
+
+describe("isHeldAim", () => {
+  const target = { x: 3, y: 4 };
+  const aim = { forecast: forecast(), target };
+  const fire = {
+    name: "Fire",
+    action: { type: "move", action: { type: "attack", target } },
+  } as const;
+  const wait = { name: "Wait", action: { type: "move", action: { type: "wait" } } } as const;
+
+  it("tells a target held by a press from orders to choose among", () => {
+    expect(isHeldAim([fire], aim)).toBe(true);
+    expect(isHeldAim([fire, wait], aim)).toBe(false);
+    expect(isHeldAim([wait], aim)).toBe(false);
+    expect(isHeldAim([fire], null)).toBe(false);
   });
 });

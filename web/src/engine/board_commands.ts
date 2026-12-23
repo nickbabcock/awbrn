@@ -19,6 +19,7 @@ export type BoardCommands = Pick<
   | "setReplayViewpoint"
   | "setPlayerDisplayFaction"
   | "chooseUnitAction"
+  | "nameTarget"
   | "dismissUnitAction"
   | "highlightUnitAction"
   | "rejectPendingCommand"
@@ -111,6 +112,10 @@ export function boardCommands(
     },
     chooseUnitAction: async (index: number) => {
       app.choose_unit_action(index);
+      await shown();
+    },
+    nameTarget: async (target: Tile, fires: boolean) => {
+      app.name_target(target.x, target.y, fires);
       await shown();
     },
     dismissUnitAction: async (how: Dismissal) => {

@@ -1044,7 +1044,7 @@ export class GameRunner {
         break;
       }
       case "AttackPreviewChanged": {
-        useGameStore.getState().actions.setAttackPreview(event.aim ?? null);
+        useGameStore.getState().actions.setAttackPreview(event);
         break;
       }
       case "TurnReadinessChanged": {
@@ -1125,6 +1125,11 @@ export class GameRunner {
   /** Send the order at this index on the menu the engine last offered. */
   chooseUnitAction(index: number): Promise<void> {
     return this.post((game) => game.chooseUnitAction(index));
+  }
+
+  /** Take the selected unit's aim at a target in reach, or fire on it. */
+  nameTarget(target: Tile, fires: boolean): Promise<void> {
+    return this.post((game) => game.nameTarget(target, fires));
   }
 
   /**

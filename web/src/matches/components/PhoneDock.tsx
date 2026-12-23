@@ -131,6 +131,7 @@ export function ArmedPower({
 
 const styles = stylex.create({
   dock: {
+    position: "relative",
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInk,
   },

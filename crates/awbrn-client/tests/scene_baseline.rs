@@ -34,12 +34,11 @@ use awbrn_client::modes::planner::{
     AreaStrikeBadge, AreaStrikeHighlight, AreaStrikeOutline, AreaStrikeShade,
 };
 use awbrn_client::modes::play::inspect::{
-    InspectionFireOutline, InspectionMoveGlass, InspectionVisionOutline,
+    InspectionFireOutline, InspectionReach, InspectionVisionOutline,
 };
 use awbrn_client::modes::play::{
-    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
-    UnitActionDismissed,
+    AttackTargetReticle, BuildableSiteHighlight, DestinationGhost, DropAimGhost,
+    MoveRangeHighlight, ProposedPathArrow, RefusalMark, UnitActionDismissed,
 };
 use awbrn_client::modes::replay::controls::set_replay_viewpoint;
 use awbrn_client::modes::replay::presentation::{ReplayAdvanceLock, ReplayTransitionFailed};
@@ -479,7 +478,7 @@ fn label(world: &World, entity: Entity) -> String {
     if let Some(badge) = e.get::<AreaStrikeBadge>() {
         return format!("AreaStrikeBadge {}", badge.number);
     }
-    let markers: [(bool, &str); 19] = [
+    let markers: [(bool, &str); 17] = [
         (e.contains::<BoardEffect>(), "BoardEffect"),
         (e.contains::<FogOverlayTile>(), "Fog"),
         (e.contains::<TileCursor>(), "TileCursor"),
@@ -487,15 +486,10 @@ fn label(world: &World, entity: Entity) -> String {
         (e.contains::<BoardFrame>(), "BoardFrame"),
         (e.contains::<MoveRangeHighlight>(), "MoveRangeHighlight"),
         (e.contains::<RefusalMark>(), "RefusalMark"),
-        (
-            e.contains::<AttackTargetHighlight>(),
-            "AttackTargetHighlight",
-        ),
         (e.contains::<AttackTargetReticle>(), "AttackTargetReticle"),
         (e.contains::<ProposedPathArrow>(), "ProposedPathArrow"),
         (e.contains::<DestinationGhost>(), "DestinationGhost"),
         (e.contains::<DropAimGhost>(), "DropAimGhost"),
-        (e.contains::<DropTargetHighlight>(), "DropTargetHighlight"),
         (
             e.contains::<BuildableSiteHighlight>(),
             "BuildableSiteHighlight",
@@ -508,7 +502,7 @@ fn label(world: &World, entity: Entity) -> String {
             e.contains::<InspectionVisionOutline>(),
             "InspectionVisionOutline",
         ),
-        (e.contains::<InspectionMoveGlass>(), "InspectionMoveGlass"),
+        (e.contains::<InspectionReach>(), "InspectionReach"),
         (e.contains::<AreaStrikeOutline>(), "AreaStrikeOutline"),
         (e.contains::<AreaStrikeHighlight>(), "AreaStrikeHighlight"),
     ];
@@ -1858,22 +1852,20 @@ fn count<T: Component>(app: &mut App) -> usize {
     world.query_filtered::<(), With<T>>().iter(world).count()
 }
 
-fn play_marks(app: &mut App) -> [usize; 8] {
+fn play_marks(app: &mut App) -> [usize; 6] {
     [
         count::<BuildableSiteHighlight>(app),
         count::<MoveRangeHighlight>(app),
-        count::<AttackTargetHighlight>(app),
         count::<AttackTargetReticle>(app),
         count::<ProposedPathArrow>(app),
         count::<DestinationGhost>(app),
-        count::<DropTargetHighlight>(app),
         count::<DropAimGhost>(app),
     ]
 }
 
 fn inspection_marks(app: &mut App) -> [usize; 3] {
     [
-        count::<InspectionMoveGlass>(app),
+        count::<InspectionReach>(app),
         count::<InspectionFireOutline>(app),
         count::<InspectionVisionOutline>(app),
     ]
@@ -1886,21 +1878,21 @@ fn leaving_a_mode_takes_its_marks() {
     frames(&mut lit, 2);
     hover(&mut lit, Some(Pos::new(2, 11)));
     let mut cases = [
-        (lit, [5, 0, 0, 0, 0, 0, 0, 0]),
-        (attack_aim_app(), [0, 115, 35, 4, 10, 0, 0, 0]),
-        (drop_aim_app(), [0, 0, 0, 0, 0, 1, 28, 2]),
+        (lit, [5, 0, 0, 0, 0, 0]),
+        (attack_aim_app(), [0, 131, 5, 4, 1, 0]),
+        (drop_aim_app(), [0, 52, 0, 0, 1, 2]),
     ];
     for (app, on_screen) in &mut cases {
         assert_eq!(play_marks(app), *on_screen);
         load_again(app, editor_map());
-        assert_eq!(play_marks(app), [0; 8]);
+        assert_eq!(play_marks(app), [0; 6]);
     }
 
     let mut app = replay_app(D_DAY);
     set_replay_viewpoint(app.world_mut(), None, true);
     navigate(&mut app, ReplayTarget::Jump(340));
     tap(&mut app, Pos::new(15, 6));
-    assert_eq!(inspection_marks(&mut app), [45, 64, 120]);
+    assert_eq!(inspection_marks(&mut app), [68, 64, 120]);
     load_again(&mut app, editor_map());
     assert_eq!(inspection_marks(&mut app), [0; 3]);
 }
@@ -2200,7 +2192,7 @@ fn shown_aim_and_reading((previews, readings): &Told) -> (bool, Option<String>) 
         .lock()
         .unwrap()
         .last()
-        .is_some_and(|told| told.aim.is_some());
+        .is_some_and(|told| told.aimed.is_some());
     let read = readings
         .lock()
         .unwrap()
@@ -2355,12 +2347,12 @@ fn boards_on_screen() -> Vec<(&'static str, App)> {
     set_replay_viewpoint(read.world_mut(), None, true);
     navigate(&mut read, ReplayTarget::Jump(340));
     tap(&mut read, Pos::new(15, 6));
-    assert_eq!(inspection_marks(&mut read), [45, 64, 120]);
+    assert_eq!(inspection_marks(&mut read), [68, 64, 120]);
 
     let mut lit = planner_app(PlayerFaction::AmberBlossom, false, |_| {});
     frames(&mut lit, 2);
     hover(&mut lit, Some(Pos::new(2, 11)));
-    assert_eq!(play_marks(&mut lit), [5, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(play_marks(&mut lit), [5, 0, 0, 0, 0, 0]);
 
     vec![
         ("live", live),

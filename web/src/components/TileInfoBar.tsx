@@ -26,6 +26,7 @@ import {
   unitSpriteStyle,
 } from "#/components/game_sprites.ts";
 import { useGameStore } from "#/engine/store.ts";
+import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -1020,57 +1021,70 @@ function useReachUnlessAiming() {
 }
 
 /**
- * The tile under the cursor, on an army's side by the board. With nothing under
- * the cursor it draws nothing. It changes with the selection in two stepped
- * frames; hovering only rewrites it.
+ * The tile under the cursor, as lines on an army's side by the board. Its room
+ * is held while the cursor is on nothing, so what stands around it stays put.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
-  const reach = useReachUnlessAiming();
-  if (tile === null && reach === null) return null;
-
+  const unit = tile?.unit;
   return (
-    <section
-      aria-label="Tile under the cursor"
-      key={selectionKey(reach)}
-      {...stylex.props(docked.window, docked.lands)}
-    >
+    <section aria-label="Tile under the cursor" {...stylex.props(docked.window)}>
       {tile === null ? null : (
-        <ArtBlock
-          art={<TerrainArt tile={tile} />}
-          name={tile.terrainName}
-          xstyle={docked.windowLine}
-        >
-          <HStack as="span" xstyle={docked.figures}>
-            {terrainFigures(tile).map((figure) => (
-              <Figure key={figure.label} {...figure} />
-            ))}
-            <Coordinates tile={tile} />
-          </HStack>
-        </ArtBlock>
+        <>
+          <b {...stylex.props(docked.windowName)}>
+            {tile.terrainName}, {tile.x + 1},{tile.y + 1}
+          </b>
+          <span>
+            {tile.defenseStars === 0
+              ? "No defense stars"
+              : `${tile.defenseStars} defense ${tile.defenseStars === 1 ? "star" : "stars"}`}
+          </span>
+          {tile.captureRemaining === undefined ? null : (
+            <span>
+              {tile.captureRemaining} of {CAPTURE_POINTS} left to capture
+            </span>
+          )}
+          {unit === undefined ? null : (
+            <>
+              <b {...stylex.props(docked.windowName)}>
+                {unit.name}, {unit.health === undefined ? "HP hidden" : `${unit.health} HP`}
+              </b>
+              <span>{stockWords(unit)}</span>
+            </>
+          )}
+          {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
+        </>
       )}
-      {tile?.unit === undefined ? null : (
-        <ArtBlock
-          art={<UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />}
-          name={tile.unit.name}
-          xstyle={docked.windowLine}
-        >
-          <HStack as="span" xstyle={docked.figures}>
-            {unitFigures(tile.unit).map((figure) => (
-              <Figure key={figure.label} {...figure} />
-            ))}
-          </HStack>
-        </ArtBlock>
-      )}
-      {lab !== null && tile?.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
-      {reach === null ? null : (
-        <ReachBlock
-          headStyle={docked.windowLine}
-          reach={reach}
-          tile={tile}
-          xstyle={docked.windowReach}
-        />
-      )}
+    </section>
+  );
+}
+
+/** `Ammo 6, fuel 70 (low)`: a unit with no weapon has only its fuel. */
+function stockWords(unit: HoveredUnit): string {
+  const stock = (value: number | undefined, isLow: boolean) =>
+    `${value ?? "hidden"}${isLow ? " (low)" : ""}`;
+  const fuel = `uel ${stock(unit.fuel, unit.lowFuel)}`;
+  return unit.ammoDisplay === "none"
+    ? `F${fuel}`
+    : `Ammo ${unit.ammoDisplay === "unlimited" ? "unlimited" : stock(unit.ammo, unit.lowAmmo)}, f${fuel}`;
+}
+
+/** The unit in hand or being read, on the near army's side: how far it goes. */
+export function UnitReachLines() {
+  const reach = useReachUnlessAiming();
+  if (reach === null) return null;
+  const [move, ...rest] = reachFigures(reach);
+  return (
+    <section aria-label="Selected unit" {...stylex.props(docked.window, docked.reachWindow)}>
+      <b {...stylex.props(docked.windowName)}>{reach.name}</b>
+      <span>
+        {[
+          reach.moved ? "Has moved" : `Moves ${move!.value}`,
+          ...rest.flatMap(({ label, value }) =>
+            value === "—" ? [] : [`${label.toLowerCase()} ${value}`],
+          ),
+        ].join(", ")}
+      </span>
     </section>
   );
 }
@@ -1247,18 +1261,20 @@ const docked = stylex.create({
     animationTimingFunction: awbrnVars.easeStep,
   },
   window: {
-    display: "flex",
+    display: { default: "flex", [flankSize.side]: "none" },
     flexDirection: "column",
-    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    minBlockSize: { default: "88px", [flankSize.wide]: "102px" },
+    fontSize: { default: "13px", [flankSize.wide]: "15px" },
+    fontWeight: 550,
+    lineHeight: 1.35,
     userSelect: "none",
   },
-  windowLine: {
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    minInlineSize: 0,
+  windowName: {
+    fontWeight: 800,
   },
-  windowReach: {
-    borderBlockStartWidth: 0,
+  reachWindow: {
+    minBlockSize: 0,
   },
   art: {
     display: "block",

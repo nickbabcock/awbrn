@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { useShallow } from "zustand/react/shallow";
 import { useGameStore } from "#/engine/store.ts";
 import { formatScale } from "#/matches/components/BoardControls.tsx";
+import { aimedAttack } from "#/matches/components/attack_forecast.ts";
 import {
   cursorWords,
   isSaidByBoard,
@@ -238,7 +239,7 @@ function useCursor(yourSeat: number | null) {
               y: event.clientY,
               orders: state.unitActions,
               build: state.productionOptions,
-              aim: state.attackPreview,
+              aim: aimedAttack(state.attackPreview),
               held: state.inspectedUnit,
               moments: state.momentCount,
             }
@@ -273,7 +274,7 @@ function useCursor(yourSeat: number | null) {
           (state.unitActions !== null && state.unitActions !== down.orders) ||
           (state.productionOptions !== null && state.productionOptions !== down.build) ||
           document.activeElement?.closest('[role="dialog"]') != null;
-        const aim = state.attackPreview;
+        const aim = aimedAttack(state.attackPreview);
         const isAiming = aim !== null && aim !== down.aim;
         if (
           (!isAiming && (down.orders !== null || down.aim !== null)) ||

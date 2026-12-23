@@ -84,6 +84,7 @@ describe("the board's commands", () => {
 
   it.each<Call<keyof BoardCommands>>([
     ["chooseUnitAction", [0]],
+    ["nameTarget", [{ x: 1, y: 2 }, true]],
     ["highlightUnitAction", [0]],
     ["rejectPendingCommand", []],
     ["reviewEnter", [1]],

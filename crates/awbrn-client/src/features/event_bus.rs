@@ -556,24 +556,53 @@ pub struct AttackForecast {
     /// bound the player: the least the strike does and the most the reply
     /// takes.
     pub health_hidden: bool,
+    /// The health the target may be left with, as the board shows health, or
+    /// `None` when its health is hidden or it is a tile.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub health_left: Option<HealthLeft>,
+    /// The least damage that destroys the target whatever exact health it has,
+    /// when some rolls deal that much and some do not.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub destroyed_from: Option<u16>,
 }
 
-/// The exchange the pointer is currently aimed at.
+/// The health a unit may be left with, as the board shows health.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct HealthLeft {
+    pub low: u8,
+    pub high: u8,
+}
+
+/// What the unit in hand would do to everything it can fire on.
 ///
 /// It is the same arithmetic the destination menu prints, shown one step
 /// earlier: a player choosing a target is choosing between exchanges, and the
-/// choice is made while the crosshair is on the target rather than after the
-/// unit has been committed to a firing tile.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+/// choice is made before the unit has been committed to a firing tile.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct AttackPreviewChanged {
-    /// What is aimed at, or `None` when nothing is and the readout has
-    /// nothing to say.
-    pub aim: Option<AttackAim>,
+    /// The unit that would fire, so the readout can name the exchange from the
+    /// seat the player is sitting in.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub attacker: Option<UnitBadge>,
+    /// Every target in reach, units before tiles, in map order.
+    pub targets: Vec<AttackAim>,
+    /// The one of `targets` that is aimed at.
+    #[cfg_attr(target_family = "wasm", tsify(optional))]
+    pub aimed: Option<usize>,
 }
 
-/// An exchange being aimed at: its forecast, where it stands, and who fires.
+impl AttackPreviewChanged {
+    /// The exchange aimed at.
+    pub fn aim(&self) -> Option<&AttackAim> {
+        self.targets.get(self.aimed?)
+    }
+}
+
+/// One exchange on offer: its forecast, where it stands, and what it charges.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -583,10 +612,29 @@ pub struct AttackAim {
     /// readout's tile: a finger panning the board moves that, and leaves the
     /// aim where it was.
     pub target: Tile,
-    /// The unit that would fire, so the readout can name the exchange from the
-    /// seat the player is sitting in.
+    /// The power charge the exchange gives both sides. A tile charges nobody.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub attacker: Option<UnitBadge>,
+    pub charge: Option<ExchangeCharge>,
+}
+
+/// The power charge an exchange gives both sides, in the unit the players'
+/// own charge is told in.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct ExchangeCharge {
+    pub attacker: ChargeGain,
+    pub target: ChargeGain,
+}
+
+/// The charge one side gains: no less than `low` and no more than `high`,
+/// whatever the rolls and whatever health is out of view.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct ChargeGain {
+    pub low: u64,
+    pub high: u64,
 }
 
 /// A unit as the menu draws and names it.
@@ -999,7 +1047,9 @@ mod tests {
     #[test]
     fn tiles_go_to_the_page_as_points() {
         let aim = AttackPreviewChanged {
-            aim: Some(AttackAim {
+            attacker: Some(badge()),
+            aimed: Some(0),
+            targets: vec![AttackAim {
                 forecast: AttackForecast {
                     target: ForecastTarget::Tile {
                         name: "Pipe Seam".to_string(),
@@ -1012,13 +1062,15 @@ mod tests {
                     counter_destroys: false,
                     counter_may_destroy: false,
                     health_hidden: false,
+                    health_left: None,
+                    destroyed_from: None,
                 },
                 target: Pos::new(4, 1).into(),
-                attacker: Some(badge()),
-            }),
+                charge: None,
+            }],
         };
         assert_eq!(
-            serde_json::to_value(&aim).unwrap()["aim"]["target"],
+            serde_json::to_value(&aim).unwrap()["targets"][0]["target"],
             json!({ "x": 4, "y": 1 })
         );
 
@@ -1103,8 +1155,8 @@ mod tests {
             json!(false)
         );
         assert_eq!(
-            serde_json::to_value(AttackPreviewChanged { aim: None }).unwrap(),
-            json!({ "aim": null })
+            serde_json::to_value(AttackPreviewChanged::default()).unwrap(),
+            json!({ "attacker": null, "targets": [], "aimed": null })
         );
     }
 }

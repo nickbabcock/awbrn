@@ -1,6 +1,12 @@
 import { getFactionByCode } from "#/factions.ts";
 import { othersUnitName } from "#/matches/components/transition_summary.ts";
-import type { AttackForecast, DamageBracket } from "#/wasm/awbrn_wasm.js";
+import type {
+  AttackAim,
+  AttackForecast,
+  AttackPreviewChanged,
+  DamageBracket,
+  UnitActionOption,
+} from "#/wasm/awbrn_wasm.js";
 
 /**
  * How an engagement is worded.
@@ -10,6 +16,66 @@ import type { AttackForecast, DamageBracket } from "#/wasm/awbrn_wasm.js";
  * how the whole prediction is said in a sentence for a reader who gets the row
  * rather than its layout.
  */
+
+/** The exchange under the crosshair, or null while none is aimed at. */
+export function aimedAttack(preview: AttackPreviewChanged | null): AttackAim | null {
+  return preview?.aimed === undefined ? null : (preview.targets[preview.aimed] ?? null);
+}
+
+/**
+ * Whether the orders on offer are only the aim a press holds: one attack, on
+ * the target aimed at, which the forecast and Fire already put to the player.
+ */
+export function isHeldAim(
+  options: readonly UnitActionOption[] | undefined,
+  aim: AttackAim | null,
+): boolean {
+  if (aim === null || options?.length !== 1) return false;
+  const { action } = options[0]!;
+  return action.type === "move" && action.action.type === "attack";
+}
+
+const span = ({ low, high }: DamageBracket) => (low === high ? `${low}` : `${low}–${high}`);
+
+/** What the strike deals: `55–64`, or `52+` against health the player is not shown. */
+export function dealFigure({ damage, healthHidden }: AttackForecast): string {
+  return healthHidden ? `${shownBound(damage.low)}+` : span(damage);
+}
+
+/** What comes back: `0–6`, `up to 7` from hidden health, or null with no reply. */
+export function takeFigure({ counter, healthHidden }: AttackForecast): string | null {
+  if (!counter) return null;
+  return healthHidden ? `up to ${shownBound(counter.high)}` : span(counter);
+}
+
+/**
+ * What becomes of the target, claiming only what holds at every health and
+ * roll the player cannot see.
+ */
+export function outcomeWords(forecast: AttackForecast): string {
+  if (forecast.destroys) return "Destroyed on every roll";
+  if (forecast.healthHidden) return "HP hidden";
+  if (forecast.destroyedFrom !== undefined) return `Destroyed on ${forecast.destroyedFrom}+`;
+  return forecast.mayDestroy ? "Might be destroyed" : "Survives every roll";
+}
+
+/** What the reply does to the unit that fires, when it can finish it. */
+export function replyWords(forecast: AttackForecast, attacker: string): string | null {
+  if (forecast.counterDestroys) return `Its reply destroys your ${attacker}`;
+  return forecast.counterMayDestroy ? `Its reply might destroy your ${attacker}` : null;
+}
+
+/**
+ * The target's ten HP after the strike: the ones sure to be left, the ones
+ * that might be, and the rest. Null where its health is hidden, or it is a
+ * tile, which has none to show.
+ */
+export function healthBoxes({ healthLeft }: AttackForecast): ("left" | "might" | "gone")[] | null {
+  if (!healthLeft) return null;
+  return Array.from({ length: 10 }, (_, index) =>
+    index < healthLeft.low ? "left" : index < healthLeft.high ? "might" : "gone",
+  );
+}
 
 /** `65 – 75%`, or one number when no commander in the exchange grants luck. */
 export function formatBracket(bracket: DamageBracket): string {

@@ -1,10 +1,11 @@
 use super::production::{close_production_options, emit_production_options};
 use super::{
-    AttackTargets, BoardAnswers, DropTargets, HoverState, MoveRange, PlaySelectionState,
-    PlayUiPhase, PlayUnitSelectionParams, PointerPolicy, ProductionOptionsParams, ProposedMovePath,
-    SelectableUnit, SelectedUnit, UnitActionChosen, can_act_in_place, clear_selection_state,
-    confirm_selected_destination, field_path, field_route_cost, frame_selection,
-    orthogonal_neighbors, pick_up, return_to_unit_selected, select_unit, selectable_unit_at,
+    AttackTargets, BoardAnswers, DropTargets, HoverState, MoveRange, PendingAttackConfirmation,
+    PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, PointerPolicy,
+    ProductionOptionsParams, ProposedMovePath, SelectableUnit, SelectedUnit, TargetNamed,
+    UnitActionChosen, can_act_in_place, clear_selection_state, confirm_selected_destination,
+    field_path, field_route_cost, frame_selection, orthogonal_neighbors, pick_up,
+    return_to_unit_selected, select_unit, selectable_unit_at,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::ViewTransform;
@@ -672,12 +673,12 @@ pub(super) fn handle_tap(
                 return;
             }
             // No single press fires. A hover aims by passing, not by choosing,
-            // so a mouse's press on a target opens the orders on Fire at it,
-            // as a press on a destination opens the orders there, and a second
-            // press on the same target answers them. A finger has no hover to
-            // ask with, so its first tap aims, raising the crosshair and the
-            // forecast, and the second fires. Either way the player has seen
-            // the exchange and chosen it twice.
+            // so a mouse's press on a target holds the aim on it, and a second
+            // press on the same target fires. A finger has no hover to ask
+            // with, so its first tap aims, raising the crosshair and the
+            // forecast, and the second fires. The keyboard's cursor only moves
+            // where it is sent, so its confirm on a target it has aimed at
+            // fires. Every way the player has seen the exchange and chosen it.
             let was_aimed = selection.proposed_path.attack_intent == Some(tapped);
             let orders_open_on_it = *selection.phase == PlayUiPhase::DestinationSelected
                 && selection
@@ -704,16 +705,12 @@ pub(super) fn handle_tap(
             policy.opened.0 = now
                 .filter(|_| clicked && !orders_open_on_it)
                 .map(|now| (tapped, now));
-            let fires = if coarse { was_aimed } else { orders_open_on_it };
-            selection.proposed_path.attack_intent = Some(tapped);
-            if selection.proposed_path.path.last() != Some(&approach) {
-                selection.proposed_path.path = selection
-                    .move_field
-                    .0
-                    .as_ref()
-                    .and_then(|field| field_path(field, approach))
-                    .unwrap_or_default();
-            }
+            let fires = if clicked {
+                orders_open_on_it
+            } else {
+                was_aimed
+            };
+            aim_from(tapped, approach, selection);
             if coarse && !was_aimed {
                 return;
             }
@@ -813,6 +810,50 @@ pub(super) fn handle_tap(
     );
 }
 
+/// Aim the unit in hand at `target`, keeping a route that already ends at the
+/// tile it would fire from.
+fn aim_from(target: Pos, approach: Pos, selection: &mut PlaySelectionState<'_>) {
+    selection.proposed_path.attack_intent = Some(target);
+    if selection.proposed_path.path.last() != Some(&approach) {
+        selection.proposed_path.path = selection
+            .move_field
+            .0
+            .as_ref()
+            .and_then(|field| field_path(field, approach))
+            .unwrap_or_default();
+    }
+}
+
+/// Hold the aim on a target named on the list of those in reach, or fire on
+/// it: what a press on it, and a second, do on the board.
+pub(crate) fn answer_named_target(
+    mut named: MessageReader<TargetNamed>,
+    unit_selection: PlayUnitSelectionParams<'_, '_>,
+    mut confirmation: ResMut<PendingAttackConfirmation>,
+    mut selection: PlaySelectionState<'_>,
+) {
+    let Some(TargetNamed { target, fires }) = named.read().last().copied() else {
+        return;
+    };
+    if *selection.phase == PlayUiPhase::AwaitingServer || selection.selected.0.is_none() {
+        return;
+    }
+    let Some(approach) = attack_approach(
+        target,
+        &selection.proposed_path.path,
+        &selection.attack_targets,
+        selection.move_field.0.as_ref(),
+    ) else {
+        return;
+    };
+    aim_from(target, approach, &mut selection);
+    if fires {
+        confirmation.0 = Some(target);
+    }
+    let path = selection.proposed_path.path.clone();
+    confirm_selected_destination(approach, &path, &unit_selection, &mut selection);
+}
+
 /// Follow the pointer while a unit is being dragged, holding the route at the
 /// last tile it may legally end on.
 ///
@@ -866,7 +907,7 @@ fn extend_drag_route(hovered: Option<Pos>, selection: &mut PlaySelectionState<'_
 /// A release on an enemy unit is explicit attack intent rather than a near
 /// miss, which is why it may resolve onto a tile the pointer never touched.
 /// Slop correction never does this.
-fn attack_approach(
+pub(super) fn attack_approach(
     target: Pos,
     preferred_path: &[Pos],
     attack_targets: &AttackTargets,
@@ -1138,8 +1179,7 @@ mod tests {
     use crate::features::event_bus::{EventSink, PostMoveAction, UnitActionsChanged, UnitOrder};
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
-        PendingAttackConfirmation, PendingMoveDestination, PendingMoveDestinationSelection,
-        SelectedMoveField,
+        PendingMoveDestination, PendingMoveDestinationSelection, SelectedMoveField,
     };
     use awbrn_bevy::world::FriendlyFactions;
     use awbrn_map::Dimensions;

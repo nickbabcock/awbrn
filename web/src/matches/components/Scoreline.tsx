@@ -12,6 +12,8 @@ import {
 } from "#/matches/components/Armies.tsx";
 import { otherLabel } from "#/matches/components/Flank.tsx";
 import type { Flanks } from "#/matches/components/flanks.ts";
+import { TeamTag } from "#/matches/components/Teams.tsx";
+import { teamFromId } from "#/matches/teams.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 
@@ -22,22 +24,38 @@ import { factionColorVar } from "#/ui/faction_colors.ts";
  */
 export function Scoreline({
   flanks,
+  isLit = ({ army }) => army.isActive,
   onOpen,
+  viewerTeam = null,
 }: {
   flanks: Flanks;
+  /** Which side wears the full color: the army on the move, unless said. */
+  isLit?: (view: ArmyView) => boolean;
   onOpen: (playerId: number) => void;
+  viewerTeam?: number | null;
 }) {
   const { near, far, others } = flanks;
   return (
     <>
       <HStack gap={0}>
-        {near ? <Half onOpen={onOpen} side="near" view={near} /> : null}
-        {far ? <Half onOpen={onOpen} side="far" view={far} /> : null}
+        {near ? (
+          <Half
+            isLit={isLit(near)}
+            onOpen={onOpen}
+            side="near"
+            view={near}
+            viewerTeam={viewerTeam}
+          />
+        ) : null}
+        {far ? (
+          <Half isLit={isLit(far)} onOpen={onOpen} side="far" view={far} viewerTeam={viewerTeam} />
+        ) : null}
       </HStack>
       {others.length === 0 ? null : (
         <ol aria-label="Next up" {...stylex.props(styles.row)}>
           {others.map((view) => {
             const entry = view.army.entry;
+            const team = teamFromId(entry.team);
             return (
               <li key={entry.playerId} {...stylex.props(styles.cellItem)}>
                 <button
@@ -58,9 +76,20 @@ export function Scoreline({
                     <b {...stylex.props(styles.name, entry.eliminated && styles.struck)}>
                       {view.army.name}
                     </b>
-                    <b {...stylex.props(styles.cellClock)}>
-                      {entry.eliminated ? "Out" : (view.clock?.value ?? fundsOf(view) ?? "")}
-                    </b>
+                    <HStack as="span" xstyle={styles.underName}>
+                      <b {...stylex.props(styles.cellClock)}>
+                        {entry.eliminated ? "Out" : (view.clock?.value ?? fundsOf(view) ?? "")}
+                      </b>
+                      {team === null ? null : (
+                        <TeamTag
+                          isDecorative
+                          isMine={team === viewerTeam}
+                          onInk
+                          size={18}
+                          team={team}
+                        />
+                      )}
+                    </HStack>
                   </Stack>
                 </button>
               </li>
@@ -78,18 +107,22 @@ function fundsOf({ army, isRecordOnly }: ArmyView): string | null {
 }
 
 function Half({
+  isLit: isOn,
   onOpen,
   side,
   view,
+  viewerTeam,
 }: {
+  isLit: boolean;
   onOpen: (playerId: number) => void;
   side: "near" | "far";
   view: ArmyView;
+  viewerTeam: number | null;
 }) {
   const { army, clock, fall, isViewer } = view;
   const entry = army.entry;
   const code = entry.displayFactionCode;
-  const isOn = army.isActive;
+  const team = teamFromId(entry.team);
   const isFar = side === "far";
   const portrait = getCoPortrait(entry.coKey);
   const funds = fundsOf(view);
@@ -125,14 +158,19 @@ function Half({
         <VisuallyHidden>
           {`${isViewer ? " (you)" : ""}, ${coName(entry)}${isOn ? ", on the move" : ""}. `}
         </VisuallyHidden>
-        {entry.eliminated ? (
-          <b {...stylex.props(styles.funds)}>{outMark(fall)}</b>
-        ) : funds === null ? null : (
-          <b {...stylex.props(styles.funds)}>
-            <VisuallyHidden>Funds: </VisuallyHidden>
-            {funds}
-          </b>
-        )}
+        <HStack as="span" xstyle={[styles.underName, isFar && styles.underNameFar]}>
+          {entry.eliminated ? (
+            <b {...stylex.props(styles.funds)}>{outMark(fall)}</b>
+          ) : funds === null ? null : (
+            <b {...stylex.props(styles.funds)}>
+              <VisuallyHidden>Funds: </VisuallyHidden>
+              {funds}
+            </b>
+          )}
+          {team === null ? null : (
+            <TeamTag isMine={team === viewerTeam} onInk size={18} team={team} />
+          )}
+        </HStack>
       </Stack>
       {clock && !entry.eliminated ? (
         <b {...stylex.props(styles.clock, clock.value.length > 5 && styles.clockLong)}>
@@ -211,6 +249,13 @@ const styles = stylex.create({
   textFar: {
     alignItems: "flex-end",
   },
+  underName: {
+    alignItems: "center",
+    gap: "5px",
+  },
+  underNameFar: {
+    flexDirection: "row-reverse",
+  },
   name: {
     maxInlineSize: "100%",
     minInlineSize: 0,
@@ -283,6 +328,7 @@ const styles = stylex.create({
   cellText: {
     display: "flex",
     flexDirection: "column",
+    flexGrow: 1,
     minInlineSize: 0,
     paddingInlineEnd: "2px",
   },

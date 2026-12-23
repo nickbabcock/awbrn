@@ -62,6 +62,36 @@ export function readPowerMeter(player: PlayerRosterEntry): PowerMeterReading | n
   };
 }
 
+/** What a gain of charge leaves the next power short of, in stars. */
+export interface PowerReach {
+  level: ActivatablePowerLevel;
+  /** Whether every gain in the range reaches it, only some do, or none. */
+  fills: "surely" | "maybe" | "no";
+  /** The stars still missing after the most and the least of the gain. */
+  short: { low: number; high: number };
+}
+
+/**
+ * How near the next power `gain` brings the player, or null when both are
+ * paid for or a power is on.
+ */
+export function powerReach(
+  player: PlayerRosterEntry,
+  gain: { low: number; high: number },
+): PowerReach | null {
+  const meter = readPowerMeter(player);
+  if (meter === null || player.activePower !== undefined) return null;
+  const level = (["cop", "scop"] as const).find((each) => (meter[each]?.remaining ?? 0) > 0);
+  if (level === undefined) return null;
+  const { remaining } = meter[level]!;
+  const short = (charge: number) => Math.max(remaining - charge, 0) / meter.starCharge;
+  return {
+    level,
+    fills: gain.low >= remaining ? "surely" : gain.high >= remaining ? "maybe" : "no",
+    short: { low: short(gain.high), high: short(gain.low) },
+  };
+}
+
 /** Whether the player can activate one power shown by this meter. */
 export function canActivatePower(player: PlayerRosterEntry, level: ActivatablePowerLevel): boolean {
   const meter = readPowerMeter(player);

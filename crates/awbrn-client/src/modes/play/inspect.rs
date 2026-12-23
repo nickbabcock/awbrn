@@ -32,6 +32,7 @@ use crate::features::event_bus::{
     EventSink, InspectedSight, InspectedUnitReadout, UnitInspectionChanged, js_player_id,
 };
 
+use super::visuals::spawn_reach;
 use super::{PendingMoveDestination, PlayUnitSelectionParams, SelectedUnit};
 use crate::features::player_roster::{PlayerRosterConfig, player_id_for_faction};
 
@@ -785,22 +786,21 @@ fn stipple_lattice() -> impl Iterator<Item = (f32, f32)> {
     })
 }
 
-/// The cyan glass that says where a unit can go.
+/// The shade and lines that say where a unit being read can go.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnWhen<GameMode> = despawn_on_leaving_a_read_board())]
-pub struct InspectionMoveGlass;
+pub struct InspectionReach;
 
 /// Draw the movement field of a unit the player is reading rather than moving.
 ///
-/// The glass is the selection's own, in the same colors and with the same
-/// edges, because a player must not have to learn that cyan means one thing
-/// under their unit and another under an enemy. Only the ownership differs: the
-/// selection paints its own unit, and this paints every other one.
-pub(crate) fn sync_inspection_move_glass(
+/// It is drawn as the selection's own reach is, so a player reads one kind of
+/// reach. Only the ownership differs: the selection draws its own unit's, and
+/// this every other one's.
+pub(crate) fn sync_inspection_reach(
     mut commands: Commands,
     game_map: Res<GameMap>,
     fields: Res<InspectionFields>,
-    glass: Query<Entity, With<InspectionMoveGlass>>,
+    glass: Query<Entity, With<InspectionReach>>,
 ) {
     if !fields.is_changed() {
         return;
@@ -812,45 +812,19 @@ pub(crate) fn sync_inspection_move_glass(
         return;
     }
 
-    let mut tiles: Vec<Pos> = fields.movement.iter().copied().collect();
-    tiles.sort();
-    for tile in tiles {
-        let center = position_to_world_translation(&OUTLINE_SPRITE_SIZE, tile, &game_map);
-        commands.spawn((
-            InspectionMoveGlass,
-            Sprite::from_color(
-                super::visuals::MOVE_RANGE_GLASS_COLOR,
-                Vec2::splat(TILE_SIZE),
-            ),
-            Transform::from_translation(center),
-        ));
-        for index in boundary_edges(tile, &fields.movement) {
-            let size = if edge_is_horizontal(index) {
-                Vec2::new(TILE_SIZE, OUTLINE_WIDTH)
-            } else {
-                Vec2::new(OUTLINE_WIDTH, TILE_SIZE)
-            };
-            // The light edge falls on the sides that face the light, and the
-            // dark one over it where they cross, exactly as the selection's own
-            // glass does.
-            let (color, z) = if index < 2 {
-                (
-                    super::visuals::MOVE_RANGE_GLASS_LIGHT_EDGE,
-                    super::visuals::LIGHT_EDGE_Z,
-                )
-            } else {
-                (
-                    super::visuals::MOVE_RANGE_GLASS_DARK_EDGE,
-                    super::visuals::DARK_EDGE_Z,
-                )
-            };
-            commands.spawn((
-                InspectionMoveGlass,
-                Sprite::from_color(color, size),
-                Transform::from_translation(center + edge_offset(index).with_z(z)),
-            ));
-        }
-    }
+    let tiles = fields.movement.iter().copied().chain(fields.origin);
+    let tiles = if fields.movement.is_empty() {
+        HashSet::new()
+    } else {
+        tiles.collect()
+    };
+    spawn_reach(
+        &mut commands,
+        InspectionReach,
+        &tiles,
+        &HashSet::new(),
+        &game_map,
+    );
 }
 
 /// What the readout was last told, so an unchanged inspection is not re-sent
@@ -996,7 +970,7 @@ impl Plugin for InspectionPlugin {
                     read_unit_under_replay_tap.run_if(in_state(crate::core::GameMode::Replay)),
                     clear_missing_inspection,
                     update_inspection_fields,
-                    sync_inspection_move_glass,
+                    sync_inspection_reach,
                     sync_fire_outline,
                     sync_vision_outline,
                     emit_inspection_readout,

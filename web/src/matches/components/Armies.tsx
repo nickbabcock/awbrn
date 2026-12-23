@@ -90,7 +90,21 @@ export function teamName(entry: PlayerRosterEntry): string | null {
 }
 
 /** One star of a power, `fill` of it charged. */
-function Star({ fill, size }: { fill: number; size: number }) {
+function Star({
+  fill,
+  gain,
+  gainColor,
+  isReached,
+  size,
+}: {
+  fill: number;
+  /** How far an aimed attack is sure to bring it, from 0 to 1. */
+  gain: number;
+  gainColor: string;
+  /** One of the stars of a power the attack is sure to fill. */
+  isReached: boolean;
+  size: number;
+}) {
   return (
     <svg
       aria-hidden="true"
@@ -99,7 +113,18 @@ function Star({ fill, size }: { fill: number; size: number }) {
       width={size}
       {...stylex.props(starStyles.star)}
     >
-      <path d={STAR} fill="none" opacity={0.8} stroke="currentColor" strokeWidth={1.3} />
+      {gain > fill ? (
+        <path
+          d={STAR}
+          {...stylex.props(starStyles.gain(gainColor), starStyles.filled(`${(1 - gain) * 100}%`))}
+        />
+      ) : null}
+      <path
+        d={STAR}
+        fill="none"
+        strokeWidth={isReached ? 2.4 : 1.3}
+        {...stylex.props(isReached ? starStyles.reached(gainColor) : starStyles.edge)}
+      />
       {fill > 0 ? (
         <path
           d={STAR}
@@ -120,10 +145,16 @@ const STAR = "M8 1l2.1 4.6 5 .6-3.7 3.4 1 5L8 12.1l-4.4 2.5 1-5L.9 6.2l5-.6z";
  */
 export function PowerStars({
   entry,
+  gain,
   isShort = false,
   size,
 }: {
   entry: PlayerRosterEntry;
+  /**
+   * The charge an aimed attack gives, whose sure part is drawn on the stars
+   * in the army's color. What only some rolls give is left to the words.
+   */
+  gain?: { low: number };
   /** Only the stars of the first power, where there is no room for the rest. */
   isShort?: boolean;
   size: number;
@@ -132,11 +163,17 @@ export function PowerStars({
   if (meter === null) return null;
   const copStars = meter.cop?.stars ?? 0;
   const total = Math.max(copStars, meter.scop?.stars ?? 0);
+  const after = meter.charged + (entry.activePower ? 0 : (gain?.low ?? 0) / meter.starCharge);
+  const gainColor = factionColorVar(entry.displayFactionCode, "accent");
+  const isFilled = (to: number) => gain !== undefined && meter.charged < to && after >= to;
   const stars = (from: number, to: number) => (
     <HStack as="span" xstyle={starStyles.group}>
       {Array.from({ length: to - from }, (_, index) => (
         <Star
           fill={Math.min(Math.max(meter.charged - from - index, 0), 1)}
+          gain={Math.min(Math.max(after - from - index, 0), 1)}
+          gainColor={gainColor}
+          isReached={isFilled(to)}
           key={from + index}
           size={size}
         />
@@ -378,6 +415,16 @@ const starStyles = stylex.create({
     minInlineSize: 0,
     gap: "1px",
   },
+  edge: {
+    opacity: 0.8,
+    stroke: "currentColor",
+  },
+  gain: (color: string) => ({
+    fill: color,
+  }),
+  reached: (color: string) => ({
+    stroke: color,
+  }),
   filled: (right: string) => ({
     clipPath: `inset(0 ${right} 0 0)`,
   }),

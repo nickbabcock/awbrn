@@ -1364,6 +1364,10 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                         let (mut kills, mut losses, mut outcomes) = (0, 0, 0);
                         let (mut least, mut most) = (u8::MAX, 0);
                         let (mut least_back, mut most_back) = (u8::MAX, 0);
+                        let mut bars_left = (u8::MAX, 0);
+                        // Whether any roll spares, and any destroys, a target
+                        // with the most health it may have.
+                        let mut kills_at_most = [false; 2];
                         let mut charged = [(u64::MAX, 0); 2];
                         for hp in healths.clone() {
                             assert_eq!(shown(hp), (forecast.clone(), charge), "{case}: at {hp} HP");
@@ -1394,6 +1398,11 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                                 losses += u32::from(taken == attacker_hp);
                                 least = least.min(dealt);
                                 most = most.max(dealt);
+                                let left = (hp - dealt).div_ceil(10);
+                                bars_left = (bars_left.0.min(left), bars_left.1.max(left));
+                                if hp == forecast.target_hp.high {
+                                    kills_at_most[usize::from(dealt == hp)] = true;
+                                }
                                 least_back = least_back.min(taken);
                                 most_back = most_back.max(taken);
                                 for (span, owner) in charged.iter_mut().zip(&owners) {
@@ -1410,6 +1419,13 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                             [charge.attacker, charge.target].map(|gain| (gain.low, gain.high)),
                             charged,
                             "{case}: charge"
+                        );
+                        assert_eq!(forecast.target_bars_left(), bars_left, "{case}");
+                        assert_eq!(
+                            forecast.destroyed_from(),
+                            (kills_at_most == [true; 2])
+                                .then_some(u16::from(forecast.target_hp.high)),
+                            "{case}"
                         );
                         assert_eq!(forecast.destroys(), kills == outcomes, "{case}");
                         assert_eq!(

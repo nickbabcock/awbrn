@@ -4,7 +4,7 @@ use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink, IdleUnit,
+    AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink, IdleUnit,
     MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
     TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
     UnloadCommandRequested,
@@ -50,9 +50,9 @@ use production::{close_production_options, refresh_buildable_sites};
 use visuals::{
     CommittedWalk, DestinationRefusals, SelectionMarks, animate_attack_target_reticle,
     animate_refusal_marks, fade_the_unit_left_behind, follow_committed_walk, hide_the_walked_route,
-    show_refused_destinations, sync_attack_target_highlights, sync_attack_target_reticle,
-    sync_buildable_site_highlight, sync_destination_ghost, sync_drop_aim_ghost,
-    sync_drop_target_highlights, sync_move_range_highlights, sync_proposed_path_arrows,
+    show_refused_destinations, sync_attack_target_reticle, sync_buildable_site_highlight,
+    sync_destination_ghost, sync_drop_aim_ghost, sync_move_range_highlights,
+    sync_proposed_path_arrows,
 };
 
 pub(crate) use live::{
@@ -61,8 +61,8 @@ pub(crate) use live::{
 pub(crate) use pointer::handle_play_pointer_gestures;
 pub use production::BuildableSites;
 pub use visuals::{
-    AttackTargetHighlight, AttackTargetReticle, BuildableSiteHighlight, DestinationGhost,
-    DropAimGhost, DropTargetHighlight, MoveRangeHighlight, ProposedPathArrow, RefusalMark,
+    AttackTargetReticle, BuildableSiteHighlight, DestinationGhost, DropAimGhost,
+    MoveRangeHighlight, ProposedPathArrow, RefusalMark,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,13 +200,10 @@ pub(crate) struct ReturningTransport(Option<Entity>);
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanUnload;
 
-/// The exchange presentation was last told about, so an unchanged aim is not
+/// The exchanges presentation was last told about, so unchanged ones are not
 /// re-sent every frame.
-///
-/// The firing unit is kept beside the forecast because the two can move apart:
-/// a different unit can offer the same exchange, and the readout names the unit.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct EmittedAttackPreview(Option<AttackAim>);
+pub(crate) struct EmittedAttackPreview(AttackPreviewChanged);
 
 /// Take back an exchange the page was told of as the board is left, telling
 /// it so.
@@ -214,10 +211,10 @@ fn withdraw_attack_preview(
     mut preview: ResMut<EmittedAttackPreview>,
     sink: Option<Res<EventSink<AttackPreviewChanged>>>,
 ) {
-    if preview.0.take().is_some()
+    if std::mem::take(&mut preview.0) != AttackPreviewChanged::default()
         && let Some(sink) = sink
     {
-        sink.emit(AttackPreviewChanged { aim: None });
+        sink.emit(AttackPreviewChanged::default());
     }
 }
 
@@ -1083,6 +1080,14 @@ pub struct UnitActionChosen {
     pub index: usize,
 }
 
+/// A target named off the board, on the list of those in reach: aimed at, or
+/// fired on.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetNamed {
+    pub target: Pos,
+    pub fires: bool,
+}
+
 /// The destination menu was dismissed, and how.
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitActionDismissed(pub Dismissal);
@@ -1246,6 +1251,7 @@ impl Plugin for PlayPlugin {
             .init_board_resource::<review::PendingReviewTransition>()
             .init_resource::<review::ReviewSteps>()
             .add_message::<UnitActionChosen>()
+            .add_message::<TargetNamed>()
             .add_message::<crate::features::input::InspectTile>()
             .add_message::<UnitActionDismissed>()
             .add_message::<UnitActionHighlighted>()
@@ -1346,7 +1352,11 @@ impl Plugin for PlayPlugin {
                     // After the camera pans with the drag this releases, and
                     // before it takes focus requests, so one lands in the
                     // frame it is made.
-                    (handle_play_pointer_gestures, pointer::frame_when_hand_free)
+                    (
+                        handle_play_pointer_gestures,
+                        pointer::answer_named_target,
+                        pointer::frame_when_hand_free,
+                    )
                         .chain()
                         .after(CameraSystems::Input)
                         .before(CameraSystems::Focus),
@@ -1378,12 +1388,7 @@ impl Plugin for PlayPlugin {
                         .chain(),
                     (relight_drop_targets, (emit_drop_state, frame_drop_targets)).chain(),
                     (emit_attack_preview, name_tiles_kept_clear_of_orders),
-                    (
-                        sync_move_range_highlights,
-                        sync_buildable_site_highlight,
-                        sync_attack_target_highlights,
-                        sync_drop_target_highlights,
-                    ),
+                    (sync_move_range_highlights, sync_buildable_site_highlight),
                     (
                         follow_committed_walk,
                         (
@@ -1393,8 +1398,7 @@ impl Plugin for PlayPlugin {
                         ),
                     )
                         .chain(),
-                    sync_proposed_path_arrows
-                        .run_if(resource_exists::<crate::visuals::UiAtlasResource>),
+                    sync_proposed_path_arrows,
                     (
                         sync_attack_target_reticle
                             .run_if(resource_exists::<crate::visuals::UiAtlasResource>),

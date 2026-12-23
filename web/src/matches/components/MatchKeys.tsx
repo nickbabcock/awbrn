@@ -133,9 +133,10 @@ const styles = stylex.create({
   go: {
     flexShrink: 0,
     inlineSize: "100%",
+    paddingInline: "6px",
     minBlockSize: { default: "52px", [flankSize.wide]: "62px" },
     fontSize: { default: "19px", [flankSize.wide]: "24px", [flankSize.side]: "17px" },
-    fontStretch: "112%",
+    fontStretch: { default: "112%", "@container flank (width < 230px)": "100%" },
     fontWeight: 850,
   },
 });

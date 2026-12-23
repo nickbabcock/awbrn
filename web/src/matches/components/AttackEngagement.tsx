@@ -66,8 +66,6 @@ export function AttackEngagement({
   // what the player can count on.
   const isBound = forecast.healthHidden;
   const loss = counterLoss(forecast);
-  // The phone dock's word for a loss, in the figure's place.
-  const lossWord = !isProminent || loss === null ? null : loss === "lost" ? "Fatal" : "Fatal?";
 
   return (
     <HStack as="span" xstyle={styles.engagement}>
@@ -97,7 +95,6 @@ export function AttackEngagement({
           xstyle={[
             styles.exchangeValue,
             isProminent && styles.exchangeValueProminent,
-            styles.dealValue,
             isBound && styles.boundValue,
           ]}
         >
@@ -132,15 +129,8 @@ export function AttackEngagement({
           >
             {forecast.counterFirst ? "Take 1st" : "Take"}
           </Text>
-          {/* A reply that can finish this unit says so in words, beside the
-              figure it reads in the danger color: the figure alone is a share
-              of a health the row does not show. The words name the unit, so
-              they cannot be read as the share of it that goes. The phone
-              dock has no width for them beside the figure, nor for a mark,
-              where the target's kind must stay whole: it says it in the
-              figure's place, in a word that is no share of anything, and the
-              aim a finger takes on the target shows the figure with the
-              words. */}
+          {/* A reply that can finish this unit says so in words: the figure
+              alone is a share of a health the row does not show. */}
           {loss !== null && !isProminent ? (
             <Text color="inherit" type="inherit" xstyle={[styles.exchangeLabel, styles.lossTag]}>
               {loss === "lost" ? "Loses unit" : "May lose unit"}
@@ -152,19 +142,17 @@ export function AttackEngagement({
             xstyle={[
               styles.exchangeValue,
               isProminent && styles.exchangeValueProminent,
-              isBound && lossWord === null && styles.boundValue,
-              loss !== null && styles.lossValue,
+              isBound && styles.boundValue,
             ]}
           >
-            {lossWord ??
-              (isBound ? (
-                <>
-                  <Bound kind="max" />
-                  {shownBound(forecast.counter.high)}%
-                </>
-              ) : (
-                formatBracket(forecast.counter)
-              ))}
+            {isBound ? (
+              <>
+                <Bound kind="max" />
+                {shownBound(forecast.counter.high)}%
+              </>
+            ) : (
+              formatBracket(forecast.counter)
+            )}
           </Text>
         </HStack>
       ) : null}
@@ -322,18 +310,9 @@ const styles = stylex.create({
     strokeLinejoin: "round",
     strokeWidth: 1.6,
   },
-  // The reply's warning: the label's face, in the danger color, set
-  // against the label rather than the figure.
+  // Set against the label rather than the figure.
   lossTag: {
     inlineSize: "auto",
-    color: awbrnVars.danger,
-  },
-  lossValue: {
-    color: awbrnVars.danger,
-  },
-  // What the strike deals reads green: the good half of the exchange.
-  dealValue: {
-    color: awbrnVars.ok,
   },
   // The one target with no sprite to stand for it.
   tileName: {

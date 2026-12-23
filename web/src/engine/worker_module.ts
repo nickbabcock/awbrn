@@ -107,6 +107,8 @@ export interface GameInstance {
   ) => Promise<void>;
   setPlayerDisplayFaction: (playerId: number, factionId: number | null) => Promise<void>;
   chooseUnitAction: (index: number) => Promise<void>;
+  /** Take the selected unit's aim at a target in reach, or fire on it. */
+  nameTarget: (target: Tile, fires: boolean) => Promise<void>;
   /**
    * Let go of the orders. Settles true when the engine kept them open: the
    * page may show again orders it put away at once.

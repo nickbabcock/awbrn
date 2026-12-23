@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
-import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow, UnitReachLines } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
 import {
@@ -111,7 +111,8 @@ import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { useLeaving } from "#/matches/components/useLeaving.ts";
 import { pickFlanks } from "#/matches/components/flanks.ts";
 import { MatchMenu } from "#/matches/components/MatchMenu.tsx";
-import { AttackPreview, DockedAttackPreview } from "#/matches/components/AttackPreview.tsx";
+import { aimedAttack, isHeldAim } from "#/matches/components/attack_forecast.ts";
+import { BoardForecast, InReach, PhoneTargets } from "#/matches/components/AttackForecast.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { useBoardCover } from "#/matches/components/useBoardCover.ts";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
@@ -177,7 +178,7 @@ import {
   isEndTurnAskSettled,
 } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import type { Dismissal, UnitKind } from "#/wasm/awbrn_wasm.js";
+import type { Dismissal, Tile, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
@@ -520,6 +521,19 @@ export function MatchActivePage({
   // controls for reading one either; nor does a match a signed-out viewer
   // cannot open. The keys read the reading and the outline themselves.
   const isReviewOffered = spectatorFogActive !== true && !isSignedOut;
+  const winners = useMemo(
+    () =>
+      (matchResults?.seats ?? []).flatMap(({ outcome, slotIndex }) =>
+        outcome === "win" ? [slotIndex] : [],
+      ),
+    [matchResults],
+  );
+  // Read again, the match comes back finished, and this page gives way to
+  // the one that replays it.
+  const watchReplay = () => {
+    matchSession.setResultOpen(false);
+    void queryClient.invalidateQueries({ queryKey: matchKeys.detail(matchId, joinSlug) });
+  };
   return (
     <>
       {/* A reading of the past says each step as the replay does; out of a
@@ -554,7 +568,9 @@ export function MatchActivePage({
         reviewReturns={reviewReturns}
         tapGuard={tapGuard}
         onResign={handleResign}
+        onWatchReplay={watchReplay}
         result={matchResults ? matchHeadline(matchResults.seats, ownSlot) : null}
+        winners={winners}
         onDismissMatchError={() => matchSession.dismissMatchError()}
         onReturnToLive={() => matchSession.returnToLive()}
         reconnect={reconnect}
@@ -598,12 +614,7 @@ export function MatchActivePage({
           isRated={match.pool !== null && match.void === null}
           matchId={matchId}
           onOpenChange={(isOpen) => matchSession.setResultOpen(isOpen)}
-          onWatchReplay={() => {
-            matchSession.setResultOpen(false);
-            void queryClient.invalidateQueries({
-              queryKey: matchKeys.detail(matchId, joinSlug),
-            });
-          }}
+          onWatchReplay={watchReplay}
           results={matchResults}
           viewerSlotIndex={ownSlot}
         />
@@ -778,8 +789,17 @@ const SessionTurnLog = memo(function SessionTurnLog({
   matchSession: MatchSession;
   viewer: Viewer;
 }) {
-  const boundaries = useSession(matchSession, sessionTurnLog);
-  const at = useSession(matchSession, currentIndex);
+  const told = useSession(matchSession, sessionTurnLog);
+  const position = useSession(matchSession, currentIndex);
+  const isRead = useSession(matchSession, (state) => isReading(state.review));
+  // Live, a line waits for the board to have drawn its action: the host says
+  // a whole turn at once, and the log would give away what is still to come.
+  const drawn = useGameStore((state) => state.turnReadiness?.action);
+  const at = isRead || position === null ? position : Math.min(position, drawn ?? position);
+  const boundaries = useMemo(
+    () => (told === null || at === null || isRead ? told : told.slice(0, at + 1)),
+    [at, isRead, told],
+  );
   // A row waits only for a connection and a board, as a step is newest wins.
   const isDisabled = useSession(matchSession, isReviewOffline);
   const skipSlot = useSession(matchSession, passedOverSlot);
@@ -885,6 +905,7 @@ function ActiveMatchScreen({
   onResign,
   onDismissMatchError,
   onReturnToLive,
+  onWatchReplay,
   reconnect,
   reviewError,
   runner,
@@ -895,6 +916,7 @@ function ActiveMatchScreen({
   viewerArmy,
   viewerSlotIndex,
   views,
+  winners,
 }: {
   activatingPower: ActivatablePowerLevel | undefined;
   activePlayerSlot: number | null;
@@ -935,6 +957,7 @@ function ActiveMatchScreen({
   onResign: () => void;
   /** Leave a reading of the past that failed, back to the match as it stands. */
   onReturnToLive: () => void;
+  onWatchReplay: () => void;
   /** Clear a refused order's notice once the board is back where it was. */
   onDismissMatchError: () => void;
   reconnect: () => void;
@@ -948,6 +971,8 @@ function ActiveMatchScreen({
   viewerArmy: MatchArmy | null;
   viewerSlotIndex: number | null | undefined;
   views: ArmyView[];
+  /** The seats that won, once the match is over. */
+  winners: readonly number[];
 }) {
   const {
     canvasContainerRef,
@@ -965,9 +990,22 @@ function ActiveMatchScreen({
   // The phone's orders cover the board's foot while they stand; the engine
   // keeps the unit's tile above them.
   const coverBoard = useBoardCover(runner);
+  // The targets in reach rise over the board's foot too, and the keys there
+  // stand above them.
+  const [targetsRise, setTargetsRise] = useState(0);
+  const coverByTargets = useCallback(
+    (top: number | null) => {
+      const foot = canvasContainerRef.current?.getBoundingClientRect().bottom;
+      setTargetsRise(top === null || foot === undefined ? 0 : Math.max(0, foot - top));
+      coverBoard(top);
+    },
+    [canvasContainerRef, coverBoard],
+  );
   const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
   const productionOptions = useGameStore((state) => state.productionOptions);
   const unitActions = useGameStore((state) => state.unitActions);
+  const attackPreview = useGameStore((state) => state.attackPreview);
+  const aim = aimedAttack(attackPreview);
   const inspectedUnit = useGameStore((state) => state.inspectedUnit);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameActions().setProductionOptions;
@@ -1202,7 +1240,8 @@ function ActiveMatchScreen({
   useEffect(() => {
     if (armedPower !== null) goKeyRef.current?.focus();
   }, [armedPower]);
-  const hasOrders = unitActions !== null;
+  // An aim held by a press is put by the forecast and Fire, not by a menu.
+  const hasOrders = unitActions !== null && !isHeldAim(unitActions.options, aim);
   const hasBuild = productionOptions !== null && productionSite !== undefined;
   const isSelecting = inspectedUnit !== null && isViewerTurn && !isReviewing;
 
@@ -1425,13 +1464,44 @@ function ActiveMatchScreen({
         ? "Reconnecting to the match"
         : null);
 
+  /** Take aim at a target in reach, as a press on it does; Enter then fires. */
+  const nameTarget = (target: Tile, fires = false) => {
+    void runner.nameTarget(target, fires).catch((error: unknown) => {
+      console.error("Error naming a target:", error);
+    });
+    focus();
+  };
+  const viewerGain = aim?.charge?.attacker;
+  /** What the aimed attack gives an army: the one that fires, or the target's. */
+  const gainOf = (view: ArmyView | null) => {
+    if (view === null || aim?.charge === undefined) return undefined;
+    if (view.isViewer) return viewerGain;
+    const target = aim.forecast.target;
+    return target.type === "unit" && target.factionCode === view.army.entry.actualFactionCode
+      ? aim.charge.target
+      : undefined;
+  };
+
+  const isOver = result !== null && !isReviewing;
+  // A finished match lights who won it, not whose turn it was.
+  const isLit = (view: ArmyView) =>
+    isOver ? winners.includes(view.army.entry.playerId) : view.army.isActive;
   const readMover = views.find((view) => view.army.isActive)?.army.entry.playerId ?? null;
-  const flanks = pickFlanks(views, isReviewing ? readMover : activePlayerSlot);
+  const flanks = pickFlanks(
+    views,
+    isReviewing
+      ? readMover
+      : isOver
+        ? (winners.find((slot) => slot !== viewerSlotIndex) ?? activePlayerSlot)
+        : activePlayerSlot,
+  );
   const viewerTeam = teamFromId(viewerEntry?.team);
   /** What heads an army's side: only the one on the move, or the moment being read. */
   const sayFor = (view: ArmyView): string | null => {
-    if (result !== null || isReviewing) {
-      return view === flanks.near ? (isReviewing ? "Review" : result) : null;
+    if (isReviewing) return view === flanks.near ? "Review" : null;
+    if (isOver) {
+      if (isLit(view)) return view.isViewer && !isHotseat ? "You won" : "Won";
+      return winners.length === 0 && view === flanks.near ? result : null;
     }
     if (!view.army.isActive) return null;
     if (!isPlayer || isHotseat) return "To move";
@@ -1448,12 +1518,23 @@ function ActiveMatchScreen({
   const goKey =
     armedPower !== null ? (
       <GoKey
+        hint="Enter"
         isBusy={activatingPower !== undefined}
         key="go"
         label="Use power"
         onPress={spendPower}
         ref={goKeyRef}
       />
+    ) : aim !== null ? (
+      <GoKey
+        hint="Enter"
+        key="fire"
+        label="Fire"
+        onPress={() => nameTarget(aim.target, true)}
+        ref={goKeyRef}
+      />
+    ) : isOver ? (
+      <GoKey key="go" label="Watch replay" onPress={onWatchReplay} ref={goKeyRef} />
     ) : idle.length > 0 ? (
       <GoKey
         hint="E"
@@ -1472,6 +1553,7 @@ function ActiveMatchScreen({
       factionCode={factionCode}
       isDisabled={isEndTurnDisabled}
       isLoading={isEndingTurn}
+      isQuiet={aim !== null}
       isSpent={isTurnSpent && isViewerTurn}
       onPress={onEndTurn}
       readiness={isEndTurnDisabled ? undefined : turnReadiness}
@@ -1500,8 +1582,10 @@ function ActiveMatchScreen({
           {isSeatPlaying ? endTurnKey("flank") : null}
         </>
       }
+      gain={gainOf(flanks.near)}
       head={<PlaceHead back={back} day={headingDay} place={mapName ?? match.name} />}
-      isTimed
+      isLit={flanks.near ? isLit(flanks.near) : undefined}
+      isTimed={!isOver}
       onOpen={openArmySheet}
       power={
         viewerPowers.length > 0
@@ -1513,8 +1597,17 @@ function ActiveMatchScreen({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
-      {isPhone ? null : <DockedAttackPreview />}
-      <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
+      {isPhone || attackPreview !== null ? null : <UnitReachLines />}
+      {isPhone || attackPreview === null ? (
+        <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
+      ) : (
+        <InReach
+          entry={viewerEntry}
+          onAim={nameTarget}
+          ownerOf={ownerOfFaction}
+          preview={attackPreview}
+        />
+      )}
     </ArmySide>
   );
   const far = (
@@ -1560,7 +1653,9 @@ function ActiveMatchScreen({
           </HStack>
         </>
       }
-      isTimed
+      gain={gainOf(flanks.far)}
+      isLit={flanks.far ? isLit(flanks.far) : undefined}
+      isTimed={!isOver}
       onOpen={openArmySheet}
       say={flanks.far ? sayFor(flanks.far) : null}
       side="far"
@@ -1575,10 +1670,18 @@ function ActiveMatchScreen({
     </ArmySide>
   );
 
+  const latest = useSession(matchSession, (state) =>
+    state.outline === null ? null : state.outline.length - 1,
+  );
+  const drawn = useGameStore((state) => state.turnReadiness?.action);
+  // The board is still drawing what the match has already played.
+  const isMoving = latest !== null && drawn !== undefined && drawn < latest;
   const dockMain =
     goKey ??
     (isOwed || mover === null || result !== null ? null : (
-      <WaitCell>{callName(mover, armies)} to move</WaitCell>
+      <WaitCell>
+        {callName(mover, armies)} {isMoving ? "is moving" : "to move"}
+      </WaitCell>
     ));
   const dockMiddle =
     armedPower !== null ? (
@@ -1614,6 +1717,16 @@ function ActiveMatchScreen({
       <PhoneDock factionCode={viewerEntry ? factionCode : null}>
         {armedPower !== null && viewerEntry && mode !== "side" ? (
           <ArmedPower entry={viewerEntry} level={armedPower} />
+        ) : null}
+        {attackPreview !== null && !hasOrders && !isReviewing && armedPower === null ? (
+          <PhoneTargets
+            entry={viewerEntry}
+            onAim={nameTarget}
+            // Held sideways the dock is beside the board, and covers none of it.
+            onCover={mode === "side" ? undefined : coverByTargets}
+            ownerOf={ownerOfFaction}
+            preview={attackPreview}
+          />
         ) : null}
         <DockRow guard={tapGuard} onEndTurnAsk={onEndTurnAsk} returns={reviewReturns}>
           {connection === "signedOut" ? (
@@ -1660,6 +1773,7 @@ function ActiveMatchScreen({
             back={back}
             day={headingDay}
             isReady={hasBoardView && !hasOrders}
+            lift={targetsRise}
             onMenu={() => setIsMatchMenuOpen(true)}
             onTile={() => setIsTileSheetOpen(true)}
             runner={runner}
@@ -1681,7 +1795,9 @@ function ActiveMatchScreen({
         mode={mode}
         near={near}
         orders={isPhone ? ordersMenu : null}
-        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} />}
+        scoreline={
+          <Scoreline flanks={flanks} isLit={isLit} onOpen={openArmySheet} viewerTeam={viewerTeam} />
+        }
         surfaceRef={surfaceRef}
         table={
           <BoardTable
@@ -1694,9 +1810,8 @@ function ActiveMatchScreen({
               <>
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
-                {/* A phone has no side to give the forecast, so it stands
-                    beside the target. The orders give their own. */}
-                {isPhone ? <AttackPreview surfaceRef={canvasContainerRef} /> : null}
+                {/* A phone says it all over its dock. */}
+                {isPhone ? null : <BoardForecast entry={viewerEntry} />}
               </>
             }
             tableRef={tableRef}

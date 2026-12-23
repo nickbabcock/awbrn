@@ -426,8 +426,8 @@ mod tests {
     use super::*;
     use crate::core::view::ViewTransform;
     use crate::features::event_bus::{
-        DestinationRefused, Dismissal, ProductionOptionsChanged, RefusalReason, UnitActionsChanged,
-        UnloadCommandRequested,
+        DestinationRefused, Dismissal, MoveCommandRequested, PostMoveAction,
+        ProductionOptionsChanged, RefusalReason, UnitActionsChanged, UnloadCommandRequested,
     };
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
@@ -1061,6 +1061,71 @@ mod tests {
             PlayUiPhase::UnitSelected,
             "escape steps back one stage, as it does for a pointer"
         );
+    }
+
+    /// A tank two tiles from an infantry, on a board that takes orders.
+    fn tank_and_target() -> (App, Pos, Arc<Mutex<Vec<MoveCommandRequested>>>) {
+        let mut app = friendly_board(5, 1);
+        app.init_resource::<crate::features::input::KeyboardCursor>();
+        capture::<UnitActionsChanged>(&mut app);
+        let sent = capture::<MoveCommandRequested>(&mut app);
+        let target = Pos::new(3, 0);
+        for (at, unit, faction) in [
+            (
+                Pos::new(1, 0),
+                awbrn_types::Unit::Tank,
+                PlayerFaction::OrangeStar,
+            ),
+            (target, awbrn_types::Unit::Infantry, PlayerFaction::BlueMoon),
+        ] {
+            spawn_unit(&mut app, at, unit, faction, true, Some(99));
+        }
+        click_tile(&mut app, Pos::new(1, 0));
+        (app, target, sent)
+    }
+
+    fn fired_on(sent: &Arc<Mutex<Vec<MoveCommandRequested>>>) -> Vec<Pos> {
+        let sent = sent.lock().unwrap();
+        (sent.iter())
+            .map(|order| match order.action {
+                PostMoveAction::Attack { target } => Pos::from(target),
+                ref other => panic!("an attack, not {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The arrows aim, and Enter on the target they aimed at fires.
+    #[test]
+    fn enter_fires_on_the_target_the_arrows_aimed_at() {
+        let (mut app, target, sent) = tank_and_target();
+        app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(2, 0));
+        app.update();
+        press_key(&mut app, KeyCode::ArrowRight);
+        assert!(fired_on(&sent).is_empty(), "aiming fires nothing");
+        press_key(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!(fired_on(&sent), [target]);
+    }
+
+    /// A target named on the list is aimed at and held, and fired on when it
+    /// is named to be.
+    #[test]
+    fn a_target_named_off_the_board_is_held_then_fired_on() {
+        let (mut app, target, sent) = tank_and_target();
+        let name = |app: &mut App, target, fires| {
+            app.world_mut()
+                .write_message(crate::modes::play::TargetNamed { target, fires });
+            app.update();
+            app.update();
+        };
+        name(&mut app, Pos::new(4, 0), true);
+        assert!(fired_on(&sent).is_empty(), "no target stands there");
+        name(&mut app, target, false);
+        let pending = app.world().resource::<PendingMoveDestination>().0.clone();
+        assert_eq!(pending.unwrap().attack_intent, Some(target));
+        assert!(fired_on(&sent).is_empty());
+        name(&mut app, target, true);
+        assert_eq!(fired_on(&sent), [target]);
     }
 
     /// Enter past the unit's reach keeps it in hand and says why it will not

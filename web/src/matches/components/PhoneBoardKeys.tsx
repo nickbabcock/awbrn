@@ -19,6 +19,7 @@ export function PhoneBoardKeys({
   back,
   day,
   isReady,
+  lift = 0,
   onMenu,
   onTile,
   runner,
@@ -28,6 +29,8 @@ export function PhoneBoardKeys({
   day: number | null;
   /** The board is up, so there is a tile to read and a map to open. */
   isReady: boolean;
+  /** How far the board's foot is covered, in pixels: the map key stands above that, alone. */
+  lift?: number;
   onMenu: () => void;
   onTile: () => void;
   runner: GameRunner;
@@ -47,13 +50,15 @@ export function PhoneBoardKeys({
         xstyle={[matchKeyStyles.floating, styles.corner, styles.menu]}
       />
       {isReady ? (
-        <HStack align="center" gap={2} xstyle={[styles.corner, styles.foot]}>
-          <HStack align="center" gap={2} xstyle={styles.tile}>
-            <FirstTouchHint>
-              <TileLine onOpen={onTile} />
-            </FirstTouchHint>
-            {tileKeys}
-          </HStack>
+        <HStack align="center" gap={2} xstyle={[styles.corner, styles.foot, styles.lift(lift)]}>
+          {lift > 0 ? null : (
+            <HStack align="center" gap={2} xstyle={styles.tile}>
+              <FirstTouchHint>
+                <TileLine onOpen={onTile} />
+              </FirstTouchHint>
+              {tileKeys}
+            </HStack>
+          )}
           <WholeMapKey runner={runner} xstyle={matchKeyStyles.floating} />
         </HStack>
       ) : null}
@@ -91,10 +96,12 @@ const styles = stylex.create({
     insetInlineEnd: EDGE,
   },
   // Its own room takes no press: a finger between the keys pans the board.
+  lift: (pixels: number) => ({
+    insetBlockEnd: `calc(${EDGE} + ${pixels}px)`,
+  }),
   foot: {
-    insetBlockEnd: EDGE,
     insetInline: EDGE,
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     pointerEvents: "none",
   },
   tile: {

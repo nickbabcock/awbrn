@@ -18,7 +18,7 @@ import { EngineFailedNotice, ReplayFailedNotice } from "#/components/FailureNoti
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { useReplayKeys } from "./replay_keys.ts";
-import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow, UnitReachLines } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
@@ -331,6 +331,7 @@ export function ReplayScreen({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
+      {isPhone ? null : <UnitReachLines />}
       {viewpoint ? (
         <section aria-label="Viewpoint" {...stylex.props(styles.viewpoint)}>
           {viewpoint}
@@ -465,7 +466,7 @@ export function ReplayScreen({
         label={title}
         mode={mode}
         near={near}
-        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} />}
+        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} viewerTeam={viewerTeam} />}
         surfaceRef={surfaceRef}
         table={
           <BoardTable
@@ -549,6 +550,7 @@ const styles = stylex.create({
   },
   viewpoint: {
     display: { default: "grid", [flankSize.side]: "none" },
+    gridTemplateColumns: "minmax(0, 1fr)",
     gap: spacingVars["--spacing-1"],
   },
   viewingAs: {

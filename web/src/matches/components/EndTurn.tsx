@@ -86,6 +86,7 @@ export function EndTurnKey({
   factionCode,
   isDisabled,
   isLoading,
+  isQuiet = false,
   isSpent,
   onPress,
   readiness,
@@ -95,6 +96,8 @@ export function EndTurnKey({
   factionCode: string;
   isDisabled: boolean;
   isLoading: boolean;
+  /** Another key has the player's eye, such as Fire: this one steps back. */
+  isQuiet?: boolean;
   isSpent: boolean;
   onPress: () => void;
   readiness: TurnReadinessChanged | undefined;
@@ -126,6 +129,7 @@ export function EndTurnKey({
           factionColorVar(factionCode, "soft"),
           factionColorVar(factionCode, "text"),
         ),
+        isQuiet && styles.keyQuiet,
         isLit && styles.keyLit,
         isDisabled && styles.keyOff,
         isDock && styles.keyDock,
@@ -365,6 +369,11 @@ const styles = stylex.create({
     color: awbrnVars.ink900,
   },
   // Not yours to press: flat in the ground.
+  keyQuiet: {
+    borderColor: "transparent",
+    backgroundColor: "rgb(0 0 0 / 0.28)",
+    boxShadow: "none",
+  },
   keyOff: {
     paddingBlock: 0,
     borderColor: "transparent",
