@@ -5,13 +5,15 @@
     "kind": "planner",
     "identifier": "planner-v9",
     "configuration": "v9",
-    "fog_memory": false
+    "fog_memory": false,
+    "silos": false
   },
   "baseline": {
     "kind": "planner",
     "identifier": "planner-v9-uncapped",
     "configuration": "v9",
     "fog_memory": false,
+    "silos": false,
     "turn_work": 0
   },
   "map_manifest": "../global-league-pool/manifest.json",

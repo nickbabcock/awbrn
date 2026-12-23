@@ -58,6 +58,9 @@ pub enum AgentSpec {
         /// one turn when `rebuild_agent_each_turn` is on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fog_memory: Option<bool>,
+        /// Whether the planner fires missile silos.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silos: Option<bool>,
         /// Greedy weights that replace those of the seed policy, by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         baseline_weights: Option<serde_json::Map<String, serde_json::Value>>,
@@ -351,6 +354,7 @@ impl AgentSpec {
                 seed_margin,
                 hard_reply_top,
                 fog_memory,
+                silos,
                 baseline_weights,
             } => {
                 if identifier.is_empty() {
@@ -403,6 +407,9 @@ impl AgentSpec {
                 }
                 if let Some(value) = fog_memory {
                     config.fog_memory = *value;
+                }
+                if let Some(value) = silos {
+                    config.silos = *value;
                 }
                 if let Some(overrides) = baseline_weights {
                     let mut weights = serde_json::to_value(config.baseline.weights)
@@ -477,16 +484,16 @@ mod tests {
     /// were measured as `5f66d922728e7e26`, before `Weights::move2` was
     /// written as a bool. The play is the same. The runs of planner-v8-move
     /// and planner-v9 had no work threshold, so their plans turn it off. The
-    /// runs of planner-v9 came before its fog memory.
+    /// runs of planner-v9 came before its fog memory and its silos.
     #[test]
     fn the_measured_planner_identities_do_not_change() {
-        for (name, identifier, fog_memory, expected) in [
-            ("v8-move", "planner-v8-move", None, "1f73cd6c8ac1256e"),
-            ("v9", "planner-v9", Some(false), "fd82040264ce99bd"),
+        for (name, identifier, expected) in [
+            ("v8-move", "planner-v8-move", "1f73cd6c8ac1256e"),
+            ("v9", "planner-v9", "fd82040264ce99bd"),
         ] {
             let spec: AgentSpec = serde_json::from_value(serde_json::json!({
                 "kind": "planner", "identifier": identifier, "configuration": name,
-                "turn_work": 0, "fog_memory": fog_memory
+                "turn_work": 0, "fog_memory": false, "silos": false
             }))
             .unwrap();
             let factory = spec.materialize().unwrap();
