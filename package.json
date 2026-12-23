@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate:web-key-codes": "node scripts/generate-web-key-codes.ts",
     "format": "oxfmt web spec/fixtures spec/schema spec/rulesets",
     "format:check": "oxfmt --check web spec/fixtures spec/schema spec/rulesets",
     "lint": "oxlint",

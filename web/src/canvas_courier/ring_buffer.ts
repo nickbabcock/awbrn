@@ -1,5 +1,5 @@
-import { encodeWebKeyCode } from "./key_codes.generated";
-import type { WebKeyCode } from "./key_codes.generated";
+import type { BoardKey } from "#/wasm/awbrn_wasm.js";
+import { BOARD_KEYS } from "./board_keys";
 
 const SHARED_CANVAS_HEADER_BYTES = 64;
 const SHARED_CANVAS_SLOT_BYTES = 32;
@@ -96,7 +96,7 @@ interface SharedCanvasKeyboardEvent {
   modifiers: number;
   repeat: boolean;
   location: number;
-  keyCode: WebKeyCode;
+  key: BoardKey;
   timestamp: number;
 }
 
@@ -227,17 +227,20 @@ export class SharedCanvasInputWriter {
     this.view = new DataView(this.config.buffer);
   }
 
+  /** A key the board does not read is not sent. */
   enqueueKeyboard(event: KeyboardEvent) {
+    const key = BOARD_KEYS.indexOf(event.code as BoardKey);
+    if (key < 0) return;
+
     const modifiers = encodeModifierBits(event);
     const metadata = (event.location & 0b11) | (event.repeat ? 1 << 2 : 0);
-    const keyCode = encodeWebKeyCode(event.code);
 
     this.enqueue({
       type: SharedCanvasEventType.Keyboard,
       action: event.type === "keydown" ? SharedCanvasEventAction.Down : SharedCanvasEventAction.Up,
       modifiers,
       metadata,
-      dataA: keyCode,
+      dataA: key,
       dataB: 0,
       timestamp: event.timeStamp,
       detail: 0,
@@ -455,7 +458,7 @@ export class SharedCanvasInputReader {
           modifiers,
           repeat: (metadata & (1 << 2)) !== 0,
           location: metadata & 0b11,
-          keyCode: dataA as WebKeyCode,
+          key: BOARD_KEYS[dataA]!,
           timestamp,
         };
       case SharedCanvasEventType.Pointer: {

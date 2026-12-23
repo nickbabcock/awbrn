@@ -4,6 +4,7 @@ import {
   SharedCanvasEventType,
   SharedCanvasInputReader,
   SharedCanvasInputWriter,
+  SharedCanvasModifierBits,
   SharedCanvasPointerKind,
 } from "./ring_buffer";
 import type { SharedCanvasDecodedEvent, SharedCanvasInputConfig } from "./ring_buffer";
@@ -55,6 +56,36 @@ describe("SharedCanvasInputWriter", () => {
         action: SharedCanvasEventAction.Blur,
         timestamp: 4,
       },
+    ]);
+  });
+
+  it("carries a key by where it is on the keyboard, and only a key the board reads", () => {
+    const config = createTestConfig(8);
+    const writer = new SharedCanvasInputWriter(config);
+    const reader = new SharedCanvasInputReader(config);
+    const drained: unknown[] = [];
+
+    for (const init of [
+      { code: "Equal", key: "+", shiftKey: true },
+      { code: "KeyZ", key: "y", ctrlKey: true }, // A German layout.
+      { code: "KeyF", key: "f" },
+      { code: "ShiftRight", key: "Shift", location: 2 },
+    ]) {
+      writer.enqueueKeyboard({
+        type: "keydown",
+        repeat: false,
+        ...init,
+      } as unknown as KeyboardEvent);
+    }
+
+    reader.drain((event) => {
+      if (event.type === SharedCanvasEventType.Keyboard) drained.push([event.key, event.modifiers]);
+    });
+
+    expect(drained).toEqual([
+      ["Equal", SharedCanvasModifierBits.Shift],
+      ["KeyZ", SharedCanvasModifierBits.Ctrl],
+      ["ShiftRight", 0],
     ]);
   });
 
