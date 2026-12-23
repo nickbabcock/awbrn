@@ -54,6 +54,7 @@ export default defineProject(async () => {
       exclude: [
         "src/canvas_courier/ring_buffer.test.ts",
         "src/canvas_courier/host.test.ts",
+        "src/engine/game_runner.test.ts",
         "src/engine/render/**/*.test.ts",
         "src/engine/seated_small_map_image.test.ts",
         "src/engine/worker_module.test.ts",

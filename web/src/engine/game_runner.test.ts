@@ -165,6 +165,22 @@ describe("a GameRunner whose engine fails", () => {
     expect(runner.engineFailure).toBe(failure);
     runner.dispose();
   });
+
+  it("says so when the worker's script does not load", () => {
+    probes(true);
+    const worker = Object.assign(new EventTarget(), { postMessage: vi.fn(), terminate: vi.fn() });
+    vi.stubGlobal(
+      "Worker",
+      vi.fn(function () {
+        return worker;
+      }),
+    );
+    const runner = new GameRunner();
+    void runner.readMovePlanner(new Uint8Array());
+    worker.dispatchEvent(new Event("error"));
+    expect(runner.engineFailure).toBe("unstarted");
+    runner.dispose();
+  });
 });
 
 describe("a disposed GameRunner", () => {
