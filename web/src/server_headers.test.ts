@@ -68,6 +68,14 @@ describe("the worker entry", () => {
     expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
   });
 
+  it("gives a malformed address the site headers", async () => {
+    const response = await worker.fetch(new Request("https://awbrn.example/%ZZ"));
+
+    expect(response.status).toBe(400);
+    expect(startFetch).not.toHaveBeenCalled();
+    expectSiteHeaders(response);
+  });
+
   it("gives a refused socket the site headers", async () => {
     const response = await worker.fetch(
       new Request("https://awbrn.example/api/player/ws", { headers: { Upgrade: "websocket" } }),

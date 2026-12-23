@@ -55,9 +55,12 @@ const routes = createServerEntry({
   },
 });
 
-/** Every response the worker answers carries the site's headers. */
-export default createServerEntry({
-  async fetch(request) {
+/**
+ * Every response the worker answers carries the site's headers. This is not an
+ * entry of Start's, which would answer a malformed address itself, without them.
+ */
+export default {
+  async fetch(request: Request): Promise<Response> {
     return withSecurityHeaders(request, await routes.fetch(request));
   },
-});
+};
