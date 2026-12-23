@@ -230,9 +230,9 @@ export class GameRunner {
    */
   private opened: { ticket: number; breaks: (reason: string) => void } | null = null;
   /**
-   * The board a match page left the last match's board for as it claimed
-   * the runner. What a board before it says is the last page's, and is
-   * dropped, from the moment the page claims the runner.
+   * The empty board the last one was left for ({@link leaveBoard}), as a
+   * match page claims the runner or an archive is closed. What a board
+   * before it says is dropped from that moment.
    */
   private floor = 0;
   /**
@@ -501,15 +501,24 @@ export class GameRunner {
       this.dropUnsentBoards();
       return;
     }
+    this.leaveBoard();
+  }
+
+  /**
+   * Leave the board for none, as an archive is closed: the store is emptied,
+   * and a board still on its way is not opened. From here nothing the last
+   * board says reaches the page: the engine is told to put it away, and the
+   * page drops what it said before, even what is still on its way.
+   */
+  leaveBoard(): void {
+    if (this.disposed) return;
     useGameStore.getState().actions.reset();
     this.editorState = undefined;
-    // From here nothing the last board says reaches the page: the engine is
-    // told to put it away, and the page drops what it said before, even what
-    // is still on its way. A board left for none is never refused.
+    // A board left for none is never refused.
     const { ticket, accepted } = this.askForBoard((game, ticket) => game.leaveMatchBoard(ticket));
     this.floor = ticket;
     accepted.catch((error: unknown) => {
-      console.error("The last match's board could not be put away:", error);
+      console.error("The last board could not be put away:", error);
     });
   }
 
@@ -929,8 +938,8 @@ export class GameRunner {
   /**
    * What the worker says of its boards, in the order it happened. Once the
    * engine has taken a board, every board asked for before it has ended
-   * without opening; a batch of a board before the one a match page left
-   * the last match's for is that page's, and is dropped.
+   * without opening; a batch of a board before the one the last was left
+   * for is dropped.
    */
   private receiveBoardNews(news: BoardNews): void {
     if ("crashed" in news) {

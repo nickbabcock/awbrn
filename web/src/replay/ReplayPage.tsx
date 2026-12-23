@@ -13,7 +13,7 @@ import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
 import { EngineFailedNotice } from "#/components/FailureNotices.tsx";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { useEngineFailure, useReplayRunner } from "#/engine/runtime_context.tsx";
-import { useGameActions, useGameStore } from "#/engine/store.ts";
+import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { useBoardMap } from "#/matches/components/BoardControls.tsx";
@@ -23,7 +23,7 @@ import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { IconBack, IconUpload } from "#/ui/icons.tsx";
+import { IconBack, IconClose, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
@@ -63,12 +63,13 @@ export function ReplayPage() {
   const boardMap = useBoardMap();
   const isFogged = useGameStore((state) => state.replayFog);
   const replayViewpoint = useGameStore((state) => state.replayViewpoint);
-  const gameActions = useGameActions();
   const runner = useReplayRunner();
   const engineFailure = useEngineFailure(runner);
   const fileRef = useRef<HTMLInputElement>(null);
   const [playerNames, setPlayerNames] = useState<Record<number, string>>({});
   const [replayError, setReplayError] = useState<string | null>(null);
+  // A file that could not be read, and why.
+  const [refused, setRefused] = useState<{ name: string; reason: string } | null>(null);
   // A move planner file chosen here, which the planner can open.
   const [plannerFile, setPlannerFile] = useState<File | null>(null);
   const navigate = useNavigate();
@@ -87,10 +88,25 @@ export function ReplayPage() {
     staleTime: Infinity,
   });
 
+  function refuse(file: File, error: unknown) {
+    const reason = error instanceof Error ? error.message : "The file could not be read.";
+    setRefused({ name: file.name, reason });
+  }
+
+  function closeReplay() {
+    // What the archive still has to say is not the page's any more.
+    fileChoices.current += 1;
+    loadCount.current += 1;
+    runner.leaveBoard();
+    setReplayError(null);
+    setOutline(null);
+  }
+
   async function loadFile(file: File | null) {
     if (!file) return;
-    gameActions.setPlayerRoster(null);
+    runner.leaveBoard();
     setReplayError(null);
+    setRefused(null);
     setPlannerFile(null);
     const choice = ++fileChoices.current;
     // A file chosen while an archive loads takes the page over; the archive
@@ -104,7 +120,7 @@ export function ReplayPage() {
         isPlanner = isMovePlannerText(await file.text());
       } catch (error) {
         if (choice !== fileChoices.current) return;
-        setReplayError(error instanceof Error ? error.message : "The file could not be read.");
+        refuse(file, error);
         console.error("Error reading file:", error);
         if (fileRef.current) fileRef.current.value = "";
         return;
@@ -129,7 +145,9 @@ export function ReplayPage() {
       .then((buffer) => readArchiveOutline(new Uint8Array(buffer)))
       .then((read) => {
         if (load === loadCount.current) setOutline(read);
-      });
+      })
+      // A file that cannot be read is the board's to report, below.
+      .catch(() => {});
     // A file chosen after this one owns the page: this one is not sent once
     // it is superseded, and does not report on its way out.
     const isCurrent = () => choice === fileChoices.current;
@@ -139,15 +157,13 @@ export function ReplayPage() {
       // opens to show the replay on, so the file's own notice says why.
       void board.outcome.then((outcome) => {
         if (isCurrent() && outcome.kind === "failed") {
-          gameActions.setPlayerRoster(null);
-          setReplayError(outcome.reason);
+          setRefused({ name: file.name, reason: outcome.reason });
         }
       });
       await board.accepted;
     } catch (error) {
       if (!isCurrent()) return;
-      gameActions.setPlayerRoster(null);
-      setReplayError(error instanceof Error ? error.message : "Replay failed to load.");
+      refuse(file, error);
       console.error("Error loading replay:", error);
     } finally {
       if (isCurrent()) {
@@ -249,11 +265,12 @@ export function ReplayPage() {
               icon={<Icon icon={IconBack} size="lg" />}
               isIconOnly
               label="Close the replay"
-              onClick={() => gameActions.setPlayerRoster(null)}
+              onClick={closeReplay}
               variant="ghost-on-ink"
               xstyle={styles.back}
             />
           }
+          closeKey={<InkIconKey icon={IconClose} label="Close the replay" onPress={closeReplay} />}
           error={replayError}
           lostOnReload={FILE_LOST}
           locatorSrc={mapId ? `/api/awbw/smallmap/${mapId}` : null}
@@ -323,11 +340,11 @@ export function ReplayPage() {
         <Stack xstyle={styles.column}>
           <EngineFailedNotice failure={engineFailure} lost={FILE_LOST} />
         </Stack>
-      ) : replayError ? (
+      ) : refused ? (
+        // The page's own key chooses another file.
         <ProblemBanner
-          action={<Button label="Choose file" onClick={chooseFile} size="sm" variant="secondary" />}
-          description={replayError}
-          title="The replay could not be read"
+          description={refused.reason}
+          title={`${refused.name} could not be opened`}
           xstyle={styles.column}
         />
       ) : null}

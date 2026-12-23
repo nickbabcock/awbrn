@@ -864,6 +864,35 @@ describe("GameRunner board request findings", () => {
     runner.dispose();
   });
 
+  it("hears nothing more of an archive closed while it plays", async () => {
+    const { runner, game, hear } = await boardFixture(matchExports());
+    const board = runner.loadReplay(new Uint8Array([1]));
+    const plays = [
+      { type: "PlayerRosterUpdated", ...roster } as GameEvent,
+      { type: "ReplayPositionChanged", index: 4, total: 9, playing: true } as GameEvent,
+    ];
+    hear(board.ticket, [
+      { type: "BoardOpened", generation: board.ticket, keepView: false },
+      ...plays,
+    ]);
+    expect(useGameStore.getState().playerRoster).not.toBeNull();
+
+    runner.leaveBoard();
+    expect(game.leaveMatchBoard).toHaveBeenCalledOnce();
+    // What it played before the engine put it away was still on its way.
+    hear(board.ticket, plays);
+    expect(useGameStore.getState().playerRoster).toBeNull();
+    expect(useGameStore.getState().replayPosition).toBeNull();
+
+    const next = runner.loadReplay(new Uint8Array([2]));
+    hear(next.ticket, [
+      { type: "BoardOpened", generation: next.ticket, keepView: false },
+      ...plays,
+    ]);
+    expect(useGameStore.getState().playerRoster).not.toBeNull();
+    runner.dispose();
+  });
+
   it("puts the archive page's board in place of the live page's, and the live page's in place of the archive's", async () => {
     const { runner, game, hear } = await boardFixture(matchExports());
     const live: MatchBoardKey = { matchId: "m1" };

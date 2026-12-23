@@ -17,6 +17,7 @@ import { useLatestSeek } from "#/components/use_latest_seek.ts";
 import { EngineFailedNotice, ReplayFailedNotice } from "#/components/FailureNotices.tsx";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
+import { useReplayKeys } from "./replay_keys.ts";
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
@@ -73,6 +74,7 @@ import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 export function ReplayScreen({
   archiveKey,
   back,
+  closeKey,
   error,
   heading,
   locatorSrc,
@@ -88,7 +90,10 @@ export function ReplayScreen({
 }: {
   /** Download (a finished match) or Load (an archive from a file). */
   archiveKey: ReactNode;
+  /** The way out, on a phone's turn line. */
   back: ReactNode;
+  /** The way out of an archive from a file, at the foot of the desktop's rail. */
+  closeKey?: ReactNode;
   /**
    * Why the archive could not be read, or its board loaded, as the page that
    * asked for it was told.
@@ -134,6 +139,7 @@ export function ReplayScreen({
   useEffect(() => {
     if (isOpen) focus();
   }, [focus, isOpen]);
+  useReplayKeys(() => runner.host.canvas, focus);
   const tableRef = useRef<HTMLDivElement>(null);
   const isPhone = useMediaQuery(PHONE_QUERY);
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
@@ -481,6 +487,7 @@ export function ReplayScreen({
               onPress={openCalculator}
             />
             {archiveKey}
+            {closeKey}
           </>
         }
         strip={
