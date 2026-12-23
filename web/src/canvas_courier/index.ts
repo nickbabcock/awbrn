@@ -31,7 +31,6 @@
  */
 
 export { CanvasCourierTransport } from "./dom_transport";
-export { WebKeyCode } from "./key_codes.generated";
 export {
   SharedCanvasInputReader,
   SharedCanvasEventType,

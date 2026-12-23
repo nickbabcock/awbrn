@@ -198,11 +198,11 @@ class WorkerInputBridge {
       switch (event.type) {
         case SharedCanvasEventType.Keyboard:
           if (event.action === SharedCanvasEventAction.Down) {
-            this.app.handle_key_down_code(event.keyCode, event.repeat);
+            this.app.handle_key_down(event.key, event.repeat);
             return;
           }
 
-          this.app.handle_key_up_code(event.keyCode, event.repeat);
+          this.app.handle_key_up(event.key, event.repeat);
           return;
         case SharedCanvasEventType.Pointer:
           if (event.pointerKind === SharedCanvasPointerKind.Touch) {

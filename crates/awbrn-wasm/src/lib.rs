@@ -30,6 +30,7 @@ use bevy::{
     prelude::*,
     window::{RawHandleWrapper, WindowResolution, WindowWrapper},
 };
+use keyboard::BoardKey;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 use tsify::Ts;
@@ -41,7 +42,6 @@ mod keyboard;
 pub mod move_planner;
 mod offscreen_window_handle;
 pub mod small_map;
-mod web_key_code_generated;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
 /// Where the default asset source reads, from the worker's URL.
@@ -506,7 +506,8 @@ impl BevyApp {
     }
 
     #[wasm_bindgen]
-    pub fn handle_key_down_code(&mut self, key_code: u16, repeat: bool) {
+    pub fn handle_key_down(&mut self, key: Ts<BoardKey>, repeat: bool) -> Result<(), JsError> {
+        let key = key.to_rust()?;
         let Ok((window, _)) = self
             .app
             .world_mut()
@@ -514,11 +515,11 @@ impl BevyApp {
             .single(self.app.world_mut())
         else {
             warn!("No window found for key down event");
-            return;
+            return Ok(());
         };
 
         let event = KeyboardInput {
-            key_code: keyboard::from_wire_code(key_code),
+            key_code: key.into(),
             logical_key: Key::Unidentified(NativeKey::Unidentified),
             state: ButtonState::Pressed,
             text: None,
@@ -527,10 +528,12 @@ impl BevyApp {
         };
 
         self.app.world_mut().write_message(event);
+        Ok(())
     }
 
     #[wasm_bindgen]
-    pub fn handle_key_up_code(&mut self, key_code: u16, repeat: bool) {
+    pub fn handle_key_up(&mut self, key: Ts<BoardKey>, repeat: bool) -> Result<(), JsError> {
+        let key = key.to_rust()?;
         let Ok((window, _)) = self
             .app
             .world_mut()
@@ -538,11 +541,11 @@ impl BevyApp {
             .single(self.app.world_mut())
         else {
             warn!("No window found for key up event");
-            return;
+            return Ok(());
         };
 
         let event: KeyboardInput = KeyboardInput {
-            key_code: keyboard::from_wire_code(key_code),
+            key_code: key.into(),
             logical_key: Key::Unidentified(NativeKey::Unidentified),
             state: ButtonState::Released,
             text: None,
@@ -551,6 +554,7 @@ impl BevyApp {
         };
 
         self.app.world_mut().write_message(event);
+        Ok(())
     }
 
     #[wasm_bindgen]
