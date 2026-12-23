@@ -54,6 +54,8 @@ export interface FrameLoopOptions {
   input: FrameInput;
   /** Draws the draw list; leave it out when Bevy draws the canvas itself. */
   presenter?: FramePresenter;
+  /** Told that the engine threw, after which every call to it throws. */
+  onCrash?: (error: unknown) => void;
   requestFrame?: (callback: () => void) => unknown;
   /** The clock frame times are read from, in milliseconds. */
   now?: () => number;
@@ -86,6 +88,7 @@ export class FrameLoop {
   readonly #memory: DrawMemory;
   readonly #input: FrameInput;
   readonly #presenter: FramePresenter | undefined;
+  readonly #onCrash: ((error: unknown) => void) | undefined;
   readonly #requestFrame: (callback: () => void) => unknown;
 
   constructor(options: FrameLoopOptions) {
@@ -93,6 +96,7 @@ export class FrameLoop {
     this.#memory = options.memory;
     this.#input = options.input;
     this.#presenter = options.presenter;
+    this.#onCrash = options.onCrash;
     this.#requestFrame = options.requestFrame ?? ((callback) => requestAnimationFrame(callback));
     this.#now = options.now ?? (() => performance.now());
   }
@@ -120,7 +124,7 @@ export class FrameLoop {
    */
   drawFrame(): void {
     const start = this.#now();
-    this.#engine.update();
+    this.#callEngine(() => this.#engine.update());
     const updated = this.#now();
     const presenter = this.#presenter;
     let changed = true;
@@ -139,6 +143,20 @@ export class FrameLoop {
     this.#awaiting = [];
     for (const listener of this.#listeners) listener(this.#frames, this.#info);
     for (const resolve of shown) resolve();
+  }
+
+  /**
+   * A trap leaves the engine borrowed, so every call after it throws too: one
+   * that a command's caller was told of is found here on the next frame. A
+   * presenter that throws is not the engine, and the next frame is drawn.
+   */
+  #callEngine(call: () => void): void {
+    try {
+      call();
+    } catch (error) {
+      this.#onCrash?.(error);
+      throw error;
+    }
   }
 
   /** Settles once the next frame is drawn. */
@@ -269,7 +287,7 @@ export class FrameLoop {
     if (!this.#running) return;
     // Asked for first, so a frame that throws cannot stop the frames after it.
     this.#requestFrame(this.#tick);
-    this.#input.drain();
+    this.#callEngine(() => this.#input.drain());
     if (this.#input.shouldUpdate() && (!this.#paused || this.#steps.length > 0)) {
       const step = this.#steps.shift();
       if (step) this.#drawStep(step);

@@ -34,7 +34,7 @@ import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { useYourTurnTitle } from "#/players/player_notifications.ts";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { useActiveMatchRunner } from "#/engine/runtime_context.tsx";
+import { useActiveMatchRunner, useEngineFailure } from "#/engine/runtime_context.tsx";
 import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
 import { useGameActions, useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
@@ -167,7 +167,7 @@ import {
   WatchingTag,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
-import { BoardFailedNotice } from "#/components/FailureNotices.tsx";
+import { BoardFailedNotice, EngineFailedNotice } from "#/components/FailureNotices.tsx";
 import {
   describeTurnResidue,
   type EndTurnAsk,
@@ -957,6 +957,7 @@ function ActiveMatchScreen({
     host: runner.host,
     canvasClassName: stylex.props(styles.gameCanvas).className ?? "",
   });
+  const engineFailure = useEngineFailure(runner);
   // The phone's orders cover the board's foot while they stand; the engine
   // keeps the unit's tile above them.
   const coverBoard = useBoardCover(runner);
@@ -1182,7 +1183,9 @@ function ActiveMatchScreen({
 
   // Each notice carries the way out of what failed, and stays until its cause
   // clears: there is no close key.
-  const notices = (
+  const notices = engineFailure ? (
+    <EngineFailedNotice failure={engineFailure} />
+  ) : (
     <>
       {boardError ? (
         // The keys wait until the board loaded in its place opens.
@@ -1269,6 +1272,7 @@ function ActiveMatchScreen({
     connection === "refused" ||
     stopped !== null ||
     isNewVersionOut ||
+    engineFailure !== null ||
     boardError !== null ||
     matchError !== null ||
     reviewError !== null;
@@ -1503,7 +1507,9 @@ function ActiveMatchScreen({
   const viewerEntry = viewerArmy?.entry ?? null;
   // The board is waited on once the match has a connection to send it.
   const waiting =
-    boardError === null && (initialBoard !== null || connection === "connected")
+    engineFailure === null &&
+    boardError === null &&
+    (initialBoard !== null || connection === "connected")
       ? "Loading the board"
       : null;
   // Before then the connection is what is waited on. The table is the page's

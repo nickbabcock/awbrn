@@ -68,6 +68,10 @@ const bevy = { label: "bevy" } as unknown as OffscreenCanvas;
 async function start(surfaces: GameSurfaces, onEvents: (news: BoardNews) => void = () => {}) {
   const ticks: (() => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => ticks.push(callback));
+  const uncaught = new Map<string, (event: object) => void>();
+  vi.stubGlobal("addEventListener", (type: string, listener: (event: object) => void) =>
+    uncaught.set(type, listener),
+  );
   const game = await createGame(
     surfaces,
     { width: 64, height: 32, scaleFactor: 1 },
@@ -75,7 +79,7 @@ async function start(surfaces: GameSurfaces, onEvents: (news: BoardNews) => void
     { buffer: new SharedArrayBuffer(64 + 8 * 32), capacity: 8 },
     onEvents,
   );
-  return { game, tick: () => ticks.shift()!() };
+  return { game, tick: () => ticks.shift()!(), uncaught };
 }
 
 describe("createGame", () => {
@@ -100,6 +104,38 @@ describe("createGame", () => {
     expect(backend.render).toHaveBeenCalledOnce();
     await expect(game.parity()).resolves.toBeNull();
   });
+
+  it.each(["frame", "error", "unhandledrejection"])(
+    "stops the loop and tells the page when the engine crashes in a %s",
+    async (where) => {
+      fakeEngine("pixi");
+      const backend = fakeBackend();
+      const told: BoardNews[] = [];
+      const { tick, uncaught } = await start({ mode: "pixi", pixi }, (news) => told.push(news));
+      const update = vi.spyOn((await engine()).glue.BevyApp.prototype, "update");
+
+      // Drawing that fails is not the engine's crash, nor is another error.
+      const other = new Error("lost context");
+      backend.render.mockImplementationOnce(() => {
+        throw other;
+      });
+      expect(tick).toThrow(other);
+      uncaught.get("error")!({ error: other });
+      expect(told).toEqual([]);
+
+      const trap = new WebAssembly.RuntimeError("unreachable");
+      if (where === "frame") {
+        update.mockImplementationOnce(() => {
+          throw trap;
+        });
+        expect(tick).toThrow(trap);
+      } else uncaught.get(where)!({ error: trap, reason: trap });
+      expect(told).toEqual([{ crashed: true }]);
+      update.mockClear();
+      tick();
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses an engine whose draw list nodes Pixi would misread", async () => {
     fakeEngine("pixi");

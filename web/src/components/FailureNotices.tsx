@@ -1,12 +1,61 @@
 import { Banner } from "@astryxdesign/core/Banner";
+import { Icon } from "@astryxdesign/core/Icon";
+import type { EngineFailure } from "#/engine/game_runner.ts";
 import { MatchNotice, TryAgainKey } from "#/matches/components/MatchFrame.tsx";
 import type { BoardFailure } from "#/matches/match_session_machine.ts";
+import { Button } from "#/ui/Button.tsx";
+import { IconRefresh } from "#/ui/icons.tsx";
 
 /**
  * What the board pages say when the board they asked for fails: what went
  * wrong, and the way out of it where there is one. Each stays until its
  * cause clears: there is no close key.
  */
+
+const ENGINE_FAILURE_WORDS: Record<EngineFailure, { title: string; description: string }> = {
+  crashed: {
+    title: "The game crashed",
+    description: "Reload the page to start it again.",
+  },
+  unstarted: {
+    title: "The game could not start",
+    description: "Check your connection, then reload the page.",
+  },
+  noWebgl2: {
+    title: "This browser cannot draw the board",
+    description:
+      "The board needs WebGL2. Turn on hardware acceleration in the browser's settings, or use another browser.",
+  },
+};
+
+/**
+ * The page's engine failed, and only a reload starts another. It takes the
+ * place of what the page says of its board, which went with the engine.
+ */
+export function EngineFailedNotice({
+  failure,
+  lost,
+}: {
+  failure: EngineFailure;
+  /** What the player had on the page that the reload does not bring back. */
+  lost?: string;
+}) {
+  const { title, description } = ENGINE_FAILURE_WORDS[failure];
+  return (
+    <MatchNotice
+      action={
+        <Button
+          icon={<Icon icon={IconRefresh} />}
+          label="Reload page"
+          onClick={() => window.location.reload()}
+          variant="on-ink"
+        />
+      }
+      description={lost ? `${description} ${lost}` : description}
+      title={title}
+    />
+  );
+}
 
 /**
  * The match page's board failed: it did not load, or it opened and the

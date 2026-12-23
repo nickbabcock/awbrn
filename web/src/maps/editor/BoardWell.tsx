@@ -3,7 +3,7 @@ import { Kbd } from "@astryxdesign/core/Kbd";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useState, type Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { terrainTileStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
@@ -30,6 +30,7 @@ import type {
 export function BoardWell({
   canvasContainerRef,
   fillCells,
+  notice,
   onFill,
   onMenuDone,
   onResize,
@@ -42,6 +43,8 @@ export function BoardWell({
 }: {
   canvasContainerRef: Ref<HTMLDivElement>;
   fillCells: readonly PaletteCell[];
+  /** Said above the board. */
+  notice: ReactNode;
   onFill: (terrain: number) => void;
   /** A setup menu closed by a click. */
   onMenuDone: () => void;
@@ -87,6 +90,7 @@ export function BoardWell({
         <BoardKeys runner={runner} />
       </HStack>
       <Stack xstyle={styles.table}>
+        {notice}
         <Stack ref={surfaceRef} xstyle={styles.surface}>
           <Stack ref={canvasContainerRef} xstyle={styles.canvasHost} />
           {state && draft ? <ResizePreview draft={draft} state={state} /> : null}

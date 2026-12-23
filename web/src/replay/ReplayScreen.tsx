@@ -14,11 +14,12 @@ import {
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { useLatestSeek } from "#/components/use_latest_seek.ts";
-import { ReplayFailedNotice } from "#/components/FailureNotices.tsx";
+import { EngineFailedNotice, ReplayFailedNotice } from "#/components/FailureNotices.tsx";
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
+import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import {
@@ -74,6 +75,7 @@ export function ReplayScreen({
   back,
   error,
   locatorSrc,
+  lostOnReload,
   map,
   onRetry,
   outline,
@@ -92,6 +94,8 @@ export function ReplayScreen({
    */
   error: string | null;
   locatorSrc: string | null;
+  /** What a reload of the page loses, said when the engine fails. */
+  lostOnReload?: string;
   map: { width: number; height: number } | null;
   /** Reads the archive again after it could not be read. */
   onRetry?: () => void;
@@ -286,7 +290,12 @@ export function ReplayScreen({
           const step = lastStepRef.current;
           if (step !== null) stepReplay(step);
         };
-  const notice = shownError ? <ReplayFailedNotice onRetry={retry} words={shownError} /> : null;
+  const engineFailure = useEngineFailure(runner);
+  const notice = engineFailure ? (
+    <EngineFailedNotice failure={engineFailure} lost={lostOnReload} />
+  ) : shownError ? (
+    <ReplayFailedNotice onRetry={retry} words={shownError} />
+  ) : null;
   // The phone sheet stays while it leaves, so its exit plays.
   const calculatorSheet = useLeaving(isCalculatorOpen && isCalculatorCompact ? true : null);
   const calculator =
@@ -498,7 +507,7 @@ export function ReplayScreen({
               </>
             }
             tableRef={tableRef}
-            waiting={shownError ? null : "Loading the replay"}
+            waiting={notice ? null : "Loading the replay"}
           />
         }
         tileRow={tileRow}
