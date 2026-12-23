@@ -153,6 +153,7 @@ function BuildMenuBody({
             ) : (
               <BuildRow
                 factionCode={factionCode}
+                isAffordable={funds === null ? option.affordable : option.cost <= funds}
                 isEnabled={isEnabled}
                 key={option.unit}
                 onBuild={onBuild}
@@ -217,6 +218,7 @@ function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: 
  */
 function BuildRow({
   factionCode,
+  isAffordable,
   isEnabled,
   onBuild,
   onPreview,
@@ -225,6 +227,8 @@ function BuildRow({
   title,
 }: {
   factionCode: string;
+  /** By the funds now, which can change while the menu is open. */
+  isAffordable: boolean;
   isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
   onPreview: (cost: number | null) => void;
@@ -233,13 +237,13 @@ function BuildRow({
   title?: string;
 }) {
   const spriteStyle = unitSpriteStyle(option.unit, factionCode, 2);
-  const isOrderable = isEnabled && option.affordable;
+  const isOrderable = isEnabled && isAffordable;
 
   return (
     <button
       disabled={!isOrderable}
       aria-label={
-        option.affordable
+        isAffordable
           ? undefined
           : `${option.name}, ${option.cost.toLocaleString()}, more than your funds`
       }
@@ -256,14 +260,14 @@ function BuildRow({
         styles.row,
         spriteScale === 2 && boardMenuStyles.rowSpacious,
         !isEnabled && boardMenuStyles.rowInert,
-        !option.affordable && styles.rowUnaffordable,
+        !isAffordable && styles.rowUnaffordable,
       )}
     >
       {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
       <span
         aria-hidden="true"
         style={spriteStyle ?? undefined}
-        {...stylex.props(boardMenuStyles.sprite, !option.affordable && styles.spriteOff)}
+        {...stylex.props(boardMenuStyles.sprite, !isAffordable && styles.spriteOff)}
       />
       <Text color="inherit" type="inherit" xstyle={boardMenuStyles.rowName}>
         {option.name}
