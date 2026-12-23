@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { Icon } from "@astryxdesign/core/Icon";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import {
@@ -16,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
-import { TileSheet, TileWindow, UnitReachLines } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
 import {
@@ -112,7 +113,7 @@ import { useLeaving } from "#/matches/components/useLeaving.ts";
 import { pickFlanks } from "#/matches/components/flanks.ts";
 import { MatchMenu } from "#/matches/components/MatchMenu.tsx";
 import { aimedAttack, isHeldAim } from "#/matches/components/attack_forecast.ts";
-import { BoardForecast, InReach, PhoneTargets } from "#/matches/components/AttackForecast.tsx";
+import { BoardForecast, PhoneTargets } from "#/matches/components/AttackForecast.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { useBoardCover } from "#/matches/components/useBoardCover.ts";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
@@ -123,7 +124,7 @@ import {
   type ArmyView,
   type PowerControl,
 } from "#/matches/components/Armies.tsx";
-import { ArmySide, OtherArmies, PlaceHead } from "#/matches/components/Flank.tsx";
+import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
 import { IdleUnits } from "#/matches/components/IdleUnits.tsx";
 import { GoKey, matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { PhoneBoardKeys } from "#/matches/components/PhoneBoardKeys.tsx";
@@ -166,7 +167,6 @@ import {
   TryAgainKey,
   type MatchConnection,
   WaitCell,
-  WatchingTag,
   useFullscreenEnabled,
   useMatchMode,
 } from "#/matches/components/MatchFrame.tsx";
@@ -589,17 +589,14 @@ export function MatchActivePage({
           the page asks about. It asks only when the turn has something left in
           it, so the question is never a habit. */}
       <EndTurnDialog
-        factionCode={viewerArmy?.entry.displayFactionCode ?? "os"}
         guard={tapGuard}
         isEnding={pending.endTurn}
         isOpen={isConfirmingEndTurn}
-        isPowerReady={isPowerReady}
         onConfirm={() => {
           setIsConfirmingEndTurn(false);
           handleEndTurn();
         }}
         onOpenChange={setIsConfirmingEndTurn}
-        readiness={turnReadiness}
         residue={turnResidue ?? null}
       />
 
@@ -609,7 +606,6 @@ export function MatchActivePage({
       {matchResults ? (
         <MatchOverDialog
           armies={armies}
-          day={day}
           isOpen={isResultOpen}
           isRated={match.pool !== null && match.void === null}
           matchId={matchId}
@@ -783,10 +779,12 @@ const SessionConnectionState = memo(function SessionConnectionState({
 const SessionTurnLog = memo(function SessionTurnLog({
   armies,
   matchSession,
+  sideSlot,
   viewer,
 }: {
   armies: readonly MatchArmy[];
   matchSession: MatchSession;
+  sideSlot: number | null;
   viewer: Viewer;
 }) {
   const told = useSession(matchSession, sessionTurnLog);
@@ -814,6 +812,7 @@ const SessionTurnLog = memo(function SessionTurnLog({
       currentIndex={at}
       isDisabled={isDisabled}
       onSeek={onSeek}
+      sideSlot={sideSlot}
       skipSlot={skipSlot}
       viewer={viewer}
     />
@@ -1263,11 +1262,7 @@ function ActiveMatchScreen({
       {isFogWatch ? (
         // Nothing on the board says why it is empty, so this does. The
         // reading keys are not offered, for the same reason.
-        <MatchNotice
-          description="Watchers see the map as it began, and no units. Only players can review earlier turns."
-          title="Fog of war"
-          tone="info"
-        />
+        <MatchNotice description="Only players see the units." title="Fog of war" tone="info" />
       ) : null}
       {connection === "signedOut" ? (
         // On a phone its key is the dock's Sign in, so the notice says it
@@ -1496,16 +1491,13 @@ function ActiveMatchScreen({
         : activePlayerSlot,
   );
   const viewerTeam = teamFromId(viewerEntry?.team);
-  /** What heads an army's side: only the one on the move, or the moment being read. */
+  /** What heads an army's side: your own turn, or how the match ended. */
   const sayFor = (view: ArmyView): string | null => {
-    if (isReviewing) return view === flanks.near ? "Review" : null;
     if (isOver) {
       if (isLit(view)) return view.isViewer && !isHotseat ? "You won" : "Won";
       return winners.length === 0 && view === flanks.near ? result : null;
     }
-    if (!view.army.isActive) return null;
-    if (!isPlayer || isHotseat) return "To move";
-    return view.isViewer ? "Your turn" : "Their turn";
+    return isOwed && !isHotseat && view.isViewer && view.army.isActive ? "Your turn" : null;
   };
 
   const idle = isOwed && isTurnReadinessKnown ? (turnReadiness?.idle ?? []) : [];
@@ -1537,6 +1529,8 @@ function ActiveMatchScreen({
       <GoKey key="go" label="Watch replay" onPress={onWatchReplay} ref={goKeyRef} />
     ) : idle.length > 0 ? (
       <GoKey
+        // A desk has the units themselves over the key.
+        count={isPhone && !isSelecting ? idle.length : undefined}
         hint="E"
         key="go"
         label="Next unit"
@@ -1556,7 +1550,6 @@ function ActiveMatchScreen({
       isQuiet={aim !== null}
       isSpent={isTurnSpent && isViewerTurn}
       onPress={onEndTurn}
-      readiness={isEndTurnDisabled ? undefined : turnReadiness}
       size={size}
       tooltip={endTurnTooltip}
     />
@@ -1583,7 +1576,7 @@ function ActiveMatchScreen({
         </>
       }
       gain={gainOf(flanks.near)}
-      head={<PlaceHead back={back} day={headingDay} place={mapName ?? match.name} />}
+      head={<DayHead back={back} day={headingDay} />}
       isLit={flanks.near ? isLit(flanks.near) : undefined}
       isTimed={!isOver}
       onOpen={openArmySheet}
@@ -1597,17 +1590,7 @@ function ActiveMatchScreen({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
-      {isPhone || attackPreview !== null ? null : <UnitReachLines />}
-      {isPhone || attackPreview === null ? (
-        <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
-      ) : (
-        <InReach
-          entry={viewerEntry}
-          onAim={nameTarget}
-          ownerOf={ownerOfFaction}
-          preview={attackPreview}
-        />
-      )}
+      <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
     </ArmySide>
   );
   const far = (
@@ -1633,7 +1616,7 @@ function ActiveMatchScreen({
           />
           {/* Every watcher is told so, in fog or not: the server sends its
               notice only for a match in fog. */}
-          {viewerSlotIndex === null ? <WatchingTag hasFog={isFogWatch} /> : null}
+          {viewerSlotIndex === null ? <VisuallyHidden>Watching</VisuallyHidden> : null}
           <HStack gap={0} xstyle={styles.tools}>
             {connection === "reconnecting" ? (
               <InkIconKey
@@ -1665,23 +1648,20 @@ function ActiveMatchScreen({
       <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
       {isPhone ? null : <TileWindow lab={labReadout} />}
       {hasLog ? (
-        <SessionTurnLog armies={armies} matchSession={matchSession} viewer={lineViewer} />
+        <SessionTurnLog
+          armies={armies}
+          matchSession={matchSession}
+          sideSlot={flanks.far?.army.entry.playerId ?? null}
+          viewer={lineViewer}
+        />
       ) : null}
     </ArmySide>
   );
 
-  const latest = useSession(matchSession, (state) =>
-    state.outline === null ? null : state.outline.length - 1,
-  );
-  const drawn = useGameStore((state) => state.turnReadiness?.action);
-  // The board is still drawing what the match has already played.
-  const isMoving = latest !== null && drawn !== undefined && drawn < latest;
   const dockMain =
     goKey ??
     (isOwed || mover === null || result !== null ? null : (
-      <WaitCell>
-        {callName(mover, armies)} {isMoving ? "is moving" : "to move"}
-      </WaitCell>
+      <WaitCell>{callName(mover, armies)}'s turn</WaitCell>
     ));
   const dockMiddle =
     armedPower !== null ? (
@@ -1811,7 +1791,7 @@ function ActiveMatchScreen({
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
                 {/* A phone says it all over its dock. */}
-                {isPhone ? null : <BoardForecast entry={viewerEntry} />}
+                {isPhone ? null : <BoardForecast entry={viewerEntry} ownerOf={ownerOfFaction} />}
               </>
             }
             tableRef={tableRef}

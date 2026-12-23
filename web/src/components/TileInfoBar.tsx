@@ -1021,35 +1021,29 @@ function useReachUnlessAiming() {
 }
 
 /**
- * The tile under the cursor, as lines on an army's side by the board. Its room
+ * What the board does not show of the tile under the cursor: its shelter, what
+ * is left of a capture, and the unit's ammo and fuel. Its room
  * is held while the cursor is on nothing, so what stands around it stays put.
  */
 export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   const tile = useGameStore((state) => state.hoveredTile);
   const unit = tile?.unit;
+  const stock = unit === undefined ? null : stockWords(unit);
   return (
     <section aria-label="Tile under the cursor" {...stylex.props(docked.window)}>
       {tile === null ? null : (
         <>
-          <b {...stylex.props(docked.windowName)}>
-            {tile.terrainName}, {tile.x + 1},{tile.y + 1}
-          </b>
-          <span>
-            {tile.defenseStars === 0
-              ? "No defense stars"
-              : `${tile.defenseStars} defense ${tile.defenseStars === 1 ? "star" : "stars"}`}
-          </span>
+          <HStack align="center" as="span" gap={2}>
+            <b {...stylex.props(docked.windowName)}>{tile.terrainName}</b>
+            <DefenseStars count={tile.defenseStars} />
+          </HStack>
           {tile.captureRemaining === undefined ? null : (
-            <span>
-              {tile.captureRemaining} of {CAPTURE_POINTS} left to capture
-            </span>
+            <span>{tile.captureRemaining} to capture</span>
           )}
-          {unit === undefined ? null : (
+          {stock === null || unit === undefined ? null : (
             <>
-              <b {...stylex.props(docked.windowName)}>
-                {unit.name}, {unit.health === undefined ? "HP hidden" : `${unit.health} HP`}
-              </b>
-              <span>{stockWords(unit)}</span>
+              <b {...stylex.props(docked.windowName)}>{unit.name}</b>
+              <span>{stock}</span>
             </>
           )}
           {lab !== null && tile.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
@@ -1059,34 +1053,12 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   );
 }
 
-/** `Ammo 6, fuel 70 (low)`: a unit with no weapon has only its fuel. */
-function stockWords(unit: HoveredUnit): string {
-  const stock = (value: number | undefined, isLow: boolean) =>
-    `${value ?? "hidden"}${isLow ? " (low)" : ""}`;
-  const fuel = `uel ${stock(unit.fuel, unit.lowFuel)}`;
-  return unit.ammoDisplay === "none"
-    ? `F${fuel}`
-    : `Ammo ${unit.ammoDisplay === "unlimited" ? "unlimited" : stock(unit.ammo, unit.lowAmmo)}, f${fuel}`;
-}
-
-/** The unit in hand or being read, on the near army's side: how far it goes. */
-export function UnitReachLines() {
-  const reach = useReachUnlessAiming();
-  if (reach === null) return null;
-  const [move, ...rest] = reachFigures(reach);
-  return (
-    <section aria-label="Selected unit" {...stylex.props(docked.window, docked.reachWindow)}>
-      <b {...stylex.props(docked.windowName)}>{reach.name}</b>
-      <span>
-        {[
-          reach.moved ? "Has moved" : `Moves ${move!.value}`,
-          ...rest.flatMap(({ label, value }) =>
-            value === "—" ? [] : [`${label.toLowerCase()} ${value}`],
-          ),
-        ].join(", ")}
-      </span>
-    </section>
-  );
+/** `Ammo 6, fuel 70`, or null for a unit whose stock the viewer may not know. */
+function stockWords(unit: HoveredUnit): string | null {
+  if (unit.fuel === undefined) return null;
+  if (unit.ammoDisplay === "none") return `Fuel ${unit.fuel}`;
+  const ammo = unit.ammoDisplay === "unlimited" ? "\u221e" : unit.ammo;
+  return `Ammo ${ammo}, fuel ${unit.fuel}`;
 }
 
 /**
@@ -1096,73 +1068,42 @@ export function UnitReachLines() {
  */
 export function TileLine({ onOpen }: { onOpen: () => void }) {
   const tile = useGameStore((state) => state.hoveredTile);
-  const reach = useGameStore((state) => state.inspectedUnit);
-  if (tile === null && reach === null) return null;
-
-  const content =
-    reach !== null ? (
-      <>
-        <UnitArt factionCode={reach.factionCode} unit={reach.unit} />
-        <Text color="inherit" type="inherit" xstyle={docked.name}>
-          {reach.name}
-        </Text>
-        <HStack as="span" xstyle={docked.lineReach}>
-          {reachFigures(reach).map((figure) => (
-            <HStack as="span" key={figure.label} xstyle={docked.lineReachItem}>
-              <ReachFigure {...figure} />
-            </HStack>
-          ))}
-        </HStack>
-      </>
-    ) : tile === null ? null : (
-      <>
-        <HStack as="span" xstyle={docked.lineGroup}>
-          <TerrainArt tile={tile} />
-          {tile.unit === undefined ? (
-            <Text color="inherit" type="inherit" xstyle={docked.name}>
-              {tile.terrainName}
-            </Text>
-          ) : null}
-          {terrainFigures(tile).map((figure) => (
-            <Figure key={figure.label} {...figure} />
-          ))}
-        </HStack>
-        {tile.unit === undefined ? null : (
-          <HStack as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
-            <UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />
-            {unitFigures(tile.unit).map((figure) => (
-              <Text color="inherit" type="inherit" key={figure.label} xstyle={docked.cell}>
-                <Figure {...figure} />
-              </Text>
-            ))}
-          </HStack>
-        )}
-      </>
-    );
+  if (tile === null) return null;
 
   return (
     <button
       aria-haspopup="dialog"
-      aria-label={tileLineLabel(tile, reach)}
-      key={selectionKey(reach)}
+      aria-label={tileLineLabel(tile)}
       onClick={onOpen}
       type="button"
       {...stylex.props(docked.line, docked.lands)}
     >
-      {content}
+      <HStack as="span" xstyle={docked.lineGroup}>
+        <TerrainArt tile={tile} />
+        {tile.unit === undefined ? (
+          <Text color="inherit" type="inherit" xstyle={docked.name}>
+            {tile.terrainName}
+          </Text>
+        ) : null}
+        {terrainFigures(tile).map((figure) => (
+          <Figure key={figure.label} {...figure} />
+        ))}
+      </HStack>
+      {tile.unit === undefined ? null : (
+        <HStack as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
+          <UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />
+          {unitFigures(tile.unit).map((figure) => (
+            <Text color="inherit" type="inherit" key={figure.label} xstyle={docked.cell}>
+              <Figure {...figure} />
+            </Text>
+          ))}
+        </HStack>
+      )}
     </button>
   );
 }
 
-/** Which unit is selected, as far as the readout tells one from another. */
-function selectionKey(reach: InspectedUnitReadout | null): string {
-  if (reach === null) return "none";
-  return `${reach.factionCode}:${reach.unit}:${reach.name}:${reach.movement}`;
-}
-
-function tileLineLabel(tile: HoveredTile | null, reach: InspectedUnitReadout | null): string {
-  if (reach !== null) return `${reach.name}: tile details`;
-  if (tile === null) return "Tile details";
+function tileLineLabel(tile: HoveredTile): string {
   return tile.unit === undefined
     ? `${tile.terrainName}: tile details`
     : `${tile.unit.name} on ${tile.terrainName}: tile details`;
@@ -1264,7 +1205,7 @@ const docked = stylex.create({
     display: { default: "flex", [flankSize.side]: "none" },
     flexDirection: "column",
     flexShrink: 0,
-    minBlockSize: { default: "88px", [flankSize.wide]: "102px" },
+    minBlockSize: { default: "53px", [flankSize.wide]: "61px" },
     fontSize: { default: "13px", [flankSize.wide]: "15px" },
     fontWeight: 550,
     lineHeight: 1.35,
@@ -1272,9 +1213,6 @@ const docked = stylex.create({
   },
   windowName: {
     fontWeight: 800,
-  },
-  reachWindow: {
-    minBlockSize: 0,
   },
   art: {
     display: "block",
@@ -1399,17 +1337,6 @@ const docked = stylex.create({
   cell: {
     display: "inline-flex",
     minInlineSize: "40px",
-  },
-  lineReach: {
-    display: "inline-flex",
-    alignItems: "baseline",
-    gap: spacingVars["--spacing-3"],
-    marginInlineStart: "auto",
-  },
-  lineReachItem: {
-    display: "inline-flex",
-    alignItems: "baseline",
-    gap: spacingVars["--spacing-1"],
   },
   sheetLine: {
     alignItems: "center",

@@ -8,7 +8,7 @@ import {
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
-import { attr, button, buttons, landmark, textOf } from "../../test/markup.ts";
+import { attr, button, buttons, landmark } from "../../test/markup.ts";
 
 const ignore = () => {};
 
@@ -69,12 +69,12 @@ describe("the keys on the far army's side", () => {
     const read = side(model(2));
     expect(buttons(read).map((key) => key.name)).toEqual([...steps, "Back to live", "Whole map"]);
     expect(read).toContain('type="range"');
-    expect(textOf(read)).toContain("2");
+    expect(attr(/<input\b[^>]*>/.exec(read)![0], "aria-valuetext")).toBe("2 of 5");
   });
 });
 
 describe("the desktop exit", () => {
-  it("is a badge that says Live at live, marked disabled, with the count's slot empty", () => {
+  it("is a badge that says Live at live, marked disabled", () => {
     const html = foot(model(null));
     const live = button(html, "Live");
     expect(attr(live.tag, "aria-disabled")).toBe("true");
@@ -87,7 +87,6 @@ describe("the desktop exit", () => {
     expect(attr(live.tag, "tabindex")).toBe(attr(forward.tag, "tabindex"));
     expect(attr(live.tag, "aria-keyshortcuts")).toBeNull();
     expect(live.text).toBe("Live");
-    expect(textOf(html)).not.toContain("/");
     // The separate text key is gone.
     expect(buttons(html).map((key) => key.name)).toEqual([...STEP_KEYS, "Live"]);
   });
@@ -102,10 +101,10 @@ describe("the desktop exit", () => {
     expect(buttons(html).map((key) => key.name)).toEqual([...STEP_KEYS, "Back to live"]);
     expect(html.indexOf(back.tag)).toBeLessThan(html.indexOf('type="range"'));
     expect(landmark(html, "group", "Step through the match")).toBeTruthy();
-    expect(textOf(html)).toContain("2 / 5");
+    expect(attr(/<input\b[^>]*>/.exec(html)![0], "aria-valuetext")).toBe("2 of 5");
   });
 
-  it("keeps the foot's keys, the scrubber and the count's slot as a reading opens", () => {
+  it("keeps the foot's keys and the scrubber as a reading opens", () => {
     const live = foot(model(null));
     const reading = foot(model(3));
     const names = (html: string) => buttons(html).map((key) => key.name);
@@ -114,8 +113,6 @@ describe("the desktop exit", () => {
     );
     for (const html of [live, reading]) {
       expect(html.match(/type="range"/g)).toHaveLength(1);
-      // The count's slot holds its room, words or none.
-      expect(html).toContain("--x-inlineSize:5ch");
     }
   });
 

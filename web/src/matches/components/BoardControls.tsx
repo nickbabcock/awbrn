@@ -1,4 +1,3 @@
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -12,7 +11,6 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type ReactNode,
   type RefObject,
 } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
@@ -396,107 +394,9 @@ export function WholeMapKey({
         whole.isWhole && matchKeyStyles.pressed,
       ]}
     >
-      {isWide ? (
-        <>
-          <span {...stylex.props(styles.wideWord)}>Whole map</span>
-          <span {...stylex.props(styles.narrowWord)}>Map</span>
-        </>
-      ) : undefined}
+      {isWide ? "Map" : undefined}
     </Button>
   );
-}
-
-const FIRST_TOUCH_KEY = "awbrn.board.firstTouchSeen";
-
-/**
- * Once per device, a touch screen says over the board how the board moves: "Drag
- * to pan · pinch to zoom" with OK. Until then it holds `children` back. A
- * phone is told from the start. A laptop with a touch screen as well as a
- * mouse is told once a finger first presses the page, and a mouse alone is
- * never told about fingers. A finger's first pan or pinch on the board shows
- * the hint is not needed, so it goes then, or is never shown. It is a hint
- * and not news, so it is not a live region: a screen reader finds it where it
- * stands.
- */
-export function FirstTouchHint({ children }: { children: ReactNode }) {
-  const isTouchFirst = useMediaQuery("(pointer: coarse)");
-  const canTouch = useMediaQuery("(any-pointer: coarse)");
-  const [hasTouched, setHasTouched] = useState(false);
-  const [isSeen, setIsSeen] = useState(true);
-  useEffect(() => {
-    try {
-      setIsSeen(window.localStorage.getItem(FIRST_TOUCH_KEY) !== null);
-    } catch {
-      setIsSeen(true);
-    }
-  }, []);
-  const isWatching = !isSeen && (isTouchFirst || canTouch);
-  const isShowing = !isSeen && (isTouchFirst || (canTouch && hasTouched));
-  const dismiss = useCallback(() => {
-    setIsSeen(true);
-    try {
-      window.localStorage.setItem(FIRST_TOUCH_KEY, "1");
-    } catch {
-      // A browser that keeps nothing shows the hint again next time.
-    }
-  }, []);
-
-  // A finger on the page shows a screen can be touched; one that moves on
-  // the board is a pan or a pinch.
-  useEffect(() => {
-    if (!isWatching) return;
-    const starts = new Map<number, { x: number; y: number }>();
-    const onDown = (event: globalThis.PointerEvent) => {
-      if (event.pointerType !== "touch") return;
-      setHasTouched(true);
-      if (isBoardCanvas(event.target))
-        starts.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    };
-    const onMove = (event: globalThis.PointerEvent) => {
-      const start = starts.get(event.pointerId);
-      if (!start) return;
-      if (
-        starts.size > 1 ||
-        Math.hypot(event.clientX - start.x, event.clientY - start.y) >= PAN_SLOP_PX
-      ) {
-        dismiss();
-      }
-    };
-    const onUp = (event: globalThis.PointerEvent) => starts.delete(event.pointerId);
-    window.addEventListener("pointerdown", onDown, { capture: true });
-    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
-    window.addEventListener("pointerup", onUp, { capture: true });
-    window.addEventListener("pointercancel", onUp, { capture: true });
-    return () => {
-      window.removeEventListener("pointerdown", onDown, { capture: true });
-      window.removeEventListener("pointermove", onMove, { capture: true });
-      window.removeEventListener("pointerup", onUp, { capture: true });
-      window.removeEventListener("pointercancel", onUp, { capture: true });
-    };
-  }, [dismiss, isWatching]);
-
-  if (!isShowing) return <>{children}</>;
-  return (
-    <HStack as="span" xstyle={styles.hint}>
-      <HStack as="span" xstyle={styles.hintText}>
-        Drag to pan · pinch to zoom
-      </HStack>
-      <Button
-        label="OK"
-        onClick={dismiss}
-        variant="secondary"
-        xstyle={[matchKeyStyles.floating, styles.hintKey]}
-      />
-    </HStack>
-  );
-}
-
-/** How far a finger moves on the board before it is a pan rather than a tap. */
-const PAN_SLOP_PX = 10;
-
-/** Whether this is a board's canvas. */
-function isBoardCanvas(target: EventTarget | null): boolean {
-  return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
 export type { TableLayout, TableMode } from "#/matches/components/table_layout.ts";
@@ -719,36 +619,6 @@ const styles = stylex.create({
     borderRadius: borderVars["--border-width"],
     boxShadow: `0 0 0 calc(1.5 * ${borderVars["--border-width"]}) ${awbrnVars.textOnInkStrong}, 0 0 0 100vmax ${matchLayout.locatorDim}`,
     pointerEvents: "none",
-  },
-  hint: {
-    pointerEvents: "auto",
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    flexGrow: 1,
-    minInlineSize: 0,
-  },
-  hintText: {
-    display: "flex",
-    alignItems: "center",
-    flexGrow: 1,
-    blockSize: matchLayout.target,
-    paddingInline: spacingVars["--spacing-3"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.ink850,
-    color: awbrnVars.textOnInk,
-    fontSize: matchType.small,
-  },
-  hintKey: {
-    blockSize: matchLayout.target,
-    minInlineSize: matchLayout.dockKeyWidth,
-  },
-  // Beside the review keys on a narrow side, the first word is what goes.
-  wideWord: {
-    display: { default: null, "@container flank (width < 200px)": "none" },
-  },
-  narrowWord: {
-    display: { default: "none", "@container flank (width < 200px)": "inline" },
   },
   wideKey: {
     flexGrow: 1,

@@ -19,18 +19,12 @@ export function describeTurnResidue(
   const left: string[] = [];
   const idleUnits = readiness.idle.length;
   const freeSites = readiness.freeSites;
-  if (idleUnits > 0) {
-    left.push(idleUnits === 1 ? "1 unit has not moved" : `${idleUnits} units have not moved`);
-  }
-  if (freeSites > 0) {
-    left.push(freeSites === 1 ? "1 base can still build" : `${freeSites} bases can still build`);
-  }
-  // The power is named last and on its own, because it is the one of the three
-  // that is gone rather than merely postponed: a turn ended on a full meter is
-  // a power the opponent moves before.
-  if (isPowerReady) {
-    left.push("your CO power is ready");
-  }
+  if (idleUnits > 0) left.push(idleUnits === 1 ? "1 unit" : `${idleUnits} units`);
+  if (freeSites > 0) left.push(freeSites === 1 ? "1 base" : `${freeSites} bases`);
+  // The power is named last, because it is the one of the three that is gone
+  // rather than merely postponed: a turn ended on a full meter is a power the
+  // opponent moves before.
+  if (isPowerReady) left.push(left.length === 0 ? "Your CO power" : "your CO power");
   if (left.length === 0) {
     return null;
   }
@@ -39,7 +33,7 @@ export function describeTurnResidue(
     left.length === 1
       ? left[0]
       : `${left.slice(0, -1).join(", ")} and ${left[left.length - 1] ?? ""}`;
-  return `${listed[0]?.toUpperCase() ?? ""}${listed.slice(1)}. Ending the turn cannot be undone.`;
+  return `${listed} unused`;
 }
 
 /**

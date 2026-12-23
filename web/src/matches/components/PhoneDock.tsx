@@ -104,8 +104,8 @@ export function DockPowerKey({
       xstyle={[styles.key, styles.power, isReady && styles.powerReady]}
     >
       <VStack align="center" as="span" gap={1}>
-        <PowerStars entry={entry} isShort size={14} />
-        <span {...stylex.props(styles.powerWord)}>Power</span>
+        <PowerStars entry={entry} isShort size={isReady ? 16 : 20} />
+        {isReady ? <span {...stylex.props(styles.powerWord)}>Power</span> : null}
       </VStack>
     </Button>
   );
@@ -161,11 +161,13 @@ const styles = stylex.create({
   },
   power: {
     borderColor: "transparent",
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: "transparent",
+    color: "inherit",
   },
   powerReady: {
     borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
   },
   powerWord: {
     fontSize: "13px",

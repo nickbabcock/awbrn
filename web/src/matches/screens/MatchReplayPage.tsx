@@ -10,7 +10,7 @@ import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
-import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
+import { ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
 import { matchHeadline } from "#/matches/match_headline.ts";
 import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
@@ -150,7 +150,6 @@ export function MatchReplayPage({
       outline={outline}
       runner={runner}
       title={mapEntry?.name ?? match.name}
-      viewingAs={match.settings.fogEnabled ? viewpointLabel(replayViewpoint, armies) : undefined}
       viewpoint={
         match.settings.fogEnabled && playerRoster ? (
           <ViewpointSelector

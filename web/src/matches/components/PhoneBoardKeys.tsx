@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { TileLine } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
-import { FirstTouchHint, WholeMapKey } from "#/matches/components/BoardControls.tsx";
+import { WholeMapKey } from "#/matches/components/BoardControls.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -53,9 +53,7 @@ export function PhoneBoardKeys({
         <HStack align="center" gap={2} xstyle={[styles.corner, styles.foot, styles.lift(lift)]}>
           {lift > 0 ? null : (
             <HStack align="center" gap={2} xstyle={styles.tile}>
-              <FirstTouchHint>
-                <TileLine onOpen={onTile} />
-              </FirstTouchHint>
+              <TileLine onOpen={onTile} />
               {tileKeys}
             </HStack>
           )}

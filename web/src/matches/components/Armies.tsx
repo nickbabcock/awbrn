@@ -288,7 +288,7 @@ export function ArmySheet({
       headStart={<ArmyFace entry={entry} />}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
-      title={view.isViewer ? `${view.army.name} (you)` : view.army.name}
+      title={view.army.name}
       titleContent={
         view.army.userId ? (
           <PlayerLink
@@ -296,7 +296,7 @@ export function ArmySheet({
             userId={view.army.userId}
             xstyle={sheetStyles.nameLink}
           >
-            {view.isViewer ? `${view.army.name} (you)` : view.army.name}
+            {view.army.name}
             <Icon icon={IconNext} size="sm" xstyle={sheetStyles.nameChevron} />
           </PlayerLink>
         ) : undefined
@@ -321,14 +321,7 @@ export function ArmySheet({
           fogged match is told none, leaves no empty row in its place. */}
       {entry.activePower === undefined && meter ? (
         <HStack as="span" xstyle={sheetStyles.meterRow}>
-          <PowerStars entry={entry} size={22} />
-          <Text
-            color="inherit"
-            type="inherit"
-            xstyle={[figureStyles.figure, sheetStyles.meterReadout]}
-          >
-            {formatStars(meter.charged)} / {meter.totalStars}
-          </Text>
+          <PowerStars entry={entry} size={26} />
         </HStack>
       ) : null}
       {figures.length > 0 ? (
@@ -350,17 +343,13 @@ export function ArmySheet({
             const canPress = isReady && power?.onActivate !== undefined;
             const name = powerName(entry, level);
             const isOn = entry.activePower === level;
-            // Nothing can be activated while a power is on, so no tile counts down.
-            const toGo =
-              entry.activePower === undefined
-                ? formatStars(cost.remaining / meter.starCharge)
-                : null;
+            const effect = coPower(entry, level)?.effect ?? "";
             return (
               <button
                 aria-label={
                   canPress
                     ? activateLabel(entry, level)
-                    : `${name}${isOn ? ": on" : isReady ? ": ready" : toGo === null ? "" : `: ${toGo} stars to go`}`
+                    : `${name}${isOn ? ", in effect" : isReady ? ", ready" : ""}: ${effect}`
                 }
                 disabled={!canPress || power?.activating !== undefined}
                 key={level}
@@ -378,15 +367,10 @@ export function ArmySheet({
               >
                 <UiSprite name={level === "scop" ? "SuperPower.png" : "NormalPower.png"} />
                 <Text color="inherit" type="inherit" xstyle={sheetStyles.powerName}>
-                  {name}
-                  {isOn ? (
-                    <>
-                      {" "}
-                      <b {...stylex.props(sheetStyles.onWord)}>on</b>
-                    </>
-                  ) : isReady || toGo === null ? null : (
-                    ` · ${toGo}`
-                  )}
+                  <b>{name}</b>
+                </Text>
+                <Text color="inherit" type="inherit" xstyle={sheetStyles.powerEffect}>
+                  {effect}
                 </Text>
               </button>
             );
@@ -493,11 +477,6 @@ const sheetStyles = stylex.create({
     borderBlockEndStyle: "solid",
     borderBlockEndWidth: borderVars["--border-width"],
   },
-  meterReadout: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: matchType.body,
-    fontWeight: 600,
-  },
   stats: {
     display: "grid",
     gridTemplateColumns: "1fr 1fr",
@@ -557,12 +536,11 @@ const sheetStyles = stylex.create({
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
   },
-  onWord: {
-    color: awbrnVars.textOnInkStrong,
-    fontWeight: 750,
-  },
   powerName: {
+    fontSize: matchType.body,
+  },
+  powerEffect: {
     fontSize: matchType.detail,
-    fontWeight: 500,
+    lineHeight: 1.3,
   },
 });

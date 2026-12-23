@@ -191,29 +191,29 @@ describe("a target's few words", () => {
     expect(takeFigure(forecast({ counter: { low: 6, high: 6 } }))).toBe("6");
     expect(dealFigure(forecast(hidden))).toBe("52+");
     expect(takeFigure(forecast({ ...hidden, counter: { low: 0, high: 140 } }))).toBe("up to 100");
-    expect(takeFigure(forecast({ counter: undefined }))).toBeNull();
+    expect(takeFigure(forecast({ counter: undefined }))).toBe("0");
   });
 
   it("says a roll destroys only where the engine says it always does", () => {
-    expect(outcomeWords(forecast())).toBe("Survives every roll");
+    expect(outcomeWords(forecast())).toBeNull();
     expect(outcomeWords(forecast({ mayDestroy: true }))).toBe("Might be destroyed");
     expect(outcomeWords(forecast({ mayDestroy: true, destroyedFrom: 70 }))).toBe(
       "Destroyed on 70+",
     );
     expect(outcomeWords(forecast({ destroys: true, mayDestroy: true, destroyedFrom: 61 }))).toBe(
-      "Destroyed on every roll",
+      "Destroyed",
     );
     // A roll that might finish hidden health says nothing of it.
-    expect(outcomeWords(forecast({ ...hidden, mayDestroy: true }))).toBe("HP hidden");
+    expect(outcomeWords(forecast({ ...hidden, mayDestroy: true }))).toBeNull();
   });
 
   it("says a reply that finishes the unit, and one that might", () => {
     expect(replyWords(forecast(), "Recon")).toBeNull();
     expect(replyWords(forecast({ counterMayDestroy: true }), "Recon")).toBe(
-      "Its reply might destroy your Recon",
+      "Your Recon might be destroyed",
     );
     expect(replyWords(forecast({ counterMayDestroy: true, counterDestroys: true }), "Recon")).toBe(
-      "Its reply destroys your Recon",
+      "Your Recon is destroyed",
     );
   });
 

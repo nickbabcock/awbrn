@@ -67,8 +67,6 @@ export interface PowerReach {
   level: ActivatablePowerLevel;
   /** Whether every gain in the range reaches it, only some do, or none. */
   fills: "surely" | "maybe" | "no";
-  /** The stars still missing after the most and the least of the gain. */
-  short: { low: number; high: number };
 }
 
 /**
@@ -84,11 +82,9 @@ export function powerReach(
   const level = (["cop", "scop"] as const).find((each) => (meter[each]?.remaining ?? 0) > 0);
   if (level === undefined) return null;
   const { remaining } = meter[level]!;
-  const short = (charge: number) => Math.max(remaining - charge, 0) / meter.starCharge;
   return {
     level,
     fills: gain.low >= remaining ? "surely" : gain.high >= remaining ? "maybe" : "no",
-    short: { low: short(gain.high), high: short(gain.low) },
   };
 }
 

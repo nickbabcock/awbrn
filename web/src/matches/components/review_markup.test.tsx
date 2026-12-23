@@ -16,14 +16,11 @@ function question(isPhone: boolean): string {
   compactTouch.mockReturnValue(isPhone);
   return renderToStaticMarkup(
     <EndTurnDialog
-      factionCode="os"
       isEnding={false}
       isOpen
-      isPowerReady={false}
       onConfirm={ignore}
       onOpenChange={ignore}
-      readiness={undefined}
-      residue={null}
+      residue="2 units and your CO power unused"
     />,
   );
 }
@@ -32,6 +29,12 @@ function question(isPhone: boolean): string {
 const footOf = (html: string) => /<footer\b[^>]*>/.exec(html)?.[0] ?? "";
 
 describe("the end-turn question the dock asks", () => {
+  it("says what is left, and that ending cannot be undone", () => {
+    const words = textOf(question(false));
+    expect(words).toContain("2 units and your CO power unused");
+    expect(words).toContain("This cannot be undone.");
+  });
+
   it("lays Keep playing across a phone's foot, under the thumb, first for the keyboard", () => {
     const phone = question(true);
     // Keep playing comes first, for the keyboard and the focus the question
@@ -54,7 +57,6 @@ describe("the dock's End turn", () => {
         isLoading={false}
         isSpent
         onPress={ignore}
-        readiness={undefined}
         size="dock"
       />,
     );

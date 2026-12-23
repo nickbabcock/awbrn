@@ -22,7 +22,6 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconClose } from "#/ui/icons.tsx";
-import type { SeatOutcome } from "#/wasm/awbrn_server.js";
 
 /**
  * How a match ended, shown over the board it ended on.
@@ -40,7 +39,6 @@ import type { SeatOutcome } from "#/wasm/awbrn_server.js";
  */
 export function MatchOverDialog({
   armies,
-  day,
   isOpen,
   isRated,
   matchId,
@@ -50,8 +48,6 @@ export function MatchOverDialog({
   viewerSlotIndex,
 }: {
   armies: MatchArmy[];
-  /** The day the match ended on. */
-  day: number | null;
   isOpen: boolean;
   /** Whether the result moves ratings, so the line is held for the figures. */
   isRated: boolean;
@@ -84,13 +80,8 @@ export function MatchOverDialog({
           ) : (
             <b>{name}</b>
           )}
-          {seat.slotIndex === viewerSlotIndex ? (
-            <HStack as="span" xstyle={styles.you}>
-              YOU
-            </HStack>
-          ) : null}
           <Text color="inherit" type="inherit" xstyle={styles.reason}>
-            {reasonLabel(seat) || (isOnSide ? null : outcomeLabel(seat.outcome))}
+            {reasonLabel(seat) || (!isOnSide && seat.outcome === "win" ? "Won" : null)}
           </Text>
         </HStack>
       </li>
@@ -115,13 +106,6 @@ export function MatchOverDialog({
           variant="secondary"
           xstyle={styles.close}
         />
-      }
-      headStart={
-        day === null ? null : (
-          <Text color="inherit" type="inherit" xstyle={styles.day}>
-            Day {day}
-          </Text>
-        )
       }
       isOpen={isOpen}
       onOpenChange={onOpenChange}
@@ -164,7 +148,7 @@ export function MatchOverDialog({
       {viewerSeat && ratingChange && delta !== null ? (
         <HStack as="span" aria-label="Rating" role="group" xstyle={styles.rating}>
           <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.ratingFigures]}>
-            {Math.round(ratingChange.ratingBefore)} → {Math.round(ratingChange.ratingAfter)}
+            {Math.round(ratingChange.ratingAfter)}
           </Text>
           <Text
             color="inherit"
@@ -203,17 +187,6 @@ function sides(seats: SeatResult[]): { team: number | null; members: SeatResult[
   return groups;
 }
 
-function outcomeLabel(outcome: SeatOutcome): string {
-  switch (outcome) {
-    case "win":
-      return "Won";
-    case "loss":
-      return "Lost";
-    case "draw":
-      return "Drew";
-  }
-}
-
 /** Why this seat ended where it did, in the words the match record uses. */
 function reasonLabel(seat: SeatResult): string {
   switch (seat.reason) {
@@ -246,10 +219,6 @@ function formatDelta(delta: number): string {
 }
 
 const styles = stylex.create({
-  day: {
-    fontWeight: 850,
-    whiteSpace: "nowrap",
-  },
   close: {
     inlineSize: "44px",
     minInlineSize: "44px",
@@ -295,18 +264,6 @@ const styles = stylex.create({
     minInlineSize: 0,
     fontSize: awbrnVars.text14_5,
   },
-  you: {
-    display: "inline-flex",
-    alignItems: "center",
-    blockSize: "18px",
-    paddingInline: spacingVars["--spacing-1-5"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 750,
-    letterSpacing: "0.04em",
-  },
   reason: {
     color: colorVars["--color-text-secondary"],
     fontSize: awbrnVars.text13,
@@ -328,17 +285,19 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: awbrnVars.paperWell,
   },
-  /** `1500 → 1516`. */
+  /** `1516`. */
   wellFigures: {
-    inlineSize: "11ch",
+    inlineSize: "5ch",
   },
   /** `+16` in its chip. */
   wellDelta: {
     inlineSize: "5ch",
   },
   ratingFigures: {
-    fontSize: awbrnVars.text13_5,
-    fontWeight: 600,
+    fontSize: "30px",
+    fontStretch: "62%",
+    fontWeight: 900,
+    lineHeight: 1,
   },
   delta: {
     paddingBlock: spacingVars["--spacing-1"],

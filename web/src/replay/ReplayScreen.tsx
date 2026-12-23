@@ -18,14 +18,14 @@ import { EngineFailedNotice, ReplayFailedNotice } from "#/components/FailureNoti
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { useReplayKeys } from "./replay_keys.ts";
-import { TileSheet, TileWindow, UnitReachLines } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
-import { ArmySide, OtherArmies, PlaceHead } from "#/matches/components/Flank.tsx";
+import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
 import { pickFlanks } from "#/matches/components/flanks.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { PhoneBoardKeys } from "#/matches/components/PhoneBoardKeys.tsx";
@@ -76,7 +76,6 @@ export function ReplayScreen({
   runner,
   title,
   viewpoint,
-  viewingAs,
   views,
 }: {
   /** Download (a finished match) or Load (an archive from a file). */
@@ -100,8 +99,6 @@ export function ReplayScreen({
   runner: GameRunner;
   title: string;
   viewpoint?: ReactNode;
-  /** Whose eyes the board is drawn through, said in the strip, when the archive is fogged. */
-  viewingAs?: string;
   views: ArmyView[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
@@ -318,12 +315,12 @@ export function ReplayScreen({
     if (position !== null && position.index >= position.total && heading !== undefined) {
       return view === flanks.near ? heading : null;
     }
-    return view.army.isActive ? "To move" : null;
+    return null;
   };
 
   const near = (
     <ArmySide
-      head={<PlaceHead back={back} day={day} place={title} />}
+      head={<DayHead back={back} day={day} />}
       isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.near)}
@@ -331,11 +328,9 @@ export function ReplayScreen({
       view={flanks.near}
       viewerTeam={viewerTeam}
     >
-      {isPhone ? null : <UnitReachLines />}
       {viewpoint ? (
         <section aria-label="Viewpoint" {...stylex.props(styles.viewpoint)}>
           {viewpoint}
-          {viewingAs ? <span {...stylex.props(styles.viewingAs)}>{viewingAs}</span> : null}
         </section>
       ) : null}
     </ArmySide>
@@ -399,6 +394,7 @@ export function ReplayScreen({
           currentIndex={log.currentIndex}
           isDisabled={log.isBusy}
           onSeek={seekLine}
+          sideSlot={flanks.far?.army.entry.playerId ?? null}
         />
       ) : null}
     </ArmySide>
@@ -552,10 +548,6 @@ const styles = stylex.create({
     display: { default: "grid", [flankSize.side]: "none" },
     gridTemplateColumns: "minmax(0, 1fr)",
     gap: spacingVars["--spacing-1"],
-  },
-  viewingAs: {
-    fontSize: "12.5px",
-    fontWeight: 600,
   },
   phoneViewpoint: {
     paddingBlockStart: spacingVars["--spacing-2"],

@@ -223,20 +223,6 @@ export function ConnectionState({ status }: { status: MatchConnection }) {
   );
 }
 
-/** A spectator's tag: they are watching, not playing. */
-export function WatchingTag({ hasFog }: { hasFog: boolean }) {
-  // Raw span: Astryx components drop `title`, and this tooltip is its label.
-  return (
-    <span
-      title={hasFog ? "Fog: you see only what is public" : "The whole board is visible"}
-      {...stylex.props(styles.watching)}
-    >
-      <Icon icon={IconEye} size="xsm" />
-      Watching
-    </span>
-  );
-}
-
 export function MatchNotice({
   action,
   description,
@@ -524,13 +510,6 @@ const styles = stylex.create({
     fontSize: matchType.figure,
     fontWeight: 700,
     whiteSpace: "nowrap",
-  },
-  watching: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1-5"],
-    fontSize: matchType.figure,
-    fontWeight: 700,
   },
   notice: {
     display: "flex",

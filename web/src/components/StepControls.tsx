@@ -12,7 +12,6 @@ import { useQuietTip } from "#/components/tip_quiet.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import {
   IconBack,
   IconFirst,
@@ -117,33 +116,6 @@ function SpeedKey({ playback, size }: { playback: PlaybackModel; size: "foot" | 
       // As tall as the step keys beside it; on a phone, as a finger needs.
       xstyle={[styles.speedKey, size === "foot" ? styles.speedFoot : styles.speedPhone]}
     />
-  );
-}
-
-function positionLabel(review: ReviewModel, held: number | null): ReactNode {
-  if (review.position === null || (review.isAtLatest && held === null)) {
-    // A live match's exit key says Live; the count's slot waits empty.
-    return review.exit ? null : <b>{review.latestLabel}</b>;
-  }
-  return (
-    <>
-      <b>{held ?? review.position.index}</b> / {review.position.total}
-    </>
-  );
-}
-
-function Position({ held, review }: { held: number | null; review: ReviewModel }) {
-  // Room for the widest label this total can show, held whether it shows or
-  // not, so the scrubber beside it keeps its length.
-  const total = String(review.position?.total ?? "");
-  return (
-    <Text
-      color="inherit"
-      type="inherit"
-      xstyle={[figureStyles.figure, styles.position, styles.positionFits(total.length * 2 + 3)]}
-    >
-      {positionLabel(review, held)}
-    </Text>
   );
 }
 
@@ -371,7 +343,8 @@ function LiveKey({
           styles.liveKey,
           isInFlank && matchKeyStyles.outline,
           isInFlank && styles.liveKeyFlank,
-          isYourTurn && styles.litKey,
+          // Beside the board it is what says the moment is not the present.
+          (isYourTurn || isInFlank) && styles.litKey,
         ]}
       >
         <LiveWords isYourTurn={isYourTurn} live="Live" />
@@ -413,12 +386,7 @@ export function FlankReviewKeys({
       {...{ [REVIEW_BAR]: "" }}
       {...stylex.props(styles.flankReview)}
     >
-      {review.isAtLatest ? null : (
-        <HStack align="center" as="span" gap={2}>
-          <Scrubber review={review} scrub={scrub} />
-          <Position held={scrub.held} review={review} />
-        </HStack>
-      )}
+      {review.isAtLatest ? null : <Scrubber review={review} scrub={scrub} />}
       <HStack as="span" aria-label="Step through the match" role="group" xstyle={styles.flankKeys}>
         <TurnAndActionKeys review={review} size="flank" />
       </HStack>
@@ -483,7 +451,6 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
         </HStack>
       ) : null}
       <Scrubber review={review} scrub={scrub} />
-      <Position held={scrub.held} review={review} />
     </section>
   );
 }
@@ -512,13 +479,12 @@ function PhoneBar({
       tabIndex={barRef ? -1 : undefined}
       {...stylex.props(styles.phoneBar)}
     >
-      <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
-        {top}
-        <HStack as="span" align="center" gap={2} xstyle={styles.keys}>
-          {review.playback ? <SpeedKey playback={review.playback} size="phone" /> : null}
-          <Position held={scrub.held} review={review} />
+      {review.playback ? (
+        <HStack as="span" align="center" justify="between" xstyle={styles.phoneTop}>
+          {top}
+          <SpeedKey playback={review.playback} size="phone" />
         </HStack>
-      </HStack>
+      ) : null}
       <Scrubber review={review} scrub={scrub} size="phone" />
       <Stack as="span" xstyle={[styles.phoneKeys, keysXstyle]}>
         <TurnAndActionKeys review={review} size="dock" />
@@ -762,18 +728,6 @@ const styles = stylex.create({
       cursor: "pointer",
     },
   },
-  position: {
-    flexShrink: 0,
-    color: "inherit",
-    fontSize: awbrnVars.text13,
-    fontWeight: 500,
-    textAlign: "end",
-    whiteSpace: "nowrap",
-  },
-  positionFits: (chars: number) => ({
-    inlineSize: `${chars}ch`,
-    minInlineSize: `${chars}ch`,
-  }),
   phoneBar: {
     display: "grid",
     flexGrow: 1,

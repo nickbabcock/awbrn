@@ -17,6 +17,7 @@ export function Kbd({ children }: { children: string }) {
 
 /** The one white key on the screen: what comes next. */
 export function GoKey({
+  count,
   hint,
   isBusy = false,
   label,
@@ -24,6 +25,8 @@ export function GoKey({
   ref,
   xstyle,
 }: {
+  /** How many are left to go to. */
+  count?: number;
   /** The key that does the same, as printed on it. */
   hint?: string;
   isBusy?: boolean;
@@ -36,7 +39,7 @@ export function GoKey({
     <Button
       aria-keyshortcuts={hint}
       isLoading={isBusy}
-      label={label}
+      label={count === undefined ? label : `${label}, ${count} still to act`}
       onClick={onPress}
       ref={ref}
       variant="primary"
@@ -44,6 +47,7 @@ export function GoKey({
     >
       <HStack align="center" as="span" gap={2}>
         {label}
+        {count === undefined ? null : <span {...stylex.props(styles.count)}>{count}</span>}
         {hint ? <Kbd>{hint}</Kbd> : null}
       </HStack>
     </Button>
@@ -130,13 +134,25 @@ const styles = stylex.create({
     letterSpacing: 0,
     lineHeight: 1,
   },
+  count: {
+    fontSize: "26px",
+    fontStretch: "62%",
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: 900,
+    lineHeight: 0.8,
+  },
   go: {
     flexShrink: 0,
     inlineSize: "100%",
     paddingInline: "6px",
     minBlockSize: { default: "52px", [flankSize.wide]: "62px" },
     fontSize: { default: "19px", [flankSize.wide]: "24px", [flankSize.side]: "17px" },
-    fontStretch: { default: "112%", "@container flank (width < 230px)": "100%" },
+    fontStretch: {
+      default: "112%",
+      "@container flank (width < 230px)": "100%",
+      // The dock's key shares a phone's narrow side with the one that cancels.
+      [pageLayout.sidewaysMedia]: "80%",
+    },
     fontWeight: 850,
   },
 });

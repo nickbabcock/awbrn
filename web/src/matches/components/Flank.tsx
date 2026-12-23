@@ -9,7 +9,6 @@ import { FactionCrest } from "#/components/FactionCrest.tsx";
 import {
   activateLabel,
   ArmyFace,
-  armyFigures,
   coName,
   coPower,
   formatFigure,
@@ -20,12 +19,11 @@ import {
   type ArmyClock,
   type ArmyView,
 } from "#/matches/components/Armies.tsx";
-import { FillStar, shortWords } from "#/matches/components/AttackForecast.tsx";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { Kbd, OutlineKey } from "#/matches/components/MatchKeys.tsx";
 import { TeamTag } from "#/matches/components/Teams.tsx";
 import { teamFromId } from "#/matches/teams.ts";
-import { powerReach, readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
+import { readPowerMeter, type ActivatablePowerLevel } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
@@ -44,8 +42,8 @@ export interface PowerArming {
 
 /**
  * One army's side of the match screen, in its own colors from the top of the
- * window to the bottom: the commander, the clock, what the army holds and its
- * power. The side whose turn it is wears the full color at its head.
+ * window to the bottom: the commander, the clock, the funds and the power. The
+ * side whose turn it is wears the full color at its head, and the bigger clock.
  *
  * `children` stand under the army, and `foot` holds the keys at the bottom,
  * which never move.
@@ -88,8 +86,7 @@ export function ArmyFlank({
   const code = entry.displayFactionCode;
   const isOn = isLit ?? army.isActive;
   const team = teamFromId(entry.team);
-  const figures = view.isRecordOnly ? [] : armyFigures(entry);
-  const big = isTimed ? null : figures.find(({ label }) => label === "Funds");
+  const { funds, income } = view.isRecordOnly ? {} : entry.stats;
   return (
     <section
       aria-label={army.name}
@@ -146,7 +143,7 @@ export function ArmyFlank({
         ) : null}
         <button
           aria-haspopup="dialog"
-          aria-label={`${army.name}${view.isViewer ? " (you)" : ""}, ${coName(entry)}: open army details`}
+          aria-label={`${army.name}${view.isViewer ? " (you)" : ""}, ${coName(entry)}${isOn && !say ? ", on the move" : ""}: open army details`}
           onClick={onOpen}
           type="button"
           {...stylex.props(styles.who)}
@@ -160,38 +157,38 @@ export function ArmyFlank({
         </button>
         {entry.eliminated ? (
           <Text color="inherit" type="inherit" xstyle={styles.out}>
-            {outMark(fall)}
-            {fall?.reason ? <span {...stylex.props(styles.outReason)}>{fall.reason}</span> : null}
+            {fall?.reason ?? "Out"}
           </Text>
         ) : isTimed ? (
           <BigClock clock={clock} isOn={isOn} />
-        ) : big ? (
+        ) : funds !== undefined ? (
           <Text
             color="inherit"
             type="inherit"
-            xstyle={[styles.clock, isOn ? styles.clockLong : styles.clockOff]}
+            xstyle={[styles.clock, isOn ? styles.clockLong : styles.clockLongOff]}
           >
             <VisuallyHidden>Funds: </VisuallyHidden>
-            {big.value}
+            {formatFigure(funds)}
           </Text>
         ) : null}
       </VStack>
-      {figures.length === 0 ? null : (
-        <dl {...stylex.props(styles.figures)}>
-          {figures.map(({ label, value }) =>
-            label === big?.label ? null : (
-              <Stack as="span" key={label} xstyle={label === "Funds" ? null : styles.notFunds}>
-                <dt {...stylex.props(styles.label)}>{label}</dt>
-                <dd key={value} {...stylex.props(styles.figure)}>
-                  {value}
-                </dd>
-              </Stack>
-            ),
+      {funds === undefined || entry.eliminated ? null : (
+        <HStack as="span" xstyle={styles.money}>
+          {isTimed ? (
+            <b key={funds} {...stylex.props(styles.figure)}>
+              <VisuallyHidden>Funds: </VisuallyHidden>
+              {formatFigure(funds)}
+            </b>
+          ) : null}
+          {income === undefined ? null : (
+            <span {...stylex.props(styles.figure, styles.income)}>
+              <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
+            </span>
           )}
-        </dl>
+        </HStack>
       )}
       {view.isRecordOnly || entry.eliminated ? null : (
-        <PowerBlock entry={entry} gain={gain} isQuiet={side === "far"} power={power} />
+        <PowerBlock entry={entry} gain={gain} power={power} />
       )}
       <VStack xstyle={styles.rest}>{children}</VStack>
       {foot ? <VStack xstyle={styles.foot}>{foot}</VStack> : null}
@@ -224,23 +221,12 @@ export function ArmySide({
   return <ArmyFlank {...flank} onOpen={() => onOpen(view.army.entry.playerId)} view={view} />;
 }
 
-/** The near side's head: the way back, the day and where. */
-export function PlaceHead({
-  back,
-  day,
-  place,
-}: {
-  back: ReactNode;
-  day: number | null;
-  place: string;
-}) {
+/** The near side's head: the way back and the day. */
+export function DayHead({ back, day }: { back: ReactNode; day: number | null }) {
   return (
     <>
       {back}
-      <Stack as="span" xstyle={styles.where}>
-        {day === null ? null : <b {...stylex.props(styles.day)}>Day {day}</b>}
-        <span {...stylex.props(styles.place)}>{place}</span>
-      </Stack>
+      {day === null ? null : <b {...stylex.props(styles.day)}>Day {day}</b>}
     </>
   );
 }
@@ -271,55 +257,53 @@ function BigClock({ clock, isOn }: { clock: ArmyClock | null; isOn: boolean }) {
 }
 
 /**
- * The power: its stars, its name, and how far off it is. A ready one is a key
- * that arms it, which says what it does before anything is spent.
+ * The power: its stars, drawn with what an aimed attack is sure to add. One in
+ * effect is its name on the army's color instead, and one the viewer may use
+ * is a key that arms it, which says what it does before anything is spent.
  */
 function PowerBlock({
   entry,
   gain,
-  isQuiet,
   power,
 }: {
   entry: PlayerRosterEntry;
   gain?: ChargeGain;
-  /** Across the board: the stars alone, unless a power is on. */
-  isQuiet: boolean;
   power?: PowerArming;
 }) {
-  const meter = readPowerMeter(entry);
-  if (meter === null) return <Stack aria-hidden="true" xstyle={styles.powerRoom} />;
-  const active = entry.activePower;
-  const ready = power ? readyPowers(entry) : [];
+  if (readPowerMeter(entry) === null) {
+    return <Stack aria-hidden="true" xstyle={styles.powerRoom} />;
+  }
+  if (entry.activePower !== undefined) {
+    const code = entry.displayFactionCode;
+    return (
+      <b
+        {...stylex.props(
+          styles.powerOn,
+          styles.ground(factionColorVar(code, "accent"), factionColorVar(code, "on")),
+        )}
+      >
+        {powerName(entry, entry.activePower)}
+        <VisuallyHidden> in effect</VisuallyHidden>
+      </b>
+    );
+  }
   const armed = power?.armed ?? null;
-  const next = powerReach(entry, gain ?? { low: 0, high: 0 });
-  const held = readyPowers(entry).at(-1);
-
+  const ready = power ? readyPowers(entry) : [];
   return (
     <VStack
       gap={0}
-      xstyle={[styles.power, isQuiet && styles.powerQuiet, armed !== null && styles.powerArmed]}
+      xstyle={[ready.length > 0 && styles.powerReady, armed !== null && styles.powerArmed]}
     >
-      <PowerStars entry={entry} gain={gain} size={isQuiet ? 23 : 26} />
-      {active !== undefined ? (
-        <>
-          <b {...stylex.props(styles.powerName)}>{powerName(entry, active)}</b>
-          <Text color="inherit" type="inherit" xstyle={styles.note}>
-            In effect
-          </Text>
-        </>
-      ) : armed !== null ? (
+      <PowerStars entry={entry} gain={gain} size={26} />
+      {power && armed !== null ? (
         <>
           <b {...stylex.props(styles.powerName)}>{powerName(entry, armed)}</b>
           <Text color="inherit" type="inherit" xstyle={styles.note}>
             {coPower(entry, armed)?.effect}
           </Text>
-          <OutlineKey
-            label="Cancel"
-            onPress={power?.onCancel ?? (() => {})}
-            xstyle={styles.cancel}
-          />
+          <OutlineKey label="Cancel" onPress={power.onCancel} xstyle={styles.cancel} />
         </>
-      ) : ready.length > 0 ? (
+      ) : (
         ready.map((level, index) => (
           <button
             aria-keyshortcuts={index === ready.length - 1 ? "P" : undefined}
@@ -338,25 +322,6 @@ function PowerBlock({
             {index === ready.length - 1 ? <Kbd>P</Kbd> : null}
           </button>
         ))
-      ) : held !== undefined ? (
-        // Somebody else's, or yours off your turn: a fact, not a key.
-        <Text color="inherit" type="inherit" xstyle={styles.ready}>
-          {powerName(entry, held)} ready
-        </Text>
-      ) : isQuiet || next === null ? null : (
-        <>
-          <b {...stylex.props(styles.powerName)}>{powerName(entry, next.level)}</b>
-          <Text color="inherit" type="inherit" xstyle={styles.note}>
-            {next.fills === "no" ? (
-              `${shortWords(next)} ${gain ? "short after this" : "to go"}`
-            ) : (
-              <>
-                <FillStar isMaybe={next.fills === "maybe"} />{" "}
-                {next.fills === "maybe" ? "This attack might fill it" : "This attack fills it"}
-              </>
-            )}
-          </Text>
-        </>
       )}
     </VStack>
   );
@@ -377,65 +342,60 @@ export function OtherArmies({
 }) {
   if (views.length === 0) return null;
   return (
-    <VStack gap={0} xstyle={styles.others}>
-      <h2 {...stylex.props(styles.label)}>Next up</h2>
-      <ol {...stylex.props(styles.otherList)}>
-        {views.map((view) => {
-          const { army, clock, fall } = view;
-          const entry = army.entry;
-          const team = teamFromId(entry.team);
-          const funds = view.isRecordOnly ? undefined : entry.stats.funds;
-          return (
-            <li key={entry.playerId}>
-              <button
-                aria-haspopup="dialog"
-                aria-label={otherLabel(view)}
-                onClick={() => onOpen(entry.playerId)}
-                type="button"
-                {...stylex.props(
-                  styles.other,
-                  styles.ground(
-                    factionColorVar(entry.displayFactionCode, "soft"),
-                    factionColorVar(entry.displayFactionCode, "text"),
-                  ),
-                )}
+    <ol aria-label="Next up" {...stylex.props(styles.otherList)}>
+      {views.map((view) => {
+        const { army, clock } = view;
+        const entry = army.entry;
+        const team = teamFromId(entry.team);
+        const funds = view.isRecordOnly ? undefined : entry.stats.funds;
+        return (
+          <li key={entry.playerId}>
+            <button
+              aria-haspopup="dialog"
+              aria-label={otherLabel(view)}
+              onClick={() => onOpen(entry.playerId)}
+              type="button"
+              {...stylex.props(
+                styles.other,
+                styles.ground(
+                  factionColorVar(entry.displayFactionCode, "soft"),
+                  factionColorVar(entry.displayFactionCode, "text"),
+                ),
+              )}
+            >
+              <ArmyFace entry={entry} xstyle={styles.otherFace} />
+              <Stack
+                as="span"
+                xstyle={[styles.otherText, team === null ? null : styles.otherUnderTag]}
               >
-                <ArmyFace entry={entry} xstyle={styles.otherFace} />
-                <Stack
-                  as="span"
-                  xstyle={[styles.otherText, team === null ? null : styles.otherUnderTag]}
+                <b
+                  {...stylex.props(
+                    styles.name,
+                    entry.eliminated && styles.struck,
+                    team !== null && styles.otherTagged,
+                  )}
                 >
-                  <b
-                    {...stylex.props(
-                      styles.name,
-                      entry.eliminated && styles.struck,
-                      team !== null && styles.otherTagged,
-                    )}
-                  >
-                    {army.name}
-                  </b>
-                  <span {...stylex.props(figureStyles.figure, styles.otherFigure)}>
-                    {entry.eliminated
-                      ? outMark(fall)
-                      : funds === undefined
-                        ? (entry.coName ?? "")
-                        : formatFigure(funds)}
-                  </span>
-                </Stack>
-                {team === null ? null : (
-                  <TeamTag isDecorative isMine={team === viewerTeam} onInk size={18} team={team} />
-                )}
-                {clock && !entry.eliminated ? (
-                  <span {...stylex.props(figureStyles.figure, styles.otherClock)}>
-                    {clock.value}
-                  </span>
-                ) : null}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </VStack>
+                  {army.name}
+                </b>
+                <span {...stylex.props(figureStyles.figure, styles.otherFigure)}>
+                  {entry.eliminated
+                    ? "Out"
+                    : funds === undefined
+                      ? (entry.coName ?? "")
+                      : formatFigure(funds)}
+                </span>
+              </Stack>
+              {team === null ? null : (
+                <TeamTag isDecorative isMine={team === viewerTeam} onInk size={18} team={team} />
+              )}
+              {clock && !entry.eliminated ? (
+                <span {...stylex.props(figureStyles.figure, styles.otherClock)}>{clock.value}</span>
+              ) : null}
+            </button>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -498,31 +458,25 @@ const styles = stylex.create({
     marginInline: BLEED,
     paddingInline: EDGE,
     paddingBlockEnd: { default: "12px", [flankSize.wide]: "18px", [flankSize.side]: "10px" },
-    clipPath: { default: HEAD_STEP, [flankSize.side]: "none" },
+    // Where the picture stands at the head's end, the step would cut its face.
+    clipPath: {
+      default: HEAD_STEP,
+      [flankSize.shorterRoomy]: "none",
+      [flankSize.side]: "none",
+    },
   },
   bar: {
     minBlockSize: { default: "48px", [flankSize.wide]: "56px", [flankSize.side]: "44px" },
     marginInline: BLEED,
     paddingInline: { default: "6px", [flankSize.wide]: "14px", [flankSize.side]: "2px" },
   },
-  where: {
-    display: "flex",
-    flexDirection: "column",
-    flexGrow: 1,
-    minInlineSize: 0,
-    paddingInlineStart: "4px",
-    lineHeight: 1.15,
-  },
   day: {
-    fontSize: { default: "16px", [flankSize.wide]: "18px" },
+    paddingInlineStart: "4px",
+    fontSize: { default: "22px", [flankSize.wide]: "28px", [flankSize.side]: "18px" },
+    fontStretch: "112%",
     fontWeight: 900,
-  },
-  place: {
-    overflow: "hidden",
-    fontSize: { default: "12.5px", [flankSize.wide]: "14px" },
-    fontWeight: 650,
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    letterSpacing: "-0.02em",
+    lineHeight: 1,
   },
   // In a short window with the width for it, at the head's end.
   stand: {
@@ -537,9 +491,9 @@ const styles = stylex.create({
     },
     flexShrink: 0,
     blockSize: {
-      default: "150px",
-      [flankSize.wide]: "190px",
-      [flankSize.short]: "96px",
+      default: "206px",
+      [flankSize.wide]: "260px",
+      [flankSize.short]: "132px",
       [flankSize.shorterRoomy]: "auto",
     },
     marginInline: {
@@ -616,8 +570,9 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
+  // The picture says who commands; the name stands where there is no picture.
   co: {
-    display: { default: "inline", [flankSize.side]: "none" },
+    display: { default: "none", [flankSize.shorterNarrow]: "inline" },
     minInlineSize: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -630,9 +585,6 @@ const styles = stylex.create({
     marginBlockStart: "6px",
     fontSize: "15px",
     fontWeight: 700,
-  },
-  outReason: {
-    display: "block",
   },
   // One height whatever it says, so nothing under it moves as it runs down.
   clock: {
@@ -705,30 +657,16 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
   },
-  figures: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "repeat(2, minmax(0, 1fr))",
-      [flankSize.side]: "minmax(0, 1fr)",
-    },
-    gap: { default: "9px 10px", [flankSize.wide]: "12px 20px" },
+  // The funds and what the next turn adds to them.
+  money: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    gap: "4px 10px",
     flexShrink: 0,
-    margin: 0,
-  },
-  notFunds: {
-    display: { default: null, [flankSize.side]: "none" },
-  },
-  label: {
-    margin: 0,
-    fontSize: { default: "12px", [flankSize.wide]: "14px" },
-    fontStretch: "100%",
-    fontWeight: 650,
-    letterSpacing: 0,
-    lineHeight: 1.25,
   },
   figure: {
-    margin: 0,
-    fontSize: { default: "26px", [flankSize.wide]: "32px", [flankSize.side]: "22px" },
+    fontSize: { default: "36px", [flankSize.wide]: "46px", [flankSize.side]: "24px" },
     fontStretch: "62%",
     fontVariantNumeric: "tabular-nums",
     fontWeight: 900,
@@ -738,7 +676,13 @@ const styles = stylex.create({
     animationDuration: "280ms",
     animationTimingFunction: "cubic-bezier(.2, .8, .2, 1)",
   },
-  power: {
+  income: {
+    fontSize: { default: "24px", [flankSize.wide]: "30px", [flankSize.side]: "17px" },
+    fontWeight: 700,
+    animationName: "none",
+  },
+  // Yours to use: the block turns to ink and stands out from the ground.
+  powerReady: {
     flexShrink: 0,
     marginInline: BLEED,
     paddingBlock: { default: "10px 11px", [flankSize.side]: "7px" },
@@ -746,10 +690,16 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
   },
-  powerQuiet: {
-    paddingBlock: 0,
-    backgroundColor: "transparent",
-    color: "inherit",
+  powerOn: {
+    flexShrink: 0,
+    marginInline: BLEED,
+    paddingBlock: { default: "9px", [flankSize.side]: "5px" },
+    paddingInline: EDGE,
+    fontSize: { default: "18px", [flankSize.wide]: "26px", [flankSize.side]: "15px" },
+    fontStretch: "112%",
+    fontWeight: 900,
+    letterSpacing: "-0.01em",
+    lineHeight: 1.15,
   },
   powerArmed: {
     outlineColor: awbrnVars.textOnInkStrong,
@@ -774,12 +724,6 @@ const styles = stylex.create({
     fontSize: { default: "12.5px", [flankSize.wide]: "15px" },
     fontWeight: 600,
     lineHeight: 1.3,
-  },
-  ready: {
-    marginBlockStart: "4px",
-    fontSize: { default: "14px", [flankSize.wide]: "17px" },
-    fontWeight: 800,
-    lineHeight: 1.2,
   },
   armText: {
     minInlineSize: 0,
@@ -837,12 +781,9 @@ const styles = stylex.create({
     flexShrink: 0,
     gap: { default: "10px", [flankSize.side]: "6px" },
   },
-  others: {
-    flexShrink: 0,
-    gap: "5px",
-  },
   otherList: {
     display: "grid",
+    flexShrink: 0,
     // On a phone held sideways, two to a row: a face, a name and the funds.
     gridTemplateColumns: {
       default: "minmax(0, 1fr)",

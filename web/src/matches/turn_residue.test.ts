@@ -16,25 +16,18 @@ describe("describeTurnResidue", () => {
   });
 
   it("counts one of a thing in the singular", () => {
-    expect(describeTurnResidue({ idle: idle(1), freeSites: 0 }, false)).toBe(
-      "1 unit has not moved. Ending the turn cannot be undone.",
-    );
-    expect(describeTurnResidue({ idle: idle(0), freeSites: 1 }, false)).toBe(
-      "1 base can still build. Ending the turn cannot be undone.",
-    );
+    expect(describeTurnResidue({ idle: idle(1), freeSites: 0 }, false)).toBe("1 unit unused");
+    expect(describeTurnResidue({ idle: idle(0), freeSites: 1 }, false)).toBe("1 base unused");
   });
 
   it("names everything the turn would leave behind", () => {
     expect(describeTurnResidue({ idle: idle(3), freeSites: 2 }, true)).toBe(
-      "3 units have not moved, 2 bases can still build and your CO power is ready. " +
-        "Ending the turn cannot be undone.",
+      "3 units, 2 bases and your CO power unused",
     );
   });
 
   it("asks about a charged power on its own", () => {
-    expect(describeTurnResidue({ idle: idle(0), freeSites: 0 }, true)).toBe(
-      "Your CO power is ready. Ending the turn cannot be undone.",
-    );
+    expect(describeTurnResidue({ idle: idle(0), freeSites: 0 }, true)).toBe("Your CO power unused");
   });
 });
 
@@ -60,7 +53,7 @@ describe("isEndTurnAskSettled", () => {
   const readiness = { idle: idle(1), freeSites: 0 };
   const open = {
     readiness,
-    residue: "1 unit has not moved. Ending the turn cannot be undone.",
+    residue: "1 unit unused",
     ask: "residue" as const,
     viewerSlot: 0,
     activeSlot: 0,

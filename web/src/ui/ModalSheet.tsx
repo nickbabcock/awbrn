@@ -18,7 +18,6 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
-import { Figure } from "#/ui/Figure.tsx";
 import { IconClose } from "#/ui/icons.tsx";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
 
@@ -32,7 +31,6 @@ export function ModalSheet({
   footer,
   hasCloseKey = true,
   head,
-  headMeta,
   headStart,
   isOpen,
   onOpenChange,
@@ -46,7 +44,6 @@ export function ModalSheet({
   hasCloseKey?: boolean;
   /** Drawn in place of the heading, as tabs are; `title` stays the sheet's name. */
   head?: ReactNode;
-  headMeta?: ReactNode;
   headStart?: ReactNode;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -75,7 +72,6 @@ export function ModalSheet({
             >
               {titleContent ?? title}
             </Heading>
-            {headMeta ? <Figure tone="on-ink-secondary">{headMeta}</Figure> : null}
           </HStack>
         )}
         {hasCloseKey ? (

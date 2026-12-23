@@ -12,13 +12,11 @@ import { lineUnit, type LineReader } from "#/matches/log_line.ts";
 import type { Viewer } from "./transition_summary.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
-import { unitName } from "#/matches/unit_rules.ts";
-import { lineWords, rowWords, summaryWords } from "./board_announcements.ts";
+import { rowWords, summaryWords } from "./board_announcements.ts";
 import {
   actionDay,
   dayLines,
@@ -29,10 +27,11 @@ import {
 } from "./turn_log.ts";
 
 /**
- * The turn being read, one line for each action (number, sprite, verb,
- * coordinates), the moment being read lifted and the ones after it dimmed.
+ * The turn being read, one line for each action (sprite and verb), the moment
+ * being read lifted and the ones after it dimmed.
  * Live, it is the last turn: on your own turn, the one before it. Every line
- * is a review target.
+ * is a review target. The turn is named only where it is not that of the army
+ * whose side the log stands on.
  */
 export function TurnLog({
   armies,
@@ -40,6 +39,7 @@ export function TurnLog({
   currentIndex,
   isDisabled = false,
   onSeek,
+  sideSlot = null,
   skipSlot = null,
   viewer,
 }: {
@@ -51,6 +51,8 @@ export function TurnLog({
   currentIndex: number;
   isDisabled?: boolean;
   onSeek: (index: number) => void;
+  /** The army whose side the log stands on. */
+  sideSlot?: number | null;
   /** The seat whose own turn it is, live, whose actions are passed over. */
   skipSlot?: number | null;
 }) {
@@ -64,7 +66,9 @@ export function TurnLog({
 
   return (
     <section aria-label={title} {...stylex.props(styles.log)}>
-      <h2 {...stylex.props(styles.title)}>{title}</h2>
+      {army && army.entry.playerId !== sideSlot ? (
+        <h2 {...stylex.props(styles.title)}>{callName(army, armies)}</h2>
+      ) : null}
       <LogList
         armies={armies}
         currentIndex={currentIndex}
@@ -112,7 +116,6 @@ export function TurnLogSheet({
   const days = logDays(boundaries);
   const at = day === null ? -1 : days.indexOf(day);
   const lines = day === null ? [] : dayLines(boundaries, day);
-  const now = lines.find((line) => line.index === currentIndex) ?? null;
   const previousDay = at > 0 ? days[at - 1] : undefined;
   const nextDay = at >= 0 && at < days.length - 1 ? days[at + 1] : undefined;
 
@@ -138,7 +141,6 @@ export function TurnLogSheet({
           />
         </Stack>
       }
-      headMeta={now ? `${now.number} / ${lines.length}` : undefined}
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title={day === null ? "Log" : `Day ${day}`}
@@ -158,7 +160,7 @@ export function TurnLogSheet({
 
 /**
  * The moment being read, as the phone replay's action line says it:
- * `6 [sprite] Attacks`. Null at the opening, where nothing has happened yet.
+ * `[sprite] Attacks`. Null at the opening, where nothing has happened yet.
  */
 export function LogMoment({
   armies,
@@ -179,9 +181,6 @@ export function LogMoment({
   const reader = { viewer, names: ownerNames(armies) };
   return (
     <HStack as="span" xstyle={styles.moment}>
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.momentNumber]}>
-        {line.number}
-      </Text>
       <LineArt
         factionCode={army?.entry.displayFactionCode ?? null}
         unit={line.summary ? lineUnit(line.summary) : null}
@@ -246,7 +245,6 @@ function LogList({
         const army = armyFor(armies, line.actingSlot);
         const armyName = army ? callName(army, armies) : null;
         const verb = lineVerb(line, armyName, reader);
-        const words = line.summary ? lineWords(line.summary, reader) : null;
         return (
           <LogRow
             factionCode={army?.entry.displayFactionCode ?? null}
@@ -259,11 +257,8 @@ function LogList({
             number={line.number}
             label={line.summary ? summaryWords(line.summary, armyName, reader) : verb}
             onSeek={seek}
-            tile={words?.tile ? `${words.tile.x + 1},${words.tile.y + 1}` : null}
-            unit={words?.unit ?? null}
-            verb={
-              words?.unit && !words.object ? `${unitName(words.unit)} ${lowerFirst(verb)}` : verb
-            }
+            unit={line.summary ? lineUnit(line.summary) : null}
+            verb={line.summary ? verb : "Acted"}
           />
         );
       })}
@@ -281,7 +276,6 @@ const LogRow = memo(function LogRow({
   label,
   number,
   onSeek,
-  tile,
   unit,
   verb,
 }: {
@@ -295,8 +289,6 @@ const LogRow = memo(function LogRow({
   label: string;
   number: number;
   onSeek: (index: number) => void;
-  /** The tile it happened on, as the row shows it. */
-  tile: string | null;
   /** The unit that acted, which the row draws. */
   unit: UnitKind | null;
   verb: string;
@@ -320,25 +312,11 @@ const LogRow = memo(function LogRow({
           isNow && (isPaper ? styles.nowPaper : styles.now),
         )}
       >
-        <Text
-          color="inherit"
-          type="inherit"
-          xstyle={[figureStyles.figure, styles.small, isPaper && styles.smallPaper]}
-        >
-          {number}
-        </Text>
         <HStack as="span" xstyle={[styles.art, isLater && styles.artLater]}>
           <LineArt factionCode={factionCode} unit={unit} />
         </HStack>
         <Text color="inherit" type="inherit" xstyle={styles.verb}>
           {verb}
-        </Text>
-        <Text
-          color="inherit"
-          type="inherit"
-          xstyle={[figureStyles.figure, styles.small, styles.tile, isPaper && styles.smallPaper]}
-        >
-          {tile}
         </Text>
       </button>
     </li>
@@ -374,18 +352,10 @@ function lineVerb(line: DayLine, armyName: string | null, reader: LineReader): s
   return armyName ? `${armyName} acted` : "Action";
 }
 
-/** A row's words after the unit that acted, which it names where nothing else is named. */
-function lowerFirst(words: string): string {
-  return words.charAt(0).toLowerCase() + words.slice(1);
-}
-
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {
   if (slot === null) return null;
   return armies.find((army) => army.entry.playerId === slot) ?? null;
 }
-
-/** A side with no room for a row's words and where it happened. */
-const NARROW = "@container flank (width < 210px)";
 
 const styles = stylex.create({
   // The log takes what its side has left, and scrolls inside it, so the keys
@@ -432,9 +402,9 @@ const styles = stylex.create({
   },
   row: {
     display: "grid",
-    gridTemplateColumns: "2ch 16px minmax(0, 1fr) auto",
+    gridTemplateColumns: "16px minmax(0, 1fr)",
     alignItems: "center",
-    gap: "6px",
+    gap: "9px",
     inlineSize: "100%",
     minBlockSize: {
       default: "26px",
@@ -514,20 +484,6 @@ const styles = stylex.create({
   laterPaper: {
     color: awbrnVars.textTertiary,
   },
-  small: {
-    minInlineSize: "9px",
-    fontSize: "inherit",
-    fontWeight: 750,
-    lineHeight: 1,
-    textAlign: "end",
-  },
-  tile: {
-    display: { default: null, [NARROW]: "none" },
-  },
-  smallPaper: {
-    color: awbrnVars.textTertiary,
-    fontSize: awbrnVars.text11_5,
-  },
   art: {
     display: "inline-grid",
     placeItems: "center",
@@ -549,7 +505,6 @@ const styles = stylex.create({
     insetInlineStart: 0,
   },
   verb: {
-    fontStretch: "84%",
     minInlineSize: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -560,10 +515,6 @@ const styles = stylex.create({
     alignItems: "center",
     gap: spacingVars["--spacing-2"],
     minInlineSize: 0,
-  },
-  momentNumber: {
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text13,
   },
   days: {
     display: "grid",

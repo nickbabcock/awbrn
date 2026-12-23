@@ -12,7 +12,7 @@ import { Scoreline } from "#/matches/components/Scoreline.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconBack, IconWholeMap } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import type { IdleUnit, PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
+import type { PlayerRosterEntry } from "#/wasm/awbrn_wasm.js";
 import { DepictedBoard, useDepiction } from "./DepictedBoard.tsx";
 
 const noop = () => {};
@@ -101,7 +101,6 @@ export function DepictedMatch({ map }: { map: MapCatalogEntry }) {
                   isLoading={false}
                   isSpent={false}
                   onPress={noop}
-                  readiness={{ freeSites: 1, idle: IDLE }}
                   size="dock"
                 />
               }
@@ -114,11 +113,6 @@ export function DepictedMatch({ map }: { map: MapCatalogEntry }) {
     </figure>
   );
 }
-
-const IDLE: IdleUnit[] = [
-  { unit: "tank", x: 0, y: 0 },
-  { unit: "infantry", x: 1, y: 0 },
-];
 
 /** One army as the engine would report it, for a depicted plate. */
 function rosterEntry({

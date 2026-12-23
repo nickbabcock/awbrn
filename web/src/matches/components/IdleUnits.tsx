@@ -1,5 +1,4 @@
 import * as stylex from "@stylexjs/stylex";
-import { VStack } from "@astryxdesign/core/Stack";
 import { useRef } from "react";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
@@ -25,55 +24,39 @@ export function IdleUnits({
   if (idle.length === 0) return null;
   const kinds = Map.groupBy(idle, ({ unit }) => unit);
   return (
-    <VStack gap={1} xstyle={styles.block}>
-      <h2 {...stylex.props(styles.title)}>Still to act</h2>
-      <ul {...stylex.props(styles.tray)}>
-        {[...kinds].map(([unit, units]) => (
-          <li key={unit}>
-            <button
-              aria-label={`${unitName(unit)}, ${units.length} to act: show on the board`}
-              onClick={() => {
-                const next = ((shown.current.get(unit) ?? -1) + 1) % units.length;
-                shown.current.set(unit, next);
-                onShow(units[next]!);
-              }}
-              type="button"
-              {...stylex.props(styles.cell)}
-            >
-              {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
-              <span
-                style={unitSpriteStyle(unit, factionCode, 2) ?? undefined}
-                {...stylex.props(styles.sprite)}
-              />
-              {units.length > 1 ? <b {...stylex.props(styles.count)}>{units.length}</b> : null}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </VStack>
+    <ul aria-label="Still to act" {...stylex.props(styles.tray)}>
+      {[...kinds].map(([unit, units]) => (
+        <li key={unit}>
+          <button
+            aria-label={`${unitName(unit)}, ${units.length} to act: show on the board`}
+            onClick={() => {
+              const next = ((shown.current.get(unit) ?? -1) + 1) % units.length;
+              shown.current.set(unit, next);
+              onShow(units[next]!);
+            }}
+            type="button"
+            {...stylex.props(styles.cell)}
+          >
+            {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
+            <span
+              style={unitSpriteStyle(unit, factionCode, 2) ?? undefined}
+              {...stylex.props(styles.sprite)}
+            />
+            {units.length > 1 ? <b {...stylex.props(styles.count)}>{units.length}</b> : null}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 const styles = stylex.create({
-  block: {
-    display: { default: "flex", [flankSize.side]: "none" },
-    minBlockSize: 0,
-    marginBlockStart: "auto",
-  },
-  title: {
-    margin: 0,
-    fontSize: { default: "13px", [flankSize.wide]: "16px" },
-    fontStretch: "100%",
-    fontWeight: 800,
-    letterSpacing: 0,
-    lineHeight: 1.2,
-  },
   tray: {
-    display: "grid",
+    display: { default: "grid", [flankSize.side]: "none" },
     gridTemplateColumns: "repeat(auto-fill, minmax(36px, 1fr))",
     gap: "2px",
     minBlockSize: 0,
-    margin: 0,
+    marginBlock: "auto 0",
     marginInline: "-4px",
     padding: 0,
     overflowY: "auto",

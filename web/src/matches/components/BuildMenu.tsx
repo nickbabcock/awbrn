@@ -79,7 +79,6 @@ export function BuildMenu({
           isEnabled={isEnabled}
           onBuild={onBuild}
           options={options}
-          site={site}
           spriteScale={spriteScale}
         />
       )}
@@ -102,7 +101,6 @@ function BuildMenuBody({
   isEnabled,
   onBuild,
   options,
-  site,
   spriteScale,
 }: {
   disabledReason?: string;
@@ -112,7 +110,6 @@ function BuildMenuBody({
   isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
   options: ProductionOption[];
-  site: ProductionSite;
   spriteScale: 1 | 2;
 }) {
   const [previewCost, setPreviewCost] = useState<number | null>(null);
@@ -125,14 +122,9 @@ function BuildMenuBody({
         styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
       ]}
     >
-      {/* One line: what this building is, and what the treasury holds. The
-          facility is anchored to the leading edge and the readout to the
-          trailing one, so the remainder appearing under the cursor grows into
-          the gap between them instead of shifting either. */}
       <HStack
         align="center"
         gap={3}
-        justify="between"
         wrap="wrap"
         xstyle={[
           boardMenuStyles.header,
@@ -141,16 +133,13 @@ function BuildMenuBody({
           isSheet && styles.sheetHeader,
         ]}
       >
-        <Text type="label" xstyle={styles.facility}>
-          {facilityLabel(site)}
-        </Text>
         <FundsLine funds={funds} previewCost={previewCost} />
       </HStack>
 
       {options.length === 0 ? (
         <VStack gap={0} paddingBlock={3} paddingInline={3}>
           <Text color="secondary" type="supporting" xstyle={styles.empty}>
-            Nothing can be built here under this match's rules.
+            Nothing can be built here.
           </Text>
         </VStack>
       ) : (
@@ -365,14 +354,6 @@ const styles = stylex.create({
   sheetHeader: {
     paddingInlineEnd: "56px",
     minBlockSize: "56px",
-  },
-  facility: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    color: "inherit",
-    fontSize: awbrnVars.text17,
-    fontWeight: 850,
   },
   fundsLine: {
     flex: "0 0 auto",

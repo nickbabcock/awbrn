@@ -1,85 +1,21 @@
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Dialog } from "@astryxdesign/core/Dialog";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { VStack } from "@astryxdesign/core/Stack";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
-import { UiSprite } from "#/components/UiSprite.tsx";
-import { infantrySpriteStyle } from "#/components/game_sprites.ts";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
-import { figureStyles } from "#/ui/Figure.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
-import type { TurnReadinessChanged } from "#/wasm/awbrn_wasm.js";
 import { END_TURN_KEY, pressGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { endTurnAnswer } from "#/matches/turn_residue.ts";
 
-/** What ending the turn leaves: idle units, bases that can still build, a power. */
-function residueLabel(readiness: TurnReadinessChanged, isPowerReady: boolean): string {
-  const parts: string[] = [];
-  if (readiness.idle.length > 0) {
-    parts.push(`${readiness.idle.length} ${readiness.idle.length === 1 ? "unit" : "units"} idle`);
-  }
-  if (readiness.freeSites > 0) {
-    parts.push(`${readiness.freeSites} ${readiness.freeSites === 1 ? "base" : "bases"} can build`);
-  }
-  if (isPowerReady) parts.push("CO power ready");
-  return parts.join(", ");
-}
-
-/** The residue as sprites and counts: `[infantry] 2 [base] 1 [POWER]`. */
-function TurnResidue({
-  factionCode,
-  isPowerReady = false,
-  readiness,
-}: {
-  factionCode: string;
-  isPowerReady?: boolean;
-  readiness: TurnReadinessChanged;
-}) {
-  const infantry = infantrySpriteStyle(factionCode);
-  return (
-    <HStack
-      as="span"
-      aria-label={residueLabel(readiness, isPowerReady)}
-      role="img"
-      xstyle={styles.residue}
-    >
-      {readiness.idle.length > 0 ? (
-        <HStack as="span" xstyle={styles.residueItem}>
-          {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
-          <span aria-hidden="true" style={infantry ?? undefined} {...stylex.props(styles.sprite)} />
-          <b {...stylex.props(figureStyles.figure, styles.count)}>{readiness.idle.length}</b>
-        </HStack>
-      ) : null}
-      {readiness.freeSites > 0 ? (
-        <HStack as="span" xstyle={styles.residueItem}>
-          <UiSprite name="BuildingsCaptured.png" scale={2} />
-          <b {...stylex.props(figureStyles.figure, styles.count)}>{readiness.freeSites}</b>
-        </HStack>
-      ) : null}
-      {isPowerReady ? <UiSprite name="NormalPower.png" /> : null}
-    </HStack>
-  );
-}
-
-/** What is left, on the key: `7 units, 4 bases left`. */
-function leftLabel({ freeSites, idle }: TurnReadinessChanged): string | null {
-  const count = (many: number, one: string) => `${many} ${many === 1 ? one : `${one}s`}`;
-  const parts = [
-    idle.length > 0 ? count(idle.length, "unit") : null,
-    freeSites > 0 ? count(freeSites, "base") : null,
-  ].filter((part) => part !== null);
-  return parts.length === 0 ? null : `${parts.join(", ")} left`;
-}
-
 /**
- * End turn: a raised key in one fixed place. It says what ending leaves,
- * sinks flat when it is not yours to press, and turns white when nothing is
+ * End turn: a raised key in one fixed place. It sinks flat when it is not yours to press, and turns white when nothing is
  * left to do.
  */
 export function EndTurnKey({
@@ -89,7 +25,6 @@ export function EndTurnKey({
   isQuiet = false,
   isSpent,
   onPress,
-  readiness,
   size,
   tooltip,
 }: {
@@ -100,20 +35,11 @@ export function EndTurnKey({
   isQuiet?: boolean;
   isSpent: boolean;
   onPress: () => void;
-  readiness: TurnReadinessChanged | undefined;
   size: "flank" | "dock";
   tooltip?: string;
 }) {
   const isDock = size === "dock";
   const isLit = isSpent && !isDisabled;
-  const left =
-    readiness === undefined
-      ? null
-      : !isDock
-        ? leftLabel(readiness)
-        : readiness.idle.length > 0
-          ? `${readiness.idle.length} to act`
-          : null;
   return (
     <Button
       {...{ [END_TURN_KEY]: "" }}
@@ -135,10 +61,7 @@ export function EndTurnKey({
         isDock && styles.keyDock,
       ]}
     >
-      <VStack as="span" gap={0} xstyle={styles.keyBody}>
-        <b {...stylex.props(styles.keyName, isDock && styles.keyNameDock)}>End turn</b>
-        {left === null || isLit ? null : <span {...stylex.props(styles.keyLeft)}>{left}</span>}
-      </VStack>
+      <b {...stylex.props(styles.keyName, isDock && styles.keyNameDock)}>End turn</b>
     </Button>
   );
 }
@@ -216,25 +139,19 @@ export function PaperDialog({
 }
 
 export function EndTurnDialog({
-  factionCode,
   guard = null,
   isEnding,
   isOpen,
-  isPowerReady,
   onConfirm,
   onOpenChange,
-  readiness,
   residue,
 }: {
-  factionCode: string;
   /** The page's {@link TapGuard}. */
   guard?: { current: TapGuard } | null;
   isEnding: boolean;
   isOpen: boolean;
-  isPowerReady: boolean;
   onConfirm: () => void;
   onOpenChange: (isOpen: boolean) => void;
-  readiness: TurnReadinessChanged | undefined;
   /** What ending the turn leaves, said in words (`describeTurnResidue`), or null for nothing. */
   residue: string | null;
 }) {
@@ -257,10 +174,9 @@ export function EndTurnDialog({
   // What the dialog says is held from the moment it is answered: the turn it
   // ends passes on while it leaves, and the next army's residue would show in
   // it as it goes.
-  const live: Shown = { factionCode, isPowerReady, readiness, residue };
-  const [held, setHeld] = useState(live);
-  if (isOpen && !sameShown(held, live)) setHeld(live);
-  const shown = isOpen ? live : held;
+  const [held, setHeld] = useState(residue);
+  if (isOpen && held !== residue) setHeld(residue);
+  const shown = isOpen ? residue : held;
   return (
     <PaperDialog
       footer={
@@ -294,56 +210,16 @@ export function EndTurnDialog({
       onOpenChange={onOpenChange}
       title="End your turn?"
     >
-      {shown.readiness ? (
-        <TurnResidue
-          factionCode={shown.factionCode}
-          isPowerReady={shown.isPowerReady}
-          readiness={shown.readiness}
-        />
-      ) : null}
-      <p {...stylex.props(styles.undone)}>
-        {shown.residue ?? "Nothing is left to do this turn. Ending the turn cannot be undone."}
-      </p>
+      {shown === null ? null : <b {...stylex.props(styles.residue)}>{shown}</b>}
+      <p {...stylex.props(styles.undone)}>This cannot be undone.</p>
     </PaperDialog>
-  );
-}
-
-/** What the dialog shows of the turn it would end. */
-interface Shown {
-  factionCode: string;
-  isPowerReady: boolean;
-  readiness?: TurnReadinessChanged;
-  residue: string | null;
-}
-
-function sameShown(a: Shown, b: Shown): boolean {
-  return (
-    a.factionCode === b.factionCode &&
-    a.isPowerReady === b.isPowerReady &&
-    a.readiness === b.readiness &&
-    a.residue === b.residue
   );
 }
 
 const styles = stylex.create({
   residue: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: awbrnVars.spacing3_5,
     fontSize: awbrnVars.text17,
-  },
-  residueItem: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-1"],
-  },
-  sprite: {
-    display: "inline-block",
-    flexShrink: 0,
-  },
-  count: {
-    fontSize: "inherit",
-    fontWeight: 600,
+    fontWeight: 750,
   },
   key: {
     flexShrink: 0,
@@ -386,22 +262,14 @@ const styles = stylex.create({
     blockSize: "56px",
     paddingInline: 0,
   },
-  keyBody: {
-    alignItems: "center",
-    lineHeight: 1.15,
-  },
   keyName: {
-    fontSize: { default: "18px", [flankSize.wide]: "24px", [flankSize.side]: "16px" },
+    fontSize: { default: "21px", [flankSize.wide]: "27px", [flankSize.side]: "17px" },
     fontStretch: "118%",
     fontWeight: 900,
   },
   keyNameDock: {
-    fontSize: "15px",
+    fontSize: "16px",
     fontStretch: "105%",
-  },
-  keyLeft: {
-    fontSize: { default: "12.5px", [flankSize.wide]: "15px" },
-    fontWeight: 650,
   },
   dialog: {
     display: "grid",

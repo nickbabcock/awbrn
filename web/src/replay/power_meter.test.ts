@@ -126,17 +126,9 @@ describe("powerReach", () => {
     powerReach(entry({ ...meter, powerCharge, ...rest }), { low, high });
 
   it("fills a power surely only when the least of the gain does", () => {
-    expect(reach(26_000, 1_000, 2_000)).toEqual({
-      level: "cop",
-      fills: "surely",
-      short: { low: 0, high: 0 },
-    });
+    expect(reach(26_000, 1_000, 2_000)).toEqual({ level: "cop", fills: "surely" });
     expect(reach(26_000, 900, 1_000)?.fills).toBe("maybe");
-    expect(reach(18_000, 900, 4_500)).toEqual({
-      level: "cop",
-      fills: "no",
-      short: { low: 0.5, high: 0.9 },
-    });
+    expect(reach(18_000, 900, 4_500)).toEqual({ level: "cop", fills: "no" });
   });
 
   it("aims at the super once the CO power is paid for, and at nothing past it", () => {

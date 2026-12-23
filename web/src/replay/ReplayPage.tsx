@@ -19,7 +19,7 @@ import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { useBoardMap } from "#/matches/components/BoardControls.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
-import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
+import { ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -284,14 +284,6 @@ export function ReplayPage() {
           title={awbwMap?.name ?? `Game ${playerRoster.matchId}`}
           // In fog every seat saw a different board; any of them can be
           // watched now.
-          viewingAs={
-            isFogged
-              ? viewpointLabel(
-                  replayViewpoint,
-                  views.map((view) => view.army),
-                )
-              : undefined
-          }
           viewpoint={
             isFogged ? (
               <ViewpointSelector

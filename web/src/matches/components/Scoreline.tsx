@@ -3,13 +3,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { PortraitSprite } from "#/components/CoStamp.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
-import {
-  ArmyFace,
-  coName,
-  formatFigure,
-  outMark,
-  type ArmyView,
-} from "#/matches/components/Armies.tsx";
+import { ArmyFace, coName, formatFigure, type ArmyView } from "#/matches/components/Armies.tsx";
 import { otherLabel } from "#/matches/components/Flank.tsx";
 import type { Flanks } from "#/matches/components/flanks.ts";
 import { TeamTag } from "#/matches/components/Teams.tsx";
@@ -119,7 +113,7 @@ function Half({
   view: ArmyView;
   viewerTeam: number | null;
 }) {
-  const { army, clock, fall, isViewer } = view;
+  const { army, clock, isViewer } = view;
   const entry = army.entry;
   const code = entry.displayFactionCode;
   const team = teamFromId(entry.team);
@@ -160,7 +154,7 @@ function Half({
         </VisuallyHidden>
         <HStack as="span" xstyle={[styles.underName, isFar && styles.underNameFar]}>
           {entry.eliminated ? (
-            <b {...stylex.props(styles.funds)}>{outMark(fall)}</b>
+            <b {...stylex.props(styles.funds)}>Out</b>
           ) : funds === null ? null : (
             <b {...stylex.props(styles.funds)}>
               <VisuallyHidden>Funds: </VisuallyHidden>

@@ -1,8 +1,9 @@
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useRef } from "react";
 import { UnitSprite } from "#/matches/components/AttackEngagement.tsx";
-import { formatStars, PowerStars, powerName } from "#/matches/components/Armies.tsx";
+import { PowerStars, powerName } from "#/matches/components/Armies.tsx";
 import {
   dealFigure,
   engagementLabel,
@@ -11,7 +12,6 @@ import {
   replyWords,
   takeFigure,
 } from "#/matches/components/attack_forecast.ts";
-import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { placeLabels } from "#/matches/components/target_labels.ts";
 import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { useCoverReport } from "#/matches/components/useBoardCover.ts";
@@ -27,40 +27,13 @@ import type {
   Tile,
 } from "#/wasm/awbrn_wasm.js";
 
-/** What a list of the targets in reach needs besides the forecasts. */
+/** What the targets in reach need besides the forecasts. */
 interface TargetsProps {
   /** The army that fires, whose power the attack may fill. */
   entry: PlayerRosterEntry | null;
   onAim: (target: Tile) => void;
   ownerOf?: (factionCode: string) => string | null;
   preview: AttackPreviewChanged;
-}
-
-/**
- * The targets in reach, on the army's side by the board: what each would be
- * dealt and what would come back. A press takes aim, as a press on the target
- * does.
- */
-export function InReach({ entry, onAim, ownerOf, preview }: TargetsProps) {
-  return (
-    <VStack gap={1} xstyle={styles.block}>
-      <h2 {...stylex.props(styles.title)}>In reach</h2>
-      <ul {...stylex.props(styles.rows)}>
-        {preview.targets.map((aim, index) => (
-          <li key={`${aim.target.x},${aim.target.y}`}>
-            <TargetKey
-              aim={aim}
-              entry={entry}
-              isAimed={index === preview.aimed}
-              isNamed
-              onAim={onAim}
-              ownerOf={ownerOf}
-            />
-          </li>
-        ))}
-      </ul>
-    </VStack>
-  );
 }
 
 /**
@@ -88,6 +61,7 @@ export function PhoneTargets({
     }
   }, [preview.aimed]);
   const reach = aimed && entry ? reachOf(entry, aimed) : null;
+  const lines = aimed ? forecastLines(aimed, preview, entry) : [];
   return (
     <VStack aria-label="In reach" gap={0} ref={ref} role="group" xstyle={styles.rise}>
       <ul ref={rowRef} {...stylex.props(styles.cards)}>
@@ -100,7 +74,6 @@ export function PhoneTargets({
               aim={aim}
               entry={entry}
               isAimed={index === preview.aimed}
-              isCard
               onAim={onAim}
               ownerOf={ownerOf}
             />
@@ -111,17 +84,15 @@ export function PhoneTargets({
         <VStack gap={0} xstyle={styles.strip}>
           <HStack align="center" xstyle={styles.stripRow}>
             <HealthBoxes forecast={aimed.forecast} xstyle={styles.stripBoxes} />
-            <b {...stylex.props(styles.stripWords)}>
-              {outcomeWords(aimed.forecast)}
-              <Reply forecast={aimed.forecast} preview={preview} />
-            </b>
-          </HStack>
-          {entry && reach ? (
-            <HStack align="center" xstyle={styles.stripRow}>
+            {entry && reach ? (
               <PowerStars entry={entry} gain={aimed.charge?.attacker} size={20} />
-              <b {...stylex.props(styles.stripWords)}>{powerWords(entry, reach)}</b>
-            </HStack>
-          ) : null}
+            ) : null}
+          </HStack>
+          {lines.map((line) => (
+            <b key={line} {...stylex.props(styles.stripWords)}>
+              {line}
+            </b>
+          ))}
         </VStack>
       )}
     </VStack>
@@ -133,23 +104,17 @@ function TargetKey({
   aim,
   entry,
   isAimed,
-  isCard = false,
-  isNamed = false,
   onAim,
   ownerOf,
 }: {
   aim: AttackAim;
   entry: PlayerRosterEntry | null;
   isAimed: boolean;
-  isCard?: boolean;
-  /** Beside its art, where there is room for its name. */
-  isNamed?: boolean;
   onAim: (target: Tile) => void;
   ownerOf?: (factionCode: string) => string | null;
 }) {
   const { forecast, target } = aim;
   const what = forecast.target;
-  const take = takeFigure(forecast);
   const fills = entry !== null && reachOf(entry, aim)?.fills === "surely";
   return (
     <button
@@ -157,46 +122,35 @@ function TargetKey({
       aria-pressed={isAimed}
       onClick={() => onAim(target)}
       type="button"
-      {...stylex.props(
-        styles.target,
-        isCard && styles.card,
-        isAimed && (isCard ? styles.cardAimed : styles.aimed),
-      )}
+      {...stylex.props(styles.card, isAimed && styles.cardAimed)}
     >
       {what.type === "unit" ? (
         <UnitSprite
           badge={forecast.healthHidden ? { ...what, health: undefined } : what}
           scale={2}
         />
-      ) : null}
-      {isNamed || what.type === "tile" ? (
-        <span {...stylex.props(styles.name, what.type === "tile" && styles.nameAlone)}>
-          {what.name}
-        </span>
-      ) : null}
-      {fills && !isCard ? (
-        <span {...stylex.props(styles.fillMark)}>
-          <FillStar />
-        </span>
-      ) : null}
+      ) : (
+        // A tile has no art to be told by.
+        <span {...stylex.props(styles.name)}>{what.name}</span>
+      )}
       <span {...stylex.props(styles.figures)}>
-        <span>
-          Deal <b {...stylex.props(styles.figure)}>{dealFigure(forecast)}</b>
-        </span>
-        <TakeWords forecast={forecast} take={take} />
+        <Exchange forecast={forecast} />
       </span>
     </button>
   );
 }
 
-function TakeWords({ forecast, take }: { forecast: AttackForecast; take: string | null }) {
-  if (take === null) return <span>No reply</span>;
+/** What the target is dealt, and what it deals back. */
+function Exchange({ forecast }: { forecast: AttackForecast }) {
   return (
-    <span>
-      {/* A commander who answers first is answered for before the strike. */}
-      {forecast.counterFirst ? "Take 1st " : "Take "}
-      <b {...stylex.props(styles.figure)}>{take}</b>
-    </span>
+    <>
+      <b {...stylex.props(styles.figure)}>{dealFigure(forecast)}%</b>
+      <span>
+        {/* A commander who answers first is answered for before the strike. */}
+        {forecast.counterFirst ? "Take first " : "Take "}
+        <b {...stylex.props(styles.figure, styles.takeSmall)}>{takeFigure(forecast)}</b>
+      </span>
+    </>
   );
 }
 
@@ -205,9 +159,29 @@ function TakeWords({ forecast, take }: { forecast: AttackForecast; take: string 
  * the one aimed at a plate with its HP after the strike. They follow their
  * tiles as the board moves, and take no press.
  */
-export function BoardForecast({ entry }: { entry: PlayerRosterEntry | null }) {
+export function BoardForecast({
+  entry,
+  ownerOf,
+}: {
+  entry: PlayerRosterEntry | null;
+  ownerOf?: (factionCode: string) => string | null;
+}) {
   const preview = useGameStore((state) => state.attackPreview);
-  return preview === null ? null : <BoardLabels entry={entry} preview={preview} />;
+  if (preview === null) return null;
+  return (
+    <>
+      <BoardLabels entry={entry} preview={preview} />
+      <VisuallyHidden>
+        <ul aria-label="In reach">
+          {preview.targets.map(({ forecast, target }) => (
+            <li key={`${target.x},${target.y}`}>
+              {engagementLabel("Fire", forecast, target, ownerOf)}
+            </li>
+          ))}
+        </ul>
+      </VisuallyHidden>
+    </>
+  );
 }
 
 /** A tile narrower than this gives the plate four tiles, and no boxes. */
@@ -269,15 +243,11 @@ function BoardLabels({
     <Stack aria-hidden="true" ref={ref} xstyle={styles.labels}>
       {preview.targets.map((aim, index) => {
         const key = `${aim.target.x},${aim.target.y}`;
-        const take = takeFigure(aim.forecast);
         return index === preview.aimed ? (
           <Plate aim={aim} entry={entry} isSmall={isSmall} key={key} preview={preview} />
         ) : (
           <span key={key} {...stylex.props(styles.label)}>
-            <span>
-              Deal <b {...stylex.props(styles.figure)}>{dealFigure(aim.forecast)}</b>
-            </span>
-            <TakeWords forecast={aim.forecast} take={take} />
+            <Exchange forecast={aim.forecast} />
           </span>
         );
       })}
@@ -297,41 +267,39 @@ function Plate({
   preview: AttackPreviewChanged;
 }) {
   const { forecast } = aim;
-  const take = takeFigure(forecast);
-  const reach = entry ? reachOf(entry, aim) : null;
   return (
     <span {...stylex.props(styles.label, styles.plate, isSmall && styles.plateSmall)}>
       <span {...stylex.props(styles.plateHead)}>
         <b {...stylex.props(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
         <span {...stylex.props(styles.take)}>
-          {take === null ? (
-            "No reply"
-          ) : (
-            <>
-              {forecast.counterFirst ? "Take first" : "Take"}
-              <b {...stylex.props(styles.takeFigure)}>{take}</b>
-            </>
-          )}
+          {forecast.counterFirst ? "Take first" : "Take"}
+          <b {...stylex.props(styles.takeFigure)}>{takeFigure(forecast)}</b>
         </span>
       </span>
       {isSmall ? null : <HealthBoxes forecast={forecast} />}
-      <b {...stylex.props(styles.words)}>
-        {outcomeWords(forecast)}
-        <Reply forecast={forecast} preview={preview} />
-      </b>
-      {entry && reach && reach.fills !== "no" ? (
-        <b {...stylex.props(styles.words, styles.fills)}>
-          <FillStar isMaybe={reach.fills === "maybe"} />
-          {powerWords(entry, reach)}
+      {forecastLines(aim, preview, entry).map((line) => (
+        <b key={line} {...stylex.props(styles.words)}>
+          {line}
         </b>
-      ) : null}
+      ))}
     </span>
   );
 }
 
-function Reply({ forecast, preview }: { forecast: AttackForecast; preview: AttackPreviewChanged }) {
-  const words = replyWords(forecast, preview.attacker?.name ?? "unit");
-  return words === null ? null : <span {...stylex.props(styles.reply)}>{words}</span>;
+/** What the figures and the boxes leave unsaid of the attack, a line each. */
+function forecastLines(
+  { charge, forecast }: AttackAim,
+  preview: AttackPreviewChanged,
+  entry: PlayerRosterEntry | null,
+): string[] {
+  const reach = entry && charge ? powerReach(entry, charge.attacker) : null;
+  return [
+    outcomeWords(forecast),
+    replyWords(forecast, preview.attacker?.name ?? "unit"),
+    entry === null || reach === null || reach.fills === "no"
+      ? null
+      : `${reach.fills === "surely" ? "Fills" : "Might fill"} ${powerName(entry, reach.level)}`,
+  ].filter((line) => line !== null);
 }
 
 /** The target's ten HP after the strike: filled is sure to be left, half might be. */
@@ -366,151 +334,44 @@ function HealthBoxes({
   );
 }
 
-/** Filled where the attack is sure to fill the power, outlined where it might. */
-export function FillStar({ isMaybe = false }: { isMaybe?: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      fill={isMaybe ? "none" : "currentColor"}
-      stroke="currentColor"
-      strokeWidth={1.4}
-      viewBox="0 0 16 16"
-      {...stylex.props(styles.star)}
-    >
-      <path d="M8 1l2.1 4.6 5 .6-3.7 3.4 1 5L8 12.1l-4.4 2.5 1-5L.9 6.2l5-.6z" />
-    </svg>
-  );
-}
-
 function reachOf(entry: PlayerRosterEntry, aim: AttackAim): PowerReach | null {
   return aim.charge ? powerReach(entry, aim.charge.attacker) : null;
-}
-
-function powerWords(entry: PlayerRosterEntry, reach: PowerReach): string {
-  const name = powerName(entry, reach.level);
-  if (reach.fills === "surely") return `Fills ${name}`;
-  return reach.fills === "maybe" ? `Might fill ${name}` : `${shortWords(reach)} short`;
-}
-
-/** `0.1 stars`, or `0.3–0.6 stars` where the roll decides. */
-export function shortWords({ short }: PowerReach): string {
-  const [least, most] = [short.low, short.high].map((stars) => formatStars(Math.max(stars, 0.1)));
-  return `${least === most ? least : `${least}–${most}`} stars`;
 }
 
 /** The light outline of a target's row: its own words, held back. */
 const ROW_EDGE = "color-mix(in srgb, currentColor 45%, transparent)";
 const SIDE = pageLayout.sidewaysMedia;
 
-const NARROW = "@container flank (width < 230px)";
-
 const styles = stylex.create({
-  block: {
-    display: { default: "flex", [flankSize.side]: "none" },
-    minBlockSize: 0,
-    marginBlockStart: "auto",
-  },
-  title: {
-    flexShrink: 0,
-    margin: 0,
-    fontSize: { default: "13px", [flankSize.wide]: "16px" },
-    fontStretch: "100%",
-    fontWeight: 800,
-    letterSpacing: 0,
-    lineHeight: 1.2,
-  },
-  rows: {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr)",
-    minBlockSize: "46px",
-    margin: 0,
-    padding: 0,
-    paddingBlockStart: "2px",
-    overflowY: "auto",
-    scrollbarColor: "currentColor transparent",
-    scrollbarWidth: "thin",
-    listStyle: "none",
-  },
-  target: {
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    gap: { default: "3px", [flankSize.wide]: "5px" },
-    inlineSize: "100%",
-    minBlockSize: "46px",
-    marginBlockStart: "-2px",
-    paddingBlock: 0,
-    paddingInlineStart: "4px",
-    paddingInlineEnd: { default: "6px", [flankSize.wide]: "14px" },
-    borderColor: ROW_EDGE,
-    borderStyle: "solid",
-    borderWidth: "2px",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: "rgb(255 255 255 / 0.1)" },
-    },
-    color: "inherit",
-    fontFamily: "inherit",
-    fontSize: { default: "12.5px", [flankSize.wide]: "15px" },
-    fontStretch: "88%",
-    fontWeight: 600,
-    textAlign: "start",
-    cursor: "pointer",
-    outlineColor: "currentColor",
-    outlineOffset: "-5px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
-    outlineWidth: "2px",
-  },
-  aimed: {
-    zIndex: 1,
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
-  },
   name: {
     minInlineSize: 0,
+    paddingInlineStart: "4px",
     overflow: "hidden",
-    fontSize: { default: "13px", [flankSize.wide]: "17px" },
+    fontSize: "13px",
     fontStretch: "88%",
     fontWeight: 800,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  // A tile has no art to be told by.
-  nameAlone: {
-    paddingInlineStart: "4px",
-  },
   figures: {
     display: "flex",
-    flexDirection: { default: "column", [flankSize.wide]: "row" },
+    flexDirection: "column",
     flexShrink: 0,
-    gap: { default: "3px", [flankSize.wide]: "14px" },
+    gap: "3px",
     marginInlineStart: "auto",
     lineHeight: 1,
     textAlign: "end",
     whiteSpace: "nowrap",
   },
   figure: {
-    fontSize: { default: "15px", [flankSize.wide]: "19px" },
-    fontStretch: { default: "72%", [flankSize.wide]: "80%" },
+    fontSize: "20px",
+    fontStretch: "66%",
     fontVariantNumeric: "tabular-nums",
     fontWeight: 900,
-  },
-  // On a narrow side it stands over the art: the name needs the room.
-  fillMark: {
-    position: { default: "static", [NARROW]: "absolute" },
-    insetBlockStart: "2px",
-    insetInlineStart: "22px",
     lineHeight: 1,
   },
-  star: {
-    display: "inline-block",
-    flexShrink: 0,
-    inlineSize: "13px",
-    blockSize: "13px",
-    marginInlineStart: "2px",
-    overflow: "visible",
-    verticalAlign: "-2px",
+  takeSmall: {
+    fontSize: "16px",
   },
 
   // On a phone, over the board above the dock: the dock's own ground.
@@ -518,7 +379,7 @@ const styles = stylex.create({
     position: "absolute",
     insetInline: 0,
     insetBlockEnd: "100%",
-    paddingBlockStart: "8px",
+    paddingBlock: "8px",
     paddingInline: { default: "10px", [SIDE]: "8px" },
     backgroundColor: "inherit",
     color: "inherit",
@@ -548,11 +409,34 @@ const styles = stylex.create({
     flexBasis: { default: "calc((100% - 18px) / 3.25)", [SIDE]: "auto" },
   },
   card: {
+    position: "relative",
+    display: "flex",
+    alignItems: "center",
+    gap: "3px",
+    inlineSize: "100%",
     minBlockSize: { default: "52px", [SIDE]: "44px" },
     marginBlockStart: { default: 0, [SIDE]: "-2px" },
-    paddingInlineEnd: "5px",
+    paddingBlock: 0,
+    paddingInlineStart: "4px",
+    paddingInlineEnd: "7px",
+    borderColor: ROW_EDGE,
+    borderStyle: "solid",
+    borderWidth: "2px",
+    backgroundColor: {
+      default: "transparent",
+      ":hover": { default: null, [pageLayout.hoverMedia]: "rgb(255 255 255 / 0.1)" },
+    },
+    color: "inherit",
+    fontFamily: "inherit",
     fontSize: "12px",
     fontStretch: "88%",
+    fontWeight: 600,
+    textAlign: "start",
+    cursor: "pointer",
+    outlineColor: "currentColor",
+    outlineOffset: "-5px",
+    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineWidth: "2px",
   },
   // Joined to the strip under the row.
   cardAimed: {
@@ -570,25 +454,18 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkStrong,
   },
   stripRow: {
-    flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: "4px 12px",
+    gap: "16px",
   },
   stripBoxes: {
     flexGrow: 1,
     flexBasis: "120px",
-    maxInlineSize: "230px",
     blockSize: { default: "18px", [SIDE]: "14px" },
   },
   stripWords: {
     fontSize: { default: "13px", [SIDE]: "12.5px" },
     fontWeight: 750,
     lineHeight: 1.2,
-  },
-  reply: {
-    display: "block",
-    marginBlockStart: "4px",
-    fontWeight: 650,
   },
 
   labels: {
@@ -604,7 +481,8 @@ const styles = stylex.create({
     insetBlockStart: 0,
     insetInlineStart: 0,
     display: "flex",
-    gap: "12px",
+    alignItems: "baseline",
+    gap: "9px",
     paddingBlock: "3px",
     paddingInline: "6px",
     outlineColor: awbrnVars.mark,
@@ -619,6 +497,7 @@ const styles = stylex.create({
   },
   // Three tiles by two, on the ground beside the target.
   plate: {
+    alignItems: "stretch",
     flexDirection: "column",
     justifyContent: "space-between",
     gap: "6px",
@@ -666,12 +545,6 @@ const styles = stylex.create({
   words: {
     fontSize: "12.5px",
     fontWeight: 700,
-  },
-  fills: {
-    display: "flex",
-    alignItems: "center",
-    gap: "5px",
-    fontWeight: 800,
   },
   boxes: {
     display: "flex",

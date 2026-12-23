@@ -42,27 +42,28 @@ export function dealFigure({ damage, healthHidden }: AttackForecast): string {
   return healthHidden ? `${shownBound(damage.low)}+` : span(damage);
 }
 
-/** What comes back: `0–6`, `up to 7` from hidden health, or null with no reply. */
-export function takeFigure({ counter, healthHidden }: AttackForecast): string | null {
-  if (!counter) return null;
+/** What comes back: `0–6`, `up to 7` from hidden health, or `0` where nothing answers. */
+export function takeFigure({ counter, healthHidden }: AttackForecast): string {
+  if (!counter) return "0";
   return healthHidden ? `up to ${shownBound(counter.high)}` : span(counter);
 }
 
 /**
- * What becomes of the target, claiming only what holds at every health and
- * roll the player cannot see.
+ * Whether the target is destroyed, claiming only what holds at every health
+ * and roll the player cannot see. Null where it survives, as its HP shows, and
+ * where its health is hidden.
  */
-export function outcomeWords(forecast: AttackForecast): string {
-  if (forecast.destroys) return "Destroyed on every roll";
-  if (forecast.healthHidden) return "HP hidden";
+export function outcomeWords(forecast: AttackForecast): string | null {
+  if (forecast.destroys) return "Destroyed";
+  if (forecast.healthHidden) return null;
   if (forecast.destroyedFrom !== undefined) return `Destroyed on ${forecast.destroyedFrom}+`;
-  return forecast.mayDestroy ? "Might be destroyed" : "Survives every roll";
+  return forecast.mayDestroy ? "Might be destroyed" : null;
 }
 
 /** What the reply does to the unit that fires, when it can finish it. */
 export function replyWords(forecast: AttackForecast, attacker: string): string | null {
-  if (forecast.counterDestroys) return `Its reply destroys your ${attacker}`;
-  return forecast.counterMayDestroy ? `Its reply might destroy your ${attacker}` : null;
+  if (forecast.counterDestroys) return `Your ${attacker} is destroyed`;
+  return forecast.counterMayDestroy ? `Your ${attacker} might be destroyed` : null;
 }
 
 /**
