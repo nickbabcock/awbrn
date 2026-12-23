@@ -1791,18 +1791,19 @@ impl<'a> Legal<'a> {
         let dimensions = state.board.dimensions();
         let mut rows = std::mem::take(&mut self.session.routes.borrow_mut().production);
         let mut production = [None; ruleset::Terrain::COUNT];
-        for position in dimensions.positions() {
-            let tile = state.board.tile(position);
-            if !tile.owner.is_owned_by(seat)
-                || !*production[tile.terrain.index()].get_or_insert_with(|| {
-                    ruleset::Domain::ALL.iter().any(|domain| {
-                        crate::commander::production_site(state, seat, tile.terrain, *domain)
-                    })
+        for (position, tile) in state
+            .board
+            .iter()
+            .filter(|(_, tile)| tile.owner.is_owned_by(seat))
+        {
+            if !*production[tile.terrain.index()].get_or_insert_with(|| {
+                ruleset::Domain::ALL.iter().any(|domain| {
+                    crate::commander::production_site(state, seat, tile.terrain, *domain)
                 })
-                || state
-                    .units
-                    .iter()
-                    .any(|unit| unit.location == (Location::Board { position }))
+            }) || state
+                .units
+                .iter()
+                .any(|unit| unit.location == (Location::Board { position }))
             {
                 continue;
             }
