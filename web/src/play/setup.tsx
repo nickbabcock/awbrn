@@ -119,13 +119,14 @@ export function SetupStage({
         call={
           keys ? (
             <HStack align="center" gap={3} xstyle={styles.call}>
-              <VStack xstyle={styles.line}>{line}</VStack>
+              {line ? <VStack xstyle={styles.line}>{line}</VStack> : null}
               {keys}
             </HStack>
           ) : undefined
         }
         far={far}
         headingId={headingId}
+        isCallFitted={!line}
         isCallHiddenOnPhone
         isShort
         map={map ?? null}

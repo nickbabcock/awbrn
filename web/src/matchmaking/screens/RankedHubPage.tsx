@@ -54,7 +54,7 @@ import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
+import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { Figure, figureStyles } from "#/ui/Figure.tsx";
 import { IconMinus, IconPlus } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
@@ -304,7 +304,7 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
           row={row}
         />
       ))}
-      {Array.from({ length: seeking }, (_, index) => (
+      {seeking > 0 ? (
         <Bout
           army={HIDDEN_ARMY}
           clock={
@@ -315,11 +315,10 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
               value={formatClockDuration(now - seekAt!)}
             />
           }
-          key={`seek-${index}`}
           map={null}
-          name="Seeking"
+          name={seeking === 1 ? "Seeking" : `Seeking ×${seeking}`}
         />
-      ))}
+      ) : null}
     </section>
   );
 }
@@ -332,9 +331,8 @@ function Standings({ pool }: { pool: RankedPool }) {
   if (!data) return null;
   const viewer = data.viewer;
 
-  if (data.entries.length === 0 && viewer === null) {
-    return <EmptySheet title="No confirmed ratings yet" />;
-  }
+  // Nobody to stand among yet.
+  if (data.entries.length === 0) return null;
 
   return (
     <Sheet aria-labelledby={headingId}>

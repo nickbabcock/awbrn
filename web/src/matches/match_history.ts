@@ -163,31 +163,6 @@ export function opposingSeats(
 }
 
 /**
- * The reason every seat shares (an agreed draw, the day limit), which a report
- * says once rather than on each seat. Null when the seats ended differently.
- */
-export function sharedSeatReason(seats: readonly MatchHistorySeat[]): SeatResultReason | null {
-  const first = seats[0]?.reason ?? null;
-  if (first === null || seats.length < 2) return null;
-  return seats.every((seat) => seat.reason === first) ? first : null;
-}
-
-/**
- * What a report says on one seat. A seat with no recorded reason says
- * nothing, except a hotseat's winner: its tag says "Hotseat", so the seat
- * says who won. A reason every seat shares is said once, not on each seat.
- */
-export function seatReason(
-  seat: MatchHistorySeat,
-  { isHotseat, shared }: { isHotseat: boolean; shared: SeatResultReason | null },
-): string | null {
-  if (seat.reason !== null) {
-    return shared === null ? formatSeatResultReason(seat.outcome, seat.reason) : null;
-  }
-  return isHotseat && seat.outcome === "win" ? "Won" : null;
-}
-
-/**
  * How a match came out for the player it is listed for. A loss among more than
  * two armies is the place they finished (`2nd`).
  */

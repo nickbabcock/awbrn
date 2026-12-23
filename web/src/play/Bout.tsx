@@ -62,6 +62,8 @@ export function MatchBout({
       }
       army={table.far ?? table.near}
       clock={<MatchClock now={now} row={row} />}
+      // Nobody faces the viewer yet: the picture is only their own commander.
+      isArmyNamed={table.far !== null}
       isAboveFold={isAboveFold}
       isTheirs={!row.isOwed}
       map={match}
@@ -199,7 +201,7 @@ export function Bout({
                 <CoArt coKey={army.coKey} facing="left" x="0px" y={12} />
               ) : code ? (
                 <Stack as="span" xstyle={styles.crest}>
-                  <FactionLogo factionCode={code} isLabelHidden size={56} />
+                  <FactionLogo factionCode={code} isLabelHidden size={28} />
                 </Stack>
               ) : (
                 <b {...stylex.props(styles.unknown)}>?</b>

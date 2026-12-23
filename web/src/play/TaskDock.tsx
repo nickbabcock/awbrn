@@ -1,5 +1,5 @@
 import { HStack } from "@astryxdesign/core/Stack";
-import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -15,16 +15,16 @@ import { ShellMode } from "#/ui/ShellMode.tsx";
 export function TaskDock({
   keys,
   label,
-  line,
+  line = null,
 }: {
   keys: ReactNode;
   label: string;
-  line: ReactNode;
+  line?: ReactNode;
 }) {
   return (
     <section aria-label={label} {...stylex.props(styles.dock)}>
       <ShellMode mode="task" />
-      <HStack xstyle={styles.line}>{line}</HStack>
+      {line === null ? null : <HStack xstyle={styles.line}>{line}</HStack>}
       <HStack xstyle={styles.keys}>{keys}</HStack>
     </section>
   );
@@ -51,9 +51,6 @@ const styles = stylex.create({
     paddingInline: pageLayout.gutterPhone,
     paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
     backgroundColor: awbrnVars.sheet,
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
   },
   line: {
     alignItems: "center",

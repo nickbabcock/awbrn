@@ -1,4 +1,5 @@
 import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import {
@@ -20,7 +21,7 @@ import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { useCpuMatch } from "#/home/useCpuMatch.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
-import { aiProfileDisplay, DEFAULT_AI_PROFILE_ID } from "#/matches/ai_profiles.ts";
+import { DEFAULT_AI_PROFILE_ID } from "#/matches/ai_profiles.ts";
 import { matchesBrowseQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import type { MatchBrowseSummary } from "#/matches/schemas.ts";
 import { MatchBout, MatchClock, Others, Seats } from "#/play/Bout.tsx";
@@ -36,6 +37,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
+import { IconNext } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
 
@@ -211,7 +213,7 @@ function CpuCard({ coId, map }: { coId: number; map: MapCatalogEntry }) {
     <ArmyCard
       army={match.playerFaction}
       coKey={getCoById(coId)?.key}
-      note={`${aiProfileDisplay(DEFAULT_AI_PROFILE_ID)?.label}, ${map.name}`}
+      note={map.name}
       title="Play the CPU"
     >
       <Button
@@ -298,6 +300,7 @@ function Lobbies({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
       ))}
       <Link to="/matches" {...stylex.props(styles.lobby, styles.allLobbies)}>
         Open lobbies
+        <Icon icon={IconNext} />
       </Link>
     </VStack>
   );
@@ -344,7 +347,11 @@ const styles = stylex.create({
     gridColumn: { default: "3", [pageLayout.phoneMedia]: "1 / -1" },
     minBlockSize: { default: "78px", [pageLayout.phoneMedia]: "58px" },
     paddingInline: "28px",
+    // "Pick commander" takes two lines, and leaves the match its name.
+    inlineSize: { default: "min-content", [pageLayout.phoneMedia]: "auto" },
     fontSize: "23px",
+    lineHeight: 1.1,
+    whiteSpace: { default: "normal", [pageLayout.phoneMedia]: "nowrap" },
   },
   under: {
     display: "grid",
@@ -447,6 +454,7 @@ const styles = stylex.create({
   allLobbies: {
     display: "flex",
     alignItems: "center",
+    justifyContent: "space-between",
     flexGrow: 1,
     minBlockSize: "48px",
     fontSize: awbrnVars.text15,

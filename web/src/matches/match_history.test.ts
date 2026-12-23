@@ -8,7 +8,6 @@ import {
   formatSeatResultReason,
   formatVerdict,
   opposingSeats,
-  sharedSeatReason,
   viewerOutcome,
 } from "./match_history";
 import type { MatchHistorySeat } from "./schemas";
@@ -161,26 +160,6 @@ describe("formatRatingChange", () => {
   it("waits for a ranked match the rating writer has not reached", () => {
     expect(formatRatingChange(seat(), "async")).toBe("Rating pending");
     expect(formatRatingChange(undefined, "async")).toBe("Rating pending");
-  });
-});
-
-describe("sharedSeatReason", () => {
-  it("names a reason every seat shares, to say it once", () => {
-    expect(
-      sharedSeatReason([
-        seat({ outcome: "draw", reason: "agreement" }),
-        seat({ slotIndex: 1, outcome: "draw", reason: "agreement" }),
-      ]),
-    ).toBe("agreement");
-  });
-
-  it("is null when the seats ended differently or one has none", () => {
-    expect(
-      sharedSeatReason([
-        seat({ outcome: "win" }),
-        seat({ slotIndex: 1, outcome: "loss", reason: "rout" }),
-      ]),
-    ).toBeNull();
   });
 });
 

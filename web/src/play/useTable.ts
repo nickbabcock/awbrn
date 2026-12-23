@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { getCoById } from "#/co_roster.ts";
 import { getFactionById } from "#/factions.ts";
 import { hiddenOpponentUserId } from "#/matches/match_visibility.ts";
-import { matchDetailQueryOptions } from "#/matches/matches.queries.ts";
+import { matchDetailQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import type { MyMatchSummary } from "#/matches/schemas.ts";
 import { facing } from "#/play/facing.ts";
 import type { FrontArmy } from "#/play/FrontLine.tsx";
+import { openingCoId } from "#/play/opening_co.ts";
 
 /** A seat as the army that stands for it. */
 export function seatArmy(seat: { coId: number | null; factionId: number }): FrontArmy {
@@ -35,7 +36,21 @@ export function useTable(match: MyMatchSummary): {
   const own =
     match.viewerParticipants.find((seat) => seat.slotIndex === match.activeSlotIndex) ??
     match.viewerParticipants[0];
-  const near = own ? seatArmy(own) : HIDDEN_ARMY;
+  const seated = own ? seatArmy(own) : HIDDEN_ARMY;
+  // Until a commander is picked, the one the seat will open on stands there.
+  const { data: mine } = useQuery({
+    ...myMatchesQueryOptions(),
+    enabled: own !== undefined && own.coId === null,
+  });
+  const near: FrontArmy =
+    seated.coKey === null && mine
+      ? {
+          ...seated,
+          coKey:
+            getCoById(openingCoId(mine.matches, new Set(match.settings.bannedCoIds), match.matchId))
+              ?.key ?? null,
+        }
+      : seated;
   if (isFilling || !detail) return { near, far: null, others: [] };
 
   const table = facing({

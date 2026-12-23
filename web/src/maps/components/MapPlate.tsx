@@ -1,9 +1,8 @@
 /**
  * Maps and the grid they are dealt onto.
  *
- * Every map draws whole at 1x, so a larger map reads larger, and takes only
- * its own width. One wider than the page is fitted to it. They stand on a line,
- * in catalog order.
+ * Every map draws at 1x through one window, about its middle, so all tiles are
+ * equal and a tile of ground is one size in all of them.
  */
 
 import { Icon } from "@astryxdesign/core/Icon";
@@ -15,7 +14,6 @@ import { Link } from "@tanstack/react-router";
 import { Stack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
-import { wholeScaleWidth } from "#/maps/components/MapPicture.tsx";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
@@ -34,11 +32,7 @@ export function MapCardGrid({ children }: { children: ReactNode }) {
 
 export function MapLinkPlate({ map }: { map: MapCatalogEntry }) {
   return (
-    <Link
-      params={{ mapId: map.mapId }}
-      to="/maps/$mapId"
-      {...stylex.props(styles.card, styles.width(mapCardWidth(map)))}
-    >
+    <Link params={{ mapId: map.mapId }} to="/maps/$mapId" {...stylex.props(styles.card)}>
       <MapCardFace map={map} />
     </Link>
   );
@@ -58,12 +52,7 @@ export function MapSelectPlate({
       aria-pressed={isSelected}
       onClick={() => onSelect(map)}
       type="button"
-      {...stylex.props(
-        styles.card,
-        styles.width(mapCardWidth(map)),
-        styles.button,
-        isSelected && styles.selected,
-      )}
+      {...stylex.props(styles.card, styles.button, isSelected && styles.selected)}
     >
       <MapCardFace map={map} />
       {isSelected ? (
@@ -73,11 +62,6 @@ export function MapSelectPlate({
       ) : null}
     </button>
   );
-}
-
-/** A map's own width at 1x. */
-function mapCardWidth(map: MapCatalogEntry): number {
-  return mapScreenshotSize("full", map.width, map.height).width;
 }
 
 function MapCardFace({ map }: { map: MapCatalogEntry }) {
@@ -93,10 +77,7 @@ function MapCardFace({ map }: { map: MapCatalogEntry }) {
           loading="lazy"
           src={map.screenshot.full}
           width={source.width}
-          {...stylex.props(
-            styles.minimap,
-            styles.minimapWidth(wholeScaleWidth("100%", source.width, 1)),
-          )}
+          {...stylex.props(styles.minimap, styles.at(source.width / 2, source.height / 2))}
         />
       </Stack>
       <Stack as="span" xstyle={[styles.body, map.rank && styles.bodyRanked]}>
@@ -128,8 +109,8 @@ function MapCardFace({ map }: { map: MapCatalogEntry }) {
 
 export function MapLoadingPlate({ index }: { index: number }) {
   return (
-    <Stack aria-hidden="true" as="span" xstyle={[styles.card, styles.width(336)]}>
-      <Stack as="span" xstyle={[styles.well, styles.loadingWell]} />
+    <Stack aria-hidden="true" as="span" xstyle={styles.card}>
+      <Stack as="span" xstyle={styles.well} />
       <Stack as="span" xstyle={styles.body}>
         <Skeleton height={18} index={index} width="60%" />
         <Skeleton height={12} index={index} width="45%" />
@@ -140,11 +121,9 @@ export function MapLoadingPlate({ index }: { index: number }) {
 
 const styles = stylex.create({
   grid: {
-    display: "flex",
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "flex-end",
-    gap: { default: "28px 20px", [pageLayout.phoneMedia]: "24px" },
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 270px), 1fr))",
+    gap: { default: "24px 20px", [pageLayout.phoneMedia]: "20px" },
   },
   card: {
     position: "relative",
@@ -161,9 +140,6 @@ const styles = stylex.create({
     },
     outlineWidth: focusVars["--focus-outline-width"],
   },
-  width: (width: number) => ({
-    inlineSize: `min(100%, ${width}px)`,
-  }),
   button: {
     padding: 0,
     fontFamily: "inherit",
@@ -175,25 +151,20 @@ const styles = stylex.create({
     boxShadow: `0 0 0 4px ${awbrnVars.mark}`,
     backgroundColor: awbrnVars.ink800,
   },
-  // Its foot is the row's, so every name in a row starts on one line.
   well: {
-    display: "flex",
-    alignItems: "flex-end",
-    justifyContent: "flex-start",
+    position: "relative",
+    blockSize: "240px",
     overflow: "hidden",
-  },
-  loadingWell: {
-    minBlockSize: "300px",
     backgroundColor: awbrnVars.ink800,
   },
   minimap: {
-    display: "block",
-    flexShrink: 0,
-    blockSize: "auto",
+    position: "absolute",
+    maxInlineSize: "none",
     imageRendering: "pixelated",
   },
-  minimapWidth: (width: string) => ({
-    inlineSize: width,
+  at: (halfWidth: number, halfHeight: number) => ({
+    left: `calc(round(50%, 1px) - ${halfWidth}px)`,
+    top: `calc(round(50%, 1px) - ${halfHeight}px)`,
   }),
   pennant: {
     gridColumn: "1",

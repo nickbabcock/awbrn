@@ -55,7 +55,7 @@ export function matchKeyLabel(row: Pick<MatchRowData, "match" | "isOwed">): stri
     case "active":
       return row.isOwed ? "Play turn" : "Watch";
     case "pending":
-      return row.isOwed ? "Confirm" : "Open";
+      return row.isOwed ? "Pick commander" : "Open";
     default:
       return "Open";
   }

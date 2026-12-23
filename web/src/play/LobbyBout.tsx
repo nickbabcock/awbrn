@@ -11,12 +11,12 @@ import { Bout } from "#/play/Bout.tsx";
 import { SeatFace } from "#/play/Opponents.tsx";
 import { isSeatedIn } from "#/play/prefetch_rows.ts";
 import { clockTerms } from "#/play/terms.ts";
-import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
+import { seatArmy } from "#/play/useTable.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { Terms } from "#/ui/Terms.tsx";
 
-/** An open lobby as a tile, in its host's color. */
+/** An open lobby as a tile. */
 export function LobbyBout({
   isAboveFold = false,
   lobby,
@@ -37,7 +37,7 @@ export function LobbyBout({
   const ownCoId = detail?.participants.find((seat) => seat.userId === viewerId)?.coId ?? null;
   const coIdOf = (seat: MatchBrowseSeat) =>
     viewerId !== null && seat.userId === viewerId ? ownCoId : null;
-  const face = lobby.seats.find((seat) => seat.isHost) ?? lobby.seats[0];
+  const own = lobby.seats.find((seat) => viewerId !== null && seat.userId === viewerId);
   const note = [
     lobby.name === map?.name ? null : map?.name,
     lobby.settings.hotseatEnabled ? "hotseat" : null,
@@ -56,7 +56,8 @@ export function LobbyBout({
           xstyle={quietKey.outline}
         />
       }
-      army={face ? seatArmy({ coId: coIdOf(face), factionId: face.factionId }) : HIDDEN_ARMY}
+      // Nobody else's commander is known yet, so the map has the tile.
+      army={own && ownCoId !== null ? seatArmy({ coId: ownCoId, factionId: own.factionId }) : null}
       clock={
         <VStack as="span" gap={2}>
           <LobbySeats coIdOf={coIdOf} lobby={lobby} />

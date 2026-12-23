@@ -68,18 +68,19 @@ import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { Facts } from "#/play/Facts.tsx";
 import { setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
-import { clockTerms } from "#/play/terms.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
+import { useOpeningCo } from "#/play/opening_co.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { IconCheck, IconFog, IconLock, IconNext, IconOpenSeat } from "#/ui/icons.tsx";
+import { IconBack, IconCheck, IconFog, IconLock, IconNext, IconOpenSeat } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import { Sheet, SheetBody, SheetFoot } from "#/ui/Sheet.tsx";
-import { Terms } from "#/ui/Terms.tsx";
 
 /** How long the board waits after a keystroke before it searches. */
 const SEARCH_DEBOUNCE_MS = 250;
@@ -92,26 +93,6 @@ const NO_BANS: BanDraft = { all: [], seats: [] };
 
 /** How many banned faces the Banned well shows before it counts the rest. */
 const BANNED_FACES_SHOWN = 8;
-
-/**
- * The widest map, in tiles, whose card always fits one column of the picker.
- * A card is 8px a tile plus its rule, and the narrowest column (a 1181px
- * window, the rules beside it) is about 210px.
- */
-const PICKER_ONE_COLUMN_TILES = 25;
-
-/**
- * In a picker the order is a choice, not a ranking, so a card that may take
- * two columns follows the ones that never do, narrowest first. The grid then
- * leaves no holes, and the page reads (and tabs) in the order it draws.
- */
-function pickerOrder(maps: readonly MapCatalogEntry[]): MapCatalogEntry[] {
-  const regular = maps.filter((map) => map.width <= PICKER_ONE_COLUMN_TILES);
-  const wide = maps
-    .filter((map) => map.width > PICKER_ONE_COLUMN_TILES)
-    .sort((a, b) => a.width - b.width);
-  return [...regular, ...wide];
-}
 
 export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const navigate = useNavigate();
@@ -165,7 +146,6 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       [],
     [catalogQuery.data],
   );
-  const pickerMaps = useMemo(() => pickerOrder(catalogMaps), [catalogMaps]);
   const filterCount = countMapCatalogFilters(filters);
   // The board is narrowed when a search or a filter is on it, which is what
   // separates "nothing matches" from "the catalog is empty".
@@ -199,7 +179,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   // the one handed over from its page, or else the first card on the board.
   // It is derived rather than set after mount, so the seats and the dock are
   // drawn with the page instead of a moment after it.
-  const firstMap = pickerMaps[0] ?? null;
+  const firstMap = catalogMaps[0] ?? null;
   const isWaitingForHandOver = chosenMapId !== undefined && chosenMapQuery.isPending;
   const [defaultMap, setDefaultMap] = useState<MapCatalogEntry | null>(null);
   const fallbackMap = isWaitingForHandOver
@@ -407,6 +387,13 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
     />
   ) : null;
 
+  // Who the host will open on in the lobby.
+  const openingCo = useOpeningCo(
+    useMemo(() => new Set(bans.all), [bans.all]),
+    "",
+    { isEnabled: isSignedIn },
+  );
+
   const createKey = (isDock: boolean) =>
     isSignedIn ? (
       <Button
@@ -429,6 +416,13 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       />
     );
 
+  function turnMap(by: number): void {
+    const at = catalogMaps.findIndex((map) => map.mapId === selectedMap?.mapId);
+    const count = catalogMaps.length;
+    const next = catalogMaps[(Math.max(at, 0) + by + count) % count];
+    if (next) chooseMap(next);
+  }
+
   // The next seat after the host's is the one across the map.
   const farSlot = seatCount > 1 ? (hostSlot + 1) % seatCount : null;
   const farProfile = farSlot === null ? undefined : aiSeats.get(farSlot);
@@ -436,6 +430,35 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   return (
     <VStack gap={0}>
       <FrontLine
+        call={
+          <HStack align="center" xstyle={styles.stageMap}>
+            <Button
+              icon={<Icon icon={IconBack} />}
+              isDisabled={catalogMaps.length < 2}
+              isIconOnly
+              label="Previous map"
+              onClick={() => turnMap(-1)}
+              xstyle={quietKey.outline}
+            />
+            <button
+              aria-haspopup="dialog"
+              aria-label={selectedMap ? `Map: ${selectedMap.name}. Change map` : "Choose a map"}
+              onClick={() => setIsPickerOpen(true)}
+              type="button"
+              {...stylex.props(styles.stageMapName)}
+            >
+              {selectedMap?.name ?? "Choose a map"}
+            </button>
+            <Button
+              icon={<Icon icon={IconNext} />}
+              isDisabled={catalogMaps.length < 2}
+              isIconOnly
+              label="Next map"
+              onClick={() => turnMap(1)}
+              xstyle={quietKey.outline}
+            />
+          </HStack>
+        }
         far={
           selectedMap && farSlot !== null
             ? {
@@ -447,7 +470,10 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         }
         isShort
         map={selectedMap}
-        near={{ coKey: null, factionCode: hostFactionCode }}
+        near={{
+          coKey: getCoById(openingCo ?? null)?.key ?? null,
+          factionCode: hostFactionCode,
+        }}
         title="New match"
       />
       <Page>
@@ -456,28 +482,28 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
             {filterBar}
             {catalogError}
             {emptyBoard ?? (
-              <MapCardGrid>
-                {catalogQuery.isPending
-                  ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
-                      <MapLoadingPlate index={index} key={index} />
-                    ))
-                  : pickerMaps.map((map) => (
-                      <MapSelectPlate
-                        isSelected={selectedMap?.mapId === map.mapId}
-                        key={map.mapId}
-                        map={map}
-                        onSelect={chooseMap}
-                      />
-                    ))}
-              </MapCardGrid>
+              <VStack gap={0} xstyle={styles.mapScroll}>
+                <MapCardGrid>
+                  {catalogQuery.isPending
+                    ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
+                        <MapLoadingPlate index={index} key={index} />
+                      ))
+                    : catalogMaps.map((map) => (
+                        <MapSelectPlate
+                          isSelected={selectedMap?.mapId === map.mapId}
+                          key={map.mapId}
+                          map={map}
+                          onSelect={chooseMap}
+                        />
+                      ))}
+                </MapCardGrid>
+                {moreMaps ? <HStack xstyle={styles.more}>{moreMaps}</HStack> : null}
+              </VStack>
             )}
-            {moreMaps ? <HStack xstyle={styles.more}>{moreMaps}</HStack> : null}
           </section>
 
           <VStack xstyle={styles.side}>
-            <ChosenMapKey map={selectedMap} onOpen={() => setIsPickerOpen(true)} />
-
-            <Sheet aria-label="Rules" xstyle={styles.rules}>
+            <Sheet aria-label="Rules" xstyle={[styles.rules, armyGround.ground(hostFactionCode)]}>
               <SheetBody xstyle={[styles.form, styles.rulesBody]}>
                 <VStack xstyle={styles.field}>
                   <FieldName control={nameRef}>Name</FieldName>
@@ -671,19 +697,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           }
           label="Create"
           line={
-            selectedMap ? (
-              <>
-                <MatchThumb map={selectedMap} size={48} />
-                <VStack as="span" xstyle={styles.dockText}>
-                  <b {...stylex.props(styles.dockName)}>{selectedMap.name}</b>
-                  <Terms
-                    clock={clockTerms(clock)}
-                    funds={Number.isFinite(startingFunds) ? startingFunds : null}
-                    hasFog={fogEnabled}
-                  />
-                </VStack>
-              </>
-            ) : (
+            selectedMap ? null : (
               <>
                 <VStack as="span" aria-hidden="true" xstyle={styles.dockWell} />
                 <VStack as="span" xstyle={styles.dockText}>
@@ -707,7 +721,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                 <VStack xstyle={styles.pickerBody}>{emptyBoard}</VStack>
               ) : (
                 <ul {...stylex.props(styles.pickerRows)}>
-                  {pickerMaps.map((map) => (
+                  {catalogMaps.map((map) => (
                     <li key={map.mapId}>
                       <MapRowKey
                         isChosen={selectedMap?.mapId === map.mapId}
@@ -778,28 +792,6 @@ function CoinIcon() {
   return <UiSprite name="Coin.png" />;
 }
 
-/** On a phone the form opens with the chosen map as one row, which opens the map picker. */
-function ChosenMapKey({ map, onOpen }: { map: MapCatalogEntry | null; onOpen: () => void }) {
-  return (
-    <button
-      aria-haspopup="dialog"
-      aria-label={map ? `Map: ${map.name}. Change map` : "Choose a map"}
-      onClick={onOpen}
-      type="button"
-      {...stylex.props(styles.mapKey)}
-    >
-      {map ? (
-        <MapKeyBody map={map} />
-      ) : (
-        <VStack as="span" xstyle={styles.mapKeyText}>
-          <b {...stylex.props(styles.mapKeyName)}>Choose a map</b>
-        </VStack>
-      )}
-      <Icon icon={IconNext} size="md" xstyle={styles.mapKeyChevron} />
-    </button>
-  );
-}
-
 function MapRowKey({
   isChosen,
   map,
@@ -848,6 +840,7 @@ function BannedWell({
 }) {
   const banned = [...bannedCoIds].map((coId) => getCoById(coId)).filter((co) => co !== null);
   const shown = banned.slice(0, BANNED_FACES_SHOWN);
+  if (banned.length === 0) return <Button label="Ban commanders" onClick={onEdit} />;
   return (
     <VStack aria-label="Banned" role="group" xstyle={styles.field}>
       <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
@@ -855,11 +848,9 @@ function BannedWell({
       </Text>
       <HStack xstyle={styles.banned}>
         <HStack as="span" xstyle={styles.bannedFaces}>
-          {banned.length === 0 ? (
-            <Text color="secondary">None</Text>
-          ) : (
-            shown.map((co) => <CoFace coKey={co.key} key={co.key} xstyle={styles.bannedFace} />)
-          )}
+          {shown.map((co) => (
+            <CoFace coKey={co.key} key={co.key} xstyle={styles.bannedFace} />
+          ))}
           {banned.length > shown.length ? (
             <Text color="secondary">+{banned.length - shown.length}</Text>
           ) : null}
@@ -1033,8 +1024,42 @@ const styles = stylex.create({
     gap: "16px",
     minInlineSize: 0,
   },
+  // The catalog scrolls beside the rules, which stay.
+  mapScroll: {
+    maxBlockSize: {
+      default: null,
+      [pageLayout.desktopMedia]: `calc(100dvh - ${pageLayout.topBarHeight} - 2 * ${pageLayout.gutterDesktop} - 60px)`,
+    },
+    // The ring of a tile chosen or in focus stands outside it.
+    padding: "5px",
+    margin: "-5px",
+    overflowY: { default: null, [pageLayout.desktopMedia]: "auto" },
+    scrollbarWidth: "thin",
+  },
+  stageMap: {
+    justifyContent: "space-between",
+    gap: "12px",
+  },
+  stageMapName: {
+    minBlockSize: "44px",
+    minInlineSize: 0,
+    padding: 0,
+    borderStyle: "none",
+    backgroundColor: "transparent",
+    color: "inherit",
+    overflow: "hidden",
+    fontFamily: "inherit",
+    fontSize: "18px",
+    fontStretch: "105%",
+    fontWeight: 900,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+    outlineColor: "currentColor",
+  },
   more: {
     justifyContent: "center",
+    paddingBlockStart: "16px",
   },
   // Beside a long catalog the choice so far and Create lobby stay in reach:
   // the rules hold a gutter under the top bar while the maps scroll past.
@@ -1115,9 +1140,6 @@ const styles = stylex.create({
   },
   switches: {
     display: "grid",
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: "1px",
   },
   switchRow: {
     alignItems: "center",
@@ -1125,9 +1147,6 @@ const styles = stylex.create({
     gap: "16px",
     minBlockSize: "44px",
     paddingBlock: "6px",
-    borderBlockEndColor: awbrnVars.rule,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: "1px",
   },
   switchLabel: {
     display: "inline-flex",
@@ -1137,26 +1156,6 @@ const styles = stylex.create({
   },
   switchIcon: {
     color: colorVars["--color-text-secondary"],
-  },
-  mapKey: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "flex",
-    },
-    alignItems: "center",
-    gap: "12px",
-    inlineSize: "100%",
-    minBlockSize: "80px",
-    paddingBlock: "12px",
-    paddingInline: "16px",
-    borderColor: awbrnVars.rule,
-    borderStyle: "solid",
-    borderWidth: "1px",
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
-    font: "inherit",
-    textAlign: "start",
-    cursor: "pointer",
   },
   mapKeyText: {
     display: "grid",
@@ -1170,10 +1169,6 @@ const styles = stylex.create({
     fontWeight: 700,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-  },
-  mapKeyChevron: {
-    flexShrink: 0,
-    color: awbrnVars.textTertiary,
   },
   pickerBody: {
     display: "grid",

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { matchesBrowseQueryOptions } from "#/matches/matches.queries.ts";
+import { bandList } from "#/play/FinishedBand.tsx";
 import { boutGrid } from "#/play/Bout.tsx";
 import { LobbyBout } from "#/play/LobbyBout.tsx";
 import { Button } from "#/ui/Button.tsx";
@@ -53,7 +54,7 @@ export function MatchesBrowsePage() {
           title="Nobody is waiting"
         />
       ) : (
-        <section aria-label="Open lobbies" {...stylex.props(boutGrid.grid)}>
+        <section aria-label="Open lobbies" {...stylex.props(boutGrid.grid, bandList.bleed)}>
           {lobbies.map((lobby, index) => (
             <LobbyBout
               isAboveFold={index < ABOVE_FOLD_TILES}

@@ -70,7 +70,6 @@ export function Landing() {
           label="Browse maps"
           map={pictured(1)}
           name="The maps you know"
-          note="Curated from AWBW, ranked S to C"
           to="/maps"
         />
         <Way
@@ -86,7 +85,6 @@ export function Landing() {
           label="Plan a turn"
           map={pictured(3)}
           name="Try it first"
-          note="Move both sides, from any position"
           to="/planner"
         />
       </section>
@@ -106,7 +104,7 @@ function Way({
   label: string;
   map: MapCatalogEntry | null;
   name: string;
-  note: string;
+  note?: string;
   to: "/maps" | "/replay" | "/planner";
 }) {
   return (

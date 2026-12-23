@@ -3,6 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useMemo } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
+import { bandList } from "#/play/FinishedBand.tsx";
 import { boutGrid, MatchBout } from "#/play/Bout.tsx";
 import { orderMatchRows } from "#/play/match_rows.ts";
 import { ROW_PREFETCH } from "#/play/prefetch_rows.ts";
@@ -33,7 +34,7 @@ export function MyMatchesPage() {
           title="No games yet"
         />
       ) : (
-        <section aria-label="Ongoing" {...stylex.props(boutGrid.grid)}>
+        <section aria-label="Ongoing" {...stylex.props(boutGrid.grid, bandList.bleed)}>
           {rows.map((row, index) => (
             // The loader brings the leading rows' records, so their pictures
             // load with the page rather than as they scroll in.

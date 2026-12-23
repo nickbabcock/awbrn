@@ -7,8 +7,6 @@ import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
-import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
-import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import { buildArmies, recordedSeat } from "#/matches/match_armies.ts";
@@ -18,7 +16,6 @@ import { fetchMatchReplayBytes, matchReplayDownloadPath } from "#/matches/replay
 import { readArchiveOutline } from "#/replay/archive_outline.ts";
 import { ReplayScreen } from "#/replay/ReplayScreen.tsx";
 import { BackKey } from "#/ui/BackKey.tsx";
-import { IconDownload } from "#/ui/icons.tsx";
 
 /**
  * A finished match, read back at its own address.
@@ -127,14 +124,7 @@ export function MatchReplayPage({
 
   return (
     <ReplayScreen
-      archiveKey={
-        <InkIconKey
-          href={matchReplayDownloadPath(matchId, joinSlug)}
-          icon={IconDownload}
-          label="Download the replay archive"
-          xstyle={matchKeyStyles.bare}
-        />
-      }
+      downloadHref={matchReplayDownloadPath(matchId, joinSlug)}
       back={
         // History is an account's own; a signed-out viewer goes back to Play.
         session ? (

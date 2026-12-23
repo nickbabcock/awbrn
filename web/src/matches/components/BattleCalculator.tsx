@@ -414,12 +414,7 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
         options={kit.commanders}
         shape="commander"
         triggerArt={
-          <CoArt
-            coKey={side.commander}
-            facing={isAttacker ? "right" : "left"}
-            x="60%"
-            y={14}
-          />
+          <CoArt coKey={side.commander} facing={isAttacker ? "right" : "left"} x="60%" y={14} />
         }
         triggerLabel={side.commander === undefined ? "No CO" : undefined}
         triggerXstyle={[styles.stage, styles.stageGround(factionColorVar(factionCode, "soft"))]}

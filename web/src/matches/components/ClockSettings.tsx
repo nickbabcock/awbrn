@@ -133,7 +133,7 @@ export function ClockSettings({
             setIsCustom(true);
             onChange(toClock(draft));
           }}
-          terms={isCustom ? formatClockTerms(clock) : "–"}
+          terms={isCustom ? formatClockTerms(clock) : null}
         />
       </VStack>
 
@@ -171,7 +171,7 @@ function OptionCard({
   isChosen: boolean;
   name: string;
   onChoose: () => void;
-  terms: string;
+  terms: string | null;
 }) {
   return (
     <button

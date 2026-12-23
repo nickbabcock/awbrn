@@ -31,12 +31,12 @@ import { updateRankedConfirmationFn } from "#/matchmaking/matchmaking.functions.
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import { CoBrief } from "#/play/CoBrief.tsx";
 import { useOpeningCo } from "#/play/opening_co.ts";
-import { SeatFace } from "#/play/Opponents.tsx";
 import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
 import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { playerKeys } from "#/players/players.keys.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -116,15 +116,15 @@ export function RankedPendingPage({
   const [previewCoId, setPreviewCoId] = useState<number | null>(null);
 
   // The briefing opens on a commander (the player's last, else Andy) rather
-  // than an empty box, so Ready is the filled key from the first look. It is
-  // only shown until the player acts: Ready saves it first, and a tap on
+  // than an empty box, so Confirm is the filled key from the first look. It is
+  // only shown until the player acts: Confirm saves it first, and a tap on
   // another face replaces it. Looking at a pairing never writes to it.
   const needsOpeningCo =
     seat !== undefined && seat.coId === null && !seat.ready && match.phase === "pending";
   const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
   const shownCoId = seat?.coId ?? (needsOpeningCo ? (openingCo ?? null) : null);
 
-  // One press can send two requests: the opening commander, then Ready.
+  // One press can send two requests: the opening commander, then Confirm.
   const confirmation = useMutation({
     mutationFn: async (actions: RankedConfirmationRequest[]) => {
       for (const action of actions) {
@@ -165,7 +165,7 @@ export function RankedPendingPage({
 
   const deadlineAt = match.confirmationDeadlineAt;
   // At the deadline the server closes the window; ask at once rather than at
-  // the next poll, so the page does not offer Ready for up to 15 seconds more.
+  // the next poll, so the page does not offer Confirm for up to 15 seconds more.
   const recheck = () => {
     void queryClient.invalidateQueries({ queryKey: detailQueryOptions.queryKey });
   };
@@ -189,14 +189,14 @@ export function RankedPendingPage({
     setIsDeclineOpen(true);
   }
 
-  // Until a commander is chosen, Ready waits as a plain key on the well.
+  // Until a commander is chosen, Confirm waits as a plain key on the well.
   const isWaitingForCo = shownCoId === null && !isBusy;
   const readyKey = (dockStyle?: boolean) => (
     <Button
       clickAction={ready}
       isDisabled={!canReady}
       isLoading={isBusy}
-      label="Ready"
+      label="Confirm"
       size="lg"
       variant={isWaitingForCo ? "secondary" : "primary"}
       xstyle={[
@@ -275,7 +275,7 @@ export function RankedPendingPage({
             status="success"
             title={
               <HStack as="span" xstyle={styles.readyLine}>
-                Ready
+                Confirmed
                 {deadlineAt ? (
                   <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
                 ) : null}
@@ -291,7 +291,10 @@ export function RankedPendingPage({
             </VStack>
           </VStack>
           <VStack xstyle={setupStyles.picker}>
-            <Sheet aria-label="Commander">
+            <Sheet
+              aria-label="Commander"
+              xstyle={faction ? armyGround.ground(faction.code) : undefined}
+            >
               <SheetBody xstyle={setupStyles.pickerBody}>
                 <CoBrief coId={previewCoId ?? shownCoId} />
                 <TierPicker
@@ -322,12 +325,7 @@ export function RankedPendingPage({
               </>
             }
             label="Your pick"
-            line={
-              <>
-                <SeatFace coId={shownCoId} factionCode={faction?.code ?? null} />
-                {deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="default" /> : null}
-              </>
-            }
+            line={deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="default" /> : null}
           />
         )}
 
@@ -361,7 +359,7 @@ export function RankedPendingPage({
 }
 
 /**
- * A pairing whose window has closed, run out or declined. Ready and
+ * A pairing whose window has closed, run out or declined. Confirm and
  * Decline go with it, and the page is a banner with the way back to Ranked.
  */
 export function ClosedPairing({ match }: { match: MatchSnapshot }) {

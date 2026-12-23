@@ -57,7 +57,14 @@ import {
 } from "#/matches/components/MatchFrame.tsx";
 import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { IconCalculator, IconFullScreen, IconKeyboard, IconLog, IconMore } from "#/ui/icons.tsx";
+import {
+  IconCalculator,
+  IconDownload,
+  IconFullScreen,
+  IconKeyboard,
+  IconLog,
+  IconMore,
+} from "#/ui/icons.tsx";
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
 import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
@@ -68,6 +75,7 @@ import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
  */
 export function ReplayScreen({
   archiveKey,
+  downloadHref,
   back,
   error,
   heading,
@@ -80,8 +88,10 @@ export function ReplayScreen({
   viewpoint,
   views,
 }: {
-  /** Download (a finished match) or Load (an archive from a file). */
-  archiveKey: ReactNode;
+  /** Loads another archive from a file. */
+  archiveKey?: ReactNode;
+  /** Where a finished match's archive is, for its menu. */
+  downloadHref?: string;
   /** The way out, at the head of the near side. */
   back: ReactNode;
   /**
@@ -362,7 +372,7 @@ export function ReplayScreen({
               onExit={exitFullscreen}
             />
           ) : null}
-          {isPhone ? (
+          {isPhone || downloadHref ? (
             <InkIconKey
               icon={IconMore}
               label="Replay menu"
@@ -488,16 +498,38 @@ export function ReplayScreen({
           />
         }
       />
-      <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title="Replay" width={360}>
-        <MenuRow
-          icon={<Icon icon={IconCalculator} size="sm" />}
-          label="Calculator"
-          onClick={() => {
-            setIsMenuOpen(false);
-            openCalculator();
-          }}
-        />
-        {isFullscreenEnabled ? (
+      <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
+        {downloadHref ? (
+          <MenuRow
+            icon={<Icon icon={IconDownload} size="sm" />}
+            label="Download the replay"
+            onClick={() => {
+              setIsMenuOpen(false);
+              window.location.assign(downloadHref);
+            }}
+          />
+        ) : null}
+        {isPhone ? null : (
+          <MenuRow
+            icon={<Icon icon={IconKeyboard} size="sm" />}
+            label="Keys"
+            onClick={() => {
+              setIsMenuOpen(false);
+              openKeysHelp();
+            }}
+          />
+        )}
+        {isPhone ? (
+          <MenuRow
+            icon={<Icon icon={IconCalculator} size="sm" />}
+            label="Calculator"
+            onClick={() => {
+              setIsMenuOpen(false);
+              openCalculator();
+            }}
+          />
+        ) : null}
+        {isPhone && isFullscreenEnabled ? (
           <MenuRow
             icon={<Icon icon={IconFullScreen} size="sm" />}
             label={isFullscreen ? "Exit full screen" : "Full screen"}

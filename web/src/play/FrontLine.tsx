@@ -25,6 +25,9 @@ export interface FrontArmy {
   under?: ReactNode;
 }
 
+/** Too narrow for the keys to stand between the two armies: they run under them. */
+const NO_PLATE = "@media (max-width: 1399px)";
+
 /** How far each row of ground reaches, in tiles, at each width. */
 const REACH = {
   near: {
@@ -48,6 +51,7 @@ export function FrontLine({
   call,
   far,
   headingId,
+  isCallFitted = false,
   isCallHiddenOnPhone = false,
   isShort = false,
   map,
@@ -58,6 +62,8 @@ export function FrontLine({
   call?: ReactNode;
   far?: FrontArmy;
   headingId?: string;
+  /** Only keys: the plate is as wide as they are. */
+  isCallFitted?: boolean;
   /** A phone keeps these keys under the thumb instead. */
   isCallHiddenOnPhone?: boolean;
   /** Half the height, over a page with work of its own. */
@@ -115,7 +121,15 @@ export function FrontLine({
         ) : null}
       </VStack>
       {call ? (
-        <VStack xstyle={[styles.call, isCallHiddenOnPhone && styles.notPhone]}>{call}</VStack>
+        <VStack
+          xstyle={[
+            styles.call,
+            isCallFitted && styles.callFitted,
+            isCallHiddenOnPhone && styles.notPhone,
+          ]}
+        >
+          {call}
+        </VStack>
       ) : null}
     </VStack>
   );
@@ -184,7 +198,7 @@ function Ground({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
 function CrestOrUnknown({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
   return side === "near" && army.factionCode ? (
     <Stack as="span" xstyle={styles.crest}>
-      <FactionLogo factionCode={army.factionCode} isLabelHidden size={112} />
+      <FactionLogo factionCode={army.factionCode} isLabelHidden size={28} />
     </Stack>
   ) : (
     <b {...stylex.props(styles.unknown)}>?</b>
@@ -233,11 +247,15 @@ const styles = stylex.create({
   field: {
     position: "relative",
     overflow: "hidden",
-    blockSize: { default: "536px", [pageLayout.phoneMedia]: "384px" },
+    blockSize: {
+      default: "536px",
+      [pageLayout.phoneMedia]: "384px",
+      [pageLayout.sidewaysMedia]: "200px",
+    },
     backgroundColor: awbrnVars.ink800,
   },
   fieldShort: {
-    blockSize: "336px",
+    blockSize: { default: "336px", [pageLayout.sidewaysMedia]: "200px" },
   },
   map: {
     position: "absolute",
@@ -290,7 +308,11 @@ const styles = stylex.create({
       [pageLayout.tabletMedia]: "150px",
       [pageLayout.phoneMedia]: "86px",
     },
-    top: { default: "212px", [pageLayout.phoneMedia]: "126px" },
+    top: {
+      default: "212px",
+      [pageLayout.phoneMedia]: "126px",
+      [pageLayout.sidewaysMedia]: "84px",
+    },
   },
   standFar: {
     left: {
@@ -298,13 +320,25 @@ const styles = stylex.create({
       [pageLayout.tabletMedia]: "calc(100% - 116px)",
       [pageLayout.phoneMedia]: "calc(100% - 80px)",
     },
-    top: { default: "150px", [pageLayout.phoneMedia]: "196px" },
+    top: {
+      default: "150px",
+      [pageLayout.phoneMedia]: "196px",
+      [pageLayout.sidewaysMedia]: "74px",
+    },
   },
   standNearShort: {
-    top: { default: "128px", [pageLayout.phoneMedia]: "120px" },
+    top: {
+      default: "128px",
+      [pageLayout.phoneMedia]: "120px",
+      [pageLayout.sidewaysMedia]: "84px",
+    },
   },
   standFarShort: {
-    top: { default: "110px", [pageLayout.phoneMedia]: "172px" },
+    top: {
+      default: "110px",
+      [pageLayout.phoneMedia]: "172px",
+      [pageLayout.sidewaysMedia]: "74px",
+    },
   },
   crest: {
     position: "absolute",
@@ -380,20 +414,22 @@ const styles = stylex.create({
     display: { default: "flex", [pageLayout.phoneMedia]: "none" },
   },
   call: {
-    position: {
-      default: "absolute",
-      [pageLayout.belowRailMedia]: "relative",
-    },
-    insetInlineStart: { default: "calc(var(--spare) + 420px)", [pageLayout.belowRailMedia]: 0 },
-    insetInlineEnd: { default: "calc(var(--spare) + 344px)", [pageLayout.belowRailMedia]: 0 },
-    insetBlockEnd: { default: "28px", [pageLayout.belowRailMedia]: 0 },
+    position: { default: "absolute", [NO_PLATE]: "relative" },
+    insetInlineStart: { default: "calc(var(--spare) + 420px)", [NO_PLATE]: 0 },
+    insetInlineEnd: { default: "calc(var(--spare) + 344px)", [NO_PLATE]: 0 },
+    insetBlockEnd: { default: "28px", [NO_PLATE]: 0 },
     boxSizing: "border-box",
-    padding: { default: "18px 18px 18px 22px", [pageLayout.belowRailMedia]: "14px 16px 16px" },
+    padding: { default: "18px 18px 18px 22px", [NO_PLATE]: "14px 16px 16px" },
     backgroundColor: awbrnVars.ink900,
     boxShadow: {
       default: `0 0 0 3px ${awbrnVars.textOnInkStrong}`,
-      [pageLayout.belowRailMedia]: "none",
+      [NO_PLATE]: "none",
     },
     color: awbrnVars.textOnInkStrong,
+  },
+  callFitted: {
+    inlineSize: { default: "fit-content", [NO_PLATE]: "auto" },
+    marginInline: "auto",
+    padding: "14px 16px",
   },
 });
