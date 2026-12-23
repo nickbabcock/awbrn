@@ -50,6 +50,7 @@ import {
   useOpeningView,
   useTableLayout,
 } from "#/matches/components/BoardControls.tsx";
+import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import { BoardForecast } from "#/matches/components/AttackForecast.tsx";
@@ -819,6 +820,7 @@ export function PlannerPage() {
               <VStack gap={0} xstyle={styles.boardArea}>
                 <BoardTable
                   canvasContainerRef={canvasContainerRef}
+                  floating={<MatchMoment names="all" nearSeat={null} wordsStyle={styles.moment} />}
                   layout={layout}
                   overlay={
                     <>
@@ -1266,6 +1268,7 @@ function formatHp(exactHp: number): number {
 }
 
 const styles = stylex.create({
+  moment: { gridArea: "1 / 1" },
   layout: {
     gridTemplateColumns: {
       default: "minmax(0, 1fr)",

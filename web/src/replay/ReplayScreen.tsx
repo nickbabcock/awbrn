@@ -50,10 +50,12 @@ import {
   FullscreenKey,
   InkIconKey,
   MatchFrame,
+  overBoard,
   useFullscreenEnabled,
   useMatchMode,
   WaitCell,
 } from "#/matches/components/MatchFrame.tsx";
+import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { IconCalculator, IconFullScreen, IconKeyboard, IconLog, IconMore } from "#/ui/icons.tsx";
 import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
@@ -461,6 +463,15 @@ export function ReplayScreen({
         heading={heading ?? title}
         label={title}
         mode={mode}
+        moment={
+          <MatchMoment
+            // Its lit side and its log say whose turn it is.
+            names="none"
+            nameOf={nameOf}
+            nearSeat={flanks.near?.army.entry.playerId ?? null}
+            wordsStyle={overBoard}
+          />
+        }
         near={near}
         scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} viewerTeam={viewerTeam} />}
         surfaceRef={surfaceRef}
@@ -468,7 +479,6 @@ export function ReplayScreen({
           <BoardTable
             canvasContainerRef={canvasContainerRef}
             layout={layout}
-            nameOf={nameOf}
             floating={calculator}
             notice={
               notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine xstyle={styles.line} /> : null)

@@ -57,3 +57,12 @@ export function getCoFullArt(coKey: string | null | undefined): CoFullArt | null
   const [width, height] = coKey === "sturm" ? [130, 161] : [144, 320];
   return { url, width, height, head: { x: head[0], y: head[1] } };
 }
+
+/**
+ * How tall a commander stands at twice the picture's size, from the top of the
+ * head to the feet, which are at the foot of every picture.
+ */
+export function standingHeight(coKey: string | null | undefined): number {
+  const art = getCoFullArt(coKey);
+  return art === null ? 0 : (art.height - art.head.y) * 2;
+}

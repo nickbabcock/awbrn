@@ -3316,7 +3316,7 @@ fn reduced_motion_shows_a_route_then_cuts_the_unit_to_its_end() {
 /// actions it shows, and a step the viewer takes stops it where they went.
 /// With less motion nothing plays an action out, so a playing archive holds
 /// each one that showed something for a still mark's time, and a turn
-/// beginning for its pill's: 400 and 600 ms at 2x, and half as long at 4x,
+/// beginning for the page's moment: 400 and 600 ms at 2x, and half as long at 4x,
 /// so the speed still sets the pace.
 #[test]
 fn a_still_archive_plays_each_shown_action_long_enough_to_read() {
@@ -3574,10 +3574,10 @@ fn stand_before_power(app: &mut App, power: u32, corner: Pos) {
 }
 
 /// A power whose army is all out of view: the camera slides to the army
-/// first, and the page is told of the power in the frame its first ring
-/// shows, which the viewer sees.
+/// first, the page is told of the power once it is there, and the rings
+/// follow over the army the viewer sees.
 #[test]
-fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
+fn a_power_out_of_view_frames_its_army_before_it_is_told_and_rings() {
     let in_view = |app: &App, (x, y): (i32, i32)| {
         let view = app.world().resource::<ViewTransform>();
         let viewport = app.world().resource::<Viewport>();
@@ -3593,21 +3593,19 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         let said = moments(app);
         navigate(app, ReplayTarget::Action(1));
         let mut frame = 0;
-        while power_rings(app) == 0 {
-            assert!(
-                said.lock().unwrap().is_empty(),
-                "{corner:?}: told of the power {frame} frames before its first ring"
-            );
+        while said.lock().unwrap().is_empty() {
+            assert_eq!(power_rings(app), 0, "{corner:?}: rung before it is told");
             frames(app, 1);
             frame += 1;
-            assert!(frame < 60, "{corner:?}: no ring");
+            assert!(frame < 60, "{corner:?}: never told");
         }
-        assert_eq!(
-            said.lock().unwrap().len(),
-            1,
-            "{corner:?}: told with the first ring"
-        );
         let at_rings = app.world().resource::<ViewTransform>().center;
+        while power_rings(app) == 0 {
+            frames(app, 1);
+            frame += 1;
+            assert!(frame < 80, "{corner:?}: no ring");
+        }
+        assert_eq!(said.lock().unwrap().len(), 1, "{corner:?}: told once");
         let mut seen = 0;
         while power_rings(app) > 0 {
             let spots = ring_spots(app);
@@ -3618,7 +3616,7 @@ fn a_power_out_of_view_frames_its_army_and_is_told_with_its_first_ring() {
         assert_eq!(
             app.world().resource::<ViewTransform>().center,
             at_rings,
-            "{corner:?}: the camera is still once the rings play"
+            "{corner:?}: the camera is still once the power is told"
         );
         if at_rings != before {
             framed += 1;
@@ -3656,9 +3654,8 @@ fn a_power_left_before_its_rings_is_not_told() {
             let said = moments(app);
             navigate(app, ReplayTarget::Action(1));
             frames(app, 1);
-            if power_rings(app) > 0 {
-                // The army was in view: the rings set out at once, and the
-                // power was told with them.
+            if !said.lock().unwrap().is_empty() {
+                // The army was in view: the power was told at once.
                 continue;
             }
             left_sliding += 1;
@@ -3818,8 +3815,10 @@ fn a_turn_that_begins_is_told_with_its_day_and_seat_but_not_on_a_jump() {
             kind: ev::BoardMomentKind::Turn,
             day,
             player_id: awbrn_client::features::event_bus::js_player_id(&player),
-            // An archive opens at 2×, where the pill stands 600 ms.
-            still_ms: 600,
+            // The first army's turn passes to the second on the same day.
+            new_day: false,
+            // An archive opens at 2×, where a moment lasts 600 ms.
+            lasts_ms: 600,
         }]
     );
 }

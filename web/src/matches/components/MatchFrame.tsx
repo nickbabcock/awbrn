@@ -79,6 +79,7 @@ export function MatchFrame({
   heading,
   label,
   mode,
+  moment,
   near,
   orders,
   scoreline,
@@ -99,6 +100,8 @@ export function MatchFrame({
   heading: string;
   label: string;
   mode: MatchMode | null;
+  /** What crosses the whole screen ({@link MatchMoment}). */
+  moment: ReactNode;
   near: ReactNode;
   orders?: ReactNode;
   scoreline: ReactNode;
@@ -152,6 +155,7 @@ export function MatchFrame({
           {orders}
         </section>
       ) : null}
+      {moment}
     </section>
   );
 }
@@ -405,8 +409,15 @@ const dockFadeIn = stylex.keyframes({
 const PHONE = pageLayout.uprightPhoneMedia;
 const SIDE = pageLayout.sidewaysMedia;
 
+const place = stylex.create({
+  overBoard: { gridArea: "table" },
+});
+/** Where what stands over the board goes in the frame's grid. */
+export const overBoard = place.overBoard;
+
 const styles = stylex.create({
   screen: {
+    position: "relative",
     display: "grid",
     gridTemplateColumns: {
       default: "minmax(0, 1fr) var(--board-w, calc(100% - 464px)) minmax(0, 1fr)",

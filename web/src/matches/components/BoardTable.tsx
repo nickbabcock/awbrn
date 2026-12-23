@@ -16,7 +16,6 @@ import {
   matchLayout,
   matchType,
 } from "#/matches/components/matchLayout.stylex.ts";
-import { BoardMoment } from "#/matches/components/BoardMoment.tsx";
 import { BoardAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 import { MoveBudget, nextNudge, type Nudge } from "#/matches/components/device_grid_nudge.ts";
 import { useHasBoardView, type TableLayout } from "#/matches/components/BoardControls.tsx";
@@ -45,7 +44,6 @@ export function BoardTable({
   canvasContainerRef,
   floating,
   layout,
-  nameOf,
   notice = null,
   overlay,
   tableRef,
@@ -55,11 +53,9 @@ export function BoardTable({
   yourSeat,
 }: {
   canvasContainerRef: RefObject<HTMLDivElement | null>;
-  /** A panel the player opened over the whole table (the calculator). */
+  /** What stands over the whole table, such as a panel the player opened. */
   floating?: ReactNode;
   layout: TableLayout;
-  /** What the page calls a seat, for the turn and power the board marks. */
-  nameOf?: (playerId: number) => string | null;
   notice?: ReactNode;
   overlay?: ReactNode;
   tableRef: RefObject<HTMLDivElement | null>;
@@ -94,7 +90,6 @@ export function BoardTable({
             ref={canvasContainerRef}
             xstyle={[styles.canvasHost, !hasBoardView && styles.canvasHostWaiting]}
           />
-          <BoardMoment nameOf={nameOf} />
           {overlay}
         </Stack>
         <Stack as="span" aria-hidden="true" xstyle={styles.focusRing} />

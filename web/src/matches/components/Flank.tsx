@@ -181,7 +181,7 @@ export function ArmyFlank({
             </b>
           ) : null}
           {income === undefined ? null : (
-            <span {...stylex.props(styles.figure, styles.income)}>
+            <span key={`+${income}`} {...stylex.props(styles.figure, styles.income)}>
               <VisuallyHidden>, income: </VisuallyHidden>+{formatFigure(income)}
             </span>
           )}
@@ -226,7 +226,11 @@ export function DayHead({ back, day }: { back: ReactNode; day: number | null }) 
   return (
     <>
       {back}
-      {day === null ? null : <b {...stylex.props(styles.day)}>Day {day}</b>}
+      {day === null ? null : (
+        <b key={day} {...stylex.props(styles.day)}>
+          Day {day}
+        </b>
+      )}
     </>
   );
 }
@@ -477,6 +481,10 @@ const styles = stylex.create({
     fontWeight: 900,
     letterSpacing: "-0.02em",
     lineHeight: 1,
+    transformOrigin: "0 50%",
+    animationName: { default: hit, [pageLayout.reducedMotionMedia]: "none" },
+    animationDuration: "280ms",
+    animationTimingFunction: "cubic-bezier(.2, .8, .2, 1)",
   },
   // In a short window with the width for it, at the head's end.
   stand: {
@@ -679,7 +687,6 @@ const styles = stylex.create({
   income: {
     fontSize: { default: "24px", [flankSize.wide]: "30px", [flankSize.side]: "17px" },
     fontWeight: 700,
-    animationName: "none",
   },
   // Yours to use: the block turns to ink and stands out from the ground.
   powerReady: {

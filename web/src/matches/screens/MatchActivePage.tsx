@@ -167,9 +167,11 @@ import {
   TryAgainKey,
   type MatchConnection,
   WaitCell,
+  overBoard,
   useFullscreenEnabled,
   useMatchMode,
 } from "#/matches/components/MatchFrame.tsx";
+import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
 import { BoardFailedNotice, EngineFailedNotice } from "#/components/FailureNotices.tsx";
 import {
   describeTurnResidue,
@@ -245,7 +247,7 @@ export function MatchActivePage({
     matchError,
     hasOutline,
     pending,
-    results: matchResults,
+    results,
     review: reviewState,
     reviewError,
     socket,
@@ -259,6 +261,10 @@ export function MatchActivePage({
     [matchSession, runner],
   );
   const isReviewing = isReading(reviewState);
+  // The host says the result with the action that made it. The page says it
+  // once the board has drawn that action, such as the capture of an HQ.
+  const isBoardBehind = useIsBoardBehind(matchSession, runner) && !isReviewing;
+  const matchResults = isBoardBehind ? null : results;
   // Funds are in the match state the host opens with, so every army shows
   // them from the first paint rather than waiting on the engine to report.
   const openingFunds = initialBoard?.gameState?.players;
@@ -609,6 +615,7 @@ export function MatchActivePage({
           isOpen={isResultOpen}
           isRated={match.pool !== null && match.void === null}
           matchId={matchId}
+          nearSeat={seatSlot ?? armies[0]?.entry.playerId ?? null}
           onOpenChange={(isOpen) => matchSession.setResultOpen(isOpen)}
           onWatchReplay={watchReplay}
           results={matchResults}
@@ -617,6 +624,42 @@ export function MatchActivePage({
       ) : null}
     </>
   );
+}
+
+/**
+ * Marks a turn that begins by handing the table to another seat of the same
+ * viewer, as in hotseat. The seat gets a board of its own, already in its
+ * turn, so the engine has no turn's end to tell it by.
+ */
+function useHandedTurns(isHotseat: boolean, seat: number | null) {
+  const day = useGameStore((state) => state.playerRoster?.day ?? null);
+  const active = useGameStore((state) => state.playerRoster?.activePlayerId ?? null);
+  const last = useRef<{ day: number; seat: number } | null>(null);
+  useEffect(() => {
+    if (!isHotseat || day === null || seat === null || active !== seat) return;
+    const before = last.current;
+    last.current = { day, seat };
+    if (before === null || before.seat === seat) return;
+    const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    useGameStore.getState().actions.markMoment({
+      kind: "turn",
+      day,
+      playerId: seat,
+      newDay: day > before.day,
+      lastsMs: isStill ? 1200 : 600,
+    });
+  }, [active, day, isHotseat, seat]);
+}
+
+/**
+ * Whether the board still has actions of the live match to draw. A board that
+ * failed is not waited for.
+ */
+function useIsBoardBehind(matchSession: MatchSession, runner: GameRunner): boolean {
+  const drawn = useGameStore((state) => state.turnReadiness?.action);
+  const live = useSession(matchSession, (state) => state.liveIndex);
+  const hasFailed = useEngineFailure(runner) !== null;
+  return !hasFailed && drawn !== undefined && live !== null && drawn < live;
 }
 
 /**
@@ -1154,6 +1197,7 @@ function ActiveMatchScreen({
   // back is lit only for a turn that came while they read. No turn is a
   // watcher's, an out seat's, or one account's in several seats.
   const isTurnTheirs = isPlayer && !isViewerOut && !isHotseat;
+  useHandedTurns(isHotseat && !isReviewing, viewerSlotIndex ?? null);
   useYourTurnTitle(isViewerTurn && isTurnTheirs);
   const isTurnWaiting = useSession(matchSession, isTurnCameInReview) && isTurnTheirs;
   // The board says it is being read, after its name.
@@ -1773,6 +1817,17 @@ function ActiveMatchScreen({
         heading={heading}
         label={match.name}
         mode={mode}
+        moment={
+          <MatchMoment
+            // A desktop heads the side whose turn it is; a phone has no room
+            // to, and in hotseat it says who takes the seat.
+            names={isHotseat ? "all" : isPhone ? "own" : "none"}
+            nameOf={(slot) => callNameOf(armies, slot)}
+            nearSeat={flanks.near?.army.entry.playerId ?? null}
+            wordsStyle={overBoard}
+            yourSeat={isHotseat ? null : viewerSlotIndex}
+          />
+        }
         near={near}
         orders={isPhone ? ordersMenu : null}
         scoreline={
@@ -1783,7 +1838,6 @@ function ActiveMatchScreen({
           <BoardTable
             canvasContainerRef={canvasContainerRef}
             layout={layout}
-            nameOf={(slot) => callNameOf(armies, slot)}
             floating={calculator}
             notice={notice}
             overlay={

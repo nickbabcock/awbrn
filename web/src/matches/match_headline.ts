@@ -1,3 +1,5 @@
+import { teamLabel } from "./teams.ts";
+
 /** How one seat came out of a match. */
 interface SeatOutcomeRow {
   slotIndex: number;
@@ -23,4 +25,25 @@ export function matchHeadline(
     case undefined:
       return seats.some((seat) => seat.outcome === "win") ? "Match over" : "A draw";
   }
+}
+
+/**
+ * A finished match's result, at its largest: to a seat, its own; to anybody
+ * else, who won. `winnerSlot` is the army it is told with: the viewer's own
+ * when it won, else the best placed winner, or null when nobody won.
+ */
+export function matchVerdict(
+  seats: readonly (SeatOutcomeRow & { teamId?: string | null })[],
+  viewerSlot: number | null,
+  nameOf: (slot: number) => string,
+): { title: string; winnerSlot: number | null } {
+  const winners = seats.filter((seat) => seat.outcome === "win");
+  const winner = winners.find((seat) => seat.slotIndex === viewerSlot) ?? winners[0] ?? null;
+  const title =
+    winner === null || seats.some((seat) => seat.slotIndex === viewerSlot)
+      ? matchHeadline(seats, viewerSlot)
+      : winners.length === 1
+        ? `${nameOf(winner.slotIndex)} wins`
+        : `${teamLabel(winner.teamId) ?? nameOf(winner.slotIndex)} wins`;
+  return { title, winnerSlot: winner?.slotIndex ?? null };
 }

@@ -66,8 +66,8 @@ pub enum BoardMomentKind {
 }
 
 /// A moment the board marks as it is shown: a turn beginning, or a power
-/// going up. The board rings the army's units for a power; the page names
-/// the moment over the board, and lets a press put it away.
+/// going up. The board rings the army's units for a power; the page crosses
+/// the screen in the army's color, and lets a press put it away.
 ///
 /// Sent as the action is shown, never for a jump or a seek past it.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -78,9 +78,12 @@ pub struct BoardMoment {
     pub day: u32,
     /// The seat whose turn begins, or whose commander's power goes up.
     pub player_id: u32,
-    /// How long, in ms, the page's pill stands with less motion, when it
-    /// alone is the moment: as long as the moment holds a playing archive.
-    pub still_ms: u32,
+    /// Whether the turn is the first of its day.
+    pub new_day: bool,
+    /// How long, in ms, the page shows it: as long as the moment holds a
+    /// playing archive. Longer with less motion, when words that stand still
+    /// are the whole of it.
+    pub lasts_ms: u32,
 }
 
 /// Where the viewer is standing in an archive, and what is beside them.
