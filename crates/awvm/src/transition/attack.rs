@@ -5,7 +5,10 @@
 
 use super::ReducerError as ExecuteError;
 use super::*;
-use crate::combat::{self, CounterStep, DamageRange, Forecast, HEALTH_STEP, Hit, HpRange, Side};
+use crate::combat::{
+    self, ChargeForecast, ChargeRange, CounterStep, DamageRange, Forecast, HEALTH_STEP, Hit,
+    HpRange, Side,
+};
 use crate::commander::{self, CombatContext, Combatant, Strike};
 use crate::ruleset::{self, FireMode, TerrainTrait};
 use crate::semantic::{PowerState, UnitAction};
@@ -366,6 +369,23 @@ pub(crate) fn apply_strike_funds(
     Ok(())
 }
 
+/// The power charge a strike is worth to the side that dealt it and to the
+/// side that took it, before either meter's maximum.
+fn strike_power_charge(
+    state: &State,
+    target_owner: PlayerIdx,
+    target_kind: UnitKindId,
+    from_hp: u8,
+    to_hp: u8,
+) -> Result<(u64, u64), ExecuteError> {
+    let visual_damage = u64::from(from_hp.div_ceil(10).saturating_sub(to_hp.div_ceil(10)));
+    let base_value = ruleset::profile(target_kind).cost;
+    let value = commander::effective_build_cost(state, Some(target_owner), base_value)
+        .and_then(|value| value.checked_mul(visual_damage))
+        .ok_or_else(|| ExecuteError::InvalidState("power charge unit value overflow".into()))?;
+    Ok((value / 20, value / 10))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_strike_power_charge(
     state: &State,
@@ -378,21 +398,8 @@ pub(crate) fn apply_strike_power_charge(
     to_hp: u8,
     reason: KnownReason,
 ) -> Result<(), ExecuteError> {
-    let visual_damage = u64::from(from_hp.div_ceil(10).saturating_sub(to_hp.div_ceil(10)));
-    if visual_damage == 0 {
-        return Ok(());
-    }
-    let base_value = ruleset::profile(target_kind).cost;
-    let target_value = commander::effective_build_cost(state, Some(target_owner), base_value)
-        .ok_or_else(|| ExecuteError::InvalidState("power charge unit value overflow".into()))?;
-    let dealt_gain = target_value
-        .checked_mul(visual_damage)
-        .and_then(|value| value.checked_div(20))
-        .ok_or_else(|| ExecuteError::InvalidState("dealt power charge overflow".into()))?;
-    let received_gain = target_value
-        .checked_mul(visual_damage)
-        .and_then(|value| value.checked_div(10))
-        .ok_or_else(|| ExecuteError::InvalidState("received power charge overflow".into()))?;
+    let (dealt_gain, received_gain) =
+        strike_power_charge(state, target_owner, target_kind, from_hp, to_hp)?;
     for (player_index, gain) in [(striker, dealt_gain), (target_owner, received_gain)] {
         if gain == 0 {
             continue;
@@ -1290,6 +1297,103 @@ pub(crate) fn forecast_unit_attack(
         attacker_hp,
         target_hp,
     })
+}
+
+/// The power charge an exchange gives both sides, over every health the target
+/// may have and every roll.
+///
+/// Charge is counted in the bars a health is drawn in, so it does not follow
+/// the ends of a [`Forecast`]: a strike that takes less can still cross a bar
+/// one that takes more does not. Every health and every first roll is scored,
+/// and the reply to it at both ends of its luck.
+pub(crate) fn forecast_power_charge(
+    state: &State,
+    holdings: &Holdings<'_>,
+    player: &PlayerId,
+    attacker_index: usize,
+    origin: Pos,
+    target_id: UnitId,
+    target_hp: HpRange,
+) -> Result<ChargeForecast, ExecuteError> {
+    let actor_team = state
+        .find_player(player)
+        .map(|candidate| &candidate.team)
+        .ok_or_else(|| ExecuteError::InvalidState("active player is absent".into()))?;
+    let view = AwbwView::new(state, actor_team);
+    let disclosed = disclose_unit_target(state, actor_team, &view, target_id)?;
+    let scored = Engagement::open(state, holdings, attacker_index, origin, disclosed)?.scored()?;
+    let engagement = &scored.engagement;
+    let (attacker, defender) = (engagement.attacker.unit, engagement.defender.unit);
+    let strike = &scored.initial;
+    let reply = engagement
+        .counter_armed
+        .then(|| engagement.counter_values())
+        .transpose()?;
+    // The health each side is left with, on one roll of each strike.
+    let struck = |hp: u8, from: u8, luck: i64| {
+        hp.saturating_sub(strike.scored(attacker, from, defender, hp, luck).0)
+    };
+    let answered = |from: u8, luck: i64| match &reply {
+        Some(values) => attacker
+            .hp
+            .saturating_sub(values.scored(defender, from, attacker, attacker.hp, luck).0),
+        None => attacker.hp,
+    };
+    let strike_luck = strike.luck_bounds();
+    let reply_luck = reply.as_ref().map_or((0, 0), StrikeValues::luck_bounds);
+    let is_reply_first = engagement.counter_comes_first();
+    let (first, second) = if is_reply_first {
+        (reply_luck, strike_luck)
+    } else {
+        (strike_luck, reply_luck)
+    };
+
+    // A power in use charges nothing, and not every commander has a meter.
+    let charges = |owner: PlayerIdx| {
+        let player = state.player(owner);
+        matches!(player.power_state, PowerState::None)
+            && player.commanders.iter().any(|commander| {
+                commander.active
+                    && commander::maximum_power_charge(commander.id, commander.power_uses)
+                        .is_ok_and(|maximum| maximum.is_some())
+            })
+    };
+    let mut spans = [charges(attacker.owner), charges(defender.owner)].map(|charges| {
+        charges.then_some(ChargeRange {
+            low: u64::MAX,
+            high: 0,
+        })
+    });
+    for hp in target_hp.low..=target_hp.high {
+        for first in first.0..=first.1 {
+            for second in [second.0, second.1] {
+                let (attacker_left, defender_left) = if is_reply_first {
+                    let left = answered(hp, first);
+                    (left, struck(hp, left, second))
+                } else {
+                    let left = struck(hp, attacker.hp, first);
+                    (answered(left, second), left)
+                };
+                let (dealt, given) =
+                    strike_power_charge(state, defender.owner, defender.kind, hp, defender_left)?;
+                let (answered, taken) = strike_power_charge(
+                    state,
+                    attacker.owner,
+                    attacker.kind,
+                    attacker.hp,
+                    attacker_left,
+                )?;
+                for (span, gain) in spans.iter_mut().zip([dealt + taken, given + answered]) {
+                    if let Some(span) = span {
+                        span.low = span.low.min(gain);
+                        span.high = span.high.max(gain);
+                    }
+                }
+            }
+        }
+    }
+    let [attacker, target] = spans.map(Option::unwrap_or_default);
+    Ok(ChargeForecast { attacker, target })
 }
 
 /// What one strike against a destructible tile would take off it.

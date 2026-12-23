@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
-use crate::combat::{Forecast, HpRange};
+use crate::combat::{ChargeForecast, Forecast, HpRange};
 use crate::commander::{self, PowerLevel};
 use crate::event::{AttackTarget, Event};
 use crate::query::{
@@ -55,7 +55,7 @@ use crate::semantic::{
 };
 use crate::transition::{
     ActiveTurn, Command, ExecuteError, ExecuteOutcome, PreparedDestination, PreparedProductionSite,
-    execute_with,
+    execute_with, forecast_power_charge,
 };
 use crate::violation::Violation;
 
@@ -1622,6 +1622,40 @@ impl<'a> Legal<'a> {
         target: CellIdx,
     ) -> Option<Forecast> {
         self.forecast_with(unit, from, target, |unit| self.session.known_hp(unit))
+    }
+
+    /// The power charge a strike would give both sides, over every exact health
+    /// the session's holder may be looking at. `None` for a tile, which charges
+    /// nobody.
+    pub fn charge_as_known(
+        &self,
+        unit: UnitIdx,
+        from: CellIdx,
+        target: CellIdx,
+    ) -> Option<ChargeForecast> {
+        let turn = self.turn.as_ref()?;
+        let state = &self.session.state;
+        let dimensions = state.board.dimensions();
+        let (from, target) = (
+            dimensions.position_of(from)?,
+            dimensions.position_of(target)?,
+        );
+        let index = usize::from(unit.get());
+        let subject = state.units.at(index)?;
+        let defender = state
+            .units
+            .iter()
+            .find(|unit| unit.location == Location::Board { position: target })?;
+        forecast_power_charge(
+            state,
+            turn.maps().holdings(),
+            state.try_player_id(subject.owner)?,
+            index,
+            from,
+            defender.id,
+            self.session.known_hp(defender),
+        )
+        .ok()
     }
 
     fn forecast_with(

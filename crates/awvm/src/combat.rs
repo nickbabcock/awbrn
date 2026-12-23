@@ -55,6 +55,21 @@ pub struct DamageRange {
     pub high: u16,
 }
 
+/// The power charge one side gains from an exchange, from the least it can be to
+/// the most, before its meter's maximum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChargeRange {
+    pub low: u64,
+    pub high: u64,
+}
+
+/// The power charge an exchange gives both sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChargeForecast {
+    pub attacker: ChargeRange,
+    pub target: ChargeRange,
+}
+
 /// The exact HP values one unit may have, as far as somebody knows.
 ///
 /// A unit's owner knows one value. An opponent is shown bars, which leave ten,

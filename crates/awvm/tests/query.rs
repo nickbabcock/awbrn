@@ -1317,6 +1317,14 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                     for bars in 1..=10 {
                         let mut position = state.clone();
                         position.units.get_mut(*unit).expect("the attacker").hp = attacker_hp;
+                        // Both meters start empty, so neither reaches its maximum.
+                        let owners = [*unit, *target].map(|unit| {
+                            let owner = position.units.get(unit).expect("a fighter").owner;
+                            for commander in &mut position.player_mut(owner).commanders {
+                                commander.power_charge = 0;
+                            }
+                            position.player_id(owner).clone()
+                        });
                         let with_target = |hp| {
                             let mut position = position.clone();
                             position.units.get_mut(*target).expect("the target").hp = hp;
@@ -1332,12 +1340,17 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                             let (session, seat) = observed(&position, player, *unit)
                                 .unwrap_or_else(|| panic!("{relative}: {unit} holds no seat"));
                             let cell = |at| cell_of(&session, at).expect("on the board");
-                            session
-                                .legal()
-                                .forecast_as_known(seat, cell(from), cell(at))
-                                .unwrap_or_else(|| panic!("{relative}: no forecast"))
+                            let legal = session.legal();
+                            (
+                                legal
+                                    .forecast_as_known(seat, cell(from), cell(at))
+                                    .unwrap_or_else(|| panic!("{relative}: no forecast")),
+                                legal
+                                    .charge_as_known(seat, cell(from), cell(at))
+                                    .unwrap_or_else(|| panic!("{relative}: no charge")),
+                            )
                         };
-                        let forecast = shown(bars * 10);
+                        let (forecast, charge) = shown(bars * 10);
                         let is_hidden = forecast.target_hp == HpRange::ANY;
                         if !is_hidden {
                             assert_eq!(forecast.target_hp, HpRange::displayed(bars));
@@ -1351,8 +1364,9 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                         let (mut kills, mut losses, mut outcomes) = (0, 0, 0);
                         let (mut least, mut most) = (u8::MAX, 0);
                         let (mut least_back, mut most_back) = (u8::MAX, 0);
+                        let mut charged = [(u64::MAX, 0); 2];
                         for hp in healths.clone() {
-                            assert_eq!(shown(hp), forecast, "{case}: at {hp} HP");
+                            assert_eq!(shown(hp), (forecast.clone(), charge), "{case}: at {hp} HP");
                             let position = with_target(hp);
                             let mut rolls = EveryRoll::default();
                             loop {
@@ -1382,12 +1396,21 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                                 most = most.max(dealt);
                                 least_back = least_back.min(taken);
                                 most_back = most_back.max(taken);
+                                for (span, owner) in charged.iter_mut().zip(&owners) {
+                                    let gain = charge_gained(&execution, owner);
+                                    *span = (span.0.min(gain), span.1.max(gain));
+                                }
                                 if !rolls.advance() {
                                     break;
                                 }
                             }
                         }
 
+                        assert_eq!(
+                            [charge.attacker, charge.target].map(|gain| (gain.low, gain.high)),
+                            charged,
+                            "{case}: charge"
+                        );
                         assert_eq!(forecast.destroys(), kills == outcomes, "{case}");
                         assert_eq!(
                             forecast.may_destroy(),
@@ -1494,6 +1517,14 @@ fn a_tile_forecast_is_what_the_corpus_resolves() {
 fn landed(range: DamageRange, hp: u8) -> std::ops::RangeInclusive<u8> {
     let cap = |value: u16| u8::try_from(value.min(u16::from(hp))).expect("hp bounds this");
     cap(range.low)..=cap(range.high)
+}
+
+/// The charge an attack from an empty meter gave a player's active commander.
+fn charge_gained(execution: &Execution, player: &PlayerId) -> u64 {
+    let state = &execution.state;
+    let seat = state.find_player(player).expect("a fighter has a seat");
+    let commander = seat.commanders.iter().find(|commander| commander.active);
+    commander.map_or(0, |commander| commander.power_charge)
 }
 
 /// What one strike took off a unit, or zero when that strike never landed.
