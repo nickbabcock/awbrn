@@ -704,21 +704,27 @@ async function readAwbwActionLog(zip: Uint8Array): Promise<Uint8Array | null> {
 
 /**
  * Gunzip a file of several gzip members, one after another (AWBW writes one
- * per turn). A browser's gzip stream stops at the end of the first member and
- * refuses what follows it, so each member is cut out and read on its own. The
- * members share their 10-byte header, which is what they are cut at.
+ * per turn). A browser's gzip stream refuses whatever follows the first
+ * member, so each is cut out and read on its own.
+ *
+ * A member does not say where it ends, and its header's time and system bytes
+ * differ from one to the next. It is cut at the next bytes that could begin
+ * one. Bytes inside a member can look like that too: a member cut there is
+ * incomplete and does not read, so it is cut further on.
  */
 async function gunzipMembers(gzipped: Uint8Array): Promise<Uint8Array> {
-  const header = gzipped.subarray(0, 10);
-  const starts = [0];
-  for (let at = 10; at <= gzipped.length - header.length; at += 1) {
-    if (header.every((byte, index) => gzipped[at + index] === byte)) starts.push(at);
+  const cuts = memberStarts(gzipped);
+  cuts.push(gzipped.length);
+  const members: Uint8Array[] = [];
+  let first = 0;
+  for (let last = 1; last < cuts.length; last += 1) {
+    try {
+      members.push(await decompress(gzipped.subarray(cuts[first], cuts[last]), "gzip"));
+      first = last;
+    } catch (error) {
+      if (last === cuts.length - 1) throw error;
+    }
   }
-  const members = await Promise.all(
-    starts.map((start, index) =>
-      decompress(gzipped.subarray(start, starts[index + 1] ?? gzipped.length), "gzip"),
-    ),
-  );
   const joined = new Uint8Array(members.reduce((total, member) => total + member.length, 0));
   let offset = 0;
   for (const member of members) {
@@ -726,6 +732,17 @@ async function gunzipMembers(gzipped: Uint8Array): Promise<Uint8Array> {
     offset += member.length;
   }
   return joined;
+}
+
+/** Where a gzip member could begin: at each magic number, deflate method and valid flags. */
+function memberStarts(gzipped: Uint8Array): number[] {
+  const starts = [0];
+  for (let at = gzipped.indexOf(0x1f, 1); at !== -1; at = gzipped.indexOf(0x1f, at + 1)) {
+    if (gzipped[at + 1] === 0x8b && gzipped[at + 2] === 8 && gzipped[at + 3]! < 0x20) {
+      starts.push(at);
+    }
+  }
+  return starts;
 }
 
 function findDirectoryEnd(view: DataView): number {

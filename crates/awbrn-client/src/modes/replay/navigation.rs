@@ -69,26 +69,23 @@ pub fn scaled_animation_duration(base_ms: u64) -> Duration {
 pub fn action_requires_path_animation(action: &awbw_replay::turn_models::Action) -> bool {
     action
         .move_action()
-        .and_then(|move_action| {
-            let (targeted_player, _) = replay_move_view(move_action)?;
-            replay_path_tiles(move_action, targeted_player)
-        })
+        .and_then(MoveAction::fullest_path)
         .is_some_and(|path| path.len() >= 2)
 }
 
 /// Returns the first visible unit projection carried by an archived move.
-pub(crate) fn replay_move_view(
+pub(crate) fn replay_move_unit(
     move_action: &MoveAction,
-) -> Option<(TargetedPlayer, &awbw_replay::turn_models::UnitProperty)> {
+) -> Option<&awbw_replay::turn_models::UnitProperty> {
     move_action
         .unit
         .get(&TargetedPlayer::Global)
         .and_then(awbw_replay::Hidden::get_value)
-        .map(|unit| (TargetedPlayer::Global, unit))
         .or_else(|| {
-            move_action.unit.iter().find_map(|(targeted_player, unit)| {
-                unit.get_value().map(|unit| (*targeted_player, unit))
-            })
+            move_action
+                .unit
+                .values()
+                .find_map(awbw_replay::Hidden::get_value)
         })
 }
 
@@ -194,17 +191,6 @@ impl UnitPathMotion {
 
         distance.clamp(0.0, self.distance)
     }
-}
-
-pub(crate) fn replay_path_tiles(
-    move_action: &MoveAction,
-    targeted_player: TargetedPlayer,
-) -> Option<Vec<ReplayPathTile>> {
-    move_action
-        .paths
-        .get(&TargetedPlayer::Global)
-        .or_else(|| move_action.paths.get(&targeted_player))
-        .map(|path| path_tiles(path))
 }
 
 /// An archived path, tile by tile.

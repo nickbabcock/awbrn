@@ -103,8 +103,8 @@ input_file: assets/replays/1362397.zip
 01735 d=20 p=3192682 End        s=1a4e3cb6b711b61f o=df8c2de5f9a9864a
 01743 d=20 p=3189356 End        s=258db602fa7ba47b o=4aec3fa442b0ff17
 01791 d=21 p=3189394 End        s=4dd3034647aaf95a o=de55c881a4f8a4b2
-01792 d=21 p=3189812 Resign     s=e27e9639793a675a o=ac3603c8ada7b8d8
-01793 d=21 p=3189442 Resign     s=1e5ae35ed000e4e8 o=7896ad5cea161714
-01794 d=21 p=3192682 Resign     s=4097b11621f59e31 o=6ca578140566511f
-01795 d=21 p=3192682 Resign     s=4aed860063aece8d o=bb9375ef9f33559d
-final {"day":21,"match":{"outcome":{"reason":"resignation","type":"victory","winners":["player:3189356"]},"status":"finished"},"phase":"finished","players":[["3189394","resigned",11],["3189812","resigned",9],["3189442","resigned",10],["3192682","resigned",8],["3189356","active",40]]}
+01792 d=21 p=3189812 Resign     s=91c879410dbd3be7 o=59eadf32cc6aa50c
+01793 d=21 p=3189442 Resign     s=f7a2a14c3b809250 o=9155d265080079f5
+01794 d=21 p=3192682 Resign     s=032c13f86f60766b o=537d6e20dd9a2356
+01795 d=21 p=3192682 Resign     s=a799e070d36f052c o=e19e321bfbaa71ba
+final {"day":21,"match":{"outcome":{"reason":"resignation","type":"victory","winners":["player:3189356"]},"status":"finished"},"phase":"finished","players":[["3189394","resigned",0],["3189812","resigned",0],["3189442","resigned",0],["3192682","resigned",8],["3189356","active",40]]}

@@ -572,7 +572,7 @@ fn collect_player_roster_unit_cost_updates(action: &Action) -> Vec<(UnitId, u32)
 /// `ObservedEvent::UnitMoved` already reports only the stretch the recipient
 /// could watch (`spec/semantics/fog.md`), so every position that reaches here
 /// is one the viewer is entitled to see. `unit_visible` stays on the tile
-/// because the archived AWBW path in `replay_path_tiles` still carries it.
+/// because an archived AWBW path still carries it.
 fn typed_path_for_current_view(
     path: &[awbrn_map::Pos],
 ) -> Vec<crate::modes::replay::navigation::ReplayPathTile> {

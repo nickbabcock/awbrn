@@ -14,7 +14,7 @@ use awvm::event::AttackTarget;
 use awvm::semantic::{PlayerId, Pos, UnitId};
 use awvm::transition::Command;
 
-use crate::targeting::{targeted_hidden, targeted_value, visible_targeted_unit, visible_unit};
+use crate::targeting::{targeted_hidden, targeted_value, visible_unit};
 use crate::{unit_id, unit_kind};
 
 /// Lower one archived action to the typed command it records.
@@ -322,15 +322,12 @@ fn lower_move(
     action: &'static str,
     move_action: &MoveAction,
 ) -> Result<(UnitId, Vec<Pos>), CommandAdapterError> {
-    let (target, unit) =
-        visible_targeted_unit(&move_action.unit).ok_or(CommandAdapterError::MissingUnit {
-            action,
-            role: "moving",
-        })?;
+    let unit = visible_unit(&move_action.unit).ok_or(CommandAdapterError::MissingUnit {
+        action,
+        role: "moving",
+    })?;
     let path = move_action
-        .paths
-        .get(&TargetedPlayer::Global)
-        .or_else(|| move_action.paths.get(&target))
+        .fullest_path()
         .ok_or(CommandAdapterError::MissingPath(action))?
         .iter()
         .map(|tile| pos(tile.x, tile.y, "movement path"))

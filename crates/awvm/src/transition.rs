@@ -28,6 +28,7 @@ mod transport;
 mod turn;
 
 pub(crate) use attack::*;
+pub use elimination::remove_holdings;
 pub(crate) use elimination::*;
 pub use initialization::{InitializeError, initialize_match};
 pub(crate) use movement::*;

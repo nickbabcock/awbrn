@@ -124,4 +124,76 @@ impl Plugin for ReplayPlugin {
 pub(crate) fn switch_viewpoint(world: &mut World) {
     controls::finish_presentation(world);
     refresh_viewer_visibility(world);
+    // Whose funds and army the roster may tell went with the seat.
+    crate::features::player_roster::emit_player_roster_updated(world);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::event_bus::PlayerRosterSnapshot;
+    use crate::loading::{LoadedReplay, apply_replay_building_overrides};
+    use crate::modes::replay::presentation::ReplayTransitionSource;
+    use awbrn_bevy::GameWorldPlugin;
+    use awbrn_bevy::world::GameMap;
+    use awbrn_map::AwbwMapData;
+    use awbrn_map::{AwbrnMap, AwbwMap};
+    use awvm::semantic::PlayerId;
+    use std::sync::{Arc, Mutex};
+
+    /// What the roster tells of each army is what the seat watched knows, so
+    /// a switch of seats tells it again, with no action taken.
+    #[test]
+    fn a_new_viewpoint_tells_the_roster_as_its_seat_knows_it() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let read = |file: String| std::fs::read(assets.join(file)).unwrap();
+        let replay = awbw_replay::ReplayParser::new()
+            .parse(&read("replays/1391406.zip".to_string()))
+            .unwrap();
+        let map_id = replay.games[0].maps_id.as_u32();
+        let map: AwbwMapData =
+            serde_json::from_slice(&read(format!("maps/{map_id}.json"))).unwrap();
+        let source =
+            ReplayTransitionSource::new(awvm_awbw::RecordedAdapter::new(&replay, &map).unwrap());
+        let mut board = AwbwMap::try_from(&map).unwrap();
+        apply_replay_building_overrides(&mut board, &replay.games[0].buildings);
+
+        let mut app = App::new();
+        app.add_plugins(GameWorldPlugin);
+        let world = app.world_mut();
+        world
+            .resource_mut::<GameMap>()
+            .set(AwbrnMap::from_map(&board));
+        world.insert_resource(LoadedReplay(crate::replay_archive::ReplayArchive::Awbw(
+            replay,
+        )));
+        world.insert_resource(source);
+        bootstrap::initialize_loaded_replay_world(world);
+        let told = Arc::new(Mutex::new(Vec::<PlayerRosterSnapshot>::new()));
+        let sink = Arc::clone(&told);
+        world.insert_resource(EventSink::new(move |roster| {
+            sink.lock().unwrap().push(roster);
+        }));
+
+        // The seats whose funds the last roster told.
+        let funds_told = |world: &mut World, viewpoint: ReplayViewpoint| {
+            world.insert_resource(viewpoint);
+            switch_viewpoint(world);
+            let roster = told.lock().unwrap().pop().expect("the roster is told");
+            roster
+                .players
+                .into_iter()
+                .filter(|player| player.stats.funds.is_some())
+                .map(|player| PlayerId::from(player.player_id.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let all = funds_told(world, ReplayViewpoint::Spectator);
+        assert_eq!(all.len(), 2);
+        for seat in &all {
+            assert_eq!(
+                funds_told(world, ReplayViewpoint::Player(seat.clone())),
+                std::slice::from_ref(seat)
+            );
+        }
+    }
 }

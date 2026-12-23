@@ -704,7 +704,7 @@ impl ReplayBoard {
             // Its first game is the board: an archive with none has no board
             // to open, and nothing to read through.
             crate::replay_archive::ReplayArchive::Awbw(awbw) if awbw.games.is_empty() => {
-                return Err("The AWBW replay archive holds no game".to_string());
+                return Err("This .zip file is not an AWBW replay.".to_string());
             }
             crate::replay_archive::ReplayArchive::Awbw(_) => None,
             crate::replay_archive::ReplayArchive::Awbrn(native) => {

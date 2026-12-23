@@ -6,6 +6,7 @@ use awbrn_map::{AwbrnMap, ValidatedMapDocument};
 use awbrn_types::{Co, CoExt, PlayerFaction};
 use awbw_types::AwbwCoId;
 use awvm::semantic::{Observation, ObservedTransition, PlayerId};
+use bevy::log;
 use serde::Deserialize;
 
 /// One seat, as the server archived it.
@@ -61,8 +62,15 @@ pub struct AwbrnReplayFile {
 
 impl AwbrnReplayFile {
     pub fn parse(data: &[u8]) -> Result<Self, String> {
-        let replay: Self = serde_json::from_slice(data)
-            .map_err(|error| format!("Could not parse AWBRN replay JSON: {error}"))?;
+        let replay: Self = serde_json::from_slice(data).map_err(|error| {
+            log::warn!("Could not parse AWBRN replay JSON: {error}");
+            match error.classify() {
+                serde_json::error::Category::Data => {
+                    "This .json file is not an AWBRN replay.".to_string()
+                }
+                _ => "This .json file is damaged or incomplete.".to_string(),
+            }
+        })?;
         if replay.version != 1 {
             return Err(format!(
                 "Unsupported AWBRN replay version {}",
@@ -125,6 +133,8 @@ impl std::fmt::Debug for ReplayArchive {
 }
 
 impl ReplayArchive {
+    /// Read an archive of either kind. The error is in words for whoever
+    /// chose the file; what the parser found wrong goes to the log.
     pub fn parse(data: &[u8]) -> Result<Self, String> {
         if data
             .iter()
@@ -137,7 +147,14 @@ impl ReplayArchive {
         awbw_replay::ReplayParser::new()
             .parse(data)
             .map(Self::Awbw)
-            .map_err(|error| format!("Could not parse AWBW replay archive: {error:?}"))
+            .map_err(|error| {
+                log::warn!("Could not parse AWBW replay archive: {error}");
+                if data.starts_with(b"PK") {
+                    "This .zip file is damaged or incomplete.".to_string()
+                } else {
+                    "This file is not a .zip or .json replay.".to_string()
+                }
+            })
     }
 
     pub fn len(&self) -> usize {
@@ -611,6 +628,42 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.contains("at least one player"), "{error}");
+    }
+
+    /// Whoever chose a file is told what is wrong with it in words, and not
+    /// how the parser puts it.
+    #[test]
+    fn a_file_that_cannot_be_read_is_refused_in_words() {
+        let zip = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/replays/replay_1714174_timeout_2026-08-21.zip"),
+        )
+        .unwrap();
+        let mut garbled = zip.clone();
+        garbled[200..260].fill(0);
+        let native = replay_json(1);
+        for (bytes, words) in [
+            (
+                b"not an archive".as_slice(),
+                "This file is not a .zip or .json replay.",
+            ),
+            (b"", "This file is not a .zip or .json replay."),
+            (
+                &zip[..zip.len() / 2],
+                "This .zip file is damaged or incomplete.",
+            ),
+            (&garbled, "This .zip file is damaged or incomplete."),
+            (
+                &native[..native.len() / 2],
+                "This .json file is damaged or incomplete.",
+            ),
+            (
+                br#"{"name": "app"}"#,
+                "This .json file is not an AWBRN replay.",
+            ),
+        ] {
+            assert_eq!(ReplayArchive::parse(bytes).err().as_deref(), Some(words));
+        }
     }
 
     /// Land on boundaries through the checkpoints an outline keeps, and check

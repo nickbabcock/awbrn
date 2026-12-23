@@ -249,15 +249,13 @@ pub(crate) fn archived_action_tiles(
     let mut tiles: Vec<Pos> = action
         .move_action()
         .and_then(|move_action| {
-            use crate::modes::replay::navigation::{
-                path_tiles, replay_move_view, replay_path_tiles,
-            };
+            use crate::modes::replay::navigation::{path_tiles, replay_move_unit};
             let Some(rows) = rows else {
-                let (targeted, unit) = replay_move_view(move_action)?;
+                let unit = replay_move_unit(move_action)?;
                 if !unit_seen(unit.units_id) {
                     return None;
                 }
-                return replay_path_tiles(move_action, targeted);
+                return move_action.fullest_path().map(path_tiles);
             };
             // The mover and its course are read off the same row, the first
             // of the viewer's to show the mover, or else the course off the

@@ -607,24 +607,24 @@ expression: rows
     "action_index": 1792,
     "day": 21,
     "action_kind": "Resign",
-    "checksum": "0xc15225fd9fe7529e2c25cffd227ebd0358209c9f0890dc127f9e5ae993c14018"
+    "checksum": "0xcda301191ec3b6da5ac3c1a146e04f7b6c17eda1691a2a1eca4f0c19595eea98"
   },
   {
     "action_index": 1793,
     "day": 21,
     "action_kind": "Resign",
-    "checksum": "0x133d8ce45ba580f3e5bd0b7d76847d11676f58390bd9240095921ee99476c209"
+    "checksum": "0x193fb43a716a21869564f0eb99d2518b90e5642562f8c0806351d4d89d8664b9"
   },
   {
     "action_index": 1794,
     "day": 21,
     "action_kind": "Resign",
-    "checksum": "0x0adfd1bc813a88e8c087935a12bcd9caa448086763d17746aa968249ffe2092a"
+    "checksum": "0x1b10e10e2fcce89c5dbe748eeada3472490daf768d80b70f926d0f8dfc32fa6e"
   },
   {
     "action_index": 1795,
     "day": 21,
     "action_kind": "Resign",
-    "checksum": "0xf2da5ba4bdc05379469f1283e95b3876d7a834285bfbaa2a89ef98877815a743"
+    "checksum": "0x0b1fdd1f824caea35d2415ac030f4177b61b47e5dce671e140d46ca49cddeb7f"
   }
 ]
