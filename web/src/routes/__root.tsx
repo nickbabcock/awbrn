@@ -21,6 +21,10 @@ import { DevStyleXInject } from "#/styles/DevStyleXInject.tsx";
 import resetCss from "#/styles/reset.css?url";
 import { awbrnTheme } from "#/themes/awbrn.js";
 
+// Stops Zod's probe for eval, which the content policy refuses and the console logs. It is inline
+// because the bundler runs chunks that define schemas before a module could call z.config().
+const ZOD_JITLESS = "globalThis.__zod_globalConfig = { jitless: true };";
+
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient;
 }>()({
@@ -39,6 +43,7 @@ export const Route = createRootRouteWithContext<{
       { rel: "stylesheet", href: resetCss },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
     ],
+    scripts: [{ children: ZOD_JITLESS }],
   }),
   loader: async ({ context }) => {
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
