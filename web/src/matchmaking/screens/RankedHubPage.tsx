@@ -55,7 +55,7 @@ import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { Figure, figureStyles } from "#/ui/Figure.tsx";
 import { IconMinus, IconNext, IconPlus } from "#/ui/icons.tsx";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
@@ -357,7 +357,7 @@ function PairingSlot({
 
   return (
     <VStack xstyle={[styles.slot, isOwed ? styles.slotOwed : styles.slotPlay]}>
-      {isOwed ? <AirmailBand isOverlay thickness={5} /> : null}
+      {isOwed ? <OwedBand isOverlay thickness={5} /> : null}
       <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.slotNumber]}>
         {number}
       </Text>
@@ -610,7 +610,6 @@ const styles = stylex.create({
       default: "12px",
       [pageLayout.phoneMedia]: "10px",
     },
-    borderRadius: "6px",
     overflow: "hidden",
     color: colorVars["--color-text-primary"],
     textDecoration: "none",
@@ -619,8 +618,8 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.paper,
     boxShadow: {
       default: `inset 0 0 0 1px ${awbrnVars.rule}`,
-      ":hover": { default: null, [pageLayout.hoverMedia]: `inset 0 0 0 1px ${awbrnVars.ink900}` },
-      ":active": `inset 0 0 0 1px ${awbrnVars.ink900}`,
+      ":hover": { default: null, [pageLayout.hoverMedia]: `inset 0 0 0 1px ${awbrnVars.mark}` },
+      ":active": `inset 0 0 0 1px ${awbrnVars.mark}`,
     },
   },
   slotOwed: {
@@ -630,7 +629,7 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "10px",
     },
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}, ${awbrnVars.shadowSlot}`,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
   },
   slotSearch: {
     gridTemplateColumns: {
@@ -682,7 +681,6 @@ const styles = stylex.create({
       default: "56px",
       [pageLayout.phoneMedia]: "48px",
     },
-    borderRadius: "6px",
     backgroundImage: awbrnVars.hatchWell,
     boxShadow: `inset 0 0 0 1px ${awbrnVars.rule}`,
   },
@@ -789,7 +787,7 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
   },
   youRow: {
-    backgroundColor: awbrnVars.ink100,
+    backgroundColor: awbrnVars.markWash,
   },
   player: {
     display: "inline-flex",

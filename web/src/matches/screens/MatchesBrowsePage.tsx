@@ -63,7 +63,7 @@ export function MatchesBrowsePage() {
               icon={<Icon icon={IconPlus} />}
               label="New match"
               to="/matches/new"
-              variant="ink"
+              variant="secondary"
             />
           }
           art={<EmptyArt />}
@@ -362,7 +362,6 @@ const styles = stylex.create({
     alignItems: "center",
     blockSize: "22px",
     paddingInline: "8px",
-    borderRadius: "4px",
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
     color: colorVars["--color-text-secondary"],
     fontSize: awbrnVars.text12,

@@ -137,7 +137,7 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.paperWell,
   },
   mapLink: {
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     fontSize: awbrnVars.text13,
     fontWeight: 650,
     textUnderlineOffset: "3px",

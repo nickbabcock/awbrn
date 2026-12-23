@@ -160,7 +160,6 @@ function OwedSheet({
             count={count}
             label={count === 1 ? "1 match" : `${count} matches`}
             size="heading"
-            tone="ink"
           />
         </Heading>
       </SheetHead>
@@ -471,7 +470,6 @@ const styles = stylex.create({
       default: `${LEAD_WELL.desktop}px`,
       [pageLayout.phoneMedia]: `${LEAD_WELL.phone}px`,
     },
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paperWell,
   },
   leadBoardInked: {
@@ -512,9 +510,6 @@ const styles = stylex.create({
   },
   leadTitle: {
     minInlineSize: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
   },
   leadAct: {
     gridArea: "act",
@@ -547,7 +542,6 @@ const styles = stylex.create({
     gap: "12px",
     minBlockSize: "64px",
     paddingInline: "20px",
-    borderRadius: "10px",
     backgroundColor: {
       default: awbrnVars.paperWell,
       ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.rule },
@@ -616,7 +610,6 @@ const styles = stylex.create({
     placeItems: "center",
     padding: "0 0 8px",
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.ink900,
   },
   featuredName: {
@@ -631,7 +624,6 @@ const styles = stylex.create({
     gap: "12px",
     minBlockSize: "56px",
     paddingInline: "18px",
-    borderRadius: "10px",
     backgroundColor: {
       default: "transparent",
       ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.sheet },

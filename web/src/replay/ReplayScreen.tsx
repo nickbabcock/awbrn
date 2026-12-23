@@ -628,7 +628,7 @@ const styles = stylex.create({
     inlineSize: matchLayout.movingDot,
     blockSize: matchLayout.movingDot,
     borderRadius: "50%",
-    backgroundColor: awbrnVars.okOnInk,
+    backgroundColor: awbrnVars.ok,
   },
   // The dock's own ink, as the rest of the dock is.
   phoneViewpoint: {

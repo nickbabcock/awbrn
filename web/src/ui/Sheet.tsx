@@ -4,7 +4,7 @@ import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /**
@@ -31,10 +31,10 @@ export function Sheet({
     <section aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} {...stylex.props(styles.host)}>
       <Card
         padding={0}
-        variant={tone === "well" ? "well" : isOwed ? "owed" : "default"}
+        variant={tone === "well" ? "well" : "default"}
         xstyle={[styles.sheet, xstyle]}
       >
-        {isOwed ? <AirmailBand /> : null}
+        {isOwed ? <OwedBand /> : null}
         {children}
       </Card>
     </section>

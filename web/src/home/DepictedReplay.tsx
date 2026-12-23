@@ -63,7 +63,7 @@ function StepKey({ icon, label }: { icon: typeof IconBack; label: string }) {
       label={label}
       onClick={noop}
       size="sm"
-      variant="on-ink"
+      variant="secondary"
       xstyle={styles.key}
     />
   );
@@ -87,7 +87,6 @@ const styles = stylex.create({
   },
   frame: {
     overflow: "hidden",
-    borderRadius: "10px",
     boxShadow: awbrnVars.shadowBoard,
   },
   board: {
@@ -134,14 +133,12 @@ const styles = stylex.create({
     minInlineSize: "80px",
     blockSize: "6px",
     marginBlock: "5px",
-    borderRadius: "3px",
     backgroundColor: awbrnVars.ink800,
   },
   played: {
     position: "absolute",
     insetBlock: 0,
     insetInlineStart: 0,
-    borderRadius: "3px",
     backgroundColor: awbrnVars.ink300,
   },
   playedTo: (percent: number) => ({

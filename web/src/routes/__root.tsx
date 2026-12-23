@@ -30,8 +30,8 @@ export const Route = createRootRouteWithContext<{
       // viewport-fit=cover lets the bars run under the notch and the home
       // indicator; the shell pads them with the safe-area insets.
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { name: "theme-color", content: "#101b3a" },
-      { name: "color-scheme", content: "light" },
+      { name: "theme-color", content: "#131118" },
+      { name: "color-scheme", content: "dark" },
       { title: SITE_NAME },
       ...siteHeadMeta(),
     ],
@@ -62,7 +62,7 @@ export const Route = createRootRouteWithContext<{
 
 function RootComponent() {
   return (
-    <Theme mode="light" theme={awbrnTheme}>
+    <Theme mode="dark" theme={awbrnTheme}>
       <LinkProvider component={RouterLink}>
         <GameRuntimeProvider>
           <Layout>

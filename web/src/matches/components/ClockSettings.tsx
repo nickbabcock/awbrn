@@ -255,7 +255,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "10px",
     },
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: colorVars["--color-background-card"],
@@ -270,9 +269,9 @@ const styles = stylex.create({
     transitionTimingFunction: awbrnVars.easeStep,
   },
   cardChosen: {
-    borderColor: awbrnVars.ink900,
-    backgroundColor: awbrnVars.ink100,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink900}`,
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.markWash,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.mark}`,
   },
   cardName: {
     fontSize: textSizeVars["--font-size-base"],

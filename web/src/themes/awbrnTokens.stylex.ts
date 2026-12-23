@@ -23,36 +23,23 @@ export const awbrnVars = stylex.defineConsts({
   textOnInk: "var(--color-text-on-ink)",
   textOnInkSecondary: "var(--color-text-on-ink-secondary)",
   textOnInkStrong: "var(--color-text-on-ink-strong)",
-  red: "var(--color-airmail-red)",
-  redWash: "var(--color-airmail-red-wash)",
-  blue: "var(--color-airmail-blue)",
-  blueOnInk: "var(--color-airmail-blue-on-ink)",
-  blueWash: "var(--color-airmail-blue-wash)",
+  /** White: what is chosen, focused, owed or a link. */
+  mark: "var(--color-accent)",
+  onMark: "var(--color-on-accent)",
+  /** The ground under a chosen row. */
+  markWash: "var(--color-accent-muted)",
   violet: "var(--color-stamp-violet)",
-  violetOnInk: "var(--color-stamp-violet-on-ink)",
   ok: "var(--color-ok)",
-  okOnInk: "var(--color-ok-on-ink)",
   warn: "var(--color-warn)",
-  warnFill: "var(--color-warn-fill)",
   danger: "var(--color-danger)",
   gold: "var(--color-power-gold)",
   goldDim: "var(--color-power-gold-dim)",
-  goldOnPaper: "var(--color-power-gold-on-paper)",
-  goldTrackOnPaper: "var(--color-power-gold-track-on-paper)",
-  band: "var(--airmail-band)",
-  shadowSheet: "var(--shadow-sheet)",
   shadowBoard: "var(--shadow-board)",
   /** A `filter`. */
   shadowBoardPicture: "var(--shadow-board-picture)",
   /** A `backgroundImage`. */
   hatchWell: "var(--hatch-well)",
   shadowStamp: "var(--shadow-stamp)",
-  /** A `filter`. */
-  shadowPennant: "var(--shadow-pennant)",
-  /** A `filter`. */
-  shadowFlag: "var(--shadow-flag)",
-  shadowSlot: "var(--shadow-slot)",
-  shadowDock: "var(--shadow-dock)",
   stampWhite: "var(--color-stamp-white)",
   inkHairline: "var(--color-ink-hairline)",
   wellHairline: "var(--color-well-hairline)",
@@ -77,7 +64,8 @@ export const awbrnVars = stylex.defineConsts({
   text15_5: "var(--text-15-5-size)",
   text16: "var(--text-16-size)",
   text17: "var(--text-17-size)",
-  text26: "var(--text-26-size)",
+  /** A panel's title, set wide. */
+  textTitle: "var(--text-title-size)",
   currentMark: "var(--size-current-mark)",
   /** A sheet's sticky head, which content pinned under it sits below. */
   sheetHead: "var(--size-sheet-head)",

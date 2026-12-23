@@ -17,9 +17,8 @@ use bevy::prelude::*;
 use std::collections::HashSet;
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
-const INK_950: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
+const INK_950: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
 const WARN_FILL: Color = Color::srgb_u8(0xf4, 0xb7, 0x3a);
-const AIRMAIL_BLUE: Color = Color::srgb_u8(0x27, 0x47, 0xb0);
 
 /// Ink 950 at a coverage the design states in sRGB. The board blends in linear
 /// light, where a dark wash at the same alpha reads far lighter.
@@ -79,7 +78,7 @@ pub(crate) fn create_mark_art(
         ring: images.add(banded_square(
             TILE_SIZE + 2.0 * RING_REACH,
             2.0,
-            &[(0.75, white), (2.0, AIRMAIL_BLUE), (0.75, white)],
+            &[(0.75, white), (2.0, INK_950), (0.75, white)],
         )),
     });
 }

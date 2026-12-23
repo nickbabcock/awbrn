@@ -18,7 +18,7 @@ export function NotFound({
   return (
     <Page width="narrow">
       <EmptySheet
-        action={<RouterButton label={label} to={to} variant="ink" />}
+        action={<RouterButton label={label} to={to} variant="secondary" />}
         description={description}
         headingLevel={1}
         title={title}

@@ -1142,7 +1142,7 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   seatActive: {
-    backgroundColor: awbrnVars.ink100,
+    backgroundColor: awbrnVars.markWash,
   },
   number: {
     color: awbrnVars.textTertiary,
@@ -1181,8 +1181,7 @@ const styles = stylex.create({
     alignItems: "center",
     blockSize: "18px",
     paddingInline: "6px",
-    borderRadius: "4px",
-    backgroundColor: awbrnVars.ink100,
+    backgroundColor: awbrnVars.markWash,
     color: colorVars["--color-text-secondary"],
     fontSize: awbrnVars.textMicro,
     fontWeight: 750,

@@ -10,7 +10,7 @@ import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { IconChevronDown, IconChevronUp } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
@@ -103,13 +103,13 @@ export const setupStyles = stylex.create({
 });
 
 /**
- * The clock that runs against the viewer, on ink under the airmail band
+ * The clock that runs against the viewer, on ink under the owed band
  * (desktop; the task dock carries it on a phone).
  */
 export function SetupClock({ children }: { children: ReactNode }) {
   return (
     <HStack xstyle={styles.clock}>
-      <AirmailBand isOverlay thickness={5} />
+      <OwedBand isOverlay thickness={5} />
       {children}
     </HStack>
   );
@@ -255,7 +255,6 @@ const styles = stylex.create({
     paddingBlockEnd: awbrnVars.spacing3_5,
     paddingInline: spacingVars["--spacing-5"],
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
   },
@@ -266,7 +265,6 @@ const styles = stylex.create({
       default: spacingVars["--spacing-5"],
       [pageLayout.phoneMedia]: spacingVars["--spacing-4"],
     },
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paper,
   },
   peekSummary: {
@@ -343,7 +341,6 @@ const styles = stylex.create({
     placeItems: "center",
     padding: spacingVars["--spacing-4"],
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.ink900,
   },
 });

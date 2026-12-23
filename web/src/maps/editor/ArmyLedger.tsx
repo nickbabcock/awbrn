@@ -338,9 +338,8 @@ const styles = stylex.create({
     flexShrink: 0,
     paddingBlock: "4px 2px",
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `${awbrnVars.shadowSheet}, 0 0 0 1px ${awbrnVars.rule}`,
+    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
   },
   grid: {
     display: "grid",
@@ -377,7 +376,7 @@ const styles = stylex.create({
     cursor: "pointer",
   },
   rowOn: {
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.ink900}`,
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
   },
   seat: {
     color: awbrnVars.textTertiary,
@@ -425,9 +424,8 @@ const styles = stylex.create({
     paddingBlock: "3px",
     paddingInline: "6px",
     borderStyle: "none",
-    borderRadius: "4px",
     backgroundColor: "transparent",
-    boxShadow: `inset 0 0 0 1.5px ${awbrnVars.warnFill}`,
+    boxShadow: `inset 0 0 0 1.5px ${awbrnVars.warn}`,
     color: awbrnVars.warn,
     cursor: "pointer",
   },
@@ -437,7 +435,7 @@ const styles = stylex.create({
     outlineOffset: "-1.5px",
   },
   warnActed: {
-    outline: `2px solid ${awbrnVars.blue}`,
+    outline: `2px solid ${awbrnVars.mark}`,
     outlineOffset: "2px",
   },
   emptySeats: {
@@ -452,7 +450,6 @@ const styles = stylex.create({
     blockSize: "24px",
     padding: 0,
     borderStyle: "none",
-    borderRadius: "4px",
     backgroundColor: {
       default: "transparent",
       ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.paperWell },
@@ -461,7 +458,7 @@ const styles = stylex.create({
   },
   crestOn: {
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.ink900}`,
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
   },
   neutral: {
     blockSize: "32px",

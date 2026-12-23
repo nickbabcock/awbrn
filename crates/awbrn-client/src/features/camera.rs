@@ -88,7 +88,7 @@ pub const TOUCH_FLOOR_TILE_PX: f32 = 40.0;
 /// the largest whole number of device pixels per map pixel within it.
 const MAX_CAMERA_SCALE: f32 = 4.0;
 /// What the canvas shows where there is no map: the ink the board sits on.
-const BOARD_CLEAR_COLOR: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
+const BOARD_CLEAR_COLOR: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
 const MIN_CAMERA_SCALE: f32 = 0.2;
 const TOUCH_WHEEL_PIXEL_ZOOM_RATE: f32 = 0.0015;
 const TOUCH_WHEEL_LINE_ZOOM_RATE: f32 = 0.12;

@@ -161,7 +161,6 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "20px",
     blockSize: "20px",
-    borderRadius: "4px",
     borderStyle: "solid",
     borderWidth: "1px",
     fontFamily: awbrnVars.fontUi,
@@ -179,9 +178,9 @@ const styles = stylex.create({
     color: colorVars["--color-text-secondary"],
   },
   tagMine: {
-    borderColor: awbrnVars.ink900,
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   tagOnInk: {
     borderColor: awbrnVars.ink700,
@@ -189,9 +188,9 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkStrong,
   },
   tagMineOnInk: {
-    borderColor: awbrnVars.sheet,
-    backgroundColor: awbrnVars.sheet,
-    color: awbrnVars.ink900,
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   tagNew: {
     borderStyle: "dashed",
@@ -217,7 +216,6 @@ const styles = stylex.create({
     },
     paddingInline: "8px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: {
@@ -236,9 +234,9 @@ const styles = stylex.create({
     minBlockSize: "48px",
   },
   rowCurrent: {
-    backgroundColor: awbrnVars.redWash,
+    backgroundColor: awbrnVars.markWash,
   },
   check: {
-    color: awbrnVars.red,
+    color: awbrnVars.mark,
   },
 });

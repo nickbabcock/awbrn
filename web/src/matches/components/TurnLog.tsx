@@ -553,7 +553,7 @@ const styles = stylex.create({
       [pageLayout.reducedMotionMedia]: "0s",
     },
     transitionTimingFunction: awbrnVars.easeStep,
-    outlineColor: awbrnVars.blueOnInk,
+    outlineColor: awbrnVars.mark,
     outlineOffset: "-2px",
     outlineStyle: {
       default: "none",
@@ -573,7 +573,7 @@ const styles = stylex.create({
       },
       ":active:not([aria-disabled='true'])": awbrnVars.paperWell,
     },
-    color: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
     fontSize: awbrnVars.text14_5,
     outlineColor: focusVars["--focus-outline-color"],
   },
@@ -597,7 +597,7 @@ const styles = stylex.create({
       },
       ":active:not([aria-disabled='true'])": awbrnVars.paper,
     },
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink900}`,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.mark}`,
     fontWeight: 650,
   },
   later: {

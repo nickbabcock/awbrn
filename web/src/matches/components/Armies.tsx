@@ -36,7 +36,7 @@ import {
   type ActivatablePowerLevel,
 } from "#/replay/power_meter.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { factionColorVar } from "#/ui/faction_colors.ts";
@@ -189,9 +189,7 @@ function StarMeter({
                     ? meterStyles.starBigSmall
                     : meterStyles.starBig
                   : isSmall && meterStyles.starSmall,
-                tone === "paper"
-                  ? meterStyles.fillPaper(star.fill * 100)
-                  : meterStyles.fill(star.fill * 100),
+                meterStyles.fill(star.fill * 100),
               )}
             />
           </HStack>
@@ -602,7 +600,7 @@ export function ArmyCard({
         armyWash(entry.displayFactionCode, army.isActive ? 16 : 9, isOwed),
       )}
     >
-      {isOwed ? <AirmailBand isOverlay thickness={4} /> : null}
+      {isOwed ? <OwedBand isOverlay thickness={4} /> : null}
       <Stack as="span" xstyle={cardStyles.top}>
         <StampKey entry={entry} name={army.name} onOpen={onOpen} size="rail" />
         <Stack as="span" xstyle={cardStyles.identity}>
@@ -715,7 +713,7 @@ export function Ledger({
               isLong && isViewer && ledgerStyles.pinned,
             )}
           >
-            {isRowOwed ? <AirmailBand isOverlay thickness={4} /> : null}
+            {isRowOwed ? <OwedBand isOverlay thickness={4} /> : null}
             <Text
               color="inherit"
               type="inherit"
@@ -918,7 +916,7 @@ export function ArmyPlate({
         armyWash(entry.displayFactionCode, army.isActive && !isWide ? 18 : 10, isOwed),
       )}
     >
-      {isOwed ? <AirmailBand isOverlay thickness={4} /> : null}
+      {isOwed ? <OwedBand isOverlay thickness={4} /> : null}
       <Stack
         as="span"
         xstyle={[plateStyles.layout, view.isRecordOnly && plateStyles.layoutRecordOnly]}
@@ -1087,7 +1085,7 @@ export function TurnOrderRow({
         <Stack as="span" aria-hidden="true" xstyle={[orderStyles.fade, orderStyles.fadeEnd]} />
       ) : null}
       {isOwed ? (
-        <AirmailBand isOverlay={false} thickness={ORDER_BAND} xstyle={orderStyles.band} />
+        <OwedBand isOverlay={false} thickness={ORDER_BAND} xstyle={orderStyles.band} />
       ) : null}
     </Stack>
   );
@@ -1245,7 +1243,7 @@ export function ArmedPower({
         label="Not now"
         onClick={onCancel}
         tooltip="Not now"
-        variant="ghost-on-ink"
+        variant="ghost"
         xstyle={armedStyles.cancel}
       />
       <button onClick={onUse} type="button" {...stylex.props(armedStyles.use)}>
@@ -1267,10 +1265,10 @@ const textStyles = stylex.create({
   struck: {
     color: awbrnVars.textOnInkSecondary,
     textDecorationLine: "line-through",
-    textDecorationColor: awbrnVars.violetOnInk,
+    textDecorationColor: awbrnVars.violet,
   },
   out: {
-    color: awbrnVars.violetOnInk,
+    color: awbrnVars.violet,
     fontSize: matchType.label,
     fontWeight: 700,
     letterSpacing: "0.04em",
@@ -1339,9 +1337,6 @@ const meterStyles = stylex.create({
   },
   fill: (percent: number) => ({
     backgroundImage: `linear-gradient(90deg, ${awbrnVars.gold} ${percent}%, ${awbrnVars.goldDim} ${percent}%)`,
-  }),
-  fillPaper: (percent: number) => ({
-    backgroundImage: `linear-gradient(90deg, ${awbrnVars.goldOnPaper} ${percent}%, ${awbrnVars.goldTrackOnPaper} ${percent}%)`,
   }),
   split: {
     display: "block",
@@ -1481,11 +1476,11 @@ const chipStyles = stylex.create({
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ink600}`,
   },
   low: {
-    color: awbrnVars.warnFill,
-    boxShadow: `inset 0 0 0 ${borderVars["--border-width"]} color-mix(in srgb, ${awbrnVars.warnFill} 60%, transparent)`,
+    color: awbrnVars.warn,
+    boxShadow: `inset 0 0 0 ${borderVars["--border-width"]} color-mix(in srgb, ${awbrnVars.warn} 60%, transparent)`,
   },
   critical: {
-    backgroundColor: awbrnVars.warnFill,
+    backgroundColor: awbrnVars.warn,
     color: awbrnVars.ink950,
   },
   you: {
@@ -1511,8 +1506,8 @@ const chipStyles = stylex.create({
     inlineSize: matchLayout.movingDot,
     blockSize: matchLayout.movingDot,
     borderRadius: "50%",
-    backgroundColor: awbrnVars.okOnInk,
-    boxShadow: `0 0 0 ${spacingVars["--spacing-0-5"]} color-mix(in srgb, ${awbrnVars.okOnInk} 22%, transparent)`,
+    backgroundColor: awbrnVars.ok,
+    boxShadow: `0 0 0 ${spacingVars["--spacing-0-5"]} color-mix(in srgb, ${awbrnVars.ok} 22%, transparent)`,
   },
   count: {
     display: "inline-flex",
@@ -1841,7 +1836,7 @@ const plateStyles = stylex.create({
     minInlineSize: 0,
   },
   out: {
-    color: awbrnVars.violetOnInk,
+    color: awbrnVars.violet,
     fontSize: matchType.figure,
     fontWeight: 700,
   },
@@ -1995,7 +1990,7 @@ const orderStyles = stylex.create({
     lineHeight: 1.2,
   },
   tagOut: {
-    backgroundColor: awbrnVars.violetOnInk,
+    backgroundColor: awbrnVars.violet,
     color: awbrnVars.ink950,
   },
   // One short line, condensed, so the row keeps its height; a long handle
@@ -2018,7 +2013,7 @@ const orderStyles = stylex.create({
   },
   nameOut: {
     textDecorationLine: "line-through",
-    textDecorationColor: awbrnVars.violetOnInk,
+    textDecorationColor: awbrnVars.violet,
   },
   // A pinned cell (z 2) covers a foot that scrolls under it.
   foot: {
@@ -2030,7 +2025,7 @@ const orderStyles = stylex.create({
     blockSize: matchLayout.moverFootHeight,
     translate: "-50% 0",
     borderRadius: `${radiusVars["--radius-inner"]} ${radiusVars["--radius-inner"]} 0 0`,
-    backgroundColor: awbrnVars.okOnInk,
+    backgroundColor: awbrnVars.ok,
   },
   // Your pinned cell (z 2) stands over the fade.
   fade: {
@@ -2071,10 +2066,10 @@ const sheetStyles = stylex.create({
     minBlockSize: "44px",
     color: {
       default: "inherit",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.blueOnInk },
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
     },
-    textDecorationColor: awbrnVars.blueOnInk,
-    outlineColor: awbrnVars.blueOnInk,
+    textDecorationColor: awbrnVars.mark,
+    outlineColor: awbrnVars.mark,
   },
   nameChevron: {
     flexShrink: 0,

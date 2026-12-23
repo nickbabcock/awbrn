@@ -502,7 +502,7 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-inner"],
     // A sideways drag picks seasons; an upward one still scrolls the page.
     touchAction: "pan-y",
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: focusVars["--focus-outline-offset"],
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: focusVars["--focus-outline-width"],
@@ -543,7 +543,7 @@ const styles = stylex.create({
     insetBlock: buntingSizes.washInset,
     insetInlineEnd: outset,
     borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.blueWash,
+    backgroundColor: awbrnVars.paperWell,
   },
   washFrom: (desktop: string, phone: string) => ({
     insetInlineStart: {
@@ -560,7 +560,7 @@ const styles = stylex.create({
   },
   string: {
     fill: "none",
-    stroke: awbrnVars.ink600,
+    stroke: awbrnVars.ink300,
     strokeWidth: 1.5,
     strokeLinejoin: "round",
     strokeLinecap: "round",
@@ -608,7 +608,7 @@ const styles = stylex.create({
       insetBlockEnd: buntingSizes.caretGap,
       inlineSize: buntingSizes.mark,
       blockSize: buntingSizes.caretHeight,
-      backgroundColor: awbrnVars.ink900,
+      backgroundColor: awbrnVars.mark,
       clipPath: "polygon(0 0, 100% 0, 50% 100%)",
     },
   },
@@ -644,9 +644,7 @@ const styles = stylex.create({
     position: "absolute",
     transform: `translate(-50%, calc(-1 * ${buntingSizes.flagLift}))`,
   },
-  flagShadow: {
-    filter: awbrnVars.shadowFlag,
-  },
+  flagShadow: {},
   flagSize: (desktop: number, phone: number, ratio: number) => ({
     inlineSize: {
       default: `${desktop}px`,
@@ -673,12 +671,12 @@ const styles = stylex.create({
       insetBlockStart: `calc(-1 * ${buntingSizes.flagLift})`,
       blockSize: buntingSizes.batten,
       borderRadius: `calc(${buntingSizes.batten} / 2)`,
-      backgroundColor: awbrnVars.blue,
+      backgroundColor: awbrnVars.mark,
     },
   },
   selected: {
     borderRadius: radiusVars["--radius-inner"],
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: buntingSizes.selectedOffset,
     outlineStyle: "solid",
     outlineWidth: focusVars["--focus-outline-width"],
@@ -723,7 +721,7 @@ const styles = stylex.create({
     paddingInline: awbrnVars.spacing2_5,
     borderRadius: radiusVars["--radius-inner"],
     backgroundColor: awbrnVars.ink900,
-    boxShadow: awbrnVars.shadowSheet,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
     color: awbrnVars.textOnInkStrong,
     whiteSpace: "nowrap",
     pointerEvents: "none",
@@ -793,7 +791,7 @@ const styles = stylex.create({
 });
 
 const fills = stylex.create({
-  pod: { fill: awbrnVars.ink900 },
+  pod: { fill: awbrnVars.mark },
   gold: { fill: awbrnVars.gold },
   mid: { fill: awbrnVars.ink300 },
   low: {
@@ -812,7 +810,7 @@ const fills = stylex.create({
 });
 
 const numerals = stylex.create({
-  pod: { color: awbrnVars.textOnInkStrong },
+  pod: { color: awbrnVars.onMark },
   gold: { color: awbrnVars.ink950 },
   mid: { color: awbrnVars.ink950 },
   low: { color: awbrnVars.ink800 },

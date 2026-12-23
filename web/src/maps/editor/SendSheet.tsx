@@ -17,7 +17,7 @@ import {
 import type { MapRank } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -79,7 +79,7 @@ export function SendSheet({
 
   return (
     <section aria-label="Save" {...stylex.props(styles.sheet, isUnsaved && styles.owed)}>
-      {isUnsaved ? <AirmailBand isOverlay thickness={5} /> : null}
+      {isUnsaved ? <OwedBand isOverlay thickness={5} /> : null}
       {notice ? <ProblemBanner icon={<Icon icon={IconAlert} />} title={notice} /> : null}
       {failure ? (
         <ProblemBanner
@@ -251,9 +251,8 @@ const styles = stylex.create({
     paddingBlock: { default: "10px 12px", [pageLayout.shortMedia]: "8px 12px" },
     paddingInline: "12px",
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `${awbrnVars.shadowSheet}, 0 0 0 1px ${awbrnVars.rule}`,
+    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
   },
   owed: {
     paddingBlockStart: { default: "17px", [pageLayout.shortMedia]: "14px" },
@@ -300,7 +299,7 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "16px",
     blockSize: "16px",
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink950}, inset 0 0 0 4px ${awbrnVars.warnFill}, inset 0 0 0 5px ${awbrnVars.ink950}`,
+    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink950}, inset 0 0 0 4px ${awbrnVars.warn}, inset 0 0 0 5px ${awbrnVars.ink950}`,
   },
   rankCue: {
     paddingBlockStart: "10px",

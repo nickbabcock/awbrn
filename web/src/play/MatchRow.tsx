@@ -247,7 +247,6 @@ const styles = stylex.create({
     display: "block",
     inlineSize: "40px",
     blockSize: "40px",
-    borderRadius: "2px",
     backgroundColor: awbrnVars.paperWell,
   },
   placeStacked: {

@@ -90,8 +90,6 @@ const styles = stylex.create({
       insetInline: "22%",
       blockSize: awbrnVars.currentMark,
       backgroundColor: awbrnVars.textOnInkStrong,
-      borderEndStartRadius: awbrnVars.currentMark,
-      borderEndEndRadius: awbrnVars.currentMark,
     },
   },
   icon: {

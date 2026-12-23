@@ -449,7 +449,7 @@ const styles = stylex.create({
       [stylex.when.siblingBefore(":has(canvas:focus-visible)", boardCanvasMarker)]:
         `inset 0 0 0 calc(2 * ${RING}) ${awbrnVars.ink900}`,
     },
-    outlineColor: awbrnVars.blueOnInk,
+    outlineColor: awbrnVars.mark,
     outlineOffset: `calc(-1 * ${RING})`,
     outlineStyle: {
       default: "none",

@@ -204,19 +204,18 @@ const styles = stylex.create({
     gridTemplateRows: "subgrid",
     rowGap: 0,
     minInlineSize: 0,
-    color: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
     textDecoration: "none",
     backgroundColor: awbrnVars.sheet,
     // Hover only where a pointer hovers, so a tap leaves nothing behind.
     borderColor: {
       default: awbrnVars.rule,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink900 },
-      ":active": awbrnVars.ink900,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
+      ":active": awbrnVars.mark,
     },
     borderStyle: "solid",
     borderWidth: borderVars["--border-width"],
     borderRadius: radiusVars["--radius-container"],
-    boxShadow: awbrnVars.shadowSheet,
     transitionProperty: "border-color",
     transitionDuration: {
       default: "90ms",
@@ -247,8 +246,8 @@ const styles = stylex.create({
     cursor: "pointer",
   },
   selected: {
-    borderColor: awbrnVars.ink900,
-    boxShadow: `0 0 0 2px ${awbrnVars.ink900}, ${awbrnVars.shadowSheet}`,
+    borderColor: awbrnVars.mark,
+    boxShadow: `0 0 0 2px ${awbrnVars.mark}`,
   },
   loading: {
     borderColor: awbrnVars.rule,
@@ -286,7 +285,6 @@ const styles = stylex.create({
     },
     zIndex: 2,
     display: "flex",
-    filter: awbrnVars.shadowPennant,
   },
   body: {
     display: "grid",
@@ -326,8 +324,7 @@ const styles = stylex.create({
     inlineSize: spacingVars["--spacing-7"],
     blockSize: spacingVars["--spacing-7"],
     borderRadius: "50%",
-    backgroundColor: awbrnVars.sheet,
-    color: awbrnVars.ink900,
-    boxShadow: awbrnVars.shadowSheet,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
 });

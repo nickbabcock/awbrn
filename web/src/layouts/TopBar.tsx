@@ -36,7 +36,6 @@ export function TopBar({
         to="/"
         {...stylex.props(styles.brand, isHome && styles.current, isHome && styles.brandCurrent)}
       >
-        <Stack aria-hidden="true" as="span" xstyle={styles.brandMark} />
         AWBRN
       </Link>
       <nav aria-label="Main navigation" {...stylex.props(styles.nav)}>
@@ -66,7 +65,7 @@ export function TopBar({
               label="New match"
               size="sm"
               to="/matches/new"
-              variant="ghost-on-ink"
+              variant="ghost"
               xstyle={styles.newMatch}
             />
           </Stack>
@@ -79,7 +78,7 @@ export function TopBar({
             search={signInSearch}
             size="sm"
             to="/auth"
-            variant="on-ink"
+            variant="secondary"
           />
         )}
       </Stack>
@@ -125,20 +124,12 @@ const styles = stylex.create({
     textDecoration: "none",
     fontFamily: awbrnVars.fontUi,
     fontSize: {
-      default: "22px",
-      [pageLayout.phoneMedia]: "21px",
+      default: "20px",
+      [pageLayout.phoneMedia]: "18px",
     },
     fontWeight: 900,
-    fontStretch: "62%",
-    letterSpacing: "0.04em",
-  },
-  brandMark: {
-    inlineSize: "22px",
-    blockSize: "14px",
-    borderRadius: "2px",
-    backgroundImage: awbrnVars.band,
-    backgroundSize: "30px 30px",
-    boxShadow: `inset 0 0 0 1.5px ${awbrnVars.textOnInkStrong}`,
+    fontStretch: "125%",
+    letterSpacing: "-0.025em",
   },
   nav: {
     display: {
@@ -189,8 +180,6 @@ const styles = stylex.create({
       insetBlockEnd: 0,
       blockSize: awbrnVars.currentMark,
       backgroundColor: awbrnVars.textOnInkStrong,
-      borderStartStartRadius: awbrnVars.currentMark,
-      borderStartEndRadius: awbrnVars.currentMark,
     },
   },
   brandCurrent: {

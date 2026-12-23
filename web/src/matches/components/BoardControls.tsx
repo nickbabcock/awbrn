@@ -195,7 +195,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
           label="Zoom out"
           onClick={() => zoom(-1)}
           tooltip="Zoom out (-)"
-          variant="ghost-on-ink"
+          variant="ghost"
           xstyle={styles.key}
         />
         <HStack as="span" aria-hidden="true" xstyle={[figureStyles.figure, styles.readout]}>
@@ -208,7 +208,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
           label="Zoom in"
           onClick={() => zoom(1)}
           tooltip="Zoom in (=)"
-          variant="ghost-on-ink"
+          variant="ghost"
           xstyle={styles.key}
         />
       </HStack>
@@ -226,7 +226,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
               : "Whole map"
             : "Zoomed out as far as the map goes"
         }
-        variant="ghost-on-ink"
+        variant="ghost"
         xstyle={[styles.key, styles.frame, whole.isWhole && styles.wholeOn]}
       />
       <Button
@@ -237,7 +237,7 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
         label="Keys"
         onClick={openKeysHelp}
         tooltip="Keys (?)"
-        variant="ghost-on-ink"
+        variant="ghost"
         xstyle={[styles.key, styles.frame]}
       />
     </HStack>
@@ -444,7 +444,7 @@ export function ViewKey({ runner }: { runner: GameRunner }) {
       isDisabled={!whole.isAvailable}
       label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
       onClick={() => whole.toggle()}
-      variant="on-ink"
+      variant="secondary"
       xstyle={[styles.viewKey, whole.isWhole && styles.viewKeyOn]}
     >
       <Stack as="span" xstyle={styles.viewKeyBody}>
@@ -532,7 +532,7 @@ export function FirstTouchHint({ children }: { children: ReactNode }) {
       <HStack as="span" xstyle={styles.hintText}>
         Drag to pan · pinch to zoom
       </HStack>
-      <Button label="OK" onClick={dismiss} variant="on-ink" xstyle={styles.hintKey} />
+      <Button label="OK" onClick={dismiss} variant="secondary" xstyle={styles.hintKey} />
     </HStack>
   );
 }
@@ -796,7 +796,7 @@ const styles = stylex.create({
     backgroundColor: "transparent",
     cursor: "pointer",
     touchAction: "none",
-    outlineColor: awbrnVars.blueOnInk,
+    outlineColor: awbrnVars.mark,
     outlineOffset: spacingVars["--spacing-0-5"],
     outlineStyle: {
       default: "none",
@@ -852,7 +852,7 @@ const styles = stylex.create({
     paddingInline: 0,
   },
   viewKeyOn: {
-    backgroundColor: awbrnVars.sheet,
+    backgroundColor: awbrnVars.ink100,
     color: awbrnVars.ink950,
   },
   viewKeyBody: {

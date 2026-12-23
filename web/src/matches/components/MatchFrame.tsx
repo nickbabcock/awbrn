@@ -11,7 +11,7 @@ import { CancelMark } from "#/components/CoStamp.tsx";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { arrivalFocusProps } from "#/ui/arrivalFocus.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
@@ -190,7 +190,7 @@ export function FullscreenKey({
       label={isFullscreen ? "Exit full screen" : "Full screen"}
       onClick={isFullscreen ? onExit : onEnter}
       tooltip={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
-      variant="on-ink"
+      variant="secondary"
       xstyle={styles.iconKey}
     />
   );
@@ -289,7 +289,7 @@ export function TurnStrip({
   const ringText = useRingDate();
   return (
     <header {...stylex.props(styles.turnStrip)}>
-      {isOwed ? <AirmailBand isOverlay thickness={5} /> : null}
+      {isOwed ? <OwedBand isOverlay thickness={5} /> : null}
       {day === null ? null : (
         <HStack as="span" xstyle={styles.postmarkGroup}>
           <Postmark
@@ -298,7 +298,6 @@ export function TurnStrip({
             key={day}
             label={`Day ${day}`}
             ringText={(isLive && ringText) || undefined}
-            tone="ink"
             word="DAY"
             xstyle={styles.stripPostmark}
           />
@@ -376,14 +375,7 @@ export function TurnLine({
     <header {...stylex.props(styles.turnLineBar)}>
       {back}
       {day === null ? null : (
-        <Postmark
-          figure={day}
-          isNew={isDayNew}
-          key={day}
-          label={`Day ${day}`}
-          size={44}
-          tone="ink"
-        />
+        <Postmark figure={day} isNew={isDayNew} key={day} label={`Day ${day}`} size={44} />
       )}
       <HStack as="span" xstyle={[styles.who, styles.lineWho]}>
         <h1 {...stylex.props(styles.title, styles.lineTitle, isTitleDim && styles.lineTitleDim)}>
@@ -454,7 +446,7 @@ export function TryAgainKey({ onPress }: { onPress: () => void }) {
       icon={<Icon icon={IconRefresh} />}
       label="Try again"
       onClick={onPress}
-      variant="on-ink"
+      variant="secondary"
     />
   );
 }
@@ -468,7 +460,7 @@ export function NewVersionNotice() {
           icon={<Icon icon={IconRefresh} />}
           label="Reload"
           onClick={() => window.location.reload()}
-          variant="on-ink"
+          variant="secondary"
         />
       }
       description="Reload the page to keep playing."
@@ -483,7 +475,7 @@ export function ReconnectKey({ onPress }: { onPress: () => void }) {
       icon={<Icon icon={IconRefresh} />}
       label="Reconnect"
       onClick={onPress}
-      variant="on-ink"
+      variant="secondary"
     />
   );
 }
@@ -504,7 +496,7 @@ export function SignInKey({ size }: { size: "notice" | "dock" }) {
       xstyle={styles.dockFill}
     />
   ) : (
-    <RouterButton label="Sign in" search={search} to="/auth" variant="on-ink" />
+    <RouterButton label="Sign in" search={search} to="/auth" variant="secondary" />
   );
 }
 
@@ -529,7 +521,7 @@ export function DockKey({
         label={label}
         onClick={onPress}
         ref={ref}
-        variant="on-ink"
+        variant="secondary"
         xstyle={styles.dockKey}
       />
       {tip}
@@ -565,7 +557,7 @@ export function InkIconKey({
         label={label}
         onClick={onPress}
         ref={ref}
-        variant="on-ink"
+        variant="secondary"
         xstyle={styles.iconKey}
       />
       {tip}
@@ -860,7 +852,7 @@ const styles = stylex.create({
     blockSize: "100%",
     paddingBlock: {
       default: spacingVars["--spacing-3"],
-      // Clear of the airmail band along its top.
+      // Clear of the owed band along its top.
       [pageLayout.sidewaysWidePhoneMedia]: `${spacingVars["--spacing-1-5"]} 0`,
     },
     paddingInlineStart: spacingVars["--spacing-4"],
@@ -894,7 +886,7 @@ const styles = stylex.create({
     display: { default: null, [pageLayout.sidewaysWidePhoneMedia]: "none" },
     inlineSize: matchLayout.cancelWidth,
     blockSize: matchLayout.cancelHeight,
-    color: awbrnVars.violetOnInk,
+    color: awbrnVars.violet,
     opacity: 0.85,
   },
   who: {
@@ -908,10 +900,10 @@ const styles = stylex.create({
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
     color: awbrnVars.textOnInkStrong,
-    fontStretch: "62%",
-    fontWeight: 820,
-    lineHeight: 1,
-    wordSpacing: "0.12em",
+    fontStretch: "125%",
+    fontWeight: 900,
+    lineHeight: 1.1,
+    letterSpacing: "-0.025em",
   },
   stripTitle: {
     margin: 0,
@@ -960,7 +952,7 @@ const styles = stylex.create({
     letterSpacing: "-0.02em",
   },
   clockLow: {
-    color: awbrnVars.warnFill,
+    color: awbrnVars.warn,
   },
   iconKey: {
     inlineSize: matchLayout.target,
@@ -976,11 +968,11 @@ const styles = stylex.create({
     borderRadius: "50%",
   },
   dotLive: {
-    backgroundColor: awbrnVars.okOnInk,
-    boxShadow: `0 0 0 ${spacingVars["--spacing-1"]} color-mix(in srgb, ${awbrnVars.okOnInk} 18%, transparent)`,
+    backgroundColor: awbrnVars.ok,
+    boxShadow: `0 0 0 ${spacingVars["--spacing-1"]} color-mix(in srgb, ${awbrnVars.ok} 18%, transparent)`,
   },
   dotWarn: {
-    backgroundColor: awbrnVars.warnFill,
+    backgroundColor: awbrnVars.warn,
   },
   dotQuiet: {
     backgroundColor: awbrnVars.textOnInkSecondary,
@@ -1019,7 +1011,7 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkSecondary,
   },
   warn: {
-    color: awbrnVars.warnFill,
+    color: awbrnVars.warn,
   },
   watching: {
     display: "inline-flex",
@@ -1087,7 +1079,7 @@ const styles = stylex.create({
     lineHeight: 1.35,
   },
   noticeInfo: {
-    boxShadow: `inset 3px 0 0 ${awbrnVars.blueOnInk}`,
+    boxShadow: `inset 3px 0 0 ${awbrnVars.mark}`,
   },
   noticeText: {
     display: "grid",

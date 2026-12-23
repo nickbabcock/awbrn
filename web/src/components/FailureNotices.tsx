@@ -48,7 +48,7 @@ export function EngineFailedNotice({
           icon={<Icon icon={IconRefresh} />}
           label="Reload page"
           onClick={() => window.location.reload()}
-          variant="on-ink"
+          variant="secondary"
         />
       }
       description={lost ? `${description} ${lost}` : description}

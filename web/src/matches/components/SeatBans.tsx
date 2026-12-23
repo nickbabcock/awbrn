@@ -6,7 +6,7 @@
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { colorVars, radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
@@ -445,7 +445,6 @@ export const scopeChipStyles = stylex.create({
       [pageLayout.phoneMedia]: "8px",
     },
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: radiusVars["--radius-full"],
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: {
@@ -459,12 +458,12 @@ export const scopeChipStyles = stylex.create({
     cursor: "pointer",
   },
   chipOn: {
-    borderColor: awbrnVars.ink900,
+    borderColor: awbrnVars.mark,
     backgroundColor: {
-      default: awbrnVars.ink900,
-      ":hover": awbrnVars.ink900,
+      default: awbrnVars.mark,
+      ":hover": awbrnVars.mark,
     },
-    color: awbrnVars.textOnInkStrong,
+    color: awbrnVars.onMark,
   },
 });
 
@@ -476,7 +475,7 @@ const styles = stylex.create({
     borderColor: awbrnVars.rule,
   },
   chipReach: {
-    backgroundColor: awbrnVars.ink100,
+    backgroundColor: awbrnVars.markWash,
   },
   // Locked, in the one look every locked thing in the ban editor takes.
   chipLocked: {
@@ -513,7 +512,6 @@ const styles = stylex.create({
     blockSize: "20px",
     paddingInline: "3px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "4px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
@@ -521,7 +519,6 @@ const styles = stylex.create({
     fontSize: awbrnVars.text12,
   },
   sideMark: {
-    borderRadius: "6px",
     boxShadow: `0 0 0 2px ${awbrnVars.stampWhite}`,
   },
   lines: {
@@ -530,7 +527,6 @@ const styles = stylex.create({
     columnGap: "12px",
     rowGap: "4px",
     padding: "6px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paper,
   },
   line: {
@@ -543,14 +539,13 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "48px",
     },
     paddingInline: "6px",
-    borderRadius: "4px",
   },
   lineOpen: {
     alignItems: "start",
     paddingBlock: "4px",
   },
   lineMine: {
-    backgroundColor: awbrnVars.ink100,
+    backgroundColor: awbrnVars.markWash,
   },
   lineLabel: {
     display: "inline-flex",
@@ -587,7 +582,6 @@ const styles = stylex.create({
     },
     padding: 0,
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,

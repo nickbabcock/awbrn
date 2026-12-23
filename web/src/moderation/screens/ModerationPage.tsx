@@ -238,7 +238,7 @@ function Lookup({ query }: { query: string | null }) {
           width="100%"
         />
       </StackItem>
-      <Button label="Find" type="submit" variant="ink" xstyle={styles.noShrink} />
+      <Button label="Find" type="submit" variant="secondary" xstyle={styles.noShrink} />
     </HStack>
   );
 }
@@ -1464,7 +1464,7 @@ const styles = stylex.create({
   // Paper and an outline, so the pick never rides on color alone.
   picked: {
     backgroundColor: awbrnVars.paper,
-    boxShadow: `inset 0 0 0 2px ${awbrnVars.blue}`,
+    boxShadow: `inset 0 0 0 2px ${awbrnVars.mark}`,
   },
   panelHead: {
     display: "flex",
@@ -1506,7 +1506,7 @@ const styles = stylex.create({
     alignItems: "center",
     minBlockSize: { default: "28px", [pageLayout.coarseMedia]: "44px" },
     marginBlock: { default: "-4px", [pageLayout.coarseMedia]: "-12px" },
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     fontSize: awbrnVars.text13_5,
     fontWeight: 600,
     textDecorationLine: "underline",
@@ -1534,7 +1534,7 @@ const styles = stylex.create({
     fontWeight: 600,
   },
   subjectLink: {
-    color: awbrnVars.blue,
+    color: awbrnVars.mark,
     textDecorationLine: { default: "none", ":hover": "underline", ":focus-visible": "underline" },
   },
   actor: {
@@ -1586,7 +1586,6 @@ const styles = stylex.create({
   },
   skeletonLine: {
     display: "block",
-    borderRadius: "4px",
     backgroundColor: awbrnVars.paperWell,
   },
   skeletonTitle: {

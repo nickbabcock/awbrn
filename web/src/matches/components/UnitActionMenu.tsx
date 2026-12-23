@@ -1063,7 +1063,7 @@ function OrderDock({
         label="Close the orders"
         onClick={onClose}
         tooltip="Close"
-        variant="on-ink"
+        variant="secondary"
         xstyle={styles.dockCancel}
       />
     </section>
@@ -1092,7 +1092,7 @@ const styles = stylex.create({
   },
   // The armed Unload with a tile aimed: chosen, as the caret's row is.
   rowAimed: {
-    backgroundColor: awbrnVars.redWash,
+    backgroundColor: awbrnVars.markWash,
   },
   dockSplit: (columns: number) => ({
     display: "grid",

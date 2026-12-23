@@ -1,25 +1,22 @@
 import { Text } from "@astryxdesign/core/Text";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 
 /**
- * The red tone is the shell's one nav count, on My games; screens should not
- * add another. The number reads as a bare number aloud, so pass `label` with
- * what it counts whenever the surrounding words do not already say it.
+ * The number reads as a bare number aloud, so pass `label` with what it counts
+ * whenever the surrounding words do not already say it.
  */
 export function CountBadge({
   count,
   label,
   size = "nav",
-  tone = "red",
   xstyle,
 }: {
   count: number;
   label?: string;
   size?: "nav" | "heading";
-  tone?: "red" | "ink";
   xstyle?: stylex.StyleXStyles;
 }) {
   return (
@@ -27,12 +24,7 @@ export function CountBadge({
       aria-label={label}
       role={label ? "img" : undefined}
       type="inherit"
-      xstyle={[
-        styles.base,
-        size === "nav" ? styles.nav : styles.heading,
-        tone === "red" ? styles.red : styles.ink,
-        xstyle,
-      ]}
+      xstyle={[styles.base, size === "nav" ? styles.nav : styles.heading, xstyle]}
     >
       {count}
     </Text>
@@ -59,13 +51,13 @@ const styles = stylex.create({
     flexShrink: 0,
     fontVariantNumeric: "tabular-nums",
     lineHeight: 1,
-    color: colorVars["--color-on-accent"],
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   nav: {
     minInlineSize: "20px",
     blockSize: "20px",
     paddingInline: spacingVars["--spacing-1-5"],
-    borderRadius: radiusVars["--radius-full"],
     fontFamily: awbrnVars.fontUi,
     fontSize: awbrnVars.textNav,
     fontWeight: 700,
@@ -75,18 +67,11 @@ const styles = stylex.create({
     blockSize: "1.15em",
     marginInlineStart: "0.12em",
     paddingInline: "0.18em",
-    borderRadius: "0.2em",
     verticalAlign: "0.08em",
     fontFamily: awbrnVars.fontFigure,
     fontSize: "0.5em",
     fontWeight: 600,
     fontStretch: "87.5%",
     letterSpacing: "-0.02em",
-  },
-  red: {
-    backgroundColor: awbrnVars.red,
-  },
-  ink: {
-    backgroundColor: awbrnVars.ink900,
   },
 });

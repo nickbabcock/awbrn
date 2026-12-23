@@ -381,8 +381,8 @@ const styles = stylex.create({
     cursor: "default",
   },
   picked: {
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   // Locked, in the one look every locked thing in the ban editor takes.
   pickInherited: {
@@ -429,9 +429,9 @@ const styles = stylex.create({
     inlineSize: spacingVars["--spacing-5"],
     blockSize: spacingVars["--spacing-5"],
     borderRadius: radiusVars["--radius-full"],
-    backgroundColor: awbrnVars.red,
-    boxShadow: `0 0 0 2px ${awbrnVars.ink900}`,
-    color: colorVars["--color-on-accent"],
+    backgroundColor: awbrnVars.ink900,
+    boxShadow: `0 0 0 2px ${awbrnVars.mark}`,
+    color: awbrnVars.textOnInkStrong,
   },
   more: {
     display: {

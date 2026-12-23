@@ -13,7 +13,7 @@ import { Opponents } from "#/play/Opponents.tsx";
 import { clockTerms, isClockLow, timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
 import { useListNow } from "#/play/useRankedMatches.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { IconNext } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -72,7 +72,7 @@ function OngoingRow({
 
   return (
     <VStack xstyle={[styles.row, match.isOwedPairing ? styles.owed : rowLinkStyles.row]}>
-      {match.isOwedPairing ? <AirmailBand isOverlay thickness={5} /> : null}
+      {match.isOwedPairing ? <OwedBand isOverlay thickness={5} /> : null}
       <MatchThumb mapId={match.mapId} revision={match.mapRevision} size={56} />
       <VStack xstyle={styles.main}>
         {match.isOwedPairing ? (

@@ -48,20 +48,20 @@ const styles = stylex.create({
   link: {
     color: {
       default: "inherit",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.blue },
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
     },
     fontWeight: "inherit",
     textDecorationLine: {
       default: "none",
       ":hover": { default: null, [pageLayout.hoverMedia]: "underline" },
     },
-    textDecorationColor: awbrnVars.blue,
+    textDecorationColor: awbrnVars.mark,
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },
   ring: {
     borderRadius: radiusVars["--radius-inner"],
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: focusVars["--focus-outline-offset"],
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: focusVars["--focus-outline-width"],

@@ -9,6 +9,5 @@ export const headingLooks = stylex.create({
     lineHeight: 1.25,
     fontStretch: "100%",
     letterSpacing: "normal",
-    wordSpacing: "normal",
   },
 });

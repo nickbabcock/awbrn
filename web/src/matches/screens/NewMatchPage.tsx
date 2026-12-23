@@ -1075,7 +1075,6 @@ const styles = stylex.create({
     minBlockSize: "56px",
     paddingBlock: "8px",
     paddingInline: "10px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paper,
   },
   bannedStamps: {
@@ -1127,11 +1126,9 @@ const styles = stylex.create({
     paddingBlock: "12px",
     paddingInline: "16px",
     borderColor: awbrnVars.rule,
-    borderRadius: "10px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: awbrnVars.shadowSheet,
     color: colorVars["--color-text-primary"],
     font: "inherit",
     textAlign: "start",
@@ -1196,9 +1193,8 @@ const styles = stylex.create({
     inlineSize: "28px",
     blockSize: "28px",
     borderRadius: "50%",
-    backgroundColor: colorVars["--color-background-card"],
-    boxShadow: awbrnVars.shadowSheet,
-    color: awbrnVars.ink900,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   seats: {
     display: "grid",
@@ -1210,7 +1206,6 @@ const styles = stylex.create({
   },
   segments: {
     padding: "3px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paperWell,
   },
   segment: {
@@ -1220,7 +1215,6 @@ const styles = stylex.create({
     },
     paddingInline: "14px",
     borderStyle: "none",
-    borderRadius: "4px",
     backgroundColor: "transparent",
     color: colorVars["--color-text-secondary"],
     font: "inherit",
@@ -1229,8 +1223,8 @@ const styles = stylex.create({
     cursor: "pointer",
   },
   segmentOn: {
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.onMark,
   },
   bannedHead: {
     alignItems: "center",
@@ -1252,7 +1246,6 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "48px",
     blockSize: "48px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paperWell,
   },
   emptyBoard: {

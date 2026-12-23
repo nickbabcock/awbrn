@@ -3,7 +3,7 @@ import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 
-/** YOU, on Ink 900: the viewer's own row in the standings, and their own profile. */
+/** YOU, ink on white: the viewer's own row in the standings, and their own profile. */
 export function YouChip({ xstyle }: { xstyle?: stylex.StyleXStyles }) {
   return (
     <HStack as="span" xstyle={[styles.you, xstyle]}>
@@ -20,8 +20,8 @@ const styles = stylex.create({
     blockSize: "18px",
     paddingInline: spacingVars["--spacing-1-5"],
     borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.ink900,
-    color: awbrnVars.textOnInkStrong,
+    backgroundColor: awbrnVars.ink100,
+    color: awbrnVars.ink900,
     fontSize: awbrnVars.textMicro,
     fontWeight: 750,
     letterSpacing: "0.14em",

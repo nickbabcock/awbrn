@@ -132,7 +132,7 @@ export function ReasonedActKey({
               clickAction={handleConfirm}
               isDisabled={isConfirmDisabled}
               label={confirmLabel}
-              variant={isDestructive ? "destructive" : "ink"}
+              variant={isDestructive ? "destructive" : "secondary"}
             />
           </>
         }

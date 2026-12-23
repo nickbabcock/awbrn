@@ -388,7 +388,7 @@ function MenuSheet({
             isIconOnly
             label="Close"
             onClick={onDismiss}
-            variant="ghost-on-ink"
+            variant="ghost"
             xstyle={styles.sheetClose}
           />
         }
@@ -670,9 +670,9 @@ export const boardMenuStyles = stylex.create({
       default: awbrnVars.sheet,
       // Under a pointer that hovers only: a tap in the sheet never leaves a
       // row lit as the cursor, which the sheet opens without.
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.redWash },
-      ":focus": awbrnVars.redWash,
-      ":active": awbrnVars.redWash,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.markWash },
+      ":focus": awbrnVars.markWash,
+      ":active": awbrnVars.markWash,
     },
     color: colorVars["--color-text-primary"],
     fontFamily: "inherit",
@@ -699,12 +699,12 @@ export const boardMenuStyles = stylex.create({
     cursor: "not-allowed",
     color: awbrnVars.textTertiary,
   },
-  // The red caret on the row under the cursor.
+  // The caret on the row under the cursor.
   caret: {
     flexShrink: 0,
     inlineSize: "16px",
     blockSize: "16px",
-    color: awbrnVars.red,
+    color: awbrnVars.mark,
     opacity: {
       default: 0,
       [stylex.when.ancestor(":focus", menuRowMarker)]: 1,
@@ -737,7 +737,7 @@ export const boardMenuStyles = stylex.create({
 });
 
 /**
- * The red caret a chosen order wears. `isShown` holds it on a row the board
+ * The caret a chosen order wears. `isShown` holds it on a row the board
  * has chosen, wherever the keyboard is.
  */
 export function MenuCaret({ isShown = false }: { isShown?: boolean }) {
@@ -799,7 +799,6 @@ const styles = stylex.create({
     inlineSize: boardMenuLayout.anchoredInlineSize,
     borderStyle: "none",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: awbrnVars.shadowSheet,
   },
   // Inside the body, below the handle's reserve, and centered on the sheet
   // header's 56px row (`BuildMenu`).

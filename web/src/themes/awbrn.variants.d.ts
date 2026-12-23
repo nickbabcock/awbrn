@@ -18,14 +18,6 @@ declare module "@astryxdesign/core/Text" {
   }
 }
 
-declare module "@astryxdesign/core/Button" {
-  interface ButtonVariantMap {
-    ink: true;
-    "on-ink": true;
-    "ghost-on-ink": true;
-  }
-}
-
 declare module "@astryxdesign/core/Badge" {
   interface BadgeVariantMap {
     gray: true;
@@ -35,7 +27,6 @@ declare module "@astryxdesign/core/Badge" {
 declare module "@astryxdesign/core/Card" {
   interface CardVariantMap {
     well: true;
-    owed: true;
     ink: true;
     "faction-os": true;
     "faction-bm": true;

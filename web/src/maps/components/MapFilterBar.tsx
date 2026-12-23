@@ -123,7 +123,7 @@ function FiltersKey({
                 label={summary ? `Show ${summary}` : "Show maps"}
                 onClick={() => setIsOpen(false)}
                 size="lg"
-                variant="ink"
+                variant="secondary"
                 xstyle={styles.show}
               />
             </>

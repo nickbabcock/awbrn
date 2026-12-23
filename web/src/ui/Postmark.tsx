@@ -40,7 +40,6 @@ export function Postmark({
   label,
   ringText,
   size,
-  tone = "paper",
   word,
   xstyle,
 }: {
@@ -52,7 +51,6 @@ export function Postmark({
   /** Repeated twice around the ring; keep it short and uppercase (`NOV 12 · 2026`). */
   ringText?: string;
   size?: number;
-  tone?: "paper" | "ink";
   word?: string;
   xstyle?: stylex.StyleXStyles;
 }) {
@@ -64,13 +62,7 @@ export function Postmark({
       aria-label={label}
       role="img"
       viewBox="0 0 100 100"
-      {...stylex.props(
-        styles.postmark,
-        styles.size(px),
-        tone === "ink" && styles.onInk,
-        isNew && styles.isNew,
-        xstyle,
-      )}
+      {...stylex.props(styles.postmark, styles.size(px), isNew && styles.isNew, xstyle)}
     >
       <defs>
         <path
@@ -135,9 +127,6 @@ const styles = stylex.create({
     inlineSize: `${px}px`,
     blockSize: `${px}px`,
   }),
-  onInk: {
-    color: awbrnVars.violetOnInk,
-  },
   isNew: {
     animationName: {
       default: stampIn,

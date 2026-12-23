@@ -120,7 +120,7 @@ export function DepictedMatch({ map }: { map: MapCatalogEntry }) {
         </VStack>
         <HStack xstyle={styles.tileRow}>
           <TileLinePicture factionCode={factionCodes[0]} map={map} skirmish={skirmish} />
-          <Button label="Whole map" variant="on-ink" xstyle={styles.viewKey}>
+          <Button label="Whole map" variant="secondary" xstyle={styles.viewKey}>
             <VStack as="span" xstyle={styles.viewKeyBody}>
               <Icon icon={IconWholeMap} size="md" />
               <Text color="inherit" type="inherit" xstyle={styles.viewKeyLabel}>
@@ -272,7 +272,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "560px",
     },
     overflow: "hidden",
-    borderRadius: "16px",
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInk,
     boxShadow: awbrnVars.shadowBoard,
@@ -315,7 +314,6 @@ const styles = stylex.create({
     blockSize: "44px",
     paddingInlineStart: "6px",
     paddingInlineEnd: "12px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.sheet,
     color: colorVars["--color-text-primary"],
     whiteSpace: "nowrap",
@@ -377,7 +375,6 @@ const styles = stylex.create({
     flexShrink: 0,
     inlineSize: "76px",
     blockSize: "52px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.ink950,
     boxShadow: `inset 0 0 0 1.5px ${awbrnVars.gold}`,
   },

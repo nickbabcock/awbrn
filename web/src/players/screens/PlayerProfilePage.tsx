@@ -41,7 +41,7 @@ export function PlayerProfilePage({ userId }: { userId: string }) {
     <EmptySheet
       action={
         profile.isViewer ? (
-          <RouterButton label="Open lobbies" to="/matches" variant="ink" />
+          <RouterButton label="Open lobbies" to="/matches" variant="secondary" />
         ) : undefined
       }
       title="No games yet"

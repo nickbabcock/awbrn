@@ -252,7 +252,6 @@ const styles = stylex.create({
     overflow: "hidden",
     borderRadius: radiusVars["--radius-container"],
     backgroundColor: awbrnVars.sheet,
-    boxShadow: awbrnVars.shadowSheet,
     color: colorVars["--color-text-primary"],
   },
   dockedEngagement: {

@@ -98,7 +98,7 @@ export function EndTurnKey({
       label="End turn"
       onClick={onPress}
       tooltip={tooltip}
-      variant={isSpent && !isDisabled ? "primary" : "on-ink"}
+      variant={isSpent && !isDisabled ? "primary" : "secondary"}
       xstyle={[styles.key, size === "dock" && styles.keyDock]}
     >
       <HStack as="span" xstyle={[styles.keyBody, size === "dock" && styles.keyBodyDock]}>
@@ -352,11 +352,11 @@ const styles = stylex.create({
   dialogTitle: {
     flexGrow: 1,
     margin: 0,
-    fontSize: awbrnVars.text26,
-    fontStretch: "68%",
-    fontWeight: 800,
+    fontSize: awbrnVars.textTitle,
+    fontStretch: "125%",
+    fontWeight: 900,
     lineHeight: 1.05,
-    wordSpacing: "0.1em",
+    letterSpacing: "-0.025em",
   },
   dialogBody: {
     display: "grid",

@@ -101,7 +101,6 @@ const styles = stylex.create({
     justifyContent: "center",
     flexShrink: 0,
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paperWell,
   },
   inked: {

@@ -82,7 +82,7 @@ export function TurnAlertsOffer({ onDismiss }: { onDismiss: () => void }) {
       <HStack as="span" xstyle={styles.switchCell}>
         <PushToggle isSignedIn />
       </HStack>
-      <Button label="OK" onClick={onDismiss} variant="on-ink" xstyle={styles.okKey} />
+      <Button label="OK" onClick={onDismiss} variant="secondary" xstyle={styles.okKey} />
     </HStack>
   );
 }

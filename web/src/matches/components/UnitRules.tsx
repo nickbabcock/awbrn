@@ -600,7 +600,6 @@ const styles = stylex.create({
     blockSize: "36px",
     paddingInline: "6px",
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,
@@ -649,7 +648,6 @@ const styles = stylex.create({
     flexShrink: 0,
     blockSize: "20px",
     paddingInline: "6px",
-    borderRadius: "4px",
     backgroundColor: awbrnVars.sheet,
     boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
     color: colorVars["--color-text-primary"],
@@ -700,7 +698,6 @@ const styles = stylex.create({
       insetInline: "12px",
       insetBlockEnd: 0,
       blockSize: "3px",
-      borderRadius: "2px 2px 0 0",
       backgroundColor: awbrnVars.textOnInkStrong,
     },
   },
@@ -774,7 +771,6 @@ const styles = stylex.create({
     minBlockSize: "34px",
     paddingBlock: "5px",
     paddingInline: "10px",
-    borderRadius: "6px",
     boxShadow: `inset 0 0 0 1px ${awbrnVars.rule}`,
     backgroundColor: {
       default: "transparent",
@@ -826,7 +822,6 @@ const styles = stylex.create({
     minInlineSize: 0,
     paddingBlock: "12px 6px",
     paddingInline: 0,
-    borderRadius: "6px",
   },
   cellLab: {
     backgroundColor: {
@@ -896,7 +891,6 @@ const styles = stylex.create({
     rowGap: "4px",
     paddingBlock: "8px",
     paddingInline: "12px 10px",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.paper,
   },
   row: {
@@ -961,7 +955,6 @@ const styles = stylex.create({
     },
     padding: 0,
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "6px",
     borderStyle: "solid",
     borderWidth: "1px",
     backgroundColor: awbrnVars.sheet,

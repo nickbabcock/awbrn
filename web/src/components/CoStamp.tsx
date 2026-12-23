@@ -242,7 +242,6 @@ const styles = stylex.create({
     placeItems: "center",
     flexShrink: 0,
     borderColor: awbrnVars.ruleStrong,
-    borderRadius: "2px",
     borderStyle: "dashed",
     borderWidth: "1.5px",
     color: awbrnVars.textTertiary,

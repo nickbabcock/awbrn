@@ -262,7 +262,7 @@ const styles = stylex.create({
     color: colorVars["--color-text-primary"],
     fontWeight: 650,
     textDecoration: "none",
-    outlineColor: awbrnVars.blue,
+    outlineColor: awbrnVars.mark,
     outlineOffset: `calc(-1 * ${focusVars["--focus-outline-offset"]})`,
     outlineStyle: { default: "none", ":focus-visible": "solid" },
     outlineWidth: focusVars["--focus-outline-width"],

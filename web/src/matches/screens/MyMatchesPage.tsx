@@ -35,7 +35,7 @@ export function MyMatchesPage() {
       <PageHeader title="My games" />
       {rows.length === 0 ? (
         <EmptySheet
-          action={<RouterButton label="Open lobbies" to="/matches" variant="ink" />}
+          action={<RouterButton label="Open lobbies" to="/matches" variant="secondary" />}
           title="No matches yet"
         />
       ) : (
@@ -77,7 +77,6 @@ function MatchSheet({
               count={rows.length}
               label={rows.length === 1 ? "1 match" : `${rows.length} matches`}
               size="heading"
-              tone="ink"
             />
           </Heading>
         ) : (

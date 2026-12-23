@@ -44,8 +44,15 @@ export const figureStyles = stylex.create({
 
 const sizes = stylex.create({
   sm: { fontSize: awbrnVars.text12_5, fontWeight: 500 },
-  md: { fontSize: awbrnVars.text15, fontWeight: 600 },
-  lg: { fontSize: "22px", fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1 },
+  md: { fontSize: awbrnVars.text15, fontStretch: "75%", fontWeight: 650 },
+  lg: {
+    fontSize: "26px",
+    fontStretch: "62%",
+    fontWeight: 850,
+    letterSpacing: "0.01em",
+    lineHeight: 1,
+    wordSpacing: "0.15em",
+  },
 });
 
 const tones = stylex.create({
@@ -57,5 +64,5 @@ const tones = stylex.create({
   danger: { color: awbrnVars.danger },
   "on-ink-strong": { color: awbrnVars.textOnInkStrong },
   "on-ink-secondary": { color: awbrnVars.textOnInkSecondary },
-  "warn-on-ink": { color: awbrnVars.warnFill },
+  "warn-on-ink": { color: awbrnVars.warn },
 });

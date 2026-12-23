@@ -84,7 +84,7 @@ export function ModalSheet({
             isIconOnly
             label="Close"
             onClick={() => onOpenChange(false)}
-            variant="ghost-on-ink"
+            variant="ghost"
             xstyle={styles.close}
           />
         ) : null}
@@ -280,7 +280,7 @@ const styles = stylex.create({
     transitionTimingFunction: awbrnVars.easeStep,
   },
   rowChosen: {
-    backgroundColor: awbrnVars.redWash,
+    backgroundColor: awbrnVars.markWash,
   },
   rowOff: {
     backgroundColor: awbrnVars.sheet,
@@ -290,7 +290,7 @@ const styles = stylex.create({
   caret: {
     display: "inline-grid",
     placeItems: "center",
-    color: awbrnVars.red,
+    color: awbrnVars.mark,
     opacity: 0,
   },
   caretOn: {

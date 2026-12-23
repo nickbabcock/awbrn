@@ -105,7 +105,7 @@ const OUTLINE_Z: f32 = DrawLayer::STRIKE_MARK as f32 - 0.5;
 /// How far over its casing the light line sits.
 const LINE_OVER_CASING_Z: f32 = 0.0005;
 
-const CASING_COLOR: Color = Color::srgb_u8(0x0a, 0x11, 0x28);
+const CASING_COLOR: Color = Color::srgb_u8(0x0c, 0x0a, 0x12);
 const LINE_COLOR: Color = Color::WHITE;
 
 /// How far off a grid line an edge may be and still be taken as on it.

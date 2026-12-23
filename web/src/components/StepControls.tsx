@@ -112,7 +112,7 @@ function SpeedKey({ playback, size }: { playback: PlaybackModel; size: "foot" | 
       label={`${playback.speed}×`}
       onClick={() => playback.onSpeed(next)}
       tooltip="Speed"
-      variant="on-ink"
+      variant="secondary"
       // As tall as the step keys beside it; on a phone, as a finger needs.
       xstyle={[styles.speedKey, size === "foot" ? styles.speedFoot : styles.speedPhone]}
     />
@@ -254,7 +254,7 @@ const StepKey = memo(function StepKey({
         label={label}
         onClick={onPress}
         ref={ref}
-        variant="on-ink"
+        variant="secondary"
         xstyle={[size === "foot" ? styles.footKey : styles.dockKey, isLit && styles.litKey]}
       />
       {tip}
@@ -352,7 +352,7 @@ function LiveKey({ exit, isLive }: { exit: LiveExit; isLive: boolean }) {
         label={name}
         onClick={exit.onExit}
         ref={ref}
-        variant="on-ink"
+        variant="secondary"
         xstyle={[styles.footKey, styles.liveKey, isYourTurn && styles.litKey]}
       >
         <LiveWords isYourTurn={isYourTurn} live="Live" />
@@ -486,7 +486,7 @@ export function PhoneReviewBar({ review }: { review: ReviewModel }) {
       <Button
         label={isYourTurn ? "Your turn: back to live" : "Back to live"}
         onClick={review.exit?.onExit ?? review.onSeekLatest}
-        variant="on-ink"
+        variant="secondary"
         xstyle={[styles.dockWide, isYourTurn && styles.litKey]}
       >
         <LiveWords isYourTurn={isYourTurn} live="Back to live" />

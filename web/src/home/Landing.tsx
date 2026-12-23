@@ -306,7 +306,7 @@ function Replays({ map }: { map: MapCatalogEntry | null }) {
             label="Open a replay"
             size="lg"
             to="/replay"
-            variant="on-ink"
+            variant="secondary"
             xstyle={[styles.phoneWide, styles.bandKey]}
           />
         </Text>
@@ -402,15 +402,14 @@ const styles = stylex.create({
   display: {
     color: awbrnVars.textOnInk,
     fontSize: {
-      default: "96px",
-      [BELOW_RAIL_MEDIA]: "80px",
-      [pageLayout.phoneMedia]: "46px",
+      default: "56px",
+      [BELOW_RAIL_MEDIA]: "50px",
+      [pageLayout.phoneMedia]: "34px",
     },
-    fontWeight: 820,
-    lineHeight: 0.92,
-    fontStretch: "62%",
-    letterSpacing: "-0.01em",
-    wordSpacing: "0.12em",
+    fontWeight: 900,
+    lineHeight: 0.98,
+    fontStretch: "125%",
+    letterSpacing: "-0.025em",
   },
   lede: {
     maxInlineSize: "34ch",
@@ -489,14 +488,13 @@ const styles = stylex.create({
   h2: {
     color: colorVars["--color-text-primary"],
     fontSize: {
-      default: "44px",
-      [pageLayout.phoneMedia]: "34px",
+      default: "30px",
+      [pageLayout.phoneMedia]: "24px",
     },
-    fontWeight: 800,
-    lineHeight: 0.98,
-    fontStretch: "62%",
-    letterSpacing: "-0.005em",
-    wordSpacing: "0.12em",
+    fontWeight: 900,
+    lineHeight: 1.05,
+    fontStretch: "125%",
+    letterSpacing: "-0.025em",
     textWrap: "balance",
   },
   h2OnInk: {
@@ -522,9 +520,8 @@ const styles = stylex.create({
   },
   sheet: {
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.sheet,
-    boxShadow: `0 0 0 1px ${awbrnVars.rule}, ${awbrnVars.shadowSheet}`,
+    boxShadow: `0 0 0 1px ${awbrnVars.rule}`,
   },
   list: {
     marginBlock: 0,
@@ -703,7 +700,6 @@ const styles = stylex.create({
     placeItems: "center",
     paddingBlockEnd: "8px",
     overflow: "hidden",
-    borderRadius: "6px",
     backgroundColor: awbrnVars.ink900,
   },
   featPicture: {
@@ -784,8 +780,8 @@ const styles = stylex.create({
     },
     color: {
       default: colorVars["--color-text-primary"],
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.blue },
-      ":active": awbrnVars.blue,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.mark },
+      ":active": awbrnVars.mark,
     },
     fontSize: textSizeVars["--font-size-base"],
     fontWeight: 650,

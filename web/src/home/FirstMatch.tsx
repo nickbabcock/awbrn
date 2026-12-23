@@ -81,7 +81,7 @@ export function FirstMatch({
         {map ? (
           <CpuCard map={map} />
         ) : (
-          <RouterButton label="New match" size="lg" to="/matches/new" variant="ink" />
+          <RouterButton label="New match" size="lg" to="/matches/new" variant="secondary" />
         )}
       </SheetBody>
       {lobbies.length > 0 ? (

@@ -266,7 +266,7 @@ export function ReplayPage() {
               isIconOnly
               label="Close the replay"
               onClick={closeReplay}
-              variant="ghost-on-ink"
+              variant="ghost"
               xstyle={styles.back}
             />
           }
@@ -456,11 +456,11 @@ const styles = stylex.create({
   title: {
     margin: 0,
     color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text26,
-    fontStretch: "68%",
-    fontWeight: 800,
+    fontSize: awbrnVars.textTitle,
+    fontStretch: "125%",
+    fontWeight: 900,
     lineHeight: 1.05,
-    wordSpacing: "0.1em",
+    letterSpacing: "-0.025em",
   },
   formats: {
     color: awbrnVars.textOnInkSecondary,

@@ -1255,7 +1255,7 @@ function ActiveMatchScreen({
             isConnected ? (
               // The board is already back where it was before the order; OK
               // gives the row back to it.
-              <Button label="OK" onClick={onDismissMatchError} variant="on-ink" />
+              <Button label="OK" onClick={onDismissMatchError} variant="secondary" />
             ) : (
               <ReconnectKey onPress={reconnect} />
             )
@@ -1275,7 +1275,7 @@ function ActiveMatchScreen({
                 // already; OK only puts the notice away.
                 label={isReviewing ? "Back to live" : "OK"}
                 onClick={onReturnToLive}
-                variant="on-ink"
+                variant="secondary"
               />
             )
           }

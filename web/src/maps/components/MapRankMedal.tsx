@@ -60,7 +60,7 @@ const styles = stylex.create({
 const tones = stylex.create({
   S: { backgroundColor: awbrnVars.gold, color: awbrnVars.ink950 },
   A: { backgroundColor: awbrnVars.ink900 },
-  B: { backgroundColor: awbrnVars.blue },
+  B: { backgroundColor: awbrnVars.mark },
   // C is slate: the tertiary ink, which holds white at better than 4.5:1.
   C: { backgroundColor: awbrnVars.textTertiary },
 });

@@ -229,7 +229,7 @@ function RankBench({
           isDisabled={!isChanged}
           isLoading={mutation.isPending}
           label="Set rank"
-          variant="ink"
+          variant="secondary"
         />
       </Stack>
     </Stack>
@@ -352,7 +352,7 @@ function TagBench({
           isDisabled={!isChanged}
           isLoading={mutation.isPending}
           label="Save tags"
-          variant="ink"
+          variant="secondary"
         />
       </Stack>
     </Stack>

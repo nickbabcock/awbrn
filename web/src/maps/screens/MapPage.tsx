@@ -70,7 +70,7 @@ export function MapPage({ mapId }: { mapId: string }) {
           <Stack xstyle={[styles.grid, styles.columns(columnsFor(map))]}>
             <Stack direction="horizontal" xstyle={styles.head}>
               <Stack gap={2} xstyle={styles.titleBlock}>
-                <Heading level={1} maxLines={1} xstyle={styles.title}>
+                <Heading level={1} maxLines={2}>
                   {map.name}
                 </Heading>
                 <Text
@@ -247,8 +247,8 @@ const styles = stylex.create({
     gridTemplateColumns: columns,
   }),
   // The title block takes the row and the pennant is pinned to its end, so
-  // a short title leaves the space before the pennant and a long one ends in
-  // an ellipsis instead of pushing the pennant along. An unranked map's title
+  // a short title leaves the space before the pennant and a long one wraps
+  // instead of pushing the pennant along. An unranked map's title
   // keeps the whole row.
   head: {
     gridArea: "head",
@@ -264,11 +264,6 @@ const styles = stylex.create({
     flexShrink: 1,
     flexBasis: 0,
     minInlineSize: 0,
-  },
-  // The theme balances headings (`text-wrap: balance`), which wraps them
-  // again; the title holds one line and ends in an ellipsis.
-  title: {
-    whiteSpace: "nowrap",
   },
   medal: {
     marginInlineStart: "auto",

@@ -3,73 +3,55 @@ import { neutralTheme } from "@astryxdesign/theme-neutral";
 import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
 
 /*
- * The theme is light only; the app pins <Theme mode="light">. The ink table of
- * the match screens is a surface inside the light theme, not a dark mode.
+ * Front Line: ink and white, and every other color is an army's. The theme is
+ * dark only; the app pins <Theme mode="dark">.
  *
- * Red fills at most one control per viewport, so the accent token is ink
- * (switches, checks, the chosen tab) and only the primary button wears red.
+ * White fills at most one control per viewport, the next press (the primary
+ * button). What is chosen, focused or a link is white too, but small.
  */
 
 const ink = {
-  950: "#0a1128",
-  900: "#101b3a",
-  850: "#15234a",
-  800: "#1b2c5a",
-  700: "#283d78",
-  600: "#3b5299",
-  300: "#9eacd6",
-  200: "#c9d2ef",
-  100: "#e4e9f8",
+  950: "#0c0a12",
+  900: "#131118",
+  850: "#1f1c26",
+  800: "#2c2934",
+  700: "#3b3646",
+  600: "#8f8b98",
+  300: "#bdb9c6",
+  200: "#d5d2dc",
+  100: "#f1eff5",
 } as const;
 
+const WHITE = "#ffffff";
+
 const paper = {
-  ground: "#e6edf7",
-  well: "#d9e3f1",
-  sheet: "#fbfcff",
-  rule: "#c7d2e5",
-  ruleStrong: "#8f9dbf",
+  ground: ink[900],
+  well: ink[800],
+  sheet: ink[850],
+  rule: ink[700],
+  ruleStrong: ink[600],
 } as const;
 
 const text = {
-  primary: "#101b3a",
-  secondary: "#43507a",
-  tertiary: "#5d6a92",
-  onInk: "#f3f5fc",
-  onInkSecondary: "#a9b6de",
-  onInkStrong: "#ffffff",
-} as const;
-
-const airmail = {
-  red: "#d42a3c",
-  redWash: "#fbe3e6",
-  blue: "#2747b0",
-  blueOnInk: "#9db2ff",
-  violet: "#5a43b5",
-  violetOnInk: "#b9abff",
-  /** The open season's wash on the bunting: Airmail Blue, faint. */
-  blueWash: "#e8edfa",
+  primary: WHITE,
+  secondary: "#cdc8d6",
+  tertiary: "#aaa6b4",
 } as const;
 
 const status = {
-  ok: "#17784b",
-  okOnInk: "#63d59f",
-  okWash: "#d8f1e4",
-  warn: "#9a6400",
-  warnFill: "#f4b73a",
-  warnWash: "#fdecc8",
-  danger: "#b3192e",
-  dangerWash: "#fdecee",
+  ok: "#63d59f",
+  okWash: "#1c3a2d",
+  warn: "#f4b73a",
+  warnWash: "#40321a",
+  danger: "#ff9a94",
+  dangerWash: "#4a2226",
   gold: "#f6c544",
   goldDim: "rgba(246, 197, 68, 0.22)",
-  goldOnPaper: "#e2a400",
-  goldTrackOnPaper: "#d6deec",
+  violet: "#b9abff",
 } as const;
 
 const FONT_UI = "Archivo Variable";
 const FONT_UI_FALLBACKS = "Archivo, ui-sans-serif, system-ui, sans-serif";
-const FONT_FIGURE = "Martian Mono Variable";
-const FONT_FIGURE_FALLBACKS = "'Martian Mono', ui-monospace, monospace";
-
 /**
  * Hover and selection step in two visible frames: halfway at once, then there.
  * `jump-none` would hold the old state for the first frame and only delay a
@@ -77,15 +59,10 @@ const FONT_FIGURE_FALLBACKS = "'Martian Mono', ui-monospace, monospace";
  */
 const STEP = "steps(2, jump-start)";
 
-const SCRIM = {
-  dialog: "rgba(6, 10, 26, 0.35)",
-  sheet: "rgba(6, 10, 26, 0.45)",
-} as const;
+const SCRIM = "rgba(12, 10, 18, 0.72)";
 
-const SHADOW_SHEET = "0 1px 2px rgba(16, 27, 58, 0.06), 0 6px 16px -10px rgba(16, 27, 58, 0.28)";
-const SHADOW_OWED = "0 1px 2px rgba(16, 27, 58, 0.08), 0 14px 32px -14px rgba(16, 27, 58, 0.42)";
-const SHADOW_FLOAT = "0 2px 6px rgba(6, 10, 26, 0.22), 0 22px 48px -16px rgba(6, 10, 26, 0.55)";
-const SHADOW_FLOAT_UP = "0 -12px 40px -12px rgba(6, 10, 26, 0.6)";
+/** What floats over the page is edged in white; nothing casts a shadow. */
+const FLOAT_EDGE = `0 0 0 2px ${WHITE}`;
 /** The shadow a board casts, without its line. */
 const SHADOW_BOARD_DROP = "0 24px 60px -20px rgba(0, 0, 0, 0.8)";
 const SHADOW_BOARD = `0 0 0 ${BOARD_LINE_PX}px ${ink[700]}, ${SHADOW_BOARD_DROP}`;
@@ -95,47 +72,47 @@ const SHADOW_BOARD = `0 0 0 ${BOARD_LINE_PX}px ${ink[700]}, ${SHADOW_BOARD_DROP}
  */
 const SHADOW_BOARD_PICTURE = "drop-shadow(0 24px 40px rgba(0, 0, 0, 0.65))";
 const HATCH_WELL =
-  "repeating-linear-gradient(-45deg, transparent 0 6px, rgba(16, 27, 58, 0.07) 6px 12px)";
+  "repeating-linear-gradient(-45deg, transparent 0 6px, rgba(255, 255, 255, 0.06) 6px 12px)";
 
-const STAMP_WHITE = "#ffffff";
-const INK_HAIRLINE = "rgba(16, 27, 58, 0.14)";
+const STAMP_WHITE = WHITE;
+const INK_HAIRLINE = "rgba(19, 17, 24, 0.14)";
 const WELL_HAIRLINE = "rgba(255, 255, 255, 0.06)";
-const SHADOW_PENNANT = "drop-shadow(0 2px 2px rgba(6, 10, 26, 0.45))";
-/** Lighter than a pennant's: a bunting flag hangs flat against the sheet. */
-const SHADOW_FLAG = "drop-shadow(0 1px 1.5px rgba(10, 17, 40, 0.28))";
-const SHADOW_SLOT = "0 10px 24px -16px rgba(16, 27, 58, 0.45)";
-const SHADOW_DOCK = "0 -12px 24px -16px rgba(16, 27, 58, 0.5)";
 
-const AIRMAIL_BAND = `repeating-linear-gradient(-45deg, ${airmail.red} 0 10px, ${STAMP_WHITE} 10px 15px, ${airmail.blue} 15px 25px, ${STAMP_WHITE} 25px 30px)`;
+/** Corners cut one square pixel deep, like the board's art. */
+const NOTCH =
+  "polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px))";
 
-const capsLabel = {
+const smallHeading = {
   fontFamily: "var(--font-family-body)",
-  fontSize: "var(--text-12-size)",
-  fontWeight: "650",
-  fontStretch: "85%",
-  letterSpacing: "0.06em",
-  wordSpacing: "0.1em",
+  fontSize: "var(--text-13-size)",
+  fontWeight: "750",
   lineHeight: "1.2",
-  textTransform: "uppercase",
   color: "var(--color-text-secondary)",
 } as const;
 
+/** Words are set wide, figures narrow, in the one family. */
+const wideHeading = {
+  fontStretch: "125%",
+  letterSpacing: "-0.025em",
+  textWrap: "balance",
+} as const;
+
 const field = {
-  backgroundColor: "#ffffff",
+  backgroundColor: ink[950],
   borderColor: paper.ruleStrong,
   borderStyle: "solid",
-  borderWidth: "1px",
+  borderWidth: "2px",
   borderRadius: "var(--radius-element)",
   boxShadow: "none",
 } as const;
 
 const sheet = {
   backgroundColor: paper.sheet,
-  borderColor: paper.rule,
+  borderColor: "transparent",
   borderStyle: "solid",
   borderWidth: "1px",
   borderRadius: "var(--radius-container)",
-  boxShadow: SHADOW_SHEET,
+  boxShadow: "none",
 } as const;
 
 const stepped = {
@@ -144,159 +121,46 @@ const stepped = {
 } as const;
 
 /**
- * Army colors, from AWBW's own faction palette. `wash` tints a whole card,
+ * Army colors, from AWBW's own faction palette. `wash` grounds a whole card,
  * plate or ledger row, `soft` fills a chip, `field` is the stamp's ground
- * behind the commander, and `text` stays legible on `soft`.
+ * behind the commander, and `text` stays legible on `soft` and `wash`.
  */
+const factionColors = (accent: string) => ({
+  accent,
+  wash: `color-mix(in oklab, ${accent} 30%, ${ink[950]})`,
+  soft: `color-mix(in oklab, ${accent} 42%, ${ink[950]})`,
+  field: `color-mix(in oklab, ${accent} 45%, ${WHITE})`,
+  text: `color-mix(in oklab, ${accent} 34%, ${WHITE})`,
+});
+
 const factionPalette = {
-  os: {
-    accent: "#ff4f4e",
-    soft: "#ff4f4e33",
-    text: "#8a1420",
-    wash: "#ff4f4e26",
-    field: "#ffb3ad",
-  },
-  bm: {
-    accent: "#708cfe",
-    soft: "#708cfe38",
-    text: "#1c3aa8",
-    wash: "#708cfe2b",
-    field: "#b9c7ff",
-  },
-  ge: {
-    accent: "#61d05a",
-    soft: "#61d05a3d",
-    text: "#1d6b16",
-    wash: "#61d05a2b",
-    field: "#b4ecaf",
-  },
-  yc: {
-    accent: "#f0d204",
-    soft: "#f0d20447",
-    text: "#6b5f00",
-    wash: "#f0d2042e",
-    field: "#f8eb8e",
-  },
-  bh: {
-    accent: "#74598a",
-    soft: "#74598a33",
-    text: "#4a3160",
-    wash: "#74598a26",
-    field: "#c6b4d4",
-  },
-  rf: {
-    accent: "#c27184",
-    soft: "#c2718438",
-    text: "#8d1c33",
-    wash: "#c271842b",
-    field: "#e6bcc6",
-  },
-  gs: {
-    accent: "#979797",
-    soft: "#97979738",
-    text: "#4d4d4d",
-    wash: "#9797972b",
-    field: "#d3d3d3",
-  },
-  bd: {
-    accent: "#ad7e5f",
-    soft: "#ad7e5f38",
-    text: "#6d3a18",
-    wash: "#ad7e5f2b",
-    field: "#dcc4b3",
-  },
-  ab: {
-    accent: "#fec078",
-    soft: "#fca33947",
-    text: "#7a4405",
-    wash: "#fca3392e",
-    field: "#ffdcb1",
-  },
-  js: {
-    accent: "#c4d7b4",
-    soft: "#a9c48f47",
-    text: "#4a5c38",
-    wash: "#a9c48f2e",
-    field: "#dce9d1",
-  },
-  ci: {
-    accent: "#2342ba",
-    soft: "#2342ba33",
-    text: "#152a7d",
-    wash: "#2342ba26",
-    field: "#a9b6e6",
-  },
-  pc: {
-    accent: "#ff99cc",
-    soft: "#ff99cc47",
-    text: "#98134f",
-    wash: "#ff99cc2e",
-    field: "#ffc2df",
-  },
-  tg: {
-    accent: "#6cd9d0",
-    soft: "#6cd9d047",
-    text: "#106b64",
-    wash: "#6cd9d02e",
-    field: "#a8ece6",
-  },
-  pl: {
-    accent: "#a447d3",
-    soft: "#a447d333",
-    text: "#5f1487",
-    wash: "#a447d326",
-    field: "#d8b2ec",
-  },
-  ar: {
-    accent: "#7a9d11",
-    soft: "#7a9d1140",
-    text: "#42550a",
-    wash: "#7a9d1129",
-    field: "#c6d79a",
-  },
-  wn: {
-    accent: "#d4bf9f",
-    soft: "#d4bf9f4d",
-    text: "#6b5334",
-    wash: "#d4bf9f33",
-    field: "#ebdfcd",
-  },
-  aa: {
-    accent: "#84dfe8",
-    soft: "#84dfe84d",
-    text: "#0d5f74",
-    wash: "#84dfe833",
-    field: "#c0eff4",
-  },
-  ne: {
-    accent: "#6e6060",
-    soft: "#6e606038",
-    text: "#3a3030",
-    wash: "#6e60602b",
-    field: "#c3bbbb",
-  },
-  sc: {
-    accent: "#8cacbc",
-    soft: "#8cacbc4d",
-    text: "#2f5468",
-    wash: "#8cacbc33",
-    field: "#c9d8e0",
-  },
-  uw: {
-    accent: "#d47700",
-    soft: "#d4770040",
-    text: "#7a4400",
-    wash: "#d4770029",
-    field: "#efc48c",
-  },
+  os: factionColors("#ff4f4e"),
+  bm: factionColors("#708cfe"),
+  ge: factionColors("#61d05a"),
+  yc: factionColors("#f0d204"),
+  bh: factionColors("#74598a"),
+  rf: factionColors("#c27184"),
+  gs: factionColors("#979797"),
+  bd: factionColors("#ad7e5f"),
+  ab: factionColors("#fec078"),
+  js: factionColors("#c4d7b4"),
+  ci: factionColors("#2342ba"),
+  pc: factionColors("#ff99cc"),
+  tg: factionColors("#6cd9d0"),
+  pl: factionColors("#a447d3"),
+  ar: factionColors("#7a9d11"),
+  wn: factionColors("#d4bf9f"),
+  aa: factionColors("#84dfe8"),
+  ne: factionColors("#6e6060"),
+  sc: factionColors("#8cacbc"),
+  uw: factionColors("#d47700"),
 } as const;
 
 const factionCardVariants = Object.fromEntries(
   Object.entries(factionPalette).map(([code, colors]) => [
     `variant:faction-${code}`,
     {
-      backgroundColor: `color-mix(in srgb, ${colors.wash}, ${paper.sheet})`,
-      borderColor: paper.rule,
+      backgroundColor: colors.wash,
     },
   ]),
 );
@@ -320,7 +184,7 @@ const factionTokenVariants = Object.fromEntries(
 );
 
 /** Custom properties Astryx has no name for; StyleX reads them through `awbrnVars`. */
-const airmailTokens: Record<string, string> = {
+const frontLineTokens: Record<string, string> = {
   "--color-ink-950": ink[950],
   "--color-ink-900": ink[900],
   "--color-ink-850": ink[850],
@@ -336,39 +200,23 @@ const airmailTokens: Record<string, string> = {
   "--color-rule": paper.rule,
   "--color-rule-strong": paper.ruleStrong,
   "--color-text-tertiary": text.tertiary,
-  "--color-text-on-ink": text.onInk,
-  "--color-text-on-ink-secondary": text.onInkSecondary,
-  "--color-text-on-ink-strong": text.onInkStrong,
-  "--color-airmail-red": airmail.red,
-  "--color-airmail-red-wash": airmail.redWash,
-  "--color-airmail-blue": airmail.blue,
-  "--color-airmail-blue-on-ink": airmail.blueOnInk,
-  "--color-airmail-blue-wash": airmail.blueWash,
-  "--color-stamp-violet": airmail.violet,
-  "--color-stamp-violet-on-ink": airmail.violetOnInk,
+  "--color-text-on-ink": ink[100],
+  "--color-text-on-ink-secondary": text.secondary,
+  "--color-text-on-ink-strong": WHITE,
+  "--color-stamp-violet": status.violet,
   "--color-ok": status.ok,
-  "--color-ok-on-ink": status.okOnInk,
   "--color-warn": status.warn,
-  "--color-warn-fill": status.warnFill,
   "--color-danger": status.danger,
   "--color-power-gold": status.gold,
   "--color-power-gold-dim": status.goldDim,
-  "--color-power-gold-on-paper": status.goldOnPaper,
-  "--color-power-gold-track-on-paper": status.goldTrackOnPaper,
-  "--airmail-band": AIRMAIL_BAND,
-  "--shadow-sheet": SHADOW_SHEET,
   "--shadow-board": SHADOW_BOARD,
   "--shadow-board-picture": SHADOW_BOARD_PICTURE,
   "--hatch-well": HATCH_WELL,
   "--color-stamp-white": STAMP_WHITE,
   "--color-ink-hairline": INK_HAIRLINE,
   "--color-well-hairline": WELL_HAIRLINE,
-  "--shadow-pennant": SHADOW_PENNANT,
-  "--shadow-flag": SHADOW_FLAG,
-  "--shadow-slot": SHADOW_SLOT,
-  "--shadow-dock": SHADOW_DOCK,
   "--shadow-stamp":
-    "drop-shadow(0 0 0.75px rgba(10, 17, 40, 0.55)) drop-shadow(0 1px 1.5px rgba(10, 17, 40, 0.3))",
+    "drop-shadow(0 0 0.75px rgba(12, 10, 18, 0.55)) drop-shadow(0 1px 1.5px rgba(12, 10, 18, 0.3))",
   "--ease-step": STEP,
   // Astryx eases what leaves on its own curve; here it steps like the rest.
   "--ease-exit": STEP,
@@ -392,42 +240,42 @@ const airmailTokens: Record<string, string> = {
   "--text-15-5-size": "15.5px",
   "--text-16-size": "16px",
   "--text-17-size": "17px",
-  "--text-26-size": "26px",
+  "--text-title-size": "20px",
   "--size-current-mark": "3px",
   "--size-sheet-head": "56px",
 };
 
 /** Width comes from `font-stretch` on the heading component. */
 const TYPE_TOKENS = {
-  "--text-heading-1-size": "52px",
-  "--text-heading-1-weight": "820",
-  "--text-heading-1-leading": "0.96",
-  "--text-heading-2-size": "26px",
-  "--text-heading-2-weight": "800",
-  "--text-heading-2-leading": "1.05",
+  "--text-heading-1-size": "40px",
+  "--text-heading-1-weight": "900",
+  "--text-heading-1-leading": "1",
+  "--text-heading-2-size": "20px",
+  "--text-heading-2-weight": "900",
+  "--text-heading-2-leading": "1.1",
   "--text-heading-3-size": "17px",
   "--text-heading-3-weight": "700",
   "--text-heading-3-leading": "1.25",
   "--text-heading-4-size": "15px",
   "--text-heading-4-weight": "700",
   "--text-heading-4-leading": "1.3",
-  "--text-heading-5-size": "12px",
-  "--text-heading-5-weight": "650",
+  "--text-heading-5-size": "13px",
+  "--text-heading-5-weight": "750",
   "--text-heading-5-leading": "1.2",
-  "--text-heading-6-size": "12px",
-  "--text-heading-6-weight": "650",
+  "--text-heading-6-size": "13px",
+  "--text-heading-6-weight": "750",
   "--text-heading-6-leading": "1.2",
-  "--text-display-1-size": "52px",
-  "--text-display-1-weight": "820",
-  "--text-display-1-leading": "0.96",
-  "--text-display-2-size": "38px",
-  "--text-display-2-weight": "820",
+  "--text-display-1-size": "40px",
+  "--text-display-1-weight": "900",
+  "--text-display-1-leading": "1",
+  "--text-display-2-size": "30px",
+  "--text-display-2-weight": "900",
   "--text-display-2-leading": "1",
-  "--text-display-3-size": "26px",
-  "--text-display-3-weight": "800",
-  "--text-display-3-leading": "1.05",
+  "--text-display-3-size": "20px",
+  "--text-display-3-weight": "900",
+  "--text-display-3-leading": "1.1",
   "--text-body-size": "15px",
-  "--text-body-weight": "400",
+  "--text-body-weight": "450",
   "--text-body-leading": "1.5",
   "--text-large-size": "17px",
   "--text-large-weight": "500",
@@ -438,17 +286,17 @@ const TYPE_TOKENS = {
   "--text-supporting-size": "13px",
   "--text-supporting-weight": "400",
   "--text-supporting-leading": "1.4",
-  "--text-code-size": "12.5px",
-  "--text-code-weight": "500",
+  "--text-code-size": "13.5px",
+  "--text-code-weight": "650",
   "--text-code-leading": "1.3",
 } as const;
 
 const PHONE_TYPE_TOKENS = {
-  "--text-heading-1-size": "38px",
-  "--text-heading-2-size": "22px",
-  "--text-display-1-size": "38px",
-  "--text-display-2-size": "30px",
-  "--text-display-3-size": "22px",
+  "--text-heading-1-size": "28px",
+  "--text-heading-2-size": "18px",
+  "--text-display-1-size": "28px",
+  "--text-display-2-size": "24px",
+  "--text-display-3-size": "18px",
 } as const;
 
 const ELEMENT_SIZES = {
@@ -484,8 +332,8 @@ export const awbrnTheme = defineTheme({
       weight: "bold",
     },
     code: {
-      family: FONT_FIGURE,
-      fallbacks: FONT_FIGURE_FALLBACKS,
+      family: FONT_UI,
+      fallbacks: FONT_UI_FALLBACKS,
     },
   },
 
@@ -494,7 +342,7 @@ export const awbrnTheme = defineTheme({
     widthBreakpoints: { sm: 640, md: 721, lg: 1024, xl: 1181, "2xl": 1536 },
     rules: [
       // The inherited touch rule rewrites the whole type scale for a touch
-      // screen. Airmail keeps one scale, so this restores it on every coarse
+      // screen. Front Line keeps one scale, so this restores it on every coarse
       // pointer, and gives every target its 44px.
       {
         when: { pointer: "coarse" },
@@ -502,7 +350,7 @@ export const awbrnTheme = defineTheme({
       },
       {
         when: { width: { below: "md" } },
-        value: { tokens: { ...PHONE_TYPE_TOKENS, "--color-overlay": SCRIM.sheet } },
+        value: { tokens: PHONE_TYPE_TOKENS },
       },
     ],
   },
@@ -523,118 +371,76 @@ export const awbrnTheme = defineTheme({
     "--color-background-card": paper.sheet,
     "--color-background-popover": paper.sheet,
     "--color-background-muted": paper.well,
-    "--color-background-inverted": ink[900],
+    "--color-background-inverted": WHITE,
 
     // -- Accent -------------------------------------------------------------
-    "--color-accent": ink[900],
-    "--color-accent-muted": ink[100],
-    "--color-on-accent": "#ffffff",
-    "--focus-outline-color": airmail.blue,
+    "--color-accent": WHITE,
+    "--color-accent-muted": ink[700],
+    "--color-on-accent": ink[900],
+    "--focus-outline-color": WHITE,
     "--focus-outline-offset": "2px",
 
-    "--color-neutral": "rgba(16, 27, 58, 0.08)",
-    "--color-overlay": SCRIM.dialog,
-    "--color-overlay-hover": "rgba(16, 27, 58, 0.06)",
-    "--color-overlay-pressed": "rgba(16, 27, 58, 0.12)",
-    "--color-tint-hover": ink[900],
+    "--color-neutral": "rgba(255, 255, 255, 0.1)",
+    "--color-overlay": SCRIM,
+    "--color-overlay-hover": "rgba(255, 255, 255, 0.08)",
+    "--color-overlay-pressed": "rgba(255, 255, 255, 0.16)",
+    "--color-tint-hover": WHITE,
 
     // -- Text ---------------------------------------------------------------
     "--color-text-primary": text.primary,
     "--color-text-secondary": text.secondary,
     "--color-text-disabled": text.tertiary,
-    "--color-text-accent": airmail.blue,
+    "--color-text-accent": WHITE,
     "--color-icon-primary": text.primary,
     "--color-icon-secondary": text.secondary,
     "--color-icon-disabled": paper.ruleStrong,
-    "--color-icon-accent": airmail.blue,
-    "--color-on-dark": text.onInk,
-    "--color-on-light": text.primary,
+    "--color-icon-accent": WHITE,
+    "--color-on-dark": WHITE,
+    "--color-on-light": ink[900],
 
     // -- Rules ----------------------------------------------------------------
     "--color-border": paper.rule,
     "--color-border-emphasized": paper.ruleStrong,
-    "--color-shadow": "rgba(16, 27, 58, 0.28)",
+    "--color-shadow": "rgba(12, 10, 18, 0.6)",
     "--color-skeleton": paper.well,
-    "--color-track": paper.rule,
+    "--color-track": paper.ruleStrong,
 
     // -- Status ---------------------------------------------------------------
     "--color-success": status.ok,
     "--color-success-muted": status.okWash,
-    "--color-on-success": "#ffffff",
+    "--color-on-success": ink[900],
     "--color-error": status.danger,
     "--color-error-muted": status.dangerWash,
-    "--color-on-error": "#ffffff",
-    "--color-background-error-inverted": "#6d0f1c",
+    "--color-on-error": ink[900],
+    "--color-background-error-inverted": status.dangerWash,
     "--color-warning": status.warn,
     "--color-warning-muted": status.warnWash,
-    "--color-on-warning": "#ffffff",
-    "--color-info": airmail.blue,
-    "--color-info-muted": ink[100],
-
-    // -- Named color families, retuned to the armies ---------------------------
-    "--color-background-red": "#ff4f4e2b",
-    "--color-border-red": "#e3392f",
-    "--color-icon-red": "#c51f28",
-    "--color-text-red": "#7a1018",
-    "--color-background-blue": "#466efe26",
-    "--color-border-blue": "#466efe",
-    "--color-icon-blue": "#2449d2",
-    "--color-text-blue": "#18308c",
-    "--color-background-green": "#3dc22d2b",
-    "--color-border-green": "#2fa522",
-    "--color-icon-green": "#25861a",
-    "--color-text-green": "#185710",
-    "--color-background-yellow": "#f0d20440",
-    "--color-border-yellow": "#b99f00",
-    "--color-icon-yellow": "#8f7c00",
-    "--color-text-yellow": "#504800",
-    "--color-background-orange": "#fca3392b",
-    "--color-border-orange": "#d4770b",
-    "--color-icon-orange": "#a85b00",
-    "--color-text-orange": "#6b3403",
-    "--color-background-purple": "#a447d32b",
-    "--color-border-purple": "#8b34b8",
-    "--color-icon-purple": "#6f1a9b",
-    "--color-text-purple": "#3d294c",
-    "--color-background-teal": "#6cd9d038",
-    "--color-border-teal": "#16a79c",
-    "--color-icon-teal": "#0e7f77",
-    "--color-text-teal": "#08403c",
-    "--color-background-cyan": "#84dfe838",
-    "--color-border-cyan": "#1f9bc4",
-    "--color-icon-cyan": "#0e7595",
-    "--color-text-cyan": "#06414f",
-    "--color-background-pink": "#ff99cc38",
-    "--color-border-pink": "#e2559a",
-    "--color-icon-pink": "#b92e73",
-    "--color-text-pink": "#6b0f3e",
-    "--color-background-gray": paper.well,
-    "--color-border-gray": paper.ruleStrong,
-    "--color-icon-gray": text.secondary,
-    "--color-text-gray": text.secondary,
+    "--color-on-warning": ink[900],
+    "--color-info": WHITE,
+    "--color-info-muted": ink[800],
 
     ...TYPE_TOKENS,
     ...ELEMENT_SIZES,
 
     // -- Shapes -------------------------------------------------------------------
     "--border-width": "1px",
-    "--radius-inner": "4px",
-    "--radius-element": "6px",
-    "--radius-container": "10px",
-    "--radius-page": "10px",
-    "--radius-chat": "10px",
+    "--radius-inner": "0px",
+    "--radius-element": "0px",
+    "--radius-container": "0px",
+    "--radius-page": "0px",
+    "--radius-chat": "0px",
 
     // -- Depth --------------------------------------------------------------------
-    "--shadow-low": SHADOW_SHEET,
-    "--shadow-med": SHADOW_OWED,
-    "--shadow-high": SHADOW_FLOAT,
-    "--shadow-inset-hover": `inset 0 0 0 1px ${ink[900]}`,
-    "--shadow-inset-selected": `inset 0 0 0 1px ${ink[900]}`,
-    "--shadow-inset-success": "inset 0 0 0 1px rgba(23, 120, 75, 0.5)",
-    "--shadow-inset-warning": "inset 0 0 0 1px rgba(154, 100, 0, 0.5)",
-    "--shadow-inset-error": "inset 0 0 0 1px rgba(179, 25, 46, 0.5)",
+    "--shadow-low": "none",
+    "--shadow-med": "none",
+    "--shadow-high": FLOAT_EDGE,
+    "--shadow-inset-hover": `inset 0 0 0 1px ${WHITE}`,
+    "--shadow-inset-selected": `inset 0 0 0 1px ${WHITE}`,
+    "--shadow-inset-success": "inset 0 0 0 1px rgba(99, 213, 159, 0.5)",
+    "--shadow-inset-warning": "inset 0 0 0 1px rgba(244, 183, 58, 0.5)",
+    "--shadow-inset-error": "inset 0 0 0 1px rgba(255, 154, 148, 0.5)",
 
-    ...airmailTokens,
+    ...frontLineTokens,
     ...factionTokens,
   },
 
@@ -658,11 +464,11 @@ export const awbrnTheme = defineTheme({
       base: {
         ...stepped,
         borderStyle: "solid",
-        borderWidth: "1px",
+        borderWidth: "2px",
         borderRadius: "var(--radius-element)",
         boxShadow: "none",
         fontFamily: "var(--font-family-body)",
-        fontWeight: "650",
+        fontWeight: "750",
         letterSpacing: "normal",
         textTransform: "none",
         "--button-focus-offset": "2px",
@@ -670,16 +476,24 @@ export const awbrnTheme = defineTheme({
       "size:sm": { fontSize: "var(--text-13-5-size)" },
       "size:md": { fontSize: "var(--text-14-5-size)" },
       "size:lg": { fontSize: "var(--text-16-size)" },
+      // The next press: solid white on a lip that a press pushes flat. The
+      // cut corners clip an outer focus ring, so this one is ink, inside.
       "variant:primary": {
-        backgroundColor: airmail.red,
-        borderColor: airmail.red,
-        color: "#ffffff",
-        boxShadow: "0 1px 0 rgba(0, 0, 0, 0.15), 0 6px 14px -8px rgba(180, 20, 40, 0.7)",
+        backgroundColor: WHITE,
+        borderStyle: "none",
+        color: ink[900],
+        boxShadow: `inset 0 -5px 0 ${ink[300]}`,
+        clipPath: NOTCH,
+        fontWeight: "850",
+        fontStretch: "112%",
+        "--button-focus-offset": "-9px",
+        "--focus-outline-color": ink[900],
+        ":active": { boxShadow: "none" },
       },
       "variant:secondary": {
-        backgroundColor: paper.sheet,
-        borderColor: paper.ruleStrong,
-        color: text.primary,
+        backgroundColor: "transparent",
+        borderColor: WHITE,
+        color: WHITE,
       },
       "variant:ghost": {
         backgroundColor: "transparent",
@@ -687,24 +501,9 @@ export const awbrnTheme = defineTheme({
         color: text.secondary,
       },
       "variant:destructive": {
-        backgroundColor: paper.sheet,
-        borderColor: `color-mix(in oklab, ${status.danger} 45%, white)`,
-        color: status.danger,
-      },
-      "variant:ink": {
-        backgroundColor: ink[900],
-        borderColor: ink[900],
-        color: "#ffffff",
-      },
-      "variant:on-ink": {
-        backgroundColor: ink[850],
-        borderColor: ink[700],
-        color: text.onInk,
-      },
-      "variant:ghost-on-ink": {
         backgroundColor: "transparent",
-        borderColor: "transparent",
-        color: text.onInkSecondary,
+        borderColor: status.danger,
+        color: status.danger,
       },
     },
 
@@ -735,31 +534,24 @@ export const awbrnTheme = defineTheme({
         borderColor: "transparent",
         boxShadow: "none",
       },
-      "variant:owed": {
-        boxShadow: SHADOW_OWED,
-      },
       "variant:ink": {
         backgroundColor: ink[900],
-        borderColor: ink[800],
-        boxShadow: "none",
-        color: text.onInk,
       },
       ...factionCardVariants,
     },
     "selectable-card": {
       base: {
         ...stepped,
-        backgroundColor: "#ffffff",
+        backgroundColor: "transparent",
         borderColor: paper.ruleStrong,
         borderStyle: "solid",
-        borderWidth: "1px",
+        borderWidth: "2px",
         borderRadius: "var(--radius-element)",
         boxShadow: "none",
       },
       "selected:true": {
-        backgroundColor: ink[100],
-        borderColor: ink[900],
-        boxShadow: `inset 0 0 0 1px ${ink[900]}`,
+        backgroundColor: ink[700],
+        borderColor: WHITE,
       },
     },
     "clickable-card": {
@@ -782,13 +574,13 @@ export const awbrnTheme = defineTheme({
       },
       "status:error": {
         backgroundColor: status.dangerWash,
-        borderColor: "#f2b6bf",
-        color: "#6d0f1c",
+        borderColor: status.danger,
+        color: WHITE,
       },
       "status:success": {
-        backgroundColor: "#e3f4ea",
-        borderColor: "#a9dcc0",
-        color: "#0e4f31",
+        backgroundColor: status.okWash,
+        borderColor: status.ok,
+        color: WHITE,
       },
     },
     dialog: {
@@ -796,33 +588,31 @@ export const awbrnTheme = defineTheme({
         backgroundColor: paper.sheet,
         borderStyle: "none",
         borderRadius: "var(--radius-container)",
-        boxShadow: SHADOW_FLOAT,
+        boxShadow: FLOAT_EDGE,
       },
     },
     "bottom-sheet": {
       base: {
         backgroundColor: paper.sheet,
-        borderTopLeftRadius: "16px",
-        borderTopRightRadius: "16px",
-        boxShadow: SHADOW_FLOAT_UP,
+        borderTopLeftRadius: "0px",
+        borderTopRightRadius: "0px",
+        boxShadow: FLOAT_EDGE,
       },
     },
     popover: {
       base: {
         backgroundColor: paper.sheet,
-        borderColor: "rgba(10, 17, 40, 0.25)",
-        borderStyle: "solid",
-        borderWidth: "1px",
+        borderStyle: "none",
         borderRadius: "var(--radius-container)",
-        boxShadow: SHADOW_FLOAT,
+        boxShadow: FLOAT_EDGE,
       },
     },
     tooltip: {
       base: {
         backgroundColor: ink[900],
-        color: text.onInk,
+        color: WHITE,
         borderRadius: "var(--radius-inner)",
-        boxShadow: SHADOW_FLOAT,
+        boxShadow: FLOAT_EDGE,
       },
     },
     "empty-state": {
@@ -846,31 +636,18 @@ export const awbrnTheme = defineTheme({
 
     // -- Type --------------------------------------------------------------------
     heading: {
-      // The condensed cut, its word space opened back up so "Your move" never
-      // reads "Yourmove".
-      "level:1": {
-        fontStretch: "62%",
-        letterSpacing: "-0.01em",
-        wordSpacing: "0.12em",
-        textWrap: "balance",
-      },
-      "level:2": {
-        fontStretch: "68%",
-        letterSpacing: "-0.005em",
-        wordSpacing: "0.1em",
-        textWrap: "balance",
-      },
+      "level:1": wideHeading,
+      "level:2": wideHeading,
       "level:3": { fontStretch: "100%" },
       "level:4": { fontStretch: "100%" },
-      "level:5": capsLabel,
-      "level:6": capsLabel,
+      "level:5": smallHeading,
+      "level:6": smallHeading,
     },
     text: {
       "color:danger": { color: status.danger },
-      // 4.6:1 on white.
       "color:tertiary": { color: text.tertiary },
-      "color:on-ink": { color: text.onInk },
-      "color:on-ink-secondary": { color: text.onInkSecondary },
+      "color:on-ink": { color: ink[100] },
+      "color:on-ink-secondary": { color: text.secondary },
       "type:supporting": {
         color: "var(--color-text-secondary)",
         letterSpacing: "normal",
@@ -892,7 +669,7 @@ export const awbrnTheme = defineTheme({
         borderRadius: "var(--radius-inner)",
         fontFamily: "var(--font-family-code)",
         fontStretch: "87.5%",
-        fontSize: "var(--text-12-5-size)",
+        fontSize: "var(--text-13-5-size)",
       },
     },
     link: {
@@ -916,15 +693,15 @@ export const awbrnTheme = defineTheme({
       base: { borderBottom: `1px solid ${paper.rule}` },
     },
     "table-header-cell": {
-      base: capsLabel,
+      base: smallHeading,
     },
 
     "toggle-button": {
       base: { ...stepped },
       "isPressed:true": {
-        backgroundColor: ink[900],
-        borderColor: ink[900],
-        color: "#ffffff",
+        backgroundColor: WHITE,
+        borderColor: WHITE,
+        color: ink[900],
         boxShadow: "none",
       },
     },
@@ -933,7 +710,7 @@ export const awbrnTheme = defineTheme({
     badge: {
       base: {
         borderStyle: "none",
-        borderRadius: "999px",
+        borderRadius: "var(--radius-inner)",
         fontFamily: "var(--font-family-body)",
         fontSize: "var(--text-nav-size)",
         fontWeight: "700",
@@ -1014,9 +791,8 @@ export const awbrnTheme = defineTheme({
         textTransform: "none",
       },
       selected: {
-        backgroundColor: "#ffffff",
-        color: text.primary,
-        boxShadow: "0 1px 2px rgba(16, 27, 58, 0.18)",
+        backgroundColor: WHITE,
+        color: ink[900],
       },
     },
     // A one-line field stands 44px on every pointer; buttons keep the 40px
@@ -1054,9 +830,7 @@ export const awbrnTheme = defineTheme({
     },
     "tab-indicator": {
       base: {
-        backgroundColor: ink[900],
-        borderTopLeftRadius: "3px",
-        borderTopRightRadius: "3px",
+        backgroundColor: WHITE,
       },
     },
     "dropdown-menu-item": {

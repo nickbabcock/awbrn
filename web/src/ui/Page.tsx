@@ -174,9 +174,7 @@ const styles = stylex.create({
       insetInline: "10px",
       insetBlockEnd: "-1px",
       blockSize: awbrnVars.currentMark,
-      backgroundColor: awbrnVars.ink900,
-      borderStartStartRadius: awbrnVars.currentMark,
-      borderStartEndRadius: awbrnVars.currentMark,
+      backgroundColor: awbrnVars.mark,
     },
   },
 });

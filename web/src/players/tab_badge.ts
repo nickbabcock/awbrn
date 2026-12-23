@@ -40,8 +40,8 @@ const AIRMAIL_RED = "#d42a3c";
 const AIRMAIL_BLUE = "#2747b0";
 
 /**
- * The brand mark on ink 900: the corner of an airmail envelope, as the top
- * bar draws it. The same picture is `public/favicon.svg`, the tab's icon
+ * The brand mark on ink 900: the corner of an airmail envelope. The
+ * same picture is `public/favicon.svg`, the tab's icon
  * before the page runs, and the push alert's icon.
  */
 export function brandMarkSvg(badge = ""): string {

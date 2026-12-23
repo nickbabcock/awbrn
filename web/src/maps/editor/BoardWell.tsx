@@ -210,7 +210,6 @@ const styles = stylex.create({
     minInlineSize: 0,
     minBlockSize: 0,
     overflow: "hidden",
-    borderRadius: "10px",
     backgroundColor: awbrnVars.ink950,
   },
   bar: {
@@ -275,7 +274,7 @@ const styles = stylex.create({
     backgroundColor: awbrnVars.ink700,
   },
   uneven: {
-    color: awbrnVars.warnFill,
+    color: awbrnVars.warn,
   },
   keycap: {
     [colorVars["--color-neutral"]]: awbrnVars.ink850,

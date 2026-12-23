@@ -3,7 +3,7 @@ import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { AirmailBand } from "#/ui/AirmailBand.tsx";
+import { OwedBand } from "#/ui/OwedBand.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 
@@ -27,7 +27,7 @@ export function TaskDock({
   return (
     <section aria-label={label} {...stylex.props(styles.dock)}>
       <ShellMode mode="task" />
-      {isOwed ? <AirmailBand thickness={5} xstyle={styles.band} /> : null}
+      {isOwed ? <OwedBand thickness={5} xstyle={styles.band} /> : null}
       <HStack xstyle={styles.line}>{line}</HStack>
       <HStack xstyle={styles.keys}>{keys}</HStack>
     </section>
@@ -58,7 +58,6 @@ const styles = stylex.create({
     borderBlockStartColor: awbrnVars.rule,
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: borderVars["--border-width"],
-    boxShadow: awbrnVars.shadowDock,
   },
   band: {
     marginBlockStart: `calc(${spacingVars["--spacing-3"]} * -1)`,

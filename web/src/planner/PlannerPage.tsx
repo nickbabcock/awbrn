@@ -1387,11 +1387,11 @@ const styles = stylex.create({
   },
   emptyTitle: {
     color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text26,
-    fontStretch: "68%",
-    fontWeight: 800,
+    fontSize: awbrnVars.textTitle,
+    fontStretch: "125%",
+    fontWeight: 900,
     lineHeight: 1.05,
-    wordSpacing: "0.1em",
+    letterSpacing: "-0.025em",
   },
   rosterPanel: {
     overflow: "hidden",

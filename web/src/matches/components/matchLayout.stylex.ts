@@ -95,6 +95,6 @@ export const matchType = stylex.defineConsts({
   /** The mover's clock in the strip. */
   clock: "20px",
   /** The phone turn line's title, and the desktop strip's. */
-  lineTitle: "21px",
-  stripTitle: "26px",
+  lineTitle: "15px",
+  stripTitle: "20px",
 });

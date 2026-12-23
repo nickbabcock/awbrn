@@ -1284,7 +1284,6 @@ const docked = stylex.create({
     overflow: "hidden",
     borderRadius: radiusVars["--radius-element"],
     backgroundColor: awbrnVars.sheet,
-    boxShadow: awbrnVars.shadowSheet,
     color: colorVars["--color-text-primary"],
     userSelect: "none",
   },
