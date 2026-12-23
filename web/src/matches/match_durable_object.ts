@@ -1330,8 +1330,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * being lost with the recorded result. The kick is safe to repeat.
    */
   private async resumeRankedMatchmaking(setup: MatchSetup, first: boolean): Promise<void> {
-    const { pool, season } = setup;
-    if (pool == null || season == null) {
+    const { pool } = setup;
+    if (pool == null) {
       return;
     }
     const wakesLeft = first
@@ -1343,8 +1343,8 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
     await this.ctx.storage.put(MATCHMAKER_WAKE_KEY, wakesLeft - 1);
     this.ctx.waitUntil(
-      getMatchmakerStub(this.env.MATCHMAKERS, season, pool)
-        .kick(pool, season)
+      getMatchmakerStub(this.env.MATCHMAKERS, pool)
+        .kick(pool)
         .then(() => this.ctx.storage.delete(MATCHMAKER_WAKE_KEY))
         .catch((error: unknown) => {
           console.error("Failed to resume ranked matchmaking:", error);

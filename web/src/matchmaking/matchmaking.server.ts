@@ -56,20 +56,6 @@ const CONFIRMATION_WINDOW_MS = 24 * 60 * 60 * 1000;
  */
 const REMATCH_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
-/**
- * The ongoing matches in a seek's pool that its player is in, for a query
- * that names the seek `s`. This is the count `loadCandidateWindow` holds
- * against the cap.
- */
-const ONGOING_IN_POOL = `
-  SELECT COUNT(*)
-  FROM match_participants mp
-  JOIN matches m ON m.id = mp.matchId
-  WHERE mp.userId = s.userId
-    AND m.pool = s.pool
-    AND m.phase IN ('pending', 'starting', 'active')
-`;
-
 type SeekColumns = typeof seeks.$inferSelect;
 type RatingColumns = typeof ratings.$inferSelect;
 type PairingColumns = typeof pairings.$inferSelect;
@@ -155,8 +141,7 @@ export async function startSeek(
   // Not a refusal: the row was just written, so its absence is the database's fault.
   if (!row) throw new Error("failed to save ranked seek");
 
-  const season = await activeSeasonNumber(now);
-  if (season !== null) await getMatchmakerStub(env.MATCHMAKERS, season, pool).kick(pool, season);
+  await getMatchmakerStub(env.MATCHMAKERS, pool).kick(pool);
   return { ...row, createdAt: row.createdAt.toISOString() };
 }
 
@@ -195,7 +180,6 @@ export async function updateRankedConfirmation(
       coId: matchParticipants.coId,
       phase: matches.phase,
       pool: matches.pool,
-      season: matches.season,
       bannedCoIds: matches.settings,
     })
     .from(matchParticipants)
@@ -288,13 +272,11 @@ export async function updateRankedConfirmation(
       }
       // The decline is saved by now. A matchmaker that fails to pair the two
       // players again is not a reason to tell the player it failed.
-      if (participant.pool !== null && participant.season !== null) {
-        await getMatchmakerStub(env.MATCHMAKERS, participant.season, participant.pool)
-          .kick(participant.pool, participant.season)
-          .catch((error: unknown) => {
-            console.error("Failed to wake the ranked matchmaker after a decline:", error);
-          });
-      }
+      await getMatchmakerStub(env.MATCHMAKERS, participant.pool)
+        .kick(participant.pool)
+        .catch((error: unknown) => {
+          console.error("Failed to wake the ranked matchmaker after a decline:", error);
+        });
     }
   }
 }
@@ -455,11 +437,6 @@ export async function runMatchmakingPass(
       clock: defaultMatchClock,
     });
 
-    // The guard checks again, at the moment of writing, what the pass read
-    // before it: the season is still the active one, both seeks are the ones it
-    // read, each seeker is still below their cap, and the pair may meet.
-    // Another pass may have written in between, and each player's cap must
-    // hold whatever wrote first.
     const results = await database.batch([
       database
         .prepare(`
@@ -468,29 +445,16 @@ export async function runMatchmakingPass(
             isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
           )
           SELECT ?, ?, 'pending', ?, ?, ?, 2, 1, NULL, ?, ?, ?, ?, ?
-          WHERE (
-            -- The active season, as activeSeasonNumber picks it.
-            SELECT number FROM seasons
-            WHERE startsAt <= ? AND endsAt > ?
-            ORDER BY number
-            LIMIT 1
-          ) = ? AND EXISTS (
-            SELECT 1 FROM seeks s
-            WHERE s.userId = ? AND s.pool = ? AND s.generation = ?
-              AND (${ONGOING_IN_POOL}) < s.maxActiveMatches
+          WHERE EXISTS (
+            SELECT 1 FROM seeks WHERE userId = ? AND pool = ? AND generation = ?
           ) AND EXISTS (
-            SELECT 1 FROM seeks s
-            WHERE s.userId = ? AND s.pool = ? AND s.generation = ?
-              AND (${ONGOING_IN_POOL}) < s.maxActiveMatches
+            SELECT 1 FROM seeks WHERE userId = ? AND pool = ? AND generation = ?
           ) AND NOT EXISTS (
             SELECT 1
             FROM pairings p
             JOIN matches active ON active.id = p.matchId
             WHERE p.pool = ? AND p.userOneId = ? AND p.userTwoId = ?
-              AND (
-                active.phase IN ('pending', 'starting', 'active')
-                OR (p.status = 'confirmed' AND p.createdAt > ?)
-              )
+              AND active.phase IN ('pending', 'starting', 'active')
           ) AND EXISTS (
             -- A moderator can hide the map after the pass read the pool.
             SELECT 1 FROM maps WHERE id = ? AND hiddenAt IS NULL
@@ -507,9 +471,6 @@ export async function runMatchmakingPass(
           Math.floor(now.getTime() / 1000),
           pool,
           season,
-          Math.floor(now.getTime() / 1000),
-          Math.floor(now.getTime() / 1000),
-          season,
           selectedPair.first.userId,
           pool,
           selectedPair.first.generation,
@@ -519,7 +480,6 @@ export async function runMatchmakingPass(
           pool,
           canonical[0]!.userId,
           canonical[1]!.userId,
-          cooldownStartsAt,
           map.mapId,
         ),
       ...pair.map((candidate, slotIndex) =>
@@ -639,13 +599,12 @@ export async function expirePendingPairings(
 export async function nextPairingDeadline(
   database: D1Database,
   pool: RankedPool,
-  season: number,
 ): Promise<number | null> {
   const row = await database
     .prepare(
-      "SELECT MIN(deadlineAt) AS deadlineAt FROM pairings WHERE pool = ? AND season = ? AND status = 'pending'",
+      "SELECT MIN(deadlineAt) AS deadlineAt FROM pairings WHERE pool = ? AND status = 'pending'",
     )
-    .bind(pool, season)
+    .bind(pool)
     .first<{ deadlineAt: RawCol<PairingColumns, "deadlineAt"> | null }>();
   return row?.deadlineAt == null ? null : row.deadlineAt * 1000;
 }

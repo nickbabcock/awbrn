@@ -5,11 +5,7 @@ import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import amberValley from "../../../assets/maps/61748.json";
 import { getMatchmakerStub } from "./matchmaker_service.ts";
-import {
-  nextSeekWidening,
-  runMatchmakingPass,
-  updateRankedConfirmation,
-} from "./matchmaking.server.ts";
+import { runMatchmakingPass, updateRankedConfirmation } from "./matchmaking.server.ts";
 
 const NOW = new Date("2026-08-28T18:00:00.000Z");
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
@@ -219,6 +215,32 @@ async function seedEarlierPairing(options: {
   ]);
 }
 
+/** A pairing of `first` and `second` which waits to be confirmed until `deadlineAt`. */
+function offerPairing(deadlineAt: number): D1PreparedStatement[] {
+  return [
+    env.DB.prepare(`
+      INSERT INTO matches (
+        id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
+        isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
+      )
+      VALUES ('offered', 'Ranked async', 'pending', 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
+    `).bind(MATCH_SETTINGS, AT, AT),
+    ...["first", "second"].map((userId, slotIndex) =>
+      env.DB.prepare(`
+        INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
+        VALUES ('offered', ?, ?, ?, NULL, 0, ?, ?)
+      `).bind(userId, slotIndex, slotIndex + 1, AT, AT),
+    ),
+    env.DB.prepare(`
+      INSERT INTO pairings (
+        id, matchId, pool, season, userOneId, userTwoId,
+        userOneSeekGeneration, userTwoSeekGeneration, status, createdAt, deadlineAt
+      )
+      VALUES ('offered', 'offered', 'async', 1, 'first', 'second', 'first-g', 'second-g', 'pending', ?, ?)
+    `).bind(AT, deadlineAt),
+  ];
+}
+
 async function addSeeker(id: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(
@@ -360,9 +382,9 @@ describe("matchmaker alarm", () => {
     const pairedAt = Math.floor(Date.now() / 1000) - 12 * HOUR_SECONDS;
     await seed(1);
     await seedEarlierPairing({ createdAt: pairedAt, status: "confirmed", phase: "completed" });
-    const stub = getMatchmakerStub(env.MATCHMAKERS, 1, "async");
+    const stub = getMatchmakerStub(env.MATCHMAKERS, "async");
 
-    await expect(stub.kick("async", 1)).resolves.toBe(0);
+    await expect(stub.kick("async")).resolves.toBe(0);
     // Both seeks are older than a day and nothing is pending, so the only
     // thing left to wake for is the end of the cooldown.
     const alarm = await runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
@@ -377,102 +399,13 @@ describe("matchmaker alarm", () => {
   });
 });
 
-describe("runMatchmakingPass insert guard", () => {
-  it.each(["first", "second"])(
-    "does not pair %s once another pass has filled them",
-    async (full) => {
-      await seed(1);
-      await env.DB.prepare("UPDATE seeks SET maxActiveMatches = 1 WHERE userId = ?")
-        .bind(full)
-        .run();
-      // The pass reads the player below their cap. Before it writes, another
-      // pass (another season's matchmaker, say) gives them the one match they
-      // may hold.
-      const racing = new Proxy(env.DB, {
-        get(target, property, receiver) {
-          if (property !== "batch") {
-            const value: unknown = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          }
-          return async (statements: D1PreparedStatement[]) => {
-            await target.batch([
-              target
-                .prepare(`
-                INSERT INTO matches (
-                  id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
-                  isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
-                )
-                VALUES ('raced', 'Ranked async', 'pending', ?, 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
-              `)
-                .bind(full, MATCH_SETTINGS, AT, AT),
-              target
-                .prepare(`
-                INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
-                VALUES ('raced', ?, 0, 1, NULL, 0, ?, ?)
-              `)
-                .bind(full, AT, AT),
-            ]);
-            return target.batch(statements);
-          };
-        },
-      });
-
-      await expect(runMatchmakingPass(racing, "async", 1, NOW)).resolves.toBe(0);
-      expect(await pendingPairs()).toEqual([]);
-    },
-  );
-
-  it("does not pair for a season that has ended", async () => {
-    await seed(1);
-    await env.DB.prepare("UPDATE seasons SET endsAt = ? WHERE number = 1").bind(seconds(NOW)).run();
-
-    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
-    expect(await pendingPairs()).toEqual([]);
-  });
-});
-
-describe("runMatchmakingPass season", () => {
-  it("does not pair for a season that is under way but not the active one", async () => {
-    await seed(1);
-    // Season 0 overlaps season 1 and, being the lower number, is the active
-    // one.
-    await env.DB.prepare("INSERT INTO seasons (number, startsAt, endsAt) VALUES (0, ?, ?)")
-      .bind(AT, seconds(NOW) + DAY_SECONDS)
-      .run();
-
-    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
-    expect(await pendingPairs()).toEqual([]);
-  });
-});
-
 describe("declining a ranked pairing", () => {
   it("is saved and reported as saved when the matchmaker it wakes fails", async () => {
     await seed(1);
     // `first` and `second` are waiting to confirm a pairing. Once `first`
     // declines, the matchmaker pairs the two again and fails to read the
     // map it picked.
-    await env.DB.batch([
-      env.DB.prepare(`
-        INSERT INTO matches (
-          id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
-          isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
-        )
-        VALUES ('offered', 'Ranked async', 'pending', 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
-      `).bind(MATCH_SETTINGS, AT, AT),
-      ...["first", "second"].map((userId, slotIndex) =>
-        env.DB.prepare(`
-          INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
-          VALUES ('offered', ?, ?, ?, NULL, 0, ?, ?)
-        `).bind(userId, slotIndex, slotIndex + 1, AT, AT),
-      ),
-      env.DB.prepare(`
-        INSERT INTO pairings (
-          id, matchId, pool, season, userOneId, userTwoId,
-          userOneSeekGeneration, userTwoSeekGeneration, status, createdAt, deadlineAt
-        )
-        VALUES ('offered', 'offered', 'async', 1, 'first', 'second', 'first-g', 'second-g', 'pending', ?, ?)
-      `).bind(AT, Math.floor(Date.now() / 1000) + DAY_SECONDS),
-    ]);
+    await env.DB.batch(offerPairing(Math.floor(Date.now() / 1000) + DAY_SECONDS));
     const documents = await env.CONTENT.list({ prefix: "maps/doc/v1/" });
     await env.CONTENT.delete(documents.objects.map((object) => object.key));
 
@@ -482,8 +415,8 @@ describe("declining a ranked pairing", () => {
     // The matchmaker the decline woke did fail. (`.then` rather than
     // `expect(...).rejects`, which would touch other properties of the RPC
     // promise and leave each of those to reject unhandled.)
-    const failure = await getMatchmakerStub(env.MATCHMAKERS, 1, "async")
-      .kick("async", 1)
+    const failure = await getMatchmakerStub(env.MATCHMAKERS, "async")
+      .kick("async")
       .then(
         () => null,
         (error: unknown) => error,
@@ -496,125 +429,33 @@ describe("declining a ranked pairing", () => {
   });
 });
 
-describe("matchmaker for a season that has ended", () => {
-  /** Now, on the clock the durable object pairs on. */
-  const clock = () => Math.floor(Date.now() / 1000);
-
-  /** End season 1 a minute ago and start season 2, which lists the same map. */
-  async function startSeasonTwo(): Promise<void> {
-    const startsAt = clock() - 60;
+describe("matchmaker after a season ends", () => {
+  it("expires the old season's pairing and pairs in the new season", async () => {
+    await seed(1);
+    const now = Math.floor(Date.now() / 1000);
+    // `first` and `second` hold a season 1 pairing whose window has closed.
+    // Both were ready, so neither seek stops with it.
     await env.DB.batch([
-      env.DB.prepare("UPDATE seasons SET endsAt = ? WHERE number = 1").bind(startsAt),
+      env.DB.prepare("UPDATE seasons SET endsAt = ? WHERE number = 1").bind(now - 60),
       env.DB.prepare("INSERT INTO seasons (number, startsAt, endsAt) VALUES (2, ?, ?)").bind(
-        startsAt,
-        startsAt + 30 * DAY_SECONDS,
+        now - 60,
+        now + DAY_SECONDS,
       ),
       env.DB.prepare(
         "INSERT INTO ranked_maps (season, pool, mapId, revision, addedAt) VALUES (2, 'async', 'amber', 1, ?)",
-      ).bind(startsAt),
+      ).bind(AT),
+      ...offerPairing(now - 60),
+      env.DB.prepare("UPDATE match_participants SET ready = 1 WHERE matchId = 'offered'"),
     ]);
-  }
 
-  /** Seeks started a minute ago, which the matchmaker would wake to widen. */
-  async function seeksJustStarted(): Promise<void> {
-    await env.DB.prepare("UPDATE seeks SET createdAt = ?")
-      .bind(clock() - 60)
-      .run();
-    await expect(nextSeekWidening(env.DB, "async")).resolves.not.toBeNull();
-  }
-
-  /** A matchmaker with nothing stored and no alarm, as if never woken. */
-  async function matchmaker(season: number) {
-    const stub = getMatchmakerStub(env.MATCHMAKERS, season, "async");
-    await runInDurableObject(stub, async (_instance, state) => {
-      await state.storage.deleteAlarm();
-      await state.storage.deleteAll();
-    });
-    return stub;
-  }
-
-  const alarmOf = (stub: ReturnType<typeof getMatchmakerStub>) =>
-    runInDurableObject(stub, (_instance, state) => state.storage.getAlarm());
-
-  async function pairingSeasons(): Promise<number[]> {
-    const result = await env.DB.prepare(
-      "SELECT p.season AS pairing, m.season AS match FROM pairings p JOIN matches m ON m.id = p.matchId ORDER BY p.season",
-    ).all<{ pairing: number; match: number }>();
-    for (const row of result.results) expect(row.match).toBe(row.pairing);
-    return result.results.map((row) => row.pairing);
-  }
-
-  it("passes a kick to the current season, which pairs, and keeps no alarm", async () => {
-    await seed(1);
-    await seeksJustStarted();
-    await startSeasonTwo();
-    const ended = await matchmaker(1);
-    const current = await matchmaker(2);
-
-    await expect(ended.kick("async", 1)).resolves.toBe(1);
-    expect(await pairingSeasons()).toEqual([2]);
-    expect(await alarmOf(ended)).toBeNull();
-    // The current season's matchmaker waits on the window it opened.
-    expect(await alarmOf(current)).not.toBeNull();
-  });
-
-  it("pairs nobody when its alarm fires, and lets the alarm go", async () => {
-    await seed(1);
-    await seeksJustStarted();
-    // Alone in the pool while season 1 is under way, `first` waits, and the
-    // matchmaker sets an alarm to widen their seek.
-    await env.DB.prepare("DELETE FROM seeks WHERE userId = 'second'").run();
-    const ended = await matchmaker(1);
-    await expect(ended.kick("async", 1)).resolves.toBe(0);
-    expect(await alarmOf(ended)).not.toBeNull();
-
-    await startSeasonTwo();
-    await env.DB.prepare(
-      "INSERT INTO seeks (userId, pool, generation, maxActiveMatches, createdAt) VALUES ('second', 'async', 'second-g', 3, ?)",
-    )
-      .bind(clock() - 60)
-      .run();
-    await matchmaker(2);
-
-    await expect(runDurableObjectAlarm(ended)).resolves.toBe(true);
-    // The pair is made in season 2, by the wake the ended season passed on.
-    expect(await pairingSeasons()).toEqual([2]);
-    expect(await alarmOf(ended)).toBeNull();
-  });
-
-  it("still wakes to expire its own season's confirmation windows", async () => {
-    await seed(1);
-    await seeksJustStarted();
-    await startSeasonTwo();
-    // `first` and `second` were paired in season 1 and have two hours left to
-    // confirm. Their seeks would widen sooner than that.
-    const deadlineAt = clock() + 2 * HOUR_SECONDS;
-    await env.DB.batch([
-      env.DB.prepare(`
-        INSERT INTO matches (
-          id, name, phase, creatorUserId, mapId, mapRevision, maxPlayers,
-          isPrivate, joinSlug, settings, createdAt, updatedAt, pool, season
-        )
-        VALUES ('waiting', 'Ranked async', 'pending', 'first', 'amber', 1, 2, 1, NULL, ?, ?, ?, 'async', 1)
-      `).bind(MATCH_SETTINGS, AT, AT),
-      ...["first", "second"].map((userId, slotIndex) =>
-        env.DB.prepare(`
-          INSERT INTO match_participants (matchId, userId, slotIndex, factionId, coId, ready, joinedAt, updatedAt)
-          VALUES ('waiting', ?, ?, ?, NULL, 0, ?, ?)
-        `).bind(userId, slotIndex, slotIndex + 1, AT, AT),
-      ),
-      env.DB.prepare(`
-        INSERT INTO pairings (
-          id, matchId, pool, season, userOneId, userTwoId,
-          userOneSeekGeneration, userTwoSeekGeneration, status, createdAt, deadlineAt
-        )
-        VALUES ('waiting', 'waiting', 'async', 1, 'first', 'second', 'first-g', 'second-g', 'pending', ?, ?)
-      `).bind(AT, deadlineAt),
+    await expect(getMatchmakerStub(env.MATCHMAKERS, "async").kick("async")).resolves.toBe(1);
+    const made = await env.DB.prepare("SELECT season, status FROM pairings ORDER BY season").all<{
+      season: number;
+      status: string;
+    }>();
+    expect(made.results).toEqual([
+      { season: 1, status: "expired" },
+      { season: 2, status: "pending" },
     ]);
-    const ended = await matchmaker(1);
-    await matchmaker(2);
-
-    await expect(ended.kick("async", 1)).resolves.toBe(0);
-    expect(await alarmOf(ended)).toBe(deadlineAt * 1000);
   });
 });
