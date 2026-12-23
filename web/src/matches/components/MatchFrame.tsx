@@ -5,6 +5,7 @@ import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
 import { CancelMark } from "#/components/CoStamp.tsx";
 import { UiSprite } from "#/components/UiSprite.tsx";
@@ -492,17 +493,18 @@ export function ReconnectKey({ onPress }: { onPress: () => void }) {
  * desktop notice, or filling the phone dock where the connection would be.
  */
 export function SignInKey({ size }: { size: "notice" | "dock" }) {
+  const search = useSignInSearch();
   return size === "dock" ? (
     <RouterButton
       label="Sign in"
-      search={{ mode: undefined }}
+      search={search}
       size="lg"
       to="/auth"
       variant="primary"
       xstyle={styles.dockFill}
     />
   ) : (
-    <RouterButton label="Sign in" search={{ mode: undefined }} to="/auth" variant="on-ink" />
+    <RouterButton label="Sign in" search={search} to="/auth" variant="on-ink" />
   );
 }
 

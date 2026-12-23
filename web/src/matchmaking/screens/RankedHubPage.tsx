@@ -64,6 +64,7 @@ import { YouChip } from "#/ui/YouChip.tsx";
 import { Sheet, SheetFoot, SheetHead } from "#/ui/Sheet.tsx";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
 import { formatCompactDuration } from "#/utils/time.ts";
+import { usePageNow } from "#/utils/usePageNow.ts";
 
 /** How long a stepper press rests before the new capacity is saved. */
 const CAPACITY_SAVE_DELAY_MS = 700;
@@ -190,8 +191,9 @@ function PoolSheet({
     ? Math.max(0, capacity - snapshot.inPlay.length - snapshot.pending.length)
     : 0;
   const isBusy = seekMutation.isPending || stopMutation.isPending;
+  const [now] = usePageNow();
   const seasonLine = season
-    ? `Season ${season.number} · ${formatCompactDuration(Date.parse(season.endsAt) - Date.now())} left`
+    ? `Season ${season.number} · ${formatCompactDuration(Date.parse(season.endsAt) - now)} left`
     : "No season running";
 
   let slotNumber = 0;

@@ -3,6 +3,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ClientSession } from "#/auth/session.ts";
+import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { AccountMenu } from "#/layouts/AccountMenu.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -23,6 +24,7 @@ export function TopBar({
 }) {
   const sections = SITE_SECTIONS.filter((section) => session !== null || !section.requiresSession);
   const current = sectionForPath(pathname);
+  const signInSearch = useSignInSearch();
   const isHome = pathname === "/";
   const showsNewMatch = session !== null && !pageOffersNewMatch(pathname);
 
@@ -74,7 +76,7 @@ export function TopBar({
         ) : pathname.startsWith("/auth") ? null : (
           <RouterButton
             label="Sign in"
-            search={{ mode: undefined }}
+            search={signInSearch}
             size="sm"
             to="/auth"
             variant="on-ink"

@@ -836,7 +836,12 @@ export const awbrnTheme = defineTheme({
       },
     },
     "empty-state-title": {
-      base: { fontSize: "18px", fontWeight: "700" },
+      base: {
+        // The sheet reads from the left, its title included.
+        alignSelf: "flex-start",
+        fontSize: "18px",
+        fontWeight: "700",
+      },
     },
 
     // -- Type --------------------------------------------------------------------

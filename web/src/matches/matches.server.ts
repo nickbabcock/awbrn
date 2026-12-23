@@ -63,6 +63,8 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
+  notExists,
   or,
   sql,
 } from "drizzle-orm";
@@ -368,7 +370,7 @@ export async function getMatchSnapshot(
  * Only the missing match is told apart, in the words its route turns into a
  * 404. Anything else keeps its own status: a refusal reaches the page, and a
  * failure, such as a map the match cannot be set up from, stays a 500. A
- * lobby a moderator closed comes back without its name.
+ * closed lobby comes back without its name.
  */
 export async function readMatchPage(
   matchId: string,
@@ -681,15 +683,17 @@ export async function listMyMatches(viewerUserId: string): Promise<MatchResult<M
     myMatches.push(toMyMatchSummary(groupedRows, settings.value));
   }
 
-  const hasPlayed = myMatches.length > 0 || (await viewerHasAnySeat(viewerUserId));
+  const hasPlayed = myMatches.length > 0 || (await viewerHasPlayed(viewerUserId));
   return ok({ matches: myMatches, hasPlayed });
 }
 
-async function viewerHasAnySeat(viewerUserId: string): Promise<boolean> {
+/** Whether the viewer holds a seat in any match but a canceled one, which nobody played. */
+async function viewerHasPlayed(viewerUserId: string): Promise<boolean> {
   const row = await db
     .select({ matchId: matchParticipants.matchId })
     .from(matchParticipants)
-    .where(eq(matchParticipants.userId, viewerUserId))
+    .innerJoin(matches, eq(matches.id, matchParticipants.matchId))
+    .where(and(eq(matchParticipants.userId, viewerUserId), ne(matches.phase, "cancelled")))
     .limit(1)
     .get();
   return row !== undefined;
@@ -849,8 +853,8 @@ export async function listCompletedMatches(
 /**
  * Change a lobby seat, then answer with the match as the viewer reads it.
  *
- * `readActor` is asked only when a moderator closed the lobby before the
- * answer was read, to keep its name for staff. Left out, the name is masked.
+ * `readActor` is asked only when the lobby is closed by the time the answer is
+ * read, to keep its name for staff. Left out, the name is masked.
  */
 export async function mutateMatch(
   matchId: string,
@@ -888,6 +892,13 @@ export async function mutateMatch(
       const updateResult = await updateParticipant(matchId, viewer.id, action.slotIndex, action);
       if (!updateResult.ok) {
         return updateResult;
+      }
+      break;
+    }
+    case "close": {
+      const closeResult = await closeOwnLobby(matchId, viewer.id);
+      if (!closeResult.ok) {
+        return closeResult;
       }
       break;
     }
@@ -976,29 +987,76 @@ async function insertParticipant(
   return joinFailureFromDiagnostics(diagnostics);
 }
 
+/**
+ * Give up a seat. The last person to leave closes the lobby, since nobody is
+ * left in it to play and it would still be listed and count against its host.
+ */
 async function removeParticipant(
   matchId: string,
   userId: string,
   slotIndex: number,
 ): Promise<MatchResult<void>> {
-  const result = await db.run(sql`
-    DELETE FROM match_participants
-    WHERE matchId = ${matchId}
-      AND userId = ${userId}
-      AND slotIndex = ${slotIndex}
-      AND EXISTS (
-        SELECT 1
-        FROM matches
-        WHERE id = ${matchId}
-          AND phase = ${PUBLIC_MATCH_PHASE}
-      )
-  `);
+  const [left] = await db.batch([
+    db.delete(matchParticipants).where(
+      and(
+        eq(matchParticipants.matchId, matchId),
+        eq(matchParticipants.userId, userId),
+        eq(matchParticipants.slotIndex, slotIndex),
+        exists(
+          db
+            .select({ _: sql`1` })
+            .from(matches)
+            .where(and(eq(matches.id, matchId), eq(matches.phase, PUBLIC_MATCH_PHASE))),
+        ),
+      ),
+    ),
+    db
+      .update(matches)
+      .set(cancelled())
+      .where(
+        and(
+          eq(matches.id, matchId),
+          eq(matches.phase, PUBLIC_MATCH_PHASE),
+          // Only when the delete above gave up a seat: a new lobby is empty
+          // until its host sits down, and is not a stranger's to close.
+          sql`changes() = 1`,
+          notExists(
+            db
+              .select({ _: sql`1` })
+              .from(matchParticipants)
+              .where(
+                and(eq(matchParticipants.matchId, matchId), isNotNull(matchParticipants.userId)),
+              ),
+          ),
+        ),
+      ),
+  ]);
 
-  if (result.meta.changes === 1) {
-    return ok(undefined);
+  return left.meta.changes === 1
+    ? ok(undefined)
+    : err("notParticipant", "you are not currently in this match lobby", 409);
+}
+
+/** Close a lobby for the host who opened it, whoever else is seated. */
+async function closeOwnLobby(matchId: string, userId: string): Promise<MatchResult<void>> {
+  const lobby = await loadHostLobby(matchId, userId);
+  if (!lobby.ok) {
+    return lobby;
   }
+  const result = await db
+    .update(matches)
+    .set(cancelled())
+    .where(and(eq(matches.id, matchId), eq(matches.phase, PUBLIC_MATCH_PHASE)))
+    .run();
+  return result.meta.changes === 1
+    ? ok(undefined)
+    : err("matchNotLobby", "match is no longer in lobby", 409);
+}
 
-  return err("notParticipant", "you are not currently in this match lobby", 409);
+/** What a lobby that will not be played is set to. */
+function cancelled() {
+  const now = new Date();
+  return { phase: "cancelled", completedAt: now, updatedAt: now } as const;
 }
 
 async function updateParticipant(
@@ -1855,10 +1913,11 @@ function toMatchHistoryEntry(
 function mutationJoinSlug(action: MatchMutationRequest): string | null {
   switch (action.action) {
     case "join":
-      return action.joinSlug ?? null;
     case "updateParticipant":
-      return action.joinSlug ?? null;
+    // The player who left still reads the answer, by their invite.
     case "leave":
+      return action.joinSlug ?? null;
+    case "close":
     case "setTeam":
     case "setSeatBans":
       return null;

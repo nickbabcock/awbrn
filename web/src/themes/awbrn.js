@@ -988,6 +988,7 @@ export const awbrnTheme = {
     },
     "empty-state-title": {
       base: {
+        alignSelf: "flex-start",
         fontSize: "18px",
         fontWeight: "700",
       },

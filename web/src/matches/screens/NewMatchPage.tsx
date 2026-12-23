@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
+import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { coRoster, getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
 import { CoStamp } from "#/components/CoStamp.tsx";
@@ -51,7 +52,7 @@ import {
 import { TeamShape } from "#/matches/components/Teams.tsx";
 import { NO_AI_SEATS, SeatRoster } from "#/matches/components/SeatRoster.tsx";
 import { createMatchFn, mutateMatchFn } from "#/matches/matches.functions.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { defaultMatchClock, type AiProfileId, type MatchClock } from "#/matches/schemas.ts";
 import { splitTeams } from "#/matches/teams.ts";
 import { labTiles, NO_UNIT_RULES, unitRulesForMap, type UnitRules } from "#/matches/unit_rules.ts";
@@ -108,6 +109,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const session = useAppSession();
+  const signInSearch = useSignInSearch();
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -321,11 +323,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           },
         },
       }).catch(() => undefined);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: matchKeys.browse() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.mine() }),
-        queryClient.invalidateQueries({ queryKey: matchKeys.awaiting() }),
-      ]);
+      await invalidateMatchLists(queryClient);
       await navigate({ to: "/matches/$matchId", params: { matchId: match.matchId } });
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : "The lobby could not be opened.");
@@ -403,7 +401,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
     ) : (
       <RouterButton
         label="Sign in"
-        search={{ mode: undefined }}
+        search={signInSearch}
         size="lg"
         to="/auth"
         variant="primary"

@@ -1,5 +1,5 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
-import { sessionQueryOptions } from "#/auth/auth.queries.ts";
+import { createFileRoute } from "@tanstack/react-router";
+import { requireSignIn } from "#/auth/sign_in_redirect.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import { RankedHubPage } from "#/matchmaking/screens/RankedHubPage.tsx";
 import {
@@ -25,13 +25,9 @@ export const Route = createFileRoute("/ranked")({
     const chosen = rankedPoolSchema.safeParse(search.pool);
     return chosen.success && chosen.data !== DEFAULT_RANKED_POOL ? { pool: chosen.data } : {};
   },
+  beforeLoad: ({ context, location }) => requireSignIn(context.queryClient, location.href),
   loaderDeps: ({ search }) => ({ pool: search.pool ?? DEFAULT_RANKED_POOL }),
   loader: async ({ context, deps }) => {
-    const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
-    if (!session) {
-      throw redirect({ to: "/auth" });
-    }
-
     // The standings are part of the first view, so they render with it rather
     // than arriving after it and pushing the panel down.
     const [overview] = await Promise.all([

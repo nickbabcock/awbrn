@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { SectionNotFound } from "#/components/NotFound.tsx";
@@ -31,6 +31,17 @@ export const Route = createFileRoute("/matches/$matchId")({
       .ensureQueryData(matchDetailQueryOptions(params.matchId, deps.joinSlug))
       .catch(notFoundOn(MATCH_NOT_FOUND));
 
+    // Only the host is told a private lobby's invite. Kept in their address
+    // too, so the link they copy from the browser lets a friend in.
+    if (match.phase === "lobby" && match.joinSlug && deps.joinSlug !== match.joinSlug) {
+      throw redirect({
+        params,
+        replace: true,
+        search: { join: match.joinSlug },
+        to: "/matches/$matchId",
+      });
+    }
+
     // A briefing is about its map, so the map arrives with the first paint
     // rather than replacing an identifier a moment later. A map that cannot be
     // read is not a reason to fail the page: the screen has its own fallback.
@@ -56,7 +67,12 @@ export const Route = createFileRoute("/matches/$matchId")({
   },
   // Only "Match": the players and the map are for those who may read it.
   head: () => pageHead("Match"),
-  notFoundComponent: () => <SectionNotFound title="Match not found" />,
+  notFoundComponent: () => (
+    <SectionNotFound
+      description="A private match opens only from its invite. Ask the host for the link."
+      title="Match not found"
+    />
+  ),
   component: MatchRouteComponent,
 });
 
@@ -66,24 +82,24 @@ function MatchRouteComponent() {
   const joinSlug = search.join ?? null;
   const { data: match } = useSuspenseQuery(matchDetailQueryOptions(matchId, joinSlug));
 
+  // Keyed by the match below: a page left for another match's keeps nothing of
+  // it, and what its connection is still sent goes nowhere.
   if (match.phase === "pending") {
     // A ranked pairing is the only match that reaches this phase. It has no
     // host, no seats to claim, and no invite, so it does not use the lobby.
-    return <RankedPendingPage joinSlug={joinSlug} matchId={matchId} />;
+    return <RankedPendingPage joinSlug={joinSlug} key={matchId} matchId={matchId} />;
   }
 
   if (match.phase === "active") {
     // The slug travels with the viewer: a private match stays unreadable to a
     // non-participant without it, and the invite link is the only way in.
-    // A page for each match: one left for another keeps nothing of it, and
-    // what its connection is still sent goes nowhere.
     return <MatchActivePage joinSlug={joinSlug} key={matchId} matchId={matchId} />;
   }
 
   if (match.phase === "completed") {
     // A match keeps its address after it ends. What was a board to play on
     // becomes a board to read, which is the same match at the same link.
-    return <MatchReplayPage joinSlug={joinSlug} matchId={matchId} />;
+    return <MatchReplayPage joinSlug={joinSlug} key={matchId} matchId={matchId} />;
   }
-  return <MatchLobbyPage matchId={matchId} joinSlug={joinSlug} />;
+  return <MatchLobbyPage joinSlug={joinSlug} key={matchId} matchId={matchId} />;
 }
