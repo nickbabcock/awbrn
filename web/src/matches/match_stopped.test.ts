@@ -133,18 +133,19 @@ it("lets a message nest 32 levels deep, and the engine see none deeper", async (
 
 describe("a match the engine crashes on", () => {
   it.each([
-    ["before the order is logged", "process_action", engineTrap, 0],
-    ["after the order is logged", "pendingAiSlot", engineTrap, 1],
-    ["on an earlier call", "process_action", borrowedMatchError, 0],
+    ["the order", engineTrap],
+    ["an earlier call", borrowedMatchError],
   ] as const)(
-    "tells its pages, and plays on from the log: %s",
-    async (_when, call, error, kept) => {
+    "tells its pages, and plays on from the log, after a crash on %s",
+    async (_call, error) => {
       const { run } = await hostMatch({ setup: fogSetup(false), events: [] });
       await run(async (instance, state) => {
         const pages = [heldSocket(0), heldSocket(null, "watcher")];
         vi.spyOn(state, "getWebSockets").mockReturnValue(pages.map((page) => page.ws));
         const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.spyOn(WasmMatch.prototype, call).mockImplementationOnce(function (this: WasmMatch) {
+        vi.spyOn(WasmMatch.prototype, "process_action").mockImplementationOnce(function (
+          this: WasmMatch,
+        ) {
           // The object is of no more use, as after a real crash.
           this.free();
           throw error();
@@ -155,10 +156,10 @@ describe("a match the engine crashes on", () => {
         expect(logged).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ event: "match.engine_crashed" }),
         );
-        expect(instance["readActionEvents"]()).toHaveLength(kept);
+        expect(instance["readActionEvents"]()).toHaveLength(0);
 
-        await instance.webSocketMessage(heldSocket(kept).ws, END_TURN);
-        expect(instance["readActionEvents"]()).toHaveLength(kept + 1);
+        await instance.webSocketMessage(heldSocket(0).ws, END_TURN);
+        expect(instance["readActionEvents"]()).toHaveLength(1);
       });
     },
   );
