@@ -60,7 +60,7 @@ use crate::rng::Rng;
 use crate::threat::{self, ThreatMap};
 use crate::vision::{Needs, VisionMap};
 
-use super::move_policy::{self, ForecastValues, MoveCandidate, MoveContext, MoveModel, UnitBasis};
+use super::move_policy::{self, ForecastValues, MoveCandidate, MoveContext, MoveModel};
 use super::move_policy2::{
     self, LogEntry, Move2Candidate, Move2Model, Policy2Context, Policy2Features, Policy2Outputs,
     TurnLog, UnitFeatures, UnitModel,
@@ -3062,7 +3062,6 @@ struct Policy2Run<'a> {
 #[derive(Debug, Default)]
 struct Policy2Buffers {
     orders: Vec<Order>,
-    moves: Vec<move_policy::MoveFeatures>,
     totals: Vec<f64>,
     indices: Vec<usize>,
     features: Vec<Policy2Features>,
@@ -3083,7 +3082,6 @@ impl Policy2Buffers {
     const fn new() -> Self {
         Self {
             orders: Vec::new(),
-            moves: Vec::new(),
             totals: Vec::new(),
             indices: Vec::new(),
             features: Vec::new(),
@@ -3189,25 +3187,33 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
         let unit = first.unit().and_then(|index| self.scorer.unit(index));
         let capturer = unit.is_some_and(|unit| ruleset::profile(unit.kind).can_capture);
         self.context.prepare(self.scorer.board, capturer);
+        let (scorer, context) = (&self.scorer, &*self.context);
+        let move_features = |entry: &UnitOrder| {
+            basis
+                .as_ref()
+                .and_then(|basis| {
+                    scorer.move_features(
+                        context,
+                        basis,
+                        entry.order,
+                        entry.forecast.as_ref(),
+                        &entry.breakdown,
+                    )
+                })
+                .unwrap_or([0.0; move_policy::MOVE_FEATURE_COUNT])
+        };
         // Without the first move model and the collection, only the second
-        // model reads the move features: of its candidate orders, whose
-        // greedy score features it sets again.
-        let all_orders = self.model.is_some() || self.moves.is_some();
+        // model reads the move features. It makes those of its candidate
+        // orders itself.
         let mut features = std::mem::take(&mut self.unit_features);
         features.clear();
-        features.extend(orders.iter().map(|entry| {
-            if !all_orders && !move_policy2::is_candidate(entry.order.kind()) {
-                return [0.0; move_policy::MOVE_FEATURE_COUNT];
-            }
-            let mut features = basis
-                .as_ref()
-                .and_then(|basis| self.move_features(basis, entry))
-                .unwrap_or([0.0; move_policy::MOVE_FEATURE_COUNT]);
-            if all_orders {
+        if self.model.is_some() || self.moves.is_some() {
+            features.extend(orders.iter().map(|entry| {
+                let mut features = move_features(entry);
                 move_policy::set_greedy_features(best, entry.breakdown.total, &mut features);
-            }
-            features
-        }));
+                features
+            }));
+        }
         if let Some(moves) = self.moves.as_deref_mut()
             && let Some(unit) = unit
         {
@@ -3256,16 +3262,19 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
             let buffers = &mut *run.buffers;
             buffers.indices.clear();
             buffers.orders.clear();
-            buffers.moves.clear();
             buffers.totals.clear();
+            // The features go straight to where the next-unit model keeps
+            // them, because an army has hundreds of orders.
+            let start = buffers.unit_moves.len();
             for (index, entry) in orders.iter().enumerate() {
                 if move_policy2::is_candidate(entry.order.kind()) {
                     buffers.indices.push(index);
                     buffers.orders.push(entry.order);
-                    buffers.moves.push(features[index]);
+                    buffers.unit_moves.push(move_features(entry));
                     buffers.totals.push(entry.breakdown.total);
                 }
             }
+            let moves = &mut buffers.unit_moves[start..];
             if !buffers.indices.is_empty() {
                 // The greedy score features read the best of the candidate
                 // orders. The extractor sees the other orders of a unit too
@@ -3275,7 +3284,7 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
                     .iter()
                     .copied()
                     .fold(f64::NEG_INFINITY, f64::max);
-                for (features, total) in buffers.moves.iter_mut().zip(&buffers.totals) {
+                for (features, total) in moves.iter_mut().zip(&buffers.totals) {
                     move_policy::set_greedy_features(candidate_best, *total, features);
                 }
                 run.context.prepare(state, seat);
@@ -3292,7 +3301,7 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
                         unit,
                         origin,
                         &buffers.orders,
-                        &buffers.moves,
+                        moves,
                         &mut buffers.features,
                     );
                 }
@@ -3312,7 +3321,7 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
                         unit,
                         origin,
                         &buffers.orders,
-                        &buffers.moves,
+                        moves,
                         &buffers.totals,
                         origin_cell,
                     ));
@@ -3331,11 +3340,9 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
                     // Keep the candidate orders and their move features for
                     // the move model of the unit that the next-unit model
                     // takes.
-                    let start = buffers.unit_orders.len();
                     buffers
                         .unit_orders
                         .extend(buffers.indices.iter().map(|index| orders[*index].clone()));
-                    buffers.unit_moves.extend_from_slice(&buffers.moves);
                     buffers
                         .units
                         .push((start, buffers.unit_orders.len(), best, unit.id));
@@ -3443,20 +3450,6 @@ impl<const RECORD: bool> GreedyVisitor<'_, RECORD> {
         let mut breakdown = entry.breakdown;
         breakdown.total = high;
         self.take(order, breakdown);
-    }
-
-    fn move_features(
-        &self,
-        basis: &UnitBasis,
-        entry: &UnitOrder,
-    ) -> Option<move_policy::MoveFeatures> {
-        self.scorer.move_features(
-            self.context,
-            basis,
-            entry.order,
-            entry.forecast.as_ref(),
-            &entry.breakdown,
-        )
     }
 
     /// Whether the order that the move model chooses for a unit can change
