@@ -249,12 +249,15 @@ describe("who the match lets watch", () => {
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       const mayWatch = vi.spyOn(instance as unknown as { mayWatch(): unknown }, "mayWatch");
+      // Held, because a socket closes once its client end is garbage collected.
+      const responses: Response[] = [];
       const open = async (user: { userId: string; cookie: string }, query = "") => {
         const response: Response = await instance["handleWebSocketUpgrade"](
           upgrade(id, user.cookie, query),
           user.userId,
           setup,
         );
+        responses.push(response);
         return [response.status, response.status === 101 ? "" : await response.text()];
       };
       try {
