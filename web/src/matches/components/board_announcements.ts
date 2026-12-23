@@ -709,7 +709,18 @@ export function summaryWords(line: LogLine, actor: string | null, reader: LineRe
  * `Hit your APC`.
  */
 export function rowWords(line: LogLine, reader: LineReader): string {
+  // Short enough to be read whole on an army's side; the row's name says it all.
+  if (line.kind === "attacked" && line.result === "lost" && line.unit !== null) {
+    return `Lost ${unitName(line.unit)}`;
+  }
+  if (line.kind === "captured") {
+    const verb = line.stage === "done" ? "Took" : "Capturing";
+    return line.property === null ? verb : `${verb} ${propertyName(line.property)}`;
+  }
+  if (line.kind === "appeared") return "Appeared";
+  if (line.kind === "vanished") return "Vanished";
   const words = lineWords(line, reader);
+  const verb = words.verb === "Attacked" ? "Hit" : words.verb;
   // An archive's power may be named as nothing at all, which is left out.
-  return [words.verb, words.subject ?? words.object, words.by].filter((part) => part).join(" ");
+  return [verb, words.subject ?? words.object, words.by].filter((part) => part).join(" ");
 }

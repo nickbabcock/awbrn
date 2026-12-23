@@ -86,13 +86,14 @@ export function useHasBoardView(): boolean {
 
 function viewHoldsMap(bv: BoardView): boolean {
   const { map, view } = bv;
-  // The overhang row above the first tile row is not map; half a tile of slack
-  // keeps a snapped camera from reading as cropped.
+  // The overhang row above the first tile row is not map; a pixel of the art
+  // of slack keeps a snapped camera from reading as cropped.
+  const slack = 1 / 16;
   return (
-    view.x <= 0.5 &&
-    view.y <= 0.5 &&
-    view.x + view.width >= map.width - 0.5 &&
-    view.y + view.height >= map.height - 0.5
+    view.x <= slack &&
+    view.y <= slack &&
+    view.x + view.width >= map.width - slack &&
+    view.y + view.height >= map.height - slack
   );
 }
 
@@ -395,7 +396,12 @@ export function WholeMapKey({
         whole.isWhole && matchKeyStyles.pressed,
       ]}
     >
-      {isWide ? "Whole map" : undefined}
+      {isWide ? (
+        <>
+          <span {...stylex.props(styles.wideWord)}>Whole map</span>
+          <span {...stylex.props(styles.narrowWord)}>Map</span>
+        </>
+      ) : undefined}
     </Button>
   );
 }
@@ -475,7 +481,12 @@ export function FirstTouchHint({ children }: { children: ReactNode }) {
       <HStack as="span" xstyle={styles.hintText}>
         Drag to pan · pinch to zoom
       </HStack>
-      <Button label="OK" onClick={dismiss} variant="secondary" xstyle={styles.hintKey} />
+      <Button
+        label="OK"
+        onClick={dismiss}
+        variant="secondary"
+        xstyle={[matchKeyStyles.floating, styles.hintKey]}
+      />
     </HStack>
   );
 }
@@ -731,6 +742,13 @@ const styles = stylex.create({
   hintKey: {
     blockSize: matchLayout.target,
     minInlineSize: matchLayout.dockKeyWidth,
+  },
+  // Beside the review keys on a narrow side, the first word is what goes.
+  wideWord: {
+    display: { default: null, "@container flank (width < 200px)": "none" },
+  },
+  narrowWord: {
+    display: { default: "none", "@container flank (width < 200px)": "inline" },
   },
   wideKey: {
     flexGrow: 1,

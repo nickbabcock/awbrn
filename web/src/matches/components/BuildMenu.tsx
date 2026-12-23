@@ -16,6 +16,8 @@ import {
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { LAB_RULE, LabTag } from "#/matches/components/UnitRules.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { ProductionOption, ProductionSite, UnitKind } from "#/wasm/awbrn_wasm.js";
 
 interface BuildMenuProps {
@@ -116,7 +118,13 @@ function BuildMenuBody({
   const [previewCost, setPreviewCost] = useState<number | null>(null);
 
   return (
-    <VStack gap={0} xstyle={boardMenuStyles.body}>
+    <VStack
+      gap={0}
+      xstyle={[
+        boardMenuStyles.body,
+        styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
+      ]}
+    >
       {/* One line: what this building is, and what the treasury holds. The
           facility is anchored to the leading edge and the readout to the
           trailing one, so the remainder appearing under the cursor grows into
@@ -126,7 +134,12 @@ function BuildMenuBody({
         gap={3}
         justify="between"
         wrap="wrap"
-        xstyle={[boardMenuStyles.header, styles.header, isSheet && styles.sheetHeader]}
+        xstyle={[
+          boardMenuStyles.header,
+          styles.header,
+          styles.ground(factionColorVar(factionCode, "accent"), factionColorVar(factionCode, "on")),
+          isSheet && styles.sheetHeader,
+        ]}
       >
         <Text type="label" xstyle={styles.facility}>
           {facilityLabel(site)}
@@ -337,7 +350,15 @@ function facilityLabel(site: ProductionSite): string {
     .join(" ");
 }
 
+/** The row under the cursor, on the army's ground. */
+const LIT = "rgb(255 255 255 / 0.16)";
+
 const styles = stylex.create({
+  // The army's own ground, on which every word of the menu is set.
+  ground: (ground: string, text: string) => ({
+    backgroundColor: ground,
+    color: text,
+  }),
   header: {
     rowGap: spacingVars["--spacing-1"],
   },
@@ -349,9 +370,9 @@ const styles = stylex.create({
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.text15,
-    fontWeight: 750,
+    color: "inherit",
+    fontSize: awbrnVars.text17,
+    fontWeight: 850,
   },
   fundsLine: {
     flex: "0 0 auto",
@@ -361,19 +382,17 @@ const styles = stylex.create({
     flex: "0 0 auto",
   },
   funds: {
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text15,
-    fontStretch: "87.5%",
-    fontWeight: 600,
+    color: "inherit",
+    fontSize: "22px",
+    fontStretch: "62%",
+    fontWeight: 900,
     fontVariantNumeric: "tabular-nums",
   },
   fundsAfter: {
-    color: awbrnVars.textOnInkSecondary,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text15,
-    fontStretch: "87.5%",
-    fontWeight: 600,
+    color: "inherit",
+    fontSize: "22px",
+    fontStretch: "62%",
+    fontWeight: 900,
     fontVariantNumeric: "tabular-nums",
   },
   listCap: {
@@ -383,20 +402,25 @@ const styles = stylex.create({
     display: "grid",
     gridTemplateColumns: "34px minmax(0, 1fr) auto",
     gap: awbrnVars.spacing2_5,
+    minBlockSize: "44px",
+    paddingBlock: 0,
     paddingInlineStart: awbrnVars.spacing3_5,
+    borderBlockStartWidth: 0,
+    backgroundColor: {
+      default: "transparent",
+      ":hover": { default: null, [pageLayout.hoverMedia]: LIT },
+      ":focus": LIT,
+      ":active": LIT,
+    },
+    color: "inherit",
   },
   rowUnaffordable: {
     cursor: "not-allowed",
-    color: awbrnVars.textTertiary,
-    backgroundColor: awbrnVars.sheet,
+    opacity: 0.72,
   },
-  // The tooltip's wrapper makes each locked row a first child, which would
-  // drop the divider every other row has.
   rowLocked: {
-    borderBlockStartWidth: borderVars["--border-width"],
     cursor: "default",
-    color: awbrnVars.textTertiary,
-    backgroundColor: awbrnVars.sheet,
+    opacity: 0.72,
   },
   lockedName: {
     alignItems: "start",
@@ -409,10 +433,9 @@ const styles = stylex.create({
   rowCost: {
     display: "grid",
     justifyItems: "end",
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text13_5,
-    fontStretch: "87.5%",
-    fontWeight: 600,
+    fontSize: "20px",
+    fontStretch: "62%",
+    fontWeight: 900,
     fontVariantNumeric: "tabular-nums",
     lineHeight: 1.05,
   },

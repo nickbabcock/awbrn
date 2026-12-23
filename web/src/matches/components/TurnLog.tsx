@@ -336,7 +336,7 @@ const LogRow = memo(function LogRow({
         <Text
           color="inherit"
           type="inherit"
-          xstyle={[figureStyles.figure, styles.small, isPaper && styles.smallPaper]}
+          xstyle={[figureStyles.figure, styles.small, styles.tile, isPaper && styles.smallPaper]}
         >
           {tile}
         </Text>
@@ -384,6 +384,9 @@ function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy |
   return armies.find((army) => army.entry.playerId === slot) ?? null;
 }
 
+/** A side with no room for a row's words and where it happened. */
+const NARROW = "@container flank (width < 210px)";
+
 const styles = stylex.create({
   // The log takes what its side has left, and scrolls inside it, so the keys
   // under it stay put.
@@ -429,7 +432,7 @@ const styles = stylex.create({
   },
   row: {
     display: "grid",
-    gridTemplateColumns: "auto 16px minmax(0, 1fr) auto",
+    gridTemplateColumns: "2ch 16px minmax(0, 1fr) auto",
     alignItems: "center",
     gap: "6px",
     inlineSize: "100%",
@@ -518,6 +521,9 @@ const styles = stylex.create({
     lineHeight: 1,
     textAlign: "end",
   },
+  tile: {
+    display: { default: null, [NARROW]: "none" },
+  },
   smallPaper: {
     color: awbrnVars.textTertiary,
     fontSize: awbrnVars.text11_5,
@@ -543,6 +549,7 @@ const styles = stylex.create({
     insetInlineStart: 0,
   },
   verb: {
+    fontStretch: "84%",
     minInlineSize: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",

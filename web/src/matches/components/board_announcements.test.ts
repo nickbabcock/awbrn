@@ -208,6 +208,22 @@ describe("board announcements", () => {
     expect(rowWords(stopped, noNames)).toBe("Stopped by a hidden unit");
   });
 
+  it("says a log's row in few words, the whole of it being the row's name", () => {
+    const tile = { x: 5, y: 14 };
+    const unit = "tank" as const;
+    const row = (line: LogLine) => rowWords(line, noNames);
+    expect(row({ kind: "captured", unit, tile, property: "city", stage: "began" })).toBe(
+      "Capturing City",
+    );
+    expect(row({ kind: "captured", unit, tile, property: "city", stage: "done" })).toBe(
+      "Took City",
+    );
+    expect(row({ kind: "vanished", unit, tile })).toBe("Vanished");
+    const target = { unit: "recon", isOwn: true, owner: null } as const;
+    expect(row({ kind: "attacked", unit, target, tile, result: "damaged" })).toBe("Hit your Recon");
+    expect(row({ kind: "attacked", unit, target, tile, result: "lost" })).toBe("Lost Tank");
+  });
+
   it("says a step back: the orders closed, then the unit let go", () => {
     expect(letGoWords(true, null)).toBe("Orders closed.");
     expect(letGoWords(false, { unit: "recon", army: null })).toBe("Recon let go.");

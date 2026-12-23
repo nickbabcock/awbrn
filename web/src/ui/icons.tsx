@@ -241,8 +241,8 @@ export const IconMinus = drawn("IconMinus", <path d="M5 12h14" />, {
 export const IconWholeMap = drawn(
   "IconWholeMap",
   <>
-    <path d="M3.5 8V3.5H8M16 3.5h4.5V8M20.5 16v4.5H16M8 20.5H3.5V16" />
-    <rect x="8" y="8" width="8" height="8" rx="1" />
+    <path d="M3 5.5v13l6-2 6 2 6-2v-13l-6 2-6-2z" />
+    <path d="M9 3.5v13M15 5.5v13" />
   </>,
   { strokeLinecap: "round", strokeLinejoin: "round" },
 );
