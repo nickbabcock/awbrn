@@ -3,8 +3,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { actorFromRole, type Actor } from "#/auth/actor.ts";
+import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { MAP_QUOTA } from "#/content_quotas.ts";
 import { canonicalizeMapDocument } from "#/server_wasm.ts";
+import map178597 from "../../../assets/maps/178597.json";
 import { mapScreenshotKey } from "./map_screenshot.ts";
 import { mapRevisions, maps, user } from "#/db/global.ts";
 import { MAP_CATALOG_PAGE_SIZE } from "./map_catalog.ts";
@@ -18,8 +20,11 @@ import {
   loadMapRevision,
   mapQuotaNotice,
   saveEditedMap,
+  storeAwbwMap,
 } from "./maps.server.ts";
 import {
+  MAP_AUTHOR_MAX,
+  MAP_NAME_MAX,
   MAP_SAVE_REFUSALS,
   mapSaveRequestSchema,
   parseMapSaveRequest,
@@ -325,6 +330,54 @@ function woodAt(position: number): AwbrnMapDocument {
   board.terrain[position] = 3;
   return board;
 }
+
+describe("a map credited to a name past any limit", () => {
+  // Longer than the schema a stored map is read back with allows.
+  const LONG = "x".repeat(400);
+
+  it("is cut to fit as AWBW's map is imported, and still reads back", async () => {
+    serveAssets();
+    const data = awbwMapDataSchema.parse(map178597);
+    let ref: { mapId: string; revision: number } | undefined;
+    try {
+      ref = await storeAwbwMap(990100, { ...data, Name: LONG, Author: LONG });
+
+      await expect(loadMapRevision(ref)).resolves.toMatchObject({
+        metadata: { name: LONG.slice(0, MAP_NAME_MAX), author: LONG.slice(0, MAP_AUTHOR_MAX) },
+      });
+    } finally {
+      vi.restoreAllMocks();
+      if (ref) await db.delete(maps).where(eq(maps.id, ref.mapId));
+    }
+  });
+
+  it("is cut to fit as a player saves one, and still reads back", async () => {
+    serveAssets();
+    const userId = `map-credit-${crypto.randomUUID()}`;
+    let mapId: string | undefined;
+    try {
+      await db.insert(user).values({
+        id: userId,
+        name: LONG,
+        email: `${userId}@example.com`,
+        emailVerified: true,
+        updatedAt: new Date(),
+      });
+      ({ mapId } = await saveEditedMap(
+        mapSaveRequestSchema.parse({ name: "Draft", document: draft() }),
+        actorFromRole(userId, "user"),
+      ));
+
+      await expect(loadMapRevision({ mapId, revision: 1 })).resolves.toMatchObject({
+        metadata: { author: LONG.slice(0, MAP_AUTHOR_MAX) },
+      });
+    } finally {
+      vi.restoreAllMocks();
+      if (mapId) await db.delete(maps).where(eq(maps.id, mapId));
+      await db.delete(user).where(eq(user.id, userId));
+    }
+  });
+});
 
 describe("map quotas", () => {
   const hour = 60 * 60 * 1000;

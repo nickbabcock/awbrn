@@ -7,6 +7,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { limitRequestBody } from "#/request_body_limit.ts";
 import { withSecurityHeaders } from "#/security_headers.ts";
 
 export {
@@ -60,7 +61,9 @@ const routes = createServerEntry({
       return forwardMatchSocket(request, websocketMatch.pathname.groups.matchId);
     }
 
-    return handler.fetch(request);
+    const bounded = await limitRequestBody(request);
+    if (bounded instanceof Response) return bounded;
+    return handler.fetch(bounded);
   },
 });
 

@@ -25,10 +25,11 @@ import type {
   MapSaveResult,
   MapTag,
 } from "./schemas.ts";
-import { MAP_SAVE_REFUSALS } from "./schemas.ts";
+import { MAP_AUTHOR_MAX, MAP_NAME_MAX, MAP_SAVE_REFUSALS } from "./schemas.ts";
 import { MAP_QUOTA, mapQuotaLimit, mapQuotaReason, type MapQuotaUsage } from "#/content_quotas.ts";
 import { UserFacingError } from "#/user_facing_error.ts";
 import { normalizeCaughtError } from "#/matches/match_protocol.ts";
+import { fitHumanText, humanTextProblem } from "#/utils/human_text.ts";
 import { normalizeMapCatalogFilters, sortMapTags } from "./map_taxonomy.ts";
 import {
   decodeMapCatalogCursor,
@@ -66,17 +67,36 @@ export async function importAwbwMap(sourceMapId: number, requester: string): Pro
   return storeAwbwMap(sourceMapId, await fetchAwbwMapData(sourceMapId, requester));
 }
 
+/** The name to list an AWBW map under: its own, fitted, or its number if that leaves nothing. */
+export function awbwMapName(name: string, sourceMapId: number): string {
+  const fitted = fitHumanText(name, MAP_NAME_MAX);
+  return humanTextProblem(fitted, { max: MAP_NAME_MAX }) === null
+    ? fitted
+    : `AWBW map #${sourceMapId}`;
+}
+
+/** Fitted, since neither an AWBW name nor a display name has a length limit. */
+export function mapAuthorLine(name: string): string {
+  return fitHumanText(name, MAP_AUTHOR_MAX) || "Unknown";
+}
+
 /**
  * Put an AWBW map that is already in hand in the catalog.
  *
- * The map is stored as it stands, so the caller decides where the data comes
+ * The board is stored as it stands, so the caller decides where the data comes
  * from: the live AWBW site, or a file held in the repository.
  */
 export async function storeAwbwMap(sourceMapId: number, data: AwbwMapData): Promise<MapRef> {
   const existing = await findAwbwMap(sourceMapId);
   if (existing) return existing;
 
-  const imported = importedMapDocumentSchema.parse(canonicalizeAwbwMap(data));
+  const imported = importedMapDocumentSchema.parse(
+    canonicalizeAwbwMap({
+      ...data,
+      Name: awbwMapName(data.Name, sourceMapId),
+      Author: mapAuthorLine(data.Author),
+    }),
+  );
   const { document } = imported;
   const mapId = generateMapId();
   const now = new Date();
@@ -434,8 +454,7 @@ async function mapAuthorName(actor: Actor): Promise<string> {
     .from(user)
     .where(eq(user.id, actor.userId))
     .get();
-  const name = row?.name?.trim();
-  return name && name.length > 0 ? name : "Unknown";
+  return mapAuthorLine(row?.name ?? "");
 }
 
 /**
