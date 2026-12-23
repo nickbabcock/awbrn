@@ -5,7 +5,7 @@ import { awbwMapDataSchema } from "#/awbw/schemas.ts";
 import { canonicalizeAwbwMap } from "#/server_wasm.ts";
 import amberValley from "../../../assets/maps/61748.json";
 import { getMatchmakerStub } from "./matchmaker_service.ts";
-import { runMatchmakingPass, updateRankedConfirmation } from "./matchmaking.server.ts";
+import { nextRematch, runMatchmakingPass, updateRankedConfirmation } from "./matchmaking.server.ts";
 
 const NOW = new Date("2026-08-28T18:00:00.000Z");
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
@@ -457,5 +457,35 @@ describe("matchmaker after a season ends", () => {
       { season: 1, status: "expired" },
       { season: 2, status: "pending" },
     ]);
+  });
+});
+
+describe("runMatchmakingPass with a banned seeker", () => {
+  it("pairs nobody with a player whose ban holds, and pairs one whose ban has run out", async () => {
+    await seed(1);
+    await env.DB.prepare("UPDATE user SET banned = 1, banExpires = NULL WHERE id = 'second'").run();
+
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+    expect(await pairedRevisions()).toEqual([]);
+
+    await env.DB.prepare("UPDATE user SET banExpires = ? WHERE id = 'second'")
+      .bind(seconds(NOW) + 60)
+      .run();
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(0);
+
+    await env.DB.prepare("UPDATE user SET banExpires = ? WHERE id = 'second'")
+      .bind(seconds(NOW) - 60)
+      .run();
+    await expect(runMatchmakingPass(env.DB, "async", 1, NOW)).resolves.toBe(1);
+  });
+
+  it("does not wake for a cooldown with a banned player", async () => {
+    await seed(1);
+    const pairedAt = seconds(NOW) - HOUR_SECONDS;
+    await seedEarlierPairing({ createdAt: pairedAt, status: "confirmed", phase: "completed" });
+    await expect(nextRematch(env.DB, "async", NOW)).resolves.toBe((pairedAt + DAY_SECONDS) * 1000);
+
+    await env.DB.prepare("UPDATE user SET banned = 1, banExpires = NULL WHERE id = 'second'").run();
+    await expect(nextRematch(env.DB, "async", NOW)).resolves.toBeNull();
   });
 });

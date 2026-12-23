@@ -191,7 +191,7 @@ describe("what closeLobbyFn throws for a lobby it did not close", () => {
     );
   }
 
-  it("answers a lobby no longer open with a 409 that a ban's sweep counts as closed", async () => {
+  it("answers a lobby no longer open with a 409 the console reads as already done", async () => {
     const matchId = await seedMatch("closerefus01");
     await closeLobby({ matchId, reason: "abusive name", actor: moderator });
 

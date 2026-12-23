@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SOCKET_SESSION_ENDED } from "#/auth/socket_session.ts";
 import { BUILD_ID, SOCKET_STALE } from "#/build_id.ts";
-import { newVersion, ReconnectingSocket, socketUrl, stopForStale } from "./reconnecting_socket.ts";
+import {
+  newVersion,
+  ReconnectingSocket,
+  reopenIfSignedIn,
+  socketUrl,
+  stopForSite,
+  type SiteStop,
+} from "./reconnecting_socket.ts";
 import { socketStatus } from "./socket_machine.ts";
 
 /** A socket that does what the test says, and records what it was told. */
@@ -32,7 +40,7 @@ class FakeSocket extends EventTarget {
 
 function made() {
   const sockets: FakeSocket[] = [];
-  const socket = new ReconnectingSocket<"stale" | "failed">(stopForStale, (url) => {
+  const socket = new ReconnectingSocket<SiteStop | "failed">(stopForSite, (url) => {
     const ws = new FakeSocket(url);
     sockets.push(ws);
     return ws as unknown as WebSocket;
@@ -85,6 +93,41 @@ describe("a reconnecting socket", () => {
     // Only the player opens it again.
     socket.reconnect();
     expect(sockets).toHaveLength(3);
+  });
+
+  it("opens again after its session ended only if somebody is signed in now", async () => {
+    const { socket, sockets, ports } = made();
+    let isSignedIn = false;
+    const ask = vi.fn(() => Promise.resolve(isSignedIn));
+    const stop = reopenIfSignedIn(socket, ask);
+    socket.start(URL_, ports);
+    sockets[0]!.open();
+    expect(ask).not.toHaveBeenCalled();
+    sockets[0]!.drop(SOCKET_SESSION_ENDED);
+    await Promise.resolve();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(1);
+    expect(socket.store.getState()).toEqual({ phase: "stopped", stop: "signedOut" });
+    expect(newVersion.getState().isOut).toBe(false);
+
+    // The browser holds another session, as after signing in in another tab.
+    isSignedIn = true;
+    socket.reconnect();
+    sockets[1]!.drop(SOCKET_SESSION_ENDED);
+    await vi.waitFor(() => expect(sockets).toHaveLength(3));
+
+    // A page that went away while it asked opens nothing.
+    sockets[2]!.drop(SOCKET_SESSION_ENDED);
+    socket.end();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sockets).toHaveLength(3);
+
+    stop();
+    socket.start(URL_, ports);
+    sockets[3]!.drop(SOCKET_SESSION_ENDED);
+    expect(ask).toHaveBeenCalledTimes(3);
+    socket.end();
   });
 
   it("does not hear a socket it let go of", () => {

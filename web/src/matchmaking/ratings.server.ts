@@ -457,7 +457,7 @@ export async function readLadder(
   now = new Date(),
   limit?: number,
 ): Promise<LadderRow[]> {
-  const rows = await readRatingRows(drizzle(database), pool);
+  const rows = await readRatingRows(drizzle(database), pool, notBannedAt(now));
   return listLadder(rows, now, limit);
 }
 
@@ -476,7 +476,11 @@ export async function readLadderPlace(
 ): Promise<number | null> {
   if (!isListedOnLadder(player.deviation)) return null;
   const floor = ladderScore(player.rating, player.deviation);
-  const rows = await readRatingRows(drizzle(database), pool, gte(ratings.rating, floor));
+  const rows = await readRatingRows(
+    drizzle(database),
+    pool,
+    and(gte(ratings.rating, floor), notBannedAt(now)),
+  );
   const index = listLadder(rows, now).findIndex((row) => row.userId === player.userId);
   return index >= 0 ? index + 1 : null;
 }
@@ -553,6 +557,11 @@ export async function readSeasonLadder(
   });
 
   return listLadder(restored, now);
+}
+
+/** Keeps banned players off the live ladder. A closed season keeps its places. */
+function notBannedAt(now: Date): SQL {
+  return sql`(${user.banned} is not 1 or (${user.banExpires} is not null and ${user.banExpires} <= ${Math.floor(now.getTime() / 1000)}))`;
 }
 
 /** One rating row, before time has been counted against its deviation. */

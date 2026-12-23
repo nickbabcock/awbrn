@@ -33,7 +33,6 @@ import { reviewSaying } from "#/matches/components/session_moment.ts";
 import { useTapGuard } from "#/matches/components/dock_settle.ts";
 import type { TapGuard } from "#/matches/components/tap_guard.ts";
 import { useYourTurnTitle } from "#/players/player_notifications.ts";
-import { sessionQueryOptions } from "#/auth/auth.queries.ts";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useActiveMatchRunner, useEngineFailure } from "#/engine/runtime_context.tsx";
 import type { GameRunner, MatchBoardKey } from "#/engine/game_runner.ts";
@@ -331,14 +330,6 @@ export function MatchActivePage({
     [matchSession, sendMessage, setProductionOptions, setUnitActions],
   );
   const connection = matchConnection({ isSignedOut, ...socket });
-  // A session that ended elsewhere still reads as signed in here, and the
-  // server refuses it: ask again, so the page can say to sign in.
-  const isRefused = connection === "refused";
-  useEffect(() => {
-    if (isRefused) {
-      void queryClient.invalidateQueries({ queryKey: sessionQueryOptions().queryKey });
-    }
-  }, [isRefused, queryClient]);
 
   useEffect(() => {
     runner.setLiveCommandHandler((command) => matchSession.order(command));
@@ -536,6 +527,7 @@ export function MatchActivePage({
         isResigning={pending.resign}
         isReviewing={isReviewing}
         stopped={stopped}
+        wasConnected={socket.hasConnected}
         isTurnReadinessKnown={turnReadiness !== undefined}
         isTurnSpent={turnResidue === null}
         isViewerOut={isViewerOut}
@@ -901,6 +893,7 @@ function ActiveMatchScreen({
   viewerArmy,
   viewerSlotIndex,
   views,
+  wasConnected,
 }: {
   activatingPower: ActivatablePowerLevel | undefined;
   activePlayerSlot: number | null;
@@ -956,6 +949,8 @@ function ActiveMatchScreen({
   viewerArmy: MatchArmy | null;
   viewerSlotIndex: number | null | undefined;
   views: ArmyView[];
+  /** Whether a connection has opened here, which only a signed-in viewer's does. */
+  wasConnected: boolean;
 }) {
   const {
     canvasContainerRef,
@@ -1225,7 +1220,7 @@ function ActiveMatchScreen({
         // without a second one.
         <MatchNotice
           action={isPhone ? undefined : <SignInKey size="notice" />}
-          title="Sign in to watch"
+          title={wasConnected ? "You were signed out" : "Sign in to watch"}
           tone="info"
         />
       ) : null}

@@ -1,4 +1,5 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
+import { SOCKET_SESSION_ENDED } from "#/auth/socket_session.ts";
 import { BUILD_ID, BUILD_ID_PARAM, SOCKET_STALE } from "#/build_id.ts";
 import {
   DISABLED,
@@ -25,9 +26,18 @@ export function socketUrl(page: Pick<Location, "protocol" | "host">, path: strin
   return url;
 }
 
-/** The stop every socket makes: a page of another build is told to reload. */
-export function stopForStale(code: number): "stale" | null {
-  return code === SOCKET_STALE ? "stale" : null;
+/**
+ * The stops every socket makes:
+ * - `stale`: the site has a new version, which this page is not.
+ * - `signedOut`: the session it was opened under has ended.
+ */
+export type SiteStop = "stale" | "signedOut";
+
+/** Why a close with `code` stops any socket for good; `null` retries it. */
+export function stopForSite(code: number): SiteStop | null {
+  if (code === SOCKET_STALE) return "stale";
+  if (code === SOCKET_SESSION_ENDED) return "signedOut";
+  return null;
 }
 
 /** What the page lends the socket while it is open. */
@@ -157,6 +167,26 @@ export class ReconnectingSocket<Stop extends string> {
     });
     // An error is followed by a close, which is what the machine hears.
   }
+}
+
+/**
+ * Reopen a socket whose session ended if `isSignedIn` finds somebody signed in
+ * now. Returns what stops watching.
+ */
+export function reopenIfSignedIn<Stop extends string>(
+  socket: Pick<ReconnectingSocket<Stop>, "store" | "reconnect">,
+  isSignedIn: () => Promise<boolean>,
+): () => void {
+  const isEnded = (state: SocketState<Stop>) => socketStop<string>(state) === "signedOut";
+  return socket.store.subscribe((state) => {
+    if (!isEnded(state)) return;
+    isSignedIn().then(
+      (signedIn) => {
+        if (signedIn && isEnded(socket.store.getState())) socket.reconnect();
+      },
+      (error: unknown) => console.error("The page could not ask who is signed in:", error),
+    );
+  });
 }
 
 function isLetGo(effect: SocketEffect): boolean {

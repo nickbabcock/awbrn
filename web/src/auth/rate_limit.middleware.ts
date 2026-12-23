@@ -2,7 +2,6 @@ import { createMiddleware } from "@tanstack/react-start";
 import { matchIdSchema } from "#/matches/match_id.ts";
 import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
 import { actorMiddleware } from "./permission.middleware.ts";
-import { sessionMiddleware } from "./session.middleware.ts";
 
 /** The limiters a server function can spend from. */
 type LimiterName = {
@@ -18,23 +17,12 @@ async function spend(limiter: LimiterName, keys: string[]): Promise<void> {
 }
 
 /**
- * Spend a signed-in caller's token before the request is validated.
+ * Spend an acting caller's token before the request is validated.
  *
  * A server function's validator runs after its middleware, so a limit taken in
- * the handler would never count malformed or oversized requests. A caller with
- * no session is left to the handler, which refuses them.
+ * the handler would never count malformed or oversized requests. List it after
+ * the permission check, so a caller who may not act spends nothing.
  */
-export function sessionRateLimit(limiter: LimiterName, keys: LimitKeys) {
-  return createMiddleware({ type: "function" })
-    .middleware([sessionMiddleware])
-    .server(async ({ next, context, data }) => {
-      const userId = context.session?.user.id;
-      if (userId !== undefined) await spend(limiter, keys(userId, data));
-      return next();
-    });
-}
-
-/** The same, for a permitted actor. List it after the permission check. */
 export function actorRateLimit(limiter: LimiterName, keys: LimitKeys) {
   return createMiddleware({ type: "function" })
     .middleware([actorMiddleware])

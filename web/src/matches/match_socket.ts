@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { getRequestSession } from "#/auth/auth.server.ts";
+import { signedOutUpgrade } from "#/auth/socket_session.ts";
 import { BUILD_ID, unnamedBuildUpgrade } from "#/build_id.ts";
 import { matches } from "#/db/global.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
@@ -42,7 +43,7 @@ export async function forwardMatchSocket(
 
   const session = await getRequestSession(request);
   if (!session) {
-    return new Response("Unauthorized", { status: 401 });
+    return signedOutUpgrade();
   }
 
   try {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "#/server.ts";
 import { MAX_REQUEST_BODY_BYTES } from "#/request_body_limit.ts";
 import { DEFAULT_CACHE_CONTROL, STRICT_TRANSPORT_SECURITY } from "#/security_headers.ts";
+import { expectSignedOut } from "../test/signed_in.ts";
 
 /**
  * Start's answer is stood in for: the worker pool does not compile StyleX, so
@@ -103,15 +104,15 @@ describe("the worker entry", () => {
     }
   });
 
-  it("gives a refused socket the site headers", async () => {
+  it("leaves a socket that is accepted as it is", async () => {
     const response = await worker.fetch(
       new Request("https://awbrn.example/api/player/ws", {
         headers: { Upgrade: "websocket", Origin: "https://awbrn.example" },
       }),
     );
 
-    expect(response.status).toBe(401);
+    // Nobody is signed in, which is said on the socket itself.
+    await expectSignedOut(response);
     expect(startFetch).not.toHaveBeenCalled();
-    expectSiteHeaders(response);
   });
 });

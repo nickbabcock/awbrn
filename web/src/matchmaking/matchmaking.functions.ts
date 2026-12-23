@@ -1,9 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { actorMiddleware } from "#/auth/permission.middleware.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import { matchIdSchema } from "#/matches/match_id.ts";
 import { rankedConfirmationRequestSchema, rankedPoolSchema } from "#/matches/schemas.ts";
-import { sessionRateLimit } from "#/auth/rate_limit.middleware.ts";
+import { actorRateLimit } from "#/auth/rate_limit.middleware.ts";
 import { DEFAULT_MAX_ACTIVE_MATCHES, HARD_MAX_ACTIVE_MATCHES } from "./matchmaking.ts";
 import { listSeeks, startSeek, stopSeek, updateRankedConfirmation } from "./matchmaking.server.ts";
 import { rankedOverview, rankedStandings } from "./ranked_overview.server.ts";
@@ -27,30 +28,27 @@ export const listRankedSeeksFn = createServerFn({ method: "GET" })
 
 export const startRankedSeekFn = createServerFn({ method: "POST" })
   .middleware([
-    sessionMiddleware,
-    sessionRateLimit("LOBBY_WRITE_RATE_LIMITER", (userId) => [`seek:user:${userId}`]),
+    actorMiddleware,
+    actorRateLimit("LOBBY_WRITE_RATE_LIMITER", (userId) => [`seek:user:${userId}`]),
   ])
   .validator(seekRequestSchema)
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Response("Unauthorized", { status: 401 });
-    return startSeek(context.session.user.id, data.pool, data.maxActiveMatches);
+    return startSeek(context.actor.userId, data.pool, data.maxActiveMatches);
   });
 
 export const stopRankedSeekFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware])
+  .middleware([actorMiddleware])
   .validator(z.object({ pool: rankedPoolSchema }))
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Response("Unauthorized", { status: 401 });
-    await stopSeek(context.session.user.id, data.pool);
+    await stopSeek(context.actor.userId, data.pool);
     return { stopped: true };
   });
 
 export const updateRankedConfirmationFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware])
+  .middleware([actorMiddleware])
   .validator(z.object({ matchId: matchIdSchema, action: rankedConfirmationRequestSchema }))
   .handler(async ({ data, context }) => {
-    if (!context.session) throw new Response("Unauthorized", { status: 401 });
-    await updateRankedConfirmation(data.matchId, context.session.user.id, data.action);
+    await updateRankedConfirmation(data.matchId, context.actor.userId, data.action);
     return { updated: true };
   });
 

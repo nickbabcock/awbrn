@@ -33,8 +33,15 @@ import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
 import { insertRuns } from "#/db/bind_limit.ts";
 import { matchResults, matches } from "#/db/global.ts";
-import { getRequestSession } from "#/auth/auth.server.ts";
-import { resolveActor } from "#/auth/actor.server.ts";
+import { resolveActor, resolveSignedIn } from "#/auth/actor.server.ts";
+import {
+  closeForEndedSession,
+  EndedSessions,
+  signedOutUpgrade,
+  socketHeldBySession,
+  socketSessionOf,
+  type SocketSession,
+} from "#/auth/socket_session.ts";
 import { matchViewAnyGrant } from "./match_authz.ts";
 import { canViewMatch } from "./match_visibility.ts";
 import { ownedSlotIndices, selectOwnedPerspectiveSlot } from "./hotseat.ts";
@@ -66,7 +73,7 @@ import {
   type MessageRate,
 } from "#/sockets/socket_limits.ts";
 
-interface WebSocketAttachment {
+interface WebSocketAttachment extends SocketSession {
   userId: string;
   slotIndex: number | null;
   /** When the socket was opened, so a person's oldest can be told apart. */
@@ -297,6 +304,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private readonly watchersSeeks = new TokenBucket(WATCHERS_SEEK_RATE, Date.now());
   private readonly watchersSummaries = new TokenBucket(WATCHERS_SUMMARIES_RATE, Date.now());
   private voided = false;
+  private readonly endedSessions = new EndedSessions();
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -328,9 +336,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       // The worker has already limited this user's upgrades, before it
       // looked the match up, so a limit reached here cannot say whether a
       // match somebody may not watch exists.
-      const session = await getRequestSession(request);
-      if (!session) {
-        return new Response("Unauthorized", { status: 401 });
+      //
+      // The worker checked the session only against the cookie's cache.
+      const signedIn = await resolveSignedIn(request);
+      if (!signedIn) {
+        return signedOutUpgrade();
       }
 
       const setup = this.readSetupEvent();
@@ -338,7 +348,12 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return new Response("Match not initialized", { status: 503 });
       }
 
-      const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
+      const response = await this.handleWebSocketUpgrade(
+        request,
+        signedIn.actor.userId,
+        setup,
+        socketSessionOf(signedIn.session),
+      );
       if (response.status !== 101 || this.wasmMatch === null) {
         // A refused upgrade costs the match nothing more.
         return response;
@@ -532,12 +547,17 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     request: Request,
     userId: string,
     setup: MatchSetup,
+    session: SocketSession,
   ): Promise<Response> {
     const ownedSlots = ownedSlotIndices(setup, userId);
     // The same answer the match's page gives somebody who may not read it,
     // so a refusal does not say that the match exists.
     if (ownedSlots.length === 0 && !(await this.mayWatch(request, userId, setup))) {
       return new Response("match not found", { status: 404 });
+    }
+    // Nothing between here and accepting the socket may await.
+    if (this.endedSessions.refuses(session)) {
+      return signedOutUpgrade();
     }
 
     // After a deploy every open tab is a page of another build, so it is
@@ -590,6 +610,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
+      ...session,
       userId,
       slotIndex: playerSlotIndex,
       openedAt: Date.now(),
@@ -614,6 +635,13 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       ownedSlots.length === 0 ? MAX_SOCKETS_PER_WATCHER : MAX_SOCKETS_PER_USER,
     );
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  closeSessionSockets(sessionIds: string[]): void {
+    this.endedSessions.add(sessionIds);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (socketHeldBySession(deserializeAttachment(ws), sessionIds)) closeForEndedSession(ws);
+    }
   }
 
   /**
@@ -1644,13 +1672,14 @@ function slotUserId(setup: MatchSetup, slotIndex: number | null): string | null 
 }
 
 function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
-  const value = ws.deserializeAttachment() as Partial<WebSocketAttachment> | null;
+  const value = ws.deserializeAttachment() as Partial<WebSocketAttachment> & SocketSession;
   return {
     userId: typeof value?.userId === "string" ? value.userId : "unknown",
     slotIndex: typeof value?.slotIndex === "number" ? value.slotIndex : null,
     openedAt: typeof value?.openedAt === "number" ? value.openedAt : 0,
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
+    sessionId: value.sessionId,
   };
 }
 

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOCKET_STALE } from "#/build_id.ts";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
+import { socketSession } from "../../test/signed_in.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
 import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durable_object.ts";
 
@@ -456,7 +457,10 @@ describe("a page of another build than the site's", () => {
   function open(instance: PlayerDurableObject, build: string): WebSocket {
     const before = new Set(instance["ctx"].getWebSockets());
     instance["buildId"] = build;
-    instance["handleWebSocketUpgrade"](new Request(`https://awbrn.test/ws?build=${build}`));
+    instance["handleWebSocketUpgrade"](
+      new Request(`https://awbrn.test/ws?build=${build}`),
+      socketSession(),
+    );
     return instance["ctx"].getWebSockets().find((ws) => !before.has(ws))!;
   }
 
@@ -480,6 +484,7 @@ describe("a page of another build than the site's", () => {
         ] as const) {
           const response = instance["handleWebSocketUpgrade"](
             new Request(`https://awbrn.test/ws${query}`),
+            socketSession(),
           );
           expect(response.status, query).toBe(status);
         }
@@ -502,7 +507,7 @@ describe("a page of another build than the site's", () => {
         // sockets kept their build, and one of the new build.
         const old = open(instance, "build-1");
         const unnamed = open(instance, "build-1");
-        unnamed.serializeAttachment({ visible: true });
+        unnamed.serializeAttachment({ ...socketSession(), visible: true });
         const current = open(instance, "build-2");
 
         const close = vi.spyOn(WebSocket.prototype, "close");
@@ -561,7 +566,7 @@ describe("a page of another build than the site's", () => {
         await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible: false }));
         expect(close).toHaveBeenCalledWith(SOCKET_STALE, expect.any(String));
         // Its tab is not taken to be out of sight.
-        expect(ws.deserializeAttachment()).toEqual({ visible: true, buildId: "build-1" });
+        expect(ws.deserializeAttachment()).toMatchObject({ visible: true, buildId: "build-1" });
       } finally {
         closeAll(instance);
       }
@@ -579,14 +584,21 @@ describe("a page of another build than the site's", () => {
           ["dev", ""],
         ] as const) {
           instance["buildId"] = build;
-          instance["handleWebSocketUpgrade"](new Request(`https://awbrn.test/ws${query}`));
+          instance["handleWebSocketUpgrade"](
+            new Request(`https://awbrn.test/ws${query}`),
+            socketSession(),
+          );
         }
         expect(send.mock.calls).toEqual(Array(3).fill([JSON.stringify({ type: "ready" })]));
 
         const ws = open(instance, "build-2");
         for (const visible of [false, true]) {
           await instance.webSocketMessage(ws, JSON.stringify({ type: "visibility", visible }));
-          expect(ws.deserializeAttachment()).toEqual({ visible, buildId: "build-2" });
+          expect(ws.deserializeAttachment()).toEqual({
+            visible,
+            buildId: "build-2",
+            sessionId: "session",
+          });
         }
         expect(close).not.toHaveBeenCalled();
       } finally {
@@ -596,7 +608,7 @@ describe("a page of another build than the site's", () => {
   });
 });
 
-function heldSocket(attachment: unknown = { visible: true, buildId: "dev" }) {
+function heldSocket(attachment: unknown = { ...socketSession(), visible: true, buildId: "dev" }) {
   const close = vi.fn();
   const ws = {
     close,
@@ -620,12 +632,12 @@ describe("a player's sockets", () => {
       const long = JSON.stringify({ type: "visibility", visible: false, pad: "x".repeat(1024) });
       await instance.webSocketMessage(tab.ws, long);
       expect(tab.close).toHaveBeenCalledWith(SOCKET_MESSAGE_TOO_BIG, expect.any(String));
-      expect(tab.attachment()).toEqual({ visible: true, buildId: "dev" });
+      expect(tab.attachment()).toMatchObject({ visible: true, buildId: "dev" });
 
       // The same report, short, is heard.
       const short = JSON.stringify({ type: "visibility", visible: false });
       await instance.webSocketMessage(tab.ws, short);
-      expect(tab.attachment()).toEqual({ visible: false, buildId: "dev" });
+      expect(tab.attachment()).toMatchObject({ visible: false, buildId: "dev" });
     });
   });
 

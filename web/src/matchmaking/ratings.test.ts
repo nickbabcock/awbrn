@@ -403,6 +403,26 @@ describe("readLadder", () => {
 
     expect(await readLadder(env.DB, "async", NOW)).toEqual([]);
   });
+
+  it("leaves a banned player off while the ban holds, and puts them back once it ends", async () => {
+    await env.DB.batch([settledRating("alpha", 1800), settledRating("bravo", 1700)]);
+    const [alpha, bravo] = await readLadder(env.DB, "async", NOW);
+    const ban = (expires: number | null) =>
+      env.DB.prepare("UPDATE user SET banned = 1, banExpires = ? WHERE id = 'alpha'")
+        .bind(expires)
+        .run();
+
+    for (const expires of [null, seconds(NOW) + 60]) {
+      await ban(expires);
+      expect(await readLadder(env.DB, "async", NOW)).toEqual([bravo]);
+      expect(await readLadderPlace(env.DB, "async", alpha!, NOW)).toBeNull();
+      expect(await readLadderPlace(env.DB, "async", bravo!, NOW)).toBe(1);
+    }
+
+    await ban(seconds(NOW));
+    expect(await readLadder(env.DB, "async", NOW)).toEqual([alpha, bravo]);
+    expect(await readLadderPlace(env.DB, "async", bravo!, NOW)).toBe(2);
+  });
 });
 
 /** Move the season's end into the past, so it is ready to be frozen. */

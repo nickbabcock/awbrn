@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import { resolveSignedIn } from "./actor.server.ts";
 import { readClientSession } from "./auth.server";
+import { toClientSession } from "./session.ts";
 
 /**
  * The signed-in user, as page code sees them.
@@ -12,4 +14,13 @@ import { readClientSession } from "./auth.server";
  */
 export const getSessionFn = createServerFn({ method: "GET" }).handler(() => {
   return readClientSession(getRequest());
+});
+
+/**
+ * The signed-in user, read past the session cookie's cache, for a page told
+ * its session has ended. The answer also clears the cookies of a gone session.
+ */
+export const recheckSessionFn = createServerFn({ method: "GET" }).handler(async () => {
+  const signedIn = await resolveSignedIn(getRequest());
+  return toClientSession(signedIn?.session);
 });

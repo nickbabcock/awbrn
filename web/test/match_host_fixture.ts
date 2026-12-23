@@ -10,6 +10,7 @@ import type { PlayerCommand } from "#/matches/match_protocol.ts";
 import { defaultMatchClock, type MatchSetup } from "#/matches/schemas.ts";
 import { initSync, WasmMatch, type StoredActionEvent } from "#/wasm/awbrn_server.js";
 import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
+import { socketSession } from "./signed_in.ts";
 
 initSync({ module: serverWasmModule });
 
@@ -228,7 +229,7 @@ export async function closeHost(instance: MatchDurableObject): Promise<void> {
  */
 export function socket(slotIndex: number | null, userId: string) {
   const sent: unknown[] = [];
-  let attachment: unknown = { userId, slotIndex };
+  let attachment: unknown = { ...socketSession(), userId, slotIndex };
   const ws = {
     deserializeAttachment: () => attachment,
     serializeAttachment: (value: unknown) => {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { closeHost, fogSetup, playFogTurn } from "../../test/match_host_fixture.ts";
 import { insertMatchRow } from "../../test/match_row.ts";
+import { socketSession } from "../../test/signed_in.ts";
 import { actorFromRole } from "#/auth/actor.ts";
 import { matches, seasons } from "#/db/global.ts";
 import { MatchmakerDurableObject } from "#/matchmaking/matchmaker_durable_object.ts";
@@ -63,7 +64,14 @@ function borrowedMatchError(): unknown {
 function heldSocket(slotIndex: number | null, userId = "user_os") {
   const sent: { type?: string }[] = [];
   const close = vi.fn();
-  let attachment: unknown = { userId, slotIndex, openedAt: 1, reviewIndex: null, buildId: "dev" };
+  let attachment: unknown = {
+    ...socketSession(),
+    userId,
+    slotIndex,
+    openedAt: 1,
+    reviewIndex: null,
+    buildId: "dev",
+  };
   const ws = {
     close,
     send: (text: string) => sent.push(JSON.parse(text)),
@@ -173,8 +181,12 @@ describe("a match the engine crashes on", () => {
         throw engineTrap();
       });
       const close = vi.spyOn(WebSocket.prototype, "close");
-      const request = new Request("https://awbrn.test/ws");
-      const response = await instance["handleWebSocketUpgrade"](request, "user_os", setup);
+      const response = await instance["handleWebSocketUpgrade"](
+        new Request("https://awbrn.test/ws"),
+        "user_os",
+        setup,
+        socketSession(),
+      );
       expect(response.status).toBe(101);
       expect(close.mock.calls).toEqual([[MATCH_SOCKET_CRASHED, expect.any(String)]]);
     });

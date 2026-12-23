@@ -1,8 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
+import { recheckSession } from "#/auth/recheck_session.ts";
 import {
   newVersion,
   ReconnectingSocket,
+  reopenIfSignedIn,
   socketUrl,
   type SocketPorts,
 } from "./reconnecting_socket.ts";
@@ -23,6 +26,8 @@ export interface SocketHooks<Stop extends string> extends SocketPorts {
  * kept open while `path` is not `null`. A new path opens a fresh socket in
  * place of the old. `stopFor` is read once, as the socket is made; the hooks
  * are read as they are called, so a fresh object each render is expected.
+ *
+ * A socket stopped as `signedOut` opens again if somebody is signed in now.
  */
 export function useReconnectingSocket<Stop extends string>(
   path: string | null,
@@ -35,6 +40,12 @@ export function useReconnectingSocket<Stop extends string>(
 
   // Heard before the socket below starts, so nothing it does goes unheard.
   useEffect(() => socket.store.subscribe((state) => hooksRef.current.onState?.(state)), [socket]);
+
+  const queryClient = useQueryClient();
+  useEffect(
+    () => reopenIfSignedIn(socket, () => recheckSession(queryClient)),
+    [queryClient, socket],
+  );
 
   useEffect(() => {
     if (path === null) return;

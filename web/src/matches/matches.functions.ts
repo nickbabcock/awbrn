@@ -1,7 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { resolveActor } from "#/auth/actor.server.ts";
 import { sessionMiddleware } from "#/auth/session.middleware.ts";
 import {
   actorMiddleware,
@@ -9,7 +7,7 @@ import {
   requirePermission,
 } from "#/auth/permission.middleware.ts";
 import { getFactionById } from "#/factions.ts";
-import { sessionRateLimit, userAndMatchKeys, userKey } from "#/auth/rate_limit.middleware.ts";
+import { actorRateLimit, userAndMatchKeys, userKey } from "#/auth/rate_limit.middleware.ts";
 import { matchIdSchema } from "./match_id.ts";
 import {
   closeLobby,
@@ -96,7 +94,7 @@ export const createMatchFn = createServerFn({ method: "POST" })
   .middleware([
     sessionMiddleware,
     actorMiddleware,
-    sessionRateLimit("CREATE_MATCH_RATE_LIMITER", userKey),
+    actorRateLimit("CREATE_MATCH_RATE_LIMITER", userKey),
   ])
   .validator(matchCreateRequestSchema)
   .handler(async ({ data, context }) => {
@@ -109,11 +107,17 @@ export const createMatchFn = createServerFn({ method: "POST" })
     return result.value;
   });
 
+/** The actor decides whether the caller may act; the session only names them. */
 export const mutateMatchFn = createServerFn({ method: "POST" })
-  .middleware([sessionMiddleware, sessionRateLimit("LOBBY_WRITE_RATE_LIMITER", userAndMatchKeys)])
+  .middleware([
+    sessionMiddleware,
+    actorMiddleware,
+    actorRateLimit("LOBBY_WRITE_RATE_LIMITER", userAndMatchKeys),
+  ])
   .validator(z.object({ matchId: matchIdSchema, action: matchMutationRequestSchema }))
   .handler(async ({ data, context }) => {
     if (!context.session) throw new UserFacingError("you must be signed in to update a lobby");
+    const viewer = { id: context.actor.userId, name: context.session.user.name };
 
     const { action } = data;
     if (action.action === "updateParticipant") {
@@ -133,9 +137,7 @@ export const mutateMatchFn = createServerFn({ method: "POST" })
       throw new UserFacingError("factionId must reference a valid faction");
     }
 
-    const result = await mutateMatch(data.matchId, context.session.user, action, () =>
-      resolveActor(getRequest()),
-    );
+    const result = await mutateMatch(data.matchId, viewer, action, async () => context.actor);
     if (!result.ok) throw resultError(result.error);
     return result.value;
   });
