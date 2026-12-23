@@ -1248,7 +1248,6 @@ impl Default for Evaluator {
 }
 
 /// The chance a lead of `value` funds wins, on a curve of `temperature` funds.
-///
 pub fn win_probability(value: f64, temperature: f64) -> f64 {
     if temperature <= 0.0 {
         return if value > 0.0 {

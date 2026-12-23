@@ -20,8 +20,9 @@
 //! threshold to make a profile pass.
 
 use awbrn_ai::agent::{Agent, NodeBudget};
+use awbrn_ai::eval::EvalWeights;
 use awbrn_ai::harness::run_agent_turn_unmeasured;
-use awbrn_ai::planner::{PlannerAgent, PlannerConfig};
+use awbrn_ai::planner::{PlannerAgent, PlannerConfig, PropertyValues};
 use awbrn_ai::profile::{AiProfile, CURRENT_PROFILES, HARD_V2_CONFIG};
 use awvm::commander::Domain;
 use awvm::random::{Entropy, Luck, RandomError};
@@ -40,23 +41,40 @@ const SEEDS: [u64; 3] = [1, 2, 3];
 const REPLY_SEED: u64 = 0x5eed;
 
 /// The fixed planner that plays the reply. The thresholds and the table are
-/// measured against it, so it does not follow the seated planners.
+/// measured against it, so it sets every field and does not follow the seated
+/// planners.
 const REPLY: PlannerConfig = PlannerConfig {
     identifier: "reply-planner",
     baseline: HARD_V2_CONFIG,
+    eval_weights: EvalWeights {
+        exposure: 0.0,
+        front: 0.25,
+        ..EvalWeights::STANDARD
+    },
+    property_values: PropertyValues::STANDARD,
+    reply_weight: 1.0,
     kill_plans: 6,
     safety_plans: 3,
     block_plans: 3,
     plans_per_turn: 12,
     turn_work: Some(1_000),
+    duel_turn_work: None,
+    seed_margin: 0.0,
     hard_reply_top: 2,
     reroute_units: 0,
     reroute_orders: 0,
     reply_window: 0.0,
     replay_score: None,
+    fog_memory: false,
     ferry: false,
     march: false,
-    ..PlannerConfig::V8_MOVE
+    fog_repair: false,
+    last_days: false,
+    contest: false,
+    march_guard: false,
+    run: false,
+    rollout: None,
+    rounds: false,
 };
 
 /// Luck at the middle of each range. Weather stays clear.

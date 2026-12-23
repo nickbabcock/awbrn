@@ -474,41 +474,39 @@ fn the_reply_estimate_lists_destroyed_units_as_exposed() {
 fn reroutes_give_exposed_units_new_orders_of_different_kinds() {
     let state = replay_fixture("amber-valley-day06");
     let seat = state.players.seat(&state.turn.active_player).unwrap();
-    {
-        let config = PlannerConfig::V8;
-        let mut evaluator = Evaluator::new(config.eval_weights);
-        let mut planner = TurnPlanner {
-            rollout: None,
-            played: &crate::agents::move_policy2::EMPTY_TURN_LOG,
-            config: &config,
-            seed: 1,
-            seat,
-            evaluator: &mut evaluator,
-            replay: None,
-            candidates: 0,
-            work: 0,
-            work_left: None,
-            nodes_left: u32::MAX,
-            fog: None,
-            march: MarchTurn::default(),
-            rollout_stats: RolloutStats::default(),
-            decisions: DecisionMemo::default(),
-        };
-        let mut session = Session::new(state.clone());
-        let before = session.state().clone();
-        let seed = planner.line(&mut session, Generator::Seed, &[]).unwrap();
-        let plays = planner.reroutes(&mut session, &seed);
-        assert_eq!(session.state(), &before);
-        assert!(!plays.is_empty());
-        for (index, play) in plays.iter().enumerate() {
-            assert!(seed.reply.exposed.contains(&play.unit().unwrap()));
-            assert!(!seed.plays.contains(play));
-            assert!(
-                plays[..index]
-                    .iter()
-                    .all(|other| other.unit() != play.unit() || other.kind() != play.kind())
-            );
-        }
+    let config = PlannerConfig::V8;
+    let mut evaluator = Evaluator::new(config.eval_weights);
+    let mut planner = TurnPlanner {
+        rollout: None,
+        played: &crate::agents::move_policy2::EMPTY_TURN_LOG,
+        config: &config,
+        seed: 1,
+        seat,
+        evaluator: &mut evaluator,
+        replay: None,
+        candidates: 0,
+        work: 0,
+        work_left: None,
+        nodes_left: u32::MAX,
+        fog: None,
+        march: MarchTurn::default(),
+        rollout_stats: RolloutStats::default(),
+        decisions: DecisionMemo::default(),
+    };
+    let mut session = Session::new(state.clone());
+    let before = session.state().clone();
+    let seed = planner.line(&mut session, Generator::Seed, &[]).unwrap();
+    let plays = planner.reroutes(&mut session, &seed);
+    assert_eq!(session.state(), &before);
+    assert!(!plays.is_empty());
+    for (index, play) in plays.iter().enumerate() {
+        assert!(seed.reply.exposed.contains(&play.unit().unwrap()));
+        assert!(!seed.plays.contains(play));
+        assert!(
+            plays[..index]
+                .iter()
+                .all(|other| other.unit() != play.unit() || other.kind() != play.kind())
+        );
     }
 }
 

@@ -62,3 +62,14 @@ Against `planner-v7`:
   proven.
 - The search agent at a large budget: its budget did not bind, and it lost
   4 of 4 short games to v7.
+
+Against `planner-v9` in games of five and six seats (December 2026), at the
+same work limit. Placement compares each candidate seat with each baseline
+seat: who stays in longer, then who holds more properties. The range is −1
+to +1.
+
+- Every rival in the position value (the square root of the summed squares of
+  the rival strengths, in place of the strongest rival alone): placement
+  +0.037 ± 0.059, win differential +0.094 ± 0.133 (48 pairs on two held-out
+  maps). A gain is not proven, and the code was not kept.
+- The sum of the rival strengths: placement −0.171 ± 0.182 (12 pairs).
