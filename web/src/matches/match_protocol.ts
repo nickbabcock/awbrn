@@ -427,14 +427,22 @@ export function normalizeCaughtError(error: unknown): MatchFailure {
  */
 export const MATCH_SOCKET_SUPERSEDED = 4008;
 
+/** The engine crashed or could not load the match. The page stops, and offers to try again. */
+export const MATCH_SOCKET_CRASHED = 4010;
+
+/** A moderator voided the match. The page does not reconnect. */
+export const MATCH_SOCKET_VOIDED = 4011;
+
 /**
  * Why the socket closed for good, rather than to be retried:
  * - `superseded`: the same person opened too many others on the match.
  * - `stale`: the site has a new version, which this page is not.
  * - `failed`: the page could not take a message the match sent, and stopped
  *   rather than going on from a board it may have left half updated.
+ * - `crashed`: the game engine crashed, or could not load the match.
+ * - `voided`: a moderator voided the match.
  */
-export type MatchSocketStop = "superseded" | "stale" | "failed";
+export type MatchSocketStop = "superseded" | "stale" | "failed" | "crashed" | "voided";
 
 export function initialMatchConnectionMessages(
   setup: Pick<MatchSetup, "mapId" | "revision" | "map">,

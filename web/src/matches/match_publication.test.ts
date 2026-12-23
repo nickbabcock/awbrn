@@ -15,7 +15,8 @@ import {
   fogSetup,
   TEST_RNG_SEED,
 } from "../../test/match_host_fixture.ts";
-import { maps, mapRevisions, matches, matchResults, user } from "#/db/global.ts";
+import { insertMatchRow } from "../../test/match_row.ts";
+import { matches, matchResults } from "#/db/global.ts";
 import { awbrnMapDocumentSchema } from "#/maps/map_document.ts";
 import { importAwbwMapDocument } from "#/wasm/awbrn_server.js";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
@@ -44,55 +45,6 @@ function crowdedSetup(): MatchSetup {
   };
 }
 
-/** The match's row in the global database, as it stands once it has started. */
-async function insertActiveMatch(setup: MatchSetup): Promise<void> {
-  const now = new Date();
-  await db.batch([
-    db.insert(user).values({
-      id: HOST,
-      name: "Host",
-      email: "publication-host@example.com",
-      emailVerified: true,
-      updatedAt: now,
-    }),
-    db.insert(maps).values({
-      id: setup.mapId,
-      name: "Crowd",
-      author: "test",
-      currentRevision: 1,
-      updatedAt: now,
-    }),
-    db.insert(mapRevisions).values({
-      mapId: setup.mapId,
-      revision: 1,
-      contentHash: "crowd",
-      width: setup.map.width,
-      height: setup.map.height,
-      playerCount: setup.players.length,
-      propertySignature: "p",
-      unitSignature: "u",
-    }),
-    db.insert(matches).values({
-      id: setup.matchId,
-      name: "Crowd",
-      phase: "active",
-      creatorUserId: HOST,
-      mapId: setup.mapId,
-      mapRevision: 1,
-      maxPlayers: setup.players.length,
-      isPrivate: false,
-      settings: {
-        fogEnabled: false,
-        startingFunds: 0,
-        hotseatEnabled: true,
-        bannedCoIds: [],
-        clock: setup.clock,
-      },
-      updatedAt: now,
-    }),
-  ]);
-}
-
 startDurableObjectBeforeTests(env.MATCHES);
 
 describe("a match reporting to the global database", () => {
@@ -102,7 +54,7 @@ describe("a match reporting to the global database", () => {
 
   it("records the result of every seat of a sixteen-player match", async () => {
     const setup = crowdedSetup();
-    await insertActiveMatch(setup);
+    await insertMatchRow(setup);
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
 
     await runInDurableObject(stub, async (instance) => {
@@ -138,6 +90,7 @@ describe("a match reporting to the global database", () => {
     // A moment with milliseconds in it, which the log has to keep.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-28T18:00:00.789Z") });
     const setup = fogSetup(false);
+    await insertMatchRow(setup);
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
 
     await runInDurableObject(stub, async (instance) => {

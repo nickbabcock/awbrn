@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-quer
 import { Grid } from "@astryxdesign/core/Grid";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import {
@@ -1247,6 +1248,27 @@ function ActiveMatchScreen({
           action={<TryAgainKey onPress={reconnect} />}
           description="The page could not show the match's last update."
           title="The match stopped updating"
+        />
+      ) : null}
+      {stopped === "crashed" ? (
+        <MatchNotice
+          action={<TryAgainKey onPress={reconnect} />}
+          description="It crashed, or could not load this match. The problem has been logged, and the orders already saved are kept."
+          title="The game engine stopped"
+        />
+      ) : null}
+      {stopped === "voided" ? (
+        <MatchNotice
+          action={
+            <Button
+              icon={<Icon icon={IconRefresh} />}
+              label="Reload"
+              onClick={() => window.location.reload()}
+              variant="on-ink"
+            />
+          }
+          description="A moderator voided this match, so it has ended and does not count. Reload the page to see it as it stood."
+          title="This match was voided"
         />
       ) : null}
       {matchError ? (

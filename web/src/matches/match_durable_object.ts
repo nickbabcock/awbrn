@@ -2,12 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { and, asc, count, eq, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   initialMatchConnectionMessages,
+  MATCH_SOCKET_CRASHED,
   MATCH_SOCKET_SUPERSEDED,
+  MATCH_SOCKET_VOIDED,
   matchClockMessage,
   normalizeCaughtError,
   ok,
@@ -57,6 +59,7 @@ import { logFailure } from "#/server_log.ts";
 import { matchDurableObjectName } from "./match_service.ts";
 import {
   admitSocketMessage,
+  closeSocket,
   NamedBudgets,
   SocketBudgets,
   TokenBucket,
@@ -145,6 +148,12 @@ const MAX_WATCHER_SOCKETS = 100;
 const MAX_MESSAGE_LENGTH = 16 * 1024;
 
 /**
+ * Real orders nest 3 deep. The engine decodes unknown fields recursively, and a
+ * few thousand levels overflow its stack, which breaks every match in the isolate.
+ */
+const MAX_MESSAGE_DEPTH = 32;
+
+/**
  * What one socket may send, counted before a message is read. Well over what
  * the page sends (`SEEK_GAP_MS`), so a socket that sends more is closed.
  */
@@ -219,6 +228,9 @@ const MATCHMAKER_WAKE_ATTEMPTS = 6;
  */
 const SETTLE_FAILURES_KEY = "settleFailures";
 
+/** Stored so a voided match stays stopped after the object is evicted. */
+const VOIDED_KEY = "voided";
+
 /**
  * How long to wait before looking at a match that would not settle.
  *
@@ -284,12 +296,14 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private readonly reviews = new NamedBudgets(REVIEW_RATE);
   private readonly watchersSeeks = new TokenBucket(WATCHERS_SEEK_RATE, Date.now());
   private readonly watchersSummaries = new TokenBucket(WATCHERS_SUMMARIES_RATE, Date.now());
+  private voided = false;
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
     this.db = drizzle(ctx.storage);
     ctx.blockConcurrencyWhile(async () => {
       await migrate(this.db, migrations);
+      this.voided = (await ctx.storage.get<boolean>(VOIDED_KEY)) === true;
     });
     this.closeStaleSockets();
   }
@@ -325,7 +339,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       }
 
       const response = await this.handleWebSocketUpgrade(request, session.user.id, setup);
-      if (response.status !== 101) {
+      if (response.status !== 101 || this.wasmMatch === null) {
         // A refused upgrade costs the match nothing more.
         return response;
       }
@@ -351,6 +365,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
       command = JSON.parse(text);
+      if (nestsDeeperThan(command, MAX_MESSAGE_DEPTH)) {
+        throw new Error("the message is nested too deeply");
+      }
     } catch {
       sendJson(ws, { type: "error", message: "invalid message" });
       return;
@@ -373,6 +390,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     }
     const game = this.loadGame();
     if (game === null) {
+      if (this.hasPersistedEvents()) {
+        this.closePages();
+        return;
+      }
       sendJson(
         ws,
         question
@@ -441,6 +462,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       await this.recordResultInBackground(setup);
       await this.armAlarm(setup);
     } catch (error) {
+      if (this.stopAfterCrash(setup, error)) return;
       // A refused command's message is the one the engine writes for the
       // seat: the kind of refusal, never the reason AWVM gave, which reads the
       // authority's whole position, fog and all.
@@ -534,7 +556,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
 
     const game = this.loadGame();
     if (game === null) {
-      return new Response("Match not initialized", { status: 503 });
+      return this.closedUpgrade();
     }
     let playerSlotIndex: number | null = null;
     let gameState: MatchGameState | null = null;
@@ -552,6 +574,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         spectatorNotice = { type: "spectatorNotice", fogActive: true };
       }
     } catch (error) {
+      if (this.stopAfterCrash(setup, error)) return this.closedUpgrade();
       const failure = normalizeCaughtError(error);
       logFailure(
         "match.socket_open_failed",
@@ -838,6 +861,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (this.wasmMatch !== null) {
       return this.wasmMatch;
     }
+    if (this.voided) {
+      return null;
+    }
     const setup = this.readSetupEvent();
     if (!setup) {
       return null;
@@ -849,6 +875,60 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     } catch (error) {
       logFailure("match.log_read_failed", { matchId: setup.matchId }, error);
       return null;
+    }
+  }
+
+  /**
+   * If `error` is an engine crash, log it, tell the match's pages, and read the
+   * match back from its log for whoever tries again.
+   */
+  private stopAfterCrash(setup: MatchSetup, error: unknown): boolean {
+    if (!isEngineCrash(error)) {
+      return false;
+    }
+    logFailure("match.engine_crashed", { matchId: setup.matchId }, error);
+    this.restoreGameFromPersistedEvents();
+    this.closePages();
+    return true;
+  }
+
+  /** Close sockets, by default all the match has, with the code its pages explain. */
+  private closePages(sockets = this.ctx.getWebSockets()): void {
+    for (const ws of sockets) {
+      if (this.voided) closeSocket(ws, MATCH_SOCKET_VOIDED, "a moderator voided this match");
+      else closeSocket(ws, MATCH_SOCKET_CRASHED, "the game engine stopped");
+    }
+  }
+
+  /** A refused upgrade could not carry the close code, so this one opens and closes. */
+  private closedUpgrade(): Response {
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.accept();
+    this.closePages([server]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Stop a match a moderator voided and archive what was played. It never uses
+   * the engine, so it works on a match that cannot be loaded, and is safe to repeat.
+   */
+  async stopVoided(): Promise<void> {
+    this.voided = true;
+    await this.ctx.storage.put(VOIDED_KEY, true);
+    this.wasmMatch = null;
+    this.dropReview();
+    await this.ctx.storage.deleteAlarm();
+    this.closePages();
+    // Let a turn being published land before the void writes the match's row.
+    await this.publishing;
+    const setup = this.readSetupEvent();
+    if (setup) {
+      try {
+        await uploadMatchReplay(this.env.CONTENT, setup, this.readActionEvents());
+      } catch (error) {
+        // The void stands without its archive.
+        logFailure("match.void_archive_failed", { matchId: setup.matchId }, error);
+      }
     }
   }
 
@@ -945,6 +1025,9 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
    * yet. Both are settled here so neither can overwrite the other's alarm.
    */
   private async settle(setup: MatchSetup, context: SettleContext): Promise<void> {
+    if (this.voided) {
+      return;
+    }
     let failed = false;
 
     try {
@@ -1273,11 +1356,20 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
           activeSlotIndex: update.activeSlotIndex,
           turnDeadlineAt: update.turnDeadlineAt === null ? null : new Date(update.turnDeadlineAt),
         })
-        .where(eq(matches.id, setup.matchId))
+        // A match that ended or was voided is not put back on a turn. The
+        // opening turn is published before the row turns active.
+        .where(and(eq(matches.id, setup.matchId), inArray(matches.phase, ["starting", "active"])))
         // The name travels with the write because it is what a notification
         // has to say, and reading it here costs nothing over a second query.
         .returning({ name: matches.name });
+      if (row === undefined && update.activeSlotIndex !== null) {
+        return;
+      }
       await this.ctx.storage.put(TURN_PUBLISHED_KEY, update);
+      // Voided while the write was out.
+      if (this.voided) {
+        return;
+      }
       // Only now, with the count this announcement sends players to re-read
       // already written, so nobody can be told to look at a stale row.
       await this.announceTurnChange(setup, published ?? null, update, row?.name ?? "your match");
@@ -1560,6 +1652,23 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
+}
+
+/** `{}` and `[]` count as one level. */
+function nestsDeeperThan(value: unknown, limit: number): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  return limit === 0 || Object.values(value).some((child) => nestsDeeperThan(child, limit - 1));
+}
+
+/**
+ * A trap, or a call on a match object that an earlier trap left borrowed, which
+ * the engine's bindings refuse as "recursive use".
+ */
+function isEngineCrash(error: unknown): boolean {
+  return (
+    error instanceof WebAssembly.RuntimeError ||
+    (error instanceof Error && /call stack|recursive use/i.test(error.message))
+  );
 }
 
 function sendJson(ws: WebSocket, message: unknown): void {
