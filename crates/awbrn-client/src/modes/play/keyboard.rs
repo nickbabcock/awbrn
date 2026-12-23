@@ -35,9 +35,8 @@
 use super::pointer::{TileAnswer, handle_tap};
 use super::production::{BuildableSites, close_production_options};
 use super::{
-    BoardAnswers, PlaySelectionState, PlayUnitSelectionParams, PointerPolicy,
-    ProductionOptionsParams, clear_selection_state, selectable_unit_at, turn_readiness,
-    unit_is_selectable,
+    BoardAnswers, PlaySelectionState, PlayUiPhase, PlayUnitSelectionParams, PointerPolicy,
+    ProductionOptionsParams, clear_selection_state, selectable_unit_at, unit_is_selectable,
 };
 use crate::core::coords::{TILE_SIZE, tile_center_world_position};
 use crate::core::view::Viewport;
@@ -360,15 +359,18 @@ pub(crate) fn handle_play_keyboard(
             }
             KeyIntent::EndTurn => {
                 if let Some(sink) = end_turn.as_deref() {
-                    let readiness = turn_readiness(unit_selection, sites);
-                    sink.emit(EndTurnRequested {
-                        idle_units: readiness.idle.len() as u32,
-                        free_sites: readiness.free_sites,
-                    });
+                    sink.emit(EndTurnRequested {});
                 }
             }
             KeyIntent::Confirm => {
-                let Some(standing_on) = standing_on else {
+                // An aim held by a press or from the list is what Enter
+                // answers, wherever the pointer went since.
+                let held = (selection.pending_destination.0.as_ref())
+                    .and_then(|pending| pending.attack_intent)
+                    .filter(|_| {
+                        cursor.0.is_none() && *selection.phase == PlayUiPhase::DestinationSelected
+                    });
+                let Some(standing_on) = held.or(standing_on) else {
                     continue;
                 };
                 cursor.0 = Some(standing_on);
@@ -431,8 +433,8 @@ mod tests {
     };
     use crate::modes::play::test_support::*;
     use crate::modes::play::{
-        DropTargets, PendingMoveDestination, PlayUiPhase, ProposedMovePath, SelectedUnit,
-        UnitActionChosen, UnitActionDismissed,
+        DropTargets, PendingMoveDestination, ProposedMovePath, SelectedUnit, UnitActionChosen,
+        UnitActionDismissed,
     };
     use awbrn_bevy::world::{BoardIndex, FriendlyFactions, UnitActive};
     use awbrn_map::Dimensions;
@@ -902,14 +904,7 @@ mod tests {
         press_key(&mut app, KeyCode::Enter);
 
         let received = received.lock().unwrap();
-        assert_eq!(
-            received.as_slice(),
-            [EndTurnRequested {
-                idle_units: 1,
-                free_sites: 0,
-            }],
-            "the ask carries what the turn still has in hand"
-        );
+        assert_eq!(received.len(), 1);
     }
 
     /// A chord let go of before the frame ran is still a chord: Ctrl was down
@@ -1126,6 +1121,46 @@ mod tests {
         assert!(fired_on(&sent).is_empty());
         name(&mut app, target, true);
         assert_eq!(fired_on(&sent), [target]);
+    }
+
+    /// With the cursor left on the unit, Enter still answers the aim held.
+    #[test]
+    fn enter_fires_on_a_target_named_off_the_board() {
+        let (mut app, target, sent) = tank_and_target();
+        app.world_mut().resource_mut::<KeyboardCursor>().0 = Some(Pos::new(1, 0));
+        app.world_mut()
+            .write_message(crate::modes::play::TargetNamed {
+                target,
+                fires: false,
+            });
+        app.update();
+        press_key(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!(fired_on(&sent), [target]);
+    }
+
+    /// A tile pressed after a target is gone to, with its own orders and no
+    /// attack left over.
+    #[test]
+    fn a_tile_pressed_after_a_target_lets_go_of_the_aim() {
+        let (mut app, target, sent) = tank_and_target();
+        let menus = capture::<UnitActionsChanged>(&mut app);
+        click_tile(&mut app, target);
+        // Beside the target, where an aim left over would hide Wait.
+        click_tile(&mut app, Pos::new(2, 0));
+        app.update();
+        let pending = app.world().resource::<PendingMoveDestination>().0.clone();
+        let pending = pending.expect("a destination");
+        assert_eq!(
+            (pending.destination, pending.attack_intent),
+            (Pos::new(2, 0), None)
+        );
+        let menus = menus.lock().unwrap();
+        assert_eq!(
+            menus.last().unwrap().menu.as_ref().unwrap().options.len(),
+            2
+        );
+        assert!(fired_on(&sent).is_empty());
     }
 
     /// Enter past the unit's reach keeps it in hand and says why it will not

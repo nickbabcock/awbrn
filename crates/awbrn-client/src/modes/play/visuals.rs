@@ -21,7 +21,7 @@ use crate::visuals::map::MapBackdrop;
 use crate::visuals::outline::{OUTLINE_WIDTH, boundary_edges, inset_segment};
 use crate::visuals::{UiAtlas, UnitAtlasResource};
 use awbrn_bevy::world::UnitId;
-use awbrn_bevy::world::{CarriedBy, Faction, GameMap, GraphicalHp, Unit};
+use awbrn_bevy::world::{BoardIndex, CarriedBy, Faction, GameMap, GraphicalHp, Unit};
 use awbrn_content::{UiFrame, UnitOverlay, get_unit_animation_frames, unit_overlay_spec};
 use awbrn_map::Pos;
 use awbrn_types::GraphicalMovement;
@@ -196,6 +196,9 @@ fn spawn_tile_glass(
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
 pub struct MoveRangeHighlight;
+
+/// Over the reticle, row bias and all.
+const AIMED_HP_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.5;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(DespawnOnExit<GameMode> = DespawnOnExit(GameMode::Game))]
@@ -373,12 +376,16 @@ pub(super) fn spawn_reach<M: Component + Copy>(
                 x += 1;
                 continue;
             }
+            // Tall terrain on the first row stands out over the board's edge.
+            let rows = if y == 0 { 2.0 } else { 1.0 };
             let first =
                 position_to_world_translation(&MOVE_RANGE_SPRITE_SIZE, Pos::new(start, y), map);
             commands.spawn((
                 marker,
-                Sprite::from_color(OUT_OF_REACH_COLOR, Vec2::new(run * TILE_SIZE, TILE_SIZE)),
-                Transform::from_translation(first + Vec3::X * (run - 1.0) * TILE_SIZE * 0.5),
+                Sprite::from_color(OUT_OF_REACH_COLOR, Vec2::new(run, rows) * TILE_SIZE),
+                Transform::from_translation(
+                    first + Vec3::new(run - 1.0, rows - 1.0, 0.0) * TILE_SIZE * 0.5,
+                ),
             ));
         }
     }
@@ -652,11 +659,7 @@ pub(crate) fn hide_the_walked_route(
     }
 }
 
-/// A route to a tile the unit can only pass lies under the range's glass
-/// (see [`CourseArrowDepth::REFUSED`]), and its tip wears the refusal badge
-/// over the unit standing there: the route is there to show why the tile
-/// cannot be chosen, not to offer it.
-///
+/// The refusal badge on the tip of a route to a tile the unit can only pass.
 /// Over the units, and under a refusal's own badge, which flashes over this
 /// one's place when the tile is pressed anyway.
 const REFUSED_TIP_Z: f32 = DrawLayer::STRIKE_MARK as f32 + 0.3;
@@ -674,6 +677,8 @@ pub(crate) fn sync_attack_target_reticle(
     proposed: Res<ProposedMovePath>,
     selected: Res<SelectedUnit>,
     ui_atlas: UiAtlas,
+    board: Option<Res<BoardIndex>>,
+    healths: Query<(&GraphicalHp, &VisualFootprint), With<Unit>>,
     reticles: Query<Entity, With<AttackTargetReticle>>,
 ) {
     if !proposed.is_changed() {
@@ -685,6 +690,29 @@ pub(crate) fn sync_attack_target_reticle(
     let Some(target) = proposed.attack_intent else {
         return;
     };
+
+    // Both units' HP over the marks and the ghost, which cover their digits.
+    let shooter = (selected.0).map(|unit| {
+        let from = proposed.path.last().copied().unwrap_or(unit.origin);
+        (unit.entity, from)
+    });
+    let aimed_at = (board.as_ref())
+        .and_then(|board| board.unit_entity(target).ok().flatten())
+        .map(|unit| (unit, target));
+    for (unit, tile) in shooter.into_iter().chain(aimed_at) {
+        let Ok((hp, footprint)) = healths.get(unit) else {
+            continue;
+        };
+        if let Some(digit) = unit_overlay_spec(UnitOverlay::Health(*hp)) {
+            let at = position_to_world_translation(footprint, tile, &game_map)
+                + Vec3::new(digit.offset.x, -digit.offset.y, 0.0);
+            commands.spawn((
+                AttackTargetReticle,
+                ui_atlas.sprite(digit.frame),
+                Transform::from_translation(at.with_z(AIMED_HP_Z)),
+            ));
+        }
+    }
 
     // The unit aiming, so it is not lost in its own reach.
     if let Some(unit) = selected.0 {
@@ -1383,7 +1411,9 @@ mod tests {
             .filter(|(color, ..)| *color == OUT_OF_REACH_COLOR)
             .map(|(_, size, _)| size.x * size.y)
             .sum();
-        assert_eq!(area, (49.0 - 13.0) * TILE_SIZE * TILE_SIZE, "no overlap");
+        // The row over the board, where tall terrain stands out, is shaded too.
+        let shaded = 49.0 - 13.0 + 7.0;
+        assert_eq!(area, shaded * TILE_SIZE * TILE_SIZE, "no overlap");
         // A diamond of radius two has twenty sides.
         for line in [REACH_LINE_COLOR, REACH_INK_COLOR] {
             let sides = marks.iter().filter(|(color, ..)| *color == line).count();
@@ -1571,6 +1601,41 @@ mod tests {
 
         app.insert_resource(ReducedMotion(true));
         assert_eq!(advance(&mut app, 0.6), rest, "still under reduced motion");
+    }
+
+    /// A hurt unit aiming from another tile, and its hurt target, both keep
+    /// their HP over the reticle and the ghost.
+    #[test]
+    fn an_aim_leaves_both_units_hp_in_sight() {
+        let mut app = friendly_board(5, 1);
+        app.insert_resource(crate::visuals::UiAtlasResource {
+            texture: Handle::default(),
+            layout: Handle::default(),
+        });
+        let target = Pos::new(3, 0);
+        for (at, unit, army, hp) in [
+            (0, awbrn_types::Unit::Tank, PlayerFaction::OrangeStar, 30),
+            (3, awbrn_types::Unit::Infantry, PlayerFaction::BlueMoon, 50),
+        ] {
+            let unit = spawn_unit(&mut app, Pos::new(at, 0), unit, army, true, Some(99));
+            app.world_mut().entity_mut(unit).insert((
+                GraphicalHp::from(awbrn_types::ExactHp::new(hp)),
+                MOVE_RANGE_SPRITE_SIZE,
+            ));
+        }
+        click_tile(&mut app, Pos::new(0, 0));
+        click_tile(&mut app, target);
+
+        let mut digits: Vec<_> = app
+            .world_mut()
+            .query_filtered::<&Transform, With<AttackTargetReticle>>()
+            .iter(app.world())
+            .filter(|at| at.translation.z == AIMED_HP_Z)
+            .map(|at| at.translation.x)
+            .collect();
+        digits.sort_by(f32::total_cmp);
+        assert_eq!(digits.len(), 2);
+        assert_eq!(digits[1] - digits[0], TILE_SIZE, "fired from beside it");
     }
 
     fn count<M: Component>(app: &mut App) -> usize {

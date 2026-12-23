@@ -12,8 +12,8 @@ use crate::core::view::ViewTransform;
 use crate::features::camera::{CameraCut, FrameBoardOn};
 use crate::features::event_bus::RefusalReason;
 use crate::features::input::{
-    BoardCursor, BoardPoint, BoardProjection, DragOwner, PointerGesture, PointerGestureKind,
-    PointerIsCoarse, PointerState, ReturnToTouchFloor,
+    BoardCursor, BoardPoint, BoardProjection, DragOwner, KeyboardCursor, PointerGesture,
+    PointerGestureKind, PointerIsCoarse, PointerState, ReturnToTouchFloor,
 };
 use crate::features::whole_map::WholeMap;
 use awbrn_bevy::world::GameMap;
@@ -739,6 +739,8 @@ pub(super) fn handle_tap(
                 return;
             }
 
+            // A tile to go to answers in place of a target aimed at before.
+            selection.proposed_path.attack_intent = None;
             let proposed_path = selection.proposed_path.path.clone();
             confirm_selected_destination(destination, &proposed_path, unit_selection, selection);
             return;
@@ -830,6 +832,7 @@ pub(crate) fn answer_named_target(
     mut named: MessageReader<TargetNamed>,
     unit_selection: PlayUnitSelectionParams<'_, '_>,
     mut confirmation: ResMut<PendingAttackConfirmation>,
+    mut cursor: ResMut<KeyboardCursor>,
     mut selection: PlaySelectionState<'_>,
 ) {
     let Some(TargetNamed { target, fires }) = named.read().last().copied() else {
@@ -847,6 +850,8 @@ pub(crate) fn answer_named_target(
         return;
     };
     aim_from(target, approach, &mut selection);
+    // Enter answers the aim until the arrows go elsewhere.
+    cursor.set_if_neq(KeyboardCursor(None));
     if fires {
         confirmation.0 = Some(target);
     }

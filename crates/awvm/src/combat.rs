@@ -163,17 +163,6 @@ impl Forecast {
         )
     }
 
-    /// The least damage that destroys the target whatever its HP, when some
-    /// rolls deal that much and some do not.
-    pub const fn destroyed_from(&self) -> Option<u16> {
-        let sure = self.target_hp.high as u16;
-        if self.attack.low < sure && sure <= self.attack.high {
-            Some(sure)
-        } else {
-            None
-        }
-    }
-
     /// Whether the reply destroys the attacker whatever is left to fire it.
     pub const fn counter_destroys(&self) -> bool {
         match self.counter {

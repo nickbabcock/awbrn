@@ -282,7 +282,9 @@ fn collect_fields(
     let range = (maximum > 0).then_some((minimum, maximum));
 
     if let Some((minimum, maximum)) = range {
-        for source in band_sources(minimum, commanded, origin, &stops) {
+        let fires_in_place =
+            vantage == origin && (state.units.get(unit_id)).is_some_and(|unit| unit.ammo > 0);
+        for source in band_sources(minimum, commanded, fires_in_place, origin, &stops) {
             collect_band(source, minimum, maximum, &state.board, into);
         }
     }
@@ -316,21 +318,17 @@ fn has_moved(state: &awvm::semantic::State, unit: &awvm::semantic::Unit) -> bool
 /// The tiles a unit's firing band is measured from, or nothing where the band
 /// is not the player's answer.
 ///
-/// The band answers for a unit whose targets the board cannot mark. Commanding
-/// a unit marks every enemy it can reach, on the enemies themselves, which is
-/// the same question answered on the units instead of on the ground. Drawing
-/// the envelope over that says it twice, and spends red on a region when red
-/// in this language names *who* and cyan names *where*. A unit the player
-/// cannot command has no marked targets, so there the envelope is the only
-/// answer there is.
-///
-/// A route held open changes nothing here. Only a commanded unit can hold one,
-/// and the band a direct would draw around the ghost is the four tiles beside
-/// it — which the player reads off the ghost itself. An outline drawn around
-/// what is already on screen is not an answer, it is a second copy of the
-/// question.
-fn band_sources(minimum: u32, commanded: bool, origin: Pos, stops: &[Pos]) -> Vec<Pos> {
-    if commanded {
+/// A direct in hand has its targets marked on the units themselves, and the
+/// tiles beside its ghost need no outline. An indirect in hand draws its band
+/// from its own tile, until a destination elsewhere says it will not fire.
+fn band_sources(
+    minimum: u32,
+    commanded: bool,
+    fires_in_place: bool,
+    origin: Pos,
+    stops: &[Pos],
+) -> Vec<Pos> {
+    if commanded && (minimum <= 1 || !fires_in_place) {
         return Vec::new();
     }
     if minimum > 1 {
@@ -653,9 +651,7 @@ fn edge_offset(index: usize) -> Vec3 {
 
 /// Draw the band a unit can put a shot into.
 ///
-/// The band is an outline and never a fill. It lies over the movement glass in
-/// every case where the unit is a direct, and a second filled field there would
-/// bury the first one and leave the board unreadable.
+/// An outline and never a fill, so the reach under it stays readable.
 pub(crate) fn sync_fire_outline(
     mut commands: Commands,
     game_map: Res<GameMap>,
@@ -1163,6 +1159,37 @@ mod tests {
         );
     }
 
+    /// An indirect in hand shows where it can fire from its own tile, until it
+    /// is sent elsewhere.
+    #[test]
+    fn an_indirect_in_hand_shows_its_band_until_it_moves() {
+        let mut app = play_test_app();
+        set_plain_map(&mut app, 9, 9);
+        spawn_unit(
+            &mut app,
+            Pos::new(4, 4),
+            awbrn_types::Unit::Artillery,
+            PlayerFaction::OrangeStar,
+            true,
+            None,
+        );
+        app.world_mut()
+            .resource_mut::<FriendlyFactions>()
+            .0
+            .insert(PlayerFaction::OrangeStar);
+        let fires_on = |app: &App, tile| {
+            let fields = app.world().resource::<inspect::InspectionFields>();
+            fields.fire.contains(&tile)
+        };
+
+        click_tile(&mut app, Pos::new(4, 4));
+        assert!(fires_on(&app, Pos::new(4, 2)));
+        assert!(!fires_on(&app, Pos::new(4, 3)));
+
+        click_tile(&mut app, Pos::new(5, 4));
+        assert!(!fires_on(&app, Pos::new(4, 2)));
+    }
+
     /// A direct carries its reach with it, so its band grows out of the tiles
     /// it can stop on rather than out of the one it holds.
     #[test]
@@ -1218,7 +1245,7 @@ mod tests {
             app.world()
                 .resource::<inspect::InspectionFields>()
                 .movement_drawn_by_selection,
-            "the selection owns the glass when it holds the same unit"
+            "the selection draws the reach when it holds the same unit"
         );
     }
 

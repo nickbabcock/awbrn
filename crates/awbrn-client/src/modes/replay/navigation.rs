@@ -711,7 +711,7 @@ mod tests {
     }
 
     /// The walked course lies under the units, the walker included, and
-    /// over the range's glass and edges, casing and all.
+    /// over the range's shade and edges.
     #[test]
     fn the_walked_course_lies_between_the_range_and_the_units() {
         let mut app = course_app();

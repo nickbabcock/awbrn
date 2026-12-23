@@ -4,11 +4,13 @@ use super::{
     propose_in_place, select_unit, selectable_unit_at, unit_unloads,
 };
 use crate::core::board_scope::KeptFollow;
+use crate::features::ReducedMotion;
 use crate::features::camera::CameraTaken;
 use crate::features::event_bus::{EventSink, UnloadCommandRequested, player_id_from_js};
 use crate::features::input::{BoardCursor, PointerGesture, PointerGestureKind};
 use crate::loading::LiveMatchBootstrap;
 use crate::modes::play::feed::LiveFeed;
+use crate::modes::replay::beats::MOMENT;
 use crate::modes::replay::presentation::{LiveTransitionCommand, ReplayAdvanceLock};
 use awbrn_bevy::MapPosition;
 use awbrn_bevy::replay::ReplayViewpoint;
@@ -52,6 +54,9 @@ pub(crate) struct LiveFollow {
     /// resigning or running out of time, so a seat that leaves now is told
     /// from those that left before.
     withdrawn: Vec<PlayerId>,
+    /// Until when the page's front for a turn just begun crosses the board,
+    /// which the seat's first move waits for.
+    front_until: Option<Duration>,
 }
 
 impl LiveFollow {
@@ -75,6 +80,7 @@ impl LiveFollow {
     pub(crate) fn forget_queue(&mut self) {
         self.catch_up = 0;
         self.playing = None;
+        self.front_until = None;
     }
 
     /// The seat in `post` that has just left the match of its own accord,
@@ -209,6 +215,8 @@ pub(crate) struct LiveSight<'w> {
     viewpoint: Option<Res<'w, ReplayViewpoint>>,
     follow: ResMut<'w, LiveFollow>,
     camera: Option<ResMut<'w, CameraTaken>>,
+    time: Option<Res<'w, Time>>,
+    reduced_motion: Option<Res<'w, ReducedMotion>>,
 }
 
 pub(crate) fn apply_pending_live_transition(
@@ -224,10 +232,14 @@ pub(crate) fn apply_pending_live_transition(
         viewpoint,
         mut follow,
         mut camera,
+        time,
+        reduced_motion,
     } = sight;
-    if lock.is_active() {
+    let now = time.map(|time| time.elapsed());
+    if lock.is_active() || (now.zip(follow.front_until)).is_some_and(|(now, until)| now < until) {
         return;
     }
+    follow.front_until = None;
     let Some(transition) = feed.as_deref_mut().and_then(LiveFeed::next) else {
         follow.playing = None;
         return;
@@ -253,6 +265,12 @@ pub(crate) fn apply_pending_live_transition(
     if live.as_ref() != Some(turn) {
         // A turn stopped is over with it.
         follow.stopped = None;
+        // With less motion nothing crosses, and the player's own turn waits
+        // for nothing.
+        let crosses = !catching_up && !reduced_motion.is_some_and(|reduced| reduced.0);
+        if crosses && live.is_some() && viewer != Some(turn) {
+            follow.front_until = now.map(|now| now + MOMENT);
+        }
         if let Some(camera) = camera.as_deref_mut() {
             if viewer.is_none() {
                 // A watcher takes no turn of their own: the camera is the
@@ -822,6 +840,39 @@ mod tests {
             board.app.world().resource::<LiveFollow>().playing,
             Some(board.mover.clone())
         );
+    }
+
+    /// Another seat's first move waits for the front of its turn to cross the
+    /// board. The viewer's own turn holds nothing up.
+    #[test]
+    fn a_seats_first_move_waits_for_the_front_of_its_turn() {
+        let NextMove {
+            mut app,
+            seen,
+            mover,
+            ..
+        } = next_move("1362397.zip", 0, false, |_| true);
+        app.insert_resource(Time::<()>::default());
+        let viewer = seen.post.recipient.clone().unwrap();
+        let turn_of = |seat: &PlayerId| {
+            let mut turn = seen.clone();
+            turn.events.clear();
+            turn.post.turn.active_player = seat.clone();
+            turn
+        };
+        let taken = |app: &App| app.world().resource::<LiveFeed>().ready() == 0;
+
+        play(&mut app, turn_of(&viewer));
+        play(&mut app, turn_of(&mover));
+        assert!(taken(&app), "nothing waits on the viewer's own turn");
+
+        play(&mut app, turn_of(&mover));
+        assert!(!taken(&app), "held while the front crosses");
+        app.world_mut().resource_mut::<Time>().advance_by(MOMENT);
+        app.world_mut()
+            .run_system_once(apply_pending_live_transition)
+            .unwrap();
+        assert!(taken(&app));
     }
 
     #[test]

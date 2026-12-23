@@ -217,13 +217,6 @@ pub struct LiveMatchPlayer {
 #[serde(transparent)]
 pub struct MatchPlayers(pub Vec<LiveMatchPlayer>);
 
-impl MatchPlayers {
-    /// Each seat's army, as an AWBW faction id, in seat order.
-    pub fn armies(&self) -> impl Iterator<Item = u8> + '_ {
-        seat_armies(&self.0)
-    }
-}
-
 /// Complete typed bootstrap payload for an active live match.
 #[derive(Debug)]
 pub struct LiveMatch {
@@ -781,13 +774,10 @@ impl ReplayBoard {
 /// player sat in, where `armies` gives each seat's army, as an AWBW faction
 /// id, in seat order.
 ///
-/// The minimap beside the board is drawn from this same map, so the two never
-/// disagree about whose a property is.
-///
 /// A seat whose army is not one the engine knows keeps the holdings the map
 /// gives its place, as though it sat in that army, so the seats after it
 /// still take theirs.
-pub fn seated_map(map: &AwbwMap, armies: impl IntoIterator<Item = u8>) -> AwbwMap {
+fn seated_map(map: &AwbwMap, armies: impl IntoIterator<Item = u8>) -> AwbwMap {
     let armies: Vec<_> = armies
         .into_iter()
         .map(awbrn_types::PlayerFaction::from_id)

@@ -405,15 +405,16 @@ pub enum RefusalReason {
 
 /// The player asked, from the board, to end the turn.
 ///
-/// The board never ends one itself. It reports the key and what was still in
-/// hand when it was pressed; the page asks the question and sends the command.
+/// The board never ends one itself: the page asks the question and sends the
+/// command.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
-pub struct EndTurnRequested {
-    pub idle_units: u32,
-    pub free_sites: u32,
-}
+#[expect(
+    clippy::empty_structs_with_brackets,
+    reason = "a unit struct is null to the page, which a tagged event cannot carry"
+)]
+pub struct EndTurnRequested {}
 
 /// Where a menu belongs on the canvas, in the logical pixels a pointer event
 /// reports.
@@ -563,10 +564,6 @@ pub struct AttackForecast {
     /// `None` when its health is hidden or it is a tile.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub health_left: Option<HealthLeft>,
-    /// The least damage that destroys the target whatever exact health it has,
-    /// when some rolls deal that much and some do not.
-    #[cfg_attr(target_family = "wasm", tsify(optional))]
-    pub destroyed_from: Option<u16>,
 }
 
 /// The health a unit may be left with, as the board shows health.
@@ -596,6 +593,10 @@ pub struct AttackPreviewChanged {
     /// The one of `targets` that is aimed at.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub aimed: Option<usize>,
+    /// Where every unit the viewer sees stands, and the route to the tile the
+    /// aimed attack is fired from: what the forecasts keep clear of.
+    pub units: Vec<Tile>,
+    pub route: Vec<Tile>,
 }
 
 impl AttackPreviewChanged {
@@ -1066,11 +1067,11 @@ mod tests {
                     counter_may_destroy: false,
                     health_hidden: false,
                     health_left: None,
-                    destroyed_from: None,
                 },
                 target: Pos::new(4, 1).into(),
                 charge: None,
             }],
+            ..default()
         };
         assert_eq!(
             serde_json::to_value(&aim).unwrap()["targets"][0]["target"],
@@ -1159,7 +1160,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(AttackPreviewChanged::default()).unwrap(),
-            json!({ "attacker": null, "targets": [], "aimed": null })
+            json!({ "attacker": null, "targets": [], "aimed": null, "units": [], "route": [] })
         );
     }
 }

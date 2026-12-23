@@ -202,6 +202,16 @@ fn price_targets(
         attacker: unit_badge(selected.entity, unit_selection),
         targets: priced,
         aimed,
+        units: (session.state().units.iter())
+            .filter_map(|unit| match unit.location {
+                awvm::semantic::Location::Board { position } => Some(position.into()),
+                awvm::semantic::Location::Cargo { .. } => None,
+            })
+            .collect(),
+        route: (aimed.iter())
+            .flat_map(|_| &proposed.path)
+            .map(|tile| (*tile).into())
+            .collect(),
     })
 }
 
@@ -667,7 +677,6 @@ fn describe_forecast(
     Some(AttackForecast {
         health_left: (!health_hidden && matches!(target, ForecastTarget::Unit { .. }))
             .then_some(HealthLeft { low, high }),
-        destroyed_from: forecast.destroyed_from(),
         target,
         damage: DamageBracket {
             low: forecast.attack.low,
@@ -1194,13 +1203,14 @@ mod tests {
         assert!(!forecast.health_hidden, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
-        // A tank on a full infantry: it may finish it, and never surely.
-        assert!(forecast.destroyed_from.is_none_or(|from| from == 100));
         let left = forecast.health_left.expect("its health is in plain view");
         assert!(left.low <= left.high && left.high < 10);
         let charge = aim.charge.expect("a unit charges both sides");
         assert!(charge.target.low > charge.attacker.low);
         assert_eq!(aim.target, target.into());
+        let told = previews.last().unwrap();
+        assert_eq!(told.units, [origin, target].map(Tile::from));
+        assert_eq!(told.route.len(), 3);
     }
 
     /// The forecast names the tile it is aimed at, and moves with the aim

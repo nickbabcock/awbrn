@@ -18,7 +18,6 @@ import type {
   EditorCommand,
   EditorPalette,
   EditorStateChanged,
-  EndTurnRequested,
   GameEvent,
   MatchPlayers,
   MoveCommandRequested,
@@ -256,7 +255,7 @@ export class GameRunner {
    */
   private editorState: EditorStateChanged | undefined;
   private liveCommandHandler: ((command: PlayerCommand) => void) | undefined;
-  private endTurnRequestHandler: ((request: EndTurnRequested) => void) | undefined;
+  private endTurnRequestHandler: (() => void) | undefined;
   private rawWorker: Worker | undefined;
   private surfaceVersion = 0;
   private disposed = false;
@@ -826,7 +825,7 @@ export class GameRunner {
    * The board never ends one. It asks, and the page decides whether the
    * question needs putting to the player first.
    */
-  setEndTurnRequestHandler(handler: ((request: EndTurnRequested) => void) | undefined): void {
+  setEndTurnRequestHandler(handler: (() => void) | undefined): void {
     this.endTurnRequestHandler = handler;
   }
 
@@ -1052,7 +1051,7 @@ export class GameRunner {
         break;
       }
       case "EndTurnRequested": {
-        this.endTurnRequestHandler?.(event);
+        this.endTurnRequestHandler?.();
         break;
       }
       case "EditorStateChanged": {

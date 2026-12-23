@@ -52,16 +52,13 @@ use crate::visuals::effects::{
     self, BoardEffect, EFFECT_FRAME, EXPLOSION_PEAK_FRAME, EffectsEnabled, HeldHealth, Nudge,
 };
 
-/// The most the rings of a power set out apart, unit by unit, as the source
-/// tool plays them.
-pub const POWER_RING_STAGGER: Duration = Duration::from_millis(75);
-
 /// The latest a power's last ring sets out, however many units the army has,
-/// so the army answers as one and the moment is over in little more than 600 ms.
+/// so the army answers as one and the moment is over in some 700 ms.
 pub const POWER_RING_SPREAD: Duration = Duration::from_millis(60);
 /// When a power's first ring sets out: as the commander's ground, which the
 /// page takes over the board (`MatchMoment.tsx`), begins to fall back.
-pub const POWER_LEAD: Duration = Duration::from_millis(260);
+/// 0.55 of [`MOMENT`], as `advanceAndHold` in `moving_front.ts` has it.
+pub const POWER_LEAD: Duration = Duration::from_millis(330);
 
 /// How long one power ring plays quickened `pace` times: each frame it
 /// still shows, whole, at the ring's own frame time.
@@ -1026,10 +1023,7 @@ pub(crate) fn plan_beat(facts: &BeatFacts, reduced_motion: bool) -> Option<BeatS
     // A power is in force at once; its rings follow one another across the
     // army, closer together the more units there are.
     let gaps = u32::try_from(facts.power.len().saturating_sub(1)).unwrap_or(u32::MAX);
-    let stagger = match gaps {
-        0 => Duration::ZERO,
-        gaps => POWER_RING_STAGGER.min(POWER_RING_SPREAD / gaps),
-    };
+    let stagger = POWER_RING_SPREAD / gaps.max(1);
     for (index, &tile) in facts.power.iter().enumerate() {
         let at = POWER_LEAD + stagger * u32::try_from(index).unwrap_or(u32::MAX);
         script.cue(
@@ -3059,10 +3053,10 @@ mod tests {
             .filter(|(_, cue)| matches!(cue, Cue::Blast { ring: 0, .. }))
             .map(|(at, _)| at)
             .collect();
-        assert_eq!(caught, [320, 440]);
-        assert_eq!(flourishes(&script)[0].0, 480);
-        assert_eq!(script.commit_at, ms(520));
-        assert!(script.ends_at <= ms(620));
+        assert_eq!(caught, [390, 510]);
+        assert_eq!(flourishes(&script)[0].0, 550);
+        assert_eq!(script.commit_at, ms(590));
+        assert!(script.ends_at <= ms(690));
     }
 
     /// What a power mends is told as the page's ground falls back from the
@@ -3765,6 +3759,56 @@ mod tests {
         }
     }
 
+    /// What a captured property takes, read off the board and the roster: an HQ
+    /// all of the board, a city under the capturing unit the tiles around it,
+    /// and a city that only changes hands with its army nothing, each in the
+    /// color the viewer has the captor in.
+    #[test]
+    fn a_capture_takes_ground_by_what_was_captured() {
+        let captor = awvm::semantic::PlayerId::from("2");
+        let capture = |terrain, unit_on: u8| {
+            let tile = Pos::new(1, 0);
+            let piece = Piece {
+                id: 3,
+                kind: awbrn_types::Unit::Infantry,
+                seat: "2",
+                hp: 100,
+                tile: Pos::new(unit_on, 0),
+            };
+            let mut world = board_before(&[piece], &[tile], &[3]);
+            let mut map = GameMap::default();
+            map.set(awbrn_map::AwbrnMap::new(
+                awbrn_map::Dimensions::new(6, 1),
+                GraphicalTerrain::Plain,
+            ));
+            world.insert_resource(map);
+            world.spawn((awbrn_bevy::MapPosition::from(tile), TerrainTile { terrain }));
+            let mut registry = ReplayPlayerRegistry::default();
+            registry.add_player(captor.clone(), PlayerFaction::BlueMoon, 0);
+            world.insert_resource(registry);
+            let mut colors = PlayerDisplayFactionOverrides::default();
+            colors.set(captor.clone(), Some(PlayerFaction::GreenEarth));
+            world.insert_resource(colors);
+
+            let mut shown = shown_after(&[piece], &[tile], Vec::new());
+            let mut after = shown.post.board.get(tile).unwrap().clone();
+            after.owner = ObservedTileOwner::Owned(captor.clone());
+            shown.events.push(ObservedEvent::TileChanged {
+                position: tile,
+                tile: after,
+                reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
+            });
+            gather_facts(&[shown], None, &world).captures[0].taken
+        };
+        let by = PlayerFaction::GreenEarth;
+        let red = PlayerFaction::OrangeStar;
+        let hq = GraphicalTerrain::Property(Property::HQ(red));
+        let city = GraphicalTerrain::Property(Property::City(red.into()));
+        assert_eq!(capture(hq, 1), Some(Taken::Board { by, reach: 4 }));
+        assert_eq!(capture(city, 1), Some(Taken::Around(by)));
+        assert_eq!(capture(city, 0), None);
+    }
+
     /// An army that is out leaves a property neutral in the middle of another
     /// army's capture. The capture goes on, so nothing is counted or taken.
     #[test]
@@ -4267,15 +4311,14 @@ mod tests {
         assert_eq!(script.clone().quickened(1), script);
     }
 
-    /// At 4x a power is over in little more than 300 ms, as the page's
-    /// moment is, however
-    /// many units ring: the rings set out twice as close together and each
+    /// At 4x a power is over soon after the page's 300 ms, however many units
+    /// ring: the rings set out twice as close together and each
     /// plays every other frame of its flipbook, 5 of its 9 frames of 33 ms.
     #[test]
     fn at_four_times_a_power_rings_with_the_page() {
         // The units that ring, when the last ring sets out, and when the
         // last ring is over.
-        for (count, last, ends) in [(1, 130, 295), (3, 160, 325), (13, 160, 325)] {
+        for (count, last, ends) in [(1, 165, 330), (3, 195, 360), (13, 195, 360)] {
             let power = BeatFacts {
                 power: (0..count).map(|x| Pos::new(x, 0)).collect(),
                 ..BeatFacts::default()
@@ -4343,7 +4386,7 @@ mod tests {
         };
         let script = plan_beat(&few, false).unwrap();
         let starts: Vec<u64> = timeline(&script).iter().map(|(at, _)| *at).collect();
-        assert_eq!(starts, vec![260, 290, 320]);
+        assert_eq!(starts, vec![330, 360, 390]);
         assert_eq!(script.commit_at, Duration::ZERO, "in force at once");
 
         let many = BeatFacts {
@@ -4353,7 +4396,7 @@ mod tests {
         let script = plan_beat(&many, false).unwrap();
         let last = script.cues.last().unwrap().at;
         assert!(last <= POWER_LEAD + POWER_RING_SPREAD, "{last:?}");
-        assert!(script.ends_at <= ms(620), "{:?}", script.ends_at);
+        assert!(script.ends_at <= ms(690), "{:?}", script.ends_at);
 
         assert_eq!(plan_beat(&many, true), None, "less motion rings nothing");
     }
