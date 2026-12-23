@@ -16,14 +16,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authKeys } from "#/auth/auth.keys.ts";
-import { forgetViewerQueries } from "#/auth/forget_viewer.ts";
+import { forgetPlayerQueries } from "#/auth/forget_viewer.ts";
 import { viewerActor } from "#/auth/actor.ts";
 import { authClient } from "#/auth/client.ts";
 import type { ClientSession } from "#/auth/session.ts";
-import { matchKeys } from "#/matches/matches.keys.ts";
 import { mayOpenModerationConsole } from "#/moderation/console_access.ts";
-import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
-import { playerKeys } from "#/players/players.keys.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -60,13 +57,7 @@ export function AccountMenu({ session }: { session: ClientSession }) {
         return;
       }
 
-      queryClient.removeQueries({ queryKey: matchKeys.mine() });
-      queryClient.removeQueries({ queryKey: matchKeys.awaiting() });
-      queryClient.removeQueries({ queryKey: rankedKeys.all });
-      queryClient.removeQueries({ queryKey: matchKeys.completed() });
-      queryClient.removeQueries({ queryKey: playerKeys.all });
-      queryClient.removeQueries({ queryKey: ["push", "subscription"] });
-      forgetViewerQueries(queryClient);
+      forgetPlayerQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: authKeys.all });
       setIsOpen(false);
       // Drop loads cached while signed in, but do not reload this page: a

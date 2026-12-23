@@ -1,5 +1,9 @@
 import { useEffect } from "react";
-import { stopForStale, type ReconnectingSocket } from "#/sockets/reconnecting_socket.ts";
+import {
+  stopForSite,
+  type ReconnectingSocket,
+  type SiteStop,
+} from "#/sockets/reconnecting_socket.ts";
 import { socketStatus, type SocketStatus } from "#/sockets/socket_machine.ts";
 import { useReconnectingSocket, useSocketState } from "#/sockets/use_reconnecting_socket.ts";
 import type { PlayerSocketMessage } from "./player_protocol.ts";
@@ -13,7 +17,7 @@ import type { PlayerSocketMessage } from "./player_protocol.ts";
  */
 const KEEPALIVE_INTERVAL_MS = 45_000;
 
-type PlayerSocket = Pick<ReconnectingSocket<"stale">, "send" | "wake">;
+type PlayerSocket = Pick<ReconnectingSocket<SiteStop>, "send" | "wake">;
 
 /**
  * Tell the player's durable object whether the player can see this tab. A tab
@@ -43,9 +47,9 @@ export function usePlayerSocket(
   enabled: boolean,
   onMessage: (message: PlayerSocketMessage) => void,
 ): SocketStatus {
-  const socket: ReconnectingSocket<"stale"> = useReconnectingSocket(
+  const socket: ReconnectingSocket<SiteStop> = useReconnectingSocket(
     enabled ? "/api/player/ws" : null,
-    stopForStale,
+    stopForSite,
     {
       receive: (data) => {
         if (data === "pong") return;

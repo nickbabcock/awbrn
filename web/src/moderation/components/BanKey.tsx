@@ -2,12 +2,10 @@
  * Ban a player: a key that opens a sheet with the ban's form, then a review
  * of it, then the ban.
  *
- * The review can also take down what the player has up: their open lobbies
- * and the maps still in the catalog. That runs here, after the ban has gone
- * through, one act at a time through the same server functions the lobby and
- * map keys call, so each is checked and logged on its own with the ban's
- * reason. The ban itself is written by the auth plugin, outside any batch of
- * ours, so the server could not make the two one transaction either.
+ * The review can also hide the maps the player still has in the catalog. That
+ * runs here, after the ban, through the server function the map key calls, so
+ * each is checked and logged on its own. The auth plugin writes the ban outside
+ * any batch of ours, so the two could not be one transaction on the server.
  */
 
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -23,7 +21,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { mapKeys } from "#/maps/maps.keys.ts";
 import { setMapHiddenFn } from "#/maps/maps.functions.ts";
-import { closeLobbyFn } from "#/matches/matches.functions.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
 import { banUserFn } from "#/moderation/moderation.functions.ts";
 import { moderationKeys } from "#/moderation/moderation.keys.ts";
@@ -95,7 +92,7 @@ export function BanKey({
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const visibleMaps = maps.filter((map) => map.hiddenAt === null);
-  const hasWave = lobbies.length > 0 || visibleMaps.length > 0;
+  const hasWave = visibleMaps.length > 0;
   const chosen = BAN_LENGTHS.find((option) => option.value === length) ?? BAN_LENGTHS[1];
 
   // Each step lands focus on its safe key, or on what it asks for first.
@@ -183,7 +180,7 @@ export function BanKey({
         isWave && refused.outcome === "unknown"
           ? {
               ...refused,
-              description: `${refused.description} Their lobbies and maps were left alone.`,
+              description: `${refused.description} Their maps were left alone.`,
             }
           : refused,
       );
@@ -193,20 +190,18 @@ export function BanKey({
     const outcome: BanOutcome = {
       ...(isWave
         ? await runBanWave({
-            close: (lobby) =>
-              closeLobbyFn({ data: { matchId: lobby.matchId, reason: trimmedReason } }),
             hide: (map) =>
               setMapHiddenFn({ data: { mapId: map.mapId, hidden: true, reason: trimmedReason } }),
-            lobbies,
             maps: visibleMaps,
           })
         : NO_WAVE),
       publicReason: trimmedPublic,
+      openLobbies: lobbies.length,
     };
 
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: moderationKeys.all }),
-      isWave ? queryClient.invalidateQueries({ queryKey: matchKeys.all }) : null,
+      lobbies.length > 0 ? queryClient.invalidateQueries({ queryKey: matchKeys.all }) : null,
       isWave ? queryClient.invalidateQueries({ queryKey: mapKeys.all }) : null,
     ]);
     setIsOpen(false);
@@ -216,22 +211,12 @@ export function BanKey({
   const endsAt = (seconds: number | undefined) =>
     seconds === undefined ? null : new Date(openedAt + seconds * 1000).toISOString();
   const until = endsAt(chosen.seconds);
-  // The panel reads only a player's newest lobbies and maps, so past that
-  // many the box says it covers those and no more.
-  const isLobbiesCapped = lobbies.length >= MODERATION_PLAYER_CONTENT_LIMIT;
+  // The panel reads only a player's newest maps, so past that many the box
+  // says it covers those and no more.
   const isMapsCapped = maps.length >= MODERATION_PLAYER_CONTENT_LIMIT;
-  const waveLabel = [
-    lobbies.length > 0
-      ? `close their ${isLobbiesCapped ? "newest " : ""}${count(lobbies.length, "open lobby", "open lobbies")}`
-      : null,
-    visibleMaps.length > 0
-      ? isMapsCapped
-        ? `hide ${count(visibleMaps.length, "map", "maps")} of their newest ${MODERATION_PLAYER_CONTENT_LIMIT}`
-        : `hide their ${count(visibleMaps.length, "map", "maps")}`
-      : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" and ");
+  const waveLabel = isMapsCapped
+    ? `hide ${count(visibleMaps.length, "map", "maps")} of their newest ${MODERATION_PLAYER_CONTENT_LIMIT}`
+    : `hide their ${count(visibleMaps.length, "map", "maps")}`;
 
   return (
     <>
@@ -370,6 +355,10 @@ export function BanKey({
                 <dt {...stylex.props(styles.term)}>Your reason</dt>
                 <dd {...stylex.props(styles.value)}>{reason.trim()}</dd>
               </dl>
+              <Text as="p" display="block">
+                The ban also closes the lobbies they host that haven't started, and gives up their
+                seats in other lobbies.
+              </Text>
               {hasWave ? (
                 <VStack gap={2}>
                   <CheckboxInput label={`Also ${waveLabel}`} onChange={setIsWave} value={isWave} />
@@ -379,11 +368,6 @@ export function BanKey({
                     {...stylex.props(styles.wave, !isWave && styles.waveOff)}
                   >
                     <ul {...stylex.props(styles.waveList)}>
-                      {lobbies.map((lobby) => (
-                        <li key={lobby.matchId}>
-                          Close lobby <b {...stylex.props(styles.userText)}>{lobby.name}</b>
-                        </li>
-                      ))}
                       {visibleMaps.map((map) => (
                         <li key={map.mapId}>
                           Hide map <b {...stylex.props(styles.userText)}>{map.name}</b>
@@ -392,10 +376,9 @@ export function BanKey({
                     </ul>
                   </section>
                   <Text type="supporting">
-                    Each is logged with your reason. A closed lobby can't be reopened; a hidden map
-                    can be put back.
-                    {isLobbiesCapped || isMapsCapped
-                      ? " Only their newest are listed; take down any older ones from their own pages."
+                    Each is logged with your reason, and can be put back.
+                    {isMapsCapped
+                      ? " Only their newest are listed; hide any older ones from their own pages."
                       : null}
                   </Text>
                 </VStack>

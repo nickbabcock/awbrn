@@ -283,8 +283,63 @@ export async function updateRankedConfirmation(
 }
 
 /**
+ * Delete a banned player's seeks and close their pending pairings. Each
+ * opponent keeps their seek, and the pool's matchmaker is woken to pair them.
+ */
+export async function withdrawFromRanked(
+  database: D1Database,
+  userId: string,
+  now = new Date(),
+): Promise<void> {
+  const seconds = Math.floor(now.getTime() / 1000);
+  const pending = await database
+    .prepare(`
+      SELECT DISTINCT m.pool
+      FROM matches m
+      JOIN match_participants mp ON mp.matchId = m.id
+      WHERE mp.userId = ? AND m.phase = 'pending' AND m.pool IS NOT NULL
+    `)
+    .bind(userId)
+    .all<{ pool: RankedPool }>();
+
+  const theirPendingMatches = `
+    SELECT mp.matchId FROM match_participants mp
+    JOIN matches m ON m.id = mp.matchId
+    WHERE mp.userId = ? AND m.phase = 'pending'
+  `;
+  await database.batch([
+    database.prepare("DELETE FROM seeks WHERE userId = ?").bind(userId),
+    database
+      .prepare(`
+        INSERT INTO match_voids (matchId, publicReason, voidedAt)
+        SELECT id, 'A player left ranked play', ? FROM matches
+        WHERE id IN (${theirPendingMatches})
+        ON CONFLICT(matchId) DO NOTHING
+      `)
+      .bind(seconds, userId),
+    // Before the match leaves the pending phase, which is how these are found.
+    database
+      .prepare(`
+        UPDATE pairings SET status = 'refused', resolvedAt = ?
+        WHERE status = 'pending' AND matchId IN (${theirPendingMatches})
+      `)
+      .bind(seconds, userId),
+    database
+      .prepare(`
+        UPDATE matches SET phase = 'cancelled', completedAt = ?, updatedAt = ?
+        WHERE id IN (${theirPendingMatches})
+      `)
+      .bind(seconds, seconds, userId),
+  ]);
+
+  await Promise.all(
+    pending.results.map(({ pool }) => getMatchmakerStub(env.MATCHMAKERS, pool).kick(pool)),
+  );
+}
+
+/**
  * The window of seeks one pass pairs from: the oldest that can take another
- * match.
+ * match, and whose player is not banned at `now`.
  *
  * A seek whose player is already at their cap cannot be paired, so letting it
  * hold a place in the window would only push a newer seek out. Seeks stay
@@ -298,6 +353,7 @@ export async function updateRankedConfirmation(
 async function loadCandidateWindow(
   database: D1Database,
   pool: RankedPool,
+  now: Date,
 ): Promise<MatchmakingCandidate[]> {
   const result = await database
     .prepare(`
@@ -320,14 +376,17 @@ async function loadCandidateWindow(
         r.rating,
         r.deviation
       FROM seeks s
+      JOIN user u ON u.id = s.userId
       LEFT JOIN ongoing o ON o.userId = s.userId
       LEFT JOIN ratings r ON r.userId = s.userId AND r.pool = s.pool
       WHERE s.pool = ?1
         AND COALESCE(o.activeMatches, 0) < s.maxActiveMatches
+        -- The ban deletes these seeks, but it may fail or race a new one.
+        AND (u.banned IS NOT 1 OR (u.banExpires IS NOT NULL AND u.banExpires <= ?3))
       ORDER BY s.createdAt, s.userId
       LIMIT ?2
     `)
-    .bind(pool, CANDIDATE_LIMIT)
+    .bind(pool, CANDIDATE_LIMIT, Math.floor(now.getTime() / 1000))
     .all<CandidateRow>();
 
   return result.results.map((row) => ({
@@ -374,7 +433,7 @@ export async function runMatchmakingPass(
   season: number,
   now = new Date(),
 ): Promise<number> {
-  const candidates = await loadCandidateWindow(database, pool);
+  const candidates = await loadCandidateWindow(database, pool, now);
   if (candidates.length < 2) return 0;
 
   const activeResult = await database
@@ -625,7 +684,7 @@ export async function nextRematch(
   pool: RankedPool,
   now = new Date(),
 ): Promise<number | null> {
-  const candidates = await loadCandidateWindow(database, pool);
+  const candidates = await loadCandidateWindow(database, pool, now);
   if (candidates.length < 2) return null;
   const startsAt = Math.floor((now.getTime() - REMATCH_COOLDOWN_MS) / 1000);
   const cooling = await loadCooldownPairs(database, pool, candidates, startsAt);

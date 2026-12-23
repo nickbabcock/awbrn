@@ -693,13 +693,14 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
   if (done.kind === "ban") {
     const { outcome } = done;
     const sentences = [
+      outcome.openLobbies > 0 ? "Their open lobbies close with the ban." : null,
       ...describeWave(outcome),
       `They're told: ${outcome.publicReason}.`,
       "Each act is in the log with your reason.",
     ];
     return (
       <ProblemBanner
-        description={sentences.join(" ")}
+        description={sentences.filter((part) => part !== null).join(" ")}
         status={hasLeftovers(outcome) ? "warning" : "success"}
         title={
           player.banned

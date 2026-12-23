@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expectSignedOut } from "../../test/signed_in.ts";
 import { getAuth } from "#/auth/auth.server.ts";
 import { forwardPlayerSocket } from "./player_socket.ts";
 
@@ -34,7 +35,7 @@ describe("a player socket upgrade in the worker", () => {
     const wake = vi.spyOn(env.PLAYERS, "getByName");
     const limit = vi.spyOn(env.WS_UPGRADE_RATE_LIMITER, "limit");
     // From before builds were named: refused outright, so it never opens a
-    // socket to retry at once after. Past the check, it would be a 401.
+    // socket to retry at once after. Past the check, it would be told it is signed out.
     expect((await forwardPlayerSocket(upgrade(""), "build-2")).status).toBe(426);
     expect((await forwardPlayerSocket(upgrade("", await signedIn()), "build-2")).status).toBe(426);
     expect(wake).not.toHaveBeenCalled();
@@ -44,7 +45,7 @@ describe("a player socket upgrade in the worker", () => {
   it("leaves a page that names another build to the object, which runs one build", async () => {
     // A worker of the last build may serve a page of the next during a
     // rollout: it is not the one to tell that page to reload.
-    expect((await forwardPlayerSocket(upgrade("?build=build-1"), "build-2")).status).toBe(401);
+    await expectSignedOut(await forwardPlayerSocket(upgrade("?build=build-1"), "build-2"));
     const wake = vi.spyOn(env.PLAYERS, "getByName");
     const cookie = await signedIn();
     const response = await forwardPlayerSocket(upgrade("?build=build-1", cookie), "build-2");
@@ -55,6 +56,6 @@ describe("a player socket upgrade in the worker", () => {
   });
 
   it("lets any page through to a dev host", async () => {
-    expect((await forwardPlayerSocket(upgrade(""), "dev")).status).toBe(401);
+    await expectSignedOut(await forwardPlayerSocket(upgrade(""), "dev"));
   });
 });

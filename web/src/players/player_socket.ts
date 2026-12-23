@@ -1,4 +1,5 @@
 import { getRequestSession } from "#/auth/auth.server.ts";
+import { signedOutUpgrade } from "#/auth/socket_session.ts";
 import { BUILD_ID, unnamedBuildUpgrade } from "#/build_id.ts";
 import { getPlayerStub } from "./player_service.ts";
 
@@ -18,7 +19,7 @@ export async function forwardPlayerSocket(request: Request, host = BUILD_ID): Pr
 
   const session = await getRequestSession(request);
   if (!session) {
-    return new Response("Unauthorized", { status: 401 });
+    return signedOutUpgrade();
   }
   return getPlayerStub(session.user.id).fetch(request);
 }

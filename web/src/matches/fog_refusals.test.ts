@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { FOG_STRIP_UNITS, fogSetup, socket, unit } from "../../test/match_host_fixture.ts";
+import { socketSession } from "../../test/signed_in.ts";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
 import type { PlayerCommand } from "./match_protocol.ts";
 
@@ -123,6 +124,7 @@ describe("an order refused in a fogged match", () => {
         }),
         "user_os",
         setup,
+        socketSession(),
       );
       expect([response.status, await response.text()]).toEqual([409, "replayError"]);
     });

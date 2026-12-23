@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SOCKET_SESSION_ENDED } from "#/auth/socket_session.ts";
 import { BUILD_ID, isSameBuild, SOCKET_STALE } from "#/build_id.ts";
 import { socketUrl } from "#/sockets/reconnecting_socket.ts";
 import {
@@ -34,6 +35,7 @@ describe("a match socket that closes", () => {
   it("stops for good when a reload or another tab is the only way on", () => {
     expect(stopForClose(SOCKET_STALE)).toBe("stale");
     expect(stopForClose(MATCH_SOCKET_SUPERSEDED)).toBe("superseded");
+    expect(stopForClose(SOCKET_SESSION_ENDED)).toBe("signedOut");
   });
 
   it("stops for good on a match that crashed or was voided", () => {
@@ -76,6 +78,8 @@ describe("the connection the page shows", () => {
       matchConnection({ ...socket, status: "connecting", hasConnected: false, isRefused: false }),
     ).toBe("connecting");
     expect(matchConnection({ ...socket, isSignedOut: true, stopped: "stale" })).toBe("signedOut");
+    // Its session ended, and the page has not asked who is signed in yet.
+    expect(matchConnection({ ...socket, stopped: "signedOut" })).toBe("signedOut");
   });
 });
 

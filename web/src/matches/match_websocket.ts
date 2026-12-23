@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { stopForStale } from "#/sockets/reconnecting_socket.ts";
+import { stopForSite } from "#/sockets/reconnecting_socket.ts";
 import { socketStatus, socketStop, type SocketStatus } from "#/sockets/socket_machine.ts";
 import { useReconnectingSocket } from "#/sockets/use_reconnecting_socket.ts";
 import type { MatchConnection } from "./components/MatchFrame.tsx";
@@ -48,7 +48,7 @@ export function matchConnection(socket: {
   /** Whether a connection has failed since the page opened. */
   isRefused: boolean;
 }): MatchConnection {
-  if (socket.isSignedOut) return "signedOut";
+  if (socket.isSignedOut || socket.stopped === "signedOut") return "signedOut";
   if (socket.stopped !== null) return "stopped";
   if (socket.status === "connected") return "connected";
   if (socket.hasConnected) return "reconnecting";
@@ -60,7 +60,7 @@ export function stopForClose(code: number): MatchSocketStop | null {
   if (code === MATCH_SOCKET_SUPERSEDED) return "superseded";
   if (code === MATCH_SOCKET_CRASHED) return "crashed";
   if (code === MATCH_SOCKET_VOIDED) return "voided";
-  return stopForStale(code);
+  return stopForSite(code);
 }
 
 /**

@@ -1,18 +1,19 @@
-import { env } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
-import { user } from "#/db/global.ts";
 import { actorFromRole, type Actor } from "./actor.ts";
-import { getRequestSession } from "./auth.server.ts";
+import { getAuth } from "./auth.server.ts";
 import { isBanned } from "./ban.ts";
+import type { Session } from "./session.ts";
+
+export interface SignedIn {
+  actor: Actor;
+  session: Session;
+}
 
 /**
  * The actor a write is checked against.
  *
- * The role is read from the database rather than from the session, because
- * the session cookie is cached for minutes and a role that was taken away
- * must stop working at once. A banned user resolves to no actor at all, so a
- * ban closes every write in one place instead of one check for each.
+ * The session cookie is cached for minutes, but a lost role, an ended session
+ * or a ban must take effect at once, so all of them are read from the database.
+ * A banned user resolves to no actor.
  */
 export async function requireActor(request: Request): Promise<Actor> {
   const actor = await resolveActor(request);
@@ -27,18 +28,21 @@ export async function requireActor(request: Request): Promise<Actor> {
  * away what a role granted and leaves what everyone can see.
  */
 export async function resolveActor(request: Request): Promise<Actor | null> {
-  const session = await getRequestSession(request);
+  return (await resolveSignedIn(request))?.actor ?? null;
+}
+
+/** The actor and the session behind it, read past the cookie cache. */
+export async function resolveSignedIn(request: Request): Promise<SignedIn | null> {
+  const session = (await getAuth().api.getSession({
+    headers: request.headers,
+    query: { disableCookieCache: true },
+  })) as Session | null;
   if (!session) return null;
 
-  const db = drizzle(env.DB, { schema: { user } });
-  const row = await db
-    .select({ role: user.role, banned: user.banned, banExpires: user.banExpires })
-    .from(user)
-    .where(eq(user.id, session.user.id))
-    .get();
+  const { user } = session;
+  const banExpires =
+    typeof user.banExpires === "string" ? new Date(user.banExpires) : user.banExpires;
+  if (isBanned(user.banned, banExpires)) return null;
 
-  if (!row) return null;
-  if (isBanned(row.banned, row.banExpires)) return null;
-
-  return actorFromRole(session.user.id, row.role);
+  return { actor: actorFromRole(user.id, user.role), session };
 }

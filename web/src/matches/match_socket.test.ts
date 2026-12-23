@@ -12,6 +12,7 @@ import {
   socket,
   unitsIn,
 } from "../../test/match_host_fixture.ts";
+import { expectSignedOut, socketSession } from "../../test/signed_in.ts";
 import { getAuth, getRequestSession } from "#/auth/auth.server.ts";
 import { SOCKET_STALE } from "#/build_id.ts";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
@@ -145,8 +146,14 @@ describe("a match socket upgrade in the worker", () => {
       joinSlug: null,
     });
 
-    const response = await forwardMatchSocket(upgrade(id, null), id);
-    expect(response.status).toBe(401);
+    const wake = vi.spyOn(env.MATCHES, "get");
+    try {
+      // The page is told why, so it stops instead of trying again for good.
+      await expectSignedOut(await forwardMatchSocket(upgrade(id, null), id));
+      expect(wake).not.toHaveBeenCalled();
+    } finally {
+      wake.mockRestore();
+    }
   });
 
   it("refuses a match that does not exist or has no board yet", async () => {
@@ -179,7 +186,7 @@ describe("a match socket upgrade in the worker", () => {
       // One that names another build is the durable object's to tell: a
       // worker of the last build may serve a page of the next.
       const named = await forwardMatchSocket(upgrade(id, null, "?build=build-1"), id, "build-2");
-      expect(named.status).toBe(401);
+      await expectSignedOut(named);
     } finally {
       limit.mockRestore();
     }
@@ -256,6 +263,7 @@ describe("who the match lets watch", () => {
           upgrade(id, user.cookie, query),
           user.userId,
           setup,
+          socketSession(),
         );
         responses.push(response);
         return [response.status, response.status === 101 ? "" : await response.text()];
@@ -333,7 +341,7 @@ describe("how many sockets one person keeps on a match", () => {
         userId,
         openedAt,
         close: vi.fn(),
-        deserializeAttachment: () => ({ userId, slotIndex: null, openedAt }),
+        deserializeAttachment: () => ({ ...socketSession(), userId, slotIndex: null, openedAt }),
       });
       // Opened out of order, so the oldest are found by when, not by place.
       const mine = [5, 1, 4, 2, 3].map((openedAt) => socket("mine", openedAt));
@@ -440,6 +448,7 @@ describe("somebody watching a fogged match", () => {
           new Request("https://awbrn.test/ws"),
           "watcher",
           setup,
+          socketSession(),
         );
         const sent = host.sent();
         const opening = sent.find((message) => message.type === "initialBoard");
@@ -471,6 +480,7 @@ describe("somebody watching a fogged match", () => {
           new Request("https://awbrn.test/ws"),
           "watcher",
           setup,
+          socketSession(),
         );
         expect(host.sent()).toContainEqual(
           expect.objectContaining({ type: "clock", activeSlot: 1 }),
@@ -617,6 +627,7 @@ describe("somebody watching a fogged match", () => {
           new Request("https://awbrn.test/ws"),
           "watcher",
           setup,
+          socketSession(),
         );
         const sent = host.sent();
         expect(sent.find((message) => message.type === "initialBoard")).toMatchObject({
@@ -757,6 +768,7 @@ describe("what everyone connected is sent of one action", () => {
             new Request("https://awbrn.test/ws"),
             watcher,
             setup,
+            socketSession(),
           );
         }
         // Two tabs of the seat on the move.
@@ -765,6 +777,7 @@ describe("what everyone connected is sent of one action", () => {
             new Request("https://awbrn.test/ws"),
             "user_os",
             setup,
+            socketSession(),
           );
         }
         host.clear();
@@ -939,6 +952,7 @@ describe("the number a seek carries", () => {
             new Request("https://awbrn.test/ws"),
             userId,
             setup,
+            socketSession(),
           );
         }
         const host = readHostSends(instance);
@@ -1041,6 +1055,7 @@ describe("a reader's place in the match's past", () => {
           new Request("https://awbrn.test/ws"),
           "user_os",
           setup,
+          socketSession(),
         );
         const [tab] = instance["ctx"].getWebSockets();
         const place = () =>
@@ -1091,6 +1106,7 @@ describe("a page of another build than the site's", () => {
             new Request(`https://awbrn.test/ws${query}`),
             "user_os",
             setup,
+            socketSession(),
           );
           expect(response.status, query).toBe(status);
         }
@@ -1121,6 +1137,7 @@ describe("a page of another build than the site's", () => {
             new Request(`https://awbrn.test/ws?build=${build}`),
             "user_os",
             setup,
+            socketSession(),
           );
           return instance["ctx"].getWebSockets().find((ws) => !before.has(ws))!;
         };
@@ -1164,7 +1181,12 @@ describe("a page of another build than the site's", () => {
         instance["appendEvent"]({ kind: "setup", payload: setup });
         for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
         const { ws, sent } = socket(1, "user_os");
-        ws.serializeAttachment({ userId: "user_os", slotIndex: 1, buildId: "build-1" });
+        ws.serializeAttachment({
+          ...socketSession(),
+          userId: "user_os",
+          slotIndex: 1,
+          buildId: "build-1",
+        });
         const close = vi.fn();
         Object.assign(ws, { close });
         instance["buildId"] = "build-2";
@@ -1201,6 +1223,7 @@ describe("a page of another build than the site's", () => {
             new Request(`https://awbrn.test/ws${query}`),
             "user_os",
             setup,
+            socketSession(),
           );
           expect(
             host.sent().map((message) => message.type),
@@ -1387,7 +1410,8 @@ describe("how many watchers a match keeps", () => {
       vi.spyOn(state, "getWebSockets").mockImplementation(() => open as unknown as WebSocket[]);
       await run(async (userId) => {
         const request = new Request("https://awbrn.test/ws");
-        return (await instance["handleWebSocketUpgrade"](request, userId, setup)).status;
+        return (await instance["handleWebSocketUpgrade"](request, userId, setup, socketSession()))
+          .status;
       });
     });
   }

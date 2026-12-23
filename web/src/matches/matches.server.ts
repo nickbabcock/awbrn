@@ -562,8 +562,8 @@ export interface CloseLobbyInput {
  *
  * A refusal goes back as a Response, as the other moderation acts' do, so
  * the console reads its status: a 404 or 409 says the lobby was already
- * gone or past open, which a ban's sweep counts as already closed. A 5xx is
- * the server's own failure, kept off the page.
+ * gone or past open, which the console reads as already done. A 5xx is the
+ * server's own failure, kept off the page.
  */
 export function closeLobbyRefusal(error: MatchFailure["error"]): Response | Error {
   return error.httpStatus < 500
@@ -1086,6 +1086,26 @@ async function closeOwnLobby(matchId: string, userId: string): Promise<MatchResu
 function cancelled() {
   const now = new Date();
   return { phase: "cancelled", completedAt: now, updatedAt: now } as const;
+}
+
+/**
+ * Cancel a banned user's lobbies and give up their seats in others'. The ban
+ * is logged, not each lobby. Matches under way are left to run out on the clock.
+ */
+export async function closeLobbiesOf(userId: string, now = new Date()): Promise<void> {
+  const seconds = Math.floor(now.getTime() / 1000);
+  await env.DB.batch([
+    env.DB.prepare(`
+      DELETE FROM match_participants
+      WHERE userId = ?
+        AND matchId IN (SELECT id FROM matches WHERE phase = ? AND creatorUserId <> ?)
+    `).bind(userId, PUBLIC_MATCH_PHASE, userId),
+    env.DB.prepare(`
+      UPDATE matches
+      SET phase = 'cancelled', completedAt = ?, updatedAt = ?
+      WHERE creatorUserId = ? AND phase = ?
+    `).bind(seconds, seconds, userId, PUBLIC_MATCH_PHASE),
+  ]);
 }
 
 async function updateParticipant(

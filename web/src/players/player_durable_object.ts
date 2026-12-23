@@ -5,7 +5,15 @@ import { asc, desc, eq, notInArray, sql } from "drizzle-orm";
 import migrations from "../../drizzle/player/migrations";
 import { inIdList } from "#/db/bind_limit.ts";
 import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
-import { getRequestSession } from "#/auth/auth.server.ts";
+import { resolveSignedIn } from "#/auth/actor.server.ts";
+import {
+  closeForEndedSession,
+  EndedSessions,
+  signedOutUpgrade,
+  socketHeldBySession,
+  socketSessionOf,
+  type SocketSession,
+} from "#/auth/socket_session.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { logFailure } from "#/server_log.ts";
@@ -26,7 +34,7 @@ import {
   type PlayerSocketMessage,
 } from "./player_protocol.ts";
 
-interface PlayerSocketAttachment {
+interface PlayerSocketAttachment extends SocketSession {
   /** Whether the tab holding this socket is the one the player is looking at. */
   visible: boolean;
   /** The build that accepted the socket, or `null` for one from before builds were kept. */
@@ -78,6 +86,7 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
   private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
+  private readonly endedSessions = new EndedSessions();
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -108,10 +117,12 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       return new Response("Not found", { status: 404 });
     }
 
-    const session = await getRequestSession(request);
-    if (!session) {
-      return new Response("Unauthorized", { status: 401 });
+    // The worker checked the session only against the cookie's cache.
+    const signedIn = await resolveSignedIn(request);
+    if (!signedIn) {
+      return signedOutUpgrade();
     }
+    const { session } = signedIn;
 
     // The worker addresses this object by the name it derives from the session
     // it just checked. Recording who that was, and refusing anyone else, means
@@ -131,18 +142,24 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       throw response;
     }
 
-    return this.handleWebSocketUpgrade(request);
+    return this.handleWebSocketUpgrade(request, socketSessionOf(session));
   }
 
-  private handleWebSocketUpgrade(request: Request): Response {
+  private handleWebSocketUpgrade(request: Request, socketSession: SocketSession): Response {
     const stale = staleUpgrade(this.buildId, request);
     if (stale !== null) return stale;
+
+    // Nothing between here and accepting the socket may await.
+    if (this.endedSessions.refuses(socketSession)) {
+      return signedOutUpgrade();
+    }
 
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       visible: true,
       buildId: this.buildId,
+      ...socketSession,
     } satisfies PlayerSocketAttachment);
     // A ping is answered without waking this object, so a tab may hold the
     // socket open for days at no cost.
@@ -438,6 +455,13 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     this.db.delete(pendingTurnsTable).where(inIdList(pendingTurnsTable.matchId, matchIds)).run();
   }
 
+  closeSessionSockets(sessionIds: string[]): void {
+    this.endedSessions.add(sessionIds);
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socketHeldBySession(readAttachment(socket), sessionIds)) closeForEndedSession(socket);
+    }
+  }
+
   private broadcast(message: PlayerSocketMessage): void {
     for (const socket of this.currentSockets()) {
       try {
@@ -489,10 +513,11 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
 }
 
 function readAttachment(ws: WebSocket): PlayerSocketAttachment {
-  const value = ws.deserializeAttachment() as Partial<PlayerSocketAttachment> | null;
+  const value = ws.deserializeAttachment() as Partial<PlayerSocketAttachment> & SocketSession;
   return {
     visible: value?.visible === true,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
+    sessionId: value.sessionId,
   };
 }
 

@@ -10,6 +10,7 @@ import serverWasmModule from "#/wasm/awbrn_server_bg.wasm";
 import type { MatchDurableObject } from "./match_durable_object.ts";
 import { defaultMatchClock, type MatchSetup } from "./schemas.ts";
 import { TEST_RNG_SEED } from "../../test/match_host_fixture.ts";
+import { socketSession } from "../../test/signed_in.ts";
 
 initSync({ module: serverWasmModule });
 
@@ -271,7 +272,7 @@ describe("a server seat whose turn fails", () => {
 
       const sent: { type?: unknown }[] = [];
       const socket = {
-        deserializeAttachment: () => ({ userId: "user_1", slotIndex: 1 }),
+        deserializeAttachment: () => ({ ...socketSession(), userId: "user_1", slotIndex: 1 }),
         serializeAttachment: () => {},
         send: (message: string) => sent.push(JSON.parse(message)),
       } as unknown as WebSocket;
