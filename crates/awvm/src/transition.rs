@@ -1570,6 +1570,52 @@ mod tests {
         );
     }
 
+    /// A path longer than any move is refused with the same violation, at the
+    /// same steps, as a short one: a revisit wins over a step off the board
+    /// that comes before it, and the revisit names the step that first
+    /// visited the tile.
+    #[test]
+    fn planning_a_long_path_reports_the_lowest_failing_step() {
+        let state = movement_state(4);
+        let origin = Pos::new(0, 0);
+        // Down column 0, off the board from the first step, then back up
+        // column 1 to the row below the board.
+        let mut path: Vec<Pos> = (0..=40).map(|y| Pos::new(0, y)).collect();
+        path.extend((1..=40).rev().map(|y| Pos::new(1, y)));
+        assert!(path.len() > 32, "long enough to leave the short scan");
+
+        assert_eq!(
+            plan_for(&state, path.clone()).unwrap_err(),
+            violation(Violation::PathOutOfBounds {
+                index: 1,
+                position: Pos::new(0, 1),
+            })
+        );
+
+        let mut back_home = path.clone();
+        back_home.extend([Pos::new(1, 0), origin]);
+        assert_eq!(
+            plan_for(&state, back_home.clone()).unwrap_err(),
+            violation(Violation::PathRepeatedPosition {
+                index: back_home.len() - 1,
+                position: origin,
+                first_index: 0,
+            })
+        );
+
+        // A revisit partway down names the step that first stood there.
+        let mut sideways = path;
+        sideways.push(Pos::new(0, 1));
+        assert_eq!(
+            plan_for(&state, sideways.clone()).unwrap_err(),
+            violation(Violation::PathRepeatedPosition {
+                index: sideways.len() - 1,
+                position: Pos::new(0, 1),
+                first_index: 1,
+            })
+        );
+    }
+
     /// An empty path names no origin, so it fails the origin check rather than
     /// being treated as a move to nowhere.
     #[test]

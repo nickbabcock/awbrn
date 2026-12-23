@@ -8,12 +8,11 @@ import type { LogLine } from "#/matches/log_line.ts";
 import {
   WasmMatch,
   WasmMatchReview,
-  type GameCommand,
   type Observation,
   type StoredActionEvent,
 } from "#/wasm/awbrn_server.js";
 import { seenLogLine } from "./components/transition_summary.ts";
-import { arrivalBoard, type ReviewSummariesMessage } from "./match_protocol.ts";
+import { arrivalBoard, type PlayerCommand, type ReviewSummariesMessage } from "./match_protocol.ts";
 import type { MatchSetup } from "./schemas.ts";
 import { logLines } from "./match_session_machine.ts";
 import {
@@ -42,7 +41,7 @@ function playSameKindFight(): {
   const events: StoredActionEvent[] = [];
   const live = [0, 1].map(() => new Map<number, LogLine | null>());
   const pre = [0, 1].map((slot) => game.playerGameState(slot).observation);
-  const play = (slot: number, command: GameCommand) => {
+  const play = (slot: number, command: PlayerCommand) => {
     const response = game.process_action(slot, command);
     events.push(response.storedActionEvent);
     for (const viewer of [0, 1]) {

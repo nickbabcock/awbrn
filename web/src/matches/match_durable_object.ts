@@ -4,7 +4,7 @@ import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { WasmMatch, WasmMatchReview } from "#/wasm/awbrn_server.js";
-import type { GameCommand, MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
+import type { MatchResults, StoredActionEvent } from "#/wasm/awbrn_server.js";
 import {
   initialMatchConnectionMessages,
   MATCH_SOCKET_SUPERSEDED,
@@ -16,6 +16,7 @@ import {
   reviewRefusal,
   type MatchGameState,
   type MatchResult,
+  type PlayerCommand,
   type WasmActionResponse,
 } from "./match_protocol";
 import { matchSetupSchema } from "./schemas";
@@ -335,12 +336,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       return;
     }
 
-    if (isTimeoutCommand(command)) {
-      // The clock belongs to the host. A seat that wants out resigns instead.
-      sendJson(ws, { type: "error", message: "only the server may time a seat out" });
-      return;
-    }
-
     const setup = this.readSetupEvent();
     if (!setup) {
       sendJson(ws, { type: "error", message: "match not initialized" });
@@ -361,7 +356,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       const clockBefore = this.clockState(setup, game);
       // The engine validates the command it is given; the cast marks the edge
       // where a websocket message stops being untrusted text.
-      const response = game.process_action(slotIndex, command as GameCommand);
+      const response = game.process_action(slotIndex, command as PlayerCommand);
       try {
         this.appendEvent({ kind: "action", payload: response.storedActionEvent });
       } catch (error) {
@@ -943,7 +938,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
         return timedOut;
       }
 
-      const response = game.process_action(clock.activeSlot, { type: "timeout" });
+      const response = game.timeOut(clock.activeSlot);
       try {
         this.appendEvent({ kind: "action", payload: response.storedActionEvent });
       } catch (error) {
@@ -1459,15 +1454,6 @@ function deserializeAttachment(ws: WebSocket): WebSocketAttachment {
     reviewIndex: typeof value?.reviewIndex === "number" ? value.reviewIndex : null,
     buildId: typeof value?.buildId === "string" ? value.buildId : null,
   };
-}
-
-function isTimeoutCommand(command: unknown): boolean {
-  return (
-    typeof command === "object" &&
-    command !== null &&
-    "type" in command &&
-    command.type === "timeout"
-  );
 }
 
 function sendJson(ws: WebSocket, message: unknown): void {
