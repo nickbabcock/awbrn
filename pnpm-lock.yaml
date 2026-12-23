@@ -238,9 +238,6 @@ importers:
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(kysely@0.29.5)
-      pixelarticons:
-        specifier: 2.4.2
-        version: 2.4.2(react@19.3.1)
       pixi.js:
         specifier: 8.23.0
         version: 8.23.0
@@ -3007,12 +3004,6 @@ packages:
     resolution: {integrity: sha512-TfySrs/5nm8fQJDcBDuUng3VOUKsd7S+zqvbOTiGXHfxX4wK31ard+hoNuvkicM/2YFzlpDgABOevKSsB4G/FA==}
     engines: {node: '>= 6'}
 
-  pixelarticons@2.4.2:
-    resolution: {integrity: sha512-BZKSU5ckLuioZCzES4fEmdQfnI8XEiQlHljdIVk+N6+KH7vTBQJNtMs+V0LQF7nC7cZbKT0qBXFOsT35sl8uhg==}
-    hasBin: true
-    peerDependencies:
-      react: '>=16'
-
   pixi.js@8.23.0:
     resolution: {integrity: sha512-RkWSwo+mAR0d7MKnJ20IjKkWGPdFh1C0adBRYYLa+SGdxTfbrr6RnQyZZRwjBaG/bDAIQqgBcTBbiNsN6iKFVQ==}
 
@@ -5622,10 +5613,6 @@ snapshots:
   pify@4.0.1: {}
 
   pirates@4.0.7: {}
-
-  pixelarticons@2.4.2(react@19.3.1):
-    dependencies:
-      react: 19.3.1
 
   pixi.js@8.23.0:
     dependencies:

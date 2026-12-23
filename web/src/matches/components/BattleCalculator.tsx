@@ -18,7 +18,6 @@ import {
   typographyVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { Close as CloseIcon } from "pixelarticons/react/Close.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoPortrait } from "#/components/CoPortrait.tsx";
 import { loadCoPortraitCatalog, type CoPortraitCatalog } from "#/components/co_portraits.ts";
@@ -31,6 +30,7 @@ import {
 } from "#/components/game_sprites.ts";
 import { SpritePicker, type SpritePickerOption } from "./SpritePicker.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
+import { IconClose } from "#/ui/icons.tsx";
 import {
   FULL_HEALTH_POINTS,
   HEALTH_BARS_MAX,
@@ -623,7 +623,7 @@ function PanelFrame({ children, kit }: { children: React.ReactNode; kit: PanelKi
         </Text>
         <Button
           clickAction={kit.onDismiss}
-          icon={<CloseIcon aria-hidden height={16} width={16} />}
+          icon={<IconClose height={16} width={16} />}
           label="Close"
           size="sm"
           variant="secondary"

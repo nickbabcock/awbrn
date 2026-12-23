@@ -2,13 +2,10 @@ import { Button } from "#/ui/Button.tsx";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-// The corner-to-corner arrows, not the window frame. The frame glyph is a grid
-// of 2px bars in a 24px box, and at icon size those bars close up into a solid
-// block: an icon that does not survive the size it is drawn at.
-import { Scale as ScaleIcon } from "pixelarticons/react/Scale.js";
 import { useEffect, useState } from "react";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { IconFullScreen } from "#/ui/icons.tsx";
 
 /** Coarse pointers have no Esc, so the shortcut is only named where it exists. */
 const KEYBOARD_MEDIA = "(pointer: fine)";
@@ -28,7 +25,7 @@ export function GameFullscreenButton({ onEnter }: { onEnter: () => void }) {
   return (
     <Button
       clickAction={onEnter}
-      icon={<ScaleIcon aria-hidden height={16} width={16} />}
+      icon={<IconFullScreen height={16} width={16} />}
       label="Full screen"
       size="sm"
       variant="secondary"
