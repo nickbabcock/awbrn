@@ -36,164 +36,6 @@ pub enum AwbwTerrain {
 const LOSSLESS_SYMBOL_BASE: u32 = 0x0100;
 
 impl AwbwTerrain {
-    /// Get the AWBW text-format symbol character for this terrain, if one exists.
-    ///
-    /// Only a subset of terrains have an AWBW symbol — notably just the 7 classic
-    /// symbol-capable factions (Orange Star, Blue Moon, Green Earth, Yellow Comet,
-    /// Red Fire, Grey Sky, Black Hole) plus Neutral; everything else returns
-    /// `None`. For a total, lossless glyph use [`Self::symbol`].
-    pub fn awbw_symbol(&self) -> Option<char> {
-        match self {
-            AwbwTerrain::Plain => Some('.'),
-            AwbwTerrain::Mountain => Some('^'),
-            AwbwTerrain::Wood => Some('@'),
-            AwbwTerrain::River(RiverType::Horizontal) => Some('{'),
-            AwbwTerrain::River(RiverType::Vertical) => Some('}'),
-            AwbwTerrain::River(RiverType::Cross) => Some('~'),
-            AwbwTerrain::River(RiverType::ES) => Some('I'),
-            AwbwTerrain::River(RiverType::SW) => Some('J'),
-            AwbwTerrain::River(RiverType::WN) => Some('K'),
-            AwbwTerrain::River(RiverType::NE) => Some('L'),
-            AwbwTerrain::River(RiverType::ESW) => Some('M'),
-            AwbwTerrain::River(RiverType::SWN) => Some('N'),
-            AwbwTerrain::River(RiverType::WNE) => Some('O'),
-            AwbwTerrain::River(RiverType::NES) => Some('P'),
-            AwbwTerrain::Road(RoadType::Horizontal) => Some('-'),
-            AwbwTerrain::Road(RoadType::Vertical) => Some('='),
-            AwbwTerrain::Road(RoadType::Cross) => Some('+'),
-            AwbwTerrain::Road(RoadType::ES) => Some('A'),
-            AwbwTerrain::Road(RoadType::SW) => Some('B'),
-            AwbwTerrain::Road(RoadType::WN) => Some('C'),
-            AwbwTerrain::Road(RoadType::NE) => Some('D'),
-            AwbwTerrain::Road(RoadType::ESW) => Some('E'),
-            AwbwTerrain::Road(RoadType::SWN) => Some('F'),
-            AwbwTerrain::Road(RoadType::WNE) => Some('G'),
-            AwbwTerrain::Road(RoadType::NES) => Some('H'),
-            AwbwTerrain::Bridge(BridgeType::Horizontal) => Some('['),
-            AwbwTerrain::Bridge(BridgeType::Vertical) => Some(']'),
-            AwbwTerrain::Sea => Some(','),
-            AwbwTerrain::Shoal(ShoalType::Horizontal) => Some('<'),
-            AwbwTerrain::Shoal(ShoalType::HorizontalNorth) => Some('('),
-            AwbwTerrain::Shoal(ShoalType::Vertical) => Some('>'),
-            AwbwTerrain::Shoal(ShoalType::VerticalEast) => Some(')'),
-            AwbwTerrain::Reef => Some('%'),
-            AwbwTerrain::Property(Property::City(Faction::Neutral)) => Some('a'),
-            AwbwTerrain::Property(Property::Base(Faction::Neutral)) => Some('b'),
-            AwbwTerrain::Property(Property::Airport(Faction::Neutral)) => Some('c'),
-            AwbwTerrain::Property(Property::Port(Faction::Neutral)) => Some('d'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::OrangeStar))) => {
-                Some('e')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::OrangeStar))) => {
-                Some('f')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::OrangeStar,
-            ))) => Some('g'),
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::OrangeStar))) => {
-                Some('h')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::OrangeStar)) => Some('i'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::BlueMoon))) => {
-                Some('j')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::BlueMoon))) => {
-                Some('l')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(PlayerFaction::BlueMoon))) => {
-                Some('m')
-            }
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::BlueMoon))) => {
-                Some('n')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::BlueMoon)) => Some('o'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::GreenEarth))) => {
-                Some('p')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::GreenEarth))) => {
-                Some('q')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::GreenEarth,
-            ))) => Some('r'),
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::GreenEarth))) => {
-                Some('s')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::GreenEarth)) => Some('t'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::YellowComet))) => {
-                Some('u')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::YellowComet))) => {
-                Some('v')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::YellowComet,
-            ))) => Some('w'),
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::YellowComet))) => {
-                Some('x')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::YellowComet)) => Some('y'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::RedFire))) => {
-                Some('U')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::RedFire))) => {
-                Some('T')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(PlayerFaction::RedFire))) => {
-                Some('S')
-            }
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::RedFire))) => {
-                Some('R')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::RedFire)) => Some('Q'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::GreySky))) => {
-                Some('Z')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::GreySky))) => {
-                Some('Y')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(PlayerFaction::GreySky))) => {
-                Some('X')
-            }
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::GreySky))) => {
-                Some('W')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::GreySky)) => Some('V'),
-            AwbwTerrain::Property(Property::City(Faction::Player(PlayerFaction::BlackHole))) => {
-                Some('1')
-            }
-            AwbwTerrain::Property(Property::Base(Faction::Player(PlayerFaction::BlackHole))) => {
-                Some('2')
-            }
-            AwbwTerrain::Property(Property::Airport(Faction::Player(PlayerFaction::BlackHole))) => {
-                Some('3')
-            }
-            AwbwTerrain::Property(Property::Port(Faction::Player(PlayerFaction::BlackHole))) => {
-                Some('4')
-            }
-            AwbwTerrain::Property(Property::HQ(PlayerFaction::BlackHole)) => Some('5'),
-            AwbwTerrain::Pipe(PipeType::Vertical) => Some('k'),
-            AwbwTerrain::Pipe(PipeType::Horizontal) => Some('z'),
-            AwbwTerrain::Pipe(PipeType::NE) => Some('!'),
-            AwbwTerrain::Pipe(PipeType::ES) => Some('#'),
-            AwbwTerrain::Pipe(PipeType::SW) => Some('$'),
-            AwbwTerrain::Pipe(PipeType::WN) => Some('&'),
-            AwbwTerrain::Pipe(PipeType::NorthEnd) => Some('*'),
-            AwbwTerrain::Pipe(PipeType::EastEnd) => Some('|'),
-            AwbwTerrain::Pipe(PipeType::SouthEnd) => Some('`'),
-            AwbwTerrain::Pipe(PipeType::WestEnd) => Some('\''),
-            AwbwTerrain::MissileSilo(MissileSiloStatus::Loaded) => Some('"'),
-            AwbwTerrain::MissileSilo(MissileSiloStatus::Unloaded) => Some(';'),
-            AwbwTerrain::PipeSeam(PipeSeamType::Horizontal) => Some(':'),
-            AwbwTerrain::PipeSeam(PipeSeamType::Vertical) => Some('?'),
-            AwbwTerrain::PipeRubble(PipeRubbleType::Horizontal) => Some('/'),
-            AwbwTerrain::PipeRubble(PipeRubbleType::Vertical) => Some('0'),
-            AwbwTerrain::Property(Property::ComTower(Faction::Neutral)) => Some('_'),
-            AwbwTerrain::Property(Property::Lab(Faction::Neutral)) => Some('6'),
-            _ => None,
-        }
-    }
-
     /// Get a unique, lossless glyph for this terrain.
     ///
     /// Reuses [`Self::awbw_symbol`] where the AWBW text format defines one (so
@@ -467,334 +309,6 @@ impl AwbwTerrainId {
     }
 }
 
-impl From<AwbwTerrain> for AwbwTerrainId {
-    fn from(terrain_type: AwbwTerrain) -> Self {
-        match terrain_type {
-            AwbwTerrain::Plain => AwbwTerrainId(1),
-            AwbwTerrain::Mountain => AwbwTerrainId(2),
-            AwbwTerrain::Wood => AwbwTerrainId(3),
-
-            // Rivers
-            AwbwTerrain::River(river_type) => match river_type {
-                RiverType::Horizontal => AwbwTerrainId(4),
-                RiverType::Vertical => AwbwTerrainId(5),
-                RiverType::Cross => AwbwTerrainId(6),
-                RiverType::ES => AwbwTerrainId(7),
-                RiverType::SW => AwbwTerrainId(8),
-                RiverType::WN => AwbwTerrainId(9),
-                RiverType::NE => AwbwTerrainId(10),
-                RiverType::ESW => AwbwTerrainId(11),
-                RiverType::SWN => AwbwTerrainId(12),
-                RiverType::WNE => AwbwTerrainId(13),
-                RiverType::NES => AwbwTerrainId(14),
-            },
-
-            // Roads
-            AwbwTerrain::Road(road_type) => match road_type {
-                RoadType::Horizontal => AwbwTerrainId(15),
-                RoadType::Vertical => AwbwTerrainId(16),
-                RoadType::Cross => AwbwTerrainId(17),
-                RoadType::ES => AwbwTerrainId(18),
-                RoadType::SW => AwbwTerrainId(19),
-                RoadType::WN => AwbwTerrainId(20),
-                RoadType::NE => AwbwTerrainId(21),
-                RoadType::ESW => AwbwTerrainId(22),
-                RoadType::SWN => AwbwTerrainId(23),
-                RoadType::WNE => AwbwTerrainId(24),
-                RoadType::NES => AwbwTerrainId(25),
-            },
-
-            // Bridges
-            AwbwTerrain::Bridge(bridge_type) => match bridge_type {
-                BridgeType::Horizontal => AwbwTerrainId(26),
-                BridgeType::Vertical => AwbwTerrainId(27),
-            },
-
-            AwbwTerrain::Sea => AwbwTerrainId(28),
-
-            // Shoals
-            AwbwTerrain::Shoal(shoal_type) => match shoal_type {
-                ShoalType::Horizontal => AwbwTerrainId(29),
-                ShoalType::HorizontalNorth => AwbwTerrainId(30),
-                ShoalType::Vertical => AwbwTerrainId(31),
-                ShoalType::VerticalEast => AwbwTerrainId(32),
-            },
-
-            AwbwTerrain::Reef => AwbwTerrainId(33),
-
-            // Properties
-            AwbwTerrain::Property(property_type) => match property_type {
-                // Neutral properties
-                Property::City(Faction::Neutral) => AwbwTerrainId(34),
-                Property::Base(Faction::Neutral) => AwbwTerrainId(35),
-                Property::Airport(Faction::Neutral) => AwbwTerrainId(36),
-                Property::Port(Faction::Neutral) => AwbwTerrainId(37),
-
-                // Orange Star properties
-                Property::City(Faction::Player(PlayerFaction::OrangeStar)) => AwbwTerrainId(38),
-                Property::Base(Faction::Player(PlayerFaction::OrangeStar)) => AwbwTerrainId(39),
-                Property::Airport(Faction::Player(PlayerFaction::OrangeStar)) => AwbwTerrainId(40),
-                Property::Port(Faction::Player(PlayerFaction::OrangeStar)) => AwbwTerrainId(41),
-                Property::HQ(PlayerFaction::OrangeStar) => AwbwTerrainId(42),
-
-                // Blue Moon properties
-                Property::City(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(43),
-                Property::Base(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(44),
-                Property::Airport(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(45),
-                Property::Port(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(46),
-                Property::HQ(PlayerFaction::BlueMoon) => AwbwTerrainId(47),
-
-                // Green Earth properties
-                Property::City(Faction::Player(PlayerFaction::GreenEarth)) => AwbwTerrainId(48),
-                Property::Base(Faction::Player(PlayerFaction::GreenEarth)) => AwbwTerrainId(49),
-                Property::Airport(Faction::Player(PlayerFaction::GreenEarth)) => AwbwTerrainId(50),
-                Property::Port(Faction::Player(PlayerFaction::GreenEarth)) => AwbwTerrainId(51),
-                Property::HQ(PlayerFaction::GreenEarth) => AwbwTerrainId(52),
-
-                // Yellow Comet properties
-                Property::City(Faction::Player(PlayerFaction::YellowComet)) => AwbwTerrainId(53),
-                Property::Base(Faction::Player(PlayerFaction::YellowComet)) => AwbwTerrainId(54),
-                Property::Airport(Faction::Player(PlayerFaction::YellowComet)) => AwbwTerrainId(55),
-                Property::Port(Faction::Player(PlayerFaction::YellowComet)) => AwbwTerrainId(56),
-                Property::HQ(PlayerFaction::YellowComet) => AwbwTerrainId(57),
-
-                // Red Fire properties
-                Property::City(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(81),
-                Property::Base(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(82),
-                Property::Airport(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(83),
-                Property::Port(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(84),
-                Property::HQ(PlayerFaction::RedFire) => AwbwTerrainId(85),
-
-                // Grey Sky properties
-                Property::City(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(86),
-                Property::Base(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(87),
-                Property::Airport(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(88),
-                Property::Port(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(89),
-                Property::HQ(PlayerFaction::GreySky) => AwbwTerrainId(90),
-
-                // Black Hole properties
-                Property::City(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(91),
-                Property::Base(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(92),
-                Property::Airport(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(93),
-                Property::Port(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(94),
-                Property::HQ(PlayerFaction::BlackHole) => AwbwTerrainId(95),
-
-                // Brown Desert properties
-                Property::City(Faction::Player(PlayerFaction::BrownDesert)) => AwbwTerrainId(96),
-                Property::Base(Faction::Player(PlayerFaction::BrownDesert)) => AwbwTerrainId(97),
-                Property::Airport(Faction::Player(PlayerFaction::BrownDesert)) => AwbwTerrainId(98),
-                Property::Port(Faction::Player(PlayerFaction::BrownDesert)) => AwbwTerrainId(99),
-                Property::HQ(PlayerFaction::BrownDesert) => AwbwTerrainId(100),
-
-                // Amber Blossom properties
-                Property::Airport(Faction::Player(PlayerFaction::AmberBlossom)) => {
-                    AwbwTerrainId(117)
-                }
-                Property::Base(Faction::Player(PlayerFaction::AmberBlossom)) => AwbwTerrainId(118),
-                Property::City(Faction::Player(PlayerFaction::AmberBlossom)) => AwbwTerrainId(119),
-                Property::HQ(PlayerFaction::AmberBlossom) => AwbwTerrainId(120),
-                Property::Port(Faction::Player(PlayerFaction::AmberBlossom)) => AwbwTerrainId(121),
-
-                // Jade Sun properties
-                Property::Airport(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(122),
-                Property::Base(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(123),
-                Property::City(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(124),
-                Property::HQ(PlayerFaction::JadeSun) => AwbwTerrainId(125),
-                Property::Port(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(126),
-
-                // Com Towers
-                Property::ComTower(Faction::Player(PlayerFaction::AmberBlossom)) => {
-                    AwbwTerrainId(127)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(128),
-                Property::ComTower(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(129),
-                Property::ComTower(Faction::Player(PlayerFaction::BrownDesert)) => {
-                    AwbwTerrainId(130)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::GreenEarth)) => {
-                    AwbwTerrainId(131)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(132),
-                Property::ComTower(Faction::Neutral) => AwbwTerrainId(133),
-                Property::ComTower(Faction::Player(PlayerFaction::OrangeStar)) => {
-                    AwbwTerrainId(134)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(135),
-                Property::ComTower(Faction::Player(PlayerFaction::YellowComet)) => {
-                    AwbwTerrainId(136)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(137),
-
-                // Labs
-                Property::Lab(Faction::Player(PlayerFaction::AmberBlossom)) => AwbwTerrainId(138),
-                Property::Lab(Faction::Player(PlayerFaction::BlackHole)) => AwbwTerrainId(139),
-                Property::Lab(Faction::Player(PlayerFaction::BlueMoon)) => AwbwTerrainId(140),
-                Property::Lab(Faction::Player(PlayerFaction::BrownDesert)) => AwbwTerrainId(141),
-                Property::Lab(Faction::Player(PlayerFaction::GreenEarth)) => AwbwTerrainId(142),
-                Property::Lab(Faction::Player(PlayerFaction::GreySky)) => AwbwTerrainId(143),
-                Property::Lab(Faction::Player(PlayerFaction::JadeSun)) => AwbwTerrainId(144),
-                Property::Lab(Faction::Neutral) => AwbwTerrainId(145),
-                Property::Lab(Faction::Player(PlayerFaction::OrangeStar)) => AwbwTerrainId(146),
-                Property::Lab(Faction::Player(PlayerFaction::RedFire)) => AwbwTerrainId(147),
-                Property::Lab(Faction::Player(PlayerFaction::YellowComet)) => AwbwTerrainId(148),
-
-                // Cobalt Ice properties
-                Property::Airport(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(149),
-                Property::Base(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(150),
-                Property::City(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(151),
-                Property::ComTower(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(152),
-                Property::HQ(PlayerFaction::CobaltIce) => AwbwTerrainId(153),
-                Property::Lab(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(154),
-                Property::Port(Faction::Player(PlayerFaction::CobaltIce)) => AwbwTerrainId(155),
-
-                // Pink Cosmos properties
-                Property::Airport(Faction::Player(PlayerFaction::PinkCosmos)) => AwbwTerrainId(156),
-                Property::Base(Faction::Player(PlayerFaction::PinkCosmos)) => AwbwTerrainId(157),
-                Property::City(Faction::Player(PlayerFaction::PinkCosmos)) => AwbwTerrainId(158),
-                Property::ComTower(Faction::Player(PlayerFaction::PinkCosmos)) => {
-                    AwbwTerrainId(159)
-                }
-                Property::HQ(PlayerFaction::PinkCosmos) => AwbwTerrainId(160),
-                Property::Lab(Faction::Player(PlayerFaction::PinkCosmos)) => AwbwTerrainId(161),
-                Property::Port(Faction::Player(PlayerFaction::PinkCosmos)) => AwbwTerrainId(162),
-
-                // Teal Galaxy properties
-                Property::Airport(Faction::Player(PlayerFaction::TealGalaxy)) => AwbwTerrainId(163),
-                Property::Base(Faction::Player(PlayerFaction::TealGalaxy)) => AwbwTerrainId(164),
-                Property::City(Faction::Player(PlayerFaction::TealGalaxy)) => AwbwTerrainId(165),
-                Property::ComTower(Faction::Player(PlayerFaction::TealGalaxy)) => {
-                    AwbwTerrainId(166)
-                }
-                Property::HQ(PlayerFaction::TealGalaxy) => AwbwTerrainId(167),
-                Property::Lab(Faction::Player(PlayerFaction::TealGalaxy)) => AwbwTerrainId(168),
-                Property::Port(Faction::Player(PlayerFaction::TealGalaxy)) => AwbwTerrainId(169),
-
-                // Purple Lightning properties
-                Property::Airport(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(170)
-                }
-                Property::Base(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(171)
-                }
-                Property::City(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(172)
-                }
-                Property::ComTower(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(173)
-                }
-                Property::HQ(PlayerFaction::PurpleLightning) => AwbwTerrainId(174),
-                Property::Lab(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(175)
-                }
-                Property::Port(Faction::Player(PlayerFaction::PurpleLightning)) => {
-                    AwbwTerrainId(176)
-                }
-
-                // Acid Rain properties
-                Property::Airport(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(181),
-                Property::Base(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(182),
-                Property::City(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(183),
-                Property::ComTower(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(184),
-                Property::HQ(PlayerFaction::AcidRain) => AwbwTerrainId(185),
-                Property::Lab(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(186),
-                Property::Port(Faction::Player(PlayerFaction::AcidRain)) => AwbwTerrainId(187),
-
-                // White Nova properties
-                Property::Airport(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(188),
-                Property::Base(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(189),
-                Property::City(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(190),
-                Property::ComTower(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(191),
-                Property::HQ(PlayerFaction::WhiteNova) => AwbwTerrainId(192),
-                Property::Lab(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(193),
-                Property::Port(Faction::Player(PlayerFaction::WhiteNova)) => AwbwTerrainId(194),
-
-                // Azure Asteroid properties
-                Property::Airport(Faction::Player(PlayerFaction::AzureAsteroid)) => {
-                    AwbwTerrainId(196)
-                }
-                Property::Base(Faction::Player(PlayerFaction::AzureAsteroid)) => AwbwTerrainId(197),
-                Property::City(Faction::Player(PlayerFaction::AzureAsteroid)) => AwbwTerrainId(198),
-                Property::ComTower(Faction::Player(PlayerFaction::AzureAsteroid)) => {
-                    AwbwTerrainId(199)
-                }
-                Property::HQ(PlayerFaction::AzureAsteroid) => AwbwTerrainId(200),
-                Property::Lab(Faction::Player(PlayerFaction::AzureAsteroid)) => AwbwTerrainId(201),
-                Property::Port(Faction::Player(PlayerFaction::AzureAsteroid)) => AwbwTerrainId(202),
-
-                // Noir Eclipse properties
-                Property::Airport(Faction::Player(PlayerFaction::NoirEclipse)) => {
-                    AwbwTerrainId(203)
-                }
-                Property::Base(Faction::Player(PlayerFaction::NoirEclipse)) => AwbwTerrainId(204),
-                Property::City(Faction::Player(PlayerFaction::NoirEclipse)) => AwbwTerrainId(205),
-                Property::ComTower(Faction::Player(PlayerFaction::NoirEclipse)) => {
-                    AwbwTerrainId(206)
-                }
-                Property::HQ(PlayerFaction::NoirEclipse) => AwbwTerrainId(207),
-                Property::Lab(Faction::Player(PlayerFaction::NoirEclipse)) => AwbwTerrainId(208),
-                Property::Port(Faction::Player(PlayerFaction::NoirEclipse)) => AwbwTerrainId(209),
-
-                // Silver Claw properties
-                Property::Airport(Faction::Player(PlayerFaction::SilverClaw)) => AwbwTerrainId(210),
-                Property::Base(Faction::Player(PlayerFaction::SilverClaw)) => AwbwTerrainId(211),
-                Property::City(Faction::Player(PlayerFaction::SilverClaw)) => AwbwTerrainId(212),
-                Property::ComTower(Faction::Player(PlayerFaction::SilverClaw)) => {
-                    AwbwTerrainId(213)
-                }
-                Property::HQ(PlayerFaction::SilverClaw) => AwbwTerrainId(214),
-                Property::Lab(Faction::Player(PlayerFaction::SilverClaw)) => AwbwTerrainId(215),
-                Property::Port(Faction::Player(PlayerFaction::SilverClaw)) => AwbwTerrainId(216),
-
-                // Umber Wilds properties
-                Property::Airport(Faction::Player(PlayerFaction::UmberWilds)) => AwbwTerrainId(217),
-                Property::Base(Faction::Player(PlayerFaction::UmberWilds)) => AwbwTerrainId(218),
-                Property::City(Faction::Player(PlayerFaction::UmberWilds)) => AwbwTerrainId(219),
-                Property::ComTower(Faction::Player(PlayerFaction::UmberWilds)) => {
-                    AwbwTerrainId(220)
-                }
-                Property::HQ(PlayerFaction::UmberWilds) => AwbwTerrainId(221),
-                Property::Lab(Faction::Player(PlayerFaction::UmberWilds)) => AwbwTerrainId(222),
-                Property::Port(Faction::Player(PlayerFaction::UmberWilds)) => AwbwTerrainId(223),
-            },
-
-            // Pipes
-            AwbwTerrain::Pipe(pipe_type) => match pipe_type {
-                PipeType::Vertical => AwbwTerrainId(101),
-                PipeType::Horizontal => AwbwTerrainId(102),
-                PipeType::NE => AwbwTerrainId(103),
-                PipeType::ES => AwbwTerrainId(104),
-                PipeType::SW => AwbwTerrainId(105),
-                PipeType::WN => AwbwTerrainId(106),
-                PipeType::NorthEnd => AwbwTerrainId(107),
-                PipeType::EastEnd => AwbwTerrainId(108),
-                PipeType::SouthEnd => AwbwTerrainId(109),
-                PipeType::WestEnd => AwbwTerrainId(110),
-            },
-
-            // Missile Silos
-            AwbwTerrain::MissileSilo(status) => match status {
-                MissileSiloStatus::Loaded => AwbwTerrainId(111),
-                MissileSiloStatus::Unloaded => AwbwTerrainId(112),
-            },
-
-            // Pipe Seams
-            AwbwTerrain::PipeSeam(pipe_seam_type) => match pipe_seam_type {
-                PipeSeamType::Horizontal => AwbwTerrainId(113),
-                PipeSeamType::Vertical => AwbwTerrainId(114),
-            },
-
-            // Pipe Rubble
-            AwbwTerrain::PipeRubble(pipe_rubble_type) => match pipe_rubble_type {
-                PipeRubbleType::Horizontal => AwbwTerrainId(115),
-                PipeRubbleType::Vertical => AwbwTerrainId(116),
-            },
-
-            // Teleporter
-            AwbwTerrain::Teleporter => AwbwTerrainId(195),
-        }
-    }
-}
-
 /// Error type for converting from u8 to terrain types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TryFromTerrainError {
@@ -819,547 +333,309 @@ impl TryFromTerrainError {
     }
 }
 
-impl TryFrom<u8> for AwbwTerrain {
-    type Error = TryFromTerrainError;
-
-    fn try_from(id: u8) -> Result<Self, Self::Error> {
-        match id {
-            // Basic terrains
-            1 => Ok(AwbwTerrain::Plain),
-            2 => Ok(AwbwTerrain::Mountain),
-            3 => Ok(AwbwTerrain::Wood),
-
-            // Rivers
-            4 => Ok(AwbwTerrain::River(RiverType::Horizontal)),
-            5 => Ok(AwbwTerrain::River(RiverType::Vertical)),
-            6 => Ok(AwbwTerrain::River(RiverType::Cross)),
-            7 => Ok(AwbwTerrain::River(RiverType::ES)),
-            8 => Ok(AwbwTerrain::River(RiverType::SW)),
-            9 => Ok(AwbwTerrain::River(RiverType::WN)),
-            10 => Ok(AwbwTerrain::River(RiverType::NE)),
-            11 => Ok(AwbwTerrain::River(RiverType::ESW)),
-            12 => Ok(AwbwTerrain::River(RiverType::SWN)),
-            13 => Ok(AwbwTerrain::River(RiverType::WNE)),
-            14 => Ok(AwbwTerrain::River(RiverType::NES)),
-
-            // Roads
-            15 => Ok(AwbwTerrain::Road(RoadType::Horizontal)),
-            16 => Ok(AwbwTerrain::Road(RoadType::Vertical)),
-            17 => Ok(AwbwTerrain::Road(RoadType::Cross)),
-            18 => Ok(AwbwTerrain::Road(RoadType::ES)),
-            19 => Ok(AwbwTerrain::Road(RoadType::SW)),
-            20 => Ok(AwbwTerrain::Road(RoadType::WN)),
-            21 => Ok(AwbwTerrain::Road(RoadType::NE)),
-            22 => Ok(AwbwTerrain::Road(RoadType::ESW)),
-            23 => Ok(AwbwTerrain::Road(RoadType::SWN)),
-            24 => Ok(AwbwTerrain::Road(RoadType::WNE)),
-            25 => Ok(AwbwTerrain::Road(RoadType::NES)),
-
-            // Bridges
-            26 => Ok(AwbwTerrain::Bridge(BridgeType::Horizontal)),
-            27 => Ok(AwbwTerrain::Bridge(BridgeType::Vertical)),
-
-            // Sea
-            28 => Ok(AwbwTerrain::Sea),
-
-            // Shoals
-            29 => Ok(AwbwTerrain::Shoal(ShoalType::Horizontal)),
-            30 => Ok(AwbwTerrain::Shoal(ShoalType::HorizontalNorth)),
-            31 => Ok(AwbwTerrain::Shoal(ShoalType::Vertical)),
-            32 => Ok(AwbwTerrain::Shoal(ShoalType::VerticalEast)),
-            33 => Ok(AwbwTerrain::Reef),
-
-            // Properties
-            34 => Ok(AwbwTerrain::Property(Property::City(Faction::Neutral))),
-            35 => Ok(AwbwTerrain::Property(Property::Base(Faction::Neutral))),
-            36 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Neutral))),
-            37 => Ok(AwbwTerrain::Property(Property::Port(Faction::Neutral))),
-
-            // Orange Star properties
-            38 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            39 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            40 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            41 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            42 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::OrangeStar,
-            ))),
-
-            // Blue Moon properties
-            43 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            44 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            45 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            46 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            47 => Ok(AwbwTerrain::Property(Property::HQ(PlayerFaction::BlueMoon))),
-
-            // Green Earth properties
-            48 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            49 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            50 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            51 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            52 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::GreenEarth,
-            ))),
-
-            // Yellow Comet properties
-            53 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-            54 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-            55 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-            56 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-            57 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::YellowComet,
-            ))),
-
-            // Red Fire properties
-            81 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            82 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            83 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            84 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            85 => Ok(AwbwTerrain::Property(Property::HQ(PlayerFaction::RedFire))),
-
-            // Grey Sky properties
-            86 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-            87 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-            88 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-            89 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-            90 => Ok(AwbwTerrain::Property(Property::HQ(PlayerFaction::GreySky))),
-
-            // Black Hole properties
-            91 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            92 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            93 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            94 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            95 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::BlackHole,
-            ))),
-
-            // Brown Desert properties
-            96 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            97 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            98 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            99 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            100 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::BrownDesert,
-            ))),
-
-            // Pipes
-            101 => Ok(AwbwTerrain::Pipe(PipeType::Vertical)),
-            102 => Ok(AwbwTerrain::Pipe(PipeType::Horizontal)),
-            103 => Ok(AwbwTerrain::Pipe(PipeType::NE)),
-            104 => Ok(AwbwTerrain::Pipe(PipeType::ES)),
-            105 => Ok(AwbwTerrain::Pipe(PipeType::SW)),
-            106 => Ok(AwbwTerrain::Pipe(PipeType::WN)),
-            107 => Ok(AwbwTerrain::Pipe(PipeType::NorthEnd)),
-            108 => Ok(AwbwTerrain::Pipe(PipeType::EastEnd)),
-            109 => Ok(AwbwTerrain::Pipe(PipeType::SouthEnd)),
-            110 => Ok(AwbwTerrain::Pipe(PipeType::WestEnd)),
-
-            // Missile Silos
-            111 => Ok(AwbwTerrain::MissileSilo(MissileSiloStatus::Loaded)),
-            112 => Ok(AwbwTerrain::MissileSilo(MissileSiloStatus::Unloaded)),
-
-            // Pipe Seams
-            113 => Ok(AwbwTerrain::PipeSeam(PipeSeamType::Horizontal)),
-            114 => Ok(AwbwTerrain::PipeSeam(PipeSeamType::Vertical)),
-
-            // Pipe Rubble
-            115 => Ok(AwbwTerrain::PipeRubble(PipeRubbleType::Horizontal)),
-            116 => Ok(AwbwTerrain::PipeRubble(PipeRubbleType::Vertical)),
-
-            // Amber Blossom properties
-            117 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-            118 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-            119 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-            120 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::AmberBlossom,
-            ))),
-            121 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-
-            // Jade Sun properties
-            122 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-            123 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-            124 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-            125 => Ok(AwbwTerrain::Property(Property::HQ(PlayerFaction::JadeSun))),
-            126 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-
-            // Com Towers
-            127 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-            128 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            129 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            130 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            131 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            132 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-            133 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Neutral))),
-            134 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            135 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            136 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-            137 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-
-            // Labs
-            138 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::AmberBlossom,
-            )))),
-            139 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::BlackHole,
-            )))),
-            140 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::BlueMoon,
-            )))),
-            141 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::BrownDesert,
-            )))),
-            142 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::GreenEarth,
-            )))),
-            143 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::GreySky,
-            )))),
-            144 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::JadeSun,
-            )))),
-            145 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Neutral))),
-            146 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::OrangeStar,
-            )))),
-            147 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::RedFire,
-            )))),
-            148 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::YellowComet,
-            )))),
-
-            // Cobalt Ice properties
-            149 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-            150 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-            151 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-            152 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-            153 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::CobaltIce,
-            ))),
-            154 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-            155 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::CobaltIce,
-            )))),
-
-            // Pink Cosmos properties
-            156 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-            157 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-            158 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-            159 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-            160 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::PinkCosmos,
-            ))),
-            161 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-            162 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::PinkCosmos,
-            )))),
-
-            // Teal Galaxy properties
-            163 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-            164 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-            165 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-            166 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-            167 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::TealGalaxy,
-            ))),
-            168 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-            169 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::TealGalaxy,
-            )))),
-
-            // Purple Lightning properties
-            170 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-            171 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-            172 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-            173 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-            174 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::PurpleLightning,
-            ))),
-            175 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-            176 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::PurpleLightning,
-            )))),
-
-            // Teleporter
-            195 => Ok(AwbwTerrain::Teleporter),
-
-            // Acid Rain properties
-            181 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-            182 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-            183 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-            184 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-            185 => Ok(AwbwTerrain::Property(Property::HQ(PlayerFaction::AcidRain))),
-            186 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-            187 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::AcidRain,
-            )))),
-
-            // White Nova properties
-            188 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-            189 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-            190 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-            191 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-            192 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::WhiteNova,
-            ))),
-            193 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-            194 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::WhiteNova,
-            )))),
-
-            // Azure Asteroid properties
-            196 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-            197 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-            198 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-            199 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-            200 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::AzureAsteroid,
-            ))),
-            201 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-            202 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::AzureAsteroid,
-            )))),
-
-            // Noir Eclipse properties
-            203 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-            204 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-            205 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-            206 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-            207 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::NoirEclipse,
-            ))),
-            208 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-            209 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::NoirEclipse,
-            )))),
-
-            // Silver Claw properties
-            210 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-            211 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-            212 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-            213 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-            214 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::SilverClaw,
-            ))),
-            215 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-            216 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::SilverClaw,
-            )))),
-
-            // Umber Wilds properties
-            217 => Ok(AwbwTerrain::Property(Property::Airport(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            218 => Ok(AwbwTerrain::Property(Property::Base(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            219 => Ok(AwbwTerrain::Property(Property::City(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            220 => Ok(AwbwTerrain::Property(Property::ComTower(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            221 => Ok(AwbwTerrain::Property(Property::HQ(
-                PlayerFaction::UmberWilds,
-            ))),
-            222 => Ok(AwbwTerrain::Property(Property::Lab(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            223 => Ok(AwbwTerrain::Property(Property::Port(Faction::Player(
-                PlayerFaction::UmberWilds,
-            )))),
-            _ => Err(TryFromTerrainError::InvalidId(id)),
+/// Generates the id and symbol lookups from one list of `id => terrain` rows,
+/// with the AWBW text-format symbol after the terrain where there is one.
+macro_rules! terrain_ids {
+    ($($id:literal => $variant:ident $(($($detail:tt)*))? $(, $symbol:literal)?;)*) => {
+        impl AwbwTerrain {
+            /// Get the AWBW text-format symbol character for this terrain, if one exists.
+            ///
+            /// Only a subset of terrains have an AWBW symbol — notably just the 7 classic
+            /// symbol-capable factions (Orange Star, Blue Moon, Green Earth, Yellow Comet,
+            /// Red Fire, Grey Sky, Black Hole) plus Neutral; everything else returns
+            /// `None`. For a total, lossless glyph use [`Self::symbol`].
+            pub fn awbw_symbol(&self) -> Option<char> {
+                match self {
+                    $(AwbwTerrain::$variant $(($($detail)*))? => [$($symbol)?].first().copied(),)*
+                }
+            }
         }
-    }
+
+        impl From<AwbwTerrain> for AwbwTerrainId {
+            fn from(terrain: AwbwTerrain) -> Self {
+                match terrain {
+                    $(AwbwTerrain::$variant $(($($detail)*))? => AwbwTerrainId($id),)*
+                }
+            }
+        }
+
+        impl TryFrom<u8> for AwbwTerrain {
+            type Error = TryFromTerrainError;
+
+            fn try_from(id: u8) -> Result<Self, Self::Error> {
+                match id {
+                    $($id => Ok(AwbwTerrain::$variant $(($($detail)*))?),)*
+                    _ => Err(TryFromTerrainError::InvalidId(id)),
+                }
+            }
+        }
+    };
+}
+
+terrain_ids! {
+    // Basic terrains
+    1 => Plain, '.';
+    2 => Mountain, '^';
+    3 => Wood, '@';
+
+    // Rivers
+    4 => River(RiverType::Horizontal), '{';
+    5 => River(RiverType::Vertical), '}';
+    6 => River(RiverType::Cross), '~';
+    7 => River(RiverType::ES), 'I';
+    8 => River(RiverType::SW), 'J';
+    9 => River(RiverType::WN), 'K';
+    10 => River(RiverType::NE), 'L';
+    11 => River(RiverType::ESW), 'M';
+    12 => River(RiverType::SWN), 'N';
+    13 => River(RiverType::WNE), 'O';
+    14 => River(RiverType::NES), 'P';
+
+    // Roads
+    15 => Road(RoadType::Horizontal), '-';
+    16 => Road(RoadType::Vertical), '=';
+    17 => Road(RoadType::Cross), '+';
+    18 => Road(RoadType::ES), 'A';
+    19 => Road(RoadType::SW), 'B';
+    20 => Road(RoadType::WN), 'C';
+    21 => Road(RoadType::NE), 'D';
+    22 => Road(RoadType::ESW), 'E';
+    23 => Road(RoadType::SWN), 'F';
+    24 => Road(RoadType::WNE), 'G';
+    25 => Road(RoadType::NES), 'H';
+
+    // Bridges
+    26 => Bridge(BridgeType::Horizontal), '[';
+    27 => Bridge(BridgeType::Vertical), ']';
+
+    // Sea
+    28 => Sea, ',';
+
+    // Shoals
+    29 => Shoal(ShoalType::Horizontal), '<';
+    30 => Shoal(ShoalType::HorizontalNorth), '(';
+    31 => Shoal(ShoalType::Vertical), '>';
+    32 => Shoal(ShoalType::VerticalEast), ')';
+    33 => Reef, '%';
+
+    // Properties
+    34 => Property(Property::City(Faction::Neutral)), 'a';
+    35 => Property(Property::Base(Faction::Neutral)), 'b';
+    36 => Property(Property::Airport(Faction::Neutral)), 'c';
+    37 => Property(Property::Port(Faction::Neutral)), 'd';
+
+    // Orange Star properties
+    38 => Property(Property::City(Faction::Player(PlayerFaction::OrangeStar))), 'e';
+    39 => Property(Property::Base(Faction::Player(PlayerFaction::OrangeStar))), 'f';
+    40 => Property(Property::Airport(Faction::Player(PlayerFaction::OrangeStar))), 'g';
+    41 => Property(Property::Port(Faction::Player(PlayerFaction::OrangeStar))), 'h';
+    42 => Property(Property::HQ(PlayerFaction::OrangeStar)), 'i';
+
+    // Blue Moon properties
+    43 => Property(Property::City(Faction::Player(PlayerFaction::BlueMoon))), 'j';
+    44 => Property(Property::Base(Faction::Player(PlayerFaction::BlueMoon))), 'l';
+    45 => Property(Property::Airport(Faction::Player(PlayerFaction::BlueMoon))), 'm';
+    46 => Property(Property::Port(Faction::Player(PlayerFaction::BlueMoon))), 'n';
+    47 => Property(Property::HQ(PlayerFaction::BlueMoon)), 'o';
+
+    // Green Earth properties
+    48 => Property(Property::City(Faction::Player(PlayerFaction::GreenEarth))), 'p';
+    49 => Property(Property::Base(Faction::Player(PlayerFaction::GreenEarth))), 'q';
+    50 => Property(Property::Airport(Faction::Player(PlayerFaction::GreenEarth))), 'r';
+    51 => Property(Property::Port(Faction::Player(PlayerFaction::GreenEarth))), 's';
+    52 => Property(Property::HQ(PlayerFaction::GreenEarth)), 't';
+
+    // Yellow Comet properties
+    53 => Property(Property::City(Faction::Player(PlayerFaction::YellowComet))), 'u';
+    54 => Property(Property::Base(Faction::Player(PlayerFaction::YellowComet))), 'v';
+    55 => Property(Property::Airport(Faction::Player(PlayerFaction::YellowComet))), 'w';
+    56 => Property(Property::Port(Faction::Player(PlayerFaction::YellowComet))), 'x';
+    57 => Property(Property::HQ(PlayerFaction::YellowComet)), 'y';
+
+    // Red Fire properties
+    81 => Property(Property::City(Faction::Player(PlayerFaction::RedFire))), 'U';
+    82 => Property(Property::Base(Faction::Player(PlayerFaction::RedFire))), 'T';
+    83 => Property(Property::Airport(Faction::Player(PlayerFaction::RedFire))), 'S';
+    84 => Property(Property::Port(Faction::Player(PlayerFaction::RedFire))), 'R';
+    85 => Property(Property::HQ(PlayerFaction::RedFire)), 'Q';
+
+    // Grey Sky properties
+    86 => Property(Property::City(Faction::Player(PlayerFaction::GreySky))), 'Z';
+    87 => Property(Property::Base(Faction::Player(PlayerFaction::GreySky))), 'Y';
+    88 => Property(Property::Airport(Faction::Player(PlayerFaction::GreySky))), 'X';
+    89 => Property(Property::Port(Faction::Player(PlayerFaction::GreySky))), 'W';
+    90 => Property(Property::HQ(PlayerFaction::GreySky)), 'V';
+
+    // Black Hole properties
+    91 => Property(Property::City(Faction::Player(PlayerFaction::BlackHole))), '1';
+    92 => Property(Property::Base(Faction::Player(PlayerFaction::BlackHole))), '2';
+    93 => Property(Property::Airport(Faction::Player(PlayerFaction::BlackHole))), '3';
+    94 => Property(Property::Port(Faction::Player(PlayerFaction::BlackHole))), '4';
+    95 => Property(Property::HQ(PlayerFaction::BlackHole)), '5';
+
+    // Brown Desert properties
+    96 => Property(Property::City(Faction::Player(PlayerFaction::BrownDesert)));
+    97 => Property(Property::Base(Faction::Player(PlayerFaction::BrownDesert)));
+    98 => Property(Property::Airport(Faction::Player(PlayerFaction::BrownDesert)));
+    99 => Property(Property::Port(Faction::Player(PlayerFaction::BrownDesert)));
+    100 => Property(Property::HQ(PlayerFaction::BrownDesert));
+
+    // Pipes
+    101 => Pipe(PipeType::Vertical), 'k';
+    102 => Pipe(PipeType::Horizontal), 'z';
+    103 => Pipe(PipeType::NE), '!';
+    104 => Pipe(PipeType::ES), '#';
+    105 => Pipe(PipeType::SW), '$';
+    106 => Pipe(PipeType::WN), '&';
+    107 => Pipe(PipeType::NorthEnd), '*';
+    108 => Pipe(PipeType::EastEnd), '|';
+    109 => Pipe(PipeType::SouthEnd), '`';
+    110 => Pipe(PipeType::WestEnd), '\'';
+
+    // Missile Silos
+    111 => MissileSilo(MissileSiloStatus::Loaded), '"';
+    112 => MissileSilo(MissileSiloStatus::Unloaded), ';';
+
+    // Pipe Seams
+    113 => PipeSeam(PipeSeamType::Horizontal), ':';
+    114 => PipeSeam(PipeSeamType::Vertical), '?';
+
+    // Pipe Rubble
+    115 => PipeRubble(PipeRubbleType::Horizontal), '/';
+    116 => PipeRubble(PipeRubbleType::Vertical), '0';
+
+    // Amber Blossom properties
+    117 => Property(Property::Airport(Faction::Player(PlayerFaction::AmberBlossom)));
+    118 => Property(Property::Base(Faction::Player(PlayerFaction::AmberBlossom)));
+    119 => Property(Property::City(Faction::Player(PlayerFaction::AmberBlossom)));
+    120 => Property(Property::HQ(PlayerFaction::AmberBlossom));
+    121 => Property(Property::Port(Faction::Player(PlayerFaction::AmberBlossom)));
+
+    // Jade Sun properties
+    122 => Property(Property::Airport(Faction::Player(PlayerFaction::JadeSun)));
+    123 => Property(Property::Base(Faction::Player(PlayerFaction::JadeSun)));
+    124 => Property(Property::City(Faction::Player(PlayerFaction::JadeSun)));
+    125 => Property(Property::HQ(PlayerFaction::JadeSun));
+    126 => Property(Property::Port(Faction::Player(PlayerFaction::JadeSun)));
+
+    // Com Towers
+    127 => Property(Property::ComTower(Faction::Player(PlayerFaction::AmberBlossom)));
+    128 => Property(Property::ComTower(Faction::Player(PlayerFaction::BlackHole)));
+    129 => Property(Property::ComTower(Faction::Player(PlayerFaction::BlueMoon)));
+    130 => Property(Property::ComTower(Faction::Player(PlayerFaction::BrownDesert)));
+    131 => Property(Property::ComTower(Faction::Player(PlayerFaction::GreenEarth)));
+    132 => Property(Property::ComTower(Faction::Player(PlayerFaction::JadeSun)));
+    133 => Property(Property::ComTower(Faction::Neutral)), '_';
+    134 => Property(Property::ComTower(Faction::Player(PlayerFaction::OrangeStar)));
+    135 => Property(Property::ComTower(Faction::Player(PlayerFaction::RedFire)));
+    136 => Property(Property::ComTower(Faction::Player(PlayerFaction::YellowComet)));
+    137 => Property(Property::ComTower(Faction::Player(PlayerFaction::GreySky)));
+
+    // Labs
+    138 => Property(Property::Lab(Faction::Player(PlayerFaction::AmberBlossom)));
+    139 => Property(Property::Lab(Faction::Player(PlayerFaction::BlackHole)));
+    140 => Property(Property::Lab(Faction::Player(PlayerFaction::BlueMoon)));
+    141 => Property(Property::Lab(Faction::Player(PlayerFaction::BrownDesert)));
+    142 => Property(Property::Lab(Faction::Player(PlayerFaction::GreenEarth)));
+    143 => Property(Property::Lab(Faction::Player(PlayerFaction::GreySky)));
+    144 => Property(Property::Lab(Faction::Player(PlayerFaction::JadeSun)));
+    145 => Property(Property::Lab(Faction::Neutral)), '6';
+    146 => Property(Property::Lab(Faction::Player(PlayerFaction::OrangeStar)));
+    147 => Property(Property::Lab(Faction::Player(PlayerFaction::RedFire)));
+    148 => Property(Property::Lab(Faction::Player(PlayerFaction::YellowComet)));
+
+    // Cobalt Ice properties
+    149 => Property(Property::Airport(Faction::Player(PlayerFaction::CobaltIce)));
+    150 => Property(Property::Base(Faction::Player(PlayerFaction::CobaltIce)));
+    151 => Property(Property::City(Faction::Player(PlayerFaction::CobaltIce)));
+    152 => Property(Property::ComTower(Faction::Player(PlayerFaction::CobaltIce)));
+    153 => Property(Property::HQ(PlayerFaction::CobaltIce));
+    154 => Property(Property::Lab(Faction::Player(PlayerFaction::CobaltIce)));
+    155 => Property(Property::Port(Faction::Player(PlayerFaction::CobaltIce)));
+
+    // Pink Cosmos properties
+    156 => Property(Property::Airport(Faction::Player(PlayerFaction::PinkCosmos)));
+    157 => Property(Property::Base(Faction::Player(PlayerFaction::PinkCosmos)));
+    158 => Property(Property::City(Faction::Player(PlayerFaction::PinkCosmos)));
+    159 => Property(Property::ComTower(Faction::Player(PlayerFaction::PinkCosmos)));
+    160 => Property(Property::HQ(PlayerFaction::PinkCosmos));
+    161 => Property(Property::Lab(Faction::Player(PlayerFaction::PinkCosmos)));
+    162 => Property(Property::Port(Faction::Player(PlayerFaction::PinkCosmos)));
+
+    // Teal Galaxy properties
+    163 => Property(Property::Airport(Faction::Player(PlayerFaction::TealGalaxy)));
+    164 => Property(Property::Base(Faction::Player(PlayerFaction::TealGalaxy)));
+    165 => Property(Property::City(Faction::Player(PlayerFaction::TealGalaxy)));
+    166 => Property(Property::ComTower(Faction::Player(PlayerFaction::TealGalaxy)));
+    167 => Property(Property::HQ(PlayerFaction::TealGalaxy));
+    168 => Property(Property::Lab(Faction::Player(PlayerFaction::TealGalaxy)));
+    169 => Property(Property::Port(Faction::Player(PlayerFaction::TealGalaxy)));
+
+    // Purple Lightning properties
+    170 => Property(Property::Airport(Faction::Player(PlayerFaction::PurpleLightning)));
+    171 => Property(Property::Base(Faction::Player(PlayerFaction::PurpleLightning)));
+    172 => Property(Property::City(Faction::Player(PlayerFaction::PurpleLightning)));
+    173 => Property(Property::ComTower(Faction::Player(PlayerFaction::PurpleLightning)));
+    174 => Property(Property::HQ(PlayerFaction::PurpleLightning));
+    175 => Property(Property::Lab(Faction::Player(PlayerFaction::PurpleLightning)));
+    176 => Property(Property::Port(Faction::Player(PlayerFaction::PurpleLightning)));
+
+    // Teleporter
+    195 => Teleporter;
+
+    // Acid Rain properties
+    181 => Property(Property::Airport(Faction::Player(PlayerFaction::AcidRain)));
+    182 => Property(Property::Base(Faction::Player(PlayerFaction::AcidRain)));
+    183 => Property(Property::City(Faction::Player(PlayerFaction::AcidRain)));
+    184 => Property(Property::ComTower(Faction::Player(PlayerFaction::AcidRain)));
+    185 => Property(Property::HQ(PlayerFaction::AcidRain));
+    186 => Property(Property::Lab(Faction::Player(PlayerFaction::AcidRain)));
+    187 => Property(Property::Port(Faction::Player(PlayerFaction::AcidRain)));
+
+    // White Nova properties
+    188 => Property(Property::Airport(Faction::Player(PlayerFaction::WhiteNova)));
+    189 => Property(Property::Base(Faction::Player(PlayerFaction::WhiteNova)));
+    190 => Property(Property::City(Faction::Player(PlayerFaction::WhiteNova)));
+    191 => Property(Property::ComTower(Faction::Player(PlayerFaction::WhiteNova)));
+    192 => Property(Property::HQ(PlayerFaction::WhiteNova));
+    193 => Property(Property::Lab(Faction::Player(PlayerFaction::WhiteNova)));
+    194 => Property(Property::Port(Faction::Player(PlayerFaction::WhiteNova)));
+
+    // Azure Asteroid properties
+    196 => Property(Property::Airport(Faction::Player(PlayerFaction::AzureAsteroid)));
+    197 => Property(Property::Base(Faction::Player(PlayerFaction::AzureAsteroid)));
+    198 => Property(Property::City(Faction::Player(PlayerFaction::AzureAsteroid)));
+    199 => Property(Property::ComTower(Faction::Player(PlayerFaction::AzureAsteroid)));
+    200 => Property(Property::HQ(PlayerFaction::AzureAsteroid));
+    201 => Property(Property::Lab(Faction::Player(PlayerFaction::AzureAsteroid)));
+    202 => Property(Property::Port(Faction::Player(PlayerFaction::AzureAsteroid)));
+
+    // Noir Eclipse properties
+    203 => Property(Property::Airport(Faction::Player(PlayerFaction::NoirEclipse)));
+    204 => Property(Property::Base(Faction::Player(PlayerFaction::NoirEclipse)));
+    205 => Property(Property::City(Faction::Player(PlayerFaction::NoirEclipse)));
+    206 => Property(Property::ComTower(Faction::Player(PlayerFaction::NoirEclipse)));
+    207 => Property(Property::HQ(PlayerFaction::NoirEclipse));
+    208 => Property(Property::Lab(Faction::Player(PlayerFaction::NoirEclipse)));
+    209 => Property(Property::Port(Faction::Player(PlayerFaction::NoirEclipse)));
+
+    // Silver Claw properties
+    210 => Property(Property::Airport(Faction::Player(PlayerFaction::SilverClaw)));
+    211 => Property(Property::Base(Faction::Player(PlayerFaction::SilverClaw)));
+    212 => Property(Property::City(Faction::Player(PlayerFaction::SilverClaw)));
+    213 => Property(Property::ComTower(Faction::Player(PlayerFaction::SilverClaw)));
+    214 => Property(Property::HQ(PlayerFaction::SilverClaw));
+    215 => Property(Property::Lab(Faction::Player(PlayerFaction::SilverClaw)));
+    216 => Property(Property::Port(Faction::Player(PlayerFaction::SilverClaw)));
+
+    // Umber Wilds properties
+    217 => Property(Property::Airport(Faction::Player(PlayerFaction::UmberWilds)));
+    218 => Property(Property::Base(Faction::Player(PlayerFaction::UmberWilds)));
+    219 => Property(Property::City(Faction::Player(PlayerFaction::UmberWilds)));
+    220 => Property(Property::ComTower(Faction::Player(PlayerFaction::UmberWilds)));
+    221 => Property(Property::HQ(PlayerFaction::UmberWilds));
+    222 => Property(Property::Lab(Faction::Player(PlayerFaction::UmberWilds)));
+    223 => Property(Property::Port(Faction::Player(PlayerFaction::UmberWilds)));
 }
 
 #[cfg(test)]
