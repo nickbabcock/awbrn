@@ -167,14 +167,14 @@ pub(super) struct MoveContext {
     width: usize,
     height: usize,
     /// The distance from each tile to the nearest enemy unit, capped.
-    enemy_distance: Vec<u8>,
+    enemy_distance: DistanceField,
     /// The distance from each tile to the nearest enemy headquarters or, on
     /// a map with no headquarters, the nearest enemy factory, capped.
-    hq_distance: Vec<u8>,
+    hq_distance: DistanceField,
     /// The distance from each tile to the nearest property that we can
     /// capture, capped. Only the features of a unit that can capture read
     /// it.
-    property_distance: Vec<u8>,
+    property_distance: DistanceField,
     /// The number of our units next to each tile.
     friends_adjacent: Vec<u8>,
     /// The number of our units at most three tiles from each tile.
@@ -208,9 +208,9 @@ impl MoveContext {
             properties_built: false,
             width: 0,
             height: 0,
-            enemy_distance: Vec::new(),
-            hq_distance: Vec::new(),
-            property_distance: Vec::new(),
+            enemy_distance: DistanceField::new(),
+            hq_distance: DistanceField::new(),
+            property_distance: DistanceField::new(),
             friends_adjacent: Vec::new(),
             friends_near: Vec::new(),
             enemies_adjacent: Vec::new(),
@@ -240,12 +240,8 @@ impl MoveContext {
             self.built = true;
         }
         if capturer && !self.properties_built {
-            distance_field(
-                &self.properties,
-                self.width,
-                self.height,
-                &mut self.property_distance,
-            );
+            self.property_distance
+                .build(&self.properties, self.width, self.height);
             self.properties_built = true;
         }
     }
@@ -341,8 +337,8 @@ impl MoveContext {
         } else {
             &self.headquarters
         };
-        distance_field(&self.enemies, width, height, &mut self.enemy_distance);
-        distance_field(goals, width, height, &mut self.hq_distance);
+        self.enemy_distance.build(&self.enemies, width, height);
+        self.hq_distance.build(goals, width, height);
     }
 
     /// Whether an enemy unit that can capture is at most three tiles from
@@ -375,6 +371,38 @@ fn count(field: &mut [u8], width: usize, height: usize, center: Pos, radius: i32
             let cell = y as usize * width + x as usize;
             field[cell] = field[cell].saturating_add(1);
         }
+    }
+}
+
+/// A [`distance_field`] that is kept while its targets stay the same, which
+/// they do for most decisions of a turn.
+#[derive(Debug)]
+struct DistanceField {
+    width: usize,
+    height: usize,
+    targets: Vec<Pos>,
+    values: Vec<u8>,
+}
+
+impl DistanceField {
+    const fn new() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            targets: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
+    fn build(&mut self, targets: &[Pos], width: usize, height: usize) {
+        if self.width == width && self.height == height && self.targets == targets {
+            return;
+        }
+        self.width = width;
+        self.height = height;
+        self.targets.clear();
+        self.targets.extend_from_slice(targets);
+        distance_field(targets, width, height, &mut self.values);
     }
 }
 
@@ -636,8 +664,8 @@ impl Scorer<'_> {
             Feature::PullGain,
             ((self.pull(order) - basis.origin_pull) / 20.0).asinh(),
         );
-        let enemy_after = MoveContext::at(&context.enemy_distance, cell);
-        let enemy_before = MoveContext::at(&context.enemy_distance, origin_cell);
+        let enemy_after = MoveContext::at(&context.enemy_distance.values, cell);
+        let enemy_before = MoveContext::at(&context.enemy_distance.values, origin_cell);
         set(
             Feature::EnemyDistanceChange,
             (enemy_after - enemy_before) / 10.0,
@@ -645,15 +673,15 @@ impl Scorer<'_> {
         set(Feature::EnemyDistance, enemy_after.min(20.0) / 10.0);
         set(
             Feature::HqDistanceChange,
-            (MoveContext::at(&context.hq_distance, cell)
-                - MoveContext::at(&context.hq_distance, origin_cell))
+            (MoveContext::at(&context.hq_distance.values, cell)
+                - MoveContext::at(&context.hq_distance.values, origin_cell))
                 / 10.0,
         );
         if profile.can_capture {
             set(
                 Feature::PropertyDistanceChange,
-                (MoveContext::at(&context.property_distance, cell)
-                    - MoveContext::at(&context.property_distance, origin_cell))
+                (MoveContext::at(&context.property_distance.values, cell)
+                    - MoveContext::at(&context.property_distance.values, origin_cell))
                     / 10.0,
             );
         }
@@ -1013,8 +1041,8 @@ mod tests {
                     .get(),
             )
         };
-        assert_eq!(viewer.hq_distance[cell(hq)], 0);
-        assert_eq!(viewer.property_distance[cell(city)], 0);
+        assert_eq!(viewer.hq_distance.values[cell(hq)], 0);
+        assert_eq!(viewer.property_distance.values[cell(city)], 0);
 
         // The reply reads no tile in fog.
         assert!(
@@ -1027,8 +1055,8 @@ mod tests {
                 .iter()
                 .all(|position| !fogged(&state, *position))
         );
-        assert_ne!(reply.hq_distance[cell(hq)], 0);
-        assert_ne!(reply.property_distance[cell(city)], 0);
+        assert_ne!(reply.hq_distance.values[cell(hq)], 0);
+        assert_ne!(reply.property_distance.values[cell(city)], 0);
 
         // The rule adds only tiles in fog: the tiles in sight are the same.
         let visible = |list: &[Pos]| -> Vec<Pos> {
@@ -1063,16 +1091,20 @@ mod tests {
     #[test]
     fn the_distance_field_is_the_capped_distance_to_the_nearest_target() {
         type Grid = (usize, usize, &'static [(u8, u8)]);
-        let grids: [Grid; 4] = [
+        // Each grid follows the one before it in one field, so a field that
+        // is kept too long shows: some differ only in size or in targets.
+        let grids: [Grid; 6] = [
             (1, 1, &[]),
             (7, 3, &[(0, 0)]),
+            (3, 7, &[(0, 0)]),
+            (3, 7, &[(2, 5)]),
             (22, 18, &[(3, 4), (20, 1), (11, 17)]),
             (60, 50, &[(0, 0)]),
         ];
-        let mut field = Vec::new();
+        let mut field = DistanceField::new();
         for (width, height, targets) in grids {
             let targets: Vec<Pos> = targets.iter().map(|(x, y)| Pos::new(*x, *y)).collect();
-            distance_field(&targets, width, height, &mut field);
+            field.build(&targets, width, height);
             for y in 0..height {
                 for x in 0..width {
                     let here = Pos::new(x as u8, y as u8);
@@ -1082,7 +1114,7 @@ mod tests {
                         .min()
                         .map_or(FAR, |distance| distance.min(u64::from(FAR)) as u8);
                     assert_eq!(
-                        field[y * width + x],
+                        field.values[y * width + x],
                         expected,
                         "{width}x{height} at {x},{y}"
                     );

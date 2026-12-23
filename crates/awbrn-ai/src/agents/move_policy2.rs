@@ -636,10 +636,10 @@ pub(super) fn unit_row(
     let mut best = f64::NEG_INFINITY;
     let mut best_index = None;
     let mut stay_index = None;
-    let mut high = [f32::NEG_INFINITY; MOVE_FEATURE_COUNT];
+    let mut high = [f64::NEG_INFINITY; MOVE_FEATURE_COUNT];
     for (index, ((order, features), total)) in orders.iter().zip(moves).zip(totals).enumerate() {
         for (slot, value) in high.iter_mut().zip(features.iter()) {
-            *slot = slot.max(*value as f32);
+            *slot = if *value > *slot { *value } else { *slot };
         }
         if *total > best {
             best = *total;
@@ -651,7 +651,9 @@ pub(super) fn unit_row(
     }
     row[5] = best as f32;
     row[6] = orders.len() as f32;
-    row[base..base + MOVE_FEATURE_COUNT].copy_from_slice(&high);
+    for (slot, value) in row[base..base + MOVE_FEATURE_COUNT].iter_mut().zip(high) {
+        *slot = value as f32;
+    }
     if let Some(index) = best_index {
         for (slot, value) in row[base + MOVE_FEATURE_COUNT..base + 2 * MOVE_FEATURE_COUNT]
             .iter_mut()

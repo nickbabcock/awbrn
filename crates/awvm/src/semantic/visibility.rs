@@ -456,6 +456,9 @@ impl<'a> AwbwView<'a> {
         let mut level = VisionLevel::None;
         for sighting in self.sightings() {
             level = level.max(sighting_level(sighting, target_terrain, position));
+            if level == VisionLevel::Full {
+                break;
+            }
         }
         level
     }

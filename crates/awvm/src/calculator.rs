@@ -305,10 +305,14 @@ fn score(
         .index_of(attacker_id)
         .ok_or_else(|| CalculatorError::Layout("the attacker was not placed".into()))?;
     let origin = attacker_position(request);
+    let player = PlayerId::from(ATTACKING_PLAYER);
+    let view = transition::attack_view(&state, &player)
+        .map_err(|error| CalculatorError::Layout(error.to_string()))?;
     let forecast = transition::forecast_unit_attack(
         &state,
+        &view,
         &Holdings::tally(&state),
-        &PlayerId::from(ATTACKING_PLAYER),
+        &player,
         attacker_index,
         origin,
         defender_id,
@@ -876,11 +880,14 @@ mod tests {
                     let target = request.defending_units[0];
                     let (state, attacker, defender) = lay_out(&request, target).expect("laid out");
                     let holdings = Holdings::tally(&state);
+                    let player = PlayerId::from(ATTACKING_PLAYER);
+                    let view = transition::attack_view(&state, &player).expect("a view");
                     let forecast = |attacker_hp, target_hp| {
                         transition::forecast_unit_attack(
                             &state,
+                            &view,
                             &holdings,
-                            &PlayerId::from(ATTACKING_PLAYER),
+                            &player,
                             state.units.index_of(attacker).expect("placed"),
                             attacker_position(&request),
                             defender,

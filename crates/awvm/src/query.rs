@@ -2338,8 +2338,10 @@ pub(crate) fn recipient_may_command(observation: &Observation) -> bool {
 
 /// One target's forecast, dispatched on what is standing there. `known_hp`
 /// says what the reader knows of each fighter's health.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_at(
     state: &State,
+    view: &AwbwView<'_>,
     holdings: &Holdings<'_>,
     player: &PlayerId,
     index: usize,
@@ -2353,6 +2355,7 @@ pub(crate) fn forecast_at(
     match occupant {
         Some(defender) => forecast_unit_attack(
             state,
+            view,
             holdings,
             player,
             index,
@@ -2362,9 +2365,17 @@ pub(crate) fn forecast_at(
             known_hp(defender),
         )
         .ok(),
-        None => forecast_tile_attack(state, holdings, player, &state.units[index], from, target)
-            .ok()
-            .flatten(),
+        None => forecast_tile_attack(
+            state,
+            view,
+            holdings,
+            player,
+            &state.units[index],
+            from,
+            target,
+        )
+        .ok()
+        .flatten(),
     }
 }
 

@@ -2552,6 +2552,33 @@ mod tests {
         );
     }
 
+    /// Red, the active player, sees its own unit in the wood. Blue does not.
+    #[test]
+    fn a_forecast_for_the_other_team_reads_what_that_team_sees() {
+        let mut state = direct_combat_state(3);
+        state.board.tile_mut(Pos::new(0, 0)).terrain = TerrainId::Wood;
+        let mut attacker = state.units[0];
+        attacker.id = UnitId::new(1);
+        attacker.owner = state
+            .player_index(&PlayerId::from("blue"))
+            .expect("blue is on the roster");
+        attacker.location = Location::Board {
+            position: Pos::new(2, 0),
+        };
+        state.units.push(attacker);
+        for fog in [false, true] {
+            state.settings.fog = fog;
+            let session = crate::session::Session::new(state.clone());
+            let cell = |x| state.board.dimensions().cell_index(Pos::new(x, 0)).unwrap();
+            let forecast = session.legal().forecast(
+                session.index_of(UnitId::new(1)).unwrap(),
+                cell(1),
+                cell(0),
+            );
+            assert_eq!(forecast.is_none(), fog);
+        }
+    }
+
     #[test]
     fn capture_does_not_require_precommand_property_visibility() {
         let mut state = direct_combat_state(4);

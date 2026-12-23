@@ -1641,8 +1641,16 @@ impl<'a> Legal<'a> {
         let index = usize::from(unit.get());
         let subject = state.units.at(index)?;
         let player = state.try_player_id(subject.owner)?;
+        let other_view;
+        let view = if state.player(turn.seat()).team == state.player(subject.owner).team {
+            turn.maps().view()
+        } else {
+            other_view = crate::transition::attack_view(state, player).ok()?;
+            &other_view
+        };
         query::forecast_at(
             state,
+            view,
             turn.maps().holdings(),
             player,
             index,
@@ -1783,18 +1791,19 @@ impl<'a> Legal<'a> {
         let dimensions = state.board.dimensions();
         let mut rows = std::mem::take(&mut self.session.routes.borrow_mut().production);
         let mut production = [None; ruleset::Terrain::COUNT];
-        for position in dimensions.positions() {
-            let tile = state.board.tile(position);
-            if !tile.owner.is_owned_by(seat)
-                || !*production[tile.terrain.index()].get_or_insert_with(|| {
-                    ruleset::Domain::ALL.iter().any(|domain| {
-                        crate::commander::production_site(state, seat, tile.terrain, *domain)
-                    })
+        for (position, tile) in state
+            .board
+            .iter()
+            .filter(|(_, tile)| tile.owner.is_owned_by(seat))
+        {
+            if !*production[tile.terrain.index()].get_or_insert_with(|| {
+                ruleset::Domain::ALL.iter().any(|domain| {
+                    crate::commander::production_site(state, seat, tile.terrain, *domain)
                 })
-                || state
-                    .units
-                    .iter()
-                    .any(|unit| unit.location == (Location::Board { position }))
+            }) || state
+                .units
+                .iter()
+                .any(|unit| unit.location == (Location::Board { position }))
             {
                 continue;
             }
