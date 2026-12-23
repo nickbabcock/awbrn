@@ -1,7 +1,4 @@
-use serde::{
-    Deserialize, Deserializer, Serialize, de,
-    de::value::{BorrowedStrDeserializer, StrDeserializer, StringDeserializer},
-};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use std::marker::PhantomData;
 
 pub fn values_only<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
@@ -65,116 +62,29 @@ pub fn bool_ynstr<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    struct BoolVisitor;
-
-    impl<'de> de::Visitor<'de> for BoolVisitor {
-        type Value = bool;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("a string representing a boolean value ('Y' or 'N')")
-        }
-
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_bytes(v.as_bytes())
-        }
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v.as_str())
-        }
-
-        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v)
-        }
-
-        fn visit_borrowed_bytes<E>(self, v: &'de [u8]) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_bytes(v)
-        }
-
-        fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            match v {
-                b"Y" => Ok(true),
-                b"N" => Ok(false),
-                _ => Err(E::custom(format!(
-                    "Invalid boolean value: {}",
-                    String::from_utf8_lossy(v)
-                ))),
-            }
-        }
+    #[derive(Deserialize)]
+    enum Flag {
+        Y,
+        N,
     }
 
-    deserializer.deserialize_str(BoolVisitor)
+    Ok(matches!(Flag::deserialize(deserializer)?, Flag::Y))
 }
 
+/// Decode a unit's dive flag: `D` for dived, `R` for risen, or `Y`/`N`.
 pub fn deserialize_sub_dive<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
     D: Deserializer<'de>,
 {
-    struct BoolVisitor;
-
-    impl<'de> de::Visitor<'de> for BoolVisitor {
-        type Value = bool;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("a string representing a sub dive")
-        }
-
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_bytes(v.as_bytes())
-        }
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v.as_str())
-        }
-
-        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v)
-        }
-
-        fn visit_borrowed_bytes<E>(self, v: &'de [u8]) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_bytes(v)
-        }
-
-        fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            match v {
-                b"D" | b"Y" => Ok(true),
-                b"N" | b"R" => Ok(false),
-                _ => Err(E::custom(format!(
-                    "Invalid boolean value: {}",
-                    String::from_utf8_lossy(v)
-                ))),
-            }
-        }
+    #[derive(Deserialize)]
+    enum SubDive {
+        #[serde(alias = "Y")]
+        D,
+        #[serde(alias = "N")]
+        R,
     }
 
-    deserializer.deserialize_str(BoolVisitor)
+    Ok(matches!(SubDive::deserialize(deserializer)?, SubDive::D))
 }
 
 /// Helper trait for implementing special value deserializers
@@ -321,66 +231,18 @@ where
             if S::is_special(v) {
                 Ok(S::create_special())
             } else {
-                T::deserialize(StrDeserializer::new(v)).map(S::create_visible)
+                T::deserialize(de::value::StrDeserializer::new(v)).map(S::create_visible)
             }
         }
 
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            if S::is_special(&v) {
-                Ok(S::create_special())
-            } else {
-                T::deserialize(StringDeserializer::new(v)).map(S::create_visible)
-            }
-        }
-
-        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            if S::is_special(v) {
-                Ok(S::create_special())
-            } else {
-                T::deserialize(BorrowedStrDeserializer::new(v)).map(S::create_visible)
-            }
-        }
-
-        // For all non-string types, just deserialize directly to visible variant
+        // Every other type is a visible value. serde widens the smaller numbers to
+        // the ones here.
         fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E>
         where
             E: de::Error,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::BoolDeserializer::new(v),
-            )?))
-        }
-
-        fn visit_i8<E>(self, v: i8) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::I8Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_i16<E>(self, v: i16) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::I16Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::I32Deserializer::new(v),
+                de::value::BoolDeserializer::new(v),
             )?))
         }
 
@@ -389,34 +251,7 @@ where
             E: de::Error,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::I64Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_u8<E>(self, v: u8) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::U8Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_u16<E>(self, v: u16) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::U16Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::U32Deserializer::new(v),
+                de::value::I64Deserializer::new(v),
             )?))
         }
 
@@ -425,16 +260,7 @@ where
             E: de::Error,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::U64Deserializer::new(v),
-            )?))
-        }
-
-        fn visit_f32<E>(self, v: f32) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Ok(S::create_visible(T::deserialize(
-                serde::de::value::F32Deserializer::new(v),
+                de::value::U64Deserializer::new(v),
             )?))
         }
 
@@ -443,7 +269,7 @@ where
             E: de::Error,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::F64Deserializer::new(v),
+                de::value::F64Deserializer::new(v),
             )?))
         }
 
@@ -452,7 +278,7 @@ where
             A: de::SeqAccess<'de>,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::SeqAccessDeserializer::new(seq),
+                de::value::SeqAccessDeserializer::new(seq),
             )?))
         }
 
@@ -461,7 +287,7 @@ where
             A: de::MapAccess<'de>,
         {
             Ok(S::create_visible(T::deserialize(
-                serde::de::value::MapAccessDeserializer::new(map),
+                de::value::MapAccessDeserializer::new(map),
             )?))
         }
     }
