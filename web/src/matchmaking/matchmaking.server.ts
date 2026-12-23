@@ -19,6 +19,7 @@ import { defaultMatchClock } from "#/matches/schemas.ts";
 import type { RankedPool } from "#/matches/schemas.ts";
 import type { RankedConfirmationRequest } from "#/matches/schemas.ts";
 import { finalizeStartingMatchIfNeeded } from "#/matches/matches.server.ts";
+import { logFailure } from "#/server_log.ts";
 import { nanoid } from "#/vendor/nanoid.ts";
 import { resultError, UserFacingError } from "#/user_facing_error.ts";
 import {
@@ -275,7 +276,7 @@ export async function updateRankedConfirmation(
       await getMatchmakerStub(env.MATCHMAKERS, participant.pool)
         .kick(participant.pool)
         .catch((error: unknown) => {
-          console.error("Failed to wake the ranked matchmaker after a decline:", error);
+          logFailure("matchmaking.wake_failed", { matchId }, error);
         });
     }
   }
