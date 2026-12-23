@@ -240,5 +240,7 @@ export interface ModerationMatchPlayers {
   phase: string;
   startedAt: string | null;
   completedAt: string | null;
+  /** Set when the match does not count. */
+  void: { publicReason: string; voidedAt: string } | null;
   players: ModerationPlayer[];
 }
