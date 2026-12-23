@@ -24,6 +24,8 @@
 //!    - With [`PlannerConfig::march`], a capture that wins at once is played
 //!      first, and a plan over many turns prepares a decisive capture with a
 //!      commander power ([`march`]).
+//!    - With [`PlannerConfig::silos`], silo plans fire a missile silo or walk
+//!      to one ([`silo`]).
 //! 3. Each complete turn gets a score: the position value from
 //!    [`crate::eval`] at the start of the enemy turn, less a fast estimate of
 //!    the enemy reply ([`reply`]). The best plans are then played against a
@@ -46,6 +48,7 @@ mod ferry;
 mod march;
 mod position;
 mod reply;
+mod silo;
 
 use std::sync::Arc;
 
@@ -261,6 +264,10 @@ pub struct PlannerConfig {
     /// moves before our next turn. Two live seats play as without it.
     #[serde(skip_serializing_if = "is_false")]
     pub rounds: bool,
+    /// Whether plans fire missile silos and walk to them, and rollout turns
+    /// of both sides fire them ([`silo`]).
+    #[serde(skip_serializing_if = "is_false")]
+    pub silos: bool,
 }
 
 /// A check of the best lines that plays more turns after each line.
@@ -396,6 +403,7 @@ impl PlannerConfig {
         run: false,
         rollout: None,
         rounds: false,
+        silos: false,
     };
 
     /// planner-v8 with the move model fitted to human unit orders at
@@ -429,6 +437,7 @@ impl PlannerConfig {
     /// - The rollout check of three turns ([`RolloutConfig::THREE_TURNS`]) in
     ///   place of the Hard reply check.
     /// - The fog memory with two seats ([`PlannerConfig::fog_memory`]).
+    /// - Missile silos ([`PlannerConfig::silos`]).
     /// - The work thresholds [`TURN_WORK_V9`] and [`DUEL_TURN_WORK_V9`].
     ///
     /// Use a node budget of 256. The rollouts do not spend it, and a turn
@@ -445,6 +454,7 @@ impl PlannerConfig {
         run: true,
         rollout: Some(RolloutConfig::THREE_TURNS),
         fog_memory: true,
+        silos: true,
         ..Self::V8
     };
 
@@ -523,6 +533,8 @@ pub enum Generator {
     March,
     /// A play that contests a decisive capture ([`contest::plays`]).
     Contest,
+    /// A silo strike or a move toward a silo ([`silo`]).
+    Silo,
 }
 
 /// Counters for one agent over a match.
@@ -554,6 +566,9 @@ pub struct PlannerStats {
     /// Plans where a contest plan of [`contest::plays`] won.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub chose_contest: u64,
+    /// Plans where a silo plan of [`silo`] won.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub chose_silo: u64,
     /// Plans in which the march plan of [`march::prepare`] was live.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub march_live: u64,
@@ -601,6 +616,7 @@ impl PlannerStats {
             chose_power,
             chose_march,
             chose_contest,
+            chose_silo,
             march_live,
             swing_live,
             swing_fired,
@@ -624,6 +640,7 @@ impl PlannerStats {
         self.chose_power += chose_power;
         self.chose_march += chose_march;
         self.chose_contest += chose_contest;
+        self.chose_silo += chose_silo;
         self.march_live += march_live;
         self.swing_live += swing_live;
         self.swing_fired += swing_fired;
@@ -938,6 +955,7 @@ impl PlannerAgent {
             Generator::Power => self.stats.chose_power += 1,
             Generator::March => self.stats.chose_march += 1,
             Generator::Contest => self.stats.chose_contest += 1,
+            Generator::Silo => self.stats.chose_silo += 1,
         }
         self.plan = line.plays;
         self.positions = positions;
@@ -1274,6 +1292,14 @@ impl TurnPlanner<'_> {
             })
             .flatten()
             .copied();
+        if self.config.silos {
+            alternatives.extend(
+                silo::launches(&session, self.seat)
+                    .into_iter()
+                    .chain(silo::approaches(&session, self.seat))
+                    .map(|play| (Generator::Silo, vec![play], true, false)),
+            );
+        }
         if !self.out_of_work() && self.config.kill_plans > 0 {
             let options = combat::attack_options(&session);
             let kills = combat::kills(&options);
@@ -1926,11 +1952,11 @@ impl TurnPlanner<'_> {
     ///
     /// This mirrors the opening plays of [`TurnPlanner::plan`] for that seat:
     /// a capture that wins at once when one exists; otherwise, on a swing
-    /// turn, the power and its captures; then the ferry plays and the moves
-    /// of the march plan that steer capturers. The march plan of the own seat
-    /// reads the meter rate of the planning seat. The enemy has no measured
-    /// rate, so its plan and its swing rule act only when its meter can pay
-    /// for the decisive power now.
+    /// turn, the power and its captures; then the ferry plays, a silo
+    /// strike, and the moves of the march plan that steer capturers. The march
+    /// plan of the own seat reads the meter rate of the planning seat. The
+    /// enemy has no measured rate, so its plan and its swing rule act only
+    /// when its meter can pay for the decisive power now.
     fn rollout_opening(
         &mut self,
         session: &mut Session,
@@ -1950,6 +1976,9 @@ impl TurnPlanner<'_> {
         } else {
             Vec::new()
         };
+        if self.config.silos {
+            opening.extend(silo::launches(session, seat).into_iter().take(1));
+        }
         if !self.config.march {
             return (opening, None);
         }

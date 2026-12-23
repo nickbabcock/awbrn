@@ -668,7 +668,7 @@ fn the_configuration_fingerprints_do_not_change() {
     for (config, expected) in [
         (PlannerConfig::V8, "ff3deaf45512f30d"),
         (PlannerConfig::V8_MOVE, "117159637016f2c4"),
-        (PlannerConfig::V9, "7a158807c7ac0fdd"),
+        (PlannerConfig::V9, "31d3a484967ed397"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -822,7 +822,7 @@ fn a_planner_v8_game_is_legal_and_repeatable() {
 
 /// A plain board with no units and no properties, without fog, and the
 /// active seat and its enemy.
-fn empty_board(seed: u64) -> (State, PlayerIdx, PlayerIdx) {
+pub(super) fn empty_board(seed: u64) -> (State, PlayerIdx, PlayerIdx) {
     use awvm::ruleset::Terrain;
     use awvm::semantic::TileOwner;
     let mut state = arena(false, seed);
@@ -844,7 +844,7 @@ fn empty_board(seed: u64) -> (State, PlayerIdx, PlayerIdx) {
     (state, ours, theirs)
 }
 
-fn board_unit(
+pub(super) fn board_unit(
     id: u32,
     kind: awvm::ruleset::UnitKind,
     owner: PlayerIdx,
@@ -1365,7 +1365,7 @@ fn the_capture_bonus_does_not_change_a_commander_without_one() {
 
 /// A turn planner for `config` with no work limit, for probes of one
 /// position.
-fn probe_planner<'a>(
+pub(super) fn probe_planner<'a>(
     config: &'a PlannerConfig,
     evaluator: &'a mut Evaluator,
     replay: Option<&'a mut ReplayReader>,
@@ -1714,7 +1714,7 @@ fn charge_power(state: &mut State, seat: PlayerIdx, level: awvm::commander::Powe
 }
 
 /// Play the turn of the active seat with `agent`, and return the plays.
-fn play_turn(agent: &mut PlannerAgent, session: &mut Session) -> Vec<Play> {
+pub(super) fn play_turn(agent: &mut PlannerAgent, session: &mut Session) -> Vec<Play> {
     let side = session.state().turn.active_player.clone();
     let mut plays = Vec::new();
     for _ in 0..64 {
@@ -3770,7 +3770,7 @@ fn a_decisive_lab_capture_is_worth_a_headquarters() {
 /// model, the contest switches with the two greedy switches, and the
 /// rollout check of three turns: the configuration that the tests above
 /// play as `move2_combo(true)`, under its own names, with its work
-/// thresholds and the fog memory.
+/// thresholds, the fog memory and the missile silos.
 #[test]
 fn planner_v9_adds_only_its_parts() {
     let v9 = PlannerConfig::V9;
@@ -3781,6 +3781,7 @@ fn planner_v9_adds_only_its_parts() {
             turn_work: combo.turn_work,
             duel_turn_work: combo.duel_turn_work,
             fog_memory: combo.fog_memory,
+            silos: combo.silos,
             baseline: crate::baseline::BaselineConfig {
                 identifier: combo.baseline.identifier,
                 ..v9.baseline

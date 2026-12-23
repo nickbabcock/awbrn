@@ -75,6 +75,7 @@ const REPLY: PlannerConfig = PlannerConfig {
     run: false,
     rollout: None,
     rounds: false,
+    silos: false,
 };
 
 /// Luck at the middle of each range. Weather stays clear.

@@ -258,6 +258,15 @@ no command was invalid:
 These runs, and those of `planner-v8-move` against `planner-v8`, had no work
 threshold, so their plans set `"turn_work": 0`.
 
+`planner-v9` also fires missile silos and walks units to them
+(`planner/silo.rs`). Set `"silos": false` to turn that off, as the plans of the
+runs above do. They came before it, on maps with no loaded silo, where it does
+not change the commands. Only two checked-in maps have loaded silos, 36927 and
+178597, and no Global League map does. On those two, `planner-v9` with silos
+scored +0.292 ± 0.176 against `planner-v9` without them (24 pairs, no fog). On 12
+other maps with spent silos loaded again, it scored +0.583 ± 0.153 without
+fog and +0.385 ± 0.138 in fog (48 pairs each).
+
 A decision takes several times as long as one of `planner-v8-move`;
 `planner_timing <manifest> <pairs> hard` measures it.
 
