@@ -164,6 +164,13 @@ fn a_seat_command_written_any_other_way_is_refused() {
     for malformed in [
         json!({"type": "fly"}),
         json!({"type": "deleteUnit"}),
+        // A transport moves, then unloads as an order of its own.
+        json!({
+            "type": "moveUnit",
+            "unit_id": 1,
+            "path": [{"x": 0, "y": 0}],
+            "action": {"type": "unload", "cargo_id": 2, "position": {"x": 1, "y": 0}},
+        }),
         json!({"type": "moveUnit", "unit_id": 1, "path": [{"x": 300, "y": 0}]}),
     ] {
         assert!(

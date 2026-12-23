@@ -167,7 +167,10 @@ export interface ReviewFailedMessage {
   type: "reviewFailed";
   request: ReviewOutlineRequest["type"] | ReviewSeekRequest["type"];
   reason: ReviewFailureReason;
-  /** What failed, for a log. Never shown as it is. */
+  /**
+   * The code of what failed, for a log. Never the engine's message, which
+   * reads the authority's whole position, fog and all.
+   */
   detail?: string;
   /**
    * The seek this refuses ({@link ReviewSeekRequest.seek}), where the

@@ -200,27 +200,19 @@ impl PlannerBoard {
 }
 
 /// The result of `order` from the active army on `state`, with each luck value
-/// at `luck`, and the events of each AWVM command in the order.
+/// at `luck`, and the events of the order.
 fn ordered(
     state: &State,
     order: &GameCommand,
     luck: PlannerLuck,
 ) -> Result<(State, Vec<Event>), EditRefused> {
-    let commands = awbrn_game::awvm_commands(state.turn.active_player.clone(), order, state)
+    let command = awbrn_game::awvm_command(state.turn.active_player.clone(), order, state)
         .map_err(|error| EditRefused::InvalidOrder(error.to_string()))?;
-    let mut next = state.clone();
-    let mut events = Vec::new();
-    for command in commands {
-        match awvm::transition::execute_with(&next, command, &mut { luck }) {
-            Ok(ExecuteOutcome::Accepted(execution)) => {
-                next = execution.state;
-                events.extend(execution.events);
-            }
-            Ok(ExecuteOutcome::Rejected(violation)) => return Err(EditRefused::Refused(violation)),
-            Err(error) => return Err(EditRefused::InvalidState(error.to_string())),
-        }
+    match awvm::transition::execute_with(state, command, &mut { luck }) {
+        Ok(ExecuteOutcome::Accepted(execution)) => Ok((execution.state, execution.events)),
+        Ok(ExecuteOutcome::Rejected(violation)) => Err(EditRefused::Refused(violation)),
+        Err(error) => Err(EditRefused::InvalidState(error.to_string())),
     }
-    Ok((next, events))
 }
 
 /// `state` with the visible HP of `unit` set to `hp`.

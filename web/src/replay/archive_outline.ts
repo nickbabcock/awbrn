@@ -206,8 +206,8 @@ function awbrnSummary(action: AwbrnAction, coId: number | null, board: AwbrnBoar
       const there = board.kindAt(end);
       const isBoarding = order.type === "load" || order.type === "join";
       const kind = board.move(readTile(path[0]), end, !isBoarding)?.kind ?? null;
-      // An attack or a missile is placed where it lands; cargo, where it is put down.
-      const aimed = readTile(order.target) ?? readTile(order.position);
+      // An attack or a missile is placed where it lands.
+      const aimed = readTile(order.target);
       switch (order.type) {
         case "capture": {
           if (end === null) {
@@ -234,9 +234,6 @@ function awbrnSummary(action: AwbrnAction, coId: number | null, board: AwbrnBoar
         case "join":
           board.doubt(end, kind);
           return { kind: "joined", unit: kind, into: there, tile: end };
-        case "unload":
-          board.doubt(aimed);
-          return { kind: "unloaded", unit: kind, cargo: null, tile: aimed ?? end };
         case "explode":
           board.doubtAll();
           return { kind: "exploded", unit: kind, tile: aimed ?? end };

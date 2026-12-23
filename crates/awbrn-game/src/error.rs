@@ -25,6 +25,31 @@ pub enum CommandError {
     GameOver,
 }
 
+impl CommandError {
+    /// What the seat that sent the refused command is told.
+    ///
+    /// The `Display` text is for the host's own log: a refused path or action
+    /// carries AWVM's whole violation, and a violation is read off the
+    /// authority's state, which holds everything fog hides. AWVM takes care
+    /// that a violation discloses nothing the player could not see, but the
+    /// text a client is sent should not rest on every rule getting that right,
+    /// so a refused path or action is told by its kind alone. The rest name
+    /// only the unit the seat itself named, and its own funds and power.
+    pub fn seat_message(&self) -> String {
+        match self {
+            Self::InvalidPath { .. } => "invalid path".to_owned(),
+            Self::InvalidAction { .. } => "invalid action".to_owned(),
+            Self::NotYourTurn
+            | Self::InvalidUnit(_)
+            | Self::UnitAlreadyActed(_)
+            | Self::InsufficientFunds { .. }
+            | Self::InsufficientPower { .. }
+            | Self::InvalidBuildLocation
+            | Self::GameOver => self.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

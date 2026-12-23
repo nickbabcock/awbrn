@@ -84,11 +84,10 @@ impl std::error::Error for UnmappedCommand {}
 
 /// The wire command one AWVM command is, read against the position it acts on.
 ///
-/// The inverse of the expansion the authority does when it accepts a wire
-/// command. It exists for a seat that decides in AWVM's own vocabulary — an AI
-/// — and has to leave the same record in the log a person's seat leaves, so a
-/// match with an AI in it replays through the one path every match replays
-/// through.
+/// The inverse of how the authority reads a wire command it accepts. It exists
+/// for a seat that decides in AWVM's own vocabulary — an AI — and has to leave
+/// the same record in the log a person's seat leaves, so a match with an AI in
+/// it replays through the one path every match replays through.
 ///
 /// `state` is the position the command was chosen against, which is where an
 /// attack on a unit reads back as the tile that unit stands on. A command that
@@ -151,10 +150,11 @@ pub fn game_command(command: &Command, state: &State) -> Result<GameCommand, Unm
         Command::MoveAttack {
             unit, path, target, ..
         } => {
-            // The wire names the tile fired on. The authority reads the unit
-            // standing there back out of it, so a target that has since left
-            // the board spells as the tile it occupied, which is the same
-            // command the authority would have built from that tile.
+            // The wire names the tile fired on. The authority reads back out
+            // of it the unit standing there that the firing seat can see, so a
+            // target that has since left the board spells as the tile it
+            // occupied, which is the same command the authority would have
+            // built from that tile.
             let position = match target {
                 AttackTarget::Tile { position } => *position,
                 AttackTarget::Unit { unit } => match state.units.get(*unit).map(|u| &u.location) {
@@ -278,23 +278,6 @@ mod tests {
             command,
             GameCommand::DeleteUnit {
                 unit_id: ServerUnitId(9)
-            }
-        );
-    }
-
-    #[test]
-    fn deserialize_legacy_move_with_unload() {
-        let json = r#"{"type":"moveUnit","unit_id":4,"path":[{"x":1,"y":2}],"action":{"type":"unload","cargo_id":7,"position":{"x":2,"y":2}}}"#;
-        let command: GameCommand = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            command,
-            GameCommand::MoveUnit {
-                unit_id: ServerUnitId(4),
-                path: vec![Tile::new(1, 2)],
-                action: Some(PostMoveAction::Unload {
-                    cargo_id: 7,
-                    position: Tile::new(2, 2),
-                }),
             }
         );
     }
