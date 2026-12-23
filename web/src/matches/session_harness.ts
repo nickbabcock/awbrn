@@ -142,12 +142,14 @@ export function harness({
   isTaken = true,
   isFogged = false,
   ports = {},
+  seekGapMs = 0,
 }: {
   /** Whether the engine takes each board as it is asked for. */
   isTaken?: boolean;
   isFogged?: boolean;
   /** The page's sinks in place of the recording ones. */
   ports?: Partial<SessionPorts>;
+  seekGapMs?: number;
 } = {}) {
   const sent: (PlayerCommand | ReviewRequest)[] = [];
   const calls: string[] = [];
@@ -238,10 +240,7 @@ export function harness({
     rejectPendingCommand: async () => void calls.push("reject"),
   };
   const key: MatchBoardKey = { matchId: "m" };
-  const session = new MatchSession(engine, key, {
-    players: [],
-    isFogged,
-  });
+  const session = new MatchSession(engine, key, { players: [], isFogged }, seekGapMs);
   const announce: Mock<SessionPorts["announce"]> = vi.fn();
   /** What the session said of each reading, in order. */
   const sayings: ReviewSaying[] = [];

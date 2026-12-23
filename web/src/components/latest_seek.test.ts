@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { LatestSeek } from "./latest_seek";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LatestSeek, type LatestSeekOptions } from "./latest_seek";
 
 function host(isOpen = () => true) {
   const sent: (number | null)[] = [];
@@ -230,5 +230,100 @@ describe("seeks numbered for their answers", () => {
     expect(ids[1]).not.toBe(ids[0]);
     expect(seek.target(ids[0]!)).toBeUndefined();
     expect(seek.target(ids[1]!)).toBe(1);
+  });
+});
+
+describe("the least time between two seeks", () => {
+  const GAP = 100;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Let time pass on a page too busy to run its timers. */
+  const stall = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  function gapped(options: LatestSeekOptions<number | null> = {}) {
+    const sent: (number | null)[] = [];
+    const heard: boolean[] = [];
+    const seek = new LatestSeek<number | null>(
+      (target) => {
+        sent.push(target);
+        return true;
+      },
+      (inFlight) => heard.push(inFlight),
+      { window: 3, supersedes: (target) => target === null, minGapMs: GAP, ...options },
+    );
+    /** Ask, and be answered at once. */
+    const ask = (target: number) => {
+      seek.request(target);
+      if (seek.flying) seek.settle();
+    };
+    return { seek, sent, heard, ask };
+  }
+
+  it("holds back a drag answered at once, and sends the newest moment each time", () => {
+    const { sent, ask } = gapped();
+    for (let moment = 0; moment < 10; moment += 1) {
+      ask(moment);
+      vi.advanceTimersByTime(30);
+    }
+    vi.advanceTimersByTime(GAP);
+    expect(sent).toEqual([0, 3, 6, 9]);
+  });
+
+  it("counts a target waiting out the gap as in flight, so the keys stay busy", () => {
+    const { seek, heard, ask } = gapped();
+    ask(1);
+    seek.request(2);
+    expect(heard).toEqual([true, false, true]);
+    vi.advanceTimersByTime(GAP);
+    seek.settle();
+    expect(heard).toEqual([true, false, true, false]);
+  });
+
+  it("never holds back the way out, and drops what was waiting", () => {
+    const { seek, sent, heard, ask } = gapped();
+    ask(1);
+    seek.request(2);
+    seek.request(null);
+    seek.settle();
+    expect(heard.at(-1)).toBe(false);
+    vi.advanceTimersByTime(GAP);
+    expect(sent).toEqual([1, null]);
+  });
+
+  it("sends no older target after a newer one when the timer runs late", () => {
+    const { seek, sent, heard, ask } = gapped();
+    ask(10);
+    seek.request(11);
+    stall(GAP + 20);
+    ask(20);
+    expect(heard.at(-1)).toBe(false);
+    vi.advanceTimersByTime(GAP);
+    expect(sent).toEqual([10, 20]);
+  });
+
+  it("takes a step waiting out the gap into the one sent past it", () => {
+    const { seek, sent, ask } = gapped({ merge: (waiting, next) => waiting! + next! });
+    ask(1);
+    seek.request(2);
+    stall(GAP + 20);
+    seek.request(3);
+    expect(sent).toEqual([1, 5]);
+  });
+
+  it("sends nothing waiting once it has been reset", () => {
+    const { seek, sent, heard, ask } = gapped();
+    ask(1);
+    seek.request(2);
+    seek.reset();
+    expect(heard.at(-1)).toBe(false);
+    vi.advanceTimersByTime(GAP);
+    expect(sent).toEqual([1]);
   });
 });

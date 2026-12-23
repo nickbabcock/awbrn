@@ -90,9 +90,24 @@ describe("the worker entry", () => {
     expectSiteHeaders(response);
   });
 
+  it("refuses a socket asked for by a page of another site", async () => {
+    for (const path of ["/api/player/ws", "/api/matches/m000000000001/ws"]) {
+      const response = await worker.fetch(
+        new Request(`https://awbrn.example${path}`, {
+          headers: { Upgrade: "websocket", Origin: "https://evil.example" },
+        }),
+      );
+
+      expect(response.status, path).toBe(403);
+      expectSiteHeaders(response);
+    }
+  });
+
   it("gives a refused socket the site headers", async () => {
     const response = await worker.fetch(
-      new Request("https://awbrn.example/api/player/ws", { headers: { Upgrade: "websocket" } }),
+      new Request("https://awbrn.example/api/player/ws", {
+        headers: { Upgrade: "websocket", Origin: "https://awbrn.example" },
+      }),
     );
 
     expect(response.status).toBe(401);

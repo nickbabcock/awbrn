@@ -55,6 +55,13 @@ import { getPlayerStubFrom } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { logFailure } from "#/server_log.ts";
 import { matchDurableObjectName } from "./match_service.ts";
+import {
+  admitSocketMessage,
+  NamedBudgets,
+  SocketBudgets,
+  TokenBucket,
+  type MessageRate,
+} from "#/sockets/socket_limits.ts";
 
 interface WebSocketAttachment {
   userId: string;
@@ -124,6 +131,41 @@ const MAX_AI_TURNS_PER_WAKE = 16;
  * so a person who keeps opening more has their oldest closed.
  */
 const MAX_SOCKETS_PER_USER = 4;
+
+/** Fewer for a watcher, so it takes more accounts to fill a match's room for them. */
+const MAX_SOCKETS_PER_WATCHER = 2;
+
+/**
+ * The most sockets a match keeps for everyone watching, since each of them is
+ * sent every action. A seat is always let in.
+ */
+const MAX_WATCHER_SOCKETS = 100;
+
+/** In characters. An order or a question about the past is well under 1,024. */
+const MAX_MESSAGE_LENGTH = 16 * 1024;
+
+/**
+ * What one socket may send, counted before a message is read. Well over what
+ * the page sends (`SEEK_GAP_MS`), so a socket that sends more is closed.
+ */
+const SOCKET_MESSAGE_RATE: MessageRate = { burst: 80, perSecond: 40 };
+
+/**
+ * The questions about the past one person may ask, across all their sockets.
+ * Past it a question is refused as failed, and the socket stays open.
+ */
+const REVIEW_RATE: MessageRate = { burst: 60, perSecond: 30 };
+
+/**
+ * The moments of the past, and outlines, everyone watching may ask for between
+ * them. A moment can replay a few dozen actions, and the match answers one
+ * message at a time, so without a shared budget a crowd would hold up the
+ * players' orders. Three watchers dragging at once fit within it.
+ */
+const WATCHERS_SEEK_RATE: MessageRate = { burst: 90, perSecond: 30 };
+
+/** The same for runs of a seat's log, each of which can replay a few hundred actions. */
+const WATCHERS_SUMMARIES_RATE: MessageRate = { burst: 12, perSecond: 6 };
 
 /**
  * How long a match waits before playing a turn the server still owes.
@@ -237,6 +279,11 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private publishing: Promise<void> = Promise.resolve();
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
+  /** By user id. */
+  private readonly reviews = new NamedBudgets(REVIEW_RATE);
+  private readonly watchersSeeks = new TokenBucket(WATCHERS_SEEK_RATE, Date.now());
+  private readonly watchersSummaries = new TokenBucket(WATCHERS_SUMMARIES_RATE, Date.now());
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -296,7 +343,10 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       closeStale(ws);
       return;
     }
-    const { slotIndex } = deserializeAttachment(ws);
+    const now = Date.now();
+    const limits = { maxLength: MAX_MESSAGE_LENGTH, budgets: this.socketBudgets, now };
+    if (!admitSocketMessage(ws, message, limits)) return;
+    const { slotIndex, userId } = deserializeAttachment(ws);
     let command: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -311,6 +361,16 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     // question it was, never as a failed order: the page reads an untied
     // error as its own move refused, and undoes it.
     const question = parseReviewRequest(command);
+    if (question) {
+      // A person's own budget goes first, so one refused by it spends none of
+      // what the others watching share.
+      const shared =
+        question.type === "reviewSummaries" ? this.watchersSummaries : this.watchersSeeks;
+      if (!this.reviews.take(userId, now) || (slotIndex === null && !shared.take(now))) {
+        sendJson(ws, reviewRefusal(question, slotIndex, "failed", "the match is busy"));
+        return;
+      }
+    }
     const game = this.loadGame();
     if (game === null) {
       sendJson(
@@ -463,6 +523,15 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     const stale = staleUpgrade(this.buildId, request);
     if (stale !== null) return stale;
 
+    // Refused rather than accepted and closed: a page whose socket opens
+    // tries again a second later, and one refused waits longer each time.
+    if (ownedSlots.length === 0 && this.watcherSocketCount(setup, userId) >= MAX_WATCHER_SOCKETS) {
+      return new Response("The match has as many watchers as it can take", {
+        status: 503,
+        headers: { "Retry-After": "30" },
+      });
+    }
+
     const game = this.loadGame();
     if (game === null) {
       return new Response("Match not initialized", { status: 503 });
@@ -516,28 +585,54 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
     if (clock) {
       sendJson(server, matchClockMessage(clock));
     }
-    this.closeExcessSockets(userId, server);
+    this.closeExcessSockets(
+      userId,
+      server,
+      ownedSlots.length === 0 ? MAX_SOCKETS_PER_WATCHER : MAX_SOCKETS_PER_USER,
+    );
     return new Response(null, { status: 101, webSocket: client });
   }
 
   /**
-   * Close a person's oldest sockets on the match beyond
-   * {@link MAX_SOCKETS_PER_USER}, keeping `newest`, the one they just opened.
+   * Close a person's oldest sockets on the match beyond `limit`, keeping
+   * `newest`, the one they just opened.
    */
-  private closeExcessSockets(userId: string, newest: WebSocket): void {
+  private closeExcessSockets(
+    userId: string,
+    newest: WebSocket,
+    limit: number = MAX_SOCKETS_PER_USER,
+  ): void {
     const older = this.ctx
       .getWebSockets()
       .filter((ws) => ws !== newest)
       .map((ws) => ({ ws, attachment: deserializeAttachment(ws) }))
       .filter(({ attachment }) => attachment.userId === userId)
       .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
-    for (const { ws } of older.slice(0, Math.max(0, older.length - (MAX_SOCKETS_PER_USER - 1)))) {
+    for (const { ws } of older.slice(0, Math.max(0, older.length - (limit - 1)))) {
       try {
         ws.close(MATCH_SOCKET_SUPERSEDED, "opened in too many places");
       } catch {
         // Already closed.
       }
     }
+  }
+
+  /**
+   * How many watchers' sockets stay open beside one more that `opener` opens.
+   * Those of their own it would replace are not counted, so a watcher reloading
+   * a full match takes their own place back.
+   */
+  private watcherSocketCount(setup: MatchSetup, opener: string): number {
+    const seated = new Set(setup.players.map((player) => player.userId));
+    let others = 0;
+    let own = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const { userId } = deserializeAttachment(ws);
+      if (seated.has(userId)) continue;
+      if (userId === opener) own += 1;
+      else others += 1;
+    }
+    return others + Math.min(own, MAX_SOCKETS_PER_WATCHER - 1);
   }
 
   /**
