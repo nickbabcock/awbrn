@@ -1,4 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { BUILD_ID } from "#/build_id.ts";
 import { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import { AwbwGatewayDurableObject } from "#/awbw/awbw_gateway.ts";
 import { MatchmakerDurableObject } from "#/matchmaking/matchmaker_durable_object.ts";
@@ -27,6 +28,14 @@ const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
 
 const routes = createServerEntry({
   async fetch(request) {
+    // Answered first: an uptime check needs no session, seeding or router.
+    if (new URL(request.url).pathname === "/api/health") {
+      return Response.json(
+        { status: "ok", build: BUILD_ID },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     // A local database starts with no maps and nobody to be, so development
     // fills the catalog and the cast before it answers. The branch is dropped
     // from a production build.

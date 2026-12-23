@@ -42,6 +42,24 @@
   "assets": {
     "binding": "ASSETS",
   },
+  // Unsampled, since sampling drops errors too. Query strings can carry invite
+  // slugs and auth tokens. Traces stay off: a fetch span records the full URL,
+  // and a push endpoint's path is a secret.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    // Alerts are automations on these, set up in the dashboard.
+    "issues": {
+      "enabled": true,
+    },
+    "logs": {
+      "invocation_logs": true,
+    },
+    "traces": {
+      "enabled": false,
+    },
+  },
   "durable_objects": {
     "bindings": [
       {

@@ -213,6 +213,52 @@ describe("a server seat whose turn fails", () => {
     });
   });
 
+  it("logs the failure as one event naming the match and the seat", async () => {
+    const setup = serverFirstSetup();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runInDurableObject(stub, async (instance, state) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      vi.spyOn(WasmMatch.prototype, "runAiTurn").mockImplementationOnce(() => {
+        throw new WebAssembly.RuntimeError("unreachable");
+      });
+
+      await settleOnAlarm(instance, state, setup);
+
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "match.ai_turn_failed",
+          matchId: setup.matchId,
+          slot: 0,
+          error: "unreachable",
+        }),
+      );
+    });
+  });
+
+  it("logs a match whose log does not read back, by its id", async () => {
+    const setup = serverFirstSetup();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runInDurableObject(stub, async (instance) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      vi.spyOn(WasmMatch, "reconstructFromEvents").mockImplementation(() => {
+        throw new Error("no such unit");
+      });
+      expect(instance["loadGame"]()).toBeNull();
+    });
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        event: "match.log_read_failed",
+        matchId: setup.matchId,
+        error: "no such unit",
+      }),
+    );
+  });
+
   it("keeps a person's command whose following server turn fails", async () => {
     const setup = serverFirstSetup();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
