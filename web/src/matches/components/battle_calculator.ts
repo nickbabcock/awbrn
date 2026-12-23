@@ -9,7 +9,6 @@ import type {
   CatalogUnit,
   CommanderKind,
   FundsBracket,
-  NetFundsBracket,
   PlayerRosterEntry,
   PlayerRosterSnapshot,
   Terrain,
@@ -54,9 +53,6 @@ export function barsToPoints(bars: number): number {
 export function pointsToBars(points: number): number {
   return Math.max(1, Math.min(10, Math.ceil(points / HEALTH_STEP)));
 }
-
-/** Which power a side is running. `null` is day-to-day. */
-export type PowerChoice = "cop" | "scop" | null;
 
 /**
  * The ground a unit is put on when nothing has said otherwise.
@@ -175,9 +171,9 @@ export function commanderFrom(coKey: string | undefined): CommanderKind | undefi
   return coKey as CommanderKind;
 }
 
-/** `65 – 75%`, or one figure when no commander in the exchange grants luck. */
-export function formatDamage(bracket: BattleBracket): string {
-  return bracket.low === bracket.high ? `${bracket.low}%` : `${bracket.low} – ${bracket.high}%`;
+/** `65–75`, or one figure when no commander in the exchange grants luck. */
+export function span({ low, high }: BattleBracket): string {
+  return low === high ? `${low}` : `${low}–${high}`;
 }
 
 /** Funds, grouped the way money is read. */
@@ -185,44 +181,17 @@ export function formatFunds(value: number): string {
   return value.toLocaleString("en-US");
 }
 
-/** A bracket of funds, collapsed to one figure when both ends agree. */
-export function formatFundsBracket(bracket: FundsBracket): string {
-  return bracket.low === bracket.high
-    ? formatFunds(bracket.low)
-    : `${formatFunds(bracket.low)} – ${formatFunds(bracket.high)}`;
-}
-
-/**
- * What the exchange moves, always signed.
- *
- * The sign is the whole point of the figure and is never implied by position or
- * color: a trade that loses money says so with a minus, on both ends.
- */
-export function formatNet(net: NetFundsBracket): string {
-  return net.low === net.high ? signed(net.low) : `${signed(net.low)} – ${signed(net.high)}`;
-}
-
-function signed(value: number): string {
-  const sign = value < 0 ? "−" : "+";
-  return `${sign}${formatFunds(Math.abs(value))}`;
+/** A bracket of funds, one figure when both ends agree. */
+export function fundsSpan({ low, high }: FundsBracket): string {
+  return low === high ? formatFunds(low) : `${formatFunds(low)}–${formatFunds(high)}`;
 }
 
 /** Why a pairing has no numbers, said the way a player would say it. */
 export function impossibleLabel(reason: BattleImpossible): string {
-  return reason === "unarmed"
-    ? "Cannot reach this target"
-    : "Attacker has no weapon entry for this target";
+  return reason === "unarmed" ? "Cannot reach this target" : "No weapon for this target";
 }
 
-/**
- * The whole engagement in one sentence.
- *
- * The visible row spends its width on figures a player scans between, in
- * columns that only mean something to someone who can see them lined up. This
- * is the same prediction as prose, and it carries the pairing the columns
- * cannot: the good outcome is the top of what is dealt with the bottom of what
- * is taken.
- */
+/** The whole engagement in one sentence, for whoever hears the plate. */
 export function engagementLabel(
   attackerName: string,
   targetName: string,
@@ -241,17 +210,12 @@ export function engagementLabel(
       ? ", possibly destroying it"
       : "";
   const reply = result.counter
-    ? `, taking ${formatDamage(result.counter)}${result.counterFirst ? " first" : " back"} and losing ${formatFundsBracket(result.valueTaken ?? { low: 0, high: 0 })} funds`
+    ? `, taking ${span(result.counter)}%${result.counterFirst ? " first" : " back"} and losing ${fundsSpan(result.valueTaken ?? { low: 0, high: 0 })} funds`
     : result.destroys
       ? ""
       : ", with no reply";
 
-  return `${attackerName} against ${who}: dealing ${formatDamage(result.damage)}${outcome}, worth ${formatFundsBracket(result.valueDealt)} funds${reply}. Net ${formatNet(result.net)} funds.`;
-}
-
-/** Whether a unit carries a magazine worth asking about. */
-export function hasMagazine(catalog: CatalogUnit[], unit: UnitKind): boolean {
-  return (catalog.find((entry) => entry.unit === unit)?.maxAmmo ?? 0) > 0;
+  return `${attackerName} against ${who}: dealing ${span(result.damage)}%${outcome}, worth ${fundsSpan(result.valueDealt)} funds${reply}.`;
 }
 
 /** The catalog entry for a kind, which every picker needs and none may guess. */

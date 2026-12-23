@@ -10,16 +10,15 @@ import {
   commanderFrom,
   defaultTerrain,
   engagementLabel,
-  formatDamage,
   formatFunds,
-  formatFundsBracket,
-  formatNet,
+  fundsSpan,
   impossibleLabel,
   newFighter,
   pointsToBars,
   retypeFighter,
   seatsFrom,
   sideFrom,
+  span,
 } from "./battle_calculator.ts";
 
 function unit(overrides: Partial<CatalogUnit> = {}): CatalogUnit {
@@ -223,40 +222,31 @@ describe("side context", () => {
 
 describe("wording", () => {
   it("collapses a range of one value to a single figure", () => {
-    expect(formatDamage({ low: 55, high: 55 })).toBe("55%");
-    expect(formatDamage({ low: 55, high: 64 })).toBe("55 – 64%");
+    expect(span({ low: 55, high: 55 })).toBe("55");
+    expect(span({ low: 55, high: 64 })).toBe("55–64");
   });
 
   it("groups funds the way money is read", () => {
     expect(formatFunds(12_400)).toBe("12,400");
-    expect(formatFundsBracket({ low: 3850, high: 3850 })).toBe("3,850");
-    expect(formatFundsBracket({ low: 3850, high: 4480 })).toBe("3,850 – 4,480");
-  });
-
-  it("always signs the net, on both ends", () => {
-    expect(formatNet({ low: 2310, high: 3220 })).toBe("+2,310 – +3,220");
-    expect(formatNet({ low: -900, high: -900 })).toBe("−900");
-    // The bad end losing money and the good end making it is exactly the case a
-    // player is deciding on, so both signs appear in one figure.
-    expect(formatNet({ low: -900, high: 1200 })).toBe("−900 – +1,200");
+    expect(fundsSpan({ low: 3850, high: 3850 })).toBe("3,850");
+    expect(fundsSpan({ low: 3850, high: 4480 })).toBe("3,850–4,480");
   });
 
   it("says why a pairing has no numbers", () => {
     expect(impossibleLabel("unarmed")).toBe("Cannot reach this target");
-    expect(impossibleLabel("no-weapon")).toBe("Attacker has no weapon entry for this target");
+    expect(impossibleLabel("no-weapon")).toBe("No weapon for this target");
   });
 });
 
 describe("the row said as a sentence", () => {
   const target = { unit: "tank" as const, health: 100, ammo: 9, terrain: "plain" as const };
 
-  it("carries both halves of the exchange and the net", () => {
+  it("carries both halves of the exchange", () => {
     const label = engagementLabel("Md Tank", "Tank", target, result(), undefined);
     expect(label).toContain("Tank at 10 HP");
-    expect(label).toContain("dealing 55 – 64%");
-    expect(label).toContain("worth 3,850 – 4,480 funds");
-    expect(label).toContain("taking 18 – 22% back");
-    expect(label).toContain("Net +2,310 – +3,220 funds");
+    expect(label).toContain("dealing 55–64%");
+    expect(label).toContain("worth 3,850–4,480 funds");
+    expect(label).toContain("taking 18–22% back");
   });
 
   it("distinguishes no reply from a reply that lands nothing", () => {
@@ -276,7 +266,7 @@ describe("the row said as a sentence", () => {
       result({ counter: { low: 0, high: 4 }, valueTaken: { low: 0, high: 280 } }),
       undefined,
     );
-    expect(zero).toContain("taking 0 – 4% back");
+    expect(zero).toContain("taking 0–4% back");
     expect(zero).not.toContain("no reply");
   });
 
@@ -303,7 +293,7 @@ describe("the row said as a sentence", () => {
 
   it("reports an impossible pairing rather than an empty row", () => {
     expect(engagementLabel("Anti-Air", "Battleship", target, undefined, "no-weapon")).toContain(
-      "Attacker has no weapon entry for this target",
+      "No weapon for this target",
     );
   });
 });
