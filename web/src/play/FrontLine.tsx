@@ -11,6 +11,7 @@ import { getFactionByCode } from "#/factions.ts";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
 import { fitHeadline, frontMapScale, frontShape } from "#/play/front_shape.ts";
+import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
@@ -19,8 +20,11 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 export interface FrontArmy {
   coKey: string | null;
   factionCode: string | null;
-  /** Who plays it, over their ground. */
+  /** Who plays it, over their ground, and their profile. */
   name?: string;
+  userId?: string | null;
+  /** Its commander is still being read: nothing stands in for them. */
+  isAwaited?: boolean;
   /** Under the name: the rest of a crowded table. */
   under?: ReactNode;
 }
@@ -34,11 +38,13 @@ const REACH = {
     desk: [15, 15, 14, 11, 9, 10, 11, 9, 11, 10, 9, 8],
     tablet: [9, 9, 8, 7, 6, 7, 7, 6, 7, 6, 6, 5],
     phone: [20, 20, 3, 4, 3, 4, 4, 3],
+    sideways: [9, 9, 6, 5, 5],
   },
   far: {
     desk: [7, 7, 7, 7, 6, 5, 7, 6, 5, 6, 7, 5],
     tablet: [5, 5, 5, 5, 4, 3, 5, 4, 3, 4, 5, 3],
     phone: [0, 0, 4, 4, 3, 3, 4, 3],
+    sideways: [4, 4, 3, 3, 3],
   },
 } as const;
 
@@ -98,6 +104,7 @@ export function FrontLine({
           >
             {title}
           </Heading>
+          <VisuallyHidden>{armyWords(near).replace(/^, /, "")}</VisuallyHidden>
           {over}
         </VStack>
         {far?.name ? (
@@ -112,7 +119,13 @@ export function FrontLine({
                   styles.foeSize(fitHeadline(far.name, 235, 42), fitHeadline(far.name, 128, 26)),
                 )}
               >
-                {far.name}
+                {far.userId ? (
+                  <PlayerLink userId={far.userId}>
+                    <span {...stylex.props(styles.foeLink)}>{far.name}</span>
+                  </PlayerLink>
+                ) : (
+                  far.name
+                )}
               </b>
               <VisuallyHidden>{armyWords(far)}</VisuallyHidden>
             </HStack>
@@ -165,12 +178,13 @@ function FrontMap({ map }: { map: Pick<MapCatalogEntry, "height" | "screenshot" 
 
 function Ground({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
   const code = army.factionCode;
-  const { desk, tablet, phone } = REACH[side];
+  const { desk, tablet, phone, sideways } = REACH[side];
   const shape = (inset: number) =>
     styles.shape(
       frontShape(desk, side, { inset }),
       frontShape(tablet, side, { inset }),
       frontShape(phone, side, { inset }),
+      frontShape(sideways, side, { inset }),
     );
   return (
     <Stack aria-hidden="true" as="span" xstyle={[styles.ground, side === "near" && styles.lean]}>
@@ -228,7 +242,7 @@ function Commander({
     >
       {getCoFullArt(army.coKey) ? (
         <CoArt coKey={army.coKey} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
-      ) : (
+      ) : army.isAwaited ? null : (
         <CrestOrUnknown army={army} side={side} />
       )}
     </Stack>
@@ -249,7 +263,7 @@ const styles = stylex.create({
     overflow: "hidden",
     blockSize: {
       default: "536px",
-      [pageLayout.phoneMedia]: "384px",
+      [pageLayout.uprightPhoneMedia]: "384px",
       [pageLayout.sidewaysMedia]: "200px",
     },
     backgroundColor: awbrnVars.ink800,
@@ -288,8 +302,13 @@ const styles = stylex.create({
     position: "absolute",
     inset: 0,
   },
-  shape: (desk: string, tablet: string, phone: string) => ({
-    clipPath: { default: desk, [pageLayout.tabletMedia]: tablet, [pageLayout.phoneMedia]: phone },
+  shape: (desk: string, tablet: string, phone: string, sideways: string) => ({
+    clipPath: {
+      default: desk,
+      [pageLayout.tabletMedia]: tablet,
+      [pageLayout.uprightPhoneMedia]: phone,
+      [pageLayout.sidewaysPhoneMedia]: sideways,
+    },
   }),
   fill: (color: string) => ({
     backgroundColor: color,
@@ -306,11 +325,12 @@ const styles = stylex.create({
     left: {
       default: "calc(var(--spare) + 200px)",
       [pageLayout.tabletMedia]: "150px",
-      [pageLayout.phoneMedia]: "86px",
+      [pageLayout.uprightPhoneMedia]: "86px",
+      [pageLayout.sidewaysPhoneMedia]: "120px",
     },
     top: {
       default: "212px",
-      [pageLayout.phoneMedia]: "126px",
+      [pageLayout.uprightPhoneMedia]: "126px",
       [pageLayout.sidewaysMedia]: "84px",
     },
   },
@@ -318,25 +338,26 @@ const styles = stylex.create({
     left: {
       default: "calc(100% - var(--spare) - 168px)",
       [pageLayout.tabletMedia]: "calc(100% - 116px)",
-      [pageLayout.phoneMedia]: "calc(100% - 80px)",
+      [pageLayout.uprightPhoneMedia]: "calc(100% - 80px)",
+      [pageLayout.sidewaysPhoneMedia]: "calc(100% - 96px)",
     },
     top: {
       default: "150px",
-      [pageLayout.phoneMedia]: "196px",
+      [pageLayout.uprightPhoneMedia]: "196px",
       [pageLayout.sidewaysMedia]: "74px",
     },
   },
   standNearShort: {
     top: {
       default: "128px",
-      [pageLayout.phoneMedia]: "120px",
+      [pageLayout.uprightPhoneMedia]: "120px",
       [pageLayout.sidewaysMedia]: "84px",
     },
   },
   standFarShort: {
     top: {
       default: "110px",
-      [pageLayout.phoneMedia]: "172px",
+      [pageLayout.uprightPhoneMedia]: "172px",
       [pageLayout.sidewaysMedia]: "74px",
     },
   },
@@ -347,7 +368,7 @@ const styles = stylex.create({
   unknown: {
     position: "absolute",
     transform: "translate(-50%, -4%)",
-    fontSize: { default: "240px", [pageLayout.phoneMedia]: "150px" },
+    fontSize: { default: "240px", [pageLayout.uprightPhoneMedia]: "150px" },
     fontStretch: "125%",
     fontWeight: 900,
     lineHeight: 1,
@@ -356,9 +377,9 @@ const styles = stylex.create({
     position: "absolute",
     insetInlineStart: {
       default: "calc(var(--spare) + 26px)",
-      [pageLayout.phoneMedia]: "16px",
+      [pageLayout.uprightPhoneMedia]: "16px",
     },
-    insetBlockStart: { default: "24px", [pageLayout.phoneMedia]: "14px" },
+    insetBlockStart: { default: "24px", [pageLayout.uprightPhoneMedia]: "14px" },
     alignItems: "flex-start",
   },
   title: {
@@ -372,22 +393,24 @@ const styles = stylex.create({
     fontSize: {
       default: `${desk}px`,
       [pageLayout.tabletMedia]: `${tablet}px`,
-      [pageLayout.phoneMedia]: `${phone}px`,
+      [pageLayout.uprightPhoneMedia]: `${phone}px`,
+      [pageLayout.sidewaysPhoneMedia]: `${tablet}px`,
     },
   }),
   sayFar: {
     position: "absolute",
     insetInlineEnd: {
       default: "calc(var(--spare) + 26px)",
-      [pageLayout.phoneMedia]: "14px",
+      [pageLayout.uprightPhoneMedia]: "14px",
     },
-    insetBlockStart: { default: "26px", [pageLayout.phoneMedia]: "108px" },
+    insetBlockStart: { default: "26px", [pageLayout.uprightPhoneMedia]: "108px" },
     alignItems: "flex-end",
     gap: "8px",
     maxInlineSize: {
       default: "300px",
       [pageLayout.tabletMedia]: "220px",
-      [pageLayout.phoneMedia]: "176px",
+      [pageLayout.uprightPhoneMedia]: "176px",
+      [pageLayout.sidewaysPhoneMedia]: "176px",
     },
   },
   foe: {
@@ -403,6 +426,11 @@ const styles = stylex.create({
     lineHeight: 1.15,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  foeLink: {
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
   },
   foeSize: (desk: number, phone: number) => ({
     fontSize: {

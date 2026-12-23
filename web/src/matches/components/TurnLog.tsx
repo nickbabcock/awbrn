@@ -3,7 +3,7 @@ import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import { callName, ownerNames, type MatchArmy } from "#/matches/match_armies.ts";
@@ -30,7 +30,7 @@ import {
 /**
  * The turn being read, one line for each action (sprite and verb), the moment
  * being read lifted and the ones after it dimmed.
- * Live, it is the last turn: on your own turn, the one before it. Every line
+ * Live, it is the last turn: on your own turn, every one since yours. Every line
  * is a review target. The turn is named only where it is not that of the army
  * whose side the log stands on.
  */
@@ -67,7 +67,7 @@ export function TurnLog({
 
   return (
     <section aria-label={title} {...stylex.props(styles.log)}>
-      {army && army.entry.playerId !== sideSlot ? (
+      {army && !isHeaded(armies, lines) && army.entry.playerId !== sideSlot ? (
         <h2 {...stylex.props(styles.title)}>{callName(army, armies)}</h2>
       ) : null}
       <LogList
@@ -179,7 +179,7 @@ export function LogMoment({
   const line = dayLines(boundaries, day).find((each) => each.index === currentIndex);
   if (!line) return null;
   const army = armyFor(armies, line.actingSlot);
-  const reader = { viewer, names: ownerNames(armies) };
+  const reader = readerOf(armies, viewer);
   return (
     <HStack as="span" xstyle={styles.moment}>
       <LineArt
@@ -239,21 +239,22 @@ function LogList({
   const [seek] = useState(() => (index: number) => onSeekRef.current(index));
 
   const isPaper = tone === "paper";
-  const reader = { viewer, names: ownerNames(armies) };
+  const reader = readerOf(armies, viewer);
+  const hasHeads = isHeaded(armies, lines);
   return (
     <ol ref={listRef} {...stylex.props(styles.list, isPaper && styles.listPaper)}>
-      {logRuns(lines).map((run) => {
+      {logRuns(lines).map((run, at, runs) => {
         const line = run[0]!;
         const army = armyFor(armies, line.actingSlot);
         const armyName = army ? callName(army, armies) : null;
         const now = run.findIndex(({ index }) => index === currentIndex);
         const isRun = run.length > 1;
         const does =
-          line.summary && isRun ? runWords(line.summary) : lineVerb(line, armyName, reader);
+          line.summary && isRun ? runWords(line.summary, reader) : lineVerb(line, armyName, reader);
         const verb = line.summary ? does : "Acted";
         const unit = line.summary ? lineUnit(line.summary) : null;
         const isOneKind = run.every(({ summary }) => summary && lineUnit(summary) === unit);
-        return (
+        const row = (
           <LogRow
             factionCode={army?.entry.displayFactionCode ?? null}
             // A run is stepped through, press by press.
@@ -275,6 +276,13 @@ function LogList({
             unit={isOneKind ? unit : null}
             verb={!isRun ? verb : `${verb} ${now < 0 ? "" : `${now + 1}/`}${run.length}`}
           />
+        );
+        if (!hasHeads || runs[at - 1]?.[0]!.actingSlot === line.actingSlot) return row;
+        return (
+          <Fragment key={line.index}>
+            <li {...stylex.props(styles.title, styles.head)}>{armyName}</li>
+            {row}
+          </Fragment>
         );
       })}
     </ol>
@@ -367,6 +375,15 @@ function lineVerb(line: DayLine, armyName: string | null, reader: LineReader): s
   return armyName ? `${armyName} acted` : "Action";
 }
 
+/** Whether the rows are parted by the army that acted: more than two play, and several acted. */
+function isHeaded(armies: readonly MatchArmy[], lines: readonly DayLine[]): boolean {
+  return armies.length > 2 && lines.some((line) => line.actingSlot !== lines[0]!.actingSlot);
+}
+
+function readerOf(armies: readonly MatchArmy[], viewer: Viewer): LineReader {
+  return { viewer, names: ownerNames(armies), isTwoArmies: armies.length === 2 };
+}
+
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {
   if (slot === null) return null;
   return armies.find((army) => army.entry.playerId === slot) ?? null;
@@ -394,6 +411,10 @@ const styles = stylex.create({
     lineHeight: 1.2,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  head: {
+    paddingBlock: spacingVars["--spacing-1"],
+    paddingInline: spacingVars["--spacing-2"],
   },
   list: {
     display: "grid",

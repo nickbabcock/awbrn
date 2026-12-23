@@ -124,6 +124,8 @@ export type OwnerNames = (owner: PlayerId) => string | null;
 export interface LineReader {
   viewer: Viewer;
   names: OwnerNames;
+  /** Whether there are but two armies, where whose a unit is goes without saying. */
+  isTwoArmies?: boolean;
 }
 
 /** The unit a line says acted, where it names one. */

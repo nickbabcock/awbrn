@@ -1,4 +1,5 @@
 import type { ArmyView } from "#/matches/components/Armies.tsx";
+import { teamFromId } from "#/matches/teams.ts";
 
 /** The two armies that stand beside the board, and the rest. */
 export interface Flanks {
@@ -23,4 +24,15 @@ export function pickFlanks(views: readonly ArmyView[], moverSlot: number | null)
     ...inTurn.filter((view) => view.army.entry.eliminated),
   ];
   return { near, far: queue[0] ?? null, others: queue.slice(1) };
+}
+
+/** The seats left with nobody to fight, once others are out: one army, or one team. */
+export function lastStanding(views: readonly ArmyView[]): number[] {
+  const standing = views.flatMap(({ army: { entry } }) => (entry.eliminated ? [] : [entry]));
+  if (standing.length === views.length) return [];
+  const team = teamFromId(standing[0]?.team);
+  const isOneSide =
+    standing.length === 1 ||
+    (team !== null && standing.every((entry) => teamFromId(entry.team) === team));
+  return isOneSide ? standing.map((entry) => entry.playerId) : [];
 }

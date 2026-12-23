@@ -55,9 +55,13 @@ export function PhoneTargets({
     const row = rowRef.current;
     const card = row?.children[preview.aimed ?? -1] as HTMLElement | undefined;
     if (!row || !card) return;
-    const inset = card.offsetLeft - row.offsetLeft;
-    if (inset < row.scrollLeft || inset + card.offsetWidth > row.scrollLeft + row.clientWidth) {
-      row.scrollLeft = inset;
+    const across = card.offsetLeft - row.offsetLeft;
+    if (across < row.scrollLeft || across + card.offsetWidth > row.scrollLeft + row.clientWidth) {
+      row.scrollLeft = across;
+    }
+    const down = card.offsetTop - row.offsetTop;
+    if (down < row.scrollTop || down + card.offsetHeight > row.scrollTop + row.clientHeight) {
+      row.scrollTop = down;
     }
   }, [preview.aimed]);
   const reach = aimed && entry ? reachOf(entry, aimed) : null;
@@ -136,18 +140,20 @@ function TargetKey({
         <span {...stylex.props(styles.name)}>{what.name}</span>
       )}
       <span {...stylex.props(styles.figures)}>
-        <Exchange forecast={forecast} />
+        <Exchange forecast={forecast} isAimed={isAimed} />
       </span>
     </button>
   );
 }
 
-/** What the target is dealt, and what it deals back. */
-function Exchange({ forecast }: { forecast: AttackForecast }) {
+/** What the target is dealt, and what it deals back. The one aimed at says its end elsewhere. */
+function Exchange({ forecast, isAimed = false }: { forecast: AttackForecast; isAimed?: boolean }) {
   const take = takeFigure(forecast);
   return (
     <>
-      <b {...stylex.props(styles.figure)}>{dealFigure(forecast)}%</b>
+      <b {...stylex.props(styles.figure)}>
+        {forecast.destroys && !isAimed ? "Destroyed" : `${dealFigure(forecast)}%`}
+      </b>
       {take === null ? null : (
         <span>
           {/* A commander who answers first is answered for before the strike. */}
@@ -201,7 +207,6 @@ function BoardLabels({
 }) {
   const ref = useRef<HTMLElement>(null);
   const isSmall = useGameStore((state) => (state.boardView?.scale ?? 0) * TILE_PX < SMALL_TILE);
-  const attacker = useGameStore((state) => state.inspectedUnit?.position ?? null);
   // A tile that never moves is told of only when it is aimed at.
   const shown = useMemo(
     () =>
@@ -233,7 +238,8 @@ function BoardLabels({
         labels.map((label) => ({ width: label.offsetWidth, height: label.offsetHeight })),
         aimed === -1 ? undefined : aimed,
         { width: root.clientWidth, height: root.clientHeight },
-        attacker ? [boxOf(attacker)] : [],
+        preview.units.map(boxOf),
+        preview.route.map(boxOf),
       );
       for (const [index, label] of labels.entries()) {
         const at = places[index];
@@ -251,7 +257,7 @@ function BoardLabels({
       observer.disconnect();
       unsubscribe();
     };
-  }, [aimed, attacker, isSmall, shown]);
+  }, [aimed, isSmall, preview, shown]);
 
   return (
     <Stack aria-hidden="true" ref={ref} xstyle={styles.labels}>

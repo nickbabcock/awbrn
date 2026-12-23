@@ -156,6 +156,11 @@ export function MatchReplayPage({
         ) : undefined
       }
       views={views}
+      winners={
+        results.length === 0
+          ? undefined
+          : results.flatMap(({ outcome, slotIndex }) => (outcome === "win" ? [slotIndex] : []))
+      }
     />
   );
 }

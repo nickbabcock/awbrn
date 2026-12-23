@@ -1,39 +1,25 @@
 import { Card } from "@astryxdesign/core/Card";
-import { Center } from "@astryxdesign/core/Center";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { Grid } from "@astryxdesign/core/Grid";
-import { Heading } from "@astryxdesign/core/Heading";
-import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { InfoTip } from "@astryxdesign/core/InfoTip";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
+import { useAnnounce } from "@astryxdesign/core/hooks";
 import { Selector } from "@astryxdesign/core/Selector";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Switch } from "@astryxdesign/core/Switch";
+import { Icon } from "@astryxdesign/core/Icon";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { compactDefinition } from "@astryxdesign/core/theme";
-import { borderVars, colorVars, typeScaleVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
-import {
-  EngineFailedNotice,
-  PlannerErrorNotice,
-  PlannerNoBoardNotice,
-} from "#/components/FailureNotices.tsx";
+import { EngineFailedNotice, PlannerErrorNotice } from "#/components/FailureNotices.tsx";
 import { CoArt } from "#/components/CoArt.tsx";
+import { FactionCrest } from "#/components/FactionCrest.tsx";
+import { armyGround } from "#/ui/armyGround.ts";
+import { IconCheck } from "#/ui/icons.tsx";
+import { PlannerBoard } from "./PlannerBoard.tsx";
 import { coRoster } from "#/co_roster.ts";
-import {
-  GameFullscreenButton,
-  ImmersiveNoticeLine,
-  useImmersiveNotice,
-} from "#/components/GameFullscreen.tsx";
-import { TileInfoBar } from "#/components/TileInfoBar.tsx";
 import {
   useCurrentReplayRunner,
   useEngineFailure,
@@ -42,37 +28,11 @@ import {
 import { frontShape } from "#/play/front_shape.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { useGameStore } from "#/engine/store.ts";
-import {
-  BoardKeys,
-  Locator,
-  useBoardMap,
-  useMapFits,
-  useOpeningView,
-  useTableLayout,
-} from "#/matches/components/BoardControls.tsx";
-import { MatchMoment } from "#/matches/components/MatchMoment.tsx";
-import { BoardTable } from "#/matches/components/BoardTable.tsx";
-import { menuClearance } from "#/matches/components/unload_orders.ts";
-import { BoardForecast } from "#/matches/components/AttackForecast.tsx";
-import { useTapGuard } from "#/matches/components/dock_settle.ts";
-import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
-import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
-import { useBoardCover } from "#/matches/components/useBoardCover.ts";
-import { describeTurnResidue } from "#/matches/turn_residue.ts";
 import { teamLabel } from "#/matches/teams.ts";
 import { takePlannerFile } from "#/planner/planner_handoff.ts";
-import {
-  canActivatePower,
-  readPowerMeter,
-  type ActivatablePowerLevel,
-} from "#/replay/power_meter.ts";
-import { RosterList, RosterRow } from "#/replay/RosterRow.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { Figure } from "#/ui/Figure.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
-import { rosterLayout } from "#/ui/rosterLayout.stylex.ts";
-import { missileVars } from "./missileColors.stylex.ts";
 import {
   DEFAULT_SEAT,
   NO_CO_ID,
@@ -83,95 +43,27 @@ import {
 } from "./planner_seats.ts";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import type { PlannerLuck } from "#/engine/worker_module.ts";
-import type { PlayerCommand } from "#/matches/match_protocol.ts";
-import type {
-  MovePlannerSummary,
-  PlannerSelectedUnit,
-  PlayerRosterEntry,
-  PreviewedAreaStrike,
-  StruckUnit,
-  UnitKind,
-} from "#/wasm/awbrn_wasm.js";
-import { PHONE_QUERY } from "#/ui/layout.ts";
+import type { MovePlannerSummary } from "#/wasm/awbrn_wasm.js";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
-
-/**
- * The name of each Covering Fire missile, by its aim. The swatch copies the
- * badge on the board, so the colors are the board's missile colors and not
- * theme colors.
- */
-const STRIKE_POLICIES = {
-  "infantry-hp": { label: "Infantry missile", swatch: "infantry" },
-  "unit-value": { label: "Funds missile", swatch: "funds" },
-  "unit-hp": { label: "HP missile", swatch: "hp" },
-} as const;
-
-type PlannerEdit = Parameters<GameRunner["editPlanner"]>[0];
-
-/** The luck that planner attacks roll, by its label. */
-const LUCK_OPTIONS: { label: string; value: PlannerLuck }[] = [
-  { label: "Low luck", value: "low" },
-  { label: "Average luck", value: "average" },
-  { label: "High luck", value: "high" },
-];
-
-/** The visible HP a unit can be given, highest first. */
-const HP_OPTIONS = Array.from({ length: 10 }, (_, index) => String(10 - index));
 
 const NO_CO_LABEL = "No CO";
 const NO_PREVIEW_LABEL = "None";
 const CO_OPTIONS = [NO_CO_LABEL, ...coRoster.map((co) => co.displayName)];
-
-/**
- * Below this width, the board menus open as a sheet on the bottom edge. The
- * width is the one at which Astryx makes its own sheets compact. The height
- * part of the Astryx rule is not used, so a short, wide window keeps the menus
- * on the board.
- */
-const SHEET_MEDIA = `(width < ${compactDefinition().widthBelow}px)`;
-
-/** How long a press on the board can still be the one that opened a menu. */
-const BOARD_PRESS_MAX_AGE_MS = 2000;
 
 interface LoadedPlanner {
   data: Uint8Array;
   summary: MovePlannerSummary;
 }
 
-interface BoardPress {
-  at: number;
-  isCoarse: boolean;
-  x: number;
-  y: number;
-}
-
 export function PlannerPage() {
   const runner = useReplayRunner();
   const engineFailure = useEngineFailure(runner);
   const currentRunner = useCurrentReplayRunner();
-  useTapGuard();
-  const playerRoster = useGameStore((state) => state.playerRoster);
-  const areaStrikes = useGameStore((state) => state.areaStrikes);
   // Why there is no board: it would not open, or would not load. The map
   // not loading is told to the request that asked for the board.
   const [boardFailure, setBoardFailure] = useState<string | null>(null);
   const boardsAsked = useRef(0);
-  const noBoard = areaStrikes?.error ?? boardFailure;
-  const plannerSelection = useGameStore((state) => state.plannerSelection);
-  const productionOptions = useGameStore((state) => state.productionOptions);
-  const boardMap = useBoardMap();
-  const unitActions = useGameStore((state) => state.unitActions);
-  // The menus work their clearance out from the tile's width as it is drawn,
-  // and follow their tile through the view themselves, so the page does not
-  // draw again on every frame of a drag or a zoom.
-  const orderOptions = unitActions?.options;
-  const ordersClearance = useCallback(
-    (tilePx: number) => menuClearance(tilePx, orderOptions),
-    [orderOptions],
-  );
-  const turnReadiness = useGameStore((state) => state.turnReadiness);
-  const setProductionOptions = useGameStore((state) => state.actions.setProductionOptions);
+  const strikesError = useGameStore((state) => state.areaStrikes?.error);
   const [plannerFile, setPlannerFile] = useState<File | null>(null);
   const [planner, setPlanner] = useState<LoadedPlanner | null>(null);
   const [mapId, setMapId] = useState("");
@@ -216,61 +108,12 @@ export function PlannerPage() {
   const [isBoardRequested, setIsBoardRequested] = useState(false);
   const [isAfterStrikes, setIsAfterStrikes] = useState(false);
   const [luck, setLuck] = useState<PlannerLuck>("average");
-  const isCompactViewport = useMediaQuery(SHEET_MEDIA);
-  const isPhone = useMediaQuery(PHONE_QUERY);
-  // The board sits on the same table as a match's: boxed at its opening
-  // scale, framed where it fits and faded where it is cropped.
-  const tableRef = useRef<HTMLDivElement>(null);
-  const layout = useTableLayout(tableRef, isBoardRequested ? boardMap : null, { fills: isPhone });
   // Each board opens afresh, though the next may share the last one's map.
   const [boardCount, setBoardCount] = useState(0);
-  /** The map the open board was loaded with, which the field may since have left. */
-  const [boardMapId, setBoardMapId] = useState<number | null>(null);
-  const mapFits = useMapFits();
-  useOpeningView(runner, layout, boardCount);
-  const {
-    canvasContainerRef,
-    enterFullscreen,
-    exitFullscreen,
-    fullscreenMode,
-    isFullscreen,
-    focus,
-    surfaceRef,
-  } = useCanvasCourierSurface({
-    host: runner.host,
-    canvasClassName:
-      stylex.props(styles.gameCanvas, !isBoardRequested && styles.gameCanvasHidden).className ?? "",
-  });
 
   const reportError = useCallback((cause: unknown, fallback: string) => {
     setError(cause instanceof Error ? cause.message : fallback);
   }, []);
-
-  const order = useCallback(
-    (command: PlayerCommand) => {
-      void runner.plannerOrder(command).catch((cause: unknown) => {
-        reportError(cause, "The order could not be given.");
-        // The board is waiting on the order it gave: put it back, as a match
-        // does when its host refuses one.
-        void runner.rejectPendingCommand().catch((error: unknown) => {
-          console.error("Error restoring the board after a refused order:", error);
-        });
-      });
-    },
-    [reportError, runner],
-  );
-
-  // The board asks the host to carry each order, as in a match. Here the host
-  // gives the order straight back to the engine, which plays it locally.
-  useEffect(() => {
-    if (!isBoardRequested) return;
-    runner.setLiveCommandHandler(order);
-    runner.setEndTurnRequestHandler(() => order({ type: "endTurn" }));
-    return () => {
-      runner.setLiveCommandHandler(undefined);
-      runner.setEndTurnRequestHandler(undefined);
-    };
-  }, [isBoardRequested, order, runner]);
 
   async function handlePlannerFileChange(files: File | File[] | null) {
     const file = Array.isArray(files) ? files[0] : files;
@@ -297,6 +140,7 @@ export function PlannerPage() {
       if (fileChange !== plannerFileChanges.current) return;
       loadedPlanner.current = { data, summary };
       setPlanner(loadedPlanner.current);
+      setFirstPlayerId(String(summary.players[0]?.playerId ?? ""));
       // Both branches read the game link from when the read started.
       if (linkChange !== gameLinkChanges.current) return;
       const game = pendingGame.current;
@@ -456,9 +300,6 @@ export function PlannerPage() {
     if (!planner || !canOpenBoard) return;
     setError(null);
     setBoardFailure(null);
-    // The key is at the foot of the setup, which with its armies filled in is
-    // screens below the board.
-    surfaceRef.current?.scrollIntoView({ block: "start" });
     try {
       setIsBoardRequested(true);
       const board = runner.loadMovePlanner(planner.data, {
@@ -478,312 +319,33 @@ export function PlannerPage() {
       });
       await board.accepted;
       setBoardCount((count) => count + 1);
-      setBoardMapId(parsedMapId);
-      focus();
     } catch (cause) {
-      reportError(cause, "The board could not be loaded.");
+      setBoardFailure(cause instanceof Error ? cause.message : "The board could not be loaded.");
     }
   }
 
-  function editPlanner(edit: PlannerEdit) {
-    void runner.editPlanner(edit).catch((cause) => {
-      reportError(cause, "The planner board could not be changed.");
-    });
+  function closeBoard() {
+    boardsAsked.current += 1;
+    runner.leaveBoard();
+    setIsBoardRequested(false);
   }
 
-  async function showAfterStrikes(on: boolean) {
-    setIsAfterStrikes(on);
-    try {
-      await runner.setPlannerAfterStrikes(on);
-    } catch (cause) {
-      reportError(cause, "The board could not show that view.");
-    }
-  }
-
-  async function changeLuck(next: PlannerLuck) {
-    setLuck(next);
-    try {
-      await runner.setPlannerLuck(next);
-    } catch (cause) {
-      reportError(cause, "The planner luck could not be set.");
-    }
-  }
-
-  const canUndo = areaStrikes?.canUndo ?? false;
-  const canRedo = areaStrikes?.canRedo ?? false;
-
-  // Undo and redo keys work anywhere on the page once a board is open, except
-  // in a text field, where they edit the text.
-  useEffect(() => {
-    if (!isBoardRequested) return;
-    function handleKeyDown(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-      const key = event.key.toLowerCase();
-      const edit: PlannerEdit | null =
-        key === "z"
-          ? { type: event.shiftKey ? "redo" : "undo" }
-          : key === "y"
-            ? { type: "redo" }
-            : null;
-      if (!edit) return;
-      event.preventDefault();
-      void runner.editPlanner(edit).catch((cause) => {
-        reportError(cause, "The planner board could not be changed.");
-      });
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isBoardRequested, reportError, runner]);
-
-  // The last press on the board, so that a menu opens beside it and in the
-  // shape that the input expects.
-  const pressRef = useRef<BoardPress | null>(null);
-  const [press, setPress] = useState<BoardPress | null>(null);
-  useEffect(() => {
-    const surface = surfaceRef.current;
-    if (!surface) return;
-    const onPointerDown = (event: PointerEvent) => {
-      // Measured in the canvas box, where a board menu stands and where the
-      // engine measures its anchors.
-      const bounds = (canvasContainerRef.current ?? surface).getBoundingClientRect();
-      pressRef.current = {
-        at: event.timeStamp,
-        isCoarse: event.pointerType !== "mouse",
-        x: event.clientX - bounds.left,
-        y: event.clientY - bounds.top,
-      };
-    };
-    surface.addEventListener("pointerdown", onPointerDown, { passive: true });
-    return () => surface.removeEventListener("pointerdown", onPointerDown);
-  }, [canvasContainerRef, surfaceRef]);
-  const openMenu = productionOptions ?? unitActions;
-  useEffect(() => {
-    if (openMenu === null) {
-      setPress(null);
-      return;
-    }
-    const recent = pressRef.current;
-    setPress(recent && performance.now() - recent.at < BOARD_PRESS_MAX_AGE_MS ? recent : null);
-  }, [openMenu]);
-  const menuPresentation = press?.isCoarse || isCompactViewport ? "sheet" : "board";
-  // The orders at the foot of a narrow page cover the board's foot; the
-  // engine keeps the unit's tile above them, as in a match.
-  const coverBoard = useBoardCover(runner);
-
-  const factionNames = new Map(
-    planner?.summary.players.map((player) => [player.playerId, player.factionName]) ?? [],
-  );
-  const activeArmy = playerRoster?.players.find(
-    (player) => player.playerId === playerRoster.activePlayerId,
-  );
-  const isPowerReady =
-    activeArmy !== undefined &&
-    (canActivatePower(activeArmy, "cop") || canActivatePower(activeArmy, "scop"));
-  const isTurnSpent = describeTurnResidue(turnReadiness, isPowerReady) === null;
-  const reportedPreviewId = areaStrikes?.playerId;
-  // The engine reports the teams that the board plays with, which can come
-  // from an AWBW game and not from the planner file.
-  const teamOf = (playerId: number | undefined) =>
-    playerRoster?.players.find((player) => player.playerId === playerId)?.team ?? null;
-  const previewedTeam = teamOf(reportedPreviewId);
-  const isAlly = (unit: StruckUnit) =>
-    unit.playerId === reportedPreviewId ||
-    (previewedTeam !== null && teamOf(unit.playerId) === previewedTeam);
-  const hasStrikes = (areaStrikes?.strikes.length ?? 0) > 0;
-  const previewedArmy = playerRoster?.players.find(
-    (player) => player.playerId === reportedPreviewId,
-  );
-  const previewedName =
-    reportedPreviewId === undefined ? "Army" : (factionNames.get(reportedPreviewId) ?? "Army");
-  const isPreviewedTurn =
-    reportedPreviewId !== undefined && playerRoster?.activePlayerId === reportedPreviewId;
-  const productionSite = productionOptions?.site;
-
-  function activatePower(level: ActivatablePowerLevel) {
-    order({ type: "activatePower", level });
-    setProductionOptions(null);
-  }
-
-  function buildUnit(unit: UnitKind, x: number, y: number) {
-    order({ type: "build", position: { x, y }, unit_type: unit });
-    setProductionOptions(null);
-  }
-
-  // The strip under the board holds the day, the army to move and the
-  // planner's keys; with no board it holds nothing, so the frame stays ink.
-  const hasBoardHud = isBoardRequested || playerRoster != null || areaStrikes != null;
-  const locator =
-    isBoardRequested && boardMapId !== null ? (
-      <Locator
-        mapName={planner?.summary.name || `Map ${boardMapId}`}
+  if (isBoardRequested) {
+    return (
+      <PlannerBoard
+        boardCount={boardCount}
+        failure={strikesError ?? boardFailure}
+        isAfterStrikes={isAfterStrikes}
+        luck={luck}
+        onAfterStrikes={setIsAfterStrikes}
+        onClose={closeBoard}
+        onLuck={setLuck}
+        preview={previewSelector}
         runner={runner}
-        src={`/api/awbw/smallmap/${boardMapId}`}
+        title={planner?.summary.name || `Map ${parsedMapId}`}
       />
-    ) : null;
-  const isImmersiveNotice = useImmersiveNotice(fullscreenMode);
-
-  // The strip goes into full screen with the board, so its keys, the way out
-  // and the notice of it stay beside the board rather than over a tile.
-  const boardHud = hasBoardHud ? (
-    <HStack
-      align="center"
-      gap={3}
-      justify="between"
-      paddingBlock={2}
-      paddingInline={3}
-      wrap="wrap"
-      xstyle={styles.boardHud}
-    >
-      <HStack align="center" gap={2} wrap="wrap">
-        {playerRoster ? (
-          <Figure size="md" tone="primary">
-            Day {playerRoster.day}
-          </Figure>
-        ) : null}
-        {isImmersiveNotice ? (
-          <ImmersiveNoticeLine xstyle={styles.noticeLine} />
-        ) : (
-          <>
-            {planner && isBoardRequested ? (
-              <Text type="supporting">
-                {`${planner.summary.name || "Planner"} · Map ${parsedMapId}`}
-              </Text>
-            ) : null}
-            {activeArmy ? (
-              <Text type="supporting">{activeArmy.displayFactionName} to move</Text>
-            ) : null}
-          </>
-        )}
-      </HStack>
-      <HStack align="center" gap={2} wrap="wrap">
-        {/* A docked column holds the board keys beside the board instead. */}
-        {isBoardRequested ? <BoardKeys runner={runner} /> : null}
-        {areaStrikes ? (
-          <>
-            {hasStrikes ? (
-              <Switch
-                label="After strikes"
-                labelTooltip="Each unit shows the HP it keeps after all the missiles."
-                onChange={(on) => void showAfterStrikes(on)}
-                size="sm"
-                value={isAfterStrikes}
-              />
-            ) : null}
-            <Selector
-              label="Attack luck"
-              labelTooltip="Each luck roll of an attack and its counter lands here in its range."
-              onChange={(value) => {
-                const option = LUCK_OPTIONS.find((item) => item.label === value);
-                if (option) void changeLuck(option.value);
-              }}
-              options={LUCK_OPTIONS.map((item) => item.label)}
-              size="sm"
-              value={LUCK_OPTIONS.find((item) => item.value === luck)?.label ?? ""}
-            />
-            <Button
-              clickAction={() => editPlanner({ type: "undo" })}
-              isDisabled={!canUndo}
-              label="Undo"
-              size="sm"
-              variant="secondary"
-            />
-            <Button
-              clickAction={() => editPlanner({ type: "redo" })}
-              isDisabled={!canRedo}
-              label="Redo"
-              size="sm"
-              variant="secondary"
-            />
-            <Button
-              clickAction={() => editPlanner({ type: "reset" })}
-              isDisabled={!canUndo && !canRedo}
-              label="Reset"
-              size="sm"
-              variant="secondary"
-            />
-            <Button
-              clickAction={() => order({ type: "endTurn" })}
-              isDisabled={activeArmy === undefined}
-              label="End turn"
-              size="sm"
-              tooltip="Give the turn to the next army (Ctrl+Enter)."
-              variant={isTurnSpent ? "primary" : "secondary"}
-            />
-          </>
-        ) : null}
-        {isFullscreen ? (
-          <Button
-            clickAction={exitFullscreen}
-            label="Exit full screen"
-            size="sm"
-            variant="secondary"
-          />
-        ) : isBoardRequested ? (
-          <GameFullscreenButton onEnter={enterFullscreen} />
-        ) : null}
-      </HStack>
-    </HStack>
-  ) : null;
-
-  // A board menu stands in the canvas box, as a match's does: the engine
-  // anchors it in canvas pixels, and the box is centered on the table. A
-  // sheet stands over the page instead.
-  const isBoardMenu = menuPresentation === "board";
-  const boardMenus = (
-    <>
-      {productionOptions === null || productionSite === undefined ? null : (
-        <BuildMenu
-          anchor={productionOptions.anchor ?? press}
-          anchorClearance={menuClearance}
-          anchorTile={productionSite}
-          factionCode={activeArmy?.displayFactionCode ?? "os"}
-          funds={activeArmy?.stats.funds ?? null}
-          isEnabled
-          onBuild={(unit) => buildUnit(unit, productionSite.x, productionSite.y)}
-          onDismiss={() => setProductionOptions(null)}
-          onRestoreFocus={focus}
-          options={productionOptions.options}
-          presentation={menuPresentation}
-          site={productionSite}
-        />
-      )}
-      {unitActions === null ? null : (
-        <UnitActionMenu
-          aim={unitActions.aim ?? undefined}
-          anchor={unitActions.anchor ?? press}
-          anchorClearance={ordersClearance}
-          anchorTile={unitActions.destination}
-          armed={unitActions.armed ?? undefined}
-          attacker={unitActions.attacker ?? undefined}
-          isEnabled
-          onChoose={(index) => {
-            void runner.chooseUnitAction(index).catch((cause) => {
-              reportError(cause, "The order could not be given.");
-            });
-          }}
-          onDismiss={(how) =>
-            runner.dismissUnitAction(how).catch((cause: unknown) => {
-              reportError(cause, "The menu could not be closed.");
-              return true;
-            })
-          }
-          onHighlight={(index) => {
-            void runner.highlightUnitAction(index).catch((cause) => {
-              reportError(cause, "The order could not be lit.");
-            });
-          }}
-          onCover={coverBoard}
-          onRestoreFocus={focus}
-          opensWithCaret={unitActions.opensWithCaret}
-          options={unitActions.options}
-          preselected={unitActions.preselected ?? undefined}
-          presentation={menuPresentation}
-        />
-      )}
-    </>
-  );
+    );
+  }
 
   return (
     <Page>
@@ -799,153 +361,12 @@ export function PlannerPage() {
           <PlannerErrorNotice words={error} />
         ) : null}
 
+        <StandbyBoard runner={runner} />
         <Grid align="start" gap={4} xstyle={styles.layout}>
-          <Card
-            padding={0}
-            variant="ink"
-            xstyle={[styles.boardPanel, isBoardRequested && styles.boardPanelBoard]}
-          >
-            <VStack
-              gap={0}
-              ref={surfaceRef}
-              xstyle={[
-                styles.gameSurface,
-                isBoardRequested && styles.gameSurfaceBoard,
-                isFullscreen && styles.gameSurfaceFullscreen,
-                fullscreenMode === "immersive" && styles.gameSurfaceImmersive,
-              ]}
-            >
-              {/* The board's own box, which its readout sits in; in full screen
-                  the strip takes a row below it. */}
-              <VStack gap={0} xstyle={styles.boardArea}>
-                <BoardTable
-                  canvasContainerRef={canvasContainerRef}
-                  floating={<MatchMoment names="all" nearSeat={null} wordsStyle={styles.moment} />}
-                  layout={layout}
-                  overlay={
-                    <>
-                      {isBoardMenu ? boardMenus : null}
-                      {/* The orders give their own forecast, and their Fire key. */}
-                      {unitActions === null ? <BoardForecast entry={activeArmy ?? null} /> : null}
-                    </>
-                  }
-                  tableRef={tableRef}
-                  // Said over the table until the engine reports its view, as a
-                  // match and a replay say it; an error that kept it away, instead.
-                  waiting={
-                    isBoardRequested && !engineFailure
-                      ? (error ?? boardFailure ?? "Loading the board")
-                      : null
-                  }
-                  xstyle={styles.boardTable}
-                />
-                {/* The orders and the builds stand over the board's foot on a
-                    narrow screen, where the readout is: it steps aside while
-                    they are open rather than show cut off above them. */}
-                {playerRoster && !(menuPresentation === "sheet" && openMenu !== null) ? (
-                  <TileInfoBar />
-                ) : null}
-              </VStack>
-              {!isBoardRequested ? <BothSides /> : null}
-              {isBoardMenu ? null : boardMenus}
-              {isFullscreen ? boardHud : null}
-            </VStack>
-            {isFullscreen ? null : boardHud}
-          </Card>
-
+          <Stack xstyle={styles.stage}>
+            <BothSides />
+          </Stack>
           <VStack as="section" aria-label="Planner setup" gap={4}>
-            {locator && !mapFits ? (
-              <Card padding={3} variant="ink" xstyle={styles.locatorCard}>
-                {locator}
-              </Card>
-            ) : null}
-            {playerRoster && isBoardRequested ? (
-              <VStack as="section" aria-label="Armies" gap={0}>
-                <Card padding={0} xstyle={styles.rosterPanel}>
-                  <RosterList>
-                    {playerRoster.players.map((player) => {
-                      const isActive = playerRoster.activePlayerId === player.playerId;
-                      return (
-                        <RosterRow
-                          isActive={isActive}
-                          isViewer={isActive}
-                          key={player.playerId}
-                          name={player.displayFactionName}
-                          onActivatePower={isActive ? activatePower : undefined}
-                          player={player}
-                        />
-                      );
-                    })}
-                  </RosterList>
-                </Card>
-              </VStack>
-            ) : null}
-
-            {plannerSelection ? (
-              <SelectedUnitCard
-                factionName={factionNames.get(plannerSelection.playerId) ?? "Unknown army"}
-                onDelete={() => editPlanner({ type: "delete", unitId: plannerSelection.unitId })}
-                onHpChange={(hp) =>
-                  editPlanner({ type: "setHp", unitId: plannerSelection.unitId, hp })
-                }
-                unit={plannerSelection}
-              />
-            ) : null}
-
-            {isBoardRequested && previewSelector ? (
-              <Card padding={3}>{previewSelector}</Card>
-            ) : null}
-
-            {noBoard ? (
-              <Card padding={3}>
-                <PlannerNoBoardNotice words={noBoard} />
-              </Card>
-            ) : !hasStrikes && isPreviewedTurn && previewedArmy?.activePower !== undefined ? (
-              <Card padding={3}>
-                <Text type="supporting">
-                  {previewedName}&apos;s power is on, so it has no missiles to fire this turn. The
-                  preview comes back on the next army&apos;s turn.
-                </Text>
-              </Card>
-            ) : hasStrikes && areaStrikes ? (
-              <Card padding={0}>
-                <List
-                  hasDividers
-                  header={
-                    <VStack gap={1} padding={3}>
-                      {/* Each strike row shows the HP it removes, so the damage
-                          rule is reference text behind the info button. */}
-                      <HStack align="center" gap={1}>
-                        <Text type="label">{previewedName} missiles, in firing order</Text>
-                        <InfoTip
-                          content="Each missile removes 3 HP from every unit within 2 tiles of its center, and leaves at least 0.1 HP."
-                          label="How missiles do damage"
-                        />
-                      </HStack>
-                      <Text type="supporting">
-                        {isPreviewedTurn
-                          ? `Where the missiles land if ${previewedName} starts the super power now.`
-                          : `Where the missiles would land if ${previewedName} started the super power now. They aim again after each order, so plan this turn around them.`}
-                      </Text>
-                      {previewedArmy ? (
-                        <Text type="supporting">{superPowerCharge(previewedArmy)}</Text>
-                      ) : null}
-                    </VStack>
-                  }
-                >
-                  {areaStrikes.strikes.map((strike, index) => (
-                    <StrikeItem
-                      factionNames={factionNames}
-                      index={index}
-                      isAlly={isAlly}
-                      key={strike.policy}
-                      strike={strike}
-                    />
-                  ))}
-                </List>
-              </Card>
-            ) : null}
-
             <Card padding={4}>
               <VStack gap={4}>
                 <VStack gap={2}>
@@ -1008,83 +429,24 @@ export function PlannerPage() {
                         value={mapId}
                       />
                     </VStack>
-                    <RadioList
-                      isRequired
-                      label="Army to plan"
-                      onChange={setFirstPlayerId}
-                      value={firstPlayerId}
-                    >
+                    <VStack aria-label="Army to plan" gap={2} role="group">
                       {planner.summary.players.map((player) => (
-                        <RadioListItem
-                          description={teamLabel(player.team) ?? "No team"}
+                        <ArmyRow
+                          isPlanned={firstPlayerId === String(player.playerId)}
                           key={player.playerId}
-                          label={player.factionName}
-                          value={String(player.playerId)}
+                          onChange={(change) => updateSeat(player.playerId, change)}
+                          onChangeCo={(coId) => changeCo(player.playerId, coId)}
+                          onPlan={() => setFirstPlayerId(String(player.playerId))}
+                          player={player}
+                          seat={seatFor(player.playerId)}
                         />
                       ))}
-                    </RadioList>
-                    <Heading level={5}>Armies</Heading>
-                    {planner.summary.players.map((player) => {
-                      const seat = seatFor(player.playerId);
-                      const coName =
-                        coRoster.find((co) => co.awbwId === seat.coId)?.displayName ?? NO_CO_LABEL;
-                      return (
-                        <VStack gap={2} key={player.playerId}>
-                          <Text type="label">{player.factionName}</Text>
-                          <Selector
-                            label="CO"
-                            onChange={(value) =>
-                              changeCo(
-                                player.playerId,
-                                coRoster.find((co) => co.displayName === value)?.awbwId ?? NO_CO_ID,
-                              )
-                            }
-                            options={CO_OPTIONS}
-                            size="sm"
-                            value={coName}
-                          />
-                          <HStack gap={2}>
-                            <TextInput
-                              inputMode="numeric"
-                              label="Funds"
-                              onChange={(funds) => updateSeat(player.playerId, { funds })}
-                              size="sm"
-                              status={
-                                isWholeNumber(seat.funds)
-                                  ? undefined
-                                  : { type: "error", message: "Enter a whole number." }
-                              }
-                              value={seat.funds}
-                            />
-                            <TextInput
-                              inputMode="decimal"
-                              label="Power stars"
-                              onChange={(powerStars) =>
-                                updateSeat(player.playerId, {
-                                  powerStars,
-                                  importedCharge: undefined,
-                                })
-                              }
-                              size="sm"
-                              status={
-                                isStarCount(seat.powerStars)
-                                  ? undefined
-                                  : { type: "error", message: "Enter a number of stars." }
-                              }
-                              value={seat.powerStars}
-                            />
-                          </HStack>
-                          {seat.powerUses > 0 || seat.powerOn !== "none" ? (
-                            <Text type="supporting">{powerHistory(seat)}</Text>
-                          ) : null}
-                        </VStack>
-                      );
-                    })}
+                    </VStack>
                     {previewSelector}
                     <Button
                       clickAction={openBoard}
                       isDisabled={!canOpenBoard}
-                      label={isBoardRequested ? "Open the board again" : "Open the board"}
+                      label="Open the board"
                       variant="primary"
                     />
                   </>
@@ -1094,7 +456,6 @@ export function PlannerPage() {
           </VStack>
         </Grid>
       </VStack>
-      {isBoardRequested ? <KeysHelp board="play" /> : null}
     </Page>
   );
 }
@@ -1116,17 +477,6 @@ async function readGame(gameId: number): Promise<AwbwGameSnapshot> {
     case "unavailable":
       throw new Error("AWBW did not answer. Try again later.");
   }
-}
-
-/** How far an army's meter is from its super power, in words. */
-function superPowerCharge(army: PlayerRosterEntry): string {
-  const name = army.displayFactionName;
-  if (army.activePower !== undefined) return `${name} has a power on now.`;
-  const scop = readPowerMeter(army)?.scop;
-  if (!scop) return `${name} has no super power.`;
-  if (scop.remaining === 0) return `${name} has the charge for the super power.`;
-  const stars = Math.ceil((scop.remaining / (scop.charge / scop.stars)) * 10) / 10;
-  return `${name} needs ${stars} more stars for the super power.`;
 }
 
 /** The powers that an army used, and the one that is on. */
@@ -1177,202 +527,140 @@ function isStarCount(value: string): boolean {
   return parseStars(value) !== null;
 }
 
-function SelectedUnitCard({
-  factionName,
-  onDelete,
-  onHpChange,
-  unit,
+/**
+ * One army of the plan, on its own ground: who leads it, its funds and its
+ * power. The head is the key that plans its turn.
+ */
+function ArmyRow({
+  isPlanned,
+  onChange,
+  onChangeCo,
+  onPlan,
+  player,
+  seat,
 }: {
-  factionName: string;
-  onDelete: () => void;
-  onHpChange: (hp: number) => void;
-  unit: PlannerSelectedUnit;
+  isPlanned: boolean;
+  onChange: (change: Partial<SeatInput>) => void;
+  onChangeCo: (coId: number) => void;
+  onPlan: () => void;
+  player: MovePlannerSummary["players"][number];
+  seat: SeatInput;
 }) {
+  const code = player.factionCode;
+  const team = teamLabel(player.team);
   return (
-    <Card padding={4}>
-      <VStack gap={3}>
-        <MetadataList title={<Text type="label">Selected unit</Text>}>
-          <MetadataListItem label="Army">{factionName}</MetadataListItem>
-          <MetadataListItem label="Unit">{unit.unitName}</MetadataListItem>
-          <MetadataListItem label="Tile">
-            ({unit.x}, {unit.y})
-          </MetadataListItem>
-        </MetadataList>
+    <VStack gap={0} xstyle={armyGround.ground(code)}>
+      <button
+        aria-label={`Plan ${player.factionName}'s turn`}
+        aria-pressed={isPlanned}
+        onClick={onPlan}
+        type="button"
+        {...stylex.props(styles.armyHead, isPlanned && armyGround.head(code))}
+      >
+        <FactionCrest factionCode={code} size={14} />
+        <b>{player.factionName}</b>
+        {team ? <span>{team}</span> : null}
+        {isPlanned ? <Icon icon={IconCheck} xstyle={styles.planned} /> : null}
+      </button>
+      <VStack gap={2} padding={3}>
         <Selector
-          label="HP"
-          onChange={(value) => onHpChange(Number(value))}
-          options={HP_OPTIONS}
-          value={String(unit.hp)}
+          isLabelHidden
+          label={`${player.factionName} CO`}
+          onChange={(value) =>
+            onChangeCo(coRoster.find((co) => co.displayName === value)?.awbwId ?? NO_CO_ID)
+          }
+          options={CO_OPTIONS}
+          size="sm"
+          value={coRoster.find((co) => co.awbwId === seat.coId)?.displayName ?? NO_CO_LABEL}
         />
-        <Button clickAction={onDelete} label="Remove unit" size="sm" variant="destructive" />
+        <HStack gap={2}>
+          <TextInput
+            inputMode="numeric"
+            label="Funds"
+            onChange={(funds) => onChange({ funds })}
+            size="sm"
+            status={
+              isWholeNumber(seat.funds)
+                ? undefined
+                : { type: "error", message: "Enter a whole number." }
+            }
+            value={seat.funds}
+          />
+          <TextInput
+            inputMode="decimal"
+            label="Power stars"
+            onChange={(powerStars) => onChange({ powerStars, importedCharge: undefined })}
+            size="sm"
+            status={
+              isStarCount(seat.powerStars)
+                ? undefined
+                : { type: "error", message: "Enter a number of stars." }
+            }
+            value={seat.powerStars}
+          />
+        </HStack>
+        {seat.powerUses > 0 || seat.powerOn !== "none" ? (
+          <Text type="supporting">{powerHistory(seat)}</Text>
+        ) : null}
       </VStack>
-    </Card>
+    </VStack>
   );
 }
 
-function StrikeItem({
-  factionNames,
-  index,
-  isAlly,
-  strike,
-}: {
-  factionNames: Map<number, string>;
-  index: number;
-  isAlly: (unit: StruckUnit) => boolean;
-  strike: PreviewedAreaStrike;
-}) {
-  const policy = STRIKE_POLICIES[strike.policy];
-  const enemies = strike.units.filter((unit) => !isAlly(unit));
-  const allies = strike.units.filter(isAlly);
-  const hpLost = (units: StruckUnit[]) =>
-    units.reduce((total, unit) => total + unit.hpBefore - unit.hpAfter, 0) / 10;
-
-  return (
-    <ListItem
-      description={
-        <VStack gap={1}>
-          <Text type="supporting">
-            Center ({strike.x}, {strike.y}) · {enemies.length} enemy units lose {hpLost(enemies)} HP
-            · {allies.length} allied units lose {hpLost(allies)} HP
-          </Text>
-          {strike.units.map((unit) => (
-            <Text key={`${unit.x},${unit.y}`} type="supporting">
-              {isAlly(unit) ? "Ally" : "Enemy"} {factionNames.get(unit.playerId) ?? ""}{" "}
-              {unit.unitName} at ({unit.x}, {unit.y}): {formatHp(unit.hpBefore)} →{" "}
-              {formatHp(unit.hpAfter)} HP
-            </Text>
-          ))}
-        </VStack>
-      }
-      label={`${index + 1}. ${policy.label}`}
-      startContent={
-        <Center
-          aria-hidden
-          height={20}
-          isInline
-          width={20}
-          xstyle={[styles.strikeSwatch, styles[policy.swatch]]}
-        >
-          <Text color="inherit" size="sm" type="inherit" weight="bold">
-            {String(index + 1)}
-          </Text>
-        </Center>
-      }
-    />
-  );
-}
-
-/** Exact HP in tenths, as the visible HP that AWBW rounds it up to. */
-function formatHp(exactHp: number): number {
-  return Math.ceil(exactHp / 10);
+/** The board's canvas, held off screen so the engine is ready when a board is asked for. */
+function StandbyBoard({ runner }: { runner: GameRunner }) {
+  const { canvasContainerRef } = useCanvasCourierSurface({
+    host: runner.host,
+    canvasClassName: stylex.props(styles.standbyCanvas).className ?? "",
+  });
+  return <Stack aria-hidden="true" ref={canvasContainerRef} xstyle={styles.standby} />;
 }
 
 const styles = stylex.create({
-  moment: { gridArea: "1 / 1" },
   layout: {
     gridTemplateColumns: {
       default: "minmax(0, 1fr)",
-      [rosterLayout.desktopMedia]: rosterLayout.railColumns,
-    },
-    justifyContent: {
-      default: "stretch",
-      [rosterLayout.desktopMedia]: "center",
+      [pageLayout.desktopMedia]: "minmax(0, 1fr) 340px",
     },
   },
-  boardPanel: {
-    overflow: "hidden",
-    justifySelf: "start",
-    inlineSize: "100%",
-    maxInlineSize: rosterLayout.boardMaxInlineSize,
-  },
-  // The panel's width is kept for a 3:2 board; a phone on its side sets the
-  // board's height itself (`gameSurfaceBoard`), and then has width to spare.
-  // A phone's board runs to the panel's edges, so its corners are square, as
-  // a match's are, rather than rounded over the corner tiles.
-  boardPanelBoard: {
-    borderRadius: { default: null, [pageLayout.phoneMedia]: 0 },
-    maxInlineSize: {
-      default: rosterLayout.boardMaxInlineSize,
-      [pageLayout.sidewaysPhoneMedia]: "100%",
-      [pageLayout.sidewaysWidePhoneMedia]: "100%",
-    },
-  },
-  gameSurface: {
+  stage: {
     position: "relative",
-    // Clear of the top bar, which stays on screen, when it is scrolled to.
-    scrollMarginBlockStart: {
-      default: `calc(${pageLayout.topBarHeight} + env(safe-area-inset-top, 0px))`,
-      [pageLayout.phoneMedia]: `calc(${pageLayout.topBarHeightPhone} + env(safe-area-inset-top, 0px))`,
-    },
     aspectRatio: "3 / 2",
-    backgroundColor: awbrnVars.ink950,
   },
-  // A phone's board is a strip of a few tiles at 3:2, so once there is a board
-  // it takes most of the screen's height, the strip and its keys below it
-  // still in reach; a tall phone stops short of a square-and-a-half. A phone
-  // on its side, as wide as a tablet or not, is too short for that: the board
-  // takes the height between the top bar and any tab bar, and the panel's
-  // whole width, and the strip is a scroll below it.
-  gameSurfaceBoard: {
-    aspectRatio: {
-      default: "3 / 2",
-      [pageLayout.uprightPhoneMedia]: "auto",
-      [pageLayout.sidewaysPhoneMedia]: "auto",
-      [pageLayout.sidewaysWidePhoneMedia]: "auto",
-    },
-    blockSize: {
-      default: "auto",
-      [pageLayout.uprightPhoneMedia]: "min(62svh, 150vw)",
-      [pageLayout.sidewaysPhoneMedia]: `calc(100svh - ${pageLayout.topBarHeightPhone} - ${pageLayout.tabBarHeight})`,
-      [pageLayout.sidewaysWidePhoneMedia]: `calc(100svh - ${pageLayout.topBarHeight})`,
-    },
-  },
-  gameSurfaceFullscreen: {
+  armyHead: {
+    display: "flex",
     alignItems: "center",
-    aspectRatio: "auto",
-    blockSize: "100%",
-    inlineSize: "100%",
-    justifyContent: "center",
+    gap: "8px",
+    minBlockSize: "44px",
+    paddingInline: "12px",
+    borderStyle: "none",
+    backgroundColor: awbrnVars.paperWell,
+    color: awbrnVars.textOnInkStrong,
+    fontFamily: "inherit",
+    fontSize: awbrnVars.text15,
+    textAlign: "start",
+    cursor: "pointer",
+    outlineColor: "currentColor",
+    outlineOffset: "-4px",
+    outlineStyle: { default: "none", ":focus-visible": "solid" },
+    outlineWidth: "2px",
   },
-  gameSurfaceImmersive: {
+  planned: {
+    marginInlineStart: "auto",
+  },
+  standby: {
     position: "fixed",
-    inset: 0,
-    zIndex: 100,
-    blockSize: "100dvh",
-    inlineSize: "100dvw",
-    paddingBlock: "env(safe-area-inset-top) env(safe-area-inset-bottom)",
-    paddingInline: "env(safe-area-inset-left) env(safe-area-inset-right)",
+    insetBlockStart: 0,
+    insetInlineStart: "-10000px",
+    inlineSize: "960px",
+    blockSize: "640px",
+    visibility: "hidden",
+    pointerEvents: "none",
   },
-  // The board takes the surface, less the strip's row in full screen.
-  boardArea: {
-    position: "relative",
-    alignSelf: "stretch",
-    flexBasis: 0,
-    flexGrow: 1,
-    minBlockSize: 0,
-  },
-  locatorCard: {
-    display: "grid",
-    justifyItems: "center",
-  },
-  boardTable: {
-    position: "absolute",
-    inset: 0,
-  },
-  // While a resize waits for the engine's next frame, the last frame keeps
-  // its shape, cropped about the middle, rather than being squashed to the
-  // new box. (`none` would draw it a device pixel per CSS pixel.)
-  gameCanvas: {
+  standbyCanvas: {
     display: "block",
     width: "100%",
     height: "100%",
-    objectFit: "cover",
-    objectPosition: "center",
-    outline: "none",
-    imageRendering: "pixelated",
-  },
-  gameCanvasHidden: {
-    visibility: "hidden",
   },
   sides: {
     position: "absolute",
@@ -1394,44 +682,4 @@ const styles = stylex.create({
   },
   standNear: { insetInlineStart: { default: "22%", [pageLayout.phoneMedia]: "24%" } },
   standFar: { insetInlineStart: { default: "78%", [pageLayout.phoneMedia]: "76%" } },
-  rosterPanel: {
-    overflow: "hidden",
-  },
-  // The badge on the board: the number on dark ink, in a ring of the
-  // missile's color.
-  strikeSwatch: {
-    flexShrink: 0,
-    borderWidth: 2,
-    borderStyle: "solid",
-    backgroundColor: awbrnVars.ink950,
-    color: awbrnVars.textOnInkStrong,
-    lineHeight: 1,
-  },
-  infantry: {
-    borderColor: missileVars.infantry,
-  },
-  funds: {
-    borderColor: missileVars.funds,
-  },
-  hp: {
-    borderColor: awbrnVars.textOnInkStrong,
-    outlineWidth: 1,
-    outlineStyle: "solid",
-    outlineColor: awbrnVars.ink950,
-  },
-  boardHud: {
-    alignSelf: "stretch",
-    flexShrink: 0,
-    borderTopWidth: borderVars["--border-width"],
-    borderTopStyle: "solid",
-    borderTopColor: awbrnVars.rule,
-    backgroundColor: colorVars["--color-background-surface"],
-  },
-  // The notice takes the strip's ground and the line it stands in for, so the
-  // strip keeps its height when the notice cuts.
-  noticeLine: {
-    color: colorVars["--color-text-primary"],
-    fontSize: typeScaleVars["--text-supporting-size"],
-    lineHeight: typeScaleVars["--text-supporting-leading"],
-  },
 });

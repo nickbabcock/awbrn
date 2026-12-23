@@ -44,12 +44,10 @@ export function useMinimapState() {
  */
 export function MatchThumb({
   isEager = false,
-  phoneSize,
   size = 80,
   ...source
 }: {
   isEager?: boolean;
-  phoneSize?: MatchThumbSize;
   size?: MatchThumbSize;
 } & (
   | { map: MapCatalogEntry; mapId?: never; revision?: never }
@@ -69,11 +67,7 @@ export function MatchThumb({
     <HStack
       as="span"
       aria-hidden="true"
-      xstyle={[
-        styles.well,
-        state === "ready" && map && styles.inked,
-        styles.edge(size, phoneSize ?? size),
-      ]}
+      xstyle={[styles.well, state === "ready" && map && styles.inked, styles.edge(size, size)]}
     >
       {isFailed ? (
         <Icon icon={IconMap} size="md" xstyle={styles.failed} />

@@ -20,7 +20,7 @@ export function IdleUnits({
   idle: readonly IdleUnit[];
   onShow: (tile: { x: number; y: number }) => void;
 }) {
-  const shown = useRef(new Map<UnitKind, number>());
+  const shown = useRef(new Map<UnitKind, { x: number; y: number; at: number }>());
   if (idle.length === 0) return null;
   const kinds = Map.groupBy(idle, ({ unit }) => unit);
   return (
@@ -30,9 +30,13 @@ export function IdleUnits({
           <button
             aria-label={`${unitName(unit)}, ${units.length} to act: show on the board`}
             onClick={() => {
-              const next = ((shown.current.get(unit) ?? -1) + 1) % units.length;
-              shown.current.set(unit, next);
-              onShow(units[next]!);
+              // One that has acted since leaves its place to the next.
+              const last = shown.current.get(unit);
+              const listed = units.findIndex(({ x, y }) => x === last?.x && y === last.y);
+              const at = last ? (listed < 0 ? last.at : listed + 1) % units.length : 0;
+              const next = units[at]!;
+              shown.current.set(unit, { x: next.x, y: next.y, at });
+              onShow(next);
             }}
             type="button"
             {...stylex.props(styles.cell)}

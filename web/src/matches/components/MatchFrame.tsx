@@ -30,7 +30,7 @@ const FLANK_MIN = 208;
 export const FLANKS_MIN = 2 * FLANK_MIN;
 /** The step keys under a replay's board, which the board leaves room for. */
 export const FOOT_HEIGHT = 56;
-/** The least the middle takes: a small map still has room for its menus and step keys. */
+/** The least the middle takes, where the armies leave it: room for a small map's menus and step keys. */
 const MIDDLE_MIN = 560;
 
 /**
@@ -420,7 +420,7 @@ const styles = stylex.create({
     position: "relative",
     display: "grid",
     gridTemplateColumns: {
-      default: "minmax(0, 1fr) var(--board-w, calc(100% - 464px)) minmax(0, 1fr)",
+      default: `minmax(0, 1fr) min(var(--board-w, calc(100% - 464px)), calc(100% - ${FLANKS_MIN}px)) minmax(0, 1fr)`,
       [PHONE]: "minmax(0, 1fr)",
       [SIDE]: "clamp(132px, 26%, 172px) minmax(0, 1fr) clamp(132px, 26%, 172px)",
     },

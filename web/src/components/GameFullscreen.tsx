@@ -1,37 +1,15 @@
-import { Button } from "#/ui/Button.tsx";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { HStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useState } from "react";
 import type { GameFullscreenMode } from "#/canvas_courier/index.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { IconFullScreen } from "#/ui/icons.tsx";
 
 /** Coarse pointers have no Esc, so the shortcut is only named where it exists. */
 const KEYBOARD_MEDIA = "(pointer: fine)";
 
 /** How long the immersive notice holds before it cuts away. */
 const NOTICE_DURATION_MS = 4400;
-
-/**
- * The command that gives the board the whole screen.
- *
- * It sits on the readout strip with the other commands rather than floating
- * over the map. A control parked on the battlefield covers the one thing the
- * screen is for, and the board already has a strip whose whole job is holding
- * what a player can do to it.
- */
-export function GameFullscreenButton({ onEnter }: { onEnter: () => void }) {
-  return (
-    <Button
-      clickAction={onEnter}
-      icon={<IconFullScreen height={16} width={16} />}
-      label="Full screen"
-      size="sm"
-      variant="secondary"
-    />
-  );
-}
 
 /**
  * The one thing native full screen supplies that the fallback cannot: the

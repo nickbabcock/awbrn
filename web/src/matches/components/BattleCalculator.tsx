@@ -1,7 +1,7 @@
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Grid } from "@astryxdesign/core/Grid";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
-import { Stack, VStack } from "@astryxdesign/core/Stack";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
@@ -23,10 +23,13 @@ import {
   HEALTH_BARS_MAX,
   barsToPoints,
   defaultTerrain,
+  completeSide,
   engagementLabel,
+  figuresUsed,
   formatFunds,
   fundsSpan,
   impossibleLabel,
+  missingFigures,
   pointsToBars,
   retypeFighter,
   seatsFrom,
@@ -48,7 +51,6 @@ import type {
   BattleCalculatorError,
   BattleFighter,
   BattleReportWire,
-  BattleSide,
   CatalogDomain,
   PlayerRosterSnapshot,
   Terrain,
@@ -123,12 +125,7 @@ const FALLBACK_DEFENDER_FACTION = "bm";
  */
 const NO_COMMANDER = "none";
 
-/** The marks a player already reads these five quantities by. */
 const COIN = uiAtlasSpriteStyle("Coin.png");
-const PROPERTY = uiAtlasSpriteStyle("BuildingsCaptured.png");
-const COM_TOWER = uiAtlasSpriteStyle("commtowericon.png");
-const HP = uiAtlasSpriteStyle("HP.png");
-const AMMO = uiAtlasSpriteStyle("Ammo.png");
 
 export function BattleCalculator({
   isOpen = true,
@@ -333,6 +330,9 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
   const row = kit.report?.rows?.[0];
   const result = row?.result;
   const attackerName = unitName(kit.catalog, kit.attacker.fighter.unit);
+  const missing = [
+    ...new Set([...missingFigures(kit.attacker.side), ...missingFigures(kit.defender.side)]),
+  ];
   const targetName = row?.name ?? unitName(kit.catalog, kit.defender.fighter.unit);
 
   return (
@@ -362,7 +362,10 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
             </VisuallyHidden>
             <span aria-hidden="true" {...stylex.props(styles.figures)}>
               <b {...stylex.props(styles.deal)}>{span(result.damage)}%</b>
-              <span {...stylex.props(styles.funds)}>{fundsSpan(result.valueDealt)}</span>
+              <span {...stylex.props(styles.funds)}>
+                <Coin />
+                {fundsSpan(result.valueDealt)}
+              </span>
             </span>
             {result.destroys || result.mayDestroy ? (
               <b aria-hidden="true" {...stylex.props(styles.words)}>
@@ -376,11 +379,18 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
                 </span>
                 <b {...stylex.props(styles.take)}>{result.counter ? span(result.counter) : "0"}</b>
                 {result.valueTaken ? (
-                  <span {...stylex.props(styles.funds)}>{fundsSpan(result.valueTaken)}</span>
+                  <span {...stylex.props(styles.funds)}>
+                    <Coin />
+                    {fundsSpan(result.valueTaken)}
+                  </span>
                 ) : null}
               </span>
             )}
           </>
+        ) : missing.length > 0 ? (
+          <Text color="inherit" type="inherit" xstyle={styles.words}>
+            Enter their {missing.join(" and ")}
+          </Text>
         ) : row ? (
           <Text color="inherit" type="inherit" xstyle={styles.words}>
             {impossibleLabel(row.impossible ?? "no-weapon")}
@@ -391,10 +401,16 @@ function DuelPanel({ kit }: { kit: PanelKit }) {
   );
 }
 
+/** What a value is in. Raw span: an inline atlas crop, which no Astryx component takes. */
+function Coin() {
+  return <span style={COIN ?? undefined} {...stylex.props(styles.coin)} />;
+}
+
 /** One army: its commander, their power, what they hold, and the unit that fights. */
 function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
   const { factionCode, fighter, onFighterChange, onSideChange, role, side } = seat;
   const isAttacker = role === "Attacker";
+  const used = figuresUsed(side);
   const abilities = side.commander === undefined ? null : getCoAbilities(side.commander);
   const unit = unitEntry(kit.catalog?.units ?? [], fighter.unit);
   const ground = terrainEntry(kit.catalog?.terrains ?? [], fighter.terrain);
@@ -477,7 +493,7 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
           value={fighter.terrain}
         />
         <Figure
-          art={HP}
+          word="HP"
           label={`${role} health`}
           max={HEALTH_BARS_MAX}
           min={1}
@@ -488,45 +504,47 @@ function Half({ kit, seat }: { kit: PanelKit; seat: Seat }) {
             every unit that carries any. */}
         {unit && unit.maxAmmo > 0 ? (
           <Figure
-            art={AMMO}
+            word="Ammo"
             label={`${role} ammo`}
             max={unit.maxAmmo}
             onChange={(ammo) => onFighterChange({ ...fighter, ammo })}
             value={fighter.ammo ?? unit.maxAmmo}
           />
         ) : null}
+        {used.funds ? (
+          <Figure
+            isWide
+            label={`${role} funds`}
+            onChange={(funds) => onSideChange({ ...side, funds })}
+            step={1000}
+            value={side.funds}
+            word="Funds"
+          />
+        ) : null}
+        {used.properties ? (
+          <Figure
+            label={`${role} properties, com towers included`}
+            max={200}
+            min={side.comTowers ?? 0}
+            onChange={(properties) => onSideChange({ ...side, properties })}
+            value={side.properties}
+            word="Properties"
+          />
+        ) : null}
         <Figure
-          art={COIN}
-          isWide
-          label={`${role} funds`}
-          onChange={(funds) => onSideChange({ ...side, funds })}
-          step={1000}
-          value={side.funds}
-        />
-        {/* A tower is a property, so each count bounds the other. */}
-        <Figure
-          art={PROPERTY}
-          label={`${role} properties, com towers included`}
-          max={200}
-          min={side.comTowers ?? 0}
-          onChange={(properties) => onSideChange({ ...side, properties })}
-          value={side.properties}
-        />
-        <Figure
-          art={COM_TOWER}
           label={`${role} com towers`}
-          max={side.properties ?? 200}
+          max={used.properties ? (side.properties ?? 200) : 200}
           onChange={(comTowers) => onSideChange({ ...side, comTowers })}
           value={side.comTowers}
+          word="Towers"
         />
       </Grid>
     </VStack>
   );
 }
 
-/** A count, by the mark the army panels give it. One not known yet is marked, and waits. */
+/** A count beside its word. One not known yet is marked, and waits. */
 function Figure({
-  art,
   isWide = false,
   label,
   max,
@@ -534,8 +552,8 @@ function Figure({
   onChange,
   step,
   value,
+  word,
 }: {
-  art: React.CSSProperties | null;
   isWide?: boolean;
   label: string;
   max?: number;
@@ -543,9 +561,13 @@ function Figure({
   onChange: (value: number) => void;
   step?: number;
   value: number | undefined;
+  word: string;
 }) {
   return (
-    <VStack gap={0} xstyle={isWide && styles.wide}>
+    <HStack as="span" xstyle={[styles.count, isWide && styles.wide]}>
+      <Text aria-hidden="true" color="inherit" type="inherit" xstyle={styles.countWord}>
+        {word}
+      </Text>
       <NumberInput
         controlXstyle={[styles.figure, value === undefined && styles.figureMissing]}
         isLabelHidden
@@ -555,16 +577,10 @@ function Figure({
         min={min}
         onChange={(next) => onChange(Math.min(Math.max(next ?? min, min), max ?? Infinity))}
         placeholder="?"
-        startIcon={
-          art ? (
-            // Raw span: an inline atlas crop, which no Astryx component takes.
-            <span aria-hidden="true" style={art} {...stylex.props(styles.spriteArt)} />
-          ) : undefined
-        }
         step={step}
         value={value}
       />
-    </VStack>
+    </HStack>
   );
 }
 
@@ -760,13 +776,6 @@ function blankFighter(): BattleFighter {
   };
 }
 
-function completeSide(side: CalculatorSide): BattleSide | null {
-  if (side.funds === undefined || side.properties === undefined || side.comTowers === undefined) {
-    return null;
-  }
-  return { ...side, funds: side.funds, properties: side.properties, comTowers: side.comTowers };
-}
-
 function errorMessage(error: BattleCalculatorError): string {
   const instruction = {
     health: "Check unit health.",
@@ -815,6 +824,17 @@ const styles = stylex.create({
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
     alignItems: "stretch",
     padding: spacingVars["--spacing-3"],
+  },
+  count: {
+    display: "flex",
+    alignItems: "center",
+    paddingInlineStart: spacingVars["--spacing-2"],
+    backgroundColor: awbrnVars.paperWell,
+  },
+  countWord: {
+    flexShrink: 0,
+    fontSize: "13px",
+    fontWeight: 700,
   },
   wide: {
     gridColumn: "1 / -1",
@@ -937,6 +957,11 @@ const styles = stylex.create({
   takeWord: {
     fontSize: "13px",
     fontWeight: 700,
+  },
+  coin: {
+    display: "inline-block",
+    marginInlineEnd: "4px",
+    verticalAlign: "-3px",
   },
   funds: {
     color: awbrnVars.textOnInkSecondary,

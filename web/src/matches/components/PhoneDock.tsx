@@ -100,7 +100,14 @@ export function DockPowerKey({
         label={`${name} in effect`}
         onClick={onOpen}
         variant="secondary"
-        xstyle={[styles.key, styles.powerOn]}
+        xstyle={[
+          styles.key,
+          styles.powerOn,
+          styles.ground(
+            factionColorVar(entry.displayFactionCode, "accent"),
+            factionColorVar(entry.displayFactionCode, "on"),
+          ),
+        ]}
       >
         {name}
       </Button>
@@ -183,9 +190,7 @@ const styles = stylex.create({
     color: awbrnVars.textOnInkStrong,
   },
   powerOn: {
-    borderColor: awbrnVars.mark,
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.ink900,
+    borderColor: "transparent",
     fontSize: "14px",
     fontStretch: "75%",
     fontWeight: 900,

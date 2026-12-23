@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 
 /**
@@ -57,18 +57,17 @@ export function useBoardCover(runner: GameRunner): (ordersTop: number | null) =>
 }
 
 /**
- * Tells `onCover` where what stands over the board's foot begins, while it
+ * Tells `cover` where what stands over the board's foot begins, while it
  * stands and again whenever it or the window changes size. It is read once
  * more as it lands, its rise being a transform.
  */
 export function useCoverReport(
   ref: RefObject<HTMLElement | null>,
-  onCover: ((top: number | null) => void) | undefined,
+  cover: ((top: number | null) => void) | undefined,
 ): void {
-  const cover = useEffectEvent((top: number | null) => onCover?.(top));
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element || !cover) return;
     const measure = () => cover(element.getBoundingClientRect().top);
     measure();
     const observer = new ResizeObserver(measure);
@@ -81,5 +80,5 @@ export function useCoverReport(
       element.removeEventListener("animationend", measure);
       cover(null);
     };
-  }, [ref]);
+  }, [cover, ref]);
 }

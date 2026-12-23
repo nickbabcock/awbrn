@@ -1,13 +1,7 @@
 import { z } from "zod";
 import { decodeCursor } from "#/utils/cursor.ts";
 import { matchIdSchema } from "./match_id";
-import type {
-  MatchOutcome,
-  MatchPhase,
-  MatchHistorySeat,
-  RankedPool,
-  SeatResultReason,
-} from "./schemas";
+import type { MatchOutcome, MatchPhase, MatchHistorySeat, SeatResultReason } from "./schemas";
 
 /** Finished matches are the only ones this record holds. */
 export const COMPLETED_MATCH_PHASE: MatchPhase = "completed";
@@ -53,43 +47,6 @@ export function viewerOutcome(seats: readonly MatchHistorySeat[]): MatchOutcome 
   return best;
 }
 
-/** The verdict, in the HUD voice the readouts use. */
-export function formatVerdict(outcome: MatchOutcome | null): string {
-  switch (outcome) {
-    case "win":
-      return "Victory";
-    case "loss":
-      return "Defeat";
-    case "draw":
-      return "Draw";
-    case null:
-      return "No result";
-  }
-}
-
-/**
- * What the match did to the viewer's rating, in one line.
- *
- * An unranked match has no line at all. A ranked match which the pool's rating
- * writer has not reached says so rather than showing nothing, because the
- * report can be open before the rating moves.
- */
-export function formatRatingChange(
-  seat: { ratingBefore: number | null; ratingAfter: number | null } | undefined,
-  pool: RankedPool | null,
-): string | null {
-  if (pool === null) return null;
-  if (!seat || seat.ratingBefore === null || seat.ratingAfter === null) {
-    return "Rating pending";
-  }
-
-  const before = Math.round(seat.ratingBefore);
-  const after = Math.round(seat.ratingAfter);
-  const change = after - before;
-  const sign = change >= 0 ? "+" : "-";
-  return `${before} → ${after} (${sign}${Math.abs(change)})`;
-}
-
 /**
  * Why the seat ended where it did, in the game's own words.
  *
@@ -121,36 +78,6 @@ export function formatSeatResultReason(
     case "agreement":
       return "Agreed draw";
   }
-}
-
-/**
- * How long the match ran, from the first day to the last.
- *
- * Null while a match has no start time, which no finished match written by the
- * current server lacks, but older rows can.
- */
-export function formatMatchDuration(startedAt: string | null, completedAt: string): string | null {
-  if (startedAt === null) {
-    return null;
-  }
-
-  const started = Date.parse(startedAt);
-  const completed = Date.parse(completedAt);
-  if (!Number.isFinite(started) || !Number.isFinite(completed) || completed < started) {
-    return null;
-  }
-
-  const minutes = Math.round((completed - started) / 60_000);
-  if (minutes < 60) {
-    return `${Math.max(1, minutes)} min`;
-  }
-
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) {
-    return `${hours} hr`;
-  }
-
-  return `${Math.round(hours / 24)} days`;
 }
 
 /** The seats the reported player did not hold, in slot order. */

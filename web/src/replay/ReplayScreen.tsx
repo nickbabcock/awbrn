@@ -26,7 +26,7 @@ import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
 import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { ArmySide, DayHead, OtherArmies } from "#/matches/components/Flank.tsx";
-import { pickFlanks } from "#/matches/components/flanks.ts";
+import { lastStanding, pickFlanks } from "#/matches/components/flanks.ts";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { PhoneBoardKeys } from "#/matches/components/PhoneBoardKeys.tsx";
 import { PhoneDock } from "#/matches/components/PhoneDock.tsx";
@@ -87,6 +87,7 @@ export function ReplayScreen({
   title,
   viewpoint,
   views,
+  winners,
 }: {
   /** Loads another archive from a file. */
   archiveKey?: ReactNode;
@@ -112,6 +113,8 @@ export function ReplayScreen({
   title: string;
   viewpoint?: ReactNode;
   views: ArmyView[];
+  /** The seats that won, where the match's record says; else the board's end does. */
+  winners?: readonly number[];
 }) {
   const replayPosition = useGameStore((state) => state.replayPosition);
   const nameOf = (playerId: number | null) =>
@@ -322,17 +325,21 @@ export function ReplayScreen({
   const openCalculator = () => setIsCalculatorOpen(true);
   const flanks = pickFlanks(views, mover?.army.entry.playerId ?? null);
   const viewerTeam = teamFromId(views.find((view) => view.isViewer)?.army.entry.team);
+  // The last step says how it ended, as the live match did.
+  const isAtEnd = position !== null && position.total > 0 && position.index >= position.total;
+  const won = isAtEnd ? (winners ?? lastStanding(views)) : [];
+  const isLit = (view: ArmyView) =>
+    won.length > 0 ? won.includes(view.army.entry.playerId) : view.army.isActive;
   const sayFor = (view: ArmyView | null) => {
-    if (view === null) return null;
-    if (position !== null && position.index >= position.total && heading !== undefined) {
-      return view === flanks.near ? heading : null;
-    }
-    return null;
+    if (view === null || !isAtEnd) return null;
+    if (won.includes(view.army.entry.playerId)) return view.isViewer ? "You won" : "Won";
+    return won.length === 0 && view === flanks.near ? (heading ?? null) : null;
   };
 
   const near = (
     <ArmySide
       head={<DayHead back={back} day={day} />}
+      isLit={flanks.near ? isLit(flanks.near) : undefined}
       isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.near)}
@@ -389,6 +396,7 @@ export function ReplayScreen({
           )}
         </HStack>
       }
+      isLit={flanks.far ? isLit(flanks.far) : undefined}
       isTimed={false}
       onOpen={openArmySheet}
       say={sayFor(flanks.far)}
@@ -483,7 +491,9 @@ export function ReplayScreen({
           />
         }
         near={near}
-        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} viewerTeam={viewerTeam} />}
+        scoreline={
+          <Scoreline flanks={flanks} isLit={isLit} onOpen={openArmySheet} viewerTeam={viewerTeam} />
+        }
         surfaceRef={surfaceRef}
         table={
           <BoardTable
@@ -499,6 +509,22 @@ export function ReplayScreen({
         }
       />
       <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title={title} width={360}>
+        {/* Held sideways, neither army's side has room for these. */}
+        {mode === "side" && viewpoint ? (
+          <section aria-label="Viewpoint" {...stylex.props(styles.menuViewpoint)}>
+            {viewpoint}
+          </section>
+        ) : null}
+        {mode === "side" && log ? (
+          <MenuRow
+            icon={<Icon icon={IconLog} size="sm" />}
+            label="The day's log"
+            onClick={() => {
+              setIsMenuOpen(false);
+              setIsLogOpen(true);
+            }}
+          />
+        ) : null}
         {downloadHref ? (
           <MenuRow
             icon={<Icon icon={IconDownload} size="sm" />}
@@ -591,6 +617,9 @@ const styles = stylex.create({
     display: { default: "grid", [flankSize.side]: "none" },
     gridTemplateColumns: "minmax(0, 1fr)",
     gap: spacingVars["--spacing-1"],
+  },
+  menuViewpoint: {
+    padding: spacingVars["--spacing-3"],
   },
   phoneViewpoint: {
     paddingBlockStart: spacingVars["--spacing-2"],

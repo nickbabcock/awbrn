@@ -69,6 +69,15 @@ export function awbrnOutline(archive: unknown): LogBoundary[] | null {
   let holder = holderAfter(0) ?? 0;
   const boundaries: LogBoundary[] = [{ day, actingSlot: null }];
   const board = new AwbrnBoard();
+  const map = isRecord(archive.setup.map) ? archive.setup.map : null;
+  for (const unit of Array.isArray(map?.units) ? map.units.filter(isRecord) : []) {
+    const [x, y] = Array.isArray(unit.position) ? (unit.position as unknown[]) : [];
+    board.place(
+      readTile({ x, y }),
+      isUnitKind(unit.unit) ? unit.unit : null,
+      typeof unit.hp === "number" ? unit.hp : null,
+    );
+  }
   actions.forEach((action, index) => {
     const type = action.command.type;
     if (type === "resign") out.add(action.player);
@@ -118,8 +127,12 @@ class AwbrnBoard {
     { player: number; unit: unknown; points: number | null }
   >();
 
-  build(tile: { x: number; y: number } | null, kind: UnitKind | null): void {
-    if (tile) this.units.set(tileKey(tile), { kind, health: FULL_HEALTH });
+  place(
+    tile: { x: number; y: number } | null,
+    kind: UnitKind | null,
+    health: number | null = FULL_HEALTH,
+  ): void {
+    if (tile) this.units.set(tileKey(tile), { kind, health });
   }
 
   kindAt(tile: { x: number; y: number } | null): UnitKind | null {
@@ -196,7 +209,7 @@ function awbrnSummary(action: AwbrnAction, coId: number | null, board: AwbrnBoar
     case "build": {
       const kind = isUnitKind(command.unit_type) ? command.unit_type : null;
       const tile = readTile(command.position);
-      board.build(tile, kind);
+      board.place(tile, kind);
       return { kind: "built", unit: kind, tile };
     }
     case "moveUnit": {

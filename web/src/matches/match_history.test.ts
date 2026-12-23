@@ -2,11 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   decodeMatchHistoryCursor,
   encodeMatchHistoryCursor,
-  formatMatchDuration,
-  formatRatingChange,
   formatReportResult,
   formatSeatResultReason,
-  formatVerdict,
   opposingSeats,
   viewerOutcome,
 } from "./match_history";
@@ -64,15 +61,6 @@ describe("match history cursors", () => {
   });
 });
 
-describe("formatVerdict", () => {
-  it("names each outcome", () => {
-    expect(formatVerdict("win")).toBe("Victory");
-    expect(formatVerdict("loss")).toBe("Defeat");
-    expect(formatVerdict("draw")).toBe("Draw");
-    expect(formatVerdict(null)).toBe("No result");
-  });
-});
-
 describe("formatSeatResultReason", () => {
   it("reads a win with no reason as the surviving army", () => {
     expect(formatSeatResultReason("win", null)).toBe("Last army standing");
@@ -95,34 +83,6 @@ describe("formatSeatResultReason", () => {
   });
 });
 
-describe("formatMatchDuration", () => {
-  it("reports minutes below an hour", () => {
-    expect(formatMatchDuration("2026-01-01T00:00:00.000Z", "2026-01-01T00:42:00.000Z")).toBe(
-      "42 min",
-    );
-  });
-
-  it("never reports a finished match as zero minutes", () => {
-    expect(formatMatchDuration("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:10.000Z")).toBe(
-      "1 min",
-    );
-  });
-
-  it("reports hours up to two days, then days", () => {
-    expect(formatMatchDuration("2026-01-01T00:00:00.000Z", "2026-01-01T06:00:00.000Z")).toBe(
-      "6 hr",
-    );
-    expect(formatMatchDuration("2026-01-01T00:00:00.000Z", "2026-01-05T00:00:00.000Z")).toBe(
-      "4 days",
-    );
-  });
-
-  it("is null when the match has no start time or the times disagree", () => {
-    expect(formatMatchDuration(null, "2026-01-01T00:00:00.000Z")).toBeNull();
-    expect(formatMatchDuration("2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z")).toBeNull();
-  });
-});
-
 describe("opposingSeats", () => {
   it("keeps every seat the viewer did not hold, in order", () => {
     const seats = [
@@ -136,30 +96,6 @@ describe("opposingSeats", () => {
   it("is empty when the viewer held every seat", () => {
     const seats = [seat({ slotIndex: 0 }), seat({ slotIndex: 1 })];
     expect(opposingSeats(seats, [0, 1])).toEqual([]);
-  });
-});
-
-describe("formatRatingChange", () => {
-  it("says nothing about an unranked match", () => {
-    expect(formatRatingChange(seat({ ratingBefore: 1500, ratingAfter: 1520 }), null)).toBeNull();
-  });
-
-  it("reports a rise, a fall, and a rating which did not move", () => {
-    const pool = "async" as const;
-    expect(formatRatingChange(seat({ ratingBefore: 1487.2, ratingAfter: 1512.4 }), pool)).toBe(
-      "1487 → 1512 (+25)",
-    );
-    expect(formatRatingChange(seat({ ratingBefore: 1600.4, ratingAfter: 1588.1 }), pool)).toBe(
-      "1600 → 1588 (-12)",
-    );
-    expect(formatRatingChange(seat({ ratingBefore: 1500, ratingAfter: 1500 }), pool)).toBe(
-      "1500 → 1500 (+0)",
-    );
-  });
-
-  it("waits for a ranked match the rating writer has not reached", () => {
-    expect(formatRatingChange(seat(), "async")).toBe("Rating pending");
-    expect(formatRatingChange(undefined, "async")).toBe("Rating pending");
   });
 });
 

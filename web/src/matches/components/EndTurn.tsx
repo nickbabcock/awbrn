@@ -1,5 +1,4 @@
 import { VStack } from "@astryxdesign/core/Stack";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useState } from "react";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
@@ -137,10 +136,11 @@ export function EndTurnDialog({
       onOpenChange={onOpenChange}
       title="End your turn?"
     >
-      <VStack xstyle={styles.question}>
-        {shown === null ? null : <b {...stylex.props(styles.residue)}>{shown}</b>}
-        <p {...stylex.props(styles.undone)}>This cannot be undone.</p>
-      </VStack>
+      {shown === null ? null : (
+        <VStack xstyle={styles.question}>
+          <b {...stylex.props(styles.residue)}>{shown}</b>
+        </VStack>
+      )}
     </ModalSheet>
   );
 }
@@ -210,10 +210,5 @@ const styles = stylex.create({
   },
   overThumb: {
     inlineSize: "100%",
-  },
-  undone: {
-    margin: 0,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text14,
   },
 });

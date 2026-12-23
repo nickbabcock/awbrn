@@ -49,7 +49,7 @@ export function LobbyBout({
     <Bout
       action={
         <RouterButton
-          label={isMine ? "Open" : "Join"}
+          label={isMine ? "Go to lobby" : "Join"}
           params={{ matchId: lobby.matchId }}
           to="/matches/$matchId"
           variant="secondary"

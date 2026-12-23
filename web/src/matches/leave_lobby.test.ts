@@ -201,5 +201,5 @@ it("still greets a player whose only lobby was closed as new", async () => {
   await mutateMatch(matchId, host, { action: "close" });
 
   const mine = await listMyMatches(newcomer.id);
-  expect(mine.ok && mine.value).toEqual({ matches: [], hasPlayed: false });
+  expect(mine.ok && mine.value).toEqual({ matches: [] });
 });

@@ -11,12 +11,10 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 export function CountBadge({
   count,
   label,
-  size = "nav",
   xstyle,
 }: {
   count: number;
   label?: string;
-  size?: "nav" | "heading";
   xstyle?: stylex.StyleXStyles;
 }) {
   return (
@@ -24,7 +22,7 @@ export function CountBadge({
       aria-label={label}
       role={label ? "img" : undefined}
       type="inherit"
-      xstyle={[styles.base, size === "nav" ? styles.nav : styles.heading, xstyle]}
+      xstyle={[styles.base, xstyle]}
     >
       {count}
     </Text>
@@ -53,25 +51,11 @@ const styles = stylex.create({
     lineHeight: 1,
     backgroundColor: awbrnVars.mark,
     color: awbrnVars.onMark,
-  },
-  nav: {
     minInlineSize: "20px",
     blockSize: "20px",
     paddingInline: spacingVars["--spacing-1-5"],
     fontFamily: awbrnVars.fontUi,
     fontSize: awbrnVars.textNav,
     fontWeight: 700,
-  },
-  heading: {
-    minInlineSize: "1.15em",
-    blockSize: "1.15em",
-    marginInlineStart: "0.12em",
-    paddingInline: "0.18em",
-    verticalAlign: "0.08em",
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: "0.5em",
-    fontWeight: 600,
-    fontStretch: "87.5%",
-    letterSpacing: "-0.02em",
   },
 });

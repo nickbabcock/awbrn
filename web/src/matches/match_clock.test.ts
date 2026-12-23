@@ -9,8 +9,7 @@ import {
   formatClockCountdown,
   formatClockDuration,
   formatClockFace,
-  formatClockSummary,
-  formatTurnRemaining,
+  formatClockTerms,
   isBankUncapped,
   isSameClock,
   remainingMs,
@@ -273,7 +272,6 @@ describe("clock presets", () => {
 
     expect(asyncPace).toBeDefined();
     expect(findClockPreset(asyncPace!.clock)?.id).toBe("async");
-    expect(formatClockSummary(asyncPace!.clock)).toBe("Async · 7d +2d");
   });
 
   it("opens a live match on five minutes, plus two a turn, held back by nothing", () => {
@@ -282,16 +280,13 @@ describe("clock presets", () => {
     expect(live?.clock.initialMs).toBe(5 * MINUTE);
     expect(live?.clock.incrementMs).toBe(2 * MINUTE);
     expect(isBankUncapped(live!.clock)).toBe(true);
-    // A ceiling no match reaches is not a term of the game, so it is not read
-    // out as one.
-    expect(formatClockSummary(live!.clock)).toBe("Live · 5m +2m");
   });
 
   it("reads terms nobody named as terms alone", () => {
     const clock = { initialMs: 3 * DAY, incrementMs: HOUR, maxBankMs: 5 * DAY };
 
     expect(findClockPreset(clock)).toBeNull();
-    expect(formatClockSummary(clock)).toBe("3d +1h, up to 5d");
+    expect(formatClockTerms(clock)).toBe("3d +1h, up to 5d");
   });
 
   it("gives every preset a bank its ceiling can hold", () => {
@@ -340,20 +335,5 @@ describe("what one seat has left", () => {
   it("floors a seat that ran out, and a seat nobody recorded", () => {
     expect(seatRemainingMs(state, 1, START + 9 * DAY)).toBe(0);
     expect(seatRemainingMs(state, 7, START)).toBe(0);
-  });
-});
-
-describe("formatTurnRemaining", () => {
-  it("reads out the time a seat has left", () => {
-    expect(formatTurnRemaining(90_000)).toBe("1m 30s left");
-    expect(formatTurnRemaining(2 * 86_400_000)).toBe("2d left");
-  });
-
-  it("names a deadline that has passed instead of counting it to nothing", () => {
-    // The clock is only enforced when the match wakes, so a turn is regularly
-    // read after its deadline and must not report as one with time left.
-    expect(formatTurnRemaining(0)).toBe("Overdue");
-    expect(formatTurnRemaining(-1)).toBe("Overdue");
-    expect(formatTurnRemaining(-5 * 86_400_000)).toBe("Overdue");
   });
 });

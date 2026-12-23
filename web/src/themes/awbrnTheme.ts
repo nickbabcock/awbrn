@@ -203,7 +203,6 @@ const frontLineTokens: Record<string, string> = {
   "--spacing-2-5": "0.625rem",
   "--spacing-3-5": "0.875rem",
   "--spacing-4-5": "1.125rem",
-  "--spacing-5-5": "1.375rem",
   "--text-nav-size": "11.5px",
   "--text-micro-size": "11px",
   // Pixels, not Astryx's rem steps, so a screen that names one keeps its size exactly.

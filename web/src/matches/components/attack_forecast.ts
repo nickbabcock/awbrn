@@ -56,7 +56,6 @@ export function takeFigure({ counter, healthHidden }: AttackForecast): string | 
 export function outcomeWords(forecast: AttackForecast): string | null {
   if (forecast.destroys) return "Destroyed";
   if (forecast.healthHidden) return null;
-  if (forecast.destroyedFrom !== undefined) return `Destroyed on ${forecast.destroyedFrom}+`;
   return forecast.mayDestroy ? "Might be destroyed" : null;
 }
 

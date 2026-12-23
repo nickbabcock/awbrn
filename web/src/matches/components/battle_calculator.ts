@@ -75,16 +75,6 @@ export function defaultTerrain(domain: CatalogDomain): Terrain {
   }
 }
 
-/** A fresh fighter of this kind, at full strength on ground that suits it. */
-export function newFighter(unit: CatalogUnit): BattleFighter {
-  return {
-    unit: unit.unit,
-    health: FULL_HEALTH_POINTS,
-    ammo: unit.maxAmmo > 0 ? unit.maxAmmo : undefined,
-    terrain: defaultTerrain(unit.domain),
-  };
-}
-
 /**
  * Keep a fighter's condition while changing what it is.
  *
@@ -156,6 +146,45 @@ export function sideFrom(entry: PlayerRosterEntry | null): CalculatorSide {
     funds: entry.stats.funds,
     properties: entry.stats.properties,
     comTowers: entry.stats.comTowers,
+  };
+}
+
+/**
+ * The figures an army's strength turns on: com towers for every commander,
+ * funds under Colin's super power, and properties under Kindle's.
+ */
+export function figuresUsed({ commander, power }: Pick<CalculatorSide, "commander" | "power">): {
+  funds: boolean;
+  properties: boolean;
+} {
+  const isSuper = power === "scop";
+  return {
+    funds: isSuper && commander === "colin",
+    properties: isSuper && commander === "kindle",
+  };
+}
+
+/** The figures a side is still asked for, as its boxes name them. */
+export function missingFigures(side: CalculatorSide): string[] {
+  const used = figuresUsed(side);
+  return [
+    used.funds && side.funds === undefined ? "funds" : null,
+    used.properties && side.properties === undefined ? "properties" : null,
+    side.comTowers === undefined ? "com towers" : null,
+  ].filter((figure) => figure !== null);
+}
+
+/** The side as AWVM takes it, or null while it lacks a figure the fight turns on. */
+export function completeSide(side: CalculatorSide): BattleSide | null {
+  const { comTowers = 0 } = side;
+  if (missingFigures(side).length > 0) return null;
+  const used = figuresUsed(side);
+  return {
+    ...side,
+    comTowers,
+    funds: used.funds ? (side.funds ?? 0) : 0,
+    // A tower is a property, so there are never fewer.
+    properties: used.properties ? Math.max(side.properties ?? 0, comTowers) : comTowers,
   };
 }
 

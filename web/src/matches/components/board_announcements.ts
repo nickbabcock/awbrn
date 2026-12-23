@@ -660,7 +660,9 @@ function unitRefWords(
   if (ref.isOwn) return `your ${ref.unit === null ? "unit" : unitName(ref.unit)}`;
   if (ref.unit === null) return "a unit";
   const isOwnerNamed =
-    shooter !== undefined && (reader.viewer === "watcher" || ref.unit === shooter);
+    !reader.isTwoArmies &&
+    shooter !== undefined &&
+    (reader.viewer === "watcher" || ref.unit === shooter);
   if (!isOwnerNamed) return unitName(ref.unit);
   return othersUnitName(
     unitName(ref.unit),
@@ -703,11 +705,11 @@ export function summaryWords(line: LogLine, actor: string | null, reader: LineRe
   }
 }
 
-/** A run of like actions, as one row says them all: `Capturing`, before how many. */
-export function runWords(line: LogLine): string {
-  return line.kind === "captured"
-    ? "Capturing"
-    : lineWords(line, { viewer: "watcher", names: () => null }).verb;
+/** A run of like actions, as one row says them all: `Capturing`, `Hit Tank`, before how many. */
+export function runWords(line: LogLine, reader: LineReader): string {
+  if (line.kind === "captured") return "Capturing";
+  if (line.kind === "attacked" || line.kind === "struck") return rowWords(line, reader);
+  return lineWords(line, reader).verb;
 }
 
 /**

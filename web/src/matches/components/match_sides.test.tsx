@@ -29,9 +29,11 @@ function armies(count: number): ArmyView[] {
     isViewer: playerId === 0,
     clock: {
       value: `${playerId + 1}:00`,
-      spoken: "",
-      tone: "calm",
-    } as unknown as ArmyView["clock"],
+      isRunning: playerId === 1,
+      pressure: "steady",
+      label: `${playerId + 1} min left`,
+      detail: "",
+    },
   }));
 }
 

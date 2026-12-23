@@ -52,16 +52,14 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
       <VStack gap={0} xstyle={styles.words}>
         <Heading level={3} xstyle={[styles.result, !isWin && styles.notWon]}>
           {label}
-          {reason ? (
-            <VisuallyHidden>, {formatSeatResultReason(null, reason)}</VisuallyHidden>
-          ) : null}
         </Heading>
         <b {...stylex.props(styles.line)}>
-          <VisuallyHidden>against </VisuallyHidden>
+          {"against "}
           {(enemies.length > 0 ? enemies : own).map((seat) => seat.userName).join(", ")}
           <VisuallyHidden>{armyWords(enemy)}</VisuallyHidden>
         </b>
         <span {...stylex.props(styles.line, styles.quiet)}>
+          {reason ? `${formatSeatResultReason(null, reason)}, ` : null}
           {entry.mapName}, <LocalDay at={entry.completedAt} />
         </span>
       </VStack>
@@ -72,14 +70,14 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
           <b {...stylex.props(figureStyles.figure)}>{rating.change}</b>
         </HStack>
       ) : null}
-      <Stack
-        aria-hidden="true"
-        as="span"
-        xstyle={[
-          styles.stand,
-          styles.ground(code ? factionColorVar(code, "accent") : awbrnVars.ink600),
-        ]}
-      >
+      <Stack aria-hidden="true" as="span" xstyle={styles.stand}>
+        <Stack
+          as="span"
+          xstyle={[
+            styles.steps,
+            styles.ground(code ? factionColorVar(code, "accent") : awbrnVars.ink600),
+          ]}
+        />
         <CoArt coKey={enemy.coKey} facing="left" x="58%" y={6} />
       </Stack>
     </Link>
@@ -211,7 +209,10 @@ const styles = stylex.create({
     position: "relative",
     flexShrink: 0,
     inlineSize: { default: "160px", [PHONE]: "96px" },
-    overflow: "hidden",
+  },
+  steps: {
+    position: "absolute",
+    inset: 0,
     clipPath: "polygon(32px 0, 100% 0, 100% 100%, 0 100%, 0 64px, 16px 64px, 16px 32px, 32px 32px)",
   },
 });

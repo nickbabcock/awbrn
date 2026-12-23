@@ -30,10 +30,8 @@ const footOf = (html: string) =>
   /<(\w+)\b[^>]*>(?=<button\b[^>]*data-autofocus)/.exec(html)?.[0] ?? "";
 
 describe("the end-turn question the dock asks", () => {
-  it("says what is left, and that ending cannot be undone", () => {
-    const words = textOf(question(false));
-    expect(words).toContain("2 units and your CO power unused");
-    expect(words).toContain("This cannot be undone.");
+  it("says what is left", () => {
+    expect(textOf(question(false))).toContain("2 units and your CO power unused");
   });
 
   it("lays Keep playing across a phone's foot, under the thumb, first for the keyboard", () => {

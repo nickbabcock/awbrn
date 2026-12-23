@@ -11,15 +11,10 @@ export const ROW_PREFETCH = 8;
  * The rows that lead a list of the viewer's matches: what waits on them
  * first, then the rest, the order the list draws them in.
  */
-export function leadingMatches(
-  matches: readonly MyMatchSummary[],
-  { isOwedOnly = false }: { isOwedOnly?: boolean } = {},
-): MyMatchSummary[] {
+export function leadingMatches(matches: readonly MyMatchSummary[]): MyMatchSummary[] {
   const owed = matches.filter(needsViewerAction);
-  const lead = isOwedOnly
-    ? owed
-    : [...owed, ...matches.filter((match) => !needsViewerAction(match))];
-  return lead.slice(0, ROW_PREFETCH);
+  const rest = matches.filter((match) => !needsViewerAction(match));
+  return [...owed, ...rest].slice(0, ROW_PREFETCH);
 }
 
 /**

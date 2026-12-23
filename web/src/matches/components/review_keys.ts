@@ -1,5 +1,6 @@
 import { useLayerDismissal } from "@astryxdesign/core/Layer";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
 import {
   escapeAnswer,
   isLayerOpen,
@@ -17,7 +18,7 @@ function isBoard(target: EventTarget | null): boolean {
 }
 
 /**
- * The live board's keys while it is reviewed ({@link reviewKeyDown}), heard
+ * The page's keys while the match is reviewed ({@link reviewKeyDown}), heard
  * before the board's own, so the engine never sees them.
  */
 export function useReviewKeys({
@@ -34,7 +35,7 @@ export function useReviewKeys({
     const { state, isTaken, action } = reviewKeyDown(
       held.current,
       event,
-      isBoard(event.target),
+      isKeyedElsewhere(event.target) || layerOpen(),
       isReviewing,
     );
     held.current = state;

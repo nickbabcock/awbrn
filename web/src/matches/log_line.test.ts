@@ -64,6 +64,8 @@ describe("a log line as data", () => {
         watcher(() => null),
       ),
     ).toBe("Hit Tank");
+    // Between two armies, whose it is goes without saying.
+    expect(rowWords(on(theirs), { ...names, isTwoArmies: true })).toBe("Hit Tank");
     expect(summaryWords(on(theirs), "Ash", names)).toBe("Ash: Tank attacked Misty's Tank at 5, 7");
     // Beside another kind, a seat hears it by its kind; somebody watching,
     // by its player still.

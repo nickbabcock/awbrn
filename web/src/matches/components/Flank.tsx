@@ -695,8 +695,11 @@ const styles = stylex.create({
     fontWeight: 700,
   },
   // Yours to use: the block turns to ink and stands out from the ground.
+  // Held sideways it gives way and scrolls, so the keys under it never leave.
   powerReady: {
-    flexShrink: 0,
+    flexShrink: { default: 0, [flankSize.side]: 1 },
+    minBlockSize: { default: null, [flankSize.side]: 0 },
+    overflowY: { default: null, [flankSize.side]: "auto" },
     marginInline: BLEED,
     paddingBlock: { default: "10px 11px", [flankSize.side]: "7px" },
     paddingInline: EDGE,
@@ -742,8 +745,9 @@ const styles = stylex.create({
     minInlineSize: 0,
     lineHeight: 1.1,
   },
+  // Held sideways there is room for it only once the power is chosen.
   effect: {
-    display: "block",
+    display: { default: "block", [flankSize.side]: "none" },
     fontStretch: "100%",
     letterSpacing: 0,
   },

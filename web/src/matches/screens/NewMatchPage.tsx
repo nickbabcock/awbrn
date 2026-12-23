@@ -416,10 +416,18 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       />
     );
 
+  // A search left behind would narrow what the arrows turn through, unseen.
+  function closePicker(): void {
+    setIsPickerOpen(false);
+    setSearchInput("");
+    setFilters(NO_MAP_FILTERS);
+  }
+
   function turnMap(by: number): void {
     const at = catalogMaps.findIndex((map) => map.mapId === selectedMap?.mapId);
     const count = catalogMaps.length;
-    const next = catalogMaps[(Math.max(at, 0) + by + count) % count];
+    // From a map the board does not list, the way on is its first, or its last.
+    const next = catalogMaps[((at < 0 && by > 0 ? -1 : Math.max(at, 0)) + by + count) % count];
     if (next) chooseMap(next);
   }
 
@@ -473,6 +481,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
         near={{
           coKey: getCoById(openingCo ?? null)?.key ?? null,
           factionCode: hostFactionCode,
+          isAwaited: isSignedIn && openingCo === undefined,
         }}
         title="New match"
       />
@@ -710,7 +719,14 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
           }
         />
 
-        <ModalSheet isOpen={isPickerOpen} onOpenChange={setIsPickerOpen} title="Map" width={560}>
+        <ModalSheet
+          isOpen={isPickerOpen}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) closePicker();
+          }}
+          title="Map"
+          width={560}
+        >
           {isPickerOpen ? (
             <>
               <VStack xstyle={styles.pickerBody}>
@@ -728,7 +744,7 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
                         map={map}
                         onChoose={() => {
                           chooseMap(map);
-                          setIsPickerOpen(false);
+                          closePicker();
                         }}
                       />
                     </li>

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ArmyView } from "./Armies.tsx";
-import { pickFlanks } from "./flanks.ts";
+import { lastStanding, pickFlanks } from "./flanks.ts";
 
-function view(playerId: number, options: Partial<{ viewer: boolean; out: boolean }> = {}) {
+function view(
+  playerId: number,
+  options: Partial<{ viewer: boolean; out: boolean; team: string }> = {},
+) {
   return {
-    army: { entry: { playerId, eliminated: options.out ?? false } },
+    army: { entry: { playerId, eliminated: options.out ?? false, team: options.team } },
     isViewer: options.viewer ?? false,
   } as unknown as ArmyView;
 }
@@ -47,5 +50,13 @@ describe("pickFlanks", () => {
 
   it("holds a page with no armies yet", () => {
     expect(slots([], null)).toEqual({ near: null, far: null, others: [] });
+  });
+});
+
+describe("lastStanding", () => {
+  it("is the army or the team left, and nobody while two sides stand", () => {
+    expect(lastStanding([view(0, { out: true }), view(1)])).toEqual([1]);
+    expect(lastStanding([view(0), view(1)])).toEqual([]);
+    expect(lastStanding([view(0, { out: true }), view(1), view(2)])).toEqual([]);
   });
 });

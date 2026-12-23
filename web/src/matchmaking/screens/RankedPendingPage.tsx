@@ -230,7 +230,8 @@ export function RankedPendingPage({
           )
         }
         line={
-          deadlineAt ? (
+          // Once confirmed, the banner has the clock.
+          deadlineAt && !isReady ? (
             <Countdown
               deadlineAt={deadlineAt}
               isOnInk
@@ -244,10 +245,11 @@ export function RankedPendingPage({
         near={{
           coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
           factionCode: faction?.code ?? null,
+          isAwaited: needsOpeningCo && openingCo === undefined,
         }}
         over={
           <>
-            <span>{seat.slotIndex === 0 ? "Moves first" : "Moves second"}</span>
+            <span>{seat.slotIndex === 0 ? "You move first" : "You move second"}</span>
             {match.settings.fogEnabled ? <span>Fog</span> : null}
           </>
         }

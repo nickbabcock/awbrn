@@ -155,8 +155,8 @@ export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLi
 
 /**
  * The turn action `index` is part of, every action of it in order. Given
- * `skipSlot`, that seat's own actions are passed over for the turn before
- * them: on your turn, what the last army did is what you look up.
+ * `skipSlot`, that seat's own actions are passed over for every turn since its
+ * last one: on your turn, what the others did meanwhile is what you look up.
  */
 export function turnLines(
   boundaries: readonly LogBoundary[],
@@ -169,19 +169,20 @@ export function turnLines(
   const slot = slotAt(at);
   if (at <= 0 || slot === null) return [];
   let from = at;
-  while (from > 1 && slotAt(from - 1) === slot) from -= 1;
+  const isListed = (of: number | null) => (skipSlot === null ? of === slot : of !== skipSlot);
+  while (from > 1 && isListed(slotAt(from - 1))) from -= 1;
   let to = at;
   while (slotAt(to + 1) === slot) to += 1;
   return Array.from({ length: to - from + 1 }, (_, offset) => ({
     index: from + offset,
     number: offset + 1,
     day: boundaries[from + offset - 1]!.day,
-    actingSlot: slot,
+    actingSlot: slotAt(from + offset),
     summary: boundaries[from + offset]!.summary ?? null,
   }));
 }
 
-/** The kinds one line can say many of; a fight, a loss or a power keeps its own. */
+/** The kinds one line can say many of; a kill, a loss or a power keeps its own. */
 const RUN_KINDS: ReadonlySet<LogLine["kind"]> = new Set([
   "moved",
   "waited",
@@ -197,6 +198,14 @@ const RUN_KINDS: ReadonlySet<LogLine["kind"]> = new Set([
 function runKind({ actingSlot, summary }: DayLine): string | null {
   if (summary === null) return `${actingSlot} acted`;
   if (summary.kind === "captured" && summary.stage === "done") return null;
+  // Hits fold where they are on the same kind of unit of the same army.
+  const hit =
+    summary.kind === "attacked" && summary.result === "damaged"
+      ? summary.target
+      : summary.kind === "struck" && !summary.isDestroyed
+        ? summary.victim
+        : null;
+  if (hit) return `${actingSlot} ${summary.kind} ${hit.owner} ${hit.unit}`;
   return RUN_KINDS.has(summary.kind) ? `${actingSlot} ${summary.kind}` : null;
 }
 

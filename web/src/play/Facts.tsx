@@ -5,8 +5,6 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { ReactNode } from "react";
 import { figureStyles } from "#/ui/Figure.tsx";
 
-export { mapFacts } from "#/maps/components/MapPlate.tsx";
-
 /** A row's facts in mono (`2P · 22×18 · cookielamb3`, `Live 5m +2m · 1 / 2`). */
 export function Facts({ children, xstyle }: { children: ReactNode; xstyle?: stylex.StyleXStyles }) {
   return (

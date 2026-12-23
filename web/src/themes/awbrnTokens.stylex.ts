@@ -40,7 +40,6 @@ export const awbrnVars = stylex.defineConsts({
   spacing2_5: "var(--spacing-2-5)",
   spacing3_5: "var(--spacing-3-5)",
   spacing4_5: "var(--spacing-4-5)",
-  spacing5_5: "var(--spacing-5-5)",
   textNav: "var(--text-nav-size)",
   textMicro: "var(--text-micro-size)",
   // Sizes by their pixels, for a size that is not one of the named styles

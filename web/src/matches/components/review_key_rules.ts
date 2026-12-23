@@ -27,19 +27,19 @@ export type PagePress = Pick<
 export type ReviewKeyAction = { kind: "step"; delta: number } | { kind: "leave" };
 
 /**
- * A key pressed, on the board's canvas (`isOnBoard`) or elsewhere: Left and
- * Right step a reading and End leaves it. `isTaken`: the press goes no
+ * A key pressed: Left and Right step a reading and End leaves it, unless what
+ * has the focus answers keys itself (`isKeyed`). `isTaken`: the press goes no
  * further, the board's own keys included.
  */
 export function reviewKeyDown(
   state: HeldKeys,
   press: PagePress,
-  isOnBoard: boolean,
+  isKeyed: boolean,
   isReviewing: boolean,
 ): { state: HeldKeys; isTaken: boolean; action: ReviewKeyAction | null } {
   const held = heldKeyDown(state, press, isReviewing);
   if (held.isQuiet) return { state: held.state, isTaken: true, action: null };
-  const action = isReviewing && !press.defaultPrevented && isOnBoard ? reviewKey(press) : null;
+  const action = isReviewing && !press.defaultPrevented && !isKeyed ? reviewKey(press) : null;
   if (action === null) return { state: held.state, isTaken: false, action: null };
   // An End held down leaves once, as it comes down.
   const once = action.kind === "leave" && press.repeat ? null : action;

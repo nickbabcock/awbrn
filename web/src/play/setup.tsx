@@ -117,7 +117,7 @@ export function SetupStage({
       </HStack>
       <FrontLine
         call={
-          keys ? (
+          keys || line ? (
             <HStack align="center" gap={3} xstyle={styles.call}>
               {line ? <VStack xstyle={styles.line}>{line}</VStack> : null}
               {keys}
@@ -127,7 +127,8 @@ export function SetupStage({
         far={far}
         headingId={headingId}
         isCallFitted={!line}
-        isCallHiddenOnPhone
+        // A line alone is said nowhere else on a phone; the keys bring their dock.
+        isCallHiddenOnPhone={Boolean(keys)}
         isShort
         map={map ?? null}
         near={near}

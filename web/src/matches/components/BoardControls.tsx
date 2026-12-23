@@ -1,18 +1,8 @@
-import { HStack, Stack } from "@astryxdesign/core/Stack";
+import { HStack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
 import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
@@ -24,7 +14,7 @@ import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { quietKey } from "#/ui/quietKey.ts";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { canZoomWay } from "#/matches/components/zoom_limits.ts";
-import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
+import type { BoardView } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
   deviceGrid,
@@ -38,22 +28,6 @@ import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
 
 export { OPENING_SCALE, TILE_PX };
-
-/**
- * Call `place` with the engine's view now and each time it changes, without
- * drawing the page again: the view changes on every frame of a drag or a
- * zoom, and what follows it (the board's frame, the locator's view) is
- * written straight onto the page in the frame the view changed in. `place`
- * runs again whenever it changes, so it may close over props.
- */
-export function useBoardViewFollower(place: (view: BoardView | null) => void): void {
-  useLayoutEffect(() => {
-    place(useGameStore.getState().boardView);
-    return useGameStore.subscribe((state, previous) => {
-      if (state.boardView !== previous.boardView) place(state.boardView);
-    });
-  }, [place]);
-}
 
 /** The scale the board shows, or null before the engine reports a view. */
 export function useBoardScale(): number | null {
@@ -71,11 +45,6 @@ export function useBoardMap(): { width: number; height: number } | null {
     () => (width === null || height === null ? null : { width, height }),
     [width, height],
   );
-}
-
-/** True while the canvas shows all but a part row of the map; read once per change. */
-export function useMapFits(): boolean {
-  return useGameStore((state) => state.boardView !== null && viewHoldsMap(state.boardView));
 }
 
 /** True once the engine has reported its first view of the board. */
@@ -196,23 +165,18 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
           xstyle={styles.key}
         />
       </HStack>
-      <Button
-        aria-pressed={whole.isWhole}
-        icon={<Icon icon={IconWholeMap} />}
-        isDisabled={!whole.isAvailable}
-        isIconOnly
-        label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
-        onClick={() => whole.toggle()}
-        tooltip={
-          whole.isAvailable
-            ? whole.isWhole
-              ? "Back to the outlined view"
-              : "Whole map"
-            : "Zoomed out as far as the map goes"
-        }
-        variant="ghost"
-        xstyle={[styles.key, styles.frame, whole.isWhole && styles.wholeOn]}
-      />
+      {whole.isAvailable ? (
+        <Button
+          aria-pressed={whole.isWhole}
+          icon={<Icon icon={IconWholeMap} />}
+          isIconOnly
+          label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
+          onClick={() => whole.toggle()}
+          tooltip={whole.isWhole ? "Back to the outlined view" : "Whole map"}
+          variant="ghost"
+          xstyle={[styles.key, styles.frame, whole.isWhole && styles.wholeOn]}
+        />
+      ) : null}
       <Button
         aria-haspopup="dialog"
         icon={<Icon icon={IconKeyboard} />}
@@ -229,140 +193,9 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
 }
 
 /**
- * The locator: the map's small picture with the camera's view drawn on it.
- * Press or drag to move the view there; the arrow keys move the view a quarter
- * of itself (Shift: a whole view). Shown only while the map is cropped.
+ * The whole map, and back, as one key: an icon, or with its words where there
+ * is room. There is none while the whole map is in view already.
  */
-export function Locator({
-  mapName,
-  runner,
-  src,
-}: {
-  mapName: string;
-  runner: GameRunner;
-  src: string;
-}) {
-  const map = useBoardMap();
-  const mapFits = useMapFits();
-  const pictureRef = useRef<HTMLButtonElement>(null);
-  const viewRef = useRef<HTMLElement>(null);
-  const dragRef = useRef(false);
-  // The view's box and the columns and rows it shows follow the camera, so
-  // they are written straight onto the picture rather than drawn again.
-  const placeView = useCallback((bv: BoardView | null) => {
-    const picture = pictureRef.current;
-    const box = viewRef.current;
-    if (bv === null || picture === null || box === null) return;
-    const { width, height } = bv.map;
-    const rect = clampRect(bv.view, width, height);
-    box.style.insetInlineStart = `${(rect.x / width) * 100}%`;
-    box.style.insetBlockStart = `${(rect.y / height) * 100}%`;
-    box.style.inlineSize = `${(rect.width / width) * 100}%`;
-    box.style.blockSize = `${(rect.height / height) * 100}%`;
-    const first = { x: Math.floor(rect.x) + 1, y: Math.floor(rect.y) + 1 };
-    const last = {
-      x: Math.min(Math.ceil(rect.x + rect.width), width),
-      y: Math.min(Math.ceil(rect.y + rect.height), height),
-    };
-    const description = `Showing columns ${first.x} to ${last.x}, rows ${first.y} to ${last.y}. Arrow keys move the view.`;
-    if (picture.getAttribute("aria-description") !== description) {
-      picture.setAttribute("aria-description", description);
-    }
-  }, []);
-  // Placed again once the picture is shown, as the map comes to be cropped.
-  const isShown = map !== null && !mapFits;
-  useBoardViewFollower(
-    useCallback(
-      (bv: BoardView | null) => {
-        if (isShown) placeView(bv);
-      },
-      [isShown, placeView],
-    ),
-  );
-  if (map === null || mapFits) return null;
-
-  const centerOn = (x: number, y: number, ease: boolean) => {
-    const tile = {
-      x: Math.min(Math.max(Math.floor(x), 0), map.width - 1),
-      y: Math.min(Math.max(Math.floor(y), 0), map.height - 1),
-    };
-    void runner.centerOn(tile, ease).catch((error: unknown) => {
-      console.error("Error moving the board view:", error);
-    });
-  };
-  const move = (event: PointerEvent<HTMLButtonElement>, ease: boolean) => {
-    const bounds = pictureRef.current?.getBoundingClientRect();
-    if (!bounds || bounds.width === 0) return;
-    centerOn(
-      ((event.clientX - bounds.left) / bounds.width) * map.width,
-      ((event.clientY - bounds.top) / bounds.height) * map.height,
-      ease,
-    );
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const step = LOCATOR_KEY_STEPS[event.key];
-    const bv = useGameStore.getState().boardView;
-    if (step === undefined || bv === null) return;
-    event.preventDefault();
-    const rect = clampRect(bv.view, map.width, map.height);
-    const share = event.shiftKey ? 1 : 0.25;
-    const dx = Math.max(Math.round(bv.view.width * share), 1) * step.x;
-    const dy = Math.max(Math.round(bv.view.height * share), 1) * step.y;
-    centerOn(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy, true);
-  };
-
-  return (
-    <figure {...stylex.props(styles.frame, styles.locator)}>
-      <button
-        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-        aria-label={`${mapName} locator`}
-        onKeyDown={onKeyDown}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          dragRef.current = true;
-          move(event, true);
-        }}
-        onPointerMove={(event) => {
-          if (dragRef.current) move(event, false);
-        }}
-        onPointerUp={() => {
-          dragRef.current = false;
-        }}
-        onPointerCancel={() => {
-          dragRef.current = false;
-        }}
-        ref={pictureRef}
-        title="Move the view"
-        type="button"
-        {...stylex.props(styles.locatorMap, styles.locatorSize(map.width * 4, map.height * 4))}
-      >
-        <img alt="" draggable={false} src={src} {...stylex.props(styles.locatorImage)} />
-        <Stack as="span" aria-hidden="true" ref={viewRef} xstyle={styles.locatorView} />
-      </button>
-    </figure>
-  );
-}
-
-/** Which way each arrow key moves the locator's view. */
-const LOCATOR_KEY_STEPS: Record<string, { x: number; y: number }> = {
-  ArrowUp: { x: 0, y: -1 },
-  ArrowDown: { x: 0, y: 1 },
-  ArrowLeft: { x: -1, y: 0 },
-  ArrowRight: { x: 1, y: 0 },
-};
-
-function clampRect(rect: TileRect, width: number, height: number): TileRect {
-  const x = Math.max(rect.x, 0);
-  const y = Math.max(rect.y, 0);
-  return {
-    x,
-    y,
-    width: Math.max(Math.min(rect.x + rect.width, width) - x, 0),
-    height: Math.max(Math.min(rect.y + rect.height, height) - y, 0),
-  };
-}
-
-/** The whole map, and back, as one key: an icon, or with its words where there is room. */
 export function WholeMapKey({
   isWide = false,
   runner,
@@ -373,11 +206,11 @@ export function WholeMapKey({
   xstyle?: stylex.StyleXStyles;
 }) {
   const whole = useWholeMap(runner);
+  if (!whole.isAvailable) return null;
   return (
     <Button
       aria-pressed={whole.isWhole}
       icon={<Icon icon={IconWholeMap} />}
-      isDisabled={!whole.isAvailable}
       isIconOnly={!isWide}
       label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
       onClick={() => whole.toggle()}
@@ -389,7 +222,7 @@ export function WholeMapKey({
         whole.isWhole && matchKeyStyles.pressed,
       ]}
     >
-      {isWide ? "Map" : undefined}
+      {isWide ? "Whole map" : undefined}
     </Button>
   );
 }
@@ -567,55 +400,6 @@ const styles = stylex.create({
   wholeOn: {
     backgroundColor: awbrnVars.ink100,
     color: awbrnVars.ink950,
-  },
-  // The well is the minimap and its padding, never the column's width.
-  locator: {
-    display: "grid",
-    flexShrink: 0,
-    justifyItems: "start",
-    justifySelf: "start",
-    alignSelf: "start",
-    inlineSize: "fit-content",
-    margin: 0,
-    padding: spacingVars["--spacing-1-5"],
-    maxInlineSize: "100%",
-  },
-  locatorMap: {
-    position: "relative",
-    display: "block",
-    maxInlineSize: "100%",
-    margin: 0,
-    padding: 0,
-    overflow: "hidden",
-    borderStyle: "none",
-    borderRadius: `calc(${radiusVars["--radius-inner"]} / 2)`,
-    backgroundColor: "transparent",
-    cursor: "pointer",
-    touchAction: "none",
-    outlineColor: awbrnVars.mark,
-    outlineOffset: spacingVars["--spacing-0-5"],
-    outlineStyle: {
-      default: "none",
-      ":focus-visible": "solid",
-    },
-    outlineWidth: spacingVars["--spacing-0-5"],
-  },
-  locatorSize: (width: number, height: number) => ({
-    inlineSize: `${width}px`,
-    aspectRatio: `${width} / ${height}`,
-  }),
-  locatorImage: {
-    display: "block",
-    inlineSize: "100%",
-    blockSize: "100%",
-    imageRendering: "pixelated",
-    userSelect: "none",
-  },
-  locatorView: {
-    position: "absolute",
-    borderRadius: borderVars["--border-width"],
-    boxShadow: `0 0 0 calc(1.5 * ${borderVars["--border-width"]}) ${awbrnVars.textOnInkStrong}, 0 0 0 100vmax ${matchLayout.locatorDim}`,
-    pointerEvents: "none",
   },
   wideKey: {
     flexGrow: 1,

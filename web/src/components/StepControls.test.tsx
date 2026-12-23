@@ -65,6 +65,9 @@ describe("the keys on the far army's side", () => {
     const live = side(model(null));
     expect(buttons(live).map((key) => key.name)).toEqual([...steps, "Whole map"]);
     expect(live).not.toContain('type="range"');
+    // Nor a step before there is anything to step back to.
+    const opening = side(model(null, { canStepBack: false }));
+    expect(buttons(opening).map((key) => key.name)).toEqual(["Whole map"]);
 
     const read = side(model(2));
     expect(buttons(read).map((key) => key.name)).toEqual([...steps, "Back to live", "Whole map"]);
@@ -74,23 +77,6 @@ describe("the keys on the far army's side", () => {
 });
 
 describe("the desktop exit", () => {
-  it("is a badge that says Live at live, marked disabled", () => {
-    const html = foot(model(null));
-    const live = button(html, "Live");
-    expect(attr(live.tag, "aria-disabled")).toBe("true");
-    // Drawn as the step keys beside it with nowhere to go are, and still a
-    // stop for Tab with them: marked, not disabled.
-    const forward = button(html, "Next action");
-    expect(attr(forward.tag, "aria-disabled")).toBe("true");
-    expect(attr(live.tag, "disabled")).toBeNull();
-    expect(attr(forward.tag, "disabled")).toBeNull();
-    expect(attr(live.tag, "tabindex")).toBe(attr(forward.tag, "tabindex"));
-    expect(attr(live.tag, "aria-keyshortcuts")).toBeNull();
-    expect(live.text).toBe("Live");
-    // The separate text key is gone.
-    expect(buttons(html).map((key) => key.name)).toEqual([...STEP_KEYS, "Live"]);
-  });
-
   it("is the way back while reviewing, Escape's, at the end of the step row", () => {
     const html = foot(model(2));
     const back = button(html, "Back to live");
@@ -104,18 +90,6 @@ describe("the desktop exit", () => {
     expect(attr(/<input\b[^>]*>/.exec(html)![0], "aria-valuetext")).toBe("2 of 5");
   });
 
-  it("keeps the foot's keys and the scrubber as a reading opens", () => {
-    const live = foot(model(null));
-    const reading = foot(model(3));
-    const names = (html: string) => buttons(html).map((key) => key.name);
-    expect(names(reading)).toEqual(
-      names(live).map((name) => (name === "Live" ? "Back to live" : name)),
-    );
-    for (const html of [live, reading]) {
-      expect(html.match(/type="range"/g)).toHaveLength(1);
-    }
-  });
-
   it("says the turn that came while the viewer read, lit", () => {
     const plain = button(foot(model(2)), "Back to live");
     const back = button(
@@ -124,9 +98,6 @@ describe("the desktop exit", () => {
     );
     expect(back.text).toBe("Your turnLive");
     expect(attr(back.tag, "class")).not.toBe(attr(plain.tag, "class"));
-    // At live the badge says Live alone.
-    const live = foot(model(null, { exit: { isYourTurn: true, onExit: ignore } }));
-    expect(button(live, "Live").text).toBe("Live");
   });
 });
 

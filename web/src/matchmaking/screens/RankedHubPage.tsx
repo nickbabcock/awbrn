@@ -40,11 +40,10 @@ import {
   rankedPoolCopy,
 } from "#/matchmaking/ranked_display.ts";
 import type { RankedPoolSnapshot } from "#/matchmaking/ranked_overview.server.ts";
-import { DAY_MS, formatClockDuration, HOUR_MS } from "#/matches/match_clock.ts";
 import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import type { RankedPool } from "#/matches/schemas.ts";
-import { Bout, boutGrid, MatchBout } from "#/play/Bout.tsx";
+import { boutGrid, MatchBout } from "#/play/Bout.tsx";
 import { FrontLine } from "#/play/FrontLine.tsx";
 import { headingLooks } from "#/play/headings.ts";
 import { orderMatchRows } from "#/play/match_rows.ts";
@@ -62,7 +61,6 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { quietKey } from "#/ui/quietKey.ts";
 import { rowLinkStyles } from "#/ui/rowLink.ts";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
-import { TimeLeft } from "#/ui/TimeLeft.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 import { formatCompactDuration } from "#/utils/time.ts";
 import { usePageNow } from "#/utils/usePageNow.ts";
@@ -177,6 +175,8 @@ function PoolFront({
     return () => clearTimeout(timer);
   }, [capacity, saved, isSavingCapacity]);
 
+  // The places the pool has yet to fill.
+  const seeking = (saved ?? 0) - snapshot.inPlay.length - snapshot.pending.length;
   const isBusy = seekMutation.isPending || stopMutation.isPending;
   const [now] = usePageNow();
   const isPrimary = leadingOwedPairingId(snapshot.pending) === null;
@@ -212,12 +212,19 @@ function PoolFront({
                 </span>
               </HStack>
               {isSeeking ? (
-                <Button
-                  clickAction={() => stopMutation.mutate()}
-                  isLoading={stopMutation.isPending}
-                  label="Stop seeking"
-                  xstyle={[quietKey.outline, styles.go]}
-                />
+                <>
+                  {seeking > 0 ? (
+                    <b {...stylex.props(styles.seeking)}>
+                      Seeking <span {...stylex.props(figureStyles.figure)}>{seeking}</span>
+                    </b>
+                  ) : null}
+                  <Button
+                    clickAction={() => stopMutation.mutate()}
+                    isLoading={stopMutation.isPending}
+                    label="Stop seeking"
+                    xstyle={[quietKey.outline, styles.go]}
+                  />
+                </>
               ) : (
                 <Button
                   clickAction={() => seekMutation.mutate({ maxActiveMatches: capacity })}
@@ -259,7 +266,7 @@ function clamp(value: number): number {
   return Math.min(HARD_MAX_ACTIVE_MATCHES, Math.max(1, Math.round(value)));
 }
 
-/** The pool's games: pairings to confirm, turns to play, and the seats still looking. */
+/** The pool's games: pairings to confirm and turns to play. */
 function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
   const queryClient = useQueryClient();
   const { data: mine } = useQuery(myMatchesQueryOptions());
@@ -272,14 +279,7 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
       rankedMaps,
     );
   }, [confirmDeadlines, mine, rankedMaps, snapshot]);
-  const seekAt = snapshot.seek ? Date.parse(snapshot.seek.createdAt) : null;
-  const now = useListNow([
-    ...rows.map((row) => row.deadlineAt),
-    ...(seekAt === null ? [] : [seekAt + HOUR_MS, seekAt + DAY_MS]),
-  ]);
-  const seeking = snapshot.seek
-    ? Math.max(0, snapshot.seek.maxActiveMatches - snapshot.inPlay.length - snapshot.pending.length)
-    : 0;
+  const now = useListNow(rows.map((row) => row.deadlineAt));
   const leadingOwedId = leadingOwedPairingId(snapshot.pending);
 
   // A window that runs out owes nothing, so the pool is read again at once
@@ -292,7 +292,7 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
     void invalidateMatchLists(queryClient);
   }, [isWindowOver, queryClient]);
 
-  if (rows.length + seeking === 0) return null;
+  if (rows.length === 0) return null;
   return (
     <section aria-label="Your ranked games" {...stylex.props(boutGrid.grid)}>
       {rows.map((row) => (
@@ -304,21 +304,6 @@ function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
           row={row}
         />
       ))}
-      {seeking > 0 ? (
-        <Bout
-          army={HIDDEN_ARMY}
-          clock={
-            <TimeLeft
-              label={`Looking for ${formatClockDuration(now - seekAt!)}`}
-              size="tile"
-              tone="theirs"
-              value={formatClockDuration(now - seekAt!)}
-            />
-          }
-          map={null}
-          name={seeking === 1 ? "Seeking" : `Seeking ×${seeking}`}
-        />
-      ) : null}
     </section>
   );
 }
@@ -331,8 +316,8 @@ function Standings({ pool }: { pool: RankedPool }) {
   if (!data) return null;
   const viewer = data.viewer;
 
-  // Nobody to stand among yet.
-  if (data.entries.length === 0) return null;
+  // Nobody to stand among yet, and no place of the viewer's own.
+  if (data.entries.length === 0 && viewer === null) return null;
 
   return (
     <Sheet aria-labelledby={headingId}>
@@ -476,6 +461,10 @@ const styles = stylex.create({
     minInlineSize: "1ch",
     fontSize: "42px",
     textAlign: "center",
+  },
+  seeking: {
+    marginInlineStart: "auto",
+    fontSize: "20px",
   },
   stepWord: {
     fontSize: awbrnVars.text15,

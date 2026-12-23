@@ -8,12 +8,13 @@ import type {
 import {
   barsToPoints,
   commanderFrom,
+  completeSide,
   defaultTerrain,
   engagementLabel,
   formatFunds,
   fundsSpan,
   impossibleLabel,
-  newFighter,
+  missingFigures,
   pointsToBars,
   retypeFighter,
   seatsFrom,
@@ -117,16 +118,6 @@ describe("fighters", () => {
     expect(defaultTerrain("ground")).toBe("plain");
   });
 
-  it("starts a new unit whole and loaded", () => {
-    const fighter = newFighter(unit());
-    expect(fighter.health).toBe(100);
-    expect(fighter.ammo).toBe(9);
-  });
-
-  it("gives an unarmed unit no magazine to edit", () => {
-    expect(newFighter(unit({ unit: "apc", maxAmmo: 0 })).ammo).toBeUndefined();
-  });
-
   it("keeps condition and ground when the unit is swapped, but not the magazine", () => {
     const damaged = { unit: "tank" as const, health: 60, ammo: 2, terrain: "mountain" as const };
     const swapped = retypeFighter(damaged, unit({ unit: "neo-tank", maxAmmo: 6 }));
@@ -205,6 +196,17 @@ describe("side context", () => {
       properties: undefined,
       comTowers: undefined,
     });
+  });
+
+  it("asks only for the figures the commander's rules use", () => {
+    const hidden = { ...sideFrom(entry()), comTowers: 2 };
+    expect(completeSide(hidden)).toMatchObject({ funds: 0, properties: 2, comTowers: 2 });
+
+    const colin = { ...hidden, commander: "colin" as const, power: "scop" as const };
+    expect(missingFigures(colin)).toEqual(["funds"]);
+    expect(completeSide(colin)).toBeNull();
+    expect(missingFigures({ ...colin, commander: "kindle" })).toEqual(["properties"]);
+    expect(missingFigures(sideFrom(entry()))).toEqual(["com towers"]);
   });
 
   it("preserves a reported zero", () => {

@@ -671,6 +671,7 @@ pub(crate) struct ReticleQuarter {
     outward: Vec2,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_attack_target_reticle(
     mut commands: Commands,
     game_map: Res<GameMap>,

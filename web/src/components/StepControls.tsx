@@ -305,35 +305,18 @@ export function ReviewBarKey({
   );
 }
 
-/**
- * A live match's way back, the last key of the desktop row, lit for a turn
- * come while the viewer reads. At live it is marked disabled, as the step
- * keys with nowhere to go are, and stays in the Tab order, so a key that
- * holds the focus as the reading ends keeps it.
- */
-function LiveKey({
-  exit,
-  isInFlank = false,
-  isLive,
-}: {
-  exit: LiveExit;
-  isInFlank?: boolean;
-  isLive: boolean;
-}) {
-  const isYourTurn = exit.isYourTurn && !isLive;
+/** A live match's way back, the last key of the row, lit for a turn come while the viewer reads. */
+function LiveKey({ exit, isInFlank = false }: { exit: LiveExit; isInFlank?: boolean }) {
+  const { isYourTurn } = exit;
   // The name, which the words on the key show a shorter form of.
-  const name = isLive ? "Live" : isYourTurn ? "Your turn: back to live" : "Back to live";
-  const { ref, describedBy, tip } = useQuietTip(
-    isLive ? "You're live" : "Back to live (Esc)",
-    name,
-  );
+  const name = isYourTurn ? "Your turn: back to live" : "Back to live";
+  const { ref, describedBy, tip } = useQuietTip("Back to live (Esc)", name);
   return (
     <>
       <Button
         aria-describedby={describedBy}
-        aria-keyshortcuts={isLive ? undefined : "Escape"}
+        aria-keyshortcuts="Escape"
         icon={<Icon icon={IconLast} />}
-        isDisabled={isLive}
         label={name}
         onClick={exit.onExit}
         ref={ref}
@@ -387,13 +370,18 @@ export function FlankReviewKeys({
       {...stylex.props(styles.flankReview)}
     >
       {review.isAtLatest ? null : <Scrubber review={review} scrub={scrub} />}
-      <HStack as="span" aria-label="Step through the match" role="group" xstyle={styles.flankKeys}>
-        <TurnAndActionKeys review={review} size="flank" />
-      </HStack>
+      {review.canStepBack || !review.isAtLatest ? (
+        <HStack
+          as="span"
+          aria-label="Step through the match"
+          role="group"
+          xstyle={styles.flankKeys}
+        >
+          <TurnAndActionKeys review={review} size="flank" />
+        </HStack>
+      ) : null}
       <HStack as="span" xstyle={styles.flankKeys}>
-        {review.exit && !review.isAtLatest ? (
-          <LiveKey exit={review.exit} isInFlank isLive={false} />
-        ) : null}
+        {review.exit && !review.isAtLatest ? <LiveKey exit={review.exit} isInFlank /> : null}
         {children}
       </HStack>
     </section>
@@ -426,7 +414,7 @@ export function ReviewFoot({ review }: { review: ReviewModel }) {
           size="foot"
         />
         <TurnAndActionKeys review={review} size="foot" />
-        {review.exit ? <LiveKey exit={review.exit} isLive={review.isAtLatest} /> : null}
+        {review.exit ? <LiveKey exit={review.exit} /> : null}
         {review.hasLastKey ? (
           <StepKey
             icon={IconLast}

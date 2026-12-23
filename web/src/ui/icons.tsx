@@ -329,12 +329,6 @@ export const IconKeyboard = drawn(
   roundJoins,
 );
 
-export const IconEyedropper = drawn(
-  "IconEyedropper",
-  <path d="m13.5 6.5 4 4M15.5 4.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3l-2 2-4-4zM13.5 8.5 5 17v2h2l8.5-8.5M3.5 20.5l1.5-1.5" />,
-  roundJoins,
-);
-
 export const IconErase = drawn(
   "IconErase",
   <path d="m7 21-4-4 10-10 8 8-6 6M7 21h13M8 12l7 7" />,
@@ -364,15 +358,6 @@ export const IconExternal = drawn(
 export const IconWarn = drawn(
   "IconWarn",
   <path d="M12 4 2.5 20h19zM12 10v4.5M12 17.5h.01" />,
-  roundJoins,
-);
-
-export const IconOk = drawn(
-  "IconOk",
-  <>
-    <circle cx="12" cy="12" r="9" />
-    <path d="m8 12.5 3 3 5-6" />
-  </>,
   roundJoins,
 );
 

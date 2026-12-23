@@ -91,7 +91,7 @@ import {
   formatClockTerms,
   seatRemainingMs,
 } from "#/matches/match_clock.ts";
-import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { useArmedPower } from "#/matches/components/useArmedPower.ts";
 import { teamFromId } from "#/matches/teams.ts";
 import { useClockNow } from "#/matches/components/SeatClock.tsx";
 import {
@@ -148,6 +148,7 @@ import {
 } from "#/matches/components/BoardControls.tsx";
 import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
+import { whiteKey } from "#/matches/components/white_key.ts";
 import { matchPlayers } from "#/matches/seat_armies.ts";
 import { actionDay, dayStarts, reviewHeading } from "#/matches/components/turn_log.ts";
 import type { ArmyFall } from "#/matches/components/army_falls.ts";
@@ -780,10 +781,11 @@ function SessionReviewRow({
 }) {
   const canStepBack = useSession(matchSession, canReadBack);
   const isOffline = useSession(matchSession, isReviewOffline);
+  if (!canStepBack) return null;
   return (
     <MenuRow
       icon={<Icon icon={IconReplay} size="sm" />}
-      isDisabled={isOffline || !canStepBack}
+      isDisabled={isOffline}
       label="Review earlier moments"
       onClick={() => {
         matchSession.step("action", -1);
@@ -1075,7 +1077,6 @@ function ActiveMatchScreen({
     setSheetArmyId(playerId);
     setIsArmySheetOpen(true);
   };
-  const [armedPower, setArmedPower] = useState<ActivatablePowerLevel | null>(null);
   // Only whether the tile is a Lab: the tile changes on every step of a
   // drag, and this page has no reason to draw again for each one.
   const isLabHovered = useGameStore((state) => state.hoveredTile?.terrainName === "Lab");
@@ -1242,7 +1243,7 @@ function ActiveMatchScreen({
         ? "Reviewing the past: back to live to end your turn."
         : !isTurnReadinessKnown
           ? "Waiting for the board to catch up with the match."
-          : "End turn (Ctrl+Enter)";
+          : undefined;
   const isEndTurnDisabled = !isConnected || !isViewerTurn || !isTurnReadinessKnown || isReviewing;
   const buildBlockedReason = isConnected ? undefined : "Reconnect to the match to send this order.";
   const power: PowerControl = {
@@ -1253,51 +1254,24 @@ function ActiveMatchScreen({
         ? onActivatePower
         : undefined,
   };
-  const viewerPowers = viewerArmy && power.onActivate ? readyPowers(viewerArmy.entry) : [];
-  const strongestPower = viewerPowers.at(-1);
-  const goKeyRef = useRef<HTMLButtonElement>(null);
-  const letPowerGo = () => {
-    setArmedPower(null);
-    focus();
-  };
-  const spendPower = () => {
-    if (armedPower !== null) onActivatePower(armedPower);
-    letPowerGo();
-  };
-  const armPower = (level: ActivatablePowerLevel) => setArmedPower(level);
-  // P chooses the power, and the key that uses it takes the keyboard, so
-  // Enter uses it. P again, or Escape, lets it go.
-  const onPowerKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (armedPower !== null && event.key === "Escape" && !layerOpen()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      letPowerGo();
-      return;
-    }
-    if (event.key.toLowerCase() !== "p" || strongestPower === undefined) return;
-    if (isKeyedElsewhere(event.target) || layerOpen()) return;
-    event.preventDefault();
-    if (armedPower === null) armPower(strongestPower);
-    else letPowerGo();
+  const {
+    arm: armPower,
+    armed: armedPower,
+    goKeyRef,
+    letGo: letPowerGo,
+    ready: viewerPowers,
+    spend: spendPower,
+    strongest: strongestPower,
+  } = useArmedPower({
+    entry: viewerArmy?.entry ?? null,
+    focus,
+    onActivate: power.onActivate,
+    runner,
   });
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => onPowerKey(event);
-    window.addEventListener("keydown", down, { capture: true });
-    return () => window.removeEventListener("keydown", down, { capture: true });
-  }, []);
-  useEffect(() => {
-    if (armedPower !== null) goKeyRef.current?.focus();
-  }, [armedPower]);
   // An aim held by a press is put by the forecast and Fire, not by a menu.
   const hasOrders = unitActions !== null && !isHeldAim(unitActions.options, aim);
   const hasBuild = productionOptions !== null && productionSite !== undefined;
   const isSelecting = inspectedUnit !== null && isViewerTurn && !isReviewing;
-
-  // An armed power is disarmed by anything that takes the dock away from it.
-  useEffect(() => {
-    if (viewerPowers.length === 0) setArmedPower(null);
-  }, [viewerPowers.length]);
 
   // Each notice carries the way out of what failed, and stays until its cause
   // clears: there is no close key.
@@ -1531,14 +1505,13 @@ function ActiveMatchScreen({
   // A finished match lights who won it, not whose turn it was.
   const isLit = (view: ArmyView) =>
     isOver ? winners.includes(view.army.entry.playerId) : view.army.isActive;
-  const readMover = views.find((view) => view.army.isActive)?.army.entry.playerId ?? null;
+  // The army whose turn the board is drawing, which the match may have passed.
+  const drawnMover = armies.find((army) => army.isActive) ?? mover;
   const flanks = pickFlanks(
     views,
-    isReviewing
-      ? readMover
-      : isOver
-        ? (winners.find((slot) => slot !== viewerSlotIndex) ?? activePlayerSlot)
-        : activePlayerSlot,
+    (isOver ? winners.find((slot) => slot !== viewerSlotIndex) : undefined) ??
+      drawnMover?.entry.playerId ??
+      null,
   );
   const viewerTeam = teamFromId(viewerEntry?.team);
   /** What heads an army's side: your own turn, or how the match ended. */
@@ -1556,9 +1529,21 @@ function ActiveMatchScreen({
       console.error("Error showing a unit yet to act:", error);
     });
   };
-  // The one white key: use the power chosen, or go on to the next unit.
+  const freeSites = isOwed && isTurnReadinessKnown ? (turnReadiness?.freeSites ?? 0) : 0;
+  const pressNext = () => {
+    const canvas = runner.host.canvas;
+    if (canvas) pressBoardKey(canvas, "KeyE");
+    focus();
+  };
+  const white = whiteKey({
+    isPowerChosen: armedPower !== null,
+    isAiming: aim !== null,
+    isOver,
+    idleUnits: idle.length,
+    freeSites,
+  });
   const goKey =
-    armedPower !== null ? (
+    white === "usePower" ? (
       <GoKey
         hint="Enter"
         isBusy={activatingPower !== undefined}
@@ -1567,7 +1552,7 @@ function ActiveMatchScreen({
         onPress={spendPower}
         ref={goKeyRef}
       />
-    ) : aim !== null ? (
+    ) : white === "fire" && aim !== null ? (
       <GoKey
         hint="Enter"
         key="fire"
@@ -1575,22 +1560,20 @@ function ActiveMatchScreen({
         onPress={() => nameTarget(aim.target, true)}
         ref={goKeyRef}
       />
-    ) : isOver ? (
+    ) : white === "watchReplay" ? (
       <GoKey key="go" label="Watch replay" onPress={onWatchReplay} ref={goKeyRef} />
-    ) : idle.length > 0 ? (
+    ) : white === "nextUnit" ? (
       <GoKey
         // A desk has the units themselves over the key.
         count={isPhone && !isSelecting ? idle.length : undefined}
         hint="E"
         key="go"
         label="Next unit"
-        onPress={() => {
-          const canvas = runner.host.canvas;
-          if (canvas) pressBoardKey(canvas, "KeyE");
-          focus();
-        }}
+        onPress={pressNext}
         ref={goKeyRef}
       />
+    ) : white === "nextBase" ? (
+      <GoKey hint="E" key="go" label="Next base" onPress={pressNext} ref={goKeyRef} />
     ) : null;
   const endTurnKey = (size: "flank" | "dock") => (
     <EndTurnKey
@@ -1612,7 +1595,7 @@ function ActiveMatchScreen({
   const calculatorKey = (
     <InkIconKey
       icon={IconCalculator}
-      isDisabled={isCalculatorOpen}
+      isDisabled={isCalculatorOpen || playerRoster === null}
       label="Calculator"
       onPress={() => setIsCalculatorOpen(true)}
     />
@@ -1710,8 +1693,8 @@ function ActiveMatchScreen({
 
   const dockMain =
     goKey ??
-    (isOwed || mover === null || result !== null ? null : (
-      <WaitCell>{callName(mover, armies)}'s turn</WaitCell>
+    (drawnMover === null || result !== null || (isOwed && drawnMover === viewerArmy) ? null : (
+      <WaitCell>{callName(drawnMover, armies)}'s turn</WaitCell>
     ));
   const dockMiddle =
     armedPower !== null ? (
@@ -1752,6 +1735,8 @@ function ActiveMatchScreen({
           <PhoneTargets
             entry={viewerEntry}
             onAim={nameTarget}
+            // A turned phone starts them again: what they cover is the mode's.
+            key={mode}
             // Held sideways the dock is beside the board, and covers none of it.
             onCover={mode === "side" ? undefined : coverByTargets}
             ownerOf={ownerOfFaction}
@@ -1794,6 +1779,16 @@ function ActiveMatchScreen({
         onLeave={leaveReview}
         runner={runner}
       />
+      {/* An upright phone has no armies' heads to say these in. */}
+      {mode === "phone" ? (
+        <VisuallyHidden>
+          <SessionConnectionState
+            isSignedOut={connection === "signedOut"}
+            matchSession={matchSession}
+          />
+          {viewerSlotIndex === null ? "Watching" : null}
+        </VisuallyHidden>
+      ) : null}
       <MatchFrame
         boardWidth={layout.mode === "box" ? (layout.box?.width ?? null) : null}
         dock={dock}

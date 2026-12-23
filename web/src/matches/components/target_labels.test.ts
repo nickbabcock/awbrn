@@ -22,7 +22,7 @@ const asBox = ({ left, top, size }: ReturnType<typeof tile>) => ({
 describe("placeLabels", () => {
   it("keeps each label off every target and every other label", () => {
     const targets = [tile(5, 4), tile(7, 3), tile(5, 7)];
-    const labels = placeLabels(targets, [PLATE, LABEL, LABEL], 0, SURFACE).filter(
+    const labels = placeLabels(targets, [PLATE, LABEL, LABEL], 0, SURFACE, []).filter(
       (label) => label !== null,
     );
     expect(labels).toHaveLength(3);
@@ -32,40 +32,35 @@ describe("placeLabels", () => {
     }
   });
 
-  it("keeps the plate on the board and off the tiles beside its target, at every corner", () => {
+  it("keeps the plate on the board and off the route, at every corner", () => {
     for (const [x, y] of [
       [0, 0],
       [12, 0],
       [0, 9],
       [12, 9],
     ] as const) {
-      const [plate] = placeLabels([tile(x, y)], [PLATE], 0, SURFACE);
+      const beside = tile(x === 0 ? 1 : x - 1, y);
+      const [plate] = placeLabels([tile(x, y)], [PLATE], 0, SURFACE, [], [beside]);
       expect(plate!.left).toBeGreaterThanOrEqual(0);
       expect(plate!.top).toBeGreaterThanOrEqual(0);
       expect(plate!.left + plate!.width).toBeLessThanOrEqual(SURFACE.width);
       expect(plate!.top + plate!.height).toBeLessThanOrEqual(SURFACE.height);
-      for (const [dx, dy] of [
-        [0, 0],
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        expect(isApart(plate!, asBox(tile(x + dx, y + dy)))).toBe(true);
-      }
+      expect(isApart(plate!, asBox(tile(x, y)))).toBe(true);
+      expect(isApart(plate!, asBox(beside))).toBe(true);
     }
   });
 
-  it("leaves out a label with no clear place, and one for a target off the board", () => {
+  it("covers the route before it covers a unit", () => {
+    const units = [tile(5, 3), tile(5, 5), tile(4, 3), tile(6, 3), tile(4, 5), tile(6, 5)];
+    const [label] = placeLabels([tile(5, 4)], [LABEL], undefined, SURFACE, units, [tile(6, 4)]);
+    for (const unit of units) expect(isApart(label!, asBox(unit))).toBe(true);
+  });
+
+  it("gives every target on the board a place, however crowded", () => {
     const wide = { width: 600, height: 24 };
     const crowd = [tile(5, 4), tile(5, 3), tile(5, 5), tile(2, 4), tile(9, 4)];
-    const labels = placeLabels(
-      crowd,
-      crowd.map(() => wide),
-      undefined,
-      SURFACE,
-    );
-    expect(labels[0]).toBeNull();
-    expect(placeLabels([tile(-3, 2)], [LABEL], undefined, SURFACE)).toEqual([null]);
+    const sizes = crowd.map(() => wide);
+    expect(placeLabels(crowd, sizes, undefined, SURFACE, [])).not.toContain(null);
+    expect(placeLabels([tile(-3, 2)], [LABEL], undefined, SURFACE, [])).toEqual([null]);
   });
 });

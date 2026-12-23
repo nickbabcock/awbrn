@@ -17,7 +17,7 @@ export function TimeLeft({
 }: {
   isOnInk?: boolean;
   label?: string;
-  size?: "row" | "lead" | "strip" | "tile" | "stage";
+  size?: "row" | "tile" | "stage";
   tone?: "default" | "urgent" | "theirs";
   value: string;
 }) {
@@ -58,7 +58,6 @@ const styles = stylex.create({
 
 const sizes = stylex.create({
   row: { fontSize: textSizeVars["--font-size-lg"] },
-  lead: { fontSize: textSizeVars["--font-size-3xl"] },
   tile: { fontSize: "42px", wordSpacing: 0 },
   stage: {
     fontSize: { default: "88px", [pageLayout.phoneMedia]: "60px" },
@@ -66,5 +65,4 @@ const sizes = stylex.create({
     lineHeight: 0.9,
     wordSpacing: "0.06em",
   },
-  strip: { fontSize: textSizeVars["--font-size-xl"] },
 });

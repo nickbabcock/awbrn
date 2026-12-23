@@ -2,8 +2,6 @@ import * as stylex from "@stylexjs/stylex";
 
 /** The match screen's sizes that the theme's spacing, radii and colors have no name for. */
 export const matchLayout = stylex.defineConsts({
-  /** The review foot under a replay's board. */
-  footHeight: "56px",
   /** A key or a line a finger can hit: icon keys, board keys, the tile line. */
   target: "44px",
   /** A step key in the desktop review foot. */
@@ -15,8 +13,6 @@ export const matchLayout = stylex.defineConsts({
   scaleReadout: "36px",
   /** A dot of the wait shown on the table. */
   dot: "8px",
-  /** The map outside the locator's view, dimmed. */
-  locatorDim: "color-mix(in srgb, var(--color-ink-950) 45%, transparent)",
 });
 
 /**

@@ -412,8 +412,9 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         ]}
       />
     ) : null;
+  // A host alone in the lobby has Close lobby, which is what leaving would do.
   const leaveKey = (isDock: boolean) =>
-    seat ? (
+    seat && !(isHost && isLastSeat) ? (
       <Button
         isDisabled={isLeaveLocked}
         label="Leave"
@@ -494,15 +495,22 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const isStatusShown = isSeatList || openSlots.length === 0;
   const status =
     seat && currentUserId ? <output>{lobbyStatus(match, currentUserId)}</output> : null;
+  const fullLine = openSlots.length === 0 ? "Every seat is taken" : null;
   const pickFaction = (slotIndex: number) =>
     pendingAction === null && isLobby && participantsBySlot.get(slotIndex)?.ready === false
       ? (factionId: number) =>
           submitAction({ action: "updateParticipant", slotIndex, factionId, joinSlug }, "faction")
       : undefined;
 
-  // Without a seat, the viewer looks over the host's shoulder.
-  const nearSlot = seat?.slotIndex ?? match.participants[0]?.slotIndex ?? 0;
-  const farSlot = (nearSlot + 1) % match.maxPlayers;
+  // Without a seat, the viewer stands on the open one, facing whoever is
+  // there; with none open, they look over the first player's shoulder.
+  const nearSlot = seat?.slotIndex ?? firstOpen ?? 0;
+  const farSlot =
+    seat === null && firstOpen !== undefined
+      ? (match.participants[0]?.slotIndex ?? (nearSlot + 1) % match.maxPlayers)
+      : (nearSlot + 1) % match.maxPlayers;
+  const farPlayer = participantsBySlot.get(farSlot);
+  const nearPlayer = seat ? undefined : participantsBySlot.get(nearSlot);
   const armyAt = (slotIndex: number) => ({
     coKey: getCoById(participantsBySlot.get(slotIndex)?.coId ?? null)?.key ?? null,
     factionCode: factionCodeFor(slotIndex),
@@ -528,7 +536,8 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         }
         far={{
           ...armyAt(farSlot),
-          name: participantsBySlot.get(farSlot)?.userName ?? "Open seat",
+          name: farPlayer?.userName ?? "Open seat",
+          userId: farPlayer?.userId ?? null,
           under: (
             <Others
               armies={slots
@@ -549,7 +558,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
         }
         line={
           // It changes without the viewer acting, so it is announced.
-          isStatusShown ? (status ?? (openSlots.length === 0 ? "Every seat is taken" : null)) : null
+          isStatusShown && isLobby ? (status ?? fullLine) : null
         }
         mapId={match.mapId}
         near={
@@ -557,6 +566,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             ? {
                 coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
                 factionCode: faction?.code ?? null,
+                isAwaited: needsOpeningCo && openingCo === undefined,
               }
             : armyAt(nearSlot)
         }
@@ -564,9 +574,16 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
           <>
             {mapName !== match.name ? <span>{mapName}</span> : null}
             {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
+            {nearPlayer?.userId ? (
+              <PlayerLink userId={nearPlayer.userId}>{nearPlayer.userName}</PlayerLink>
+            ) : nearPlayer ? (
+              <span>{nearPlayer.userName}</span>
+            ) : null}
             {seat ? (
               <span>
-                {seat.slotIndex === 0 ? "Moves first" : `Moves ${ordinal(seat.slotIndex + 1)}`}
+                {seat.slotIndex === 0
+                  ? "You move first"
+                  : `You move ${ordinal(seat.slotIndex + 1)}`}
               </span>
             ) : null}
             {seat && faction && !isSeatList ? (
@@ -833,7 +850,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
             line={isStatusShown ? status : null}
           />
         ) : !seat && isLobby && claimKey(true) ? (
-          <TaskDock keys={claimKey(true)} label="Take a seat" />
+          <TaskDock keys={claimKey(true)} label="Take a seat" line={fullLine} />
         ) : null}
 
         <ModalSheet

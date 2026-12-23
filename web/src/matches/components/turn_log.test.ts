@@ -12,6 +12,7 @@ import {
   type LogBoundary,
 } from "./turn_log.ts";
 import type { LogLine } from "#/matches/log_line.ts";
+import type { UnitKind } from "#/wasm/awbrn_wasm.js";
 
 /** Two seats over two days: seat 0 acts twice and ends, seat 1 acts once and ends. */
 const outline: LogBoundary[] = [
@@ -61,15 +62,28 @@ describe("turn log", () => {
     expect(rows(0)).toEqual([]);
   });
 
+  it("lists every turn since the seat's own last one, on its turn", () => {
+    const slots = [null, 0, 1, 1, 2, 0];
+    const three = slots.map((actingSlot) => ({ day: 1, actingSlot }));
+    const rows = (skip: number | null) =>
+      turnLines(three, 5, skip).map((line) => [line.index, line.actingSlot]);
+    expect(rows(0)).toEqual([
+      [2, 1],
+      [3, 1],
+      [4, 2],
+    ]);
+    expect(rows(null)).toEqual([[5, 0]]);
+  });
+
   it("makes one row of like actions in a run, and none of a turn's end", () => {
     const tile = { x: 1, y: 1 };
-    const fight: LogLine = {
+    const fight = (unit: UnitKind, result: "damaged" | "destroyed" = "damaged"): LogLine => ({
       kind: "attacked",
       unit: "tank",
-      result: "damaged",
-      target: null,
+      result,
+      target: { isOwn: false, unit, owner: "1" },
       tile,
-    };
+    });
     const took = (stage: "began" | "done"): LogLine => ({
       kind: "captured",
       stage,
@@ -81,8 +95,10 @@ describe("turn log", () => {
     const acts: [number, LogLine | null][] = [
       [0, null],
       [0, null],
-      [0, fight],
-      [0, fight],
+      [0, fight("md-tank")],
+      [0, fight("md-tank")],
+      [0, fight("tank")],
+      [0, fight("tank", "destroyed")],
       [0, took("began")],
       [0, took("began")],
       [0, took("done")],
@@ -97,12 +113,13 @@ describe("turn log", () => {
     ];
     expect(logRuns(dayLines(day, 1)).map((run) => run.map((line) => line.index))).toEqual([
       [1, 2],
-      [3],
-      [4],
-      [5, 6],
-      [7],
-      [8],
-      [10, 11],
+      [3, 4],
+      [5],
+      [6],
+      [7, 8],
+      [9],
+      [10],
+      [12, 13],
     ]);
   });
 

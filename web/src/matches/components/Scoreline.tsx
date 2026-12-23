@@ -175,7 +175,13 @@ function Half({
         ) : (
           <>
             <VisuallyHidden>{army.name}</VisuallyHidden>
-            <b {...stylex.props(styles.name, styles.power)}>
+            <b
+              {...stylex.props(
+                styles.name,
+                styles.power,
+                styles.colors(factionColorVar(code, "accent"), factionColorVar(code, "on")),
+              )}
+            >
               {power}
               <VisuallyHidden> in effect</VisuallyHidden>
             </b>
@@ -296,8 +302,6 @@ const styles = stylex.create({
   power: {
     paddingBlock: "1px",
     paddingInline: "4px",
-    backgroundColor: awbrnVars.mark,
-    color: awbrnVars.ink900,
   },
   struck: {
     textDecorationLine: "line-through",

@@ -286,7 +286,6 @@ function Mark({
       ref={markRef}
       xstyle={[
         styles.flag,
-        mark.band !== "low" && mark.kind === "flag" && styles.flagShadow,
         styles.at(mark.x, mark.y),
         styles.flagSize(desktop, phone, length / 22),
         mark.isOpen && styles.batten,
@@ -644,7 +643,6 @@ const styles = stylex.create({
     position: "absolute",
     transform: `translate(-50%, calc(-1 * ${buntingSizes.flagLift}))`,
   },
-  flagShadow: {},
   flagSize: (desktop: number, phone: number, ratio: number) => ({
     inlineSize: {
       default: `${desktop}px`,
