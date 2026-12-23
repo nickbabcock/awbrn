@@ -337,12 +337,12 @@ pub struct ProductionOption {
 /// Ending a turn is the one move that cannot be taken back, so the page asks
 /// before spending it. This is what makes the question worth asking rather than
 /// a habit to click through: it names what is being left behind.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct TurnReadinessChanged {
-    /// Units of the viewer's that have not acted yet.
-    pub idle_units: u32,
+    /// Units of the viewer's that have not acted yet, in reading order.
+    pub idle: Vec<IdleUnit>,
     /// Properties the viewer could still build from.
     pub free_sites: u32,
     /// The action of a live match the counts are true after: the last one the
@@ -352,6 +352,16 @@ pub struct TurnReadinessChanged {
     /// that began the turn are not of that turn, whatever they say.
     #[cfg_attr(target_family = "wasm", tsify(optional))]
     pub action: Option<u32>,
+}
+
+/// A unit that has not acted yet, and where it stands.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct IdleUnit {
+    pub unit: awvm::ruleset::UnitKind,
+    pub x: u8,
+    pub y: u8,
 }
 
 /// The board turned down a destination the player picked.

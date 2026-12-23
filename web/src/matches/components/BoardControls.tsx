@@ -1,5 +1,4 @@
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
@@ -22,17 +21,15 @@ import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { IconBack, IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
+import { IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
+import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { canZoomWay } from "#/matches/components/zoom_limits.ts";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
 import {
   cssUnitStep,
   deviceGrid,
-  frameLine,
-  OPENING_LAYOUT,
-  phoneTableLayout,
+  fillTableLayout,
   tableLayout,
   type DeviceGrid,
   type TableLayout,
@@ -42,8 +39,6 @@ import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { opensView, type OpenedBoard } from "#/matches/components/opening_view.ts";
 
 export { OPENING_SCALE, TILE_PX };
-/** The furthest a desktop board opens: the engine's own zoom limit. */
-const MAX_OPENING_SCALE = 4;
 
 /**
  * Call `place` with the engine's view now and each time it changes, without
@@ -82,11 +77,6 @@ export function useBoardMap(): { width: number; height: number } | null {
 /** True while every tile of the map is inside the canvas; read once per change. */
 export function useMapFits(): boolean {
   return useGameStore((state) => state.boardView !== null && viewHoldsMap(state.boardView));
-}
-
-/** The scale the whole map fits the board at, or null before a view. */
-export function useBoardFitScale(): number | null {
-  return useGameStore((state) => state.boardView?.fitScale ?? null);
 }
 
 /** True once the engine has reported its first view of the board. */
@@ -244,62 +234,6 @@ export function BoardKeys({ runner }: { runner: GameRunner }) {
   );
 }
 
-/** One of the rail's blocks under the armies, ruled off from the next. */
-export function RailSection({
-  children,
-  label,
-  xstyle,
-}: {
-  children: ReactNode;
-  label: string;
-  xstyle?: stylex.StyleXStyles;
-}) {
-  return (
-    <section aria-label={label} {...stylex.props(styles.railSection, xstyle)}>
-      {children}
-    </section>
-  );
-}
-
-/**
- * The rail's view block, for a board with no side column of its own: the
- * tile pointed at, the zoom keys and the locator.
- *
- * The tile's line keeps its place while no tile is pointed at, so the log
- * under it holds still as the pointer comes and goes. A short window folds the
- * locator away before the log is squeezed past a line: the zoom keys and the
- * whole map key still find the way. On a phone held sideways the rail shows
- * little more than this block, so it stands first, over the armies: a notice
- * takes the tile's line, and must not wait under them.
- */
-export function RailView({
-  children,
-  locator,
-  runner,
-  tile,
-}: {
-  /** Anything the view block carries under its keys. */
-  children?: ReactNode;
-  locator: ReactNode;
-  runner: GameRunner;
-  tile: ReactNode;
-}) {
-  return (
-    <RailSection label="View" xstyle={styles.railView}>
-      <Stack as="span" xstyle={styles.tileSlot}>
-        {tile}
-      </Stack>
-      <BoardKeys runner={runner} />
-      {locator ? (
-        <Stack as="span" xstyle={styles.locatorSlot}>
-          {locator}
-        </Stack>
-      ) : null}
-      {children}
-    </RailSection>
-  );
-}
-
 /**
  * The locator: the map's small picture with the camera's view drawn on it.
  * Press or drag to move the view there; the arrow keys move the view a quarter
@@ -434,25 +368,34 @@ function clampRect(rect: TileRect, width: number, height: number): TileRect {
   };
 }
 
-/** The phone's one board key, at the end of the tile row: Whole map, then Back. */
-export function ViewKey({ runner }: { runner: GameRunner }) {
+/** The whole map, and back, as one key: an icon, or with its words where there is room. */
+export function WholeMapKey({
+  isWide = false,
+  runner,
+  xstyle,
+}: {
+  isWide?: boolean;
+  runner: GameRunner;
+  xstyle?: stylex.StyleXStyles;
+}) {
   const whole = useWholeMap(runner);
-
   return (
     <Button
       aria-pressed={whole.isWhole}
+      icon={<Icon icon={IconWholeMap} />}
       isDisabled={!whole.isAvailable}
+      isIconOnly={!isWide}
       label={whole.isWhole ? "Back to the outlined view" : "Whole map"}
       onClick={() => whole.toggle()}
       variant="secondary"
-      xstyle={[styles.viewKey, whole.isWhole && styles.viewKeyOn]}
+      xstyle={[
+        matchKeyStyles.outline,
+        isWide ? styles.wideKey : matchKeyStyles.square,
+        xstyle,
+        whole.isWhole && matchKeyStyles.pressed,
+      ]}
     >
-      <Stack as="span" xstyle={styles.viewKeyBody}>
-        <Icon icon={whole.isWhole ? IconBack : IconWholeMap} size="md" />
-        <Text color="inherit" type="inherit" xstyle={styles.viewKeyLabel}>
-          {whole.isWhole ? "Back" : "Whole map"}
-        </Text>
-      </Stack>
+      {isWide ? "Whole map" : undefined}
     </Button>
   );
 }
@@ -460,7 +403,7 @@ export function ViewKey({ runner }: { runner: GameRunner }) {
 const FIRST_TOUCH_KEY = "awbrn.board.firstTouchSeen";
 
 /**
- * Once per device, a touch screen's tile row says how the board moves: "Drag
+ * Once per device, a touch screen says over the board how the board moves: "Drag
  * to pan · pinch to zoom" with OK. Until then it holds `children` back. A
  * phone is told from the start. A laptop with a touch screen as well as a
  * mouse is told once a finger first presses the page, and a mouse alone is
@@ -547,31 +490,6 @@ function isBoardCanvas(target: EventTarget | null): boolean {
 
 export type { TableLayout, TableMode } from "#/matches/components/table_layout.ts";
 
-/**
- * The scale a desktop board opens at: 2x, or more while the whole map still
- * fits the table, up to 4x. It rises in steps that draw each map pixel on a
- * whole number of device pixels, so the art keeps its hard edges.
- */
-export function openingScale(
-  table: { width: number; height: number },
-  map: { width: number; height: number },
-  pixelRatio: number,
-): number {
-  // The board's frame is drawn around the map, a line on every side.
-  const line = frameLine(pixelRatio);
-  const fit = Math.min(
-    (table.width - 2 * line) / (map.width * TILE_PX),
-    // The overhang row above the first tile row is drawn, so it is boxed.
-    (table.height - 2 * line) / ((map.height + 1) * TILE_PX),
-  );
-  const stepped = Math.floor(fit * pixelRatio + 1e-6) / pixelRatio;
-  // The engine rests only on whole device pixels per map pixel: 2x at the
-  // nearest one, halves up, and 4x at the one at or below it.
-  const least = Math.max(Math.round(OPENING_SCALE * pixelRatio), 1) / pixelRatio;
-  const most = Math.max(Math.floor(MAX_OPENING_SCALE * pixelRatio + 1e-6), 1) / pixelRatio;
-  return Math.min(Math.max(stepped, least), most);
-}
-
 const gridsByRatio = new Map<number, DeviceGrid>();
 
 /**
@@ -606,26 +524,26 @@ function deviceGridHere(ratio: number): DeviceGrid {
 }
 
 /**
- * The canvas box is `min(table, map at the opening scale)` per axis, measured
- * at load and on resize, never on zoom. The spare width picks the table's
- * mode: a column on each side (dock), one column against the rail (gather), or
- * none.
+ * The canvas box and opening scale of the table `ref` measures, read at load
+ * and on resize, never on zoom. `fills` gives the board the whole table, as a
+ * phone does. `beside` and `beneath` are the room kept clear of the board,
+ * when `ref` is the match frame with its armies rather than the table alone.
  */
 export function useTableLayout(
-  tableRef: RefObject<HTMLElement | null>,
+  ref: RefObject<HTMLElement | null>,
   map: { width: number; height: number } | null,
-  isPhone: boolean,
+  { beneath = 0, beside = 0, fills }: { beneath?: number; beside?: number; fills: boolean },
 ): TableLayout {
   const [measure, setMeasure] = useState<(TableMeasure & { grid: DeviceGrid }) | null>(null);
 
   useEffect(() => {
-    const table = tableRef.current;
+    const table = ref.current;
     if (!table) return;
     const read = () => {
       const bounds = table.getBoundingClientRect();
       const next = {
-        width: bounds.width,
-        height: bounds.height,
+        width: bounds.width - beside,
+        height: bounds.height - beneath,
         left: bounds.left + window.scrollX,
         top: bounds.top + window.scrollY,
         grid: deviceGridHere(window.devicePixelRatio || 1),
@@ -666,14 +584,13 @@ export function useTableLayout(
       window.removeEventListener("resize", read);
       ratioQuery?.removeEventListener("change", onRatio);
     };
-  }, [tableRef]);
+  }, [beneath, beside, ref]);
 
-  const opening = { ...OPENING_LAYOUT, scale: OPENING_SCALE };
-  if (measure === null) return { ...opening, mode: isPhone ? "phone" : "pending" };
-  if (isPhone) return phoneTableLayout(measure, OPENING_SCALE, measure.grid);
-  if (map === null) return { ...opening, mode: "pending" };
-  const scale = openingScale(measure, map, measure.grid.ratio);
-  return tableLayout(measure, map, TILE_PX * scale, scale, measure.grid);
+  if (measure !== null && fills) return fillTableLayout(measure, measure.grid);
+  if (measure === null || map === null) {
+    return { mode: fills ? "fill" : "pending", scale: OPENING_SCALE, box: null };
+  }
+  return tableLayout(measure, map, measure.grid);
 }
 
 /**
@@ -683,7 +600,7 @@ export function useTableLayout(
  */
 export function useOpeningView(runner: GameRunner, layout: TableLayout, board: unknown): void {
   const hasView = useGameStore((state) => state.boardView !== null);
-  const scale = layout.mode === "phone" || layout.mode === "pending" ? null : layout.scale;
+  const scale = layout.mode === "box" ? layout.scale : null;
 
   const opened = useRef<OpenedBoard | null>(null);
   useEffect(() => {
@@ -700,35 +617,6 @@ export function useOpeningView(runner: GameRunner, layout: TableLayout, board: u
 }
 
 const styles = stylex.create({
-  // A short window tightens the blocks with the cards above them.
-  railSection: {
-    display: "grid",
-    flexShrink: 0,
-    gap: {
-      default: spacingVars["--spacing-3"],
-      [pageLayout.railShorterMedia]: spacingVars["--spacing-2"],
-    },
-    paddingBlock: {
-      default: awbrnVars.spacing3_5,
-      [pageLayout.railShorterMedia]: spacingVars["--spacing-2"],
-    },
-    paddingInline: spacingVars["--spacing-4"],
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
-  },
-  railView: {
-    order: { default: null, [pageLayout.sidewaysWidePhoneMedia]: -1 },
-  },
-  // The tile line's room is kept while it comes and goes, however short the
-  // rail: the keys under it must not move as the pointer crosses the board.
-  tileSlot: {
-    display: "grid",
-    minBlockSize: matchLayout.target,
-  },
-  locatorSlot: {
-    display: { default: "grid", [pageLayout.railShorterMedia]: "none" },
-  },
   // A column beside the board can be narrower than the keys' one line: they
   // wrap inside it rather than running under the rail.
   keys: {
@@ -822,6 +710,7 @@ const styles = stylex.create({
     pointerEvents: "none",
   },
   hint: {
+    pointerEvents: "auto",
     display: "flex",
     alignItems: "center",
     gap: spacingVars["--spacing-2"],
@@ -843,27 +732,9 @@ const styles = stylex.create({
     blockSize: matchLayout.target,
     minInlineSize: matchLayout.dockKeyWidth,
   },
-  viewKey: {
-    flexShrink: 0,
-    marginInlineStart: "auto",
-    inlineSize: matchLayout.rowHeight,
-    minInlineSize: matchLayout.dockKeyWidth,
-    blockSize: matchLayout.target,
-    paddingInline: 0,
-  },
-  viewKeyOn: {
-    backgroundColor: awbrnVars.ink100,
-    color: awbrnVars.ink950,
-  },
-  viewKeyBody: {
-    display: "grid",
-    justifyItems: "center",
-    gap: spacingVars["--spacing-0-5"],
-  },
-  viewKeyLabel: {
-    fontSize: matchType.micro,
-    fontWeight: 650,
-    lineHeight: 1,
-    whiteSpace: "nowrap",
+  wideKey: {
+    flexGrow: 1,
+    minInlineSize: 0,
+    paddingInline: "4px",
   },
 });

@@ -1,4 +1,3 @@
-import { Text } from "@astryxdesign/core/Text";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
@@ -7,9 +6,10 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { infantrySpriteStyle } from "#/components/game_sprites.ts";
-import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
+import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
+import { factionColorVar } from "#/ui/faction_colors.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { useCompactTouch } from "#/ui/useCompactTouch.ts";
@@ -21,8 +21,8 @@ import { endTurnAnswer } from "#/matches/turn_residue.ts";
 /** What ending the turn leaves: idle units, bases that can still build, a power. */
 function residueLabel(readiness: TurnReadinessChanged, isPowerReady: boolean): string {
   const parts: string[] = [];
-  if (readiness.idleUnits > 0) {
-    parts.push(`${readiness.idleUnits} ${readiness.idleUnits === 1 ? "unit" : "units"} idle`);
+  if (readiness.idle.length > 0) {
+    parts.push(`${readiness.idle.length} ${readiness.idle.length === 1 ? "unit" : "units"} idle`);
   }
   if (readiness.freeSites > 0) {
     parts.push(`${readiness.freeSites} ${readiness.freeSites === 1 ? "base" : "bases"} can build`);
@@ -36,12 +36,10 @@ function TurnResidue({
   factionCode,
   isPowerReady = false,
   readiness,
-  size = "sm",
 }: {
   factionCode: string;
   isPowerReady?: boolean;
   readiness: TurnReadinessChanged;
-  size?: "sm" | "lg";
 }) {
   const infantry = infantrySpriteStyle(factionCode);
   return (
@@ -49,27 +47,41 @@ function TurnResidue({
       as="span"
       aria-label={residueLabel(readiness, isPowerReady)}
       role="img"
-      xstyle={[styles.residue, size === "lg" && styles.residueLarge]}
+      xstyle={styles.residue}
     >
-      {readiness.idleUnits > 0 ? (
+      {readiness.idle.length > 0 ? (
         <HStack as="span" xstyle={styles.residueItem}>
           {/* Raw span: an inline atlas crop, which no Astryx component takes. */}
           <span aria-hidden="true" style={infantry ?? undefined} {...stylex.props(styles.sprite)} />
-          <b {...stylex.props(figureStyles.figure, styles.count)}>{readiness.idleUnits}</b>
+          <b {...stylex.props(figureStyles.figure, styles.count)}>{readiness.idle.length}</b>
         </HStack>
       ) : null}
       {readiness.freeSites > 0 ? (
         <HStack as="span" xstyle={styles.residueItem}>
-          <UiSprite name="BuildingsCaptured.png" scale={size === "lg" ? 2 : 1} />
+          <UiSprite name="BuildingsCaptured.png" scale={2} />
           <b {...stylex.props(figureStyles.figure, styles.count)}>{readiness.freeSites}</b>
         </HStack>
       ) : null}
-      {isPowerReady && size === "lg" ? <UiSprite name="NormalPower.png" /> : null}
+      {isPowerReady ? <UiSprite name="NormalPower.png" /> : null}
     </HStack>
   );
 }
 
-/** End turn. It carries what ending leaves; when nothing is left it turns red and drops the counts. */
+/** What is left, on the key: `7 units, 4 bases left`. */
+function leftLabel({ freeSites, idle }: TurnReadinessChanged): string | null {
+  const count = (many: number, one: string) => `${many} ${many === 1 ? one : `${one}s`}`;
+  const parts = [
+    idle.length > 0 ? count(idle.length, "unit") : null,
+    freeSites > 0 ? count(freeSites, "base") : null,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : `${parts.join(", ")} left`;
+}
+
+/**
+ * End turn: a raised key in one fixed place. It says what ending leaves,
+ * sinks flat when it is not yours to press, and turns white when nothing is
+ * left to do.
+ */
 export function EndTurnKey({
   factionCode,
   isDisabled,
@@ -86,10 +98,19 @@ export function EndTurnKey({
   isSpent: boolean;
   onPress: () => void;
   readiness: TurnReadinessChanged | undefined;
-  size: "rail" | "dock";
+  size: "flank" | "dock";
   tooltip?: string;
 }) {
-  const showResidue = !isSpent && readiness !== undefined && !isDisabled;
+  const isDock = size === "dock";
+  const isLit = isSpent && !isDisabled;
+  const left =
+    readiness === undefined
+      ? null
+      : !isDock
+        ? leftLabel(readiness)
+        : readiness.idle.length > 0
+          ? `${readiness.idle.length} to act`
+          : null;
   return (
     <Button
       {...{ [END_TURN_KEY]: "" }}
@@ -98,15 +119,22 @@ export function EndTurnKey({
       label="End turn"
       onClick={onPress}
       tooltip={tooltip}
-      variant={isSpent && !isDisabled ? "primary" : "secondary"}
-      xstyle={[styles.key, size === "dock" && styles.keyDock]}
+      variant="secondary"
+      xstyle={[
+        styles.key,
+        styles.keyColors(
+          factionColorVar(factionCode, "soft"),
+          factionColorVar(factionCode, "text"),
+        ),
+        isLit && styles.keyLit,
+        isDisabled && styles.keyOff,
+        isDock && styles.keyDock,
+      ]}
     >
-      <HStack as="span" xstyle={[styles.keyBody, size === "dock" && styles.keyBodyDock]}>
-        <Text color="inherit" type="inherit">
-          End turn
-        </Text>
-        {showResidue ? <TurnResidue factionCode={factionCode} readiness={readiness} /> : null}
-      </HStack>
+      <VStack as="span" gap={0} xstyle={styles.keyBody}>
+        <b {...stylex.props(styles.keyName, isDock && styles.keyNameDock)}>End turn</b>
+        {left === null || isLit ? null : <span {...stylex.props(styles.keyLeft)}>{left}</span>}
+      </VStack>
     </Button>
   );
 }
@@ -267,7 +295,6 @@ export function EndTurnDialog({
           factionCode={shown.factionCode}
           isPowerReady={shown.isPowerReady}
           readiness={shown.readiness}
-          size="lg"
         />
       ) : null}
       <p {...stylex.props(styles.undone)}>
@@ -298,9 +325,6 @@ const styles = stylex.create({
   residue: {
     display: "inline-flex",
     alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-  },
-  residueLarge: {
     gap: awbrnVars.spacing3_5,
     fontSize: awbrnVars.text17,
   },
@@ -318,24 +342,57 @@ const styles = stylex.create({
     fontWeight: 600,
   },
   key: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    blockSize: "48px",
+    flexShrink: 0,
+    inlineSize: "100%",
+    minBlockSize: { default: "58px", [flankSize.wide]: "70px", [flankSize.side]: "52px" },
+    paddingBlock: "0 5px",
+    borderRadius: 0,
+    transform: { default: null, ":active:not([aria-disabled='true'])": "translateY(4px)" },
+  },
+  keyColors: (ground: string, edge: string) => ({
+    backgroundColor: {
+      default: ground,
+      ":hover:not([aria-disabled='true'])": `color-mix(in oklab, ${ground}, white 10%)`,
+    },
+    borderColor: edge,
+    boxShadow: { default: `inset 0 -5px 0 ${edge}`, ":active": "none" },
+    color: awbrnVars.textOnInkStrong,
+  }),
+  keyLit: {
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    boxShadow: { default: `inset 0 -5px 0 ${awbrnVars.ink300}`, ":active": "none" },
+    color: awbrnVars.ink900,
+  },
+  // Not yours to press: flat in the ground.
+  keyOff: {
+    paddingBlock: 0,
+    borderColor: "transparent",
+    backgroundColor: "rgb(0 0 0 / 0.27)",
+    boxShadow: "none",
+    opacity: 0.75,
   },
   keyDock: {
-    blockSize: "52px",
+    minBlockSize: 0,
+    blockSize: "56px",
+    paddingInline: 0,
   },
   keyBody: {
-    display: "inline-flex",
     alignItems: "center",
-    gap: spacingVars["--spacing-3"],
-    fontSize: awbrnVars.text15,
-    fontWeight: 700,
+    lineHeight: 1.15,
   },
-  keyBodyDock: {
-    flexDirection: "column",
-    gap: spacingVars["--spacing-0-5"],
-    fontSize: awbrnVars.text14,
+  keyName: {
+    fontSize: { default: "18px", [flankSize.wide]: "24px", [flankSize.side]: "16px" },
+    fontStretch: "118%",
+    fontWeight: 900,
+  },
+  keyNameDock: {
+    fontSize: "15px",
+    fontStretch: "105%",
+  },
+  keyLeft: {
+    fontSize: { default: "12.5px", [flankSize.wide]: "15px" },
+    fontWeight: 650,
   },
   dialog: {
     display: "grid",
@@ -388,7 +445,7 @@ const styles = stylex.create({
   },
   underThumb: {
     inlineSize: "100%",
-    blockSize: matchLayout.dockKeyHeight,
+    blockSize: "52px",
   },
   overThumb: {
     inlineSize: "100%",

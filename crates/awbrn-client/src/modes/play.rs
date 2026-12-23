@@ -4,7 +4,7 @@ use crate::core::frame::{FrameSet, ModeSystems};
 use crate::core::{AppState, GameMode, SpriteUpdate, run_sprite_update};
 use crate::features::camera::{CameraSystems, FrameBoardOn, KeepClearOfCover};
 use crate::features::event_bus::{
-    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink,
+    AttackAim, AttackPreviewChanged, DeleteUnitCommandRequested, Dismissal, EventSink, IdleUnit,
     MoveCommandRequested, ProductionOptionsChanged, RefusalReason, ScreenPoint,
     TurnReadinessChanged, UnitActionOption, UnitActionsChanged, UnitActionsMenu,
     UnloadCommandRequested,
@@ -223,7 +223,7 @@ fn withdraw_attack_preview(
 
 /// The readiness the page was last told about, so an unchanged turn is not
 /// re-sent every frame.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EmittedTurnReadiness(Option<TurnReadinessChanged>);
 
 /// What the player still has in hand: units that have not acted, and the
@@ -236,15 +236,24 @@ fn turn_readiness(
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
     sites: &BuildableSites,
 ) -> TurnReadinessChanged {
-    let idle_units = unit_selection
+    let mut idle: Vec<IdleUnit> = unit_selection
         .units
         .iter()
         .filter(|(_, faction, _, _, is_active, is_carried, _)| {
             *is_active && !*is_carried && unit_selection.friendly_factions.0.contains(&faction.0)
         })
-        .count();
+        .map(|(unit, _, map_position, _, _, _, _)| {
+            let position = map_position.position();
+            IdleUnit {
+                unit: unit.0,
+                x: position.x,
+                y: position.y,
+            }
+        })
+        .collect();
+    idle.sort_unstable_by_key(|unit| (unit.y, unit.x));
     TurnReadinessChanged {
-        idle_units: idle_units as u32,
+        idle,
         free_sites: sites.tiles.len() as u32,
         action: None,
     }
@@ -272,16 +281,16 @@ pub(crate) fn emit_turn_readiness(
         .and_then(|feed| {
             feed.stands_at()
                 .filter(|_| !lock.is_active())
-                .or_else(|| emitted.0.and_then(|told| told.action))
+                .or_else(|| emitted.0.as_ref().and_then(|told| told.action))
         });
     let readiness = TurnReadinessChanged {
         action,
         ..turn_readiness(&unit_selection, &sites)
     };
-    if emitted.0 == Some(readiness) {
+    if emitted.0.as_ref() == Some(&readiness) {
         return;
     }
-    emitted.0 = Some(readiness);
+    emitted.0 = Some(readiness.clone());
     sink.emit(readiness);
 }
 
@@ -295,7 +304,7 @@ pub(crate) fn withdraw_turn_readiness(
         && told.action.take().is_some()
         && let Some(sink) = sink
     {
-        sink.emit(*told);
+        sink.emit(told.clone());
     }
 }
 
@@ -1523,10 +1532,10 @@ mod tests {
     }
 
     /// What is in hand, and the action it is told as true after.
-    fn latest(told: &Mutex<Vec<TurnReadinessChanged>>) -> (u32, Option<u32>) {
+    fn latest(told: &Mutex<Vec<TurnReadinessChanged>>) -> (usize, Option<u32>) {
         let told = told.lock().unwrap();
         let last = told.last().expect("the page was told");
-        (last.idle_units, last.action)
+        (last.idle.len(), last.action)
     }
 
     /// The page is told of an action before the board draws it. While one
@@ -1560,6 +1569,24 @@ mod tests {
             app.update();
         }
         assert_eq!(latest(&told), (2, Some(6)));
+    }
+
+    /// The page draws what is left to move, so it is told each unit's kind and
+    /// tile, from the top of the map down.
+    #[test]
+    fn readiness_lists_the_units_yet_to_act_in_reading_order() {
+        let (mut app, told) = live_readiness_board();
+        idle_infantry(&mut app, Pos::new(3, 0));
+        app.update();
+        let idle = |x, y| IdleUnit {
+            unit: awvm::ruleset::UnitKind::Infantry,
+            x,
+            y,
+        };
+        assert_eq!(
+            told.lock().unwrap().last().unwrap().idle,
+            [idle(3, 0), idle(1, 1)]
+        );
     }
 
     /// A number the host skipped is passed: the board stands at the next one,

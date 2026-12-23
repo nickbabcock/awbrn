@@ -17,13 +17,14 @@ import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { useBoardMap } from "#/matches/components/BoardControls.tsx";
+import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { InkIconKey } from "#/matches/components/MatchFrame.tsx";
 import { viewpointLabel, ViewpointSelector } from "#/matches/components/ViewpointSelector.tsx";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
-import { IconBack, IconClose, IconUpload } from "#/ui/icons.tsx";
+import { IconBack, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
@@ -258,7 +259,12 @@ export function ReplayPage() {
         {fileInput}
         <ReplayScreen
           archiveKey={
-            <InkIconKey icon={IconUpload} label="Load another replay" onPress={chooseFile} />
+            <InkIconKey
+              icon={IconUpload}
+              label="Load another replay"
+              onPress={chooseFile}
+              xstyle={matchKeyStyles.bare}
+            />
           }
           back={
             <Button
@@ -270,10 +276,8 @@ export function ReplayPage() {
               xstyle={styles.back}
             />
           }
-          closeKey={<InkIconKey icon={IconClose} label="Close the replay" onPress={closeReplay} />}
           error={replayError}
           lostOnReload={FILE_LOST}
-          locatorSrc={mapId ? `/api/awbw/smallmap/${mapId}` : null}
           map={map}
           outline={outline}
           runner={runner}

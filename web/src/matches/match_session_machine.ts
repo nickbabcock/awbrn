@@ -10,8 +10,7 @@ import {
   type Viewer,
 } from "./components/transition_summary.ts";
 import {
-  actionDay,
-  dayLines,
+  turnLines,
   turnLogBoundaries,
   withSeenActions,
   type LogBoundary,
@@ -1342,7 +1341,16 @@ export function sessionTurnLog(state: MatchSessionState): LogBoundary[] | null {
 }
 
 /**
- * The run of the shown day's log the host has not said and has not been
+ * The seat whose own actions the log passes over: the viewer's, live and on
+ * their turn, when what they look up is the turn before it.
+ */
+export function passedOverSlot(state: MatchSessionState): number | null {
+  const slot = state.viewerSlot ?? null;
+  return slot === state.activeSlot && !isReading(state.review) ? slot : null;
+}
+
+/**
+ * The run of the shown turn's log the host has not said and has not been
  * asked about, or null where there is none to ask. A seat that loads the
  * page after its opponent's turn reads that turn here, and so does somebody
  * watching an open match; a fogged one is told nothing.
@@ -1355,20 +1363,18 @@ export function summariesQuestion(
   const log = sessionTurnLog(state);
   const at = currentIndex(state);
   if (log === null || at === null) return null;
-  const day = actionDay(log, at);
-  if (day === null) return null;
   // A line the page read back without the board before it is shown only
   // until the host says it, so it is asked as if nothing were shown.
   const isReadBack = (index: number) =>
     state.seen.get(index)?.isMeasured === false && !state.told.has(index);
-  const unsaid = dayLines(log, day)
+  const unsaid = turnLines(log, at, passedOverSlot(state))
     .filter(
       (line) =>
         (line.summary === null || isReadBack(line.index)) && !state.toldAsked.has(line.index),
     )
     .map((line) => line.index);
   if (unsaid.length === 0) return null;
-  // A day longer than one question takes is asked in turn: one run is out
+  // A turn longer than one question takes is asked in turn: one run is out
   // at a time (`isToldAsking`), and the next goes as its answer comes back.
   const first = Math.min(...unsaid);
   return { first, last: Math.min(Math.max(...unsaid), first + MAX_SUMMARY_SPAN - 1) };

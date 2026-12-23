@@ -1,10 +1,11 @@
 import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
-import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
+import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
 import { useQuietTip } from "#/components/tip_quiet.ts";
@@ -241,7 +242,7 @@ const StepKey = memo(function StepKey({
   isDisabled: boolean;
   label: string;
   onPress: () => void;
-  size: "foot" | "dock";
+  size: "foot" | "dock" | "flank";
   isLit?: boolean;
 }) {
   const { ref, tip } = useQuietTip(label, label);
@@ -255,7 +256,11 @@ const StepKey = memo(function StepKey({
         onClick={onPress}
         ref={ref}
         variant="secondary"
-        xstyle={[size === "foot" ? styles.footKey : styles.dockKey, isLit && styles.litKey]}
+        xstyle={[
+          size === "foot" ? styles.footKey : styles.dockKey,
+          size === "flank" && [matchKeyStyles.outline, styles.flankKey],
+          isLit && styles.litKey,
+        ]}
       />
       {tip}
     </>
@@ -272,7 +277,7 @@ const TurnAndActionKeys = memo(function TurnAndActionKeys({
   size,
 }: {
   review: ReviewModel;
-  size: "foot" | "dock";
+  size: "foot" | "dock" | "flank";
 }) {
   const off = review.isOffline ?? false;
   return (
@@ -334,7 +339,15 @@ export function ReviewBarKey({
  * keys with nowhere to go are, and stays in the Tab order, so a key that
  * holds the focus as the reading ends keeps it.
  */
-function LiveKey({ exit, isLive }: { exit: LiveExit; isLive: boolean }) {
+function LiveKey({
+  exit,
+  isInFlank = false,
+  isLive,
+}: {
+  exit: LiveExit;
+  isInFlank?: boolean;
+  isLive: boolean;
+}) {
   const isYourTurn = exit.isYourTurn && !isLive;
   // The name, which the words on the key show a shorter form of.
   const name = isLive ? "Live" : isYourTurn ? "Your turn: back to live" : "Back to live";
@@ -353,7 +366,13 @@ function LiveKey({ exit, isLive }: { exit: LiveExit; isLive: boolean }) {
         onClick={exit.onExit}
         ref={ref}
         variant="secondary"
-        xstyle={[styles.footKey, styles.liveKey, isYourTurn && styles.litKey]}
+        xstyle={[
+          styles.footKey,
+          styles.liveKey,
+          isInFlank && matchKeyStyles.outline,
+          isInFlank && styles.liveKeyFlank,
+          isYourTurn && styles.litKey,
+        ]}
       >
         <LiveWords isYourTurn={isYourTurn} live="Live" />
       </Button>
@@ -374,7 +393,46 @@ function LiveWords({ isYourTurn, live }: { isYourTurn: boolean; live: string }) 
   );
 }
 
-/** The desktop stage foot: step keys, the scrubber, the position. */
+/**
+ * A live match's review keys at the foot of an army's side, in the color of
+ * its ground. The scrubber joins them while the viewer reads. `children` are
+ * the screen's own keys, which share the last row.
+ */
+export function FlankReviewKeys({
+  children,
+  review,
+}: {
+  children?: ReactNode;
+  review: ReviewModel;
+}) {
+  const scrub = useScrubDraft(review);
+  return (
+    <section
+      aria-busy={review.isBusy || undefined}
+      aria-label="Review"
+      {...{ [REVIEW_BAR]: "" }}
+      {...stylex.props(styles.flankReview)}
+    >
+      {review.isAtLatest ? null : (
+        <HStack align="center" as="span" gap={2}>
+          <Scrubber review={review} scrub={scrub} />
+          <Position held={scrub.held} review={review} />
+        </HStack>
+      )}
+      <HStack as="span" aria-label="Step through the match" role="group" xstyle={styles.flankKeys}>
+        <TurnAndActionKeys review={review} size="flank" />
+      </HStack>
+      <HStack as="span" xstyle={styles.flankKeys}>
+        {review.exit && !review.isAtLatest ? (
+          <LiveKey exit={review.exit} isInFlank isLive={false} />
+        ) : null}
+        {children}
+      </HStack>
+    </section>
+  );
+}
+
+/** The step keys under the board: the keys, the scrubber, the position. */
 export function ReviewFoot({ review }: { review: ReviewModel }) {
   const off = review.isOffline ?? false;
   const scrub = useScrubDraft(review);
@@ -529,13 +587,10 @@ const styles = stylex.create({
     blockSize: "100%",
     paddingBlock: {
       default: spacingVars["--spacing-2"],
-      [pageLayout.sidewaysWidePhoneMedia]: 0,
+      [pageLayout.sidewaysMedia]: 0,
     },
     paddingInline: spacingVars["--spacing-4"],
     backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
     color: awbrnVars.textOnInk,
   },
   keys: {
@@ -546,15 +601,15 @@ const styles = stylex.create({
   footKey: {
     inlineSize: {
       default: matchLayout.stepKey,
-      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+      [pageLayout.sidewaysMedia]: matchLayout.target,
     },
     minInlineSize: {
       default: matchLayout.stepKey,
-      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+      [pageLayout.sidewaysMedia]: matchLayout.target,
     },
     blockSize: {
       default: matchLayout.stepKey,
-      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+      [pageLayout.sidewaysMedia]: matchLayout.target,
     },
     paddingInline: 0,
   },
@@ -562,7 +617,7 @@ const styles = stylex.create({
     inlineSize: "100%",
     // A replay's dock holds seven keys on the narrowest phone.
     minInlineSize: matchLayout.target,
-    blockSize: { default: "52px", [pageLayout.sidewaysPhoneMedia]: matchLayout.target },
+    blockSize: "52px",
     paddingInline: 0,
   },
   dockGlyph: {
@@ -577,7 +632,7 @@ const styles = stylex.create({
   speedFoot: {
     blockSize: {
       default: matchLayout.stepKey,
-      [pageLayout.sidewaysWidePhoneMedia]: matchLayout.target,
+      [pageLayout.sidewaysMedia]: matchLayout.target,
     },
   },
   speedPhone: {
@@ -588,8 +643,28 @@ const styles = stylex.create({
     color: awbrnVars.ink950,
   },
   dockWide: {
-    blockSize: { default: "52px", [pageLayout.sidewaysPhoneMedia]: matchLayout.target },
+    blockSize: "52px",
     minInlineSize: 0,
+  },
+  flankReview: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    gap: spacingVars["--spacing-1-5"],
+  },
+  flankKeys: {
+    gap: spacingVars["--spacing-1-5"],
+  },
+  flankKey: {
+    flex: "1 1 0",
+    inlineSize: "auto",
+    minInlineSize: 0,
+    blockSize: "44px",
+  },
+  liveKeyFlank: {
+    flexGrow: 1,
+    flexBasis: 0,
+    minInlineSize: 0,
+    blockSize: "44px",
   },
   // Room for "Your turn" over "Live", so the scrubber keeps its length.
   liveKey: {
@@ -689,7 +764,7 @@ const styles = stylex.create({
   },
   position: {
     flexShrink: 0,
-    color: awbrnVars.textOnInkSecondary,
+    color: "inherit",
     fontSize: awbrnVars.text13,
     fontWeight: 500,
     textAlign: "end",
@@ -699,31 +774,16 @@ const styles = stylex.create({
     inlineSize: `${chars}ch`,
     minInlineSize: `${chars}ch`,
   }),
-  // Held sideways, the scrubber stands beside the line over it, so the bar is
-  // two rows and the board keeps the height.
   phoneBar: {
     display: "grid",
     flexGrow: 1,
     minInlineSize: 0,
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr)",
-      [pageLayout.sidewaysPhoneMedia]: "minmax(auto, 1fr) minmax(0, 1fr)",
-    },
-    columnGap: spacingVars["--spacing-3"],
+    gridTemplateColumns: "minmax(0, 1fr)",
     rowGap: spacingVars["--spacing-1"],
-    paddingBlockStart: {
-      default: spacingVars["--spacing-2"],
-      [pageLayout.sidewaysPhoneMedia]: spacingVars["--spacing-0-5"],
-    },
+    paddingBlockStart: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: {
-      default: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
-      [pageLayout.sidewaysPhoneMedia]: `calc(${spacingVars["--spacing-1-5"]} + env(safe-area-inset-bottom, 0px))`,
-    },
+    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
     backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
     color: awbrnVars.textOnInk,
   },
   phoneTop: {
@@ -740,7 +800,6 @@ const styles = stylex.create({
     fontSize: awbrnVars.text13_5,
   },
   phoneKeys: {
-    gridColumn: "1 / -1",
     display: "grid",
     gridAutoColumns: "minmax(0, 1fr)",
     gridAutoFlow: "column",

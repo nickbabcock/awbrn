@@ -8,6 +8,7 @@ import {
   findClockPreset,
   formatClockCountdown,
   formatClockDuration,
+  formatClockFace,
   formatClockSummary,
   formatTurnRemaining,
   isBankUncapped,
@@ -246,6 +247,15 @@ describe("clock formatting", () => {
   it("reads a spent clock as no time at all", () => {
     expect(formatClockDuration(0)).toBe("0s");
     expect(formatClockDuration(-5_000)).toBe("0s");
+  });
+
+  it("shows less than an hour as a face, and the two largest units over it", () => {
+    expect(formatClockFace(6 * MINUTE + 42_900)).toBe("6:42");
+    expect(formatClockFace(59 * MINUTE + 5_000)).toBe("59:05");
+    expect(formatClockFace(9_000)).toBe("0:09");
+    expect(formatClockFace(-1)).toBe("0:00");
+    expect(formatClockFace(HOUR)).toBe("1h");
+    expect(formatClockFace(6 * DAY + 4 * HOUR + 7 * MINUTE)).toBe("6d 4h");
   });
 
   it("keeps every unit, padded, for the clock a player opens", () => {

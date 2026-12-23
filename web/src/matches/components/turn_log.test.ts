@@ -5,6 +5,7 @@ import {
   dayStarts,
   logDays,
   reviewHeading,
+  turnLines,
   turnLogBoundaries,
   withSeenActions,
   type LogBoundary,
@@ -39,6 +40,24 @@ describe("turn log", () => {
       [5, 5, 1],
     ]);
     expect(dayLines(outline, 2).map((line) => line.index)).toEqual([6]);
+  });
+
+  it("lists the whole turn a moment is part of, numbered from one", () => {
+    const rows = (index: number, skip?: number) =>
+      turnLines(outline, index, skip).map((line) => [line.index, line.number, line.day]);
+    // Seat 1's turn ends the day it was taken on.
+    expect(rows(4)).toEqual([
+      [4, 1, 1],
+      [5, 2, 1],
+    ]);
+    expect(rows(2)).toEqual(rows(3));
+    expect(rows(2)).toHaveLength(3);
+    // On seat 0's second turn, the turn before it.
+    expect(rows(6, 0)).toEqual(rows(5));
+    expect(rows(6)).toEqual([[6, 1, 2]]);
+    // Nothing came before the first turn, or the opening.
+    expect(rows(3, 0)).toEqual([]);
+    expect(rows(0)).toEqual([]);
   });
 
   it("lists the days that hold actions", () => {

@@ -2137,19 +2137,19 @@ fn a_board_switched_to_tells_its_readiness_though_the_last_told_the_same() {
     update_until_in_game(&mut app);
     frames(&mut app, 3);
     let nothing = ev::TurnReadinessChanged {
-        idle_units: 0,
+        idle: Vec::new(),
         free_sites: 0,
         action: Some(0),
     };
-    assert_eq!(*told.lock().unwrap(), [nothing]);
+    assert_eq!(*told.lock().unwrap(), std::slice::from_ref(&nothing));
     frames(&mut app, 3);
     assert_eq!(told.lock().unwrap().len(), 1, "told only as it changes");
 
     // Another match, with nothing in hand either.
     switch_to(&mut app, spent(false));
-    assert_eq!(*told.lock().unwrap(), [nothing; 2]);
+    assert_eq!(*told.lock().unwrap(), vec![nothing.clone(); 2]);
     switch_to(&mut app, spent(true));
-    assert_eq!(*told.lock().unwrap(), [nothing; 3]);
+    assert_eq!(*told.lock().unwrap(), vec![nothing; 3]);
 }
 
 /// The cowboy board of [`attack_aim_app`] as a live match, with Blue Moon's

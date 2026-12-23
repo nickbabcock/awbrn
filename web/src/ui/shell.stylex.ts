@@ -9,7 +9,7 @@ export const shellMarker = stylex.defineMarker();
 
 export const shellVars = stylex.defineVars({
   tabBarDisplay: "grid",
-  topBarPhoneDisplay: "flex",
+  topBarDisplay: "flex",
   footerDisplay: "flex",
   newMatchDisplay: "contents",
   /**

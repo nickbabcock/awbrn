@@ -362,7 +362,7 @@ pub(crate) fn handle_play_keyboard(
                 if let Some(sink) = end_turn.as_deref() {
                     let readiness = turn_readiness(unit_selection, sites);
                     sink.emit(EndTurnRequested {
-                        idle_units: readiness.idle_units,
+                        idle_units: readiness.idle.len() as u32,
                         free_sites: readiness.free_sites,
                     });
                 }

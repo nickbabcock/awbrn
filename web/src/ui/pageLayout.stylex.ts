@@ -54,16 +54,8 @@ export const pageLayout = stylex.defineConsts({
   coarseMedia: "@media (pointer: coarse)",
   /** A laptop's height, where the map editor's rail tightens. */
   shortMedia: "@media (max-height: 820px)",
-  /**
-   * A match rail too short for two army cards, a replay's viewpoint, the view
-   * block and a line of the log as they stand: the cards tighten.
-   */
-  railShortMedia: "@media (max-height: 940px)",
-  /**
-   * Shorter still, a laptop at 125%: the view block folds its minimap away,
-   * and the rail's blocks and the cards' figures tighten.
-   */
-  railShorterMedia: "@media (max-height: 780px)",
+  /** The match screen on a phone's side, at any width: no overlap with `uprightPhoneMedia`. */
+  sidewaysMedia: "@media (orientation: landscape) and (height < 500px) and (width >= 480px)",
   /**
    * Hover tones live only under this, so a tap never leaves one behind; pair
    * each with the same tone on `:active` for touch.

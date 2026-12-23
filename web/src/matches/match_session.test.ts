@@ -86,7 +86,7 @@ function seated(length = 1): MatchSessionState {
     { type: "outlineAsked" },
     {
       type: "reviewOutline",
-      boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+      boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 1, 0)),
     },
   ]).state;
 }
@@ -1387,7 +1387,7 @@ describe("an outline the host could not give", () => {
 });
 
 describe("the lines the host is asked for", () => {
-  it("are the shown day's unsaid ones, once each, and none for a fogged watcher", () => {
+  it("are the shown turn's unsaid ones, once each, and none for a fogged watcher", () => {
     const state = seated(4);
     expect(summariesQuestion(state)).toEqual({ first: 1, last: 3 });
     const asked = after([{ type: "summariesAsked", first: 1, last: 3 }], state).state;
@@ -1399,6 +1399,32 @@ describe("the lines the host is asked for", () => {
       { type: "connected", slotIndex: null },
     ]).state;
     expect(summariesQuestion(fogged)).toBeNull();
+  });
+
+  it("pass over the viewer's own turn, live, for the one before it", () => {
+    const outline: SessionEvent = {
+      type: "reviewOutline",
+      boundaries: [null, 1, 1, 0, 0].map((acting) => boundary(1, acting, 0)),
+    };
+    const live = after([outline], seated(5)).state;
+    expect(summariesQuestion(live)).toEqual({ first: 1, last: 2 });
+    // Reading back into their own turn asks for that one.
+    const read = after(
+      [
+        { type: "readingBegun" },
+        { type: "seekAsked", isSent: true },
+        {
+          type: "reviewState",
+          seek: 1,
+          index: 4,
+          latestIndex: 4,
+          arrival: { kind: "jump", observation: board() },
+          isScrub: false,
+        },
+      ],
+      live,
+    ).state;
+    expect(summariesQuestion(read)).toEqual({ first: 3, last: 4 });
   });
 
   it("include one read back without the board before it, until the host says it", () => {
@@ -1488,7 +1514,7 @@ describe("a match session over its socket", () => {
     expect(run.asked("reviewOutline")).toHaveLength(3);
   });
 
-  it("joining late, asks the host for the day's lines it was not open for", async () => {
+  it("joining late, asks the host for the last turn's lines it was not open for", async () => {
     const run = harness();
     await connect(run, 4);
     expect(run.asked("reviewSummaries")).toEqual([{ type: "reviewSummaries", first: 1, last: 3 }]);
@@ -1910,7 +1936,7 @@ describe("a match session over its socket", () => {
     expect(momentSlice(state).total).toBe(7);
   });
 
-  it("asks for a long day's lines one run at a time, each as the last is answered", async () => {
+  it("asks for a long turn's lines one run at a time, each as the last is answered", async () => {
     const run = harness();
     await connect(run, 600);
     // Another action lands before the answer: the run out is not asked again,

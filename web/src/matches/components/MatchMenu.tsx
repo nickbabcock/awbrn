@@ -4,7 +4,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Link } from "@tanstack/react-router";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -18,6 +18,7 @@ import { Terms } from "#/ui/Terms.tsx";
  * and Resign, asked twice.
  */
 export function MatchMenu({
+  children,
   canResign,
   clockTerms,
   disabledReason,
@@ -30,6 +31,8 @@ export function MatchMenu({
   onOpenChange,
   onResign,
 }: {
+  /** The screen's own rows, where it has no other place for them. */
+  children?: ReactNode;
   /** A seat still in the match can resign; a spectator or a fallen seat cannot. */
   canResign: boolean;
   /** `Live 5m +2m`. */
@@ -77,6 +80,7 @@ export function MatchMenu({
       <Stack as="span" xstyle={styles.alerts}>
         <PushToggle isSignedIn />
       </Stack>
+      {children}
       {!canResign ? null : isConfirming ? (
         <Stack as="span" xstyle={styles.confirm}>
           <Text color="inherit" type="inherit" xstyle={styles.confirmText}>

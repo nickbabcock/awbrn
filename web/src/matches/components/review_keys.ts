@@ -58,7 +58,8 @@ export function useReviewKeys({
   }, []);
 }
 
-const layerOpen = () => isLayerOpen(document.querySelectorAll(LAYER_SELECTOR));
+/** Whether a dialog, a menu or the like is open over the page. */
+export const layerOpen = () => isLayerOpen(document.querySelectorAll(LAYER_SELECTOR));
 
 /**
  * Escape leaves a review ({@link isReviewEscape}), as the bottom layer of the

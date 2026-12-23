@@ -52,6 +52,7 @@ export const KEYS_LINES: Record<KeysBoard, readonly KeysLine[]> = {
     { action: "Draw the route by hand, tile by tile", keys: ["shift"], after: "+ arrows" },
     { action: "Take back a step of the route", keys: ["backspace"] },
     { action: "Cancel", keys: ["escape"] },
+    { action: "Choose your CO power", keys: ["p"] },
     { action: "End the turn", keys: ["ctrl+enter"] },
     ...BOARD_VIEW,
   ],

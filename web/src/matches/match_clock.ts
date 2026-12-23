@@ -227,6 +227,16 @@ export function formatClockDuration(ms: number): string {
 }
 
 /**
+ * A span as the match screen's big clock shows it: `6:42` under an hour, then
+ * the two largest units, as {@link formatClockDuration} gives them.
+ */
+export function formatClockFace(ms: number): string {
+  if (ms >= HOUR_MS) return formatClockDuration(ms);
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
+}
+
+/**
  * A span read to the second, the way a clock face gives it.
  *
  * This is the reading a player asks for when they open the clock rather than

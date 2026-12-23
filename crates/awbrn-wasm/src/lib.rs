@@ -41,7 +41,6 @@ pub mod calculator;
 mod keyboard;
 pub mod move_planner;
 mod offscreen_window_handle;
-pub mod small_map;
 
 const AWBW_API_ASSET_SOURCE: &str = "awbw_api";
 /// Where the default asset source reads, from the worker's URL.

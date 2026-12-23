@@ -8,7 +8,7 @@ import {
   spacingVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { ArmyFace } from "#/matches/components/Armies.tsx";
 import { PaperDialog } from "#/matches/components/EndTurn.tsx";
 import { matchHeadline } from "#/matches/match_headline.ts";
 import type { MatchArmy } from "#/matches/match_armies.ts";
@@ -22,7 +22,6 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconClose } from "#/ui/icons.tsx";
-import { Postmark } from "#/ui/Postmark.tsx";
 import type { SeatOutcome } from "#/wasm/awbrn_server.js";
 
 /**
@@ -51,7 +50,7 @@ export function MatchOverDialog({
   viewerSlotIndex,
 }: {
   armies: MatchArmy[];
-  /** The day the match ended on, for the postmark. */
+  /** The day the match ended on. */
   day: number | null;
   isOpen: boolean;
   /** Whether the result moves ratings, so the line is held for the figures. */
@@ -76,12 +75,7 @@ export function MatchOverDialog({
     const name = army?.name ?? `Seat ${seat.slotIndex + 1}`;
     return (
       <li key={seat.slotIndex} {...stylex.props(styles.seat)}>
-        <CoStamp
-          coKey={army?.entry.coKey}
-          factionCode={army?.entry.displayFactionCode}
-          size="sm"
-          state={seat.outcome === "loss" ? "canceled" : "default"}
-        />
+        {army ? <ArmyFace entry={army.entry} /> : null}
         <HStack as="span" xstyle={styles.seatName}>
           {army?.userId ? (
             <PlayerLink userId={army.userId}>
@@ -124,7 +118,9 @@ export function MatchOverDialog({
       }
       headStart={
         day === null ? null : (
-          <Postmark figure={day} isNew label={`Ended on day ${day}`} size={56} word="DAY" />
+          <Text color="inherit" type="inherit" xstyle={styles.day}>
+            Day {day}
+          </Text>
         )
       }
       isOpen={isOpen}
@@ -250,6 +246,10 @@ function formatDelta(delta: number): string {
 }
 
 const styles = stylex.create({
+  day: {
+    fontWeight: 850,
+    whiteSpace: "nowrap",
+  },
   close: {
     inlineSize: "44px",
     minInlineSize: "44px",

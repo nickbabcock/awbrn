@@ -33,11 +33,11 @@ export function propertyName(terrain: Terrain): string {
   return PROPERTY_NAMES[terrain] ?? "property";
 }
 
-/** One action as the log lists it: a row of its day. */
+/** One action as the log lists it: a row of its day, or of its turn. */
 export interface DayLine {
   /** The boundary the action reached, which is where reading it lands. */
   index: number;
-  /** Its number within its day, from 1. */
+  /** Its number within its day or turn, from 1. */
   number: number;
   day: number;
   actingSlot: number | null;
@@ -151,6 +151,34 @@ export function dayLines(boundaries: readonly LogBoundary[], day: number): DayLi
     });
   }
   return lines;
+}
+
+/**
+ * The turn action `index` is part of, every action of it in order. Given
+ * `skipSlot`, that seat's own actions are passed over for the turn before
+ * them: on your turn, what the last army did is what you look up.
+ */
+export function turnLines(
+  boundaries: readonly LogBoundary[],
+  index: number,
+  skipSlot: number | null = null,
+): DayLine[] {
+  const slotAt = (at: number) => boundaries[at]?.actingSlot ?? null;
+  let at = Math.min(index, boundaries.length - 1);
+  while (at > 0 && skipSlot !== null && slotAt(at) === skipSlot) at -= 1;
+  const slot = slotAt(at);
+  if (at <= 0 || slot === null) return [];
+  let from = at;
+  while (from > 1 && slotAt(from - 1) === slot) from -= 1;
+  let to = at;
+  while (slotAt(to + 1) === slot) to += 1;
+  return Array.from({ length: to - from + 1 }, (_, offset) => ({
+    index: from + offset,
+    number: offset + 1,
+    day: boundaries[from + offset - 1]!.day,
+    actingSlot: slot,
+    summary: boundaries[from + offset]!.summary ?? null,
+  }));
 }
 
 /** The days the outline holds actions on, first to last. */

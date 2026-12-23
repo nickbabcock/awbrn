@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  FlankReviewKeys,
   PhoneReviewBar,
   ReviewFoot,
   type LiveExit,
@@ -50,6 +51,27 @@ const STEP_KEYS = [
   "Next action",
   "Next turn",
 ];
+
+describe("the keys on the far army's side", () => {
+  const side = (review: ReviewModel) =>
+    renderToStaticMarkup(
+      <FlankReviewKeys review={review}>
+        <button type="button">Whole map</button>
+      </FlankReviewKeys>,
+    );
+
+  it("add the scrubber and the way back only while a moment is read", () => {
+    const steps = STEP_KEYS.slice(1);
+    const live = side(model(null));
+    expect(buttons(live).map((key) => key.name)).toEqual([...steps, "Whole map"]);
+    expect(live).not.toContain('type="range"');
+
+    const read = side(model(2));
+    expect(buttons(read).map((key) => key.name)).toEqual([...steps, "Back to live", "Whole map"]);
+    expect(read).toContain('type="range"');
+    expect(textOf(read)).toContain("2");
+  });
+});
 
 describe("the desktop exit", () => {
   it("is a badge that says Live at live, marked disabled, with the count's slot empty", () => {

@@ -3,9 +3,10 @@ import {
   ceilToDevice,
   cssUnitStep,
   deviceGrid,
+  fillTableLayout,
   floorToDevice,
   frameLine,
-  phoneTableLayout,
+  openingScale,
   tableLayout,
   type DeviceGrid,
 } from "./table_layout.ts";
@@ -22,21 +23,32 @@ function deviceCount(css: number, ratio: number) {
   return Math.round(count);
 }
 
+describe("openingScale", () => {
+  it("is the largest that shows the whole width, and most of the height up to 3x", () => {
+    // 25 by 25 at 3x is 1204 by 1252: all of the width, 72% of the height.
+    expect(openingScale({ width: 1204, height: 940 }, map, 1)).toBe(3);
+    expect(openingScale({ width: 1204, height: 900 }, map, 1)).toBe(2);
+    expect(openingScale({ width: 1203, height: 1300 }, map, 1)).toBe(2);
+    // 4x shows the whole map or is not used.
+    const small = { width: 15, height: 12 };
+    expect(openingScale({ width: 1000, height: 836 }, small, 1)).toBe(4);
+    expect(openingScale({ width: 1000, height: 835 }, small, 1)).toBe(3);
+  });
+
+  it("never opens under 2x, and draws each map pixel on whole device pixels", () => {
+    expect(openingScale({ width: 300, height: 300 }, map, 1)).toBe(2);
+    for (const ratio of [1.25, 1.5, 1.75, 2, 2.625]) {
+      deviceCount(openingScale({ width: 1100, height: 900 }, map, ratio), ratio);
+    }
+  });
+});
+
 describe("tableLayout", () => {
   it("boxes a cropped axis in whole device pixels", () => {
     // The planner's 3:2 surface: 818 by 545.33 CSS pixels. The map is 800
     // wide, with the frame's two pixels each side.
-    const layout = tableLayout(at(818, 545.328125, 125.5, 182.90625), map, 32, 2, deviceGrid(1));
-    expect(layout.box).toEqual({ width: 804, height: 545 });
-    expect(layout.mode).toBe("none");
-  });
-
-  it("puts a gathered column beside a box with room for one", () => {
-    // 256.5 spare: a column, but not one each side, 40 narrower than the
-    // spare. It is set level with the first tile row, a tile and the
-    // frame's line below the top of the box, centered in 900.
-    const layout = tableLayout(at(1060.5, 900, 0.25), map, 32, 2, deviceGrid(1));
-    expect(layout).toMatchObject({ mode: "gather", columnWidth: 216.5, columnTop: 66 });
+    const layout = tableLayout(at(818, 545.328125, 125.5, 182.90625), map, deviceGrid(1));
+    expect(layout).toEqual({ mode: "box", scale: 2, box: { width: 804, height: 545 } });
   });
 
   it.each(frameLines.lines)(
@@ -47,39 +59,24 @@ describe("tableLayout", () => {
   );
 
   it.each([1, 1.25, 1.5, 1.75, 2])("leaves the frame's line on every side at %s", (ratio) => {
-    // A 10 by 10 map at 2x is 320 by 352 with its overhang row; the frame's
-    // line is 2 CSS pixels in whole device pixels.
     const line = frameLine(ratio);
     expect(deviceCount(line, ratio)).toBe(Math.ceil(2 * ratio - 1e-3));
-    const { box } = tableLayout(
+    const { box, scale } = tableLayout(
       at(2000, 2000),
       { width: 10, height: 10 },
-      32,
-      2,
       deviceGrid(ratio),
     );
-    expect(box!.width).toBeGreaterThanOrEqual(320 + 2 * line);
-    expect(box!.width).toBeLessThan(320 + 2 * line + 1 / ratio);
-    expect(box!.height).toBeGreaterThanOrEqual(352 + 2 * line);
-    expect(box!.height).toBeLessThan(352 + 2 * line + 1 / ratio);
-  });
-
-  it("never boxes the map a fraction of a pixel short", () => {
-    const layout = tableLayout(at(2000, 2000), map, 33.333, 2.083, deviceGrid(1));
-    expect(layout.box!.width).toBeGreaterThanOrEqual(25 * 33.333);
-    expect(layout.box!.height).toBeGreaterThanOrEqual(26 * 33.333);
+    // Ten tiles each way, and the row the tallest reach into.
+    expect(box!.width).toBeGreaterThanOrEqual(160 * scale + 2 * line - 1e-9);
+    expect(box!.width).toBeLessThan(160 * scale + 2 * line + 1 / ratio);
+    expect(box!.height).toBeGreaterThanOrEqual(176 * scale + 2 * line - 1e-9);
+    expect(box!.height).toBeLessThan(176 * scale + 2 * line + 1 / ratio);
   });
 
   it.each([1.25, 1.5, 1.75, 2.625])("fills to the last device pixel at %s", (ratio) => {
     // Chrome on a scaled screen holds every whole device pixel count.
     const table = at(662.4, 708.8);
-    const { width, height } = tableLayout(
-      table,
-      { width: 27, height: 21 },
-      38.4,
-      2.4,
-      deviceGrid(ratio),
-    ).box!;
+    const { width, height } = tableLayout(table, { width: 60, height: 60 }, deviceGrid(ratio)).box!;
     expect(deviceCount(width, ratio)).toBe(Math.floor(662.4 * ratio + 1e-6));
     expect(deviceCount(height, ratio)).toBe(Math.floor(708.8 * ratio + 1e-6));
   });
@@ -91,13 +88,7 @@ describe("tableLayout", () => {
       // 828 device pixels layout cannot hold.
       const grid = cssUnits(ratio);
       for (const table of [at(662.4, 708.8), at(919.33, 708), at(1003.71, 655.1)]) {
-        const { width, height } = tableLayout(
-          table,
-          { width: 27, height: 21 },
-          38.4,
-          2.4,
-          grid,
-        ).box!;
+        const { width, height } = tableLayout(table, { width: 60, height: 60 }, grid).box!;
         for (const css of [width, height]) {
           expect(css * 64).toBe(Math.round(css * 64));
           expect(deviceCount(css, ratio) % grid.step).toBe(0);
@@ -126,26 +117,22 @@ describe("the device grid", () => {
   });
 });
 
-describe("phoneTableLayout", () => {
+describe("fillTableLayout", () => {
   it("fills the table to the last whole device pixel", () => {
-    const layout = phoneTableLayout(at(390, 456.66, 0, 120.4), 2, deviceGrid(2));
-    expect(layout.mode).toBe("phone");
+    const layout = fillTableLayout(at(390, 456.66, 0, 120.4), deviceGrid(2));
+    expect(layout.mode).toBe("fill");
     expect(layout.box).toEqual({ width: 390, height: 456.5 });
   });
 
   it("fills a Pixel-class phone to its last device pixel", () => {
     // 411.43 by 731.43 CSS pixels at 2.625: 1080 by 1920 device pixels.
-    const { width, height } = phoneTableLayout(
-      at(411.4285714, 731.4285714),
-      2,
-      deviceGrid(2.625),
-    ).box!;
+    const { width, height } = fillTableLayout(at(411.4285714, 731.4285714), deviceGrid(2.625)).box!;
     expect(deviceCount(width, 2.625)).toBe(1080);
     expect(deviceCount(height, 2.625)).toBe(1920);
   });
 
   it.each([1.25, 1.5, 1.75, 3])("holds a phone's box exactly in CSS units at %s", (ratio) => {
-    const { width, height } = phoneTableLayout(at(390, 456.66), 2, cssUnits(ratio)).box!;
+    const { width, height } = fillTableLayout(at(390, 456.66), cssUnits(ratio)).box!;
     for (const css of [width, height]) expect(css * 64).toBe(Math.round(css * 64));
   });
 });

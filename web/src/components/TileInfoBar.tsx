@@ -1020,7 +1020,7 @@ function useReachUnlessAiming() {
 }
 
 /**
- * The tile window, docked beside the board in its column. With nothing under
+ * The tile under the cursor, on an army's side by the board. With nothing under
  * the cursor it draws nothing. It changes with the selection in two stepped
  * frames; hovering only rewrites it.
  */
@@ -1053,7 +1053,7 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
         <ArtBlock
           art={<UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />}
           name={tile.unit.name}
-          xstyle={[docked.windowLine, docked.ruled]}
+          xstyle={docked.windowLine}
         >
           <HStack as="span" xstyle={docked.figures}>
             {unitFigures(tile.unit).map((figure) => (
@@ -1062,35 +1062,31 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
           </HStack>
         </ArtBlock>
       )}
-      {lab !== null && tile?.terrainName === "Lab" ? (
-        <LabLine lab={lab} xstyle={docked.ruled} />
-      ) : null}
+      {lab !== null && tile?.terrainName === "Lab" ? <LabLine lab={lab} /> : null}
       {reach === null ? null : (
-        <ReachBlock headStyle={[docked.windowLine, docked.ruled]} reach={reach} tile={tile} />
+        <ReachBlock
+          headStyle={docked.windowLine}
+          reach={reach}
+          tile={tile}
+          xstyle={docked.windowReach}
+        />
       )}
     </section>
   );
 }
 
 /**
- * The tile as one line. On the desktop rail (`hasNames`) it names the terrain
- * and the unit; on a phone the terrain is named only on an empty tile. With a
- * unit selected the line shows that unit's reach instead. `onOpen` makes the
- * whole line the key to the tile sheet.
+ * A phone's tile in one line over the board. The terrain is named only on an
+ * empty tile. With a unit selected the line shows that unit's reach instead.
+ * The whole line is the key to the tile sheet.
  */
-export function TileLine({
-  hasNames = false,
-  onOpen,
-}: {
-  hasNames?: boolean;
-  onOpen?: () => void;
-}) {
+export function TileLine({ onOpen }: { onOpen: () => void }) {
   const tile = useGameStore((state) => state.hoveredTile);
   const reach = useGameStore((state) => state.inspectedUnit);
   if (tile === null && reach === null) return null;
 
   const content =
-    reach !== null && !hasNames ? (
+    reach !== null ? (
       <>
         <UnitArt factionCode={reach.factionCode} unit={reach.unit} />
         <Text color="inherit" type="inherit" xstyle={docked.name}>
@@ -1108,7 +1104,7 @@ export function TileLine({
       <>
         <HStack as="span" xstyle={docked.lineGroup}>
           <TerrainArt tile={tile} />
-          {hasNames || tile.unit === undefined ? (
+          {tile.unit === undefined ? (
             <Text color="inherit" type="inherit" xstyle={docked.name}>
               {tile.terrainName}
             </Text>
@@ -1120,18 +1116,8 @@ export function TileLine({
         {tile.unit === undefined ? null : (
           <HStack as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
             <UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />
-            {hasNames ? (
-              <Text color="inherit" type="inherit" xstyle={docked.name}>
-                {tile.unit.name}
-              </Text>
-            ) : null}
             {unitFigures(tile.unit).map((figure) => (
-              <Text
-                color="inherit"
-                type="inherit"
-                key={figure.label}
-                xstyle={!hasNames && docked.cell}
-              >
+              <Text color="inherit" type="inherit" key={figure.label} xstyle={docked.cell}>
                 <Figure {...figure} />
               </Text>
             ))}
@@ -1140,31 +1126,17 @@ export function TileLine({
       </>
     );
 
-  if (onOpen) {
-    return (
-      <button
-        aria-haspopup="dialog"
-        aria-label={tileLineLabel(tile, reach)}
-        key={selectionKey(reach)}
-        onClick={onOpen}
-        type="button"
-        {...stylex.props(docked.line, docked.lineKey, docked.lands)}
-      >
-        {content}
-      </button>
-    );
-  }
-
   return (
-    <HStack
-      as="span"
+    <button
+      aria-haspopup="dialog"
       aria-label={tileLineLabel(tile, reach)}
       key={selectionKey(reach)}
-      role="group"
-      xstyle={[docked.line, docked.lands]}
+      onClick={onOpen}
+      type="button"
+      {...stylex.props(docked.line, docked.lands)}
     >
       {content}
-    </HStack>
+    </button>
   );
 }
 
@@ -1277,28 +1249,16 @@ const docked = stylex.create({
   window: {
     display: "flex",
     flexDirection: "column",
-    flexShrink: 0,
-    inlineSize: "184px",
-    minInlineSize: "184px",
-    maxInlineSize: "100%",
-    overflow: "hidden",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
+    gap: spacingVars["--spacing-2"],
     userSelect: "none",
   },
   windowLine: {
     alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-    paddingBlock: spacingVars["--spacing-2"],
-    paddingInlineStart: spacingVars["--spacing-2"],
-    paddingInlineEnd: spacingVars["--spacing-3"],
+    gap: spacingVars["--spacing-2"],
     minInlineSize: 0,
   },
-  ruled: {
-    borderBlockStartColor: awbrnVars.rule,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
+  windowReach: {
+    borderBlockStartWidth: 0,
   },
   art: {
     display: "block",
@@ -1351,7 +1311,6 @@ const docked = stylex.create({
     fontStretch: "87.5%",
     fontWeight: 500,
     lineHeight: 1,
-    color: awbrnVars.textTertiary,
   },
   reach: {
     display: "grid",
@@ -1380,7 +1339,6 @@ const docked = stylex.create({
     letterSpacing: "0.06em",
     lineHeight: 1,
     textTransform: "uppercase",
-    color: colorVars["--color-text-secondary"],
   },
   reachValue: {
     fontFamily: awbrnVars.fontFigure,
@@ -1391,6 +1349,7 @@ const docked = stylex.create({
     lineHeight: 1,
   },
   line: {
+    pointerEvents: "auto",
     display: "flex",
     alignItems: "center",
     gap: spacingVars["--spacing-3"],
@@ -1399,14 +1358,12 @@ const docked = stylex.create({
     paddingInlineStart: spacingVars["--spacing-1"],
     paddingInlineEnd: spacingVars["--spacing-3"],
     overflow: "hidden",
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.sheet,
-    color: colorVars["--color-text-primary"],
+    borderColor: awbrnVars.mark,
+    borderStyle: "solid",
+    borderWidth: "2px",
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
     whiteSpace: "nowrap",
-  },
-  lineKey: {
-    flexGrow: 1,
-    borderStyle: "none",
     fontFamily: "inherit",
     textAlign: "start",
     cursor: "pointer",

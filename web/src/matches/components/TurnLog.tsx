@@ -1,17 +1,13 @@
 import { Text } from "@astryxdesign/core/Text";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
-import {
-  borderVars,
-  focusVars,
-  radiusVars,
-  spacingVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import { callName, ownerNames, type MatchArmy } from "#/matches/match_armies.ts";
+import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { lineUnit, type LineReader } from "#/matches/log_line.ts";
 import type { Viewer } from "./transition_summary.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -21,13 +17,22 @@ import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
+import { unitName } from "#/matches/unit_rules.ts";
 import { lineWords, rowWords, summaryWords } from "./board_announcements.ts";
-import { actionDay, dayLines, logDays, type DayLine, type LogBoundary } from "./turn_log.ts";
+import {
+  actionDay,
+  dayLines,
+  logDays,
+  turnLines,
+  type DayLine,
+  type LogBoundary,
+} from "./turn_log.ts";
 
 /**
- * The turn log: the day's actions, one line each (number, sprite, verb,
+ * The turn being read, one line for each action (number, sprite, verb,
  * coordinates), the moment being read lifted and the ones after it dimmed.
- * Every line is a review target. No head: the rail names the day elsewhere.
+ * Live, it is the last turn: on your own turn, the one before it. Every line
+ * is a review target.
  */
 export function TurnLog({
   armies,
@@ -35,6 +40,7 @@ export function TurnLog({
   currentIndex,
   isDisabled = false,
   onSeek,
+  skipSlot = null,
   viewer,
 }: {
   armies: readonly MatchArmy[];
@@ -45,14 +51,20 @@ export function TurnLog({
   currentIndex: number;
   isDisabled?: boolean;
   onSeek: (index: number) => void;
+  /** The seat whose own turn it is, live, whose actions are passed over. */
+  skipSlot?: number | null;
 }) {
-  const day = actionDay(boundaries, currentIndex);
-  if (day === null) return null;
-  const lines = dayLines(boundaries, day);
-  if (lines.length === 0) return null;
+  const lines = turnLines(boundaries, currentIndex, skipSlot);
+  const [first] = lines;
+  if (first === undefined) return null;
+  const army = armyFor(armies, first.actingSlot);
+  const isLast = lines.at(-1)!.index === boundaries.length - 1 || skipSlot !== null;
+  const turn = isLast ? (army?.isActive ? "turn" : "last turn") : `turn, day ${first.day}`;
+  const title = army ? `${callName(army, armies)}'s ${turn}` : `Day ${first.day}`;
 
   return (
-    <section aria-label={`Day ${day}`} {...stylex.props(styles.log)}>
+    <section aria-label={title} {...stylex.props(styles.log)}>
+      <h2 {...stylex.props(styles.title)}>{title}</h2>
       <LogList
         armies={armies}
         currentIndex={currentIndex}
@@ -200,74 +212,24 @@ function LogList({
 }) {
   const listRef = useRef<HTMLOListElement>(null);
 
-  // The lifted line stays in view as the reading moves through the day, and
-  // as the list is given more or less room. The list scrolls, not the column
-  // it stands in: `scrollIntoView` would scroll both, and take the army above
-  // it out of view with each line. What counts as in view is the part of the
-  // list the column shows. The rail is laid out to fit, so the column scrolls
-  // only where it cannot; there, while the column shows less than a line of
-  // the list, it moves just far enough to bring the list's foot into view,
-  // until the player scrolls it themselves.
-  const isColumnHeld = useRef(false);
-  // How many times the log has moved the column itself, so a scroll the
-  // player's key did is told from one the log did meanwhile.
-  const columnMoves = useRef(0);
-  useEffect(() => {
-    const column = listRef.current ? scrollingAncestor(listRef.current) : null;
-    if (!column) return;
-    const hold = () => (isColumnHeld.current = true);
-    // A press on the column itself is on its scrollbar; one on a line is a seek.
-    const onPress = (event: PointerEvent) => {
-      if (event.target === column) hold();
-    };
-    // Only a key that scrolls the column holds it: Space presses a key, and
-    // the locator takes its arrows. A key's scroll starts on a later frame,
-    // and may ease, so it is looked for two frames on.
-    const onKey = (event: KeyboardEvent) => {
-      if (!SCROLL_KEYS.has(event.key) || event.defaultPrevented) return;
-      if (listRef.current?.contains(event.target as Node)) return;
-      const from = column.scrollTop;
-      const moves = columnMoves.current;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (column.scrollTop !== from && columnMoves.current === moves) hold();
-        }),
-      );
-    };
-    column.addEventListener("wheel", hold, { passive: true });
-    column.addEventListener("touchmove", hold, { passive: true });
-    column.addEventListener("pointerdown", onPress);
-    column.addEventListener("keydown", onKey);
-    return () => {
-      column.removeEventListener("wheel", hold);
-      column.removeEventListener("touchmove", hold);
-      column.removeEventListener("pointerdown", onPress);
-      column.removeEventListener("keydown", onKey);
-    };
-  }, []);
+  // The lifted line stays in view as the reading moves, and as the list is
+  // given more or less room. The list alone scrolls: `scrollIntoView` would
+  // scroll what it stands in too.
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const keep = () => {
-      if (keepLiftedInView(list, !isColumnHeld.current)) columnMoves.current += 1;
+      const row = list.querySelector<HTMLElement>('[aria-current="step"]');
+      if (!row) return;
+      const shown = list.getBoundingClientRect();
+      const place = row.getBoundingClientRect();
+      if (place.top < shown.top) list.scrollTop += place.top - shown.top;
+      else if (place.bottom > shown.bottom) list.scrollTop += place.bottom - shown.bottom;
     };
     keep();
-    // Once more when the page has drawn round the list and its type has
-    // loaded, which can move the list without resizing it.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(keep);
-    });
-    let isGone = false;
-    void document.fonts.ready.then(() => {
-      if (!isGone) keep();
-    });
     const observer = new ResizeObserver(keep);
     observer.observe(list);
-    return () => {
-      isGone = true;
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, [currentIndex]);
 
   // Rows are kept from one moment to the next, so a drag redraws only the
@@ -299,80 +261,14 @@ function LogList({
             onSeek={seek}
             tile={words?.tile ? `${words.tile.x + 1},${words.tile.y + 1}` : null}
             unit={words?.unit ?? null}
-            verb={verb}
+            verb={
+              words?.unit && !words.object ? `${unitName(words.unit)} ${lowerFirst(verb)}` : verb
+            }
           />
         );
       })}
     </ol>
   );
-}
-
-/** Keys that scroll whatever holds the keyboard. */
-const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
-
-/**
- * Scroll the list so its lifted line is in view, and the column, if it must
- * and may. Says whether it moved the column.
- */
-function keepLiftedInView(list: HTMLElement, mayMoveColumn: boolean): boolean {
-  const row = list.querySelector<HTMLElement>('[aria-current="step"]');
-  if (!row) return false;
-  let shown = shownPart(list);
-  let hasMovedColumn = false;
-  if (mayMoveColumn && shown.bottom - shown.top < row.offsetHeight) {
-    hasMovedColumn = revealFoot(list);
-    shown = shownPart(list);
-  }
-  const place = row.getBoundingClientRect();
-  const delta =
-    place.top < shown.top
-      ? place.top - shown.top
-      : place.bottom > shown.bottom
-        ? Math.min(place.bottom - shown.bottom, place.top - shown.top)
-        : 0;
-  if (delta !== 0) list.scrollTop += delta;
-  return hasMovedColumn;
-}
-
-/** The part of `element` its scrolling ancestors and the window leave in view. */
-function shownPart(element: HTMLElement): { top: number; bottom: number } {
-  const own = element.getBoundingClientRect();
-  let top = own.top;
-  let bottom = Math.min(own.bottom, window.innerHeight);
-  for (let at = element.parentElement; at; at = at.parentElement) {
-    if (getComputedStyle(at).overflowY === "visible") continue;
-    const clip = at.getBoundingClientRect();
-    top = Math.max(top, clip.top);
-    bottom = Math.min(bottom, clip.bottom);
-  }
-  return { top, bottom };
-}
-
-/**
- * Scroll the nearest scrolling ancestor of `element` just far enough to bring
- * its foot into view, or as far as it goes. Says whether it scrolled.
- *
- * It does not go farther than the column is tall: on a phone held sideways
- * that would open the rail on the log, with your funds and power above it.
- */
-function revealFoot(element: HTMLElement): boolean {
-  const column = scrollingAncestor(element);
-  if (!column || column.scrollHeight <= column.clientHeight) return false;
-  const fold = Math.min(column.getBoundingClientRect().bottom, window.innerHeight);
-  const below = element.getBoundingClientRect().bottom - fold;
-  if (below <= 0 || below > column.clientHeight) return false;
-  const from = column.scrollTop;
-  column.scrollTop += Math.ceil(below);
-  return column.scrollTop !== from;
-}
-
-/** The nearest ancestor of `element` that scrolls its content. */
-function scrollingAncestor(element: HTMLElement): HTMLElement | null {
-  for (let at = element.parentElement; at; at = at.parentElement) {
-    const overflow = getComputedStyle(at).overflowY;
-    if (overflow === "auto" || overflow === "scroll") return at;
-  }
-  return null;
 }
 
 const LogRow = memo(function LogRow({
@@ -478,70 +374,86 @@ function lineVerb(line: DayLine, armyName: string | null, reader: LineReader): s
   return armyName ? `${armyName} acted` : "Action";
 }
 
+/** A row's words after the unit that acted, which it names where nothing else is named. */
+function lowerFirst(words: string): string {
+  return words.charAt(0).toLowerCase() + words.slice(1);
+}
+
 function armyFor(armies: readonly MatchArmy[], slot: number | null): MatchArmy | null {
   if (slot === null) return null;
   return armies.find((army) => army.entry.playerId === slot) ?? null;
 }
 
 const styles = stylex.create({
-  // The log takes what the rail has left under the armies and scrolls inside
-  // it, so the rail foot stays put. Its floor is about a line, so the rail
-  // beside a short laptop's board scrolls as little as it can; where it must
-  // scroll, the list brings its foot into view (`revealFoot`).
+  // The log takes what its side has left, and scrolls inside it, so the keys
+  // under it stay put.
   log: {
-    display: "flex",
+    display: { default: "flex", [flankSize.side]: "none" },
     flexDirection: "column",
-    flexBasis: 0,
-    flexGrow: 1,
+    flexShrink: 1,
+    gap: "3px",
+    minBlockSize: 0,
+    marginBlockStart: "auto",
+  },
+  title: {
     flexShrink: 0,
-    minBlockSize: "56px",
-    paddingBlockStart: awbrnVars.spacing2_5,
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
+    margin: 0,
+    overflow: "hidden",
+    fontSize: { default: "13px", [flankSize.wide]: "16px" },
+    fontStretch: "100%",
+    fontWeight: 800,
+    letterSpacing: 0,
+    lineHeight: 1.2,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
   list: {
     display: "grid",
     alignContent: "start",
-    gap: spacingVars["--spacing-0-5"],
     minBlockSize: 0,
     margin: 0,
-    paddingBlock: `0 ${spacingVars["--spacing-2"]}`,
-    paddingInline: spacingVars["--spacing-2"],
+    padding: 0,
+    marginInline: "-8px",
     overflowY: "auto",
+    scrollbarColor: "currentColor transparent",
+    scrollbarWidth: "thin",
     listStyle: "none",
   },
   // On a phone the day scrolls under the sheet's head and above its day keys.
   listPaper: {
+    gap: spacingVars["--spacing-0-5"],
+    marginInline: 0,
+    paddingInline: spacingVars["--spacing-2"],
     maxBlockSize: "min(56dvh, 520px)",
     paddingBlock: spacingVars["--spacing-1-5"],
   },
   row: {
     display: "grid",
-    gridTemplateColumns: "22px 16px minmax(0, 1fr) auto",
+    gridTemplateColumns: "auto 16px minmax(0, 1fr) auto",
     alignItems: "center",
-    gap: spacingVars["--spacing-2"],
+    gap: "6px",
     inlineSize: "100%",
     minBlockSize: {
-      default: "36px",
+      default: "26px",
+      [flankSize.wide]: "30px",
       [pageLayout.coarseMedia]: "44px",
     },
     margin: 0,
-    paddingBlock: spacingVars["--spacing-1"],
+    paddingBlock: 0,
     paddingInline: spacingVars["--spacing-2"],
     borderStyle: "none",
-    borderRadius: radiusVars["--radius-inner"],
     backgroundColor: {
       default: "transparent",
       ":hover:not([aria-disabled='true'])": {
         default: null,
-        [pageLayout.hoverMedia]: awbrnVars.ink850,
+        [pageLayout.hoverMedia]: "color-mix(in srgb, currentColor 14%, transparent)",
       },
-      ":active:not([aria-disabled='true'])": awbrnVars.ink850,
+      ":active:not([aria-disabled='true'])": "color-mix(in srgb, currentColor 14%, transparent)",
     },
-    color: awbrnVars.textOnInk,
+    color: "inherit",
     fontFamily: "inherit",
-    fontSize: awbrnVars.text13_5,
+    fontSize: { default: "13px", [flankSize.wide]: "15.5px" },
+    fontWeight: 550,
     textAlign: "start",
     cursor: {
       default: "pointer",
@@ -578,15 +490,8 @@ const styles = stylex.create({
     outlineColor: focusVars["--focus-outline-color"],
   },
   now: {
-    backgroundColor: {
-      default: awbrnVars.ink800,
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: awbrnVars.ink800,
-      },
-      ":active:not([aria-disabled='true'])": awbrnVars.ink800,
-    },
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink600}`,
+    backgroundColor: awbrnVars.ink900,
+    color: awbrnVars.textOnInkStrong,
   },
   nowPaper: {
     backgroundColor: {
@@ -601,20 +506,21 @@ const styles = stylex.create({
     fontWeight: 650,
   },
   later: {
-    color: awbrnVars.textOnInkSecondary,
+    opacity: 0.72,
   },
   laterPaper: {
     color: awbrnVars.textTertiary,
   },
   small: {
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: awbrnVars.text11_5,
-    fontWeight: 500,
+    minInlineSize: "9px",
+    fontSize: "inherit",
+    fontWeight: 750,
     lineHeight: 1,
     textAlign: "end",
   },
   smallPaper: {
     color: awbrnVars.textTertiary,
+    fontSize: awbrnVars.text11_5,
   },
   art: {
     display: "inline-grid",

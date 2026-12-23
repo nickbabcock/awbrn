@@ -19,7 +19,7 @@ pub use bevy_adapter::BoardCamera;
 pub use features::event_bus::{
     AttackAim, AttackPreviewChanged, BoardFailed, BoardMoment, BoardMomentKind, BoardOpened,
     BoardView, DeleteUnitCommandRequested, DestinationRefused, EndTurnRequested, EventSink,
-    HoveredCargoUnit, HoveredTile, HoveredUnit, InspectedUnitReadout, MapDimensions,
+    HoveredCargoUnit, HoveredTile, HoveredUnit, IdleUnit, InspectedUnitReadout, MapDimensions,
     MoveCommandRequested, NewDay, PlayerRosterEntry, PlayerRosterSnapshot, PlayerRosterStats,
     PostMoveAction, ProductionOption, ProductionOptionsChanged, ProductionSite, RefusalReason,
     ReplayLoaded, ReplayLoadedPlayer, ReplayPositionChanged, ReplayViewpointChanged, ScreenPoint,

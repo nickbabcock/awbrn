@@ -190,7 +190,6 @@ describe("a disposed GameRunner", () => {
     runner.dispose();
     const asks: Promise<unknown>[] = [
       runner.readMovePlanner(new Uint8Array()),
-      runner.drawSeatedSmallMap({} as AwbrnMapDocument, []),
       runner.forecastBattle({} as never),
       runner.loadBattleCatalog(),
       runner.loadEditorPalette(null),

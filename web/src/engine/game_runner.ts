@@ -347,14 +347,6 @@ export class GameRunner {
     });
   }
 
-  /**
-   * A match's map as a smallmap, as a PNG, drawn as its board draws it: each
-   * seat's holdings in the army it sat in. No board is needed.
-   */
-  async drawSeatedSmallMap(map: AwbrnMapDocument, players: MatchPlayers): Promise<Blob> {
-    return this.getWorker().drawSeatedSmallMap(map, players);
-  }
-
   /** The name, game and players of a move planner file, read without a board. */
   async readMovePlanner(data: Uint8Array): Promise<MovePlannerSummary> {
     return this.getWorker().readMovePlanner(data);

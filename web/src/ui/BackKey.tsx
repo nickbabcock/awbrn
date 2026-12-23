@@ -40,7 +40,7 @@ const BackKeyHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackKe
   );
 });
 
-/** The icon-only back key of a pushed screen on a phone, on ink. */
+/** The icon-only back key of a pushed screen, in the color of the ground it is on. */
 export const BackKey = createLink(BackKeyHost);
 
 const styles = stylex.create({
@@ -76,9 +76,12 @@ const styles = stylex.create({
     borderRadius: radiusVars["--radius-element"],
     backgroundColor: {
       default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink850 },
-      ":active": awbrnVars.ink850,
+      ":hover": {
+        default: null,
+        [pageLayout.hoverMedia]: "color-mix(in srgb, currentColor 14%, transparent)",
+      },
+      ":active": "color-mix(in srgb, currentColor 14%, transparent)",
     },
-    color: awbrnVars.textOnInkStrong,
+    color: "inherit",
   },
 });

@@ -80,7 +80,7 @@ const styles = stylex.create({
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
       [stylex.when.descendant('[data-shell-mode="task"]', shellMarker)]: "none",
     },
-    [shellVars.topBarPhoneDisplay]: {
+    [shellVars.topBarDisplay]: {
       default: "flex",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
     },

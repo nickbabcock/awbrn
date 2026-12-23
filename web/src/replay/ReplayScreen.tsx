@@ -1,7 +1,7 @@
-import { Grid } from "@astryxdesign/core/Grid";
+import { Icon } from "@astryxdesign/core/Icon";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
-import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack, Stack } from "@astryxdesign/core/Stack";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLeaving } from "#/matches/components/useLeaving.ts";
@@ -18,53 +18,46 @@ import { EngineFailedNotice, ReplayFailedNotice } from "#/components/FailureNoti
 import { jumpMove, REPLAY_MOVES, runMove, stepMove, type ReplayMove } from "./replay_moves.ts";
 import { pressPlayKey } from "./play_key.ts";
 import { useReplayKeys } from "./replay_keys.ts";
-import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useEngineFailure } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import type { ReplayPositionChanged } from "#/wasm/awbrn_wasm.js";
-import {
-  ArmyCard,
-  ArmyPlate,
-  ArmySheet,
-  Ledger,
-  TurnOrderRow,
-  type ArmyView,
-} from "#/matches/components/Armies.tsx";
+import { ArmySheet, type ArmyView } from "#/matches/components/Armies.tsx";
+import { flankSize } from "#/matches/components/flank.stylex.ts";
+import { ArmySide, OtherArmies, PlaceHead } from "#/matches/components/Flank.tsx";
+import { pickFlanks } from "#/matches/components/flanks.ts";
+import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
+import { PhoneBoardKeys } from "#/matches/components/PhoneBoardKeys.tsx";
+import { PhoneDock } from "#/matches/components/PhoneDock.tsx";
+import { Scoreline } from "#/matches/components/Scoreline.tsx";
+import { teamFromId } from "#/matches/teams.ts";
 import {
   BATTLE_CALCULATOR_SHEET_MEDIA,
   BattleCalculator,
 } from "#/matches/components/BattleCalculator.tsx";
 import {
-  BoardKeys,
-  FirstTouchHint,
-  formatScale,
-  Locator,
-  RailSection,
-  RailView,
-  useBoardFitScale,
   useOpeningView,
   useTableLayout,
-  useWholeMap,
-  ViewKey,
+  WholeMapKey,
 } from "#/matches/components/BoardControls.tsx";
-import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
+import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { LogMoment, TurnLog, TurnLogSheet } from "#/matches/components/TurnLog.tsx";
 import { dayStarts, type LogBoundary } from "#/matches/components/turn_log.ts";
 import {
-  DockKey,
+  FLANKS_MIN,
+  FOOT_HEIGHT,
   FullscreenKey,
   InkIconKey,
   MatchFrame,
-  TurnLine,
-  TurnStrip,
   useFullscreenEnabled,
+  useMatchMode,
+  WaitCell,
 } from "#/matches/components/MatchFrame.tsx";
-import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { IconCalculator, IconLog } from "#/ui/icons.tsx";
-import { PHONE_QUERY } from "#/ui/layout.ts";
-import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
+import { IconCalculator, IconFullScreen, IconKeyboard, IconLog, IconMore } from "#/ui/icons.tsx";
+import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
+import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 
 /**
@@ -74,10 +67,8 @@ import { useReplayAnnouncer } from "#/matches/components/BoardAnnouncer.tsx";
 export function ReplayScreen({
   archiveKey,
   back,
-  closeKey,
   error,
   heading,
-  locatorSrc,
   lostOnReload,
   map,
   onRetry,
@@ -90,10 +81,8 @@ export function ReplayScreen({
 }: {
   /** Download (a finished match) or Load (an archive from a file). */
   archiveKey: ReactNode;
-  /** The way out, on a phone's turn line. */
+  /** The way out, at the head of the near side. */
   back: ReactNode;
-  /** The way out of an archive from a file, at the foot of the desktop's rail. */
-  closeKey?: ReactNode;
   /**
    * Why the archive could not be read, or its board loaded, as the page that
    * asked for it was told.
@@ -101,7 +90,6 @@ export function ReplayScreen({
   error: string | null;
   /** What heads the page, where it is not the map's name. */
   heading?: string;
-  locatorSrc: string | null;
   /** What a reload of the page loses, said when the engine fails. */
   lostOnReload?: string;
   map: { width: number; height: number } | null;
@@ -141,10 +129,15 @@ export function ReplayScreen({
   }, [focus, isOpen]);
   useReplayKeys(() => runner.host.canvas, focus);
   const tableRef = useRef<HTMLDivElement>(null);
-  const isPhone = useMediaQuery(PHONE_QUERY);
+  const mode = useMatchMode();
+  const isPhone = mode === "phone" || mode === "side";
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
   const isFullscreenEnabled = useFullscreenEnabled();
-  const layout = useTableLayout(tableRef, map, isPhone);
+  const layout = useTableLayout(isPhone ? tableRef : surfaceRef, map, {
+    beneath: isPhone ? 0 : FOOT_HEIGHT,
+    beside: isPhone ? 0 : FLANKS_MIN,
+    fills: isPhone,
+  });
   // Each archive opens afresh, though the next may share the last one's map.
   const [archiveCount, setArchiveCount] = useState(0);
   useEffect(() => {
@@ -152,11 +145,10 @@ export function ReplayScreen({
     setArchiveCount((count) => count + 1);
   }, [replayPosition]);
   useOpeningView(runner, layout, archiveCount);
-  const whole = useWholeMap(runner);
-  const fitScale = useBoardFitScale();
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
   const [isLogOpen, setIsLogOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   // The army stays in the sheet while it closes, so its exit can play.
   const [sheetArmyId, setSheetArmyId] = useState<number | null>(null);
   const [isArmySheetOpen, setIsArmySheetOpen] = useState(false);
@@ -289,7 +281,6 @@ export function ReplayScreen({
       : null;
   const seekLine = (index: number) => stepReplay(jumpMove((game) => game.replaySeek(index)));
   const mover = views.find((view) => view.army.isActive) ?? null;
-  const locator = locatorSrc ? <Locator mapName={title} runner={runner} src={locatorSrc} /> : null;
   const shownError = error ?? stepError;
   // Read the file again, or retry the step that failed.
   const retry =
@@ -319,21 +310,86 @@ export function ReplayScreen({
       />
     ) : null;
 
-  // A notice takes the tile window's place, as it takes the tile row on a
-  // phone. Before the table knows its mode there is no window to stand in, so
-  // it takes the board's place.
-  const tileNotice = notice ? <VStack xstyle={styles.columnNotice}>{notice}</VStack> : null;
-  const rail = (
-    <>
-      {views.length <= 2 ? (
-        views.map((view) => <ArmyCard isOwed={false} key={view.army.entry.playerId} view={view} />)
-      ) : (
-        <Ledger isOwed={false} onOpen={openArmySheet} showUnits views={views} />
-      )}
-      {viewpoint ? <RailSection label="Viewpoint">{viewpoint}</RailSection> : null}
-      {layout.mode === "none" ? (
-        <RailView locator={locator} runner={runner} tile={tileNotice ?? <TileLine hasNames />} />
+  const openCalculator = () => setIsCalculatorOpen(true);
+  const flanks = pickFlanks(views, mover?.army.entry.playerId ?? null);
+  const viewerTeam = teamFromId(views.find((view) => view.isViewer)?.army.entry.team);
+  const sayFor = (view: ArmyView | null) => {
+    if (view === null) return null;
+    if (position !== null && position.index >= position.total && heading !== undefined) {
+      return view === flanks.near ? heading : null;
+    }
+    return view.army.isActive ? "To move" : null;
+  };
+
+  const near = (
+    <ArmySide
+      head={<PlaceHead back={back} day={day} place={title} />}
+      isTimed={false}
+      onOpen={openArmySheet}
+      say={sayFor(flanks.near)}
+      side="near"
+      view={flanks.near}
+      viewerTeam={viewerTeam}
+    >
+      {viewpoint ? (
+        <section aria-label="Viewpoint" {...stylex.props(styles.viewpoint)}>
+          {viewpoint}
+          {viewingAs ? <span {...stylex.props(styles.viewingAs)}>{viewingAs}</span> : null}
+        </section>
       ) : null}
+    </ArmySide>
+  );
+  const far = (
+    <ArmySide
+      foot={
+        isPhone ? null : (
+          <HStack gap={1.5}>
+            <WholeMapKey isWide runner={runner} />
+            <InkIconKey
+              icon={IconCalculator}
+              isDisabled={isCalculatorOpen}
+              label="Calculator"
+              onPress={openCalculator}
+            />
+          </HStack>
+        )
+      }
+      head={
+        <HStack gap={0} xstyle={styles.tools}>
+          {archiveKey}
+          {isFullscreenEnabled ? (
+            <FullscreenKey
+              isFullscreen={isFullscreen}
+              onEnter={enterFullscreen}
+              onExit={exitFullscreen}
+            />
+          ) : null}
+          {isPhone ? (
+            <InkIconKey
+              icon={IconMore}
+              label="Replay menu"
+              onPress={() => setIsMenuOpen(true)}
+              xstyle={matchKeyStyles.bare}
+            />
+          ) : (
+            <InkIconKey
+              icon={IconKeyboard}
+              label="Keys"
+              onPress={openKeysHelp}
+              xstyle={matchKeyStyles.bare}
+            />
+          )}
+        </HStack>
+      }
+      isTimed={false}
+      onOpen={openArmySheet}
+      say={sayFor(flanks.far)}
+      side="far"
+      view={flanks.far}
+      viewerTeam={viewerTeam}
+    >
+      <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
+      {isPhone ? null : <TileWindow />}
       {log ? (
         <TurnLog
           viewer="watcher"
@@ -344,82 +400,17 @@ export function ReplayScreen({
           onSeek={seekLine}
         />
       ) : null}
-    </>
-  );
-
-  const plateView = mover ?? views[0] ?? null;
-  const phoneArmies =
-    views.length <= 2 ? (
-      <Grid columns={Math.max(views.length, 1)} gap={0} xstyle={styles.plates}>
-        {views.map((view) => (
-          <ArmyPlate
-            hasYouTag={false}
-            isOwed={false}
-            key={view.army.entry.playerId}
-            onOpen={() => openArmySheet(view.army.entry.playerId)}
-            showUnits
-            view={view}
-          />
-        ))}
-      </Grid>
-    ) : (
-      <>
-        <TurnOrderRow isOwed={false} onOpen={openArmySheet} views={views} />
-        {plateView ? (
-          <ArmyPlate
-            hasYouTag={false}
-            isOwed={false}
-            isWide
-            onOpen={() => openArmySheet(plateView.army.entry.playerId)}
-            showUnits
-            view={plateView}
-          />
-        ) : null}
-      </>
-    );
-
-  const tileRow = (
-    <HStack align="center" gap={2} xstyle={styles.tileRow}>
-      {notice ? (
-        <VStack xstyle={styles.tileRowNotice}>{notice}</VStack>
-      ) : isImmersiveNotice ? (
-        <ImmersiveNoticeLine xstyle={styles.wholeLine} />
-      ) : fitScale === null ? (
-        <>
-          <WaitingLine label="Loading the replay" />
-          <ViewKey runner={runner} />
-        </>
-      ) : whole.isWhole ? (
-        <>
-          <HStack as="span" xstyle={styles.wholeLine}>
-            <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale)}</b>
-            Tap to jump, Back to the outline
-          </HStack>
-          <ViewKey runner={runner} />
-        </>
-      ) : (
-        <>
-          <FirstTouchHint>
-            <TileLine onOpen={() => setIsTileSheetOpen(true)} />
-          </FirstTouchHint>
-          <ViewKey runner={runner} />
-        </>
-      )}
-    </HStack>
-  );
-
-  const openCalculator = () => setIsCalculatorOpen(true);
-  const fullscreenKey = (
-    <FullscreenKey isFullscreen={isFullscreen} onEnter={enterFullscreen} onExit={exitFullscreen} />
+    </ArmySide>
   );
   const sheetView = views.find((view) => view.army.entry.playerId === sheetArmyId) ?? null;
 
   return (
     <>
       <MatchFrame
+        boardWidth={layout.mode === "box" ? (layout.box?.width ?? null) : null}
         dock={
-          review ? (
-            <>
+          mode === "side" ? null : review ? (
+            <PhoneDock factionCode={null}>
               {viewpoint ? (
                 <section aria-label="Viewpoint" {...stylex.props(styles.phoneViewpoint)}>
                   {viewpoint}
@@ -427,22 +418,14 @@ export function ReplayScreen({
               ) : null}
               <PhoneReplayBar
                 extra={
-                  <>
-                    {log ? (
-                      <ReviewBarKey
-                        icon={IconLog}
-                        isDisabled={isLogOpen}
-                        label="The day's log"
-                        onPress={() => setIsLogOpen(true)}
-                      />
-                    ) : null}
+                  log ? (
                     <ReviewBarKey
-                      icon={IconCalculator}
-                      isDisabled={isCalculatorOpen}
-                      label="Calculator"
-                      onPress={openCalculator}
+                      icon={IconLog}
+                      isDisabled={isLogOpen}
+                      label="The day's log"
+                      onPress={() => setIsLogOpen(true)}
                     />
-                  </>
+                  ) : null
                 }
                 review={review}
                 said={
@@ -453,88 +436,72 @@ export function ReplayScreen({
                       boundaries={log.boundaries}
                       currentIndex={log.currentIndex}
                     />
-                  ) : mover ? (
-                    <HStack as="span" xstyle={styles.said}>
-                      <Stack as="span" aria-hidden="true" xstyle={styles.dot} />
-                      {mover.army.name}
-                    </HStack>
-                  ) : undefined
+                  ) : (
+                    mover?.army.name
+                  )
                 }
               />
-            </>
+            </PhoneDock>
           ) : (
-            <HStack gap={2} xstyle={styles.emptyDock}>
-              <DockKey
-                icon={IconCalculator}
-                isDisabled={isCalculatorOpen}
-                label="Calculator"
-                onPress={openCalculator}
-              />
-            </HStack>
+            <PhoneDock factionCode={null}>
+              <WaitCell>{notice ? "" : "Loading the replay"}</WaitCell>
+            </PhoneDock>
           )
         }
-        foot={review ? <ReviewFoot review={review} /> : undefined}
-        fullscreenMode={fullscreenMode}
-        label={title}
-        phoneArmies={phoneArmies}
-        rail={rail}
-        railFoot={
-          <>
-            <InkIconKey
-              icon={IconCalculator}
-              isDisabled={isCalculatorOpen}
-              label="Calculator"
-              onPress={openCalculator}
-            />
-            {archiveKey}
-            {closeKey}
-          </>
-        }
-        strip={
-          <TurnStrip
+        far={far}
+        floating={
+          <PhoneBoardKeys
+            back={back}
             day={day}
-            isOwed={false}
-            keys={fullscreenKey}
-            notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
-            sub={viewingAs}
-            title={heading ?? title}
+            isReady={isOpen}
+            onMenu={() => setIsMenuOpen(true)}
+            onTile={() => setIsTileSheetOpen(true)}
+            runner={runner}
           />
         }
+        foot={review ? <ReviewFoot review={review} /> : <Stack aria-hidden="true" />}
+        fullscreenMode={fullscreenMode}
+        heading={heading ?? title}
+        label={title}
+        mode={mode}
+        near={near}
+        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} />}
         surfaceRef={surfaceRef}
         table={
           <BoardTable
             canvasContainerRef={canvasContainerRef}
             layout={layout}
-            locator={locator}
-            map={map}
             nameOf={nameOf}
             floating={calculator}
-            notice={tileNotice}
-            side={
-              <>
-                <BoardKeys runner={runner} />
-                {tileNotice ?? <TileWindow />}
-              </>
+            notice={
+              notice ?? (isImmersiveNotice ? <ImmersiveNoticeLine xstyle={styles.line} /> : null)
             }
             tableRef={tableRef}
             waiting={notice ? null : "Loading the replay"}
           />
         }
-        tileRow={tileRow}
-        turnLine={
-          <TurnLine
-            back={back}
-            day={day}
-            keys={
-              <>
-                {archiveKey}
-                {isFullscreenEnabled ? fullscreenKey : null}
-              </>
-            }
-            title={heading ?? title}
-          />
-        }
       />
+      <ModalSheet isOpen={isMenuOpen} onOpenChange={setIsMenuOpen} title="Replay" width={360}>
+        <MenuRow
+          icon={<Icon icon={IconCalculator} size="sm" />}
+          label="Calculator"
+          onClick={() => {
+            setIsMenuOpen(false);
+            openCalculator();
+          }}
+        />
+        {isFullscreenEnabled ? (
+          <MenuRow
+            icon={<Icon icon={IconFullScreen} size="sm" />}
+            label={isFullscreen ? "Exit full screen" : "Full screen"}
+            onClick={() => {
+              setIsMenuOpen(false);
+              if (isFullscreen) exitFullscreen();
+              else enterFullscreen();
+            }}
+          />
+        ) : null}
+      </ModalSheet>
       <ArmySheet
         isOpen={isArmySheetOpen && sheetView !== null}
         onOpenChange={setIsArmySheetOpen}
@@ -572,83 +539,24 @@ const styles = stylex.create({
     outline: "none",
     touchAction: "none",
   },
-  plates: {
-    display: "grid",
-    backgroundColor: awbrnVars.ink900,
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
+  tools: {
+    marginInlineStart: "auto",
   },
-  tileRow: {
-    minBlockSize: matchLayout.footHeight,
-    paddingBlock: spacingVars["--spacing-1-5"],
-    paddingInline: spacingVars["--spacing-2"],
-    backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-  },
-  columnNotice: {
-    overflow: "hidden",
-    borderRadius: radiusVars["--radius-container"],
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  tileRowNotice: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    marginBlock: `calc(-1 * ${spacingVars["--spacing-1-5"]})`,
-    marginInline: `calc(-1 * ${spacingVars["--spacing-2"]})`,
-  },
-  wholeLine: {
-    display: "flex",
-    alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-    flexGrow: 1,
-    minInlineSize: 0,
-    blockSize: matchLayout.target,
+  line: {
+    minBlockSize: "44px",
     paddingInline: spacingVars["--spacing-3"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.ink850,
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: matchType.small,
+    backgroundColor: awbrnVars.ink900,
   },
-  wholeScale: {
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: matchType.body,
+  viewpoint: {
+    display: { default: "grid", [flankSize.side]: "none" },
+    gap: spacingVars["--spacing-1"],
+  },
+  viewingAs: {
+    fontSize: "12.5px",
     fontWeight: 600,
   },
-  said: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-  },
-  dot: {
-    display: "inline-block",
-    inlineSize: matchLayout.movingDot,
-    blockSize: matchLayout.movingDot,
-    borderRadius: "50%",
-    backgroundColor: awbrnVars.ok,
-  },
-  // The dock's own ink, as the rest of the dock is.
   phoneViewpoint: {
-    display: "grid",
-    alignContent: "center",
-    paddingBlock: spacingVars["--spacing-2"],
+    paddingBlockStart: spacingVars["--spacing-2"],
     paddingInline: spacingVars["--spacing-3"],
-    backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-  },
-  emptyDock: {
-    flexGrow: 1,
-    paddingBlock: awbrnVars.spacing2_5,
-    paddingInline: spacingVars["--spacing-3"],
-    paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
-    backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
   },
 });

@@ -321,7 +321,7 @@ export async function connect(run: ReturnType<typeof harness>, length: number) {
   run.session.receive({ type: "connected", slotIndex: 0 });
   run.session.receive({
     type: "reviewOutline",
-    boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 0, 0)),
+    boundaries: Array.from({ length }, (_, index) => boundary(1, index === 0 ? null : 1, 0)),
   });
   // The engine takes the board, and the keys are free.
   await settled();

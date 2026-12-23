@@ -2,7 +2,6 @@ import * as stylex from "@stylexjs/stylex";
 import { useHydrated } from "@tanstack/react-router";
 import { useId } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 const formats = (timeZone?: string) => ({
   month: new Intl.DateTimeFormat("en-US", { month: "short", timeZone }),
@@ -36,7 +35,6 @@ export function usePostmarkDate(at: number | string) {
 export function Postmark({
   arcText,
   figure,
-  isNew = false,
   label,
   ringText,
   size,
@@ -45,8 +43,6 @@ export function Postmark({
 }: {
   arcText?: string;
   figure: number | string;
-  /** Lands with a stamp, as when End turn stamps a new day. */
-  isNew?: boolean;
   label: string;
   /** Repeated twice around the ring; keep it short and uppercase (`NOV 12 · 2026`). */
   ringText?: string;
@@ -62,7 +58,7 @@ export function Postmark({
       aria-label={label}
       role="img"
       viewBox="0 0 100 100"
-      {...stylex.props(styles.postmark, styles.size(px), isNew && styles.isNew, xstyle)}
+      {...stylex.props(styles.postmark, styles.size(px), xstyle)}
     >
       <defs>
         <path
@@ -111,11 +107,6 @@ export function Postmark({
 
 // In full ink from the first frame. The step jumps halfway at once, so the
 // first frame shows the mark at 1.25x and the second strikes it at 1x.
-const stampIn = stylex.keyframes({
-  from: { transform: "rotate(-9deg) scale(1.5)" },
-  to: { transform: "rotate(-9deg) scale(1)" },
-});
-
 const styles = stylex.create({
   postmark: {
     flexShrink: 0,
@@ -127,15 +118,6 @@ const styles = stylex.create({
     inlineSize: `${px}px`,
     blockSize: `${px}px`,
   }),
-  isNew: {
-    animationName: {
-      default: stampIn,
-      [pageLayout.reducedMotionMedia]: "none",
-    },
-    animationDuration: "120ms",
-    animationTimingFunction: awbrnVars.easeStep,
-    animationFillMode: "both",
-  },
   ring: {
     fill: "none",
     stroke: "currentColor",

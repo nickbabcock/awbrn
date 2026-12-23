@@ -28,7 +28,6 @@ draw-list = []
 awbrn-client = { path = "../awbrn-client" }
 awbrn-content = { path = "../awbrn-content" }
 awbrn-game = { path = "../awbrn-game" }
-awbrn-image = { path = "../awbrn-image", default-features = false }
 awbrn-map = { path = "../awbrn-map", features = ["typescript"] }
 awbrn-types = { path = "../awbrn-types", features = ["bevy", "typescript"] }
 awbw-types = { path = "../awbw-types" }
@@ -45,14 +44,13 @@ bevy = { workspace = true, features = [
     "bevy_window",
     "std",
 ]}
-image.workspace = true
 js-sys.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
 tsify.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["ImageData"] }
+web-sys.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

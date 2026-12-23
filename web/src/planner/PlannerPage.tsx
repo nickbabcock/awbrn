@@ -225,7 +225,7 @@ export function PlannerPage() {
   // The board sits on the same table as a match's: boxed at its opening
   // scale, framed where it fits and faded where it is cropped.
   const tableRef = useRef<HTMLDivElement>(null);
-  const layout = useTableLayout(tableRef, isBoardRequested ? boardMap : null, isPhone);
+  const layout = useTableLayout(tableRef, isBoardRequested ? boardMap : null, { fills: isPhone });
   // Each board opens afresh, though the next may share the last one's map.
   const [boardCount, setBoardCount] = useState(0);
   /** The map the open board was loaded with, which the field may since have left. */
@@ -618,7 +618,6 @@ export function PlannerPage() {
   // The strip under the board holds the day, the army to move and the
   // planner's keys; with no board it holds nothing, so the frame stays ink.
   const hasBoardHud = isBoardRequested || playerRoster != null || areaStrikes != null;
-  const hasColumns = layout.mode === "dock" || layout.mode === "gather";
   const locator =
     isBoardRequested && boardMapId !== null ? (
       <Locator
@@ -664,7 +663,7 @@ export function PlannerPage() {
       </HStack>
       <HStack align="center" gap={2} wrap="wrap">
         {/* A docked column holds the board keys beside the board instead. */}
-        {isBoardRequested && !hasColumns ? <BoardKeys runner={runner} /> : null}
+        {isBoardRequested ? <BoardKeys runner={runner} /> : null}
         {areaStrikes ? (
           <>
             {hasStrikes ? (
@@ -826,10 +825,7 @@ export function PlannerPage() {
                 <BoardTable
                   canvasContainerRef={canvasContainerRef}
                   layout={layout}
-                  locator={locator}
-                  map={isBoardRequested ? boardMap : null}
                   overlay={isBoardMenu ? boardMenus : null}
-                  side={isBoardRequested ? <BoardKeys runner={runner} /> : undefined}
                   tableRef={tableRef}
                   // Said over the table until the engine reports its view, as a
                   // match and a replay say it; an error that kept it away, instead.
@@ -872,8 +868,7 @@ export function PlannerPage() {
           </Card>
 
           <VStack as="section" aria-label="Planner setup" gap={4}>
-            {/* Without a docked column, the locator heads the setup. */}
-            {locator && !hasColumns && !mapFits ? (
+            {locator && !mapFits ? (
               <Card padding={3} variant="ink" xstyle={styles.locatorCard}>
                 {locator}
               </Card>

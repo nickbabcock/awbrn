@@ -88,10 +88,7 @@ export function TopBar({
 
 const styles = stylex.create({
   bar: {
-    display: {
-      default: "flex",
-      [pageLayout.phoneMedia]: shellVars.topBarPhoneDisplay,
-    },
+    display: shellVars.topBarDisplay,
     alignItems: "center",
     gap: {
       default: "28px",

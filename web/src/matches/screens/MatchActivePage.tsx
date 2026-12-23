@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Grid } from "@astryxdesign/core/Grid";
+import { Icon } from "@astryxdesign/core/Icon";
 import { useAnnounce, useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
+import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import {
   memo,
@@ -13,19 +13,21 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useCanvasCourierSurface, pressBoardKey } from "#/canvas_courier/index.ts";
-import { TileLine, TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
+import { TileSheet, TileWindow } from "#/components/TileInfoBar.tsx";
 import { LAB_RULE, LabKey, LabUnitsList } from "#/matches/components/UnitRules.tsx";
 import { ImmersiveNoticeLine, useImmersiveNotice } from "#/components/GameFullscreen.tsx";
 import {
+  FlankReviewKeys,
   ReviewFoot,
   PhoneReviewBar,
   type LiveExit,
   type ReviewModel,
 } from "#/components/StepControls.tsx";
 import { BOARD_HINT } from "#/canvas_courier/host.ts";
-import { useReviewEscape, useReviewKeys } from "#/matches/components/review_keys.ts";
+import { layerOpen, useReviewEscape, useReviewKeys } from "#/matches/components/review_keys.ts";
 import { REVIEW_BOARD_HINT } from "#/matches/components/board_announcements.ts";
 import { SessionMomentAnnouncer } from "#/matches/components/SessionMomentAnnouncer.tsx";
 import { reviewSaying } from "#/matches/components/session_moment.ts";
@@ -57,6 +59,7 @@ import {
   isReviewOffline,
   isTurnCameInReview,
   liveDay,
+  passedOverSlot,
   REVIEW_RESTORE_FAILED,
   reviewPosition as readingPosition,
   sessionTurnLog,
@@ -79,9 +82,12 @@ import {
   findClockPreset,
   formatClockCountdown,
   formatClockDuration,
+  formatClockFace,
   formatClockTerms,
   seatRemainingMs,
 } from "#/matches/match_clock.ts";
+import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { teamFromId } from "#/matches/teams.ts";
 import { useClockNow } from "#/matches/components/SeatClock.tsx";
 import {
   buildArmies,
@@ -103,42 +109,40 @@ import {
 } from "#/matches/components/BattleCalculator.tsx";
 import { BuildMenu } from "#/matches/components/BuildMenu.tsx";
 import { useLeaving } from "#/matches/components/useLeaving.ts";
-import { plateView as pickPlateView } from "#/matches/components/plate_view.ts";
+import { pickFlanks } from "#/matches/components/flanks.ts";
 import { MatchMenu } from "#/matches/components/MatchMenu.tsx";
 import { AttackPreview, DockedAttackPreview } from "#/matches/components/AttackPreview.tsx";
 import { UnitActionMenu } from "#/matches/components/UnitActionMenu.tsx";
 import { useBoardCover } from "#/matches/components/useBoardCover.ts";
 import { menuClearance } from "#/matches/components/unload_orders.ts";
 import {
-  ArmedPower,
-  ArmyCard,
-  ArmyPlate,
   ArmySheet,
-  Ledger,
-  PowerKey,
-  powerName,
   readyPowers,
-  TurnOrderRow,
   type ArmyClock,
   type ArmyView,
   type PowerControl,
 } from "#/matches/components/Armies.tsx";
+import { ArmySide, OtherArmies, PlaceHead } from "#/matches/components/Flank.tsx";
+import { IdleUnits } from "#/matches/components/IdleUnits.tsx";
+import { GoKey, matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
+import { PhoneBoardKeys } from "#/matches/components/PhoneBoardKeys.tsx";
 import {
-  BoardKeys,
-  RailView,
-  Locator,
+  ArmedPower,
+  DockPowerKey,
+  DockSlots,
+  DockStopKey,
+  PhoneDock,
+} from "#/matches/components/PhoneDock.tsx";
+import { Scoreline } from "#/matches/components/Scoreline.tsx";
+import {
+  useOpeningView,
   useTableLayout,
   useWholeMap,
-  ViewKey,
-  formatScale,
-  useBoardFitScale,
-  FirstTouchHint,
-  useOpeningView,
+  WholeMapKey,
 } from "#/matches/components/BoardControls.tsx";
-import { BoardTable, WaitingLine } from "#/matches/components/BoardTable.tsx";
+import { BoardTable } from "#/matches/components/BoardTable.tsx";
 import { TurnLog } from "#/matches/components/TurnLog.tsx";
 import { matchPlayers } from "#/matches/seat_armies.ts";
-import { useSeatedSmallMap } from "#/matches/seated_small_map.ts";
 import { actionDay, dayStarts, reviewHeading } from "#/matches/components/turn_log.ts";
 import type { ArmyFall } from "#/matches/components/army_falls.ts";
 import { EndTurnDialog, EndTurnKey } from "#/matches/components/EndTurn.tsx";
@@ -149,10 +153,10 @@ import {
 } from "#/matches/components/TurnAlertsOffer.tsx";
 import {
   ConnectionState,
-  DockKey,
   DockRow,
   FullscreenKey,
   InkIconKey,
+  FLANKS_MIN,
   MatchFrame,
   MatchNotice,
   NewVersionNotice,
@@ -160,12 +164,10 @@ import {
   SignInKey,
   TryAgainKey,
   type MatchConnection,
-  StripClock,
-  TurnLine,
-  TurnStrip,
   WaitCell,
   WatchingTag,
   useFullscreenEnabled,
+  useMatchMode,
 } from "#/matches/components/MatchFrame.tsx";
 import { BoardFailedNotice, EngineFailedNotice } from "#/components/FailureNotices.tsx";
 import {
@@ -175,15 +177,20 @@ import {
   isEndTurnAskSettled,
 } from "#/matches/turn_residue.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";
-import type { Dismissal, MatchPlayers, UnitKind } from "#/wasm/awbrn_wasm.js";
-import { matchLayout, matchType } from "#/matches/components/matchLayout.stylex.ts";
+import type { Dismissal, UnitKind } from "#/wasm/awbrn_wasm.js";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { BackKey } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
-import { IconCalculator, IconClose, IconMore, IconRefresh, IconReplay } from "#/ui/icons.tsx";
-import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { PHONE_QUERY, SIDEWAYS_WIDE_PHONE_QUERY } from "#/ui/layout.ts";
-import { KeysHelp } from "#/matches/components/KeysHelp.tsx";
+import {
+  IconCalculator,
+  IconFullScreen,
+  IconKeyboard,
+  IconMore,
+  IconRefresh,
+  IconReplay,
+} from "#/ui/icons.tsx";
+import { MenuRow, ModalSheet } from "#/ui/ModalSheet.tsx";
+import { KeysHelp, openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import {
   isScrubberFocused,
   useSeenActionAnnouncer,
@@ -459,7 +466,6 @@ export function MatchActivePage({
   const now = useClockNow(runningRemaining);
 
   const day = playerRoster?.day ?? null;
-  const landingDay = useLandingDay(day, !isReviewing && status === "connected");
   const isPlayer = seatSlot !== null;
   const isViewerOut = viewerArmy?.entry.eliminated ?? false;
   const clockInitialMs = match.settings.clock.initialMs;
@@ -529,7 +535,6 @@ export function MatchActivePage({
         connection={connection}
         day={day}
         initialBoard={initialBoard}
-        isDayNew={landingDay !== null && landingDay === day && !isReviewing}
         isEndingTurn={pending.endTurn}
         isPlayer={isPlayer}
         isResigning={pending.resign}
@@ -552,7 +557,6 @@ export function MatchActivePage({
         result={matchResults ? matchHeadline(matchResults.seats, ownSlot) : null}
         onDismissMatchError={() => matchSession.dismissMatchError()}
         onReturnToLive={() => matchSession.returnToLive()}
-        players={livePlayers}
         reconnect={reconnect}
         matchSession={matchSession}
         reviewError={reviewError}
@@ -698,23 +702,41 @@ function ReviewEscape({
   return null;
 }
 
-/** The key that steps back out of a live match into a reading. */
-const SessionReviewKey = memo(function SessionReviewKey({
+/** The review keys on the far army's side. */
+const SessionFlankReviewKeys = memo(function SessionFlankReviewKeys({
+  children,
+  exit,
   matchSession,
 }: {
+  children: ReactNode;
+  exit: LiveExit;
   matchSession: MatchSession;
+}) {
+  return <FlankReviewKeys review={useReviewModel(matchSession, exit)}>{children}</FlankReviewKeys>;
+});
+
+/** The menu's way back out of a live match into a reading, on a phone. */
+function SessionReviewRow({
+  matchSession,
+  onPress,
+}: {
+  matchSession: MatchSession;
+  onPress: () => void;
 }) {
   const canStepBack = useSession(matchSession, canReadBack);
   const isOffline = useSession(matchSession, isReviewOffline);
   return (
-    <InkIconKey
-      icon={IconReplay}
+    <MenuRow
+      icon={<Icon icon={IconReplay} size="sm" />}
       isDisabled={isOffline || !canStepBack}
       label="Review earlier moments"
-      onPress={() => matchSession.step("action", -1)}
+      onClick={() => {
+        matchSession.step("action", -1);
+        onPress();
+      }}
     />
   );
-});
+}
 
 /**
  * Whether a live match has a moment behind it to step back to. A match
@@ -760,6 +782,7 @@ const SessionTurnLog = memo(function SessionTurnLog({
   const at = useSession(matchSession, currentIndex);
   // A row waits only for a connection and a board, as a step is newest wins.
   const isDisabled = useSession(matchSession, isReviewOffline);
+  const skipSlot = useSession(matchSession, passedOverSlot);
   // A row is read the way a step is, so the next action plays out rather
   // than being jumped to as the scrubber does.
   const onSeek = useCallback((index: number) => matchSession.readLine(index), [matchSession]);
@@ -771,43 +794,16 @@ const SessionTurnLog = memo(function SessionTurnLog({
       currentIndex={at}
       isDisabled={isDisabled}
       onSeek={onSeek}
+      skipSlot={skipSlot}
       viewer={viewer}
     />
   );
 });
 
-/** How long a landing postmark keeps its landing: its two frames, and a margin. */
-const POSTMARK_LANDING_MS = 400;
-
 /** The army as it is called in this match: {@link callName}. */
 function withCallName(army: MatchArmy, armies: readonly MatchArmy[]): MatchArmy {
   const name = callName(army, armies);
   return name === army.name ? army : { ...army, name };
-}
-
-/**
- * The live day that just opened, while its postmark lands.
- *
- * The day the page opened on never lands, and neither does a day read in
- * review: only a later live day than any seen before (an End turn that opens
- * a day). The landing is let go once it has played, so coming back from review
- * or reconnecting does not play it again.
- */
-function useLandingDay(day: number | null, isLive: boolean): number | null {
-  const latestRef = useRef<number | null>(null);
-  const [landing, setLanding] = useState<number | null>(null);
-  useEffect(() => {
-    if (!isLive || day === null) return;
-    const latest = latestRef.current;
-    latestRef.current = latest === null ? day : Math.max(latest, day);
-    if (latest !== null && day > latest) setLanding(day);
-  }, [day, isLive]);
-  useEffect(() => {
-    if (landing === null) return;
-    const timer = window.setTimeout(() => setLanding(null), POSTMARK_LANDING_MS);
-    return () => window.clearTimeout(timer);
-  }, [landing]);
-  return landing;
 }
 
 /** The clock as terms: `Live 5m +2m`, `Async 7d +2d`, or the terms alone. */
@@ -834,7 +830,8 @@ function readArmyClock(
 ): ArmyClock | null {
   if (clock === null) return null;
   const remaining = seatRemainingMs(clock, playerId, now);
-  const value = formatClockDuration(remaining);
+  const value = formatClockFace(remaining);
+  const words = formatClockDuration(remaining);
   const isRunning = playerId === clock.activeSlot;
   const pressure = clockPressure(remaining, initialMs);
   const warning =
@@ -852,7 +849,7 @@ function readArmyClock(
     isRunning,
     pressure,
     label:
-      remaining <= 0 ? "Out of time" : `${value} left${isRunning ? ", running" : ""}${warning}`,
+      remaining <= 0 ? "Out of time" : `${words} left${isRunning ? ", running" : ""}${warning}`,
     detail,
   };
 }
@@ -866,7 +863,6 @@ function ActiveMatchScreen({
   connection,
   day,
   initialBoard,
-  isDayNew,
   isEndingTurn,
   isPlayer,
   isResigning,
@@ -889,7 +885,6 @@ function ActiveMatchScreen({
   onResign,
   onDismissMatchError,
   onReturnToLive,
-  players,
   reconnect,
   reviewError,
   runner,
@@ -909,7 +904,6 @@ function ActiveMatchScreen({
   connection: MatchConnection;
   day: number | null;
   initialBoard: InitialBoardMessage | null;
-  isDayNew: boolean;
   isEndingTurn: boolean;
   isPlayer: boolean;
   isResigning: boolean;
@@ -943,7 +937,6 @@ function ActiveMatchScreen({
   onReturnToLive: () => void;
   /** Clear a refused order's notice once the board is back where it was. */
   onDismissMatchError: () => void;
-  players: MatchPlayers;
   reconnect: () => void;
   reviewError: string | null;
   runner: GameRunner;
@@ -978,8 +971,9 @@ function ActiveMatchScreen({
   const inspectedUnit = useGameStore((state) => state.inspectedUnit);
   const playerRoster = useGameStore((state) => state.playerRoster);
   const setProductionOptions = useGameActions().setProductionOptions;
-  const isPhone = useMediaQuery(PHONE_QUERY);
-  const isSidewaysWide = useMediaQuery(SIDEWAYS_WIDE_PHONE_QUERY);
+  const mode = useMatchMode();
+  // A phone, upright or on its side: orders rise from its dock.
+  const isPhone = mode === "phone" || mode === "side";
   // Heard by this match's socket or the player's own, and said here alone.
   const isNewVersionOut = useNewVersionSaidHere();
   const isCalculatorCompact = useMediaQuery(BATTLE_CALCULATOR_SHEET_MEDIA);
@@ -1003,14 +997,16 @@ function ActiveMatchScreen({
   const mapDims = initialBoard
     ? { width: initialBoard.map.width, height: initialBoard.map.height }
     : null;
-  const layout = useTableLayout(tableRef, mapDims, isPhone);
+  const layout = useTableLayout(isPhone ? tableRef : surfaceRef, mapDims, {
+    beside: isPhone ? 0 : FLANKS_MIN,
+    fills: isPhone,
+  });
   // A board opens at the table's scale on the player's army the first time
   // it loads. A reconnect sends the same board again, which keeps the view
   // the player had, zoom and all. A turn or a return from review loads none.
   const openings = useSession(matchSession, (state) => state.boardAsk.openings);
   useOpeningView(runner, layout, openings);
   const whole = useWholeMap(runner);
-  const fitScale = useBoardFitScale();
   const { data: catalogEntry } = useQuery(
     mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
   );
@@ -1061,12 +1057,6 @@ function ActiveMatchScreen({
   );
 
   const mapName = matchMapName(catalogEntry, initialBoard?.map);
-  const minimap = useSeatedSmallMap(
-    runner,
-    `${match.mapId}@${match.mapRevision}`,
-    initialBoard?.map ?? null,
-    players,
-  );
   // The viewer's turn ending leaves the view where they had it, its zoom and
   // the whole map included: the engine follows the other side's moves from
   // there, and frames the army when the turn comes back only if it is out of
@@ -1078,7 +1068,6 @@ function ActiveMatchScreen({
   const isOwed = isViewerTurn && !isReviewing && !isViewerOut;
   const isConnected = status === "connected";
   const mover = armies.find((army) => army.entry.playerId === activePlayerSlot) ?? null;
-  const moverView = views.find((view) => view.army.entry.playerId === activePlayerSlot) ?? null;
   // One account in more than one seat: the turn passes between armies, not
   // to "you".
   const isHotseat = holdsSeveralSeats(
@@ -1102,8 +1091,7 @@ function ActiveMatchScreen({
         reviewed.boundaries,
         reviewed.currentIndex,
         (slot) => callNameOf(armies, slot),
-        // A phone's review bar says how far in, and its heading has no room to.
-        !isPhone && !isSidewaysWide,
+        true,
         reviewed.total,
       )
     : title;
@@ -1180,6 +1168,40 @@ function ActiveMatchScreen({
   };
   const viewerPowers = viewerArmy && power.onActivate ? readyPowers(viewerArmy.entry) : [];
   const strongestPower = viewerPowers.at(-1);
+  const goKeyRef = useRef<HTMLButtonElement>(null);
+  const letPowerGo = () => {
+    setArmedPower(null);
+    focus();
+  };
+  const spendPower = () => {
+    if (armedPower !== null) onActivatePower(armedPower);
+    letPowerGo();
+  };
+  const armPower = (level: ActivatablePowerLevel) => setArmedPower(level);
+  // P chooses the power, and the key that uses it takes the keyboard, so
+  // Enter uses it. P again, or Escape, lets it go.
+  const onPowerKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (armedPower !== null && event.key === "Escape" && !layerOpen()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      letPowerGo();
+      return;
+    }
+    if (event.key.toLowerCase() !== "p" || strongestPower === undefined) return;
+    if (isKeyedElsewhere(event.target) || layerOpen()) return;
+    event.preventDefault();
+    if (armedPower === null) armPower(strongestPower);
+    else letPowerGo();
+  });
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => onPowerKey(event);
+    window.addEventListener("keydown", down, { capture: true });
+    return () => window.removeEventListener("keydown", down, { capture: true });
+  }, []);
+  useEffect(() => {
+    if (armedPower !== null) goKeyRef.current?.focus();
+  }, [armedPower]);
   const hasOrders = unitActions !== null;
   const hasBuild = productionOptions !== null && productionSite !== undefined;
   const isSelecting = inspectedUnit !== null && isViewerTurn && !isReviewing;
@@ -1188,17 +1210,6 @@ function ActiveMatchScreen({
   useEffect(() => {
     if (viewerPowers.length === 0) setArmedPower(null);
   }, [viewerPowers.length]);
-
-  const moverClock = moverView?.clock ?? null;
-  const stripClock =
-    moverClock === null ? null : (
-      <StripClock
-        detail={moverClock.detail}
-        label={`${mover ? callName(mover, armies) : "The mover"}: ${moverClock.label}`}
-        pressure={moverClock.pressure}
-        value={moverClock.value}
-      />
-    );
 
   // Each notice carries the way out of what failed, and stays until its cause
   // clears: there is no close key.
@@ -1295,7 +1306,15 @@ function ActiveMatchScreen({
     boardError !== null ||
     matchError !== null ||
     reviewError !== null;
-  const columnNotices = hasNotice ? <VStack xstyle={styles.columnNotice}>{notices}</VStack> : null;
+  const notice = hasNotice ? (
+    <VStack gap={0}>{notices}</VStack>
+  ) : isImmersiveNotice ? (
+    <ImmersiveNoticeLine xstyle={styles.line} />
+  ) : alertsOffer.isOffering ? (
+    <Stack xstyle={styles.line}>
+      <TurnAlertsOffer onDismiss={alertsOffer.dismiss} />
+    </Stack>
+  ) : null;
 
   // Worked out by the menu from the tile's width as it is drawn, so the page
   // does not draw again on every frame of a zoom.
@@ -1371,22 +1390,6 @@ function ActiveMatchScreen({
     );
   };
   const buildMenu = hasBuild && !isPhone ? renderBuildMenu(productionOptions, "board") : null;
-  const locator =
-    minimap && mapName ? <Locator mapName={mapName} runner={runner} src={minimap} /> : null;
-  // A notice, or the Turn alerts offer, takes the tile window's place beside
-  // the orders, as it takes the tile row on a phone.
-  const tileMessage =
-    columnNotices ??
-    (alertsOffer.isOffering ? <TurnAlertsOffer onDismiss={alertsOffer.dismiss} /> : null);
-  const dockedForecast = isSidewaysWide ? null : <DockedAttackPreview />;
-  const side = (
-    <>
-      <BoardKeys runner={runner} />
-      {tileMessage ?? <TileWindow lab={labReadout} />}
-      {dockedForecast}
-    </>
-  );
-
   // The phone sheet stays while it leaves, so its exit plays.
   const calculatorSheet = useLeaving(isCalculatorOpen && isCalculatorCompact ? true : null);
   const calculator =
@@ -1402,127 +1405,6 @@ function ActiveMatchScreen({
       />
     ) : null;
 
-  // The connection is said once: in the desktop strip, a dot and its word;
-  // on a phone the dock says the word, so the turn line keeps only the dot.
-  const subLine = (
-    <>
-      {title === match.name ? null : <b {...stylex.props(styles.matchName)}>{match.name}</b>}
-      {/* Every watcher is told so, in fog or not: the server sends its
-          notice only for a match in fog. A watcher's socket drops as a
-          player's does, and is said the same way. */}
-      <SessionConnectionState
-        isSignedOut={connection === "signedOut"}
-        matchSession={matchSession}
-      />
-      {viewerSlotIndex === null ? <WatchingTag hasFog={spectatorFogActive === true} /> : null}
-    </>
-  );
-
-  // Rail: the armies, then the view block when the table has no column. The
-  // ledger scrolls inside the rail, so the view block never falls below the
-  // fold.
-  const rail = (
-    <>
-      {views.length <= 2 ? (
-        views.map((view) => (
-          <ArmyCard
-            isOwed={isOwed && view.isViewer}
-            key={view.army.entry.playerId}
-            onOpen={() => openArmySheet(view.army.entry.playerId)}
-            power={view.isViewer ? power : undefined}
-            view={view}
-          />
-        ))
-      ) : (
-        <Ledger
-          isOwed={isOwed}
-          onOpen={openArmySheet}
-          power={power}
-          showUnits={isReviewing}
-          views={views}
-        />
-      )}
-      {layout.mode === "none" ? (
-        <RailView locator={locator} runner={runner} tile={tileMessage ?? <TileLine hasNames />}>
-          {dockedForecast}
-        </RailView>
-      ) : null}
-      {hasLog ? (
-        <SessionTurnLog armies={armies} matchSession={matchSession} viewer={lineViewer} />
-      ) : null}
-    </>
-  );
-
-  const railFoot = (
-    <>
-      <InkIconKey
-        icon={IconCalculator}
-        isDisabled={isCalculatorOpen}
-        label="Calculator"
-        onPress={() => setIsCalculatorOpen(true)}
-      />
-      {isSeatPlaying ? (
-        <>
-          <InkIconKey
-            icon={IconMore}
-            isDisabled={isMatchMenuOpen}
-            label="Match"
-            onPress={() => setIsMatchMenuOpen(true)}
-          />
-          <EndTurnKey
-            factionCode={factionCode}
-            isDisabled={isEndTurnDisabled}
-            isLoading={isEndingTurn}
-            isSpent={isTurnSpent && isViewerTurn}
-            onPress={onEndTurn}
-            readiness={turnReadiness}
-            size="rail"
-            tooltip={endTurnTooltip}
-          />
-        </>
-      ) : null}
-    </>
-  );
-
-  // Phone: the army plates, or the turn-order row over one plate.
-  const showUnits = isReviewing;
-  const plateView = pickPlateView(views, { isReviewing, moverSlot: activePlayerSlot });
-  const phoneArmies =
-    views.length <= 2 ? (
-      <Grid columns={Math.max(views.length, 1)} gap={0} xstyle={styles.plates}>
-        {views.map((view) => (
-          <ArmyPlate
-            hasYouTag
-            isOwed={isOwed && view.isViewer}
-            key={view.army.entry.playerId}
-            onOpen={() => openArmySheet(view.army.entry.playerId)}
-            showUnits={showUnits}
-            view={view}
-          />
-        ))}
-      </Grid>
-    ) : (
-      <>
-        <TurnOrderRow
-          isOwed={isOwed}
-          onOpen={openArmySheet}
-          plateArmyId={plateView && !plateView.isRecordOnly ? plateView.army.entry.playerId : null}
-          views={views}
-        />
-        {/* A record-only plate would repeat the stamp and name above it. */}
-        {plateView && !plateView.isRecordOnly ? (
-          <ArmyPlate
-            hasYouTag={false}
-            isOwed={false}
-            isWide
-            onOpen={() => openArmySheet(plateView.army.entry.playerId)}
-            showUnits={showUnits}
-            view={plateView}
-          />
-        ) : null}
-      </>
-    );
-
   const viewerEntry = viewerArmy?.entry ?? null;
   // The board is waited on once the match has a connection to send it.
   const waiting =
@@ -1533,7 +1415,7 @@ function ActiveMatchScreen({
       : null;
   // Before then the connection is what is waited on. The table is the page's
   // largest space, and blank it reads as broken, so it shows that wait too;
-  // the strip's connection state (or the phone dock) is what announces it.
+  // the connection's own word (or the phone dock) is what announces it.
   const isWaitingOnConnection = waiting === null;
   const tableWaiting =
     waiting ??
@@ -1542,154 +1424,225 @@ function ActiveMatchScreen({
       : boardError === null && connection === "reconnecting"
         ? "Reconnecting to the match"
         : null);
-  // Each branch keys its ViewKey alike, so a press that swaps the branch keeps
-  // the one button, and its focus.
-  const tileRow = (
-    <HStack align="center" gap={2} xstyle={styles.tileRow}>
-      {hasNotice ? (
-        <VStack xstyle={styles.tileRowNotice}>{notices}</VStack>
-      ) : isImmersiveNotice ? (
-        <ImmersiveNoticeLine xstyle={styles.wholeLine} />
-      ) : alertsOffer.isOffering ? (
-        <TurnAlertsOffer onDismiss={alertsOffer.dismiss} />
-      ) : fitScale === null ? (
-        <>
-          {waiting === null ? (
-            <HStack as="span" xstyle={[styles.wholeLine, styles.idleLine]} />
-          ) : (
-            <WaitingLine label={waiting} />
-          )}
-          <ViewKey key="view" runner={runner} />
-        </>
-      ) : armedPower !== null && viewerEntry ? (
-        <ArmedPower
-          entry={viewerEntry}
-          level={armedPower}
-          onCancel={() => setArmedPower(null)}
-          onUse={() => {
-            onActivatePower(armedPower);
-            setArmedPower(null);
-          }}
-        />
-      ) : whole.isWhole ? (
-        <>
-          <HStack as="span" xstyle={styles.wholeLine}>
-            <b {...stylex.props(styles.wholeScale)}>{formatScale(fitScale ?? 1)}</b>
-            Tap to jump, Back to the outline
-          </HStack>
-          <ViewKey key="view" runner={runner} />
-        </>
-      ) : (
-        <>
-          <FirstTouchHint>
-            <TileLine onOpen={() => setIsTileSheetOpen(true)} />
-          </FirstTouchHint>
-          {labReadout && isLabHovered ? (
-            <LabKey lab={labReadout} onOpen={() => setIsLabSheetOpen(true)} />
-          ) : null}
-          <ViewKey key="view" runner={runner} />
-        </>
-      )}
-    </HStack>
+
+  const readMover = views.find((view) => view.army.isActive)?.army.entry.playerId ?? null;
+  const flanks = pickFlanks(views, isReviewing ? readMover : activePlayerSlot);
+  const viewerTeam = teamFromId(viewerEntry?.team);
+  /** What heads an army's side: only the one on the move, or the moment being read. */
+  const sayFor = (view: ArmyView): string | null => {
+    if (result !== null || isReviewing) {
+      return view === flanks.near ? (isReviewing ? "Review" : result) : null;
+    }
+    if (!view.army.isActive) return null;
+    if (!isPlayer || isHotseat) return "To move";
+    return view.isViewer ? "Your turn" : "Their turn";
+  };
+
+  const idle = isOwed && isTurnReadinessKnown ? (turnReadiness?.idle ?? []) : [];
+  const showUnit = (tile: { x: number; y: number }) => {
+    void runner.centerOn(tile).catch((error: unknown) => {
+      console.error("Error showing a unit yet to act:", error);
+    });
+  };
+  // The one white key: use the power chosen, or go on to the next unit.
+  const goKey =
+    armedPower !== null ? (
+      <GoKey
+        isBusy={activatingPower !== undefined}
+        key="go"
+        label="Use power"
+        onPress={spendPower}
+        ref={goKeyRef}
+      />
+    ) : idle.length > 0 ? (
+      <GoKey
+        hint="E"
+        key="go"
+        label="Next unit"
+        onPress={() => {
+          const canvas = runner.host.canvas;
+          if (canvas) pressBoardKey(canvas, "KeyE");
+          focus();
+        }}
+        ref={goKeyRef}
+      />
+    ) : null;
+  const endTurnKey = (size: "flank" | "dock") => (
+    <EndTurnKey
+      factionCode={factionCode}
+      isDisabled={isEndTurnDisabled}
+      isLoading={isEndingTurn}
+      isSpent={isTurnSpent && isViewerTurn}
+      onPress={onEndTurn}
+      readiness={isEndTurnDisabled ? undefined : turnReadiness}
+      size={size}
+      tooltip={endTurnTooltip}
+    />
   );
 
-  const dock =
-    isReviewing && isReviewOffered ? (
-      <SessionPhoneReviewBar exit={liveExit} matchSession={matchSession} />
-    ) : (
-      <DockRow guard={tapGuard} onEndTurnAsk={onEndTurnAsk} returns={reviewReturns}>
-        {viewerEntry && strongestPower ? (
-          <PowerKey
-            isArmed={armedPower !== null}
-            isLoading={activatingPower !== undefined}
-            label={`CO power: ${powerName(viewerEntry, strongestPower)}`}
-            level={strongestPower}
-            onPress={() => setArmedPower((armed) => (armed === null ? strongestPower : null))}
-            size="dock"
-          />
-        ) : null}
-        <DockKey
-          icon={IconCalculator}
-          isDisabled={isCalculatorOpen}
-          label="Calculator"
-          onPress={() => setIsCalculatorOpen(true)}
-        />
-        {isSeatPlaying ? (
-          <DockKey icon={IconMore} label="Match" onPress={() => setIsMatchMenuOpen(true)} />
-        ) : null}
-        {connection === "signedOut" ? (
-          <SignInKey size="dock" />
-        ) : !isConnected ? (
-          <>
-            <WaitCell
-              line={
-                connection === "reconnecting" || connection === "stopped"
-                  ? connection
-                  : "connecting"
-              }
-              name={
-                connection === "reconnecting"
-                  ? "Reconnecting"
-                  : connection === "stopped"
-                    ? "Disconnected"
-                    : "Connecting"
-              }
-            />
-            {/* A dock key, so the word "Reconnecting" keeps its room at 390px. */}
-            {connection === "reconnecting" ? (
-              <DockKey icon={IconRefresh} label="Reconnect" onPress={reconnect} />
-            ) : null}
-          </>
-        ) : isSeatPlaying && isViewerTurn ? (
-          isSelecting && !hasBuild ? (
-            <DockKey
-              icon={IconClose}
-              // A unit only read, such as one already spent, is let go rather
-              // than deselected, as its line says.
-              label={inspectedUnit?.commanded ? "Deselect" : "Let go"}
-              onPress={() => {
-                const canvas = runner.host.canvas;
-                if (canvas) pressBoardKey(canvas, "Escape");
-                // The key goes with the unit, and End turn takes its place:
-                // the board takes the keyboard back, as the orders' Close does.
-                focus();
-              }}
-            />
-          ) : (
-            <EndTurnKey
-              factionCode={factionCode}
-              isDisabled={isEndTurnDisabled}
-              isLoading={isEndingTurn}
-              isSpent={isTurnSpent}
-              onPress={onEndTurn}
-              readiness={turnReadiness}
-              size="dock"
-              tooltip={endTurnTooltip}
-            />
-          )
-        ) : mover ? (
-          <WaitCell
-            clock={
-              moverClock ? (
-                <StripClock
-                  detail={moverClock.detail}
-                  label={moverClock.label}
-                  pressure={moverClock.pressure}
-                  value={moverClock.value}
-                />
-              ) : undefined
-            }
-            name={callName(mover, armies)}
-          />
-        ) : null}
-      </DockRow>
-    );
-
-  const sheetView = views.find((view) => view.army.entry.playerId === sheetArmyId) ?? null;
+  const back = <BackKey label="Back to Play" to="/matches" />;
   const fullscreenKey = (
     <FullscreenKey isFullscreen={isFullscreen} onEnter={enterFullscreen} onExit={exitFullscreen} />
   );
+  const calculatorKey = (
+    <InkIconKey
+      icon={IconCalculator}
+      isDisabled={isCalculatorOpen}
+      label="Calculator"
+      onPress={() => setIsCalculatorOpen(true)}
+    />
+  );
+  const near = (
+    <ArmySide
+      foot={
+        <>
+          {mode === "side" ? null : goKey}
+          {isSeatPlaying ? endTurnKey("flank") : null}
+        </>
+      }
+      head={<PlaceHead back={back} day={headingDay} place={mapName ?? match.name} />}
+      isTimed
+      onOpen={openArmySheet}
+      power={
+        viewerPowers.length > 0
+          ? { armed: armedPower, onArm: armPower, onCancel: letPowerGo }
+          : undefined
+      }
+      say={flanks.near ? sayFor(flanks.near) : null}
+      side="near"
+      view={flanks.near}
+      viewerTeam={viewerTeam}
+    >
+      {isPhone ? null : <DockedAttackPreview />}
+      <IdleUnits factionCode={factionCode} idle={idle} onShow={showUnit} />
+    </ArmySide>
+  );
+  const far = (
+    <ArmySide
+      foot={
+        isPhone ? null : isReviewOffered ? (
+          <SessionFlankReviewKeys exit={liveExit} matchSession={matchSession}>
+            <WholeMapKey isWide={!isReviewing} runner={runner} />
+            {calculatorKey}
+          </SessionFlankReviewKeys>
+        ) : (
+          <HStack gap={1.5}>
+            <WholeMapKey isWide runner={runner} />
+            {calculatorKey}
+          </HStack>
+        )
+      }
+      head={
+        <>
+          <SessionConnectionState
+            isSignedOut={connection === "signedOut"}
+            matchSession={matchSession}
+          />
+          {/* Every watcher is told so, in fog or not: the server sends its
+              notice only for a match in fog. */}
+          {viewerSlotIndex === null ? <WatchingTag hasFog={isFogWatch} /> : null}
+          <HStack gap={0} xstyle={styles.tools}>
+            {connection === "reconnecting" ? (
+              <InkIconKey
+                icon={IconRefresh}
+                label="Reconnect"
+                onPress={reconnect}
+                xstyle={matchKeyStyles.bare}
+              />
+            ) : null}
+            {isFullscreenEnabled ? fullscreenKey : null}
+            <InkIconKey
+              icon={IconMore}
+              label="Match menu"
+              onPress={() => setIsMatchMenuOpen(true)}
+              xstyle={matchKeyStyles.bare}
+            />
+          </HStack>
+        </>
+      }
+      isTimed
+      onOpen={openArmySheet}
+      say={flanks.far ? sayFor(flanks.far) : null}
+      side="far"
+      view={flanks.far}
+      viewerTeam={viewerTeam}
+    >
+      <OtherArmies onOpen={openArmySheet} viewerTeam={viewerTeam} views={flanks.others} />
+      {isPhone ? null : <TileWindow lab={labReadout} />}
+      {hasLog ? (
+        <SessionTurnLog armies={armies} matchSession={matchSession} viewer={lineViewer} />
+      ) : null}
+    </ArmySide>
+  );
 
+  const dockMain =
+    goKey ??
+    (isOwed || mover === null || result !== null ? null : (
+      <WaitCell>{callName(mover, armies)} to move</WaitCell>
+    ));
+  const dockMiddle =
+    armedPower !== null ? (
+      <DockStopKey label="Cancel" onPress={letPowerGo} />
+    ) : isSelecting && !hasBuild ? (
+      <DockStopKey
+        // A unit only read, such as one already spent, is let go
+        // rather than deselected, as its line says.
+        label={inspectedUnit?.commanded ? "Deselect" : "Let go"}
+        onPress={() => {
+          const canvas = runner.host.canvas;
+          if (canvas) pressBoardKey(canvas, "Escape");
+          focus();
+        }}
+      />
+    ) : viewerEntry && isSeatPlaying && mode !== "side" ? (
+      <DockPowerKey
+        entry={viewerEntry}
+        onArm={strongestPower ? () => armPower(strongestPower) : undefined}
+        onOpen={() => openArmySheet(viewerEntry.playerId)}
+      />
+    ) : null;
+  // Held sideways, the army's side has the turn and the power, so the dock
+  // stands only while it has a key or a word of its own.
+  const isDockBare = mode === "side" && isConnected && dockMain === null && dockMiddle === null;
+
+  const dock =
+    isReviewing && isReviewOffered ? (
+      mode === "side" ? null : (
+        <SessionPhoneReviewBar exit={liveExit} matchSession={matchSession} />
+      )
+    ) : isDockBare ? null : (
+      <PhoneDock factionCode={viewerEntry ? factionCode : null}>
+        {armedPower !== null && viewerEntry && mode !== "side" ? (
+          <ArmedPower entry={viewerEntry} level={armedPower} />
+        ) : null}
+        <DockRow guard={tapGuard} onEndTurnAsk={onEndTurnAsk} returns={reviewReturns}>
+          {connection === "signedOut" ? (
+            <SignInKey size="dock" />
+          ) : !isConnected ? (
+            <>
+              <WaitCell>
+                {connection === "reconnecting"
+                  ? "Reconnecting"
+                  : connection === "stopped"
+                    ? "Disconnected"
+                    : "Connecting"}
+              </WaitCell>
+              {connection === "reconnecting" ? (
+                <InkIconKey icon={IconRefresh} label="Reconnect" onPress={reconnect} />
+              ) : null}
+            </>
+          ) : (
+            <DockSlots
+              end={isSeatPlaying && mode !== "side" ? endTurnKey("dock") : null}
+              main={dockMain}
+              middle={dockMiddle}
+            />
+          )}
+        </DockRow>
+      </PhoneDock>
+    );
+
+  const sheetView = views.find((view) => view.army.entry.playerId === sheetArmyId) ?? null;
   return (
     <>
       {/* First, so the review is the bottom of the page's Escape stack. */}
@@ -1699,83 +1652,57 @@ function ActiveMatchScreen({
         runner={runner}
       />
       <MatchFrame
+        boardWidth={layout.mode === "box" ? (layout.box?.width ?? null) : null}
         dock={dock}
-        orders={isPhone ? ordersMenu : null}
+        far={far}
+        floating={
+          <PhoneBoardKeys
+            back={back}
+            day={headingDay}
+            isReady={hasBoardView && !hasOrders}
+            onMenu={() => setIsMatchMenuOpen(true)}
+            onTile={() => setIsTileSheetOpen(true)}
+            runner={runner}
+            tileKeys={
+              labReadout && isLabHovered ? (
+                <LabKey lab={labReadout} onOpen={() => setIsLabSheetOpen(true)} />
+              ) : null
+            }
+          />
+        }
         foot={
-          isReviewOffered ? (
+          mode === "side" && isReviewing && isReviewOffered ? (
             <SessionReviewFoot exit={liveExit} matchSession={matchSession} />
           ) : undefined
         }
         fullscreenMode={fullscreenMode}
+        heading={heading}
         label={match.name}
-        phoneArmies={phoneArmies}
-        rail={rail}
-        railFoot={railFoot}
-        strip={
-          <TurnStrip
-            // The moment read needs the short strip's whole line.
-            clock={isSidewaysWide && isReviewing ? null : stripClock}
-            day={headingDay}
-            isDayNew={isDayNew}
-            isLive={!isReviewing}
-            isOwed={isOwed}
-            keys={
-              <>
-                {connection === "reconnecting" ? <ReconnectKey onPress={reconnect} /> : null}
-                {fullscreenKey}
-              </>
-            }
-            notice={isImmersiveNotice ? <ImmersiveNoticeLine /> : null}
-            sub={subLine}
-            title={heading}
-          />
-        }
+        mode={mode}
+        near={near}
+        orders={isPhone ? ordersMenu : null}
+        scoreline={<Scoreline flanks={flanks} onOpen={openArmySheet} />}
         surfaceRef={surfaceRef}
         table={
           <BoardTable
             canvasContainerRef={canvasContainerRef}
             layout={layout}
-            locator={locator}
-            map={mapDims}
             nameOf={(slot) => callNameOf(armies, slot)}
             floating={calculator}
-            notice={columnNotices}
+            notice={notice}
             overlay={
               <>
                 {isPhone ? null : ordersMenu}
                 {buildMenu}
-                {/* A phone has no column to dock the forecast in, and on its
-                    side only a short one that scrolls, so it stands beside the
-                    target, as the planner's does. The orders give their own. */}
-                {isPhone || (isSidewaysWide && !hasOrders) ? (
-                  <AttackPreview surfaceRef={canvasContainerRef} />
-                ) : null}
+                {/* A phone has no side to give the forecast, so it stands
+                    beside the target. The orders give their own. */}
+                {isPhone ? <AttackPreview surfaceRef={canvasContainerRef} /> : null}
               </>
             }
-            side={side}
             tableRef={tableRef}
             yourSeat={ownSeat}
             isWaitingSaid={!isWaitingOnConnection}
             waiting={tableWaiting}
-          />
-        }
-        tileRow={tileRow}
-        turnLine={
-          <TurnLine
-            back={<BackKey label="Back to Play" to="/matches" />}
-            day={headingDay}
-            isDayNew={isDayNew}
-            isTitleDim={!isOwed && isPlayer}
-            keys={
-              <>
-                {isReviewOffered && !isReviewing ? (
-                  <SessionReviewKey matchSession={matchSession} />
-                ) : null}
-                {isFullscreenEnabled ? fullscreenKey : null}
-              </>
-            }
-            sub={subLine}
-            title={heading}
           />
         }
       />
@@ -1795,7 +1722,46 @@ function ActiveMatchScreen({
         mapName={mapName}
         onOpenChange={setIsMatchMenuOpen}
         onResign={onResign}
-      />
+      >
+        {isPhone ? (
+          <>
+            {isReviewOffered && !isReviewing ? (
+              <SessionReviewRow
+                matchSession={matchSession}
+                onPress={() => setIsMatchMenuOpen(false)}
+              />
+            ) : null}
+            <MenuRow
+              icon={<Icon icon={IconCalculator} size="sm" />}
+              label="Calculator"
+              onClick={() => {
+                setIsMatchMenuOpen(false);
+                setIsCalculatorOpen(true);
+              }}
+            />
+            {isFullscreenEnabled ? (
+              <MenuRow
+                icon={<Icon icon={IconFullScreen} size="sm" />}
+                label={isFullscreen ? "Exit full screen" : "Full screen"}
+                onClick={() => {
+                  setIsMatchMenuOpen(false);
+                  if (isFullscreen) exitFullscreen();
+                  else enterFullscreen();
+                }}
+              />
+            ) : null}
+          </>
+        ) : (
+          <MenuRow
+            icon={<Icon icon={IconKeyboard} size="sm" />}
+            label="Keys"
+            onClick={() => {
+              setIsMatchMenuOpen(false);
+              openKeysHelp();
+            }}
+          />
+        )}
+      </MatchMenu>
 
       <ArmySheet
         isOpen={isArmySheetOpen && sheetView !== null}
@@ -1851,66 +1817,13 @@ const styles = stylex.create({
     outline: "none",
     touchAction: "none",
   },
-  matchName: {
-    minInlineSize: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    color: awbrnVars.textOnInk,
-    fontWeight: 650,
-  },
-  plates: {
-    display: "grid",
-    backgroundColor: awbrnVars.ink900,
-    borderBlockEndColor: awbrnVars.ink800,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: borderVars["--border-width"],
-  },
-  tileRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: spacingVars["--spacing-2"],
-    minBlockSize: matchLayout.footHeight,
-    paddingBlock: spacingVars["--spacing-1-5"],
-    paddingInline: spacingVars["--spacing-2"],
-    backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
-  },
-  /** A notice in the tile window's place: the window's frame, on ink. */
-  columnNotice: {
-    overflow: "hidden",
-    borderRadius: radiusVars["--radius-container"],
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  tileRowNotice: {
-    flexGrow: 1,
-    minInlineSize: 0,
-    marginBlock: `calc(-1 * ${spacingVars["--spacing-1-5"]})`,
-    marginInline: `calc(-1 * ${spacingVars["--spacing-2"]})`,
-  },
-  /** The tile row's place, held empty while the match is not connected. */
-  idleLine: {
-    backgroundColor: "transparent",
-  },
-  wholeLine: {
-    display: "flex",
-    alignItems: "center",
-    gap: awbrnVars.spacing2_5,
-    flexGrow: 1,
-    minInlineSize: 0,
-    blockSize: matchLayout.target,
+  line: {
+    paddingBlock: spacingVars["--spacing-1"],
     paddingInline: spacingVars["--spacing-3"],
-    borderRadius: radiusVars["--radius-element"],
-    backgroundColor: awbrnVars.ink850,
-    color: awbrnVars.textOnInkSecondary,
-    fontSize: matchType.small,
+    minBlockSize: "44px",
+    backgroundColor: awbrnVars.ink900,
   },
-  wholeScale: {
-    color: awbrnVars.textOnInkStrong,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: matchType.body,
-    fontWeight: 600,
+  tools: {
+    marginInlineStart: "auto",
   },
 });

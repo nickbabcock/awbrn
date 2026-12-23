@@ -6,37 +6,40 @@ import {
   readinessOfTurn,
 } from "./turn_residue";
 
+const idle = (count: number) =>
+  Array.from({ length: count }, (_, x) => ({ unit: "tank" as const, x, y: 0 }));
+
 describe("describeTurnResidue", () => {
   it("keeps unknown readiness separate from an empty turn", () => {
-    expect(describeTurnResidue({ idleUnits: 0, freeSites: 0 }, false)).toBeNull();
+    expect(describeTurnResidue({ idle: idle(0), freeSites: 0 }, false)).toBeNull();
     expect(describeTurnResidue(undefined, false)).toBeUndefined();
   });
 
   it("counts one of a thing in the singular", () => {
-    expect(describeTurnResidue({ idleUnits: 1, freeSites: 0 }, false)).toBe(
+    expect(describeTurnResidue({ idle: idle(1), freeSites: 0 }, false)).toBe(
       "1 unit has not moved. Ending the turn cannot be undone.",
     );
-    expect(describeTurnResidue({ idleUnits: 0, freeSites: 1 }, false)).toBe(
+    expect(describeTurnResidue({ idle: idle(0), freeSites: 1 }, false)).toBe(
       "1 base can still build. Ending the turn cannot be undone.",
     );
   });
 
   it("names everything the turn would leave behind", () => {
-    expect(describeTurnResidue({ idleUnits: 3, freeSites: 2 }, true)).toBe(
+    expect(describeTurnResidue({ idle: idle(3), freeSites: 2 }, true)).toBe(
       "3 units have not moved, 2 bases can still build and your CO power is ready. " +
         "Ending the turn cannot be undone.",
     );
   });
 
   it("asks about a charged power on its own", () => {
-    expect(describeTurnResidue({ idleUnits: 0, freeSites: 0 }, true)).toBe(
+    expect(describeTurnResidue({ idle: idle(0), freeSites: 0 }, true)).toBe(
       "Your CO power is ready. Ending the turn cannot be undone.",
     );
   });
 });
 
 describe("readinessOfTurn", () => {
-  const drawn = (action: number | undefined) => ({ idleUnits: 0, freeSites: 0, action });
+  const drawn = (action: number | undefined) => ({ idle: idle(0), freeSites: 0, action });
 
   it("is unknown until the board has drawn the action the turn began with", () => {
     expect(readinessOfTurn(drawn(4), 7)).toBeUndefined();
@@ -54,7 +57,7 @@ describe("readinessOfTurn", () => {
 });
 
 describe("isEndTurnAskSettled", () => {
-  const readiness = { idleUnits: 1, freeSites: 0 };
+  const readiness = { idle: idle(1), freeSites: 0 };
   const open = {
     readiness,
     residue: "1 unit has not moved. Ending the turn cannot be undone.",

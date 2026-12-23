@@ -300,26 +300,6 @@ export const readMovePlanner = async (data: Uint8Array): Promise<MovePlannerSumm
 };
 
 /**
- * A match's map as a smallmap, as a PNG, with each seat's holdings in the
- * army it sat in. A top-level export: the picture needs the match, not a
- * board.
- *
- * The engine draws the pixels and the browser encodes them, so the engine
- * carries no image encoder.
- */
-export const drawSeatedSmallMap = async (
-  map: AwbrnMapDocument,
-  players: MatchPlayers,
-): Promise<Blob> => {
-  const pixels = (await engine()).glue.seated_small_map(map, players);
-  const canvas = new OffscreenCanvas(pixels.width, pixels.height);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("No 2D canvas to draw the minimap on.");
-  context.putImageData(pixels, 0, 0);
-  return await canvas.convertToBlob({ type: "image/png" });
-};
-
-/**
  * Everything the calculator's pickers may offer, read off the ruleset.
  *
  * Fetched once and held by the caller. Units, terrain and commanders come from

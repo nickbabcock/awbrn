@@ -1,11 +1,13 @@
 /**
- * How a board's table is laid out: the canvas box, where it sits, and the
- * columns beside it. The page measures the table; this decides the rest.
+ * How a board's table is laid out: the canvas box and the scale the board
+ * opens at. The page measures the table; this decides the rest.
  */
 
 import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
+import { OPENING_SCALE, TILE_PX } from "#/matches/components/tile_anchor.ts";
 
-export type TableMode = "pending" | "dock" | "gather" | "none" | "phone";
+/** `fill`: the box is the whole table, and the engine picks the opening. */
+export type TableMode = "pending" | "box" | "fill";
 
 export interface TableLayout {
   mode: TableMode;
@@ -17,23 +19,7 @@ export interface TableLayout {
    * device pixel grid (`BoardTable`).
    */
   box: { width: number; height: number } | null;
-  /** The column width in gather mode. */
-  columnWidth: number;
-  /** Where the docked columns start, level with the board's first tile row. */
-  columnTop: number;
 }
-
-/** A margin narrower than this holds no column. */
-const COLUMN_MIN = 212;
-const COLUMN_MAX = 240;
-const TABLE_INSET = 12;
-
-/** A table before it is measured, or before its map is known. */
-export const OPENING_LAYOUT = {
-  box: null,
-  columnWidth: 0,
-  columnTop: TABLE_INSET,
-} as const;
 
 /**
  * The table as measured: its size, and where it starts on the page. Only the
@@ -104,59 +90,73 @@ export function frameLine(ratio: number): number {
   return Math.max(Math.ceil(BOARD_LINE_PX * ratio - 1e-3), 1) / ratio;
 }
 
+/** The furthest a desktop board opens: the engine's own zoom limit. */
+const MAX_OPENING_SCALE = 4;
+/** The largest scale a board opens at with some of its height out of view. */
+const MAX_CROPPED_SCALE = 3;
+/**
+ * How much of the map's height is enough to open on. A board that slides a
+ * few rows is better read large than whole and small.
+ */
+const ENOUGH_HEIGHT = 0.75;
+
+/** The map as it is drawn at `scale`: the row its tallest tiles reach into, and the frame. */
+function drawnSize(map: { width: number; height: number }, scale: number, line: number) {
+  const tile = TILE_PX * scale;
+  return { width: map.width * tile + 2 * line, height: (map.height + 1) * tile + 2 * line };
+}
+
+/**
+ * The scale a desktop board opens at: the largest that shows the map's whole
+ * width and most of its height, from 2x to 4x. Past 3x the whole height must
+ * show too. It rises in steps that draw each map pixel on a whole number of
+ * device pixels, so the art keeps its hard edges.
+ */
+export function openingScale(
+  table: { width: number; height: number },
+  map: { width: number; height: number },
+  pixelRatio: number,
+): number {
+  const line = frameLine(pixelRatio);
+  // The engine rests only on whole device pixels per map pixel: 2x at the
+  // nearest one, halves up, and 4x at the one at or below it.
+  const least = Math.max(Math.round(OPENING_SCALE * pixelRatio), 1);
+  const most = Math.max(Math.floor(MAX_OPENING_SCALE * pixelRatio + 1e-6), 1);
+  for (let step = most; step > least; step -= 1) {
+    const scale = step / pixelRatio;
+    const drawn = drawnSize(map, scale, line);
+    const share = scale <= MAX_CROPPED_SCALE ? ENOUGH_HEIGHT : 1;
+    if (drawn.width <= table.width && drawn.height * share <= table.height) return scale;
+  }
+  return least / pixelRatio;
+}
+
 /**
  * The layout of a measured table: `min(table, map at the opening scale)` per
  * axis, the map with the frame's line on every side, on the device pixel
- * grid, and the mode the spare width picks.
- *
- * `tile` is a tile's side at `scale`, in CSS pixels.
+ * grid.
  */
 export function tableLayout(
   table: TableMeasure,
   map: { width: number; height: number },
-  tile: number,
-  scale: number,
   grid: DeviceGrid,
 ): TableLayout {
-  // The engine draws the board's frame around the map, so it is boxed.
-  const line = frameLine(grid.ratio);
-  const mapWidth = map.width * tile + 2 * line;
-  // The overhang row above the first tile row is drawn, so it is boxed.
-  const mapHeight = (map.height + 1) * tile + 2 * line;
+  const scale = openingScale(table, map, grid.ratio);
+  const drawn = drawnSize(map, scale, frameLine(grid.ratio));
   // A box a fraction of a pixel short of the map would crop it.
-  const width = Math.min(floorToDevice(table.width, grid), ceilToDevice(mapWidth, grid));
-  const height = Math.min(floorToDevice(table.height, grid), ceilToDevice(mapHeight, grid));
-  const spare = table.width - width;
-  const fitsHeight = mapHeight <= table.height;
-  const columnTop = fitsHeight
-    ? Math.round((table.height - height) / 2 + line + tile)
-    : TABLE_INSET;
-  const mode: TableMode =
-    spare / 2 >= COLUMN_MIN ? "dock" : spare >= COLUMN_MIN ? "gather" : "none";
-  return {
-    mode,
-    scale,
-    box: { width, height },
-    columnWidth: Math.min(spare - 40, COLUMN_MAX),
-    columnTop,
-  };
+  const width = Math.min(floorToDevice(table.width, grid), ceilToDevice(drawn.width, grid));
+  const height = Math.min(floorToDevice(table.height, grid), ceilToDevice(drawn.height, grid));
+  return { mode: "box", scale, box: { width, height } };
 }
 
 /**
- * A phone's box: the whole table, trimmed to the device pixel grid. The engine
- * picks the phone's opening, so `scale` is only a guess.
+ * The whole table, trimmed to the device pixel grid. The engine picks the
+ * opening, so `scale` is only a guess.
  */
-export function phoneTableLayout(
-  table: TableMeasure,
-  scale: number,
-  grid: DeviceGrid,
-): TableLayout {
-  const width = floorToDevice(table.width, grid);
-  const height = floorToDevice(table.height, grid);
+export function fillTableLayout(table: TableMeasure, grid: DeviceGrid): TableLayout {
   return {
-    ...OPENING_LAYOUT,
-    mode: "phone",
-    scale,
-    box: { width, height },
+    mode: "fill",
+    scale: OPENING_SCALE,
+    box: { width: floorToDevice(table.width, grid), height: floorToDevice(table.height, grid) },
   };
 }

@@ -17,7 +17,7 @@ export function describeTurnResidue(
   }
 
   const left: string[] = [];
-  const idleUnits = readiness.idleUnits;
+  const idleUnits = readiness.idle.length;
   const freeSites = readiness.freeSites;
   if (idleUnits > 0) {
     left.push(idleUnits === 1 ? "1 unit has not moved" : `${idleUnits} units have not moved`);
