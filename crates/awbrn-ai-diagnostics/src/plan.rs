@@ -476,16 +476,17 @@ mod tests {
     /// come from the result files of the runs, except planner-v9: its runs
     /// were measured as `5f66d922728e7e26`, before `Weights::move2` was
     /// written as a bool. The play is the same. The runs of planner-v8-move
-    /// and planner-v9 had no work threshold, so their plans turn it off.
+    /// and planner-v9 had no work threshold, so their plans turn it off. The
+    /// runs of planner-v9 came before its fog memory.
     #[test]
     fn the_measured_planner_identities_do_not_change() {
-        for (name, identifier, turn_work, expected) in [
-            ("v8-move", "planner-v8-move", Some(0), "1f73cd6c8ac1256e"),
-            ("v9", "planner-v9", Some(0), "fd82040264ce99bd"),
+        for (name, identifier, fog_memory, expected) in [
+            ("v8-move", "planner-v8-move", None, "1f73cd6c8ac1256e"),
+            ("v9", "planner-v9", Some(false), "fd82040264ce99bd"),
         ] {
             let spec: AgentSpec = serde_json::from_value(serde_json::json!({
                 "kind": "planner", "identifier": identifier, "configuration": name,
-                "turn_work": turn_work
+                "turn_work": 0, "fog_memory": fog_memory
             }))
             .unwrap();
             let factory = spec.materialize().unwrap();

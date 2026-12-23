@@ -5,6 +5,7 @@
     "kind": "planner",
     "identifier": "planner-v9",
     "configuration": "v9",
+    "fog_memory": false,
     "turn_work": 0
   },
   "baseline": {

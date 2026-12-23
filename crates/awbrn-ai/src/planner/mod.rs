@@ -52,7 +52,7 @@ use std::sync::Arc;
 use awvm::commander::Domain;
 use awvm::random::{Entropy, Luck, RandomError};
 use awvm::ruleset::WeatherKind;
-use awvm::semantic::{CellIdx, Location, Match, Observation, PlayerIdx, State, UnitId};
+use awvm::semantic::{CellIdx, Location, Match, Observation, PlayerIdx, Settings, State, UnitId};
 use awvm::session::{LegalScope, LegalVisitor, Order, OrderKind, OrderMask, Session, TargetKind};
 use awvm::transition::Command;
 
@@ -139,13 +139,17 @@ pub struct PlannerConfig {
     /// other games keep the stock score.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replay_score: Option<ReplayScore>,
-    /// Whether the agent remembers the enemy in fog ([`crate::fog`]).
+    /// Whether the agent remembers the enemy in fog ([`crate::fog`]), in a
+    /// match of two seats.
     ///
     /// The Hard policy of each own turn, simulated or played, then reads the
     /// threat of enemy positions known in this turn. The planner models
-    /// hidden captures and remembers property owners. A game without fog
-    /// does not change. No profile uses it: a host that builds the agent
-    /// again for each turn keeps the memory for one turn only.
+    /// hidden captures, remembers property owners, keeps its plan when a
+    /// unit goes out of sight as predicted, and gives each enemy a unit out
+    /// of sight ([`FogMemory::add_reserve`]). A game without fog does not
+    /// change, nor does one with more seats, where the memory showed no
+    /// gain. A host that builds the agent again for each turn keeps the
+    /// memory for one turn only.
     #[serde(skip_serializing_if = "is_false")]
     pub fog_memory: bool,
     /// Whether spare capturers go by transport to properties that they cannot
@@ -424,6 +428,7 @@ impl PlannerConfig {
     ///   [`PlannerConfig::march_guard`] and [`PlannerConfig::run`].
     /// - The rollout check of three turns ([`RolloutConfig::THREE_TURNS`]) in
     ///   place of the Hard reply check.
+    /// - The fog memory with two seats ([`PlannerConfig::fog_memory`]).
     /// - The work thresholds [`TURN_WORK_V9`] and [`DUEL_TURN_WORK_V9`].
     ///
     /// Use a node budget of 256. The rollouts do not spend it, and a turn
@@ -439,6 +444,7 @@ impl PlannerConfig {
         march_guard: true,
         run: true,
         rollout: Some(RolloutConfig::THREE_TURNS),
+        fog_memory: true,
         ..Self::V8
     };
 
@@ -456,6 +462,11 @@ impl PlannerConfig {
         self.duel_turn_work
             .filter(|_| state.players.len() <= 2)
             .or(self.turn_work)
+    }
+
+    /// Whether a match with these settings and seats uses the fog memory.
+    const fn remembers(&self, settings: &Settings, seats: usize) -> bool {
+        self.fog_memory && settings.fog && seats <= 2
     }
 
     /// Return a stable fingerprint of all configuration values.
@@ -493,7 +504,9 @@ pub const TURN_WORK_V8_MOVE: u64 = 20_000;
 pub const TURN_WORK_V9: u64 = 8_000;
 
 /// The work threshold of [`PlannerConfig::V9`] in a match of two seats, for
-/// turns near the same time: one decision of the longest turns takes 0.4 ms.
+/// turns near the same time: one decision of the longest turns takes 0.4 ms
+/// without fog. In fog, [`PlannerConfig::fog_memory`] makes a decision about
+/// 14% more work for the host on average.
 pub const DUEL_TURN_WORK_V9: u64 = 16_000;
 
 /// Which generator made a plan.
@@ -811,9 +824,13 @@ impl PlannerAgent {
         }
     }
 
+    fn remembers(&self, state: &State) -> bool {
+        self.config.remembers(&state.settings, state.players.len())
+    }
+
     /// Read one view into the fog memory, when the configuration has one.
     fn remember(&mut self, view: &Observation) {
-        if self.config.fog_memory {
+        if self.config.remembers(&view.settings, view.players.len()) {
             self.memory.update(view);
         }
     }
@@ -822,7 +839,7 @@ impl PlannerAgent {
     ///
     /// The estimate is made again only after the memory changes.
     fn fog_estimate(&mut self, session: &Session) -> Option<Arc<FogEstimate>> {
-        if !self.config.fog_memory || !session.state().settings.fog {
+        if !self.remembers(session.state()) {
             return None;
         }
         let version = self.memory.version();
@@ -859,8 +876,11 @@ impl PlannerAgent {
             .config
             .work_limit(session.state())
             .map(|limit| limit.saturating_sub(self.work_this_turn));
-        let modeled = (self.config.fog_memory && session.state().settings.fog)
-            .then(|| Session::new(self.memory.planning_state(session.state())));
+        let modeled = self.remembers(session.state()).then(|| {
+            let mut state = self.memory.planning_state(session.state());
+            self.memory.add_reserve(&mut state);
+            Session::new(state)
+        });
         let planning = modeled.as_ref().unwrap_or(session);
         let mut planner = TurnPlanner {
             config: &self.config,
@@ -903,7 +923,12 @@ impl PlannerAgent {
         self.plans_this_turn += 1;
         self.stats.plans += 1;
         let line = line?;
-        let positions = line_positions(planning, &line.plays, modeled.is_some())?;
+        let positions = line_positions(
+            planning,
+            &line.plays,
+            modeled.is_some(),
+            self.config.fog_repair,
+        )?;
         match line.generator {
             Generator::Seed => self.stats.chose_seed += 1,
             Generator::Kill => self.stats.chose_kill += 1,
@@ -991,7 +1016,8 @@ impl PlannerAgent {
                 if self.config.baseline.weights.uses_turn_log() {
                     self.fallback.set_turn_log(&self.played);
                 }
-                let modeled = (self.config.fog_memory && session.state().settings.fog)
+                let modeled = self
+                    .remembers(session.state())
                     .then(|| Session::new(self.memory.planning_state(session.state())));
                 return self
                     .fallback
@@ -2425,10 +2451,17 @@ fn shown(state: &State, player: &awvm::semantic::PlayerId) -> State {
 /// The planner scores many lines but keeps only one, so only that line keeps
 /// its positions. The plays use mean luck, as in [`TurnPlanner::line`], so the
 /// replay gets the same positions. Fog models record each position through
-/// the player's view, so modeled facts do not enter the comparison. The other
+/// the player's view, so modeled facts do not enter the comparison. `repaired`
+/// fills in the capture points there as [`PlannerConfig::fog_repair`] does in
+/// the view of each decision. The other
 /// positions hold each enemy health as the player's view will show it, which
 /// has no exact value.
-fn line_positions(root: &Session, plays: &[Play], projected: bool) -> Option<Vec<State>> {
+fn line_positions(
+    root: &Session,
+    plays: &[Play],
+    projected: bool,
+    repaired: bool,
+) -> Option<Vec<State>> {
     let mut session = Session::new(root.state().clone());
     let friendly = session.state().turn.active_player.clone();
     let mut entropy = MeanLuck;
@@ -2437,7 +2470,11 @@ fn line_positions(root: &Session, plays: &[Play], projected: bool) -> Option<Vec
         if projected {
             let view =
                 awvm::semantic::observe(&awvm::semantic::AwbwVisibility, state, &friendly).ok()?;
-            awvm::query::reify(&view).ok()
+            let mut seen = Session::new(awvm::query::reify(&view).ok()?);
+            if repaired {
+                repair_fog_properties(&mut seen);
+            }
+            Some(seen.state().clone())
         } else {
             Some(shown(state, &friendly))
         }
