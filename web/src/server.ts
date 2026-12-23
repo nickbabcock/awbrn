@@ -1,4 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { env } from "cloudflare:workers";
 import { BUILD_ID } from "#/build_id.ts";
 import { MatchDurableObject } from "#/matches/match_durable_object.ts";
 import { AwbwGatewayDurableObject } from "#/awbw/awbw_gateway.ts";
@@ -10,6 +11,7 @@ import { forwardPlayerSocket } from "#/players/player_socket.ts";
 import { deleteExpiredAuthRows } from "#/auth/expired_rows.server.ts";
 import { limitRequestBody } from "#/request_body_limit.ts";
 import { withSecurityHeaders } from "#/security_headers.ts";
+import { crossSiteUpgrade } from "#/sockets/socket_limits.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -50,16 +52,14 @@ const routes = createServerEntry({
       await seedDevRankedSeeks(accounts);
     }
 
-    if (
-      PLAYER_WEBSOCKET_PATTERN.test(request.url) &&
-      request.headers.get("Upgrade") === "websocket"
-    ) {
-      return forwardPlayerSocket(request);
-    }
+    if (request.headers.get("Upgrade") === "websocket") {
+      const refused = crossSiteUpgrade(request, env.AUTH_URL, import.meta.env.DEV);
+      if (refused !== null) return refused;
 
-    const websocketMatch = MATCH_WEBSOCKET_PATTERN.exec(request.url);
-    if (websocketMatch && request.headers.get("Upgrade") === "websocket") {
-      return forwardMatchSocket(request, websocketMatch.pathname.groups.matchId);
+      if (PLAYER_WEBSOCKET_PATTERN.test(request.url)) return forwardPlayerSocket(request);
+
+      const match = MATCH_WEBSOCKET_PATTERN.exec(request.url);
+      if (match) return forwardMatchSocket(request, match.pathname.groups.matchId);
     }
 
     const bounded = await limitRequestBody(request);

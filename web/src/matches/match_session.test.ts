@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { shallow } from "zustand/vanilla/shallow";
 import type { Observation, ObservedEvent } from "#/wasm/awbrn_server.js";
 import type { ReviewArrival } from "./match_protocol.ts";
 import type { MatchArmy } from "./match_armies.ts";
 import { matchConnection } from "./match_websocket.ts";
+import { SEEK_GAP_MS } from "./match_session.ts";
 import { REVIEW_FAILED_WORDS } from "./match_review.ts";
 import {
   board,
@@ -1029,6 +1030,29 @@ describe("answers to seeks", () => {
     run.answer({ index: 1, latestIndex: 2, arrival: { kind: "jump", observation: board() } }, 999);
     expect(run.shown).toEqual([]);
     expect(isReviewBusy(run.session.getState())).toBe(true);
+  });
+});
+
+describe("a drag on a quick link", () => {
+  it("asks no oftener than the page's gap, and keeps the keys busy meanwhile", async () => {
+    const run = harness({ seekGapMs: SEEK_GAP_MS });
+    await connect(run, 6);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      run.session.scrub(1);
+      run.session.scrub(2);
+      run.session.scrub(3);
+      expect(run.seekIds()).toHaveLength(1);
+      expect(isReviewBusy(run.session.getState())).toBe(true);
+
+      vi.advanceTimersByTime(SEEK_GAP_MS);
+      expect(run.sent.filter((message) => message.type === "reviewSeek")).toMatchObject([
+        { index: 1 },
+        { index: 3 },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

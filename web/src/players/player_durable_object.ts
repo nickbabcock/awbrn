@@ -10,6 +10,7 @@ import { requireRateLimit } from "#/rate_limit.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { logFailure } from "#/server_log.ts";
 import { playerDurableObjectName } from "./player_service.ts";
+import { admitSocketMessage, SocketBudgets, type MessageRate } from "#/sockets/socket_limits.ts";
 import {
   checkVapidKeys,
   readVapidKeys,
@@ -58,6 +59,11 @@ const MAX_PUSH_FAILURES = 5;
 const PUSH_RETRY_BASE_MS = 60_000;
 const MAX_PUSH_RETRY_MS = 60 * 60_000;
 
+/** In characters. A tab only ever says whether it is in view. */
+const MAX_MESSAGE_LENGTH = 1024;
+
+const SOCKET_MESSAGE_RATE: MessageRate = { burst: 20, perSecond: 5 };
+
 /**
  * One player's connection to the rest of the site.
  *
@@ -71,6 +77,7 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
   private readonly db: DrizzleSqliteDODatabase;
   /** The build this host runs, which a page has to match to be answered. */
   private buildId = BUILD_ID;
+  private readonly socketBudgets = new SocketBudgets(SOCKET_MESSAGE_RATE);
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -150,6 +157,8 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
       closeStale(ws);
       return;
     }
+    const limits = { maxLength: MAX_MESSAGE_LENGTH, budgets: this.socketBudgets, now: Date.now() };
+    if (!admitSocketMessage(ws, message, limits)) return;
     let parsed: unknown;
     try {
       const text = typeof message === "string" ? message : new TextDecoder().decode(message);

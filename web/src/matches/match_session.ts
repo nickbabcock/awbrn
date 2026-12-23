@@ -43,6 +43,13 @@ import {
  */
 
 /**
+ * The least time between two moments a drag asks for. The host refuses a page
+ * that asks as often as the pointer moves (`REVIEW_RATE`), and ten boards a
+ * second is more than a drag shows.
+ */
+export const SEEK_GAP_MS = 100;
+
+/**
  * The host's answers wait mostly on the trip rather than the work, so a drag
  * keeps a few moments out at once and is shown more of what it crosses. A
  * step, the log and the way back to live go one at a time, so each answer is
@@ -190,11 +197,12 @@ export class MatchSession {
     private readonly engine: SessionEngine,
     private readonly board: MatchBoardKey,
     private readonly match: SessionMatch,
+    seekGapMs = SEEK_GAP_MS,
   ) {
     this.seeks = new LatestSeek<ReviewSeek>(
       (target, id) => this.sendSeek(target, id),
       (isSeeking) => this.dispatch({ type: "seeking", isSeeking }),
-      REVIEW_SEEKS,
+      { ...REVIEW_SEEKS, minGapMs: seekGapMs },
     );
   }
 

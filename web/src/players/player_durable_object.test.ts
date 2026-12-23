@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOCKET_STALE } from "#/build_id.ts";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
+import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
 import { getPlayerStubFrom } from "./player_service.ts";
 import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durable_object.ts";
 
@@ -591,6 +592,57 @@ describe("a page of another build than the site's", () => {
       } finally {
         closeAll(instance);
       }
+    });
+  });
+});
+
+function heldSocket(attachment: unknown = { visible: true, buildId: "dev" }) {
+  const close = vi.fn();
+  const ws = {
+    close,
+    send: vi.fn(),
+    deserializeAttachment: () => attachment,
+    serializeAttachment: (value: unknown) => {
+      attachment = structuredClone(value);
+    },
+  };
+  return { ws: ws as unknown as WebSocket, close, attachment: () => attachment };
+}
+
+describe("a player's sockets", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("closes a socket that sends a message longer than a tab ever says, without reading it", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      const tab = heldSocket();
+      const long = JSON.stringify({ type: "visibility", visible: false, pad: "x".repeat(1024) });
+      await instance.webSocketMessage(tab.ws, long);
+      expect(tab.close).toHaveBeenCalledWith(SOCKET_MESSAGE_TOO_BIG, expect.any(String));
+      expect(tab.attachment()).toEqual({ visible: true, buildId: "dev" });
+
+      // The same report, short, is heard.
+      const short = JSON.stringify({ type: "visibility", visible: false });
+      await instance.webSocketMessage(tab.ws, short);
+      expect(tab.attachment()).toEqual({ visible: false, buildId: "dev" });
+    });
+  });
+
+  it("closes a socket that keeps reporting past twenty at once", async () => {
+    await runInDurableObject(freshPlayer(), async (instance) => {
+      vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+      const tab = heldSocket();
+      const report = (visible: boolean) =>
+        instance.webSocketMessage(tab.ws, JSON.stringify({ type: "visibility", visible }));
+      for (let n = 0; n < 20; n += 1) await report(n % 2 === 0);
+      expect(tab.close).not.toHaveBeenCalled();
+      expect(tab.attachment()).toMatchObject({ visible: false });
+
+      await report(true);
+      expect(tab.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+      // Not heard: the tab is still taken to be out of view.
+      expect(tab.attachment()).toMatchObject({ visible: false });
     });
   });
 });

@@ -22,6 +22,9 @@ import {
   type ReviewStateMessage,
 } from "./match_protocol.ts";
 import { forwardMatchSocket } from "./match_socket.ts";
+import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
+import type { MatchDurableObject } from "./match_durable_object.ts";
+import { SEEK_GAP_MS } from "./match_session.ts";
 import type { MatchSetup } from "./schemas.ts";
 
 function seconds(date: Date): number {
@@ -1205,6 +1208,215 @@ describe("a page of another build than the site's", () => {
       } finally {
         await closeHost(instance);
       }
+    });
+  });
+});
+
+/** A match host with the fog strip played on it. */
+async function withFogMatch(
+  run: (
+    instance: MatchDurableObject,
+    setup: MatchSetup,
+    state: DurableObjectState,
+  ) => Promise<void>,
+) {
+  const { setup, events } = playFogTurn(false);
+  const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+  await runInDurableObject(stub, async (instance: MatchDurableObject, state) => {
+    try {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
+      await run(instance, setup, state);
+    } finally {
+      vi.restoreAllMocks();
+      await closeHost(instance);
+    }
+  });
+}
+
+describe("what one socket may send a match", () => {
+  const OUTLINE = { type: "reviewOutline" };
+  const RUN = { type: "reviewSummaries", first: 1, last: 2 };
+  const moment = (seek: number) => ({ type: "reviewSeek", index: seek % 2 === 0 ? 1 : 4, seek });
+
+  /** Somebody's socket on the match, and how the match answered it. */
+  function reader(instance: MatchDurableObject, slotIndex: number | null, userId: string) {
+    const { ws, sent } = socket(slotIndex, userId);
+    const close = vi.fn();
+    Object.assign(ws, { close });
+    const answers = sent as { type: string; outcome?: string }[];
+    return {
+      close,
+      sent: answers,
+      ask: (message: object | string) =>
+        instance.webSocketMessage(
+          ws,
+          typeof message === "string" ? message : JSON.stringify(message),
+        ),
+      answered: (type: string) => answers.filter((answer) => answer.type === type).length,
+      refused: () =>
+        answers.filter((answer) => answer.type === "reviewFailed" || answer.outcome === "failed")
+          .length,
+    };
+  }
+
+  /** The time the match reads, which only the test moves. */
+  function holdClock() {
+    const clock = { now: 1_000_000 };
+    vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+    return clock;
+  }
+
+  it("closes a socket that sends a message longer than any order, without reading it", async () => {
+    await withFogMatch(async (instance) => {
+      const seat = reader(instance, 0, "user_os");
+      await seat.ask({ ...OUTLINE, pad: "x".repeat(16 * 1024) });
+      expect(seat.close).toHaveBeenCalledWith(SOCKET_MESSAGE_TOO_BIG, expect.any(String));
+      expect(seat.sent).toEqual([]);
+    });
+  });
+
+  it("closes a socket past eighty messages at once, whatever they are", async () => {
+    await withFogMatch(async (instance) => {
+      holdClock();
+      const watcher = reader(instance, null, "watcher");
+      const messages = [OUTLINE, { type: "endTurn" }, "not json"];
+      for (let n = 0; n < 80; n += 1) await watcher.ask(messages[n % 3]!);
+      expect(watcher.sent).toHaveLength(80);
+      expect(watcher.close).not.toHaveBeenCalled();
+
+      await watcher.ask(OUTLINE);
+      expect(watcher.close).toHaveBeenCalledWith(SOCKET_TOO_MANY_MESSAGES, expect.any(String));
+      expect(watcher.sent).toHaveLength(80);
+    });
+  });
+
+  it("never refuses or closes a page dragging the scrubber, a seat and three watchers at once", async () => {
+    await withFogMatch(async (instance) => {
+      const clock = holdClock();
+      const readers = [
+        reader(instance, 0, "user_os"),
+        ...[1, 2, 3].map((n) => reader(instance, null, `watcher-${n}`)),
+      ];
+      // Ten seconds, long enough to run every burst dry.
+      for (let n = 0; n < 10_000 / SEEK_GAP_MS; n += 1) {
+        for (const { ask } of readers) {
+          await ask(moment(n));
+          // The page asks for log lines only as the drag reaches new ones.
+          if (n % 5 === 0) await ask(RUN);
+        }
+        clock.now += SEEK_GAP_MS;
+      }
+      for (const { answered, refused, close } of readers) {
+        expect(answered("reviewState")).toBe(100);
+        expect(refused()).toBe(0);
+        expect(close).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  it("answers one person sixty questions across their sockets, then refuses them", async () => {
+    await withFogMatch(async (instance) => {
+      holdClock();
+      const tabs = [reader(instance, null, "greedy"), reader(instance, null, "greedy")];
+      for (let n = 0; n < 70; n += 1) await tabs[n % 2]!.ask(OUTLINE);
+      expect(tabs.map((tab) => [tab.answered("reviewOutline"), tab.refused()])).toEqual([
+        [30, 5],
+        [30, 5],
+      ]);
+      for (const { close } of tabs) expect(close).not.toHaveBeenCalled();
+
+      // The ten refused took nothing from the ninety that watchers share.
+      const other = reader(instance, null, "other");
+      for (let n = 0; n < 31; n += 1) await other.ask(OUTLINE);
+      expect(other.answered("reviewOutline")).toBe(30);
+    });
+  });
+
+  it("refuses watchers' questions past what they share, and still answers a seat's", async () => {
+    await withFogMatch(async (instance) => {
+      const clock = holdClock();
+      const [first, second, late] = [1, 2, 3].map((n) => reader(instance, null, `watcher-${n}`));
+      const seat = reader(instance, 0, "user_os");
+
+      for (let n = 0; n < 90; n += 1) await [first!, second!][n % 2]!.ask(moment(n));
+      expect(first!.refused() + second!.refused()).toBe(0);
+      // Named by its seek, so the page is not left waiting on it.
+      await late!.ask(moment(99));
+      expect(late!.sent.at(-1)).toMatchObject({ type: "reviewFailed", reason: "failed", seek: 99 });
+
+      // Runs of the log have a smaller budget of their own.
+      for (let n = 0; n < 12; n += 1) await first!.ask(RUN);
+      expect(first!.refused()).toBe(0);
+      await late!.ask(RUN);
+      expect(late!.sent.at(-1)).toMatchObject({ type: "reviewSummaries", outcome: "failed" });
+      expect(late!.close).not.toHaveBeenCalled();
+
+      await seat.ask(moment(7));
+      await seat.ask(RUN);
+      expect(seat.sent).toMatchObject([
+        { type: "reviewState", seek: 7 },
+        { type: "reviewSummaries", outcome: "said" },
+      ]);
+
+      clock.now += 1_000;
+      await late!.ask(moment(8));
+      expect(late!.sent.at(-1)).toMatchObject({ type: "reviewState", seek: 8 });
+    });
+  });
+});
+
+describe("how many watchers a match keeps", () => {
+  const held = (userId: string, openedAt = 1) => ({
+    close: vi.fn(),
+    send: vi.fn(),
+    deserializeAttachment: () => ({ userId, slotIndex: null, openedAt, buildId: "dev" }),
+  });
+
+  /** The match with `open` sockets on it, and what it answers one more of `userId`'s. */
+  async function withSockets(
+    open: ReturnType<typeof held>[],
+    run: (upgrade: (userId: string) => Promise<number>) => Promise<void>,
+  ) {
+    await withFogMatch(async (instance, setup, state) => {
+      // Who may watch is tested apart.
+      instance["mayWatch"] = async () => true;
+      vi.spyOn(state, "getWebSockets").mockImplementation(() => open as unknown as WebSocket[]);
+      await run(async (userId) => {
+        const request = new Request("https://awbrn.test/ws");
+        return (await instance["handleWebSocketUpgrade"](request, userId, setup)).status;
+      });
+    });
+  }
+
+  it("refuses a watcher past a hundred, and never a seat", async () => {
+    const seats = [held("user_os"), held("user_bm")];
+    const open = [...seats, ...Array.from({ length: 100 }, (_, n) => held(`watcher-${n}`))];
+    await withSockets(open, async (upgrade) => {
+      expect(await upgrade("newcomer")).toBe(503);
+      expect(await upgrade("user_bm")).toBe(101);
+      for (const { close } of open) expect(close).not.toHaveBeenCalled();
+
+      open.pop();
+      expect(await upgrade("newcomer")).toBe(101);
+    });
+  });
+
+  it("closes a watcher's oldest of two for a third, even on a full match", async () => {
+    const mine = [held("mine", 1), held("mine", 2)];
+    const open = [...Array.from({ length: 98 }, (_, n) => held(`watcher-${n}`)), ...mine];
+    await withSockets(open, async (upgrade) => {
+      expect(await upgrade("mine")).toBe(101);
+      expect(mine[0]!.close).toHaveBeenCalledWith(MATCH_SOCKET_SUPERSEDED, expect.any(String));
+      for (const ws of open) if (ws !== mine[0]) expect(ws.close).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps two sockets for a watcher", async () => {
+    const mine = held("mine");
+    await withSockets([mine], async (upgrade) => {
+      expect(await upgrade("mine")).toBe(101);
+      expect(mine.close).not.toHaveBeenCalled();
     });
   });
 });
