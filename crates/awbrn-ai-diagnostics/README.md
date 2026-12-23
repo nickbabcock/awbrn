@@ -90,6 +90,27 @@ policy or budget change.
 Use sequential runs for development. Keep the frozen gate and the sealed
 holdout for a release decision.
 
+### Compare a candidate with the Hard profile
+
+Three plans compare a candidate with the profile `ai-hard-v5`, with an agent
+built again in each turn as the host does:
+
+- `candidate-vs-hard-clear.json`: two seats without fog, 14 development maps.
+- `candidate-vs-hard-fog.json`: the same maps in fog.
+- `candidate-vs-hard-multiplayer.json`: maps for five and six seats, no teams.
+
+Copy a plan, and change its candidate, `run_id` and `run_seed`. The candidate
+in the file is the planner of Hard itself, so its differential is zero. Both
+sides have the same work threshold unless the candidate sets `turn_work`. The
+command prints the simulated greedy decisions of each side and the most in one
+turn. Compare those, not the turn times.
+
+With `"multiplayer": true`, the map IDs name files in `assets/maps` with three
+or more factions. The candidate plays seats 0, 2, 4 and the baseline the
+others, and the second game swaps the sides. A game goes to the side that has
+the winner. This measures a planner against rivals of both kinds, not a single
+candidate among baselines.
+
 ### Examine some games of a run again
 
 Copy the plan of a run and add `"pair_indices": [17, 203]` to play pairs 17
@@ -292,7 +313,7 @@ turn. The 56 pairs are the first 56 of longer runs, stopped for time. No run
 had fog or a commander other than Andy.
 
 There is no measure of the cost with more than two seats, where the threshold
-stops far more turns: the SPRT runner seats two agents.
+stops far more turns.
 
 ## Analyze and resume
 

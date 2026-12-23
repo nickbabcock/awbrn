@@ -79,6 +79,22 @@ fn sprt(arguments: &[String]) -> ExitCode {
                 result.candidate_invalid_commands,
                 result.baseline_invalid_commands,
             );
+            let (candidate, baseline) = result.planner_stats();
+            for (side, stats, timing) in [
+                (
+                    "candidate",
+                    candidate,
+                    result.candidate_complete_turn_timing,
+                ),
+                ("baseline", baseline, result.baseline_complete_turn_timing),
+            ] {
+                if let Some(stats) = stats {
+                    println!(
+                        "{side} work: {} decisions in {} turns, most in one turn {}",
+                        stats.work, timing.samples, stats.max_turn_work,
+                    );
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(error) => report_error("sprt", error),

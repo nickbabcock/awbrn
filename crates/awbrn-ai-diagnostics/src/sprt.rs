@@ -48,7 +48,9 @@ use awvm::semantic::{Match, Observation, Outcome, State};
 use awvm::session::Session;
 use serde::{Deserialize, Serialize};
 
-use crate::map_registry::{MapManifest, MapRegistry, RegisteredMap};
+use crate::map_registry::{
+    MapManifest, MapRegistry, MapRegistryError, MultiplayerMap, RegisteredMap,
+};
 use crate::plan::{AgentSpec, PlanError};
 use crate::source::{SourceProvenance, source_provenance};
 use crate::tournament::{
@@ -128,7 +130,15 @@ pub struct SprtPlan {
     pub map_manifest: Option<PathBuf>,
     /// The maps in the pool. Pairs use the maps in turn.
     pub maps: Vec<u32>,
-    /// Set fog for all maps. Without it, each map uses its registry value.
+    /// Play maps for three or more seats, with no teams. The maps are those of
+    /// `assets/maps` with these IDs, not of the registry. The candidate plays
+    /// every second seat, and the baseline the others. The second game swaps
+    /// them, so an equal candidate has a mean differential of zero, also
+    /// with an odd number of seats. A game goes to the side of the winner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiplayer: bool,
+    /// Set fog for all maps. Without it, each map uses its registry
+    /// value, and a multiplayer map has no fog.
     #[serde(default)]
     pub fog: Option<bool>,
     /// Commander assignments by physical seat. Both games keep these seats.
@@ -391,6 +401,25 @@ pub struct SprtResult {
     pub pairs: Vec<SprtPair>,
 }
 
+impl SprtResult {
+    /// The planner counters of the candidate and of the baseline over all
+    /// games. The work of a turn shows whether both had the same limit.
+    pub fn planner_stats(&self) -> (Option<PlannerStats>, Option<PlannerStats>) {
+        let total = |stats: fn(&SprtGame) -> &Option<PlannerStats>| {
+            self.pairs
+                .iter()
+                .flat_map(|pair| &pair.games)
+                .fold(None, |total, game| {
+                    sum(total, stats(game).clone(), |total, stats| total.add(&stats))
+                })
+        };
+        (
+            total(|game| &game.candidate_planner_stats),
+            total(|game| &game.baseline_planner_stats),
+        )
+    }
+}
+
 /// Errors from an SPRT run.
 #[derive(Debug, thiserror::Error)]
 pub enum SprtError {
@@ -513,12 +542,26 @@ pub fn run_sprt(
             "SPRT maps must be distinct".into(),
         ));
     }
+    if plan.multiplayer
+        && (plan.commanders.is_some()
+            || plan.map_manifest.is_some()
+            || plan.agent_seed_protocol != AgentSeedProtocol::SeatSeeded)
+    {
+        return Err(SprtError::Configuration(
+            "a multiplayer SPRT plan needs seat-seeded agents and takes no commanders and no map manifest"
+                .into(),
+        ));
+    }
     let maps = plan
         .maps
         .iter()
         .map(|id| {
+            if plan.multiplayer {
+                return Ok(SprtMap::Multiplayer(MultiplayerMap::load_checked_in(*id)?));
+            }
             registry
                 .get(*id)
+                .map(SprtMap::TwoSeats)
                 .ok_or_else(|| SprtError::Configuration(format!("map {id} is not loaded")))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -535,7 +578,7 @@ pub fn run_sprt(
         let pair_index = selected.map_or(task, |indices| indices[task]);
         play_pair(
             plan,
-            maps[pair_index % maps.len()],
+            &maps[pair_index % maps.len()],
             pair_index,
             candidate,
             baseline,
@@ -604,7 +647,7 @@ pub fn run_sprt(
         source: None,
         map_fingerprints: maps
             .iter()
-            .map(|map| (map.id, map.normalized_fingerprint.clone()))
+            .map(|map| (map.id(), map.fingerprint().to_owned()))
             .collect(),
         candidate: candidate.identity().clone(),
         baseline: baseline.identity().clone(),
@@ -638,6 +681,39 @@ pub fn run_sprt(
         wall_clock_nanos: started.elapsed().as_nanos().try_into().unwrap_or(u64::MAX),
         pairs,
     })
+}
+
+/// The map of a pair.
+enum SprtMap<'a> {
+    TwoSeats(&'a RegisteredMap),
+    Multiplayer(MultiplayerMap),
+}
+
+impl SprtMap<'_> {
+    fn id(&self) -> u32 {
+        match self {
+            Self::TwoSeats(map) => map.id,
+            Self::Multiplayer(map) => map.id,
+        }
+    }
+
+    fn fingerprint(&self) -> &str {
+        match self {
+            Self::TwoSeats(map) => &map.normalized_fingerprint,
+            Self::Multiplayer(map) => &map.fingerprint,
+        }
+    }
+
+    fn state(&self, fog: Option<bool>, seed: u64) -> Result<State, MapRegistryError> {
+        match self {
+            Self::TwoSeats(map) => {
+                let mut state = map.state(seed)?;
+                state.settings.fog = fog.unwrap_or(state.settings.fog);
+                Ok(state)
+            }
+            Self::Multiplayer(map) => map.state(fog.unwrap_or(false), seed),
+        }
+    }
 }
 
 struct PairOutput {
@@ -758,22 +834,19 @@ impl Agent for RebuiltEachTurn<'_> {
 
 fn play_pair(
     plan: &SprtPlan,
-    map: &RegisteredMap,
+    map: &SprtMap<'_>,
     pair_index: usize,
     candidate: &dyn AgentFactory,
     baseline: &dyn AgentFactory,
     limits: Limits,
     trace: Option<&Path>,
 ) -> Result<PairOutput, SprtError> {
-    let match_seed = Rng::mix(plan.run_seed ^ (u64::from(map.id) << 32) ^ pair_index as u64);
+    let match_seed = Rng::mix(plan.run_seed ^ (u64::from(map.id()) << 32) ^ pair_index as u64);
     let mut candidate_turn_nanos = Vec::new();
     let mut baseline_turn_nanos = Vec::new();
     let mut games = Vec::with_capacity(2);
     for seat_order in SeatOrderVariant::ALL {
-        let mut state = map.state(match_seed)?;
-        if let Some(fog) = plan.fog {
-            state.settings.fog = fog;
-        }
+        let mut state = map.state(plan.fog, match_seed)?;
         if let Some(commanders) = plan.commanders {
             let seats = state
                 .players
@@ -791,41 +864,43 @@ fn play_pair(
         }
         let mut session = Session::new(state.clone());
         let mut entropy = Rng::from_seed(BaselineConfig::LOCKED.entropy_seed(match_seed));
-        let candidate_seat = match seat_order {
+        // The first seat of the candidate. It also has every second seat
+        // after that one.
+        let first_seat = match seat_order {
             SeatOrderVariant::AgentFirst => 0,
             SeatOrderVariant::BaselineFirst => 1,
         };
-        let (candidate_seed, baseline_seed) = match_agent_seeds(
-            plan.agent_seed_protocol,
-            match_seed,
-            candidate_seat,
-            1 - candidate_seat,
-        );
-        let (mut candidate_agent, mut baseline_agent) = if plan.rebuild_agent_each_turn {
-            (
-                RebuiltEachTurn::boxed(candidate, candidate_seed),
-                RebuiltEachTurn::boxed(baseline, baseline_seed),
-            )
-        } else {
-            (
-                candidate.create(candidate_seed),
-                baseline.create(baseline_seed),
-            )
-        };
-        let (candidate_seat, mut agents): (usize, [&mut dyn Agent; 2]) = match seat_order {
-            SeatOrderVariant::AgentFirst => (0, [&mut *candidate_agent, &mut *baseline_agent]),
-            SeatOrderVariant::BaselineFirst => (1, [&mut *baseline_agent, &mut *candidate_agent]),
-        };
+        let is_candidate = |seat: usize| seat % 2 == first_seat;
+        let mut agents = (0..state.players.len())
+            .map(|seat| {
+                let (candidate_seed, baseline_seed) =
+                    match_agent_seeds(plan.agent_seed_protocol, match_seed, seat, seat);
+                let (factory, seed) = if is_candidate(seat) {
+                    (candidate, candidate_seed)
+                } else {
+                    (baseline, baseline_seed)
+                };
+                if plan.rebuild_agent_each_turn {
+                    RebuiltEachTurn::boxed(factory, seed)
+                } else {
+                    factory.create(seed)
+                }
+            })
+            .collect::<Vec<Box<dyn Agent + '_>>>();
+        let mut players = agents
+            .iter_mut()
+            .map(|agent| &mut **agent as &mut dyn Agent)
+            .collect::<Vec<_>>();
         let mut game_trace = match trace {
             Some(folder) => Some(crate::sprt_trace::GameTrace::create(
                 folder,
-                map.id,
+                map.id(),
                 pair_index,
                 match seat_order {
                     SeatOrderVariant::AgentFirst => "agent-first",
                     SeatOrderVariant::BaselineFirst => "baseline-first",
                 },
-                candidate_seat,
+                first_seat,
             )?),
             None => None,
         };
@@ -834,36 +909,43 @@ fn play_pair(
             Some(game_trace) => play_observed_fallible(
                 state,
                 &mut session,
-                &mut agents,
+                &mut players,
                 &mut entropy,
                 limits,
                 |state, command| game_trace.observe(state, command).map_err(SprtError::from),
             )?,
-            None => play_measured(state, &mut session, &mut agents, &mut entropy, limits)?,
+            None => play_measured(state, &mut session, &mut players, &mut entropy, limits)?,
         };
-        let baseline_seat = 1 - candidate_seat;
-        let by_seat = |values: &[u64], seat: usize| values.get(seat).copied().unwrap_or(0);
-        let invalid = |seat: usize| {
-            by_seat(&record.refusals_by_seat, seat)
-                + by_seat(&record.preflight_rejections_by_seat, seat)
-                + by_seat(&record.unrealizable_plays_by_seat, seat)
+        let mut invalid = [0, 0];
+        for (seat, turns) in record.complete_turn_times_by_seat.into_iter().enumerate() {
+            let (side, nanos) = if is_candidate(seat) {
+                (0, &mut candidate_turn_nanos)
+            } else {
+                (1, &mut baseline_turn_nanos)
+            };
+            nanos.extend(turns);
+            invalid[side] += record.refusals_by_seat[seat]
+                + record.preflight_rejections_by_seat[seat]
+                + record.unrealizable_plays_by_seat[seat];
+        }
+        let planner_stats = |of_candidate: bool| {
+            agents
+                .iter()
+                .enumerate()
+                .filter(|(seat, _)| is_candidate(*seat) == of_candidate)
+                .fold(None, |total, (_, agent)| {
+                    sum(total, agent.planner_stats(), |total, stats| {
+                        total.add(&stats)
+                    })
+                })
         };
-        let times = |seat: usize| {
-            record
-                .complete_turn_times_by_seat
-                .get(seat)
-                .cloned()
-                .unwrap_or_default()
-        };
-        candidate_turn_nanos.extend(times(candidate_seat));
-        baseline_turn_nanos.extend(times(baseline_seat));
         let final_state = session.state();
-        if invalid(candidate_seat) > 0 || invalid(baseline_seat) > 0 {
+        if invalid != [0, 0] {
             return Err(SprtError::Configuration(
                 "invalid agent commands cannot enter the sequential test".into(),
             ));
         }
-        let points = match candidate_points(final_state, candidate_seat) {
+        let points = match candidate_points(final_state, is_candidate) {
             Some(points) => points,
             None if matches!(final_state.match_state, Match::Active { .. })
                 && record.days > limits.days =>
@@ -891,10 +973,10 @@ fn play_pair(
             outcome_reason: outcome_reason(final_state),
             days: record.days,
             commands: record.commands,
-            candidate_invalid_commands: invalid(candidate_seat),
-            baseline_invalid_commands: invalid(baseline_seat),
-            candidate_planner_stats: candidate_agent.planner_stats(),
-            baseline_planner_stats: baseline_agent.planner_stats(),
+            candidate_invalid_commands: invalid[0],
+            baseline_invalid_commands: invalid[1],
+            candidate_planner_stats: planner_stats(true),
+            baseline_planner_stats: planner_stats(false),
         });
     }
     let games: [SprtGame; 2] = games.try_into().expect("a pair has two games");
@@ -902,7 +984,7 @@ fn play_pair(
     Ok(PairOutput {
         pair: SprtPair {
             pair_index,
-            map_id: map.id,
+            map_id: map.id(),
             match_seed,
             games,
             differential,
@@ -917,17 +999,18 @@ fn play_pair(
 ///
 /// A game that did not finish gives `None`. Only a clean day-limit exit
 /// may be scored as a draw by the caller.
-fn candidate_points(state: &State, candidate_seat: usize) -> Option<f64> {
+fn candidate_points(state: &State, is_candidate: impl Fn(usize) -> bool) -> Option<f64> {
     let Match::Finished { outcome } = &state.match_state else {
         return None;
     };
-    let team = state
-        .players
-        .seats()
-        .find(|(seat, _)| seat.get() == candidate_seat)
-        .map(|(_, player)| &player.team)?;
     match outcome {
-        Outcome::Victory { winners, .. } => Some(if winners.contains(team) { 1.0 } else { 0.0 }),
+        Outcome::Victory { winners, .. } => {
+            let won = state
+                .players
+                .seats()
+                .any(|(seat, player)| is_candidate(seat.get()) && winners.contains(&player.team));
+            Some(if won { 1.0 } else { 0.0 })
+        }
         Outcome::Draw { .. } => Some(0.5),
         Outcome::Cancelled { .. } => None,
     }
@@ -1395,6 +1478,125 @@ mod tests {
             // A snapshot at the start, and one after each end of a turn
             // while the match is active.
             assert!(count("turn") >= 2);
+        }
+    }
+
+    /// Three days on a map for five seats.
+    fn multiplayer_plan() -> SprtPlan {
+        SprtPlan {
+            multiplayer: true,
+            maps: vec![162795],
+            max_pairs: 1,
+            map_manifest: None,
+            agent_seed_protocol: AgentSeedProtocol::SeatSeeded,
+            ..short_plan(None)
+        }
+    }
+
+    /// The candidate plays every second seat, and the other seats in the
+    /// second game. A seat keeps its random stream in both games, so two equal
+    /// agents play the same game twice and their differential is zero.
+    #[test]
+    fn a_multiplayer_pair_swaps_the_seats_of_the_sides() {
+        let registry = MapRegistry::load_checked_in().unwrap();
+        let (candidate, baseline) = (SeedRecordingFactory::new(), SeedRecordingFactory::new());
+        let result = run_sprt(
+            &multiplayer_plan(),
+            &registry,
+            &candidate,
+            &baseline,
+            1,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        let [pair] = &*result.pairs else {
+            panic!("one pair")
+        };
+        let seeds = |seats: [usize; 5]| {
+            seats.map(|seat| BaselineConfig::LOCKED.agent_seed(pair.match_seed, seat))
+        };
+        assert_eq!(*candidate.seeds.lock().unwrap(), seeds([0, 2, 4, 1, 3]));
+        assert_eq!(*baseline.seeds.lock().unwrap(), seeds([1, 3, 0, 2, 4]));
+        let [first, second] = &pair.games;
+        assert_eq!(first.outcome, "victory");
+        assert_eq!(first.commands, second.commands);
+        assert_eq!(first.candidate_points + second.candidate_points, 1.0);
+    }
+
+    /// Greedy seats that capture properties beat seats that only pass, from
+    /// either half of the seats, with the counters of all seats of a side.
+    #[test]
+    fn a_multiplayer_game_goes_to_the_side_of_the_winner() {
+        let registry = MapRegistry::load_checked_in().unwrap();
+        let mut plan = multiplayer_plan();
+        // On this map, no seat starts so far ahead that passing wins.
+        plan.maps = vec![186800];
+        plan.limits.day_limit = 6;
+        let active = SeedRecordingFactory::new();
+        let passing = FixedCountersFactory(active.identity().clone());
+        let run = |candidate: &dyn AgentFactory, baseline: &dyn AgentFactory| {
+            run_sprt(&plan, &registry, candidate, baseline, 1, None, |_, _| {}).unwrap()
+        };
+        let win = run(&active, &passing);
+        assert_eq!(win.statistic.mean, 1.0);
+        assert_eq!(run(&passing, &active).statistic.mean, -1.0);
+        // Three passing seats in each of the two games, with two plans each.
+        let (candidate, baseline) = win.planner_stats();
+        assert_eq!(candidate, None);
+        assert_eq!(baseline.unwrap().plans, 6 * 2);
+    }
+
+    #[test]
+    fn a_multiplayer_plan_rejects_options_for_two_seats() {
+        let registry = MapRegistry::load_checked_in().unwrap();
+        let factory = SeedRecordingFactory::new();
+        let change: [fn(&mut SprtPlan); 4] = [
+            |plan| plan.maps = vec![61748],
+            |plan| plan.map_manifest = Some("maps.json".into()),
+            |plan| plan.commanders = Some([awvm::ruleset::CommanderKind::Andy; 2]),
+            |plan| plan.agent_seed_protocol = AgentSeedProtocol::RoleSeeded,
+        ];
+        for change in change {
+            let mut plan = multiplayer_plan();
+            change(&mut plan);
+            run_sprt(&plan, &registry, &factory, &factory, 1, None, |_, _| {}).unwrap_err();
+        }
+        assert!(factory.seeds.lock().unwrap().is_empty());
+    }
+
+    /// The plans for new candidates compare with the current Hard profile, at
+    /// its node budget and work threshold.
+    #[test]
+    fn the_candidate_plans_compare_with_the_current_hard_profile() {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ai-diagnostics/sprt");
+        for (name, fog, multiplayer) in [
+            ("clear", false, false),
+            ("fog", true, false),
+            ("multiplayer", false, true),
+        ] {
+            let path = directory.join(format!("candidate-vs-hard-{name}.json"));
+            let plan = read_sprt_plan(&path).unwrap();
+            let hard = awbrn_ai::profile::HARD;
+            assert_eq!(
+                plan.baseline,
+                AgentSpec::AiProfile {
+                    profile_id: hard.id.into()
+                }
+            );
+            assert_eq!(plan.limits.node_budget, hard.node_budget().get());
+            assert!(plan.rebuild_agent_each_turn);
+            assert_eq!((plan.fog, plan.multiplayer), (Some(fog), multiplayer));
+            plan.candidate.materialize().unwrap();
+            let registry = plan_registry(&plan, &path).unwrap();
+            for map in &plan.maps {
+                if multiplayer {
+                    assert!(MultiplayerMap::load_checked_in(*map).unwrap().seats.len() >= 5);
+                } else {
+                    registry.get(*map).expect("the map is in the registry");
+                }
+            }
         }
     }
 

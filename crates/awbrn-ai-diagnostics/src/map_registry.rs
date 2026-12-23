@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use awbrn_ai_diagnostic_types::fingerprint_bytes;
 use awbrn_map::{AwbrnMap, AwbwMap};
 use awbrn_types::{AwbwTerrain, Faction, PlayerFaction, UnitExt};
 use awvm::semantic::{Pos, State};
@@ -332,6 +333,49 @@ impl RegisteredMap {
     }
 }
 
+/// A checked-in map for three or more seats.
+///
+/// The registry holds maps for two seats, which it moves to two fixed
+/// factions. This map keeps its own factions, one for each seat, and no seat
+/// has a team.
+#[derive(Clone, Debug)]
+pub struct MultiplayerMap {
+    pub id: u32,
+    /// The factions of the seats, in move order.
+    pub seats: Vec<PlayerFaction>,
+    /// The fingerprint of the source file.
+    pub fingerprint: String,
+    map: AwbrnMap,
+}
+
+impl MultiplayerMap {
+    /// Load `assets/maps/<id>.json`.
+    pub fn load_checked_in(id: u32) -> Result<Self, MapRegistryError> {
+        let source = fs::read(default_source_root().join(format!("{id}.json")))?;
+        let map = AwbwMap::parse_json(&source)
+            .map_err(|error| MapRegistryError::Map(error.to_string()))?;
+        let seats = map.factions();
+        if seats.len() < 3 {
+            return Err(MapRegistryError::Map(format!(
+                "map {id} has {} factions; a multiplayer map needs three or more",
+                seats.len()
+            )));
+        }
+        Ok(Self {
+            id,
+            seats,
+            fingerprint: fingerprint_bytes(&source),
+            map: AwbrnMap::from_map(&map),
+        })
+    }
+
+    /// Build the first day of a match.
+    pub fn state(&self, fog: bool, seed: u64) -> Result<State, MapRegistryError> {
+        awbrn_ai::board::try_state_from_map(self.map.clone(), &self.seats, fog, seed)
+            .map_err(|error| MapRegistryError::Map(error.to_string()))
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !value
 }
@@ -588,13 +632,7 @@ fn fingerprint_input(
 }
 
 fn fingerprint(value: &MapFingerprintInput) -> String {
-    let bytes = serde_json::to_vec(value).expect("map fingerprint input serializes");
-    let mut hash = 0xcbf2_9ce4_8422_2325;
-    for byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x1000_0000_01b3);
-    }
-    format!("{hash:016x}")
+    fingerprint_bytes(&serde_json::to_vec(value).expect("map fingerprint input serializes"))
 }
 
 fn safe_source_name(source: &str) -> bool {

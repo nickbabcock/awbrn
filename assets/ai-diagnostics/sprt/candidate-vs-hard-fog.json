@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "run_id": "candidate-vs-hard-fog",
+  "candidate": { "kind": "planner", "identifier": "planner-v9", "configuration": "v9" },
+  "baseline": { "kind": "ai-profile", "profile_id": "ai-hard-v5" },
+  "map_manifest": "../global-league-pool/manifest.json",
+  "maps": [159501, 77060, 69201, 180298, 126428, 166877, 133665, 172238, 182023, 132144, 160882, 173362, 169069, 169382],
+  "fog": true,
+  "commanders": ["andy", "andy"],
+  "run_seed": 2026122210002,
+  "agent_seed_protocol": "seat-seeded",
+  "rebuild_agent_each_turn": true,
+  "max_pairs": 280,
+  "limits": { "day_limit": 35, "node_budget": 256, "refusal_limit": 64 }
+}
