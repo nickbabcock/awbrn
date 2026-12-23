@@ -512,14 +512,13 @@ const styles = stylex.create({
     lineHeight: 1.35,
     whiteSpace: "nowrap",
   },
-  // Three tiles by two, on the ground beside the target.
+  // Three tiles wide, on the ground beside the target.
   plate: {
     alignItems: "stretch",
     flexDirection: "column",
     justifyContent: "space-between",
     gap: "6px",
     minInlineSize: "calc(var(--tile) * 3 - 4px)",
-    minBlockSize: "calc(var(--tile) * 2 - 4px)",
     paddingBlock: "7px 8px",
     paddingInline: "9px",
     lineHeight: 1,

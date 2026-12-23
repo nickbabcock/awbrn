@@ -27,7 +27,7 @@ import type { BoardMoment } from "#/wasm/awbrn_wasm.js";
 /** How many tiles deep a turn's front is, so the map is never hidden. */
 const TURN_DEPTH = 5;
 /** And of the still one, whose steps hang back from its point. */
-const EDGE_DEPTH = FRONT_LAG + 3;
+const EDGE_DEPTH = FRONT_LAG + 1;
 /** Words stand longer than the front that brings them; they hold nothing up. */
 const WORDS_LAST = 1.6;
 

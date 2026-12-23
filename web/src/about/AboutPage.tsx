@@ -3,7 +3,6 @@ import * as stylex from "@stylexjs/stylex";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
 
-// Independence is said once, in the footer every page ends with.
 export function AboutPage() {
   return (
     <Page width="narrow">
@@ -21,6 +20,9 @@ export function AboutPage() {
             The game runs in a Rust engine compiled to WebAssembly and draws the game&apos;s own
             sprites. Its rules come from AWVM, an executable specification of how Advance Wars
             plays.
+          </Text>
+          <Text>
+            AWBRN is independent and not affiliated with AWBW, Nintendo or Intelligent Systems.
           </Text>
         </SheetBody>
       </Sheet>

@@ -1,5 +1,6 @@
 import { spacingDefaults } from "@astryxdesign/core";
 import { Button } from "#/ui/Button.tsx";
+import { armyGround, SheetArmy } from "#/ui/armyGround.ts";
 import { overlayMotion } from "#/ui/overlayMotion.ts";
 import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -15,6 +16,7 @@ import * as stylex from "@stylexjs/stylex";
 import type { StyleXStyles } from "@stylexjs/stylex";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -370,6 +372,8 @@ function MenuSheet({
     },
     [onDismiss],
   );
+  // The grip stands on the head's color.
+  const army = use(SheetArmy);
 
   return (
     <BottomSheet
@@ -378,7 +382,12 @@ function MenuSheet({
       label={label}
       onOpenChange={handleOpenChange}
       purpose="info"
-      xstyle={[styles.sheet, overlayMotion.sheet, !isOpen && overlayMotion.sheetLeaving]}
+      xstyle={[
+        styles.sheet,
+        army !== null && armyGround.panel(army),
+        overlayMotion.sheet,
+        !isOpen && overlayMotion.sheetLeaving,
+      ]}
       padding={0}
     >
       <MenuKeyboardScope
@@ -389,7 +398,7 @@ function MenuSheet({
             label="Close"
             onClick={onDismiss}
             variant="ghost"
-            xstyle={styles.sheetClose}
+            xstyle={[styles.sheetClose, army !== null && styles.sheetCloseOnArmy]}
           />
         }
         footer={footer}
@@ -812,6 +821,9 @@ const styles = stylex.create({
     blockSize: "44px",
     paddingInline: 0,
     color: awbrnVars.textOnInkStrong,
+  },
+  sheetCloseOnArmy: {
+    color: awbrnVars.ink900,
   },
   sheet: {
     // A sheet takes the whole bottom edge; the stock dialog width cap would

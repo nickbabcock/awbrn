@@ -36,6 +36,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { IconClose } from "#/ui/icons.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { Button } from "#/ui/Button.tsx";
 import { boardMenuLayout } from "#/matches/components/boardMenuLayout.stylex.ts";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
@@ -573,12 +574,14 @@ function OrderRow({
         boardMenuStyles.row,
         spriteScale === 2 && boardMenuStyles.rowSpacious,
         isWide && styles.dockRow,
+        isWide && index === 0 && !needsConfirmation(option) && styles.dockLead,
         // Only a Fire row's forecast needs more than the dock's 52px, so the
         // dock holds one height from the orders to an armed Unload.
         isWide && forecast && styles.dockOrder,
         isWide && forecast && isOverClose && styles.dockOverClose,
         isCompact && styles.dockKeyCompact,
         needsConfirmation(option) && styles.rowDestructive,
+        isWide && needsConfirmation(option) && styles.dockDestructive,
         needsConfirmation(option) && styles.rowSeparated,
         isChosen && styles.rowAimed,
         !isEnabled && boardMenuStyles.rowInert,
@@ -945,7 +948,11 @@ function OrderDock({
       ref={ref}
       role="dialog"
       tabIndex={-1}
-      {...stylex.props(styles.dock, isFloating && styles.dockFloating)}
+      {...stylex.props(
+        styles.dock,
+        isFloating && styles.dockFloating,
+        attacker && armyGround.ground(attacker.factionCode),
+      )}
     >
       {announcement}
       {/* Armed in place, the head names the order. A lone order leaves room
@@ -1187,9 +1194,6 @@ const styles = stylex.create({
     paddingInline: spacingVars["--spacing-3"],
     paddingBlockEnd: `calc(${spacingVars["--spacing-3"]} + env(safe-area-inset-bottom, 0px))`,
     backgroundColor: awbrnVars.ink900,
-    borderBlockStartColor: awbrnVars.ink800,
-    borderBlockStartStyle: "solid",
-    borderBlockStartWidth: borderVars["--border-width"],
     color: colorVars["--color-text-primary"],
     // The dock takes the keyboard without a ring when a finger opened it.
     outline: "none",
@@ -1210,7 +1214,28 @@ const styles = stylex.create({
     minBlockSize: "52px",
     borderRadius: radiusVars["--radius-element"],
     borderBlockStartWidth: 0,
+    backgroundColor: {
+      default: awbrnVars.paperWell,
+      ":focus": awbrnVars.markWash,
+      ":active": awbrnVars.markWash,
+    },
     fontSize: awbrnVars.text17,
+  },
+  // Outlined on the dock's own ground: red words do not read on a lighter one.
+  dockDestructive: {
+    backgroundColor: { default: "transparent", ":focus": awbrnVars.markWash },
+    boxShadow: "inset 0 0 0 2px currentColor",
+  },
+  // The first order offered is the likely one, and the white key.
+  dockLead: {
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.ink900,
+    fontWeight: 850,
+    outline: {
+      default: "none",
+      ":focus-visible": `2px solid ${awbrnVars.ink900}`,
+    },
+    outlineOffset: "-5px",
   },
   // Three keys share a 360px row, so none can spare the caret's slot.
   dockKeyCompact: {

@@ -8,6 +8,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
@@ -113,11 +114,7 @@ export function SeatRoster({
                 </HStack>
                 <b>{viewerName ?? "You"}</b>
                 {/* Signed out, the seat's name is already "You". */}
-                {viewerName !== null ? (
-                  <HStack as="span" xstyle={styles.you}>
-                    YOU
-                  </HStack>
-                ) : null}
+                {viewerName !== null ? <VisuallyHidden>(you)</VisuallyHidden> : null}
                 {/* Turn order is the seat: these move the host through it. */}
                 <HStack as="span" xstyle={styles.move}>
                   <Button
@@ -222,16 +219,5 @@ const styles = stylex.create({
     gap: "8px",
     minInlineSize: 0,
     color: colorVars["--color-text-primary"],
-  },
-  you: {
-    display: "inline-flex",
-    alignItems: "center",
-    blockSize: "18px",
-    paddingInline: "6px",
-    backgroundColor: awbrnVars.markWash,
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.textMicro,
-    fontWeight: 750,
-    letterSpacing: "0.14em",
   },
 });
