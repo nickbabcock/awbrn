@@ -1050,27 +1050,8 @@ fn remove_army(
         .player_index(&player_id(player))
         .ok_or(RecordedAdapterError::UnknownPlayer(player))?;
     let captor = captured.and_then(|position| state.board.get(position)?.owner.player());
-    // The rules start a capture again when its property changes hands, but the
-    // archive's next turn holds the progress another army had made.
-    let captures = state
-        .units
-        .iter()
-        .filter(|unit| unit.owner != seat && Some(unit.owner) != captor)
-        .filter_map(|unit| {
-            let Location::Board { position } = unit.location else {
-                return None;
-            };
-            let tile = state.board.get(position)?;
-            let points = tile.capture_points?;
-            (tile.owner.is_owned_by(seat) && points < CAPTURE_REQUIRED_POINTS)
-                .then_some((position, points))
-        })
-        .collect::<Vec<_>>();
     // The events are derived from the two states, as every action's are.
     remove_holdings(state, seat, captor, captured, &mut Vec::new());
-    for (position, points) in captures {
-        state.board.tile_mut(position).capture_points = Some(points);
-    }
     Ok(())
 }
 

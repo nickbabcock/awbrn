@@ -138,18 +138,18 @@ pub fn remove_holdings(
         }
     }
     for position in properties {
-        let tile = state.board.tile_mut(position);
-        if let Some(before) = tile
-            .capture_points
-            .filter(|points| *points < crate::semantic::CAPTURE_REQUIRED_POINTS)
-        {
-            tile.capture_points = Some(crate::semantic::CAPTURE_REQUIRED_POINTS);
-            events.push(Event::CaptureChanged {
-                position,
-                from: before,
-                to: 20,
-            });
+        // Another army's capture goes on under the new owner. One by the new
+        // owner's own side has nothing left to take.
+        let taken_by_own_side = beneficiary.is_some_and(|heir| {
+            state.units.iter().any(|unit| {
+                board_position(unit) == Some(position)
+                    && state.player(unit.owner).team == state.player(heir).team
+            })
+        });
+        if taken_by_own_side {
+            movement::reset_capture_on_removal(state, position, events);
         }
+        let tile = state.board.tile_mut(position);
         if let Some(replacement) = ruleset::terrain(tile.terrain).elimination_replacement {
             let from = tile.terrain;
             tile.terrain = replacement;

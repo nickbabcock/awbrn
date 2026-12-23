@@ -5,7 +5,7 @@
   "feature": "elimination-v1.resign.cascade",
   "evidence": {
     "confidence": "documentation-only",
-    "note": "Three teams, so the match continues and the full cascade runs. Exercises cargo removal in the same ascending-ID pass as its transport, a capture reset caused by removing the capturer, and a capture reset caused by disposing the captured tile."
+    "note": "Three teams, so the match continues and the full cascade runs. Exercises cargo removal in the same ascending-ID pass as its transport, a capture reset caused by removing the capturer, and a capture by another army that keeps its progress when the property turns neutral."
   },
   "initial_state": {
     "ruleset": { "id": "awbw", "revision": "2026-07-10" },
@@ -166,7 +166,7 @@
             "tiles": [
               [
                 { "terrain": "city", "owner": null, "capture_points": 20 },
-                { "terrain": "city", "owner": null, "capture_points": 20 },
+                { "terrain": "city", "owner": null, "capture_points": 12 },
                 { "terrain": "city", "owner": "blue", "capture_points": 20 }
               ],
               [
@@ -263,7 +263,6 @@
             "reason": "elimination"
           },
           { "type": "tile-owner-changed", "position": [0, 0], "from": "red", "to": null },
-          { "type": "capture-changed", "position": [1, 0], "from": 12, "to": 20 },
           { "type": "tile-owner-changed", "position": [1, 0], "from": "red", "to": null },
           { "type": "turn-selected", "player": "blue", "position": 1 },
           { "type": "phase-changed", "player": "blue", "from": "turn-end", "to": "turn-start" },
