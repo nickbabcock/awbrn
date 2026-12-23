@@ -45,30 +45,6 @@ pub struct SeatShape {
     pub last_income: u64,
 }
 
-impl SeatShape {
-    /// Units held, over the seat's turns.
-    pub fn mean_units(&self) -> f64 {
-        self.mean(self.units_total)
-    }
-
-    /// Army value in funds, over the seat's turns.
-    pub fn mean_value(&self) -> f64 {
-        self.mean(self.value_total)
-    }
-
-    /// Income each day in funds, over the seat's turns.
-    pub fn mean_income(&self) -> f64 {
-        self.mean(self.income_total)
-    }
-
-    fn mean(&self, sum: f64) -> f64 {
-        if self.turns == 0 {
-            return 0.0;
-        }
-        sum / f64::from(self.turns)
-    }
-}
-
 /// What one game looked like, seat by seat.
 #[derive(Clone, Debug, Default)]
 pub struct Shape {

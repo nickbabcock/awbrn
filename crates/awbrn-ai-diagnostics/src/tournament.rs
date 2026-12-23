@@ -6,10 +6,9 @@ use std::io::{BufReader, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use awbrn_ai::EvalWeights;
 use awbrn_ai::FNV1A_OFFSET_BASIS;
-use awbrn_ai::agent::{Agent, NodeBudget, SearchStats};
-use awbrn_ai::agents::{SearchAgent, SearchAllocator, StrategicAgent, Weights};
+use awbrn_ai::agent::{Agent, NodeBudget};
+use awbrn_ai::agents::StrategicAgent;
 use awbrn_ai::baseline::BaselineConfig;
 use awbrn_ai::harness::{Limits, RefusalTrace, next_command_fingerprint, play_observed_fallible};
 use awbrn_ai::planner::{PlannerAgent, PlannerConfig, PlannerStats};
@@ -29,9 +28,7 @@ use crate::events::{
     read_event_log, row_for_state, verify_expected_fingerprints, write_derived_outputs,
     write_event_tables,
 };
-use crate::manifest::{
-    ManifestError, read_manifest, resolve_event_log_path, write_or_validate_manifest,
-};
+use crate::manifest::{ManifestError, resolve_event_log_path, write_or_validate_manifest};
 use crate::map_registry::{MapRegistry, RegisteredMap};
 
 /// A factory for one named agent configuration.
@@ -150,109 +147,6 @@ impl AgentFactory for PlannerFactory {
     }
 }
 
-/// A factory for a versioned reply-search candidate.
-#[derive(Clone, Debug)]
-pub struct SearchFactory {
-    identity: AgentIdentity,
-    weights: Weights,
-    eval_weights: EvalWeights,
-    node_budget: NodeBudget,
-    allocator: SearchAllocator,
-}
-
-/// The executable identity for the reply-search implementation.
-pub const SEARCH_EXECUTABLE_FINGERPRINT: &str = "awbrn-ai-search-v1";
-
-impl SearchFactory {
-    /// Create a factory from the search configuration it will run.
-    ///
-    /// The configuration fingerprint uses the identifier, weights, evaluator
-    /// weights, and node budget. It does not include the allocator.
-    pub fn new(
-        identifier: &str,
-        weights: Weights,
-        eval_weights: EvalWeights,
-        node_budget: NodeBudget,
-    ) -> Self {
-        Self::from_identity(
-            identifier,
-            weights,
-            eval_weights,
-            node_budget,
-            SearchAllocator::SequentialQuota,
-            Self::configuration_fingerprint(identifier, weights, eval_weights, node_budget),
-        )
-    }
-
-    /// Create a search factory with an explicit allocator.
-    ///
-    /// The allocator is not part of the configuration fingerprint.
-    pub fn new_with_allocator(
-        identifier: &str,
-        weights: Weights,
-        eval_weights: EvalWeights,
-        node_budget: NodeBudget,
-        allocator: SearchAllocator,
-    ) -> Self {
-        Self::from_identity(
-            identifier,
-            weights,
-            eval_weights,
-            node_budget,
-            allocator,
-            Self::configuration_fingerprint(identifier, weights, eval_weights, node_budget),
-        )
-    }
-
-    fn configuration_fingerprint(
-        identifier: &str,
-        weights: Weights,
-        eval_weights: EvalWeights,
-        node_budget: NodeBudget,
-    ) -> String {
-        let bytes = serde_json::to_vec(&(identifier, weights, eval_weights, node_budget))
-            .expect("search configuration serializes");
-        fingerprint_bytes(&bytes)
-    }
-
-    fn from_identity(
-        identifier: &str,
-        weights: Weights,
-        eval_weights: EvalWeights,
-        node_budget: NodeBudget,
-        allocator: SearchAllocator,
-        fingerprint: String,
-    ) -> Self {
-        Self {
-            identity: AgentIdentity {
-                identifier: identifier.to_owned(),
-                configuration_fingerprint: fingerprint,
-                executable_fingerprint: SEARCH_EXECUTABLE_FINGERPRINT.into(),
-            },
-            weights,
-            eval_weights,
-            node_budget,
-            allocator,
-        }
-    }
-}
-
-impl AgentFactory for SearchFactory {
-    fn identity(&self) -> &AgentIdentity {
-        &self.identity
-    }
-
-    fn create(&self, seed: u64) -> Box<dyn Agent> {
-        Box::new(
-            SearchAgent::from_seed(seed)
-                .with_weights(self.weights)
-                .with_evaluator_weights(self.eval_weights)
-                .with_node_budget(self.node_budget)
-                .with_allocator(self.allocator),
-        )
-    }
-}
-
 /// Summary of one persisted paired tournament.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TournamentSummary {
@@ -366,24 +260,12 @@ pub struct MatchPerformance {
     #[serde(default)]
     pub baseline_unrealizable_plays: u64,
     pub outcome: String,
-    /// Search counters for the candidate, when it is a search agent.
-    #[serde(default)]
-    pub candidate_search_stats: Option<SearchStats>,
-    /// Search counters for the baseline, when it is a search agent.
-    #[serde(default)]
-    pub baseline_search_stats: Option<SearchStats>,
     /// Candidate planner counters for this match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_planner_stats: Option<PlannerStats>,
     /// Baseline planner counters for this match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_planner_stats: Option<PlannerStats>,
-    /// Candidate search decision times in nanoseconds.
-    #[serde(default)]
-    pub candidate_decision_times_nanos: Vec<u64>,
-    /// Baseline search decision times in nanoseconds.
-    #[serde(default)]
-    pub baseline_decision_times_nanos: Vec<u64>,
     /// Reducer refusals with optional agent traces.
     #[serde(default)]
     pub refusal_traces: Vec<RefusalTrace>,
@@ -420,41 +302,6 @@ pub(crate) fn latest_match_records(records: &[MatchPerformance]) -> Vec<&MatchPe
         }
     }
     latest.into_values().collect()
-}
-
-/// Version of the derived search coverage artifact.
-pub const SEARCH_COVERAGE_SCHEMA_VERSION: u16 = 2;
-
-/// A search coverage row for one completed match attempt.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SearchCoverageMatch {
-    /// Stable match identity.
-    pub match_id: String,
-    /// Registered map identity.
-    pub map_id: u32,
-    /// Seat order used by the match.
-    pub seat_order: SeatOrderVariant,
-    /// Event-log attempt number.
-    pub attempt: u32,
-    /// Candidate search counters.
-    pub candidate: Option<SearchStats>,
-    /// Baseline search counters.
-    pub baseline: Option<SearchStats>,
-}
-
-/// Machine-readable search coverage derived from match performance rows.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SearchCoverageArtifact {
-    /// Artifact schema version.
-    pub schema_version: u16,
-    /// Source manifest configuration identity.
-    pub configuration_fingerprint: String,
-    /// Active match rows in stable order.
-    pub matches: Vec<SearchCoverageMatch>,
-    /// Aggregate candidate counters.
-    pub candidate: SearchStats,
-    /// Aggregate baseline counters.
-    pub baseline: SearchStats,
 }
 
 /// Errors from map validation, match execution, or diagnostic persistence.
@@ -620,7 +467,6 @@ pub fn run_paired_tournament_with_jobs(
         output.join("performance.json"),
         serde_json::to_vec_pretty(&performance)?,
     )?;
-    write_search_coverage(&output, manifest, &performance)?;
     Ok(TournamentSummary {
         output,
         matches: observations.len(),
@@ -631,59 +477,6 @@ pub fn run_paired_tournament_with_jobs(
         reduction,
         performance,
     })
-}
-
-fn write_search_coverage(
-    output: &Path,
-    manifest: &RunManifest,
-    performance: &TournamentPerformance,
-) -> Result<(), TournamentError> {
-    let latest = latest_match_records(&performance.match_records);
-    let mut candidate = SearchStats::default();
-    let mut baseline = SearchStats::default();
-    let matches = latest
-        .into_iter()
-        .map(|record| {
-            if let Some(stats) = &record.candidate_search_stats {
-                candidate.add(stats.clone());
-            }
-            if let Some(stats) = &record.baseline_search_stats {
-                baseline.add(stats.clone());
-            }
-            SearchCoverageMatch {
-                match_id: record.match_id.clone(),
-                map_id: record.map_id,
-                seat_order: record.seat_order,
-                attempt: record.attempt,
-                candidate: record.candidate_search_stats.clone(),
-                baseline: record.baseline_search_stats.clone(),
-            }
-        })
-        .collect();
-    let artifact = SearchCoverageArtifact {
-        schema_version: SEARCH_COVERAGE_SCHEMA_VERSION,
-        configuration_fingerprint: manifest.configuration_fingerprint.clone(),
-        matches,
-        candidate,
-        baseline,
-    };
-    fs::write(
-        output.join("search-coverage.json"),
-        serde_json::to_vec_pretty(&artifact)?,
-    )?;
-    Ok(())
-}
-
-/// Load a manifest and its fixed map suite, then run the paired tournament.
-pub fn run_manifest(
-    manifest_path: impl AsRef<Path>,
-    output: impl AsRef<Path>,
-    candidate: &dyn AgentFactory,
-    baseline: &dyn AgentFactory,
-) -> Result<TournamentSummary, TournamentError> {
-    let manifest = read_manifest(manifest_path)?;
-    let registry = crate::map_registry::MapRegistry::load_checked_in()?;
-    run_paired_tournament(&manifest, &registry, candidate, baseline, output)
 }
 
 fn validate_agents(
@@ -921,11 +714,6 @@ fn run_match(
     // the authority for every derived output. Stop the run instead of turning
     // an I/O failure into a match-level result the caller can discard.
     let record = result?;
-    let candidate_search_stats = candidate.search_stats();
-    let baseline_search_stats = baseline.search_stats();
-    let candidate_decision_times_nanos =
-        candidate.search_decision_times_nanos().unwrap_or_default();
-    let baseline_decision_times_nanos = baseline.search_decision_times_nanos().unwrap_or_default();
     let (candidate_seat, baseline_seat) = match seat_order {
         SeatOrderVariant::AgentFirst => (0, 1),
         SeatOrderVariant::BaselineFirst => (1, 0),
@@ -1006,12 +794,8 @@ fn run_match(
         candidate_unrealizable_plays,
         baseline_unrealizable_plays,
         outcome: outcome_name(record.outcome.as_ref()).into(),
-        candidate_search_stats,
-        baseline_search_stats,
         candidate_planner_stats: candidate.planner_stats(),
         baseline_planner_stats: baseline.planner_stats(),
-        candidate_decision_times_nanos,
-        baseline_decision_times_nanos,
         refusal_traces: record.refusal_traces,
     })
 }
@@ -1230,73 +1014,8 @@ fn match_id(pair: &PairKey, seat_order: SeatOrderVariant) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use awvm::semantic::{AwbwVisibility, observe};
+
     use std::sync::atomic::{AtomicU64, Ordering};
-
-    #[test]
-    fn search_factory_budget_controls_agent_execution() {
-        let factory = SearchFactory::new(
-            "budget-test",
-            BaselineConfig::PRODUCTION.weights,
-            EvalWeights::STANDARD,
-            NodeBudget::ONE,
-        );
-        let state = awbrn_ai::board::arena(false, 7);
-        let view = observe(&AwbwVisibility, &state, &state.turn.active_player)
-            .expect("the active player observes the arena");
-        let mut agent = factory.create(29);
-
-        agent.act(&view, NodeBudget::SIXTEEN);
-
-        let stats = agent
-            .search_stats()
-            .expect("the factory creates a search agent");
-        assert_eq!(stats.nodes_evaluated, u64::from(NodeBudget::ONE.get()));
-    }
-
-    #[test]
-    fn allocator_does_not_change_configuration_fingerprint() {
-        let default_allocator = SearchFactory::new(
-            "search-sweep",
-            BaselineConfig::PRODUCTION.weights,
-            EvalWeights::STANDARD,
-            NodeBudget::FOUR,
-        );
-        let sequential_quota = SearchFactory::new_with_allocator(
-            "search-sweep",
-            BaselineConfig::PRODUCTION.weights,
-            EvalWeights::STANDARD,
-            NodeBudget::FOUR,
-            SearchAllocator::SequentialQuota,
-        );
-        let round_robin = SearchFactory::new_with_allocator(
-            "search-sweep",
-            BaselineConfig::PRODUCTION.weights,
-            EvalWeights::STANDARD,
-            NodeBudget::FOUR,
-            SearchAllocator::RoundRobin,
-        );
-        assert_eq!(
-            default_allocator.identity().configuration_fingerprint,
-            sequential_quota.identity().configuration_fingerprint,
-        );
-        assert_eq!(
-            sequential_quota.identity().configuration_fingerprint,
-            round_robin.identity().configuration_fingerprint
-        );
-
-        let larger_budget = SearchFactory::new_with_allocator(
-            "search-sweep",
-            BaselineConfig::PRODUCTION.weights,
-            EvalWeights::STANDARD,
-            NodeBudget::SIXTEEN,
-            SearchAllocator::SequentialQuota,
-        );
-        assert_ne!(
-            sequential_quota.identity().configuration_fingerprint,
-            larger_budget.identity().configuration_fingerprint
-        );
-    }
 
     #[test]
     fn performance_uses_latest_attempt_and_keeps_audit_rows() {
@@ -1325,12 +1044,8 @@ mod tests {
             candidate_unrealizable_plays: 0,
             baseline_unrealizable_plays: 0,
             outcome: "incomplete".into(),
-            candidate_search_stats: None,
-            baseline_search_stats: None,
             candidate_planner_stats: None,
             baseline_planner_stats: None,
-            candidate_decision_times_nanos: Vec::new(),
-            baseline_decision_times_nanos: Vec::new(),
             refusal_traces: Vec::new(),
         };
         let retry = MatchPerformance {
@@ -1358,12 +1073,8 @@ mod tests {
             candidate_unrealizable_plays: 1,
             baseline_unrealizable_plays: 1,
             outcome: "victory".into(),
-            candidate_search_stats: None,
-            baseline_search_stats: None,
             candidate_planner_stats: None,
             baseline_planner_stats: None,
-            candidate_decision_times_nanos: Vec::new(),
-            baseline_decision_times_nanos: Vec::new(),
             refusal_traces: Vec::new(),
         };
         let other = MatchPerformance {
@@ -1391,12 +1102,8 @@ mod tests {
             candidate_unrealizable_plays: 0,
             baseline_unrealizable_plays: 0,
             outcome: "draw".into(),
-            candidate_search_stats: None,
-            baseline_search_stats: None,
             candidate_planner_stats: None,
             baseline_planner_stats: None,
-            candidate_decision_times_nanos: Vec::new(),
-            baseline_decision_times_nanos: Vec::new(),
             refusal_traces: Vec::new(),
         };
 

@@ -67,10 +67,11 @@ fn state_from_map(map: AwbrnMap, seats: &[PlayerFaction; 2], fog: bool, seed: u6
     try_state_from_map(map, seats, fog, seed).expect("the board setup is valid")
 }
 
-/// Build a deterministic two-seat state from a normalized map.
+/// Build a deterministic state with no teams, with a seat for each faction of
+/// `seats`.
 pub fn try_state_from_map(
     map: AwbrnMap,
-    seats: &[PlayerFaction; 2],
+    seats: &[PlayerFaction],
     fog: bool,
     seed: u64,
 ) -> Result<State, awbrn_game::SetupError> {
@@ -80,13 +81,12 @@ pub fn try_state_from_map(
             .iter()
             .map(|faction| PlayerSetup {
                 faction: *faction,
-                // Free for all. Two seats on no team is two teams, which is
-                // what makes one seat's victory the other's loss.
+                // Free for all. Seats on no team are each their own team,
+                // which is what makes one seat's victory the others' loss.
                 team: None,
                 starting_funds: STARTING_FUNDS,
-                // The same commander on both sides. A commander difference is
-                // a term the arena is not yet measuring, and the probe that
-                // measures it comes later.
+                // The same commander in every seat. A commander difference is
+                // a term the arena does not measure.
                 co: Co::Andy,
             })
             .collect(),

@@ -6,7 +6,8 @@
 //! order:
 //!
 //! - `{"game": ...}`: the map, the pair, the seat order and the seat of the
-//!   candidate.
+//!   candidate, which in a multiplayer game also has every second seat after
+//!   it.
 //! - `{"terrain": ...}`: the terrain of the board at the start, row by row.
 //!   The trace does not record later changes of a tile that is not a
 //!   property (a destroyed pipe seam, a used missile silo), so it is not a

@@ -4,14 +4,13 @@
 //! with a recorded winner. Exclude timeouts, draws, and incomplete playback.
 //! Keep every position from a game in the same validation fold.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use awbrn_ai::eval::{EvalTerms, EvalWeights, Evaluator};
-use awbrn_ai::planner::PlannerConfig;
 use awbrn_ai_diagnostic_types::{PairKey, SeatOrderVariant, fingerprint_bytes};
 use awbrn_ai_diagnostics::feature_analysis::{
     FEATURE_ANALYSIS_SCHEMA_VERSION, FeatureMode, FeatureRow, observable_features,
@@ -64,155 +63,8 @@ fn main() -> Result<()> {
         ["extract", division, maps, output] => {
             extract(Path::new(division), Path::new(maps), Path::new(output))
         }
-        ["puzzles", model, output] => planner_puzzles(Path::new(model), Path::new(output)),
-        ["power-probe", model, output] => power_probe(Path::new(model), Path::new(output)),
-        _ => bail!(
-            "usage: awbw_evaluator extract <division> <maps> <output> | puzzles <model> <output> | power-probe <model> <output>"
-        ),
+        _ => bail!("usage: awbw_evaluator extract <division> <maps> <output>"),
     }
-}
-
-fn power_probe(model: &Path, output: &Path) -> Result<()> {
-    use awvm::semantic::UnitAction;
-    let bytes = fs::read(model)?;
-    let model: awbrn_ai_diagnostics::replay_planner::ReplayPlannerModel =
-        serde_json::from_slice(&bytes)?;
-    model.validate().map_err(anyhow::Error::msg)?;
-    let mut state = awbrn_ai::puzzles::suite()
-        .into_iter()
-        .find(|p| p.name == "focus-fire")
-        .context("no focus-fire fixture")?
-        .state;
-    let seat = state
-        .players
-        .seat(&state.turn.active_player)
-        .context("missing player")?;
-    let cost = awvm::commander::power_activation_cost(
-        awvm::ruleset::CommanderKind::Eagle,
-        awvm::commander::PowerLevel::Scop,
-        0,
-    )?
-    .context("no Eagle super power")?;
-    state.player_mut(seat).commanders[0] = awvm::semantic::Commander {
-        id: awvm::ruleset::CommanderKind::Eagle,
-        active: true,
-        power_charge: cost,
-        power_uses: 0,
-    };
-    for unit in state.units.iter_mut().filter(|unit| unit.owner == seat) {
-        unit.action = UnitAction::Spent;
-    }
-    let mut ready = Session::new(state.clone());
-    let mut uncharged = state;
-    uncharged.player_mut(seat).commanders[0].power_charge = 0;
-    let mut uncharged = Session::new(uncharged);
-    let command = awvm::transition::Command::ActivatePower {
-        player: ready.state().turn.active_player.clone(),
-        level: awvm::commander::PowerLevel::Scop,
-    };
-    let count_attackers = |session: &Session| {
-        let mut orders = Vec::new();
-        session.legal().orders(&mut orders);
-        orders
-            .into_iter()
-            .filter(|order| matches!(order.kind(), awvm::session::OrderKind::Attack(_)))
-            .filter_map(|order| session.unit_of(order))
-            .collect::<BTreeSet<_>>()
-            .len()
-    };
-    let before = serde_json::json!({
-        "current":Evaluator::new(PlannerConfig::V5.eval_weights).value_in(&ready,seat),
-        "candidate":model.value_in(&ready,seat),"legal_attackers":count_attackers(&ready),
-    });
-    let zero_score = model.value_in(&uncharged, seat);
-    let zero_current = Evaluator::new(PlannerConfig::V5.eval_weights).value_in(&uncharged, seat);
-    let zero_legal = uncharged
-        .apply_command(
-            command.clone(),
-            &mut awbrn_ai::rng::Rng::from_seed(11),
-            &mut (),
-        )
-        .is_ok();
-    let zero = serde_json::json!({
-        "current":zero_current,
-        "candidate":zero_score,"power_legal":zero_legal,
-    });
-    let mut cop = Session::new(ready.state().clone());
-    let activation = cop.resolve(&awvm::transition::Command::ActivatePower {
-        player: cop.state().turn.active_player.clone(),
-        level: awvm::commander::PowerLevel::Cop,
-    })?;
-    cop.apply(activation, &mut awbrn_ai::rng::Rng::from_seed(11), &mut ())?;
-    let cop_after = serde_json::json!({
-        "legal_attackers":count_attackers(&cop),
-        "ready_units":cop.state().units.iter().filter(|unit| unit.owner == seat && unit.action == UnitAction::Ready).count(),
-    });
-    let activation = ready.resolve(&command)?;
-    ready.apply(activation, &mut awbrn_ai::rng::Rng::from_seed(11), &mut ())?;
-    let after = serde_json::json!({
-        "current":Evaluator::new(PlannerConfig::V5.eval_weights).value_in(&ready,seat),
-        "candidate":model.value_in(&ready,seat),"legal_attackers":count_attackers(&ready),
-        "ready_units":ready.state().units.iter().filter(|unit| unit.owner == seat && unit.action == UnitAction::Ready).count(),
-    });
-    write_json(
-        output.to_path_buf(),
-        &serde_json::json!({
-            "model_fingerprint":fingerprint_bytes(&bytes),"fixture":"focus-fire with Eagle and spent units",
-            "super_power_cost":cost,"uncharged":zero,"charged":before,"activated":after,
-            "cop_activated":cop_after,
-        }),
-    )
-}
-
-fn planner_puzzles(model: &Path, output: &Path) -> Result<()> {
-    let bytes = fs::read(model)?;
-    write_json(output.to_path_buf(), &planner_puzzle_report(&bytes)?)
-}
-
-fn planner_puzzle_report(bytes: &[u8]) -> Result<serde_json::Value> {
-    use awbrn_ai_diagnostics::tournament::AgentFactory;
-    let candidate = awbrn_ai_diagnostics::replay_planner::ReplayPlannerFactory::new(
-        "replay-planner",
-        serde_json::from_slice(bytes)?,
-        fingerprint_bytes(bytes),
-    )
-    .map_err(anyhow::Error::msg)?;
-    let mut outcomes = Vec::new();
-    let mut outcomes_32 = Vec::new();
-    let solve_32 = |puzzle: &awbrn_ai::puzzles::Puzzle,
-                    agent: &mut dyn awbrn_ai::agent::Agent|
-     -> Result<serde_json::Value> {
-        agent.start_match();
-        let result = awbrn_ai::harness::run_agent_turn_unmeasured(
-            puzzle.state.clone(),
-            agent,
-            &mut awbrn_ai::rng::Rng::from_seed(11),
-            awbrn_ai::agent::NodeBudget::THIRTY_TWO,
-        )?;
-        let check = (puzzle.check)(&awbrn_ai::puzzles::PuzzleTurn {
-            start: &puzzle.state,
-            result: &result,
-        });
-        Ok(
-            serde_json::json!({"passed":check.is_ok(),"detail":check.err().unwrap_or_default(),"commands":result.commands.len()}),
-        )
-    };
-    for puzzle in awbrn_ai::puzzles::suite() {
-        let mut baseline = awbrn_ai::planner::PlannerAgent::with_config(7, PlannerConfig::V5);
-        let mut candidate_agent = candidate.create(7);
-        outcomes_32.push(serde_json::json!({"name":puzzle.name,
-            "baseline":solve_32(&puzzle, &mut baseline)?,
-            "candidate":solve_32(&puzzle, &mut *candidate_agent)?}));
-        let baseline = awbrn_ai::puzzles::solve(&puzzle, &mut baseline, 11);
-        let candidate = awbrn_ai::puzzles::solve(&puzzle, &mut *candidate_agent, 11);
-        outcomes.push(serde_json::json!({"name":puzzle.name,
-            "baseline":{"passed":baseline.passed,"detail":baseline.detail,"commands":baseline.commands},
-            "candidate":{"passed":candidate.passed,"detail":candidate.detail,"commands":candidate.commands}}));
-    }
-    Ok(serde_json::json!({
-        "model_fingerprint":fingerprint_bytes(bytes), "agent_seed":7,"entropy_seed":11,
-        "node_budget":4,"outcomes":outcomes,"outcomes_with_node_budget_32":outcomes_32,
-    }))
 }
 
 fn extract(division: &Path, maps: &Path, output: &Path) -> Result<()> {
@@ -385,7 +237,7 @@ fn game_rows(
                 terms: breakdown.terms,
                 unit_count_delta: breakdown.context.friendly_raw.fielded_unit_count
                     - breakdown.context.hostile_raw.fielded_unit_count,
-                extra: awbrn_ai_diagnostics::replay_planner::replay_extra_features(&session, seat),
+                extra: awbrn_ai_diagnostics::replay_features::replay_extra_features(&session, seat),
             });
             features.push(FeatureRow {
                 schema_version: FEATURE_ANALYSIS_SCHEMA_VERSION,
@@ -461,31 +313,4 @@ fn is_join_setup(action: &Action, next: Option<&Action>) -> bool {
 fn write_json(path: PathBuf, value: &impl Serialize) -> Result<()> {
     fs::write(path, serde_json::to_vec_pretty(value)?)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn eagle_probe_checks_activation_and_restored_attackers() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("power-probe.json");
-        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/ai-diagnostics/human-evaluator/refit-positive-003-model.json");
-        power_probe(&model, &output).unwrap();
-        let result: serde_json::Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
-        assert_eq!(result["uncharged"]["power_legal"], false);
-        assert_eq!(result["charged"]["legal_attackers"], 0);
-        assert_eq!(result["cop_activated"]["legal_attackers"], 0);
-        assert_eq!(result["cop_activated"]["ready_units"], 0);
-        assert_eq!(result["activated"]["legal_attackers"], 3);
-        assert_eq!(result["activated"]["ready_units"], 3);
-        assert_eq!(result["uncharged"]["current"], result["charged"]["current"]);
-        assert_eq!(result["charged"]["current"], result["activated"]["current"]);
-        assert!(
-            result["charged"]["candidate"].as_f64().unwrap()
-                > result["uncharged"]["candidate"].as_f64().unwrap()
-        );
-    }
 }

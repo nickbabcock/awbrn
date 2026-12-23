@@ -7,22 +7,23 @@
 //! person. Better turns were available in each position.
 //!
 //! The test plays the turn of each seated profile and then one reply by the
-//! fixed `planner-v3`. Both turns use the middle of each luck range. The
+//! fixed planner [`REPLY`]. Both turns use the middle of each luck range. The
 //! test measures the change in army value of the AI seat over the two turns:
 //! the value of our units less the value of the enemy units, in funds, as the
 //! mean over three agent seeds. A turn passes a position when the change
 //! reaches its threshold.
 //!
-//! Each threshold is between the result of the `planner-v3` turn and the
+//! Each threshold is between the result of the [`REPLY`] turn and the
 //! tenth best turn that one changed order and the Hard policy can make. The
 //! reply is a stronger opponent than the reply model of the planner, so a
 //! turn cannot pass only because it exploits that model. Do not lower a
 //! threshold to make a profile pass.
 
 use awbrn_ai::agent::{Agent, NodeBudget};
+use awbrn_ai::eval::EvalWeights;
 use awbrn_ai::harness::run_agent_turn_unmeasured;
-use awbrn_ai::planner::{PlannerAgent, PlannerConfig};
-use awbrn_ai::profile::{AiProfile, CURRENT_PROFILES};
+use awbrn_ai::planner::{PlannerAgent, PlannerConfig, PropertyValues};
+use awbrn_ai::profile::{AiProfile, CURRENT_PROFILES, HARD_V2_CONFIG};
 use awvm::commander::Domain;
 use awvm::random::{Entropy, Luck, RandomError};
 use awvm::ruleset::{self, WeatherKind};
@@ -38,6 +39,43 @@ const SEEDS: [u64; 3] = [1, 2, 3];
 
 /// The seed of the reply planner.
 const REPLY_SEED: u64 = 0x5eed;
+
+/// The fixed planner that plays the reply. The thresholds and the table are
+/// measured against it, so it sets every field and does not follow the seated
+/// planners.
+const REPLY: PlannerConfig = PlannerConfig {
+    identifier: "reply-planner",
+    baseline: HARD_V2_CONFIG,
+    eval_weights: EvalWeights {
+        exposure: 0.0,
+        front: 0.25,
+        ..EvalWeights::STANDARD
+    },
+    property_values: PropertyValues::STANDARD,
+    reply_weight: 1.0,
+    kill_plans: 6,
+    safety_plans: 3,
+    block_plans: 3,
+    plans_per_turn: 12,
+    turn_work: Some(1_000),
+    duel_turn_work: None,
+    seed_margin: 0.0,
+    hard_reply_top: 2,
+    reroute_units: 0,
+    reroute_orders: 0,
+    reply_window: 0.0,
+    replay_score: None,
+    fog_memory: false,
+    ferry: false,
+    march: false,
+    fog_repair: false,
+    last_days: false,
+    contest: false,
+    march_guard: false,
+    run: false,
+    rollout: None,
+    rounds: false,
+};
 
 /// Luck at the middle of each range. Weather stays clear.
 struct MeanLuck;
@@ -91,7 +129,7 @@ fn mean_swing(name: &str, profile: &AiProfile) -> f64 {
             let mut agent = profile.agent(seed);
             agent.start_match();
             let after = play_turn(start.clone(), &mut *agent, profile.node_budget());
-            let mut reply = PlannerAgent::with_config(REPLY_SEED, PlannerConfig::V3);
+            let mut reply = PlannerAgent::with_config(REPLY_SEED, REPLY);
             reply.start_match();
             let replied = play_turn(after, &mut reply, NodeBudget::SIXTEEN);
             army_balance(&replied, seat) - army_balance(&start, seat)
@@ -109,19 +147,19 @@ const COLUMNS: [&str; 3] = ["ai-easy-v2", "ai-medium-v2", "ai-hard-v5"];
 const SWINGS: [(&str, Option<i64>, [i64; 3]); 6] = [
     // A tank attacks a capturing infantry from a tile where the enemy tank
     // and recon can reach it.
-    ("amber-valley-day06", Some(0), [-1_740, -1_740, 1_570]),
+    ("amber-valley-day06", Some(0), [-2_467, -1_740, 1_570]),
     // A damaged tank attacks again into enemy fire and is destroyed.
     ("amber-valley-day07", Some(-4_000), [-5_573, -1_130, -6_410]),
-    ("amber-valley-day08", None, [-2_710, -6_620, -6_060]),
+    ("amber-valley-day08", None, [-2_710, -5_970, -6_060]),
     // Three units attack one tank from tiles that the enemy army covers.
-    ("amber-valley-day09", Some(-3_500), [-2_117, -2_590, -1_160]),
-    ("amber-valley-day10", None, [907, -1_187, -2_620]),
+    ("amber-valley-day09", Some(-3_500), [-2_380, -2_590, -1_160]),
+    ("amber-valley-day10", None, [2_060, -817, -2_953]),
     // The army near the headquarters loses most of its value in one
     // exchange.
     (
         "amber-valley-day11",
         Some(-9_500),
-        [-13_727, -5_903, -10_570],
+        [-13_727, -7_990, -10_570],
     ),
 ];
 

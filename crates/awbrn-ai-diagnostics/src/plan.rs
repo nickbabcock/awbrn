@@ -3,29 +3,20 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use awbrn_ai::EvalWeights;
-use awbrn_ai::agent::NodeBudget;
 use awbrn_ai::baseline::BaselineConfig;
 use awbrn_ai_diagnostic_types::{
     AgentSeedProtocol, CapturePolicy, ExecutionMode, MapIdentity, PairKey,
-    RUN_MANIFEST_SCHEMA_VERSION, ReferencedArtifact, RunLimits, RunManifest, SeedDerivation,
-    TelemetryMode, fingerprint_bytes,
+    RUN_MANIFEST_SCHEMA_VERSION, RunLimits, RunManifest, SeedDerivation, TelemetryMode,
+    fingerprint_bytes,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::LearnedFactory;
-use crate::feature_analysis::{
-    FEATURE_ANALYSIS_SCHEMA_VERSION, FEATURE_NAMES, FeatureAnalysisReport, FeatureMode,
-};
 use crate::map_registry::MapRegistry;
 use crate::producer_diagnostics::ProducerUsabilityPlan;
 use crate::source::source_provenance;
-use crate::tactical::{TacticalFactory, TacticalRerank, TacticalRerankMode};
-use crate::tournament::{
-    AgentFactory, AiProfileFactory, PlannerFactory, SearchFactory, StrategicFactory,
-};
+use crate::tournament::{AgentFactory, AiProfileFactory, PlannerFactory, StrategicFactory};
 use awbrn_ai::planner::PlannerConfig;
 
 /// The current experiment plan schema.
@@ -39,20 +30,6 @@ pub enum AgentSpec {
     AiProfile { profile_id: String },
     /// A production or locked strategic configuration.
     Strategic { configuration: String },
-    /// A search configuration built from a named weight preset.
-    Search {
-        identifier: String,
-        preset: String,
-        node_budget: u32,
-    },
-    /// A learned reranker backed by an offline fog-visible report.
-    LearnedRerank {
-        model: PathBuf,
-        baseline_configuration: String,
-        top_k: usize,
-    },
-    /// Planner v5 with an experimental replay-trained position score.
-    ReplayPlanner { identifier: String, model: PathBuf },
     /// The whole-turn planner. This is not a production profile.
     ///
     /// The optional fields change one value of the named configuration.
@@ -77,28 +54,14 @@ pub enum AgentSpec {
         seed_margin: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hard_reply_top: Option<usize>,
+        /// Whether the planner remembers the enemy in fog. The memory lasts
+        /// one turn when `rebuild_agent_each_turn` is on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        power_first: Option<bool>,
+        fog_memory: Option<bool>,
         /// Greedy weights that replace those of the seed policy, by name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         baseline_weights: Option<serde_json::Map<String, serde_json::Value>>,
     },
-    /// An opt-in tactical reranker. This is not a production profile.
-    TacticalRerank {
-        identifier: String,
-        configuration: String,
-        top_k: usize,
-        mode: TacticalMode,
-        penalty_percent: u16,
-    },
-}
-
-/// The tactical exposure scope in an experiment plan.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TacticalMode {
-    Collateral,
-    CaptureOnly,
 }
 
 /// Analysis stages requested after the run.
@@ -261,9 +224,8 @@ impl ExperimentPlan {
         registry: &MapRegistry,
     ) -> Result<MaterializedPlan, PlanError> {
         self.validate()?;
-        let (candidate, mut artifacts) = self.candidate.materialize(plan_path.as_ref())?;
-        let (baseline, baseline_artifacts) = self.baseline.materialize(plan_path.as_ref())?;
-        artifacts.extend(baseline_artifacts);
+        let candidate = self.candidate.materialize()?;
+        let baseline = self.baseline.materialize()?;
         let maps = self
             .maps
             .iter()
@@ -304,10 +266,6 @@ impl ExperimentPlan {
             &self.analyses,
             &self.producer_usability,
             &source.fingerprint,
-            artifacts
-                .iter()
-                .map(|artifact| artifact.fingerprint.as_str())
-                .collect::<Vec<_>>(),
         );
         let configuration_bytes = match self.agent_seed_protocol {
             AgentSeedProtocol::RoleSeeded => serde_json::to_vec(&legacy_configuration)?,
@@ -316,7 +274,6 @@ impl ExperimentPlan {
             }
         };
         let configuration_fingerprint = fingerprint_bytes(&configuration_bytes);
-        artifacts.sort_by(|left, right| left.path.cmp(&right.path));
         let manifest = RunManifest {
             schema_version: RUN_MANIFEST_SCHEMA_VERSION,
             run_id: self.run_id.clone(),
@@ -346,7 +303,7 @@ impl ExperimentPlan {
             },
             limits: self.limits.clone(),
             agents: vec![candidate.identity().clone(), baseline.identity().clone()],
-            referenced_artifacts: artifacts,
+            referenced_artifacts: Vec::new(),
             event_log: None,
             capture_policy: self.capture_policy.clone(),
             annotations: self.annotations.clone(),
@@ -366,34 +323,10 @@ impl ExperimentPlan {
 
 impl AgentSpec {
     /// Build the agent factory for this specification.
-    ///
-    /// `plan_path` resolves relative model paths.
-    pub fn materialize(
-        &self,
-        plan_path: &Path,
-    ) -> Result<(Box<dyn AgentFactory>, Vec<ReferencedArtifact>), PlanError> {
+    pub fn materialize(&self) -> Result<Box<dyn AgentFactory>, PlanError> {
         match self {
-            Self::ReplayPlanner { identifier, model } => {
-                let bytes = fs::read(resolve_artifact_path(plan_path, model)?)?;
-                let model_data = serde_json::from_slice(&bytes)?;
-                let content_fingerprint = fingerprint_bytes(&bytes);
-                let factory = crate::replay_planner::ReplayPlannerFactory::new(
-                    identifier,
-                    model_data,
-                    content_fingerprint.clone(),
-                )
-                .map_err(PlanError::Configuration)?;
-                Ok((
-                    Box::new(factory),
-                    vec![ReferencedArtifact {
-                        path: normalized_artifact_path(model)?,
-                        fingerprint: content_fingerprint,
-                    }],
-                ))
-            }
-            Self::AiProfile { profile_id } => Ok((
-                Box::new(AiProfileFactory::new(profile_id).map_err(PlanError::Configuration)?),
-                Vec::new(),
+            Self::AiProfile { profile_id } => Ok(Box::new(
+                AiProfileFactory::new(profile_id).map_err(PlanError::Configuration)?,
             )),
             Self::Strategic { configuration } => {
                 if configuration.is_empty() {
@@ -401,112 +334,9 @@ impl AgentSpec {
                         "strategic configuration must not be empty".into(),
                     ));
                 }
-                Ok((
-                    Box::new(StrategicFactory::new(configuration_name(configuration)?)),
-                    Vec::new(),
-                ))
-            }
-            Self::Search {
-                identifier,
-                preset,
-                node_budget,
-            } => {
-                let config = configuration_name(preset)?;
-                let budget = NodeBudget::new(*node_budget).ok_or_else(|| {
-                    PlanError::Configuration("search node_budget must be positive".into())
-                })?;
-                if identifier.is_empty() {
-                    return Err(PlanError::Configuration(
-                        "search identifier must not be empty".into(),
-                    ));
-                }
-                Ok((
-                    Box::new(SearchFactory::new(
-                        identifier,
-                        config.weights,
-                        EvalWeights::STANDARD,
-                        budget,
-                    )),
-                    Vec::new(),
-                ))
-            }
-            Self::LearnedRerank {
-                model,
-                baseline_configuration,
-                top_k,
-            } => {
-                let model_path = resolve_artifact_path(plan_path, model)?;
-                let model_bytes = fs::read(&model_path)?;
-                let report: FeatureAnalysisReport = serde_json::from_slice(&model_bytes)?;
-                if report.schema_version != FEATURE_ANALYSIS_SCHEMA_VERSION {
-                    return Err(PlanError::Configuration(format!(
-                        "learned model schema {} is not supported; expected {}",
-                        report.schema_version, FEATURE_ANALYSIS_SCHEMA_VERSION
-                    )));
-                }
-                if *top_k == 0 {
-                    return Err(PlanError::Configuration(
-                        "learned top_k must be positive".into(),
-                    ));
-                }
-                let visible = report
-                    .modes
-                    .iter()
-                    .find(|mode| mode.mode == FeatureMode::FogVisible)
-                    .ok_or_else(|| {
-                        PlanError::Configuration(
-                            "learned rerank needs a fog-visible feature model".into(),
-                        )
-                    })?;
-                validate_learned_model(&report, visible)?;
-                if !visible.model.converged || !visible.model.reduced_converged {
-                    return Err(PlanError::Configuration(
-                        "learned model did not converge; it cannot be used as a candidate".into(),
-                    ));
-                }
-                let factory = LearnedFactory::from_report_with_content_fingerprint(
-                    visible,
-                    configuration_name(baseline_configuration)?,
-                    *top_k,
-                    fingerprint_bytes(&model_bytes),
-                )
-                .map_err(PlanError::Configuration)?;
-                Ok((
-                    Box::new(factory),
-                    vec![ReferencedArtifact {
-                        path: normalized_artifact_path(model)?,
-                        fingerprint: fingerprint_bytes(&model_bytes),
-                    }],
-                ))
-            }
-            Self::TacticalRerank {
-                identifier,
-                configuration,
-                top_k,
-                mode,
-                penalty_percent,
-            } => {
-                let mode = match mode {
-                    TacticalMode::Collateral => TacticalRerankMode::Collateral,
-                    TacticalMode::CaptureOnly => TacticalRerankMode::CaptureOnly,
-                };
-                if identifier.is_empty() {
-                    return Err(PlanError::Configuration(
-                        "tactical identifier must not be empty".into(),
-                    ));
-                }
-                let rerank = TacticalRerank::configured(*top_k, mode, *penalty_percent)
-                    .ok_or_else(|| {
-                        PlanError::Configuration("tactical rerank top_k must be positive".into())
-                    })?;
-                Ok((
-                    Box::new(TacticalFactory::new(
-                        identifier,
-                        configuration_name(configuration)?,
-                        rerank,
-                    )),
-                    Vec::new(),
-                ))
+                Ok(Box::new(StrategicFactory::new(configuration_name(
+                    configuration,
+                )?)))
             }
             Self::Planner {
                 identifier,
@@ -520,7 +350,7 @@ impl AgentSpec {
                 block_plans,
                 seed_margin,
                 hard_reply_top,
-                power_first,
+                fog_memory,
                 baseline_weights,
             } => {
                 if identifier.is_empty() {
@@ -529,19 +359,9 @@ impl AgentSpec {
                     ));
                 }
                 let mut config = match configuration.as_str() {
-                    "v1" => PlannerConfig::V1,
-                    "v2" => PlannerConfig::V2,
-                    "v3" => PlannerConfig::V3,
-                    "v4" => PlannerConfig::V4,
-                    "v5" => PlannerConfig::V5,
-                    "v6" => PlannerConfig::V6,
-                    "v6-canonical" => PlannerConfig::V6_CANONICAL,
-                    "v7" => PlannerConfig::V7,
-                    "v8" => PlannerConfig::V8,
                     "v8-move" => PlannerConfig::V8_MOVE,
                     "v9" => PlannerConfig::V9,
                     "v9-nseat" => PlannerConfig::V9_NSEAT,
-                    "v6-fog" => PlannerConfig::V6_FOG,
                     other => {
                         return Err(PlanError::Configuration(format!(
                             "unknown planner configuration {other}"
@@ -581,8 +401,8 @@ impl AgentSpec {
                 if let Some(value) = hard_reply_top {
                     config.hard_reply_top = *value;
                 }
-                if let Some(value) = power_first {
-                    config.power_first = *value;
+                if let Some(value) = fog_memory {
+                    config.fog_memory = *value;
                 }
                 if let Some(overrides) = baseline_weights {
                     let mut weights = serde_json::to_value(config.baseline.weights)
@@ -610,46 +430,10 @@ impl AgentSpec {
                         "planner score overrides must be finite and nonnegative".into(),
                     ));
                 }
-                Ok((
-                    Box::new(PlannerFactory::new(identifier, config)),
-                    Vec::new(),
-                ))
+                Ok(Box::new(PlannerFactory::new(identifier, config)))
             }
         }
     }
-}
-
-fn plan_directory(plan_path: &Path) -> &Path {
-    plan_path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
-fn resolve_artifact_path(plan_path: &Path, artifact: &Path) -> Result<PathBuf, PlanError> {
-    if artifact.as_os_str().is_empty()
-        || artifact.is_absolute()
-        || artifact.components().any(|component| {
-            matches!(
-                component,
-                std::path::Component::CurDir | std::path::Component::ParentDir
-            )
-        })
-    {
-        return Err(PlanError::Configuration(format!(
-            "referenced artifact path must be a safe plan-relative path: {artifact:?}"
-        )));
-    }
-    Ok(plan_directory(plan_path).join(artifact))
-}
-
-fn normalized_artifact_path(path: &Path) -> Result<String, PlanError> {
-    if path.as_os_str().is_empty() {
-        return Err(PlanError::Configuration(
-            "referenced artifact path must not be empty".into(),
-        ));
-    }
-    Ok(path.to_string_lossy().replace('\\', "/"))
 }
 
 fn configuration_name(name: &str) -> Result<BaselineConfig, PlanError> {
@@ -662,64 +446,17 @@ fn configuration_name(name: &str) -> Result<BaselineConfig, PlanError> {
     }
 }
 
-fn validate_learned_model(
-    report: &FeatureAnalysisReport,
-    visible: &crate::feature_analysis::ModeAnalysisReport,
-) -> Result<(), PlanError> {
-    let expected = FEATURE_NAMES
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect::<Vec<_>>();
-    if visible.model.feature_names != expected {
-        return Err(PlanError::Configuration(
-            "learned model feature schema is incompatible".into(),
-        ));
-    }
-    if report.corpus_fingerprint.is_empty() {
-        return Err(PlanError::Configuration(
-            "learned model has no corpus fingerprint".into(),
-        ));
-    }
-    if !report.sufficient_corpus {
-        return Err(PlanError::Configuration(format!(
-            "learned model corpus is insufficient: {} matches with rows; need at least {}",
-            report.matches_with_rows, report.minimum_matches
-        )));
-    }
-    if visible.model.reduced_weights.is_empty() {
-        return Err(PlanError::Configuration(
-            "learned model has no reduced feature weights".into(),
-        ));
-    }
-    let mut names = BTreeSet::new();
-    if visible.model.reduced_weights.iter().any(|weight| {
-        !FEATURE_NAMES.contains(&weight.name.as_str())
-            || !weight.coefficient.is_finite()
-            || !names.insert(weight.name.as_str())
-    }) {
-        return Err(PlanError::Configuration(
-            "learned model has invalid reduced feature weights".into(),
-        ));
-    }
-    if !visible.model.reduced_intercept.is_finite() {
-        return Err(PlanError::Configuration(
-            "learned model has an invalid reduced intercept".into(),
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn planner_limits_and_score_overrides_are_validated() {
         let mut input = serde_json::json!({
-            "kind": "planner", "identifier": "validation", "configuration": "v3",
+            "kind": "planner", "identifier": "validation", "configuration": "v9",
             "kill_plans": 0, "safety_plans": 0, "block_plans": 0,
             "hard_reply_top": 0, "reply_weight": 0.0
         });
         let spec: super::AgentSpec = serde_json::from_value(input.clone()).unwrap();
-        spec.materialize(std::path::Path::new("plan.json")).unwrap();
+        spec.materialize().unwrap();
         for (key, value) in [
             ("plans_per_turn", serde_json::json!(0)),
             ("reply_weight", serde_json::json!(-1.0)),
@@ -728,7 +465,7 @@ mod tests {
         ] {
             input[key] = value;
             let spec: super::AgentSpec = serde_json::from_value(input.clone()).unwrap();
-            assert!(spec.materialize(std::path::Path::new("plan.json")).is_err());
+            assert!(spec.materialize().is_err());
             input.as_object_mut().unwrap().remove(key);
         }
     }
@@ -743,17 +480,15 @@ mod tests {
     #[test]
     fn the_measured_planner_identities_do_not_change() {
         for (name, identifier, turn_work, expected) in [
-            ("v7", "planner-v7", None, "40093fcd6d29e46f"),
-            ("v8", "planner-v8", None, "b49a8d012bf9d12e"),
-            ("v8-move", "planner-v8-move", Some(0), "5ff8c2c6aa41cc2f"),
-            ("v9", "planner-v9", Some(0), "0509d77ac4aaf179"),
+            ("v8-move", "planner-v8-move", Some(0), "1f73cd6c8ac1256e"),
+            ("v9", "planner-v9", Some(0), "fd82040264ce99bd"),
         ] {
             let spec: AgentSpec = serde_json::from_value(serde_json::json!({
                 "kind": "planner", "identifier": identifier, "configuration": name,
                 "turn_work": turn_work
             }))
             .unwrap();
-            let (factory, _) = spec.materialize(Path::new("plan.json")).unwrap();
+            let factory = spec.materialize().unwrap();
             assert_eq!(factory.identity().configuration_fingerprint, expected);
         }
     }
@@ -763,11 +498,8 @@ mod tests {
         let spec = AgentSpec::AiProfile {
             profile_id: "ai-hard-v2".into(),
         };
-        let (factory, artifacts) = spec
-            .materialize(Path::new("/tmp/profile-plan.json"))
-            .expect("the current profile resolves");
+        let factory = spec.materialize().expect("the current profile resolves");
 
-        assert!(artifacts.is_empty());
         assert_eq!(factory.identity().identifier, "ai-hard-v2");
         assert!(!factory.identity().configuration_fingerprint.is_empty());
         assert_eq!(
@@ -781,10 +513,7 @@ mod tests {
         let spec = AgentSpec::AiProfile {
             profile_id: "ai-hard-v99".into(),
         };
-        assert!(
-            spec.materialize(Path::new("/tmp/profile-plan.json"))
-                .is_err()
-        );
+        assert!(spec.materialize().is_err());
     }
     #[test]
     fn old_plans_keep_role_seeded_identity() {

@@ -2,13 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use awbrn_ai::{EvalWeights, NodeBudget, baseline::BaselineConfig};
+use awbrn_ai::baseline::BaselineConfig;
 use awbrn_ai_diagnostic_types::{FramePolicy, Invalidation, RunManifest, fingerprint_bytes};
 use awbrn_ai_diagnostics::{
-    AgentFactory, AgentSpec, AnalysisStage, ExperimentPlan, MapRegistry, PlanError,
-    ProducerUsabilityPlan, SearchFactory, StrategicFactory, TacticalMode, TournamentError,
-    command_stream_fingerprint, event_stream_fingerprint, extract_feature_rows, read_event_log,
-    read_manifest, read_plan, reanalyse_event_log_with_manifest, run_diagnostic,
+    AgentSpec, AnalysisStage, ExperimentPlan, MapRegistry, ProducerUsabilityPlan, StrategicFactory,
+    TournamentError, command_stream_fingerprint, event_stream_fingerprint, extract_feature_rows,
+    read_event_log, read_manifest, read_plan, reanalyse_event_log_with_manifest, run_diagnostic,
     run_paired_tournament, run_paired_tournament_with_jobs, run_plan,
     run_producer_usability_diagnostics_from_manifest, run_review_with_tilesets, verify_artifact,
     verify_expected_fingerprints, write_manifest, write_or_validate_manifest,
@@ -24,15 +23,6 @@ fn temporary_directory() -> PathBuf {
     ));
     fs::create_dir(&path).expect("the test directory is unused");
     path
-}
-
-fn search_candidate() -> SearchFactory {
-    SearchFactory::new(
-        "search-production-v1",
-        BaselineConfig::PRODUCTION.weights,
-        EvalWeights::STANDARD,
-        NodeBudget::SIXTEEN,
-    )
 }
 
 fn experiment_plan(run_id: &str, candidate: AgentSpec) -> ExperimentPlan {
@@ -58,14 +48,6 @@ fn experiment_plan(run_id: &str, candidate: AgentSpec) -> ExperimentPlan {
         producer_usability: None,
         annotations: None,
     }
-}
-
-#[test]
-fn search_candidate_identity_is_stable() {
-    assert_eq!(
-        search_candidate().identity().configuration_fingerprint,
-        "1fa0910ff8a578c3"
-    );
 }
 
 #[test]
@@ -265,10 +247,8 @@ fn an_experiment_plan_resolves_a_candidate_and_materializes_coverage() {
     let registry = MapRegistry::load_checked_in().expect("the fixed maps load");
     let mut plan = experiment_plan(
         "plan-test",
-        AgentSpec::Search {
-            identifier: "search-test".into(),
-            preset: "production".into(),
-            node_budget: 1,
+        AgentSpec::AiProfile {
+            profile_id: "ai-hard-v5".into(),
         },
     );
     plan.run_seed = 7;
@@ -280,60 +260,11 @@ fn an_experiment_plan_resolves_a_candidate_and_materializes_coverage() {
     assert_eq!(materialized.manifest.pairs.len(), 2);
     assert!(!materialized.manifest.source_revision.is_empty());
     assert!(!materialized.manifest.source_fingerprint.is_empty());
-    assert_eq!(materialized.candidate.identity().identifier, "search-test");
+    assert_eq!(materialized.candidate.identity().identifier, "ai-hard-v5");
     assert_eq!(
         materialized.baseline.identity().identifier,
         "greedy-baseline-v1"
     );
-}
-
-#[test]
-fn plan_round_trip_and_diagnostics_only_tactical_identity_are_stable() {
-    let mut plan = experiment_plan(
-        "tactical-plan-test",
-        AgentSpec::TacticalRerank {
-            identifier: "tactical-test".into(),
-            configuration: "locked".into(),
-            top_k: 3,
-            mode: TacticalMode::Collateral,
-            penalty_percent: 100,
-        },
-    );
-    plan.run_seed = 8;
-    let bytes = serde_json::to_vec(&plan).expect("the plan serializes");
-    assert_eq!(
-        serde_json::from_slice::<ExperimentPlan>(&bytes).unwrap(),
-        plan
-    );
-    let registry = MapRegistry::load_checked_in().expect("the fixed maps load");
-    let materialized = plan
-        .materialize("assets/ai-diagnostics/plan.json", &registry)
-        .expect("the tactical plan materializes");
-    assert_eq!(
-        materialized.candidate.identity().executable_fingerprint,
-        awbrn_ai_diagnostics::TACTICAL_EXECUTABLE_FINGERPRINT
-    );
-    assert_ne!(
-        materialized.candidate.identity().configuration_fingerprint,
-        materialized.baseline.identity().configuration_fingerprint
-    );
-}
-
-#[test]
-fn plan_rejects_unsafe_model_paths_before_file_access() {
-    let plan = experiment_plan(
-        "unsafe-model-plan",
-        AgentSpec::LearnedRerank {
-            model: PathBuf::from("../model.json"),
-            baseline_configuration: "locked".into(),
-            top_k: 1,
-        },
-    );
-    let registry = MapRegistry::load_checked_in().expect("the fixed maps load");
-    let error = plan
-        .materialize("assets/ai-diagnostics/plan.json", &registry)
-        .expect_err("unsafe model paths are refused");
-    assert!(matches!(error, PlanError::Configuration(message) if message.contains("safe")));
 }
 
 #[test]
@@ -348,120 +279,6 @@ fn plan_rejects_removed_provenance_overrides() {
     let error = serde_json::from_value::<ExperimentPlan>(value)
         .expect_err("removed provenance overrides are refused");
     assert!(error.to_string().contains("unknown field"));
-}
-
-#[test]
-fn plan_rejects_a_learned_model_with_an_insufficient_corpus() {
-    let root = temporary_directory();
-    let model_path = root.join("model.json");
-    let metric = json!({
-        "rows": 1,
-        "groups": 1,
-        "log_loss": 0.5,
-        "brier_score": 0.25,
-        "accuracy": 1.0,
-        "baseline_probability": 0.5,
-        "baseline_log_loss": 0.693,
-        "baseline_brier_score": 0.25,
-        "baseline_accuracy": 0.5
-    });
-    let summary = json!({
-        "samples": 1,
-        "mean": 0.5,
-        "stddev": 0.0,
-        "ci95_low": 0.5,
-        "ci95_high": 0.5
-    });
-    let model = json!({
-        "feature_names": awbrn_ai_diagnostics::FEATURE_NAMES,
-        "intercept": 0.0,
-        "weights": [],
-        "reduced_intercept": 0.0,
-        "reduced_weights": [{
-            "name": "turn_index",
-            "coefficient": 0.0,
-            "odds_ratio": 1.0,
-            "selected": true
-        }],
-        "l2_penalty": 0.1,
-        "iterations": 1,
-        "converged": true,
-        "reduced_converged": true,
-        "fit_metrics": metric,
-        "cross_validation": {
-            "repeats": 1,
-            "requested_folds": 2,
-            "folds": 2,
-            "evaluations": 2,
-            "rows": 1,
-            "groups": 1,
-            "log_loss": summary,
-            "brier_score": summary,
-            "accuracy": summary,
-            "baseline_log_loss": summary,
-            "baseline_brier_score": summary,
-            "baseline_accuracy": summary
-        },
-        "full_cross_validation": null,
-        "selection_rule": "test"
-    });
-    let report = json!({
-        "schema_version": awbrn_ai_diagnostics::feature_analysis::FEATURE_ANALYSIS_SCHEMA_VERSION,
-        "event_rows": 1,
-        "matches": 1,
-        "matches_with_rows": 1,
-        "skipped_draws": 0,
-        "skipped_incomplete": 0,
-        "rows": 1,
-        "minimum_matches": 100,
-        "sufficient_corpus": false,
-        "corpus_fingerprint": "corpus",
-        "modes": [{
-            "mode": "fog-visible",
-            "rows": 1,
-            "matches": 1,
-            "validation_groups": 1,
-            "model": model,
-            "ablations": [],
-            "turn_ranges": [],
-            "map_turn_ranges": [],
-            "collinearity": []
-        }]
-    });
-    fs::write(
-        &model_path,
-        serde_json::to_vec(&report).expect("the learned report serializes"),
-    )
-    .expect("the learned report writes");
-    let mut plan = experiment_plan(
-        "insufficient-learned-plan",
-        AgentSpec::LearnedRerank {
-            model: PathBuf::from("model.json"),
-            baseline_configuration: "locked".into(),
-            top_k: 1,
-        },
-    );
-    plan.run_seed = 10;
-    let registry = MapRegistry::load_checked_in().expect("the fixed maps load");
-    let error = plan
-        .materialize(root.join("plan.json"), &registry)
-        .expect_err("an insufficient learned corpus is refused");
-    assert!(error.to_string().contains("corpus is insufficient"));
-    fs::remove_dir_all(root).expect("the test directory removes");
-}
-
-#[test]
-fn the_checked_in_search_plan_is_runnable() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/ai-diagnostics/search-production-multimap-plan.json");
-    let plan = read_plan(&path).expect("the checked-in experiment plan reads");
-    let registry = MapRegistry::load_checked_in().expect("the fixed maps load");
-    let materialized = plan
-        .materialize(&path, &registry)
-        .expect("the checked-in experiment plan materializes");
-    assert_eq!(materialized.manifest.maps.len(), 4);
-    assert_eq!(materialized.manifest.pairs.len(), 52);
-    assert_eq!(materialized.analyses.len(), 3);
 }
 
 #[test]

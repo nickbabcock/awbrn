@@ -1,7 +1,8 @@
 //! A turn planner that chooses whole own turns, not single orders.
 //!
-//! The greedy policy (`ai-hard-v2`) scores one legal order, plays it, and
-//! scores again. It does not compare complete turns. The planner does:
+//! The greedy policy ([`PlannerConfig::baseline`]) scores one legal order,
+//! plays it, and scores again. It does not compare complete turns. The planner
+//! does:
 //!
 //! 1. It plays the Hard turn in a simulation. This is the seed plan, and the
 //!    planner can always fall back to it.
@@ -16,10 +17,9 @@
 //!      leaves exposed to enemy fire. The planner plays each legal order of
 //!      that unit alone, ends the turn, and scores the result with the reply
 //!      estimate. The best orders become plans.
-//!    - Power plans use a legal commander power before all other orders.
-//!      With the power policy ([`crate::agents::Weights::power_policy`]),
-//!      the seed plan uses the power first, and power plans also put it after
-//!      the attacks, after the unit orders and after the builds
+//!    - With the power policy ([`crate::agents::Weights::power_policy`]),
+//!      the seed plan uses a commander power first, and power plans put it
+//!      after the attacks, after the unit orders and after the builds
 //!      ([`TurnPlanner::placements`]).
 //!    - With [`PlannerConfig::march`], a capture that wins at once is played
 //!      first, and a plan over many turns prepares a decisive capture with a
@@ -132,18 +132,6 @@ pub struct PlannerConfig {
     /// check, an alternative must still be better than the seed plan.
     #[serde(skip_serializing_if = "is_zero_funds")]
     pub reply_window: f64,
-    /// Whether the planner adds plans that use a commander power first.
-    ///
-    /// The Hard policy ranks a power below captures, so it can use a power
-    /// after some of its attacks and moves. A power changes only the orders
-    /// after it. For each legal power, the plan uses that power first and the
-    /// Hard policy plays the rest of the turn.
-    ///
-    /// With the power policy ([`crate::agents::Weights::power_policy`]), the
-    /// planner does not make these plans. [`TurnPlanner::placements`] makes the power
-    /// plans.
-    #[serde(skip_serializing_if = "is_false")]
-    pub power_first: bool,
     /// The score of active duels without fog, fitted to human replays.
     ///
     /// When present, it replaces [`PlannerConfig::eval_weights`] at every
@@ -155,13 +143,11 @@ pub struct PlannerConfig {
     ///
     /// The Hard policy of each own turn, simulated or played, then reads the
     /// threat of enemy positions known in this turn. The planner models
-    /// hidden captures and remembers property owners. Production keeps the
-    /// v6 estimate of enemy composition. A game without fog does not change.
+    /// hidden captures and remembers property owners. A game without fog
+    /// does not change. No profile uses it: a host that builds the agent
+    /// again for each turn keeps the memory for one turn only.
     #[serde(skip_serializing_if = "is_false")]
     pub fog_memory: bool,
-    /// Continue a plan when unit names change and all game facts remain equal.
-    #[serde(skip_serializing_if = "is_false")]
-    pub reuse_equivalent_positions: bool,
     /// Whether spare capturers go by transport to properties that they cannot
     /// reach on foot ([`ferry`]).
     ///
@@ -361,10 +347,22 @@ fn is_zero_funds(value: &f64) -> bool {
 }
 
 impl PlannerConfig {
-    /// The first planner configuration.
-    pub const V1: Self = Self {
-        identifier: "planner-v1",
-        baseline: crate::profile::HARD_V2_CONFIG,
+    /// What the seated planners share. No profile seats it.
+    ///
+    /// - The greedy policy of the seed plan, the fallback and the simulated
+    ///   replies uses [`crate::profile::V8_GREEDY_CONFIG`]: the build model
+    ///   and its range term, the commander effects, the power policy and the
+    ///   firing positions of indirect units.
+    /// - The position score of a duel without fog is fitted to human replays.
+    /// - The ferry ([`PlannerConfig::ferry`]).
+    /// - The march plan ([`PlannerConfig::march`]).
+    ///
+    /// A power that the march plan holds gets no plan at a later
+    /// position, and on a swing turn the power stays first. One plan uses at
+    /// most 215 nodes, so use a node budget of 256.
+    pub(crate) const V8: Self = Self {
+        identifier: "planner-v8",
+        baseline: crate::profile::V8_GREEDY_CONFIG,
         eval_weights: EvalWeights {
             exposure: 0.0,
             front: 0.25,
@@ -372,23 +370,21 @@ impl PlannerConfig {
         },
         property_values: PropertyValues::STANDARD,
         reply_weight: 1.0,
-        kill_plans: 6,
-        safety_plans: 3,
-        block_plans: 3,
-        plans_per_turn: 12,
+        kill_plans: 24,
+        safety_plans: 12,
+        block_plans: 12,
+        plans_per_turn: 48,
         turn_work: None,
         duel_turn_work: None,
         seed_margin: 0.0,
-        hard_reply_top: 0,
-        reroute_units: 0,
-        reroute_orders: 0,
-        reply_window: 0.0,
-        power_first: false,
-        replay_score: None,
+        hard_reply_top: 16,
+        reroute_units: 12,
+        reroute_orders: 12,
+        reply_window: 20_000.0,
+        replay_score: Some(ReplayScore::CUP_3_4),
         fog_memory: false,
-        reuse_equivalent_positions: false,
-        ferry: false,
-        march: false,
+        ferry: true,
+        march: true,
         fog_repair: false,
         last_days: false,
         contest: false,
@@ -396,109 +392,6 @@ impl PlannerConfig {
         run: false,
         rollout: None,
         rounds: false,
-    };
-
-    /// The first configuration with a simulated Hard reply check.
-    pub const V2: Self = Self {
-        identifier: "planner-v2",
-        hard_reply_top: 2,
-        ..Self::V1
-    };
-
-    /// The production configuration: planner-v2 with a work limit for each
-    /// turn.
-    pub const V3: Self = Self {
-        identifier: "planner-v3",
-        turn_work: Some(TURN_WORK),
-        ..Self::V2
-    };
-
-    /// planner-v3 with reroute plans and a wider simulated Hard reply check.
-    ///
-    /// It evaluates more plans than planner-v3. Use a node budget of
-    /// [`NodeBudget::THIRTY_TWO`] and the work threshold
-    /// [`TURN_WORK_V4`].
-    pub const V4: Self = Self {
-        identifier: "planner-v4",
-        turn_work: Some(TURN_WORK_V4),
-        hard_reply_top: 4,
-        reroute_units: 3,
-        reroute_orders: 3,
-        reply_window: 5_000.0,
-        ..Self::V3
-    };
-
-    /// planner-v4 with power plans, on the scoring of
-    /// [`crate::profile::HARD_V3_CONFIG`], which adds a build floor.
-    ///
-    /// It uses the same node budget and work threshold as planner-v4.
-    pub const V5: Self = Self {
-        identifier: "planner-v5",
-        baseline: crate::profile::HARD_V3_CONFIG,
-        power_first: true,
-        ..Self::V4
-    };
-
-    /// planner-v5 with the position score fitted to human replays.
-    ///
-    /// The plan generators, reply checks and work limits are those of
-    /// planner-v5.
-    pub const V6: Self = Self {
-        identifier: "planner-v6",
-        replay_score: Some(ReplayScore::CUP_3_4),
-        ..Self::V5
-    };
-
-    /// Planner v6 with plan reuse after equivalent observation projections.
-    pub const V6_CANONICAL: Self = Self {
-        identifier: "planner-v6-canonical",
-        reuse_equivalent_positions: true,
-        ..Self::V6
-    };
-
-    /// Planner v6 with plan reuse after unit IDs change in an observation.
-    pub const V7: Self = Self {
-        identifier: "planner-v7",
-        reuse_equivalent_positions: true,
-        ..Self::V6
-    };
-
-    /// planner-v7 with no work threshold, and approximately four times as
-    /// many plans and reply checks.
-    ///
-    /// One plan can use up to 212 nodes, so use a node budget of 256.
-    pub(crate) const V7_WIDE: Self = Self {
-        identifier: "planner-v7-wide",
-        turn_work: None,
-        plans_per_turn: 48,
-        kill_plans: 24,
-        safety_plans: 12,
-        block_plans: 12,
-        reroute_units: 12,
-        reroute_orders: 12,
-        hard_reply_top: 16,
-        reply_window: 20_000.0,
-        ..Self::V7
-    };
-
-    /// planner-v7-wide with these additions:
-    ///
-    /// - The greedy policy of the seed plan, the fallback and the simulated
-    ///   replies uses [`crate::profile::V8_GREEDY_CONFIG`]: the build model
-    ///   and its range term, the commander effects, the power policy and the
-    ///   firing positions of indirect units.
-    /// - The ferry ([`PlannerConfig::ferry`]).
-    /// - The march plan ([`PlannerConfig::march`]).
-    ///
-    /// A power that the march plan holds gets no plan at a later
-    /// position, and on a swing turn the power stays first. Use a node budget
-    /// of 256.
-    pub const V8: Self = Self {
-        identifier: "planner-v8",
-        baseline: crate::profile::V8_GREEDY_CONFIG,
-        ferry: true,
-        march: true,
-        ..Self::V7_WIDE
     };
 
     /// planner-v8 with the move model fitted to human unit orders at
@@ -558,13 +451,6 @@ impl PlannerConfig {
         ..Self::V9
     };
 
-    /// planner-v6 with the fog memory.
-    pub const V6_FOG: Self = Self {
-        identifier: "planner-v6-fog",
-        fog_memory: true,
-        ..Self::V6
-    };
-
     /// The work threshold of a turn in `state`.
     fn work_limit(&self, state: &State) -> Option<u64> {
         self.duel_turn_work
@@ -589,13 +475,6 @@ impl PlannerConfig {
         ]
     }
 }
-
-/// The work threshold of [`PlannerConfig::V3`], in simulated greedy decisions.
-pub const TURN_WORK: u64 = 1_000;
-
-/// The work threshold of [`PlannerConfig::V4`], in simulated greedy decisions
-/// and reroute screens.
-pub const TURN_WORK_V4: u64 = 2_000;
 
 /// The work threshold of [`PlannerConfig::V8_MOVE`], in simulated greedy
 /// decisions and reroute screens.
@@ -878,11 +757,6 @@ impl MeterLog {
 }
 
 impl PlannerAgent {
-    /// Build the planner with the first configuration.
-    pub fn from_seed(seed: u64) -> Self {
-        Self::with_config(seed, PlannerConfig::V1)
-    }
-
     /// Build the planner with an explicit configuration.
     pub fn with_config(seed: u64, config: PlannerConfig) -> Self {
         Self {
@@ -1092,13 +966,10 @@ impl PlannerAgent {
             self.meter
                 .start_turn(session.state(), seat, session.state().turn.day);
         }
-        let on_plan = self.positions.get(self.next).is_some_and(|expected| {
-            if self.config.reuse_equivalent_positions {
-                position::matches(expected, session.state())
-            } else {
-                expected == session.state()
-            }
-        });
+        let on_plan = self
+            .positions
+            .get(self.next)
+            .is_some_and(|expected| position::matches(expected, session.state()));
         if !on_plan {
             if !self.positions.is_empty() {
                 self.stats.mismatches += 1;
@@ -1128,7 +999,7 @@ impl PlannerAgent {
             }
         }
         let mut play = self.plan.get(self.next).copied();
-        if on_plan && self.config.reuse_equivalent_positions {
+        if on_plan {
             play = play.and_then(|play| {
                 position::remap(self.positions.get(self.next)?, session.state(), play)
             });
@@ -1447,23 +1318,6 @@ impl TurnPlanner<'_> {
         }
         if self.out_of_work() {
             return Some(best);
-        }
-        if self.config.power_first && !placing {
-            // A power that the march plan holds gets no plan. With no
-            // march plan, as in the earlier configurations, each power gets a
-            // plan.
-            let hold = self.march.hold;
-            alternatives.extend(
-                powers(&session)
-                    .filter(|play| best.plays.first() != Some(play))
-                    .filter(|play| match play.kind() {
-                        OrderKind::Power(level) => {
-                            !hold.is_some_and(|hold| hold.holds(self.seat, level))
-                        }
-                        _ => true,
-                    })
-                    .map(|play| (Generator::Power, vec![play], true, false)),
-            );
         }
         for unit in best.reply.destroyed.iter().take(self.config.safety_plans) {
             if let Some(play) = hold(&session, *unit) {

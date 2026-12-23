@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "run_id": "planner-v3-seat-seeded-smoke",
+  "run_id": "planner-seat-seeded-smoke",
   "candidate": {
     "kind": "planner",
-    "identifier": "planner-v3",
-    "configuration": "v3"
+    "identifier": "planner-v8-move",
+    "configuration": "v8-move"
   },
   "baseline": {
     "kind": "ai-profile",

@@ -3,7 +3,6 @@ use awbrn_ai::agents::{GreedyAgent, StrategicAgent};
 use awbrn_ai::baseline::BaselineConfig;
 use awbrn_ai::board::arena;
 use awbrn_ai::harness::{Limits, Record, play_measured, run_agent_turn};
-use awbrn_ai::mission::TurnEndReason;
 use awbrn_ai::rng::Rng;
 use awbrn_ai::{BaselineAgent, TieBreak};
 use awvm::semantic::{Observation, ObservedEvent};
@@ -122,10 +121,7 @@ struct LifecycleRecorder {
     starts: u32,
     turns: u32,
     refreshes: u32,
-    classifications: u32,
     observations: u32,
-    finalizations: Vec<TurnEndReason>,
-    clears: u32,
 }
 
 impl Agent for LifecycleRecorder {
@@ -145,24 +141,8 @@ impl Agent for LifecycleRecorder {
         self.refreshes += 1;
     }
 
-    fn classify_command(&mut self, _view: &Observation, _command: &awvm::transition::Command) {
-        self.classifications += 1;
-    }
-
     fn observe(&mut self, _events: &[ObservedEvent]) {
         self.observations += 1;
-    }
-
-    fn finalize_trace(
-        &mut self,
-        reason: TurnEndReason,
-    ) -> Result<(), awbrn_ai::mission::TraceError> {
-        self.finalizations.push(reason);
-        Ok(())
-    }
-
-    fn clear_trace(&mut self) {
-        self.clears += 1;
     }
 }
 
@@ -178,10 +158,7 @@ fn one_turn_harness_preserves_match_scoped_agent_state() {
     assert_eq!(agent.starts, 0);
     assert_eq!(agent.turns, 1);
     assert_eq!(agent.refreshes, 0);
-    assert_eq!(agent.classifications, 1);
     assert_eq!(agent.observations, 1);
-    assert_eq!(agent.finalizations.as_slice(), [TurnEndReason::AgentPass]);
-    assert_eq!(agent.clears, 1);
     assert_ne!(
         result.command_fingerprint, 0xcbf2_9ce4_8422_2325,
         "the accepted end-turn command is part of the fingerprint"

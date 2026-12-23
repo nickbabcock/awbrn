@@ -50,9 +50,6 @@ pub struct EventRow {
     pub state: State,
 }
 
-/// Compatibility name for callers that use the older event terminology.
-pub type MatchEventRow = EventRow;
-
 /// Errors from raw event logging and reanalysis.
 #[derive(Debug, thiserror::Error)]
 pub enum EventLogError {
@@ -364,17 +361,6 @@ fn update_fingerprint(mut hash: u64, bytes: &[u8]) -> u64 {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x1000_0000_01b3);
     }
     hash
-}
-
-/// Write stable derived tables from the raw event log.
-pub fn reanalyse_event_log(
-    events: impl AsRef<Path>,
-    output: impl AsRef<Path>,
-) -> Result<ReanalysisSummary, EventLogError> {
-    let rows = read_event_log(events)?;
-    let output = output.as_ref();
-    fs::create_dir_all(output)?;
-    write_event_tables(output, &rows)
 }
 
 /// Verify the fingerprints declared by a run manifest.

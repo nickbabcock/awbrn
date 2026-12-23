@@ -1632,7 +1632,6 @@ impl<'a> Legal<'a> {
         known_hp: impl Fn(&Unit) -> HpRange,
     ) -> Option<Forecast> {
         let turn = self.turn.as_ref()?;
-        crate::benchmark::record_forecast_calculated();
         let state = &self.session.state;
         let dimensions = state.board.dimensions();
         let (from, target) = (
@@ -2019,17 +2018,12 @@ fn push_orders_at<'a, M, V: LegalVisitor>(
         Some(candidates) => {
             let mut valid = true;
             for target in candidates.iter().copied() {
-                crate::benchmark::record_destination_inspected();
                 match destination.can_attack(target) {
                     Ok(true) => {
                         routes.attacks.push(target);
                         match target {
-                            AttackTarget::Unit { .. } => {
-                                crate::benchmark::record_unit_target_found();
-                            }
-                            AttackTarget::Tile { .. } => {
-                                crate::benchmark::record_tile_target_found();
-                            }
+                            AttackTarget::Unit { .. } => {}
+                            AttackTarget::Tile { .. } => {}
                         }
                     }
                     Ok(false) => {}

@@ -1,12 +1,9 @@
 //! What an agent is asked, and how its answer becomes a command.
 
-use awvm::semantic::{CellIdx, Observation, ObservedEvent, State, UnitId};
+use awvm::semantic::{CellIdx, Observation, ObservedEvent, UnitId};
 use awvm::session::{Order, OrderKind, Session};
 use awvm::transition::Command;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-
-use crate::eval::EvalScoreDelta;
-use crate::mission::{DecisionTrace, TraceError, TurnEndReason};
 
 /// One decision, from a position the agent can see.
 ///
@@ -37,57 +34,16 @@ pub trait Agent {
     /// Refresh state after an accepted command.
     fn refresh(&mut self, _view: &Observation) {}
 
-    /// Return the state used to make the current plan, when available.
-    fn planned_state(&self) -> Option<State> {
-        None
-    }
-
-    /// Return the command used by the current plan, when available.
-    fn planned_command(&self) -> Option<Command> {
-        None
-    }
-
     /// Discard the current plan after a rejection.
     fn reject(&mut self, _view: &Observation) {}
-
-    /// Return true when the harness should preflight commands for this agent.
-    fn requires_command_preflight(&self) -> bool {
-        true
-    }
-
-    /// Classify the selected command.
-    fn classify_command(&mut self, _view: &Observation, _command: &Command) {}
-
-    /// Finalize the current decision trace.
-    fn finalize_trace(&mut self, _reason: TurnEndReason) -> Result<(), TraceError> {
-        Ok(())
-    }
-
-    /// Return the finalized decision trace, if any.
-    fn trace(&self) -> Option<&DecisionTrace> {
-        None
-    }
-
-    /// Clear turn-local state.
-    fn clear_trace(&mut self) {}
 
     /// Return lifecycle timing counters.
     fn timing(&self) -> Option<AgentTiming> {
         None
     }
 
-    /// Return search counters when this agent has them.
-    fn search_stats(&self) -> Option<SearchStats> {
-        None
-    }
-
     /// Return planner counters when this agent has them.
     fn planner_stats(&self) -> Option<crate::planner::PlannerStats> {
-        None
-    }
-
-    /// Return wall-clock decision samples when the agent records them.
-    fn search_decision_times_nanos(&self) -> Option<Vec<u64>> {
         None
     }
 }
@@ -101,8 +57,6 @@ pub struct AgentTiming {
     pub plan_refresh_nanos: u64,
     /// Time spent selecting a baseline command.
     pub baseline_selection_nanos: u64,
-    /// Time spent recording trace data.
-    pub trace_recording_nanos: u64,
 }
 
 impl AgentTiming {
@@ -113,7 +67,6 @@ impl AgentTiming {
             plan_refresh_nanos: self.plan_refresh_nanos + other.plan_refresh_nanos,
             baseline_selection_nanos: self.baseline_selection_nanos
                 + other.baseline_selection_nanos,
-            trace_recording_nanos: self.trace_recording_nanos + other.trace_recording_nanos,
         }
     }
 
@@ -129,229 +82,6 @@ impl AgentTiming {
             baseline_selection_nanos: self
                 .baseline_selection_nanos
                 .saturating_sub(before.baseline_selection_nanos),
-            trace_recording_nanos: self
-                .trace_recording_nanos
-                .saturating_sub(before.trace_recording_nanos),
-        }
-    }
-}
-
-/// Counters from the one-pass search.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct SearchStats {
-    /// Complete candidate plans that reached the evaluator.
-    pub nodes_evaluated: u64,
-    /// Legal alternatives that did not reach the evaluator.
-    pub legal_candidates_rejected: u64,
-    /// Greedy seed plans that the search built.
-    pub seed_plans: u64,
-    /// Seed plans that the search changed.
-    pub changed_seed_plans: u64,
-    /// Changed plans with two non-terminal leaves that were broken down.
-    pub changed_leaf_breakdowns: u64,
-    /// Sum of selected-minus-seed evaluator terms for changed plans.
-    pub changed_leaf_deltas: EvalScoreDelta,
-    /// Sum of the same changes under the standard evaluator.
-    pub standard_leaf_deltas: EvalScoreDelta,
-    /// Distribution of standard front deltas.
-    pub standard_front_deltas: MarginalDistribution,
-    /// Distribution of standard exposure deltas.
-    pub standard_exposure_deltas: MarginalDistribution,
-    /// Search coverage measurements.
-    pub coverage: SearchCoverage,
-}
-
-impl SearchStats {
-    /// Add counters from one search run.
-    pub fn add(&mut self, other: Self) {
-        self.nodes_evaluated += other.nodes_evaluated;
-        self.legal_candidates_rejected += other.legal_candidates_rejected;
-        self.seed_plans += other.seed_plans;
-        self.changed_seed_plans += other.changed_seed_plans;
-        self.changed_leaf_breakdowns += other.changed_leaf_breakdowns;
-        self.changed_leaf_deltas
-            .add_assign(other.changed_leaf_deltas);
-        self.standard_leaf_deltas
-            .add_assign(other.standard_leaf_deltas);
-        self.standard_front_deltas.add(other.standard_front_deltas);
-        self.standard_exposure_deltas
-            .add(other.standard_exposure_deltas);
-        self.coverage.add(other.coverage);
-    }
-}
-
-/// Coverage for one searchable coordinate, aggregated over decisions.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct SearchCoordinateCoverage {
-    /// The order position in the complete turn plan.
-    pub coordinate: usize,
-    /// Decisions that had this searchable coordinate.
-    pub searchable_decisions: u64,
-    /// Decisions that visited this coordinate.
-    pub visited_decisions: u64,
-    /// Legal alternatives enumerated for this coordinate.
-    pub alternatives_generated: u64,
-    /// Alternatives that did not reach the evaluator.
-    pub alternatives_rejected: u64,
-    /// Complete alternatives that reached the evaluator.
-    pub alternatives_evaluated: u64,
-}
-
-/// Deterministic coverage measurements for the one-pass search.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct SearchCoverage {
-    /// Search decisions with a complete greedy seed.
-    pub decisions: u64,
-    /// Searchable coordinate occurrences in those decisions.
-    pub searchable_coordinates: u64,
-    /// Searchable coordinate occurrences that received a visit.
-    pub visited_searchable_coordinates: u64,
-    /// Searchable coordinate occurrences in the final quartile.
-    pub final_quartile_searchable_coordinates: u64,
-    /// Final-quartile coordinate occurrences that received a visit.
-    pub visited_final_quartile_coordinates: u64,
-    /// Decisions that used all nodes before their final searchable coordinate.
-    pub decisions_exhausted_before_final_coordinate: u64,
-    /// Seed plans made by the search.
-    pub seed_plans: u64,
-    /// Seed plans changed by the search.
-    pub changed_seed_plans: u64,
-    /// Nodes requested by the search.
-    pub nodes_requested: u64,
-    /// Nodes used by the search.
-    pub nodes_used: u64,
-    /// First visited coordinate in this aggregate.
-    pub first_visited_coordinate: Option<usize>,
-    /// Last visited coordinate in this aggregate.
-    pub last_visited_coordinate: Option<usize>,
-    /// Coordinate visits grouped by round-robin pass.
-    pub coordinate_visits_by_pass: Vec<u64>,
-    /// Per-coordinate counters.
-    pub coordinates: Vec<SearchCoordinateCoverage>,
-}
-
-impl SearchCoverage {
-    /// Add one search coverage aggregate.
-    pub fn add(&mut self, other: Self) {
-        self.decisions += other.decisions;
-        self.searchable_coordinates += other.searchable_coordinates;
-        self.visited_searchable_coordinates += other.visited_searchable_coordinates;
-        self.final_quartile_searchable_coordinates += other.final_quartile_searchable_coordinates;
-        self.visited_final_quartile_coordinates += other.visited_final_quartile_coordinates;
-        self.decisions_exhausted_before_final_coordinate +=
-            other.decisions_exhausted_before_final_coordinate;
-        self.seed_plans += other.seed_plans;
-        self.changed_seed_plans += other.changed_seed_plans;
-        self.nodes_requested += other.nodes_requested;
-        self.nodes_used += other.nodes_used;
-        if self.first_visited_coordinate.is_none() {
-            self.first_visited_coordinate = other.first_visited_coordinate;
-        }
-        self.last_visited_coordinate = other
-            .last_visited_coordinate
-            .or(self.last_visited_coordinate);
-        if self.coordinate_visits_by_pass.len() < other.coordinate_visits_by_pass.len() {
-            self.coordinate_visits_by_pass
-                .resize(other.coordinate_visits_by_pass.len(), 0);
-        }
-        for (left, right) in self
-            .coordinate_visits_by_pass
-            .iter_mut()
-            .zip(other.coordinate_visits_by_pass)
-        {
-            *left += right;
-        }
-        for coordinate in other.coordinates {
-            let Some(existing) = self
-                .coordinates
-                .iter_mut()
-                .find(|existing| existing.coordinate == coordinate.coordinate)
-            else {
-                self.coordinates.push(coordinate);
-                continue;
-            };
-            existing.searchable_decisions += coordinate.searchable_decisions;
-            existing.visited_decisions += coordinate.visited_decisions;
-            existing.alternatives_generated += coordinate.alternatives_generated;
-            existing.alternatives_rejected += coordinate.alternatives_rejected;
-            existing.alternatives_evaluated += coordinate.alternatives_evaluated;
-        }
-        self.coordinates
-            .sort_by_key(|coordinate| coordinate.coordinate);
-    }
-}
-
-/// A compact distribution of one marginal evaluator term, in funds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct MarginalDistribution {
-    /// Number of recorded changes.
-    pub count: u64,
-    /// Sum of the changes.
-    pub sum: f64,
-    /// Sum of squared changes.
-    pub sum_squared: f64,
-    /// Smallest change.
-    pub min: f64,
-    /// Largest change.
-    pub max: f64,
-    /// Counts in fixed funds ranges from below -50k to at least 20k.
-    pub buckets: [u64; 11],
-}
-
-impl MarginalDistribution {
-    const EDGES: [f64; 10] = [
-        -50_000.0, -20_000.0, -10_000.0, -5_000.0, -2_000.0, 0.0, 2_000.0, 5_000.0, 10_000.0,
-        20_000.0,
-    ];
-
-    /// Make an empty distribution.
-    pub const fn new() -> Self {
-        Self {
-            count: 0,
-            sum: 0.0,
-            sum_squared: 0.0,
-            min: 0.0,
-            max: 0.0,
-            buckets: [0; 11],
-        }
-    }
-
-    /// Record one marginal change.
-    pub fn record(&mut self, value: f64) {
-        let bucket = Self::EDGES
-            .iter()
-            .position(|edge| value < *edge)
-            .unwrap_or(Self::EDGES.len());
-        self.count += 1;
-        self.sum += value;
-        self.sum_squared += value * value;
-        if self.count == 1 {
-            self.min = value;
-            self.max = value;
-        } else {
-            self.min = self.min.min(value);
-            self.max = self.max.max(value);
-        }
-        self.buckets[bucket] += 1;
-    }
-
-    /// Add another distribution.
-    pub fn add(&mut self, other: Self) {
-        if other.count == 0 {
-            return;
-        }
-        if self.count == 0 {
-            self.min = other.min;
-            self.max = other.max;
-        } else {
-            self.min = self.min.min(other.min);
-            self.max = self.max.max(other.max);
-        }
-        self.count += other.count;
-        self.sum += other.sum;
-        self.sum_squared += other.sum_squared;
-        for (left, right) in self.buckets.iter_mut().zip(other.buckets) {
-            *left += right;
         }
     }
 }
@@ -368,9 +98,7 @@ pub struct NodeBudget(u32);
 impl NodeBudget {
     pub const ONE: Self = Self(1);
     pub const FOUR: Self = Self(4);
-    pub const EIGHT: Self = Self(8);
     pub const SIXTEEN: Self = Self(16);
-    pub const THIRTY_TWO: Self = Self(32);
     pub const TWO_HUNDRED_FIFTY_SIX: Self = Self(256);
 
     /// Make a nonzero node budget.

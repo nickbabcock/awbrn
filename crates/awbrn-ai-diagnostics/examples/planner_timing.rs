@@ -19,8 +19,7 @@
 //! it natively to get the ratio for the same games. The work counts must be
 //! equal in the two builds.
 //!
-//! `medium` and `hard` are the planners that those profiles seat. The other
-//! modes name a planner configuration.
+//! `medium` and `hard` are the planners that those profiles seat.
 //!
 //! ```text
 //! cargo build --release -p awbrn-ai-diagnostics --example planner_timing \
@@ -30,7 +29,7 @@
 //!   /w/assets/ai-diagnostics/global-league-pool/manifest.json 1 hard
 //! ```
 //!
-//! Usage: `planner_timing <manifest> <pairs-per-map> <medium|hard|v2|v3|v4|v5|v6|v6-canonical|v7|v8|v8-move|v9> [map-id] [fog]`
+//! Usage: `planner_timing <manifest> <pairs-per-map> <medium|hard> [map-id] [fog]`
 //!
 //! With `fog`, the games are played in fog.
 
@@ -59,7 +58,7 @@ const CROWDED_MAPS: [(u32, usize, &str); 4] = [
 const RUN_SEED: u64 = 0x7a11_0002;
 const DAYS: u64 = 35;
 
-const USAGE: &str = "usage: planner_timing <manifest> <pairs-per-map> <medium|hard|v2|v3|v4|v5|v6|v6-canonical|v7|v8|v8-move|v9> [map-id] [fog]";
+const USAGE: &str = "usage: planner_timing <manifest> <pairs-per-map> <medium|hard> [map-id] [fog]";
 
 /// One complete planner turn.
 struct Turn {
@@ -103,16 +102,6 @@ fn main() {
     let config = match mode.as_str() {
         "medium" => MEDIUM.planner.expect("Medium seats a planner"),
         "hard" => HARD.planner.expect("Hard seats a planner"),
-        "v2" => PlannerConfig::V2,
-        "v3" => PlannerConfig::V3,
-        "v4" => PlannerConfig::V4,
-        "v5" => PlannerConfig::V5,
-        "v6" => PlannerConfig::V6,
-        "v6-canonical" => PlannerConfig::V6_CANONICAL,
-        "v7" => PlannerConfig::V7,
-        "v8" => PlannerConfig::V8,
-        "v8-move" => PlannerConfig::V8_MOVE,
-        "v9" => PlannerConfig::V9,
         other => panic!("unknown mode {other}"),
     };
     let registry = MapRegistry::load(&MapManifest::read(manifest).expect("manifest reads"))

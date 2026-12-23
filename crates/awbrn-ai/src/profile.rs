@@ -16,9 +16,6 @@ use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 
 /// The scoring configuration of `ai-easy-v2` and of the retired `ai-hard-v2`.
-///
-/// Planner configurations up to `planner-v4` use it for their seed plan and
-/// their fallback.
 pub const HARD_V2_CONFIG: BaselineConfig = BaselineConfig {
     identifier: "greedy-capturer-shortfall-50-generic-tactical-v2-conceal",
     weights: Weights {
@@ -31,8 +28,7 @@ pub const HARD_V2_CONFIG: BaselineConfig = BaselineConfig {
 /// The `ai-hard-v2` scoring with a build floor, so a factory is not left
 /// empty while the funds can buy a unit.
 ///
-/// Planner configurations from `planner-v5` to `planner-v7-wide` use it for
-/// their seed plan and their fallback.
+/// [`V8_GREEDY_CONFIG`] adds to it.
 pub const HARD_V3_CONFIG: BaselineConfig = BaselineConfig {
     identifier: "greedy-capturer-shortfall-50-generic-tactical-v2-conceal-build-floor",
     weights: Weights {
@@ -42,11 +38,9 @@ pub const HARD_V3_CONFIG: BaselineConfig = BaselineConfig {
     ..HARD_V2_CONFIG
 };
 
-/// The greedy policy of `planner-v8`: the [`HARD_V3_CONFIG`] scoring with
+/// What the greedy policies of the seated planners share: the [`HARD_V3_CONFIG`] scoring with
 /// the build model and its range term, the commander effects, the power
 /// policy and the firing positions of indirect units.
-///
-/// [`PlannerConfig::V8`] uses it for its seed plan and its fallback.
 pub const V8_GREEDY_CONFIG: BaselineConfig = BaselineConfig {
     identifier: "greedy-capturer-shortfall-50-generic-tactical-v2-conceal-build-floor-v8",
     weights: Weights {
@@ -509,8 +503,8 @@ mod tests {
     #[test]
     fn current_profile_fingerprints_are_locked() {
         assert_eq!(EASY.configuration_fingerprint(), "1f129fffc6556ade");
-        assert_eq!(MEDIUM.configuration_fingerprint(), "e40321c8c4668b76");
-        assert_eq!(HARD.configuration_fingerprint(), "32ad483235df914a");
+        assert_eq!(MEDIUM.configuration_fingerprint(), "ecbf12f32c9bbf7e");
+        assert_eq!(HARD.configuration_fingerprint(), "7b7edc67068ec0b7");
     }
 
     #[test]

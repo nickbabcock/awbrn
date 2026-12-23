@@ -34,10 +34,7 @@ The run always writes the manifest, append-only event log, match rows,
 reduction, and performance output. The plan can also request outcome features,
 producer usability, review, and verification.
 
-Use the checked-in small plan for a smoke run. Use
-`search-production-multimap-plan.json` for the saved search experiment. Search,
-learned, and tactical agents are diagnostics candidates. They are not player
-profiles.
+Use the checked-in small plan for a smoke run.
 
 ## Parallel workers
 
@@ -55,8 +52,8 @@ include the effect of other workers on the same host.
 
 ```text
 cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  sprt --plan assets/ai-diagnostics/sprt/planner-v1-vs-hard.json \
-  --output target/sprt-planner-v1 [--jobs 8]
+  sprt --plan assets/ai-diagnostics/sprt/planner-v9-vs-v8-move-fixed280.json \
+  --output target/planner-v9 [--jobs 8]
 ```
 
 The `sprt` command retains its name but uses bounded betting evidence.
@@ -87,13 +84,32 @@ other missing outcomes stop the run with an error.
 
 The planner respects the plan's `node_budget`, including reply evaluations.
 Use `256` to match the Medium and Hard profiles, which use `planner-v8-move`
-and `planner-v9`.
-`planner-v3` uses at most 16 evaluations, so a budget of `32` does not change
-it. A budget of `1` scores only the seed turn. Use a new run directory after a
+and `planner-v9`. A budget of `1` scores only the seed turn. Use a new run directory after a
 policy or budget change.
 
 Use sequential runs for development. Keep the frozen gate and the sealed
 holdout for a release decision.
+
+### Compare a candidate with the Hard profile
+
+Three plans compare a candidate with the profile `ai-hard-v5`, with an agent
+built again in each turn as the host does:
+
+- `candidate-vs-hard-clear.json`: two seats without fog, 14 development maps.
+- `candidate-vs-hard-fog.json`: the same maps in fog.
+- `candidate-vs-hard-multiplayer.json`: maps for five and six seats, no teams.
+
+Copy a plan, and change its candidate, `run_id` and `run_seed`. The candidate
+in the file is the planner of Hard itself, so its differential is zero. Both
+sides have the same work threshold unless the candidate sets `turn_work`. The
+command prints the simulated greedy decisions of each side and the most in one
+turn. Compare those, not the turn times.
+
+With `"multiplayer": true`, the map IDs name files in `assets/maps` with three
+or more factions. The candidate plays seats 0, 2, 4 and the baseline the
+others, and the second game swaps the sides. A game goes to the side that has
+the winner. This measures a planner against rivals of both kinds, not a single
+candidate among baselines.
 
 ### Examine some games of a run again
 
@@ -117,7 +133,7 @@ the true state at the start of each turn:
 
 ```text
 cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  fog-accuracy --plan assets/ai-diagnostics/sprt/planner-v6-fog-state-dev-fixed56.json \
+  fog-accuracy --plan assets/ai-diagnostics/sprt/planner-v9-vs-v8-move-fog-fixed280.json \
   --output target/fog-accuracy [--games 28] [--jobs N]
 ```
 
@@ -128,81 +144,19 @@ army with the old rule that the enemy army equals our army now. It also
 compares the property estimate with the count of properties seen as
 enemy-owned. The true state is used only for this score.
 
-The plan `planner-v6-fog-state-dev-fixed56.json` compares `planner-v6-fog`
-with `planner-v6` on the 14 development maps with fog on. It uses 56 pairs
-and no early stop. Without fog, `planner-v6-fog` plays the same commands as
-`planner-v6`. Diagnostics average threat over the possible positions of
-each tracked unit. The policy uses only enemy positions known in the current
-own turn.
-Production uses the v6 estimate of enemy composition.
-The income ledger remains available for diagnostics. It does not set build
-scores.
+No profile uses the memory. Set `"fog_memory": true` in a planner of a plan to
+give it one. Without fog, the memory does not change the commands. The policy
+uses only enemy positions known in the current own turn. The planner models
+hidden properties with full capture points, for the last owner seen, or
+neutral if no owner was seen. A host that builds the agent again in each turn
+keeps the memory for one turn only. `crates/awbrn-ai/research` has the
+measurements.
 
-The planner models hidden properties with full capture points. It uses the
-last owner seen, or neutral ownership if no owner was seen. It projects each
-predicted position through the player's view before comparing it with the
-next observation. These steps let capture rollouts complete and keep an
-expected loss of sight from causing a new plan. The plan
-`planner-v6-fog-state-dev-fixed56.json` tests this position model against v6
-on new development seeds.
-
-## Measure planner strength and turn time
-
-Run the fixed comparison of the final `planner-v6` against `planner-v4`, the
-production baseline before this stack:
-
-```text
-cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  sprt --plan assets/ai-diagnostics/sprt/planner-v6-vs-v4-fixed280.json \
-  --output target/planner-v6-comparison
-```
-
-The [corrected comparison](../../assets/ai-diagnostics/sprt/results/planner-v6-vs-v4-fixed280-summary.json)
-completed 280 pairs with a mean pair differential of +0.2679 and a descriptive
-95% half-width of 0.0757. There were no invalid commands. Each of the 14
-development maps has 20 pairs. The run uses fresh seat seeds. It does not
-provide a map holdout result. The sequential decision remains inconclusive
-at the configured error rates of 1e-9.
-
-The [earlier v6 summary](../../assets/ai-diagnostics/sprt/results/planner-v6-vs-v5-fixed280-summary.json)
-used twice the fitted bank value. It records the old score. It does not
-measure the corrected score. The corrected model stores the bank coefficient
-per fund. The live score uses half the difference between the two bank terms.
-
-Run the fixed comparison of `planner-v5` against `planner-v4`:
-
-```text
-cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  sprt --plan assets/ai-diagnostics/sprt/planner-v5-vs-v4-fixed280.json \
-  --output target/planner-v5-comparison
-```
-
-`planner-v5` adds two changes to `planner-v4`. A power plan uses a legal
-commander power before all other orders, and the Hard policy plays the rest of
-the turn. The scoring `HARD_V3_CONFIG` adds a build floor, so a factory is
-not left empty while the funds can buy a unit. This configuration is an intermediate step. Use the final `planner-v6`
-comparison against `planner-v4` for the production decision.
-
-The plan `planner-v4-vs-v3-fixed280.json` records the earlier comparison of
-`planner-v4` against `planner-v3`. Each plan plays 280 pairs on 14 development
-maps. Each plan uses both seats, a 35-day limit, and 32 evaluations per
-planning call. The
-[archived summary](../../assets/ai-diagnostics/sprt/results/planner-v4-review-summary.json)
-records the source, inputs, results, and timing environment. The
-[summary of the `planner-v3` promotion](../../assets/ai-diagnostics/sprt/results/hard-v3-review-summary.json)
-records the earlier comparison against `ai-hard-v2`. Its plan was removed
-with the profile `ai-hard-v3`. These maps have been used
-in development. Their results do not supply holdout evidence.
+## Measure turn time
 
 The replay regression tests in `crates/awbrn-ai/tests/replay_regressions.rs`
 play positions from a match that a person won against the Hard profile. They
 are fast tactical checks. They do not replace a paired experiment.
-
-The [corrected v6 timing record](../../assets/ai-diagnostics/sprt/results/planner-v6-timing.json)
-measures 715 turns on one thread. Native p95 is 1,136.6 ms. Wasm p95 under
-Node 24.14.1 and V8 is 1,599.1 ms. The work counts and game lengths match.
-These measurements use a local virtual machine. They do not measure the
-service host.
 
 Run `mise run ai:timing` on an idle host for native turn times of the Hard
 profile. To measure Wasm turn times with Node and V8, run:
@@ -225,18 +179,15 @@ comparing times. Host load affects elapsed
 time. Measure the service host before setting a runtime requirement.
 Wall-clock limits are excluded from CI; tests check deterministic work limits.
 
-## Measure planner-v8
+## The planners
 
 The Medium profile seats `planner-v8-move`, which adds the move model
 (`assets/ai-diagnostics/move-policy/README.md`) to `planner-v8`, and the
 Hard profile seats `planner-v9` (below). The experiments that were
 not kept are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
-`planner-v8` is `planner-v7` with:
+`planner-v8`, the common base of the two, has:
 
-- the wider search of `planner-v7-wide`: no work threshold (`planner-v8-move`
-  has one, see "Bound the turn time"), and about four times the plans and
-  reply checks. One plan uses at most 215 nodes, so its
-  plans set a node budget of 256;
+- one plan of at most 215 nodes, so plans set a node budget of 256;
 - the build model fitted to human builds
   (`assets/ai-diagnostics/build-policy/README.md`), with a term for the
   attack range that the commander adds to indirect units (Grit buys more
@@ -250,23 +201,6 @@ not kept are in `crates/awbrn-ai/diagnostics/experiments-not-kept.md`.
 - the ferry of spare capturers to properties they cannot reach on foot;
 - the march plan for a power that takes a property in one capture (Sami's
   super power).
-
-The plans compare `planner-v8` with `planner-v7` on the 14 development maps
-with a day limit of 35:
-
-- `planner-v8-vs-v7-fixed280.json`: the Andy mirror, 280 pairs.
-- `planner-v8-vs-v7-<commander>-fixed56.json`: the mirrors of Drake, Eagle,
-  Grit, Kindle, Lash, Max and Sami, 56 pairs each.
-- `planner-v8-vs-v7-fog-fixed56.json`: the Andy mirror in fog, 56 pairs.
-- `planner-v8-vs-v7-rebuilt-fixed280.json` and
-  `planner-v8-vs-v7-sami-rebuilt-fixed56.json`: the Andy and Sami mirrors with
-  an agent built again in each turn, as the host does (see below).
-
-```text
-cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  sprt --plan assets/ai-diagnostics/sprt/planner-v8-vs-v7-fixed280.json \
-  --output target/planner-v8
-```
 
 The host builds a new agent for each turn (`awbrn_server::play_ai_turn`). Set
 `"rebuild_agent_each_turn": true` in a plan to do the same: each agent is
@@ -379,21 +313,7 @@ turn. The 56 pairs are the first 56 of longer runs, stopped for time. No run
 had fog or a commander other than Andy.
 
 There is no measure of the cost with more than two seats, where the threshold
-stops far more turns: the SPRT runner seats two agents.
-
-## Run a search budget sweep
-
-```text
-cargo run -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  search-sweep --plan assets/ai-diagnostics/search-budget-sweep-plan.json \
-  --output target/ai-search-sweep
-```
-
-The search budget sweep holds the evaluator, maps, seeds, and reply policy fixed.
-It compares sequential-quota and round-robin allocation at 4, 16, 64, and 256
-nodes. It uses separate tuning and evaluation seed sets. The output contains
-`search-coverage-matrix.json`, `budget-sweep.json`, `scenario-reachability.json`,
-and `search-sweep-decision.json` with a Markdown rendering beside the JSON record.
+stops far more turns.
 
 ## Analyze and resume
 
@@ -436,10 +356,6 @@ evaluator scores, candidate generation, greedy repair, search, or selected
 commands. The producer fields in `feature-analysis/features.jsonl` are the
 corpus-level record and are reused by the producer stage.
 
-Model files are resolved as safe paths relative to the plan. Their content,
-not their path, enters the agent identity. A non-converged or insufficient
-corpus cannot enter a learned candidate.
-
 ## Add a candidate
 
 Add an `AgentSpec` variant in the diagnostics crate. Validate all fields,
@@ -472,7 +388,7 @@ SPRT plans accept the same `agent_seed_protocol` field. The SPRT result records
 a seat-based protocol. Old SPRT plans and results use role-based seeds. Both
 runners use the same seed assignment with one or more workers.
 
-Use `assets/ai-diagnostics/sprt/planner-v3-seat-seeded-smoke.json` to check the
+Use `assets/ai-diagnostics/sprt/planner-seat-seeded-smoke.json` to check the
 planner with seat-based seeds. Its two pairs and two-day limit test the run
 path only. They do not measure match strength. Historical results require
 the original source revision and plans.

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "run_id": "candidate-vs-hard-multiplayer",
+  "candidate": { "kind": "planner", "identifier": "planner-v9", "configuration": "v9" },
+  "baseline": { "kind": "ai-profile", "profile_id": "ai-hard-v5" },
+  "multiplayer": true,
+  "maps": [162795, 168602, 108806, 186800],
+  "fog": false,
+  "run_seed": 2026122210003,
+  "agent_seed_protocol": "seat-seeded",
+  "rebuild_agent_each_turn": true,
+  "max_pairs": 140,
+  "limits": { "day_limit": 35, "node_budget": 256, "refusal_limit": 64 }
+}

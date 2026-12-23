@@ -18,7 +18,7 @@ awbrn-map = { path = "../awbrn-map" }
 awbrn-server = { path = "../awbrn-server" }
 awbrn-types = { path = "../awbrn-types" }
 awbw-replay = { path = "../awbw-replay" }
-awvm = { path = "../awvm", features = ["benchmark-counters"] }
+awvm = { path = "../awvm" }
 awvm-awbw = { path = "../awvm-awbw" }
 criterion = { workspace = true }
 serde.workspace = true
