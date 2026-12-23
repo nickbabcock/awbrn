@@ -504,7 +504,7 @@ mod tests {
     fn current_profile_fingerprints_are_locked() {
         assert_eq!(EASY.configuration_fingerprint(), "1f129fffc6556ade");
         assert_eq!(MEDIUM.configuration_fingerprint(), "ecbf12f32c9bbf7e");
-        assert_eq!(HARD.configuration_fingerprint(), "7b7edc67068ec0b7");
+        assert_eq!(HARD.configuration_fingerprint(), "5ed3bd9b58a99ba2");
     }
 
     #[test]

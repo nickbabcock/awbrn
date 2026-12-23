@@ -567,8 +567,14 @@ fn a_fog_prediction_keeps_the_observed_state_separate_from_the_model() {
     memory.update(&view);
     let modeled = Session::new(memory.planning_state(observed.state()));
     assert_ne!(modeled.state(), observed.state());
-    let predicted = line_positions(&modeled, &[], true).expect("the model projects");
+    let predicted = line_positions(&modeled, &[], true, false).expect("the model projects");
     assert_eq!(predicted, vec![observed.state().clone()]);
+    // The planner of Hard compares with a view whose hidden properties have
+    // capture points.
+    let mut repaired = observed;
+    repair_fog_properties(&mut repaired);
+    let predicted = line_positions(&modeled, &[], true, true).expect("the model projects");
+    assert_eq!(predicted, vec![repaired.state().clone()]);
 }
 
 #[test]
@@ -621,7 +627,7 @@ fn a_predicted_loss_of_sight_does_not_require_a_replan() {
     assert!(observed.state().units.get(UnitId::new(2)).is_some());
     let destination = state.board.dimensions().cell_index(Pos::new(2, 6)).unwrap();
     let play = Play::new(UnitId::new(1), destination, OrderKind::Wait);
-    let predicted = line_positions(&observed, &[play], true).expect("the line projects");
+    let predicted = line_positions(&observed, &[play], true, false).expect("the line projects");
     let mut truth = Session::new(state);
     let command = play.command(&truth).expect("the recon can move");
     truth
@@ -630,7 +636,7 @@ fn a_predicted_loss_of_sight_does_not_require_a_replan() {
     let actual = Session::from_observation(&observe(truth.state())).expect("the view reifies");
     assert!(actual.state().units.get(UnitId::new(2)).is_none());
     assert_eq!(predicted.last(), Some(actual.state()));
-    let unprojected = line_positions(&observed, &[play], false).expect("the old line plays");
+    let unprojected = line_positions(&observed, &[play], false, false).expect("the old line plays");
     assert_ne!(unprojected.last(), Some(actual.state()));
 }
 
@@ -662,7 +668,7 @@ fn the_configuration_fingerprints_do_not_change() {
     for (config, expected) in [
         (PlannerConfig::V8, "ff3deaf45512f30d"),
         (PlannerConfig::V8_MOVE, "117159637016f2c4"),
-        (PlannerConfig::V9, "8b112a539bbb5ae9"),
+        (PlannerConfig::V9, "7a158807c7ac0fdd"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -720,6 +726,30 @@ fn the_work_threshold_reads_the_seats_of_the_match() {
     assert_eq!(v9.work_limit(&state), Some(TURN_WORK_V9));
     let medium = PlannerConfig::V8_MOVE;
     assert_eq!(medium.work_limit(&arena(false, 1)), Some(TURN_WORK_V8_MOVE));
+}
+
+/// The fog memory works only in fog and in a match of two seats.
+#[test]
+fn only_a_match_of_two_seats_in_fog_uses_the_fog_memory() {
+    let (mut five, _) = five_seats([1, 2, 3, 4, 5]);
+    five.settings.fog = true;
+    assert!(!PlannerConfig::V9.remembers(&five.settings, 3));
+    for (state, uses) in [
+        (arena(true, 1), true),
+        (arena(false, 1), false),
+        (five, false),
+    ] {
+        let view = awvm::semantic::observe(
+            &awvm::semantic::AwbwVisibility,
+            &state,
+            &state.turn.active_player,
+        )
+        .unwrap();
+        let mut agent = PlannerAgent::with_config(1, PlannerConfig::V9);
+        agent.remember(&view);
+        assert_eq!(agent.memory.version() > 0, uses);
+        assert_eq!(agent.remembers(&state), uses);
+    }
 }
 
 /// The largest number of nodes that one plan can use.
@@ -3422,7 +3452,7 @@ fn the_seated_planners_play_the_pinned_games() {
             "e8187b1f90baefdf",
         ),
         (PlannerConfig::V9, hard, false, 176, "e878a9ab52f1e805"),
-        (PlannerConfig::V9, hard, true, 152, "96f426f9c5ccbb66"),
+        (PlannerConfig::V9, hard, true, 174, "2f264b03f9542b56"),
     ];
     let actual = pins.map(|(config, nodes, fog, _, _)| {
         let (commands, digest) = golden_game(config, fog, nodes);
@@ -3739,8 +3769,8 @@ fn a_decisive_lab_capture_is_worth_a_headquarters() {
 /// planner-v9 is planner-v8 with the tree move model and the next-unit
 /// model, the contest switches with the two greedy switches, and the
 /// rollout check of three turns: the configuration that the tests above
-/// play as `move2_combo(true)`, under its own names and with its work
-/// thresholds.
+/// play as `move2_combo(true)`, under its own names, with its work
+/// thresholds and the fog memory.
 #[test]
 fn planner_v9_adds_only_its_parts() {
     let v9 = PlannerConfig::V9;
@@ -3750,6 +3780,7 @@ fn planner_v9_adds_only_its_parts() {
             identifier: combo.identifier,
             turn_work: combo.turn_work,
             duel_turn_work: combo.duel_turn_work,
+            fog_memory: combo.fog_memory,
             baseline: crate::baseline::BaselineConfig {
                 identifier: combo.baseline.identifier,
                 ..v9.baseline

@@ -144,13 +144,31 @@ army with the old rule that the enemy army equals our army now. It also
 compares the property estimate with the count of properties seen as
 enemy-owned. The true state is used only for this score.
 
-No profile uses the memory. Set `"fog_memory": true` in a planner of a plan to
-give it one. Without fog, the memory does not change the commands. The policy
-uses only enemy positions known in the current own turn. The planner models
-hidden properties with full capture points, for the last owner seen, or
-neutral if no owner was seen. A host that builds the agent again in each turn
-keeps the memory for one turn only. `crates/awbrn-ai/research` has the
-measurements.
+The Hard profile uses the memory in fog matches of two seats. Set
+`"fog_memory": false` in a planner of a plan to turn it off. Without fog or
+with more seats, the memory does not change the commands. The policy uses
+only enemy positions known in the current own turn. The planner models hidden
+properties with full capture points, for the last owner seen, or neutral if no
+owner was seen, and it gives each enemy an infantry far out of sight, so a
+kill of the last visible unit is not a win by rout. A host that builds the
+agent again in each turn keeps the memory for one turn only.
+
+`planner-v9` with the memory against `planner-v9` without it, in fog and at the
+same work threshold. Mean pair differential with the descriptive 95% half
+width:
+
+| Seats | Maps | Pairs | Score |
+| --- | --- | --- | --- |
+| Two | 7 Fog of War maps, SPRT that accepted a gain | 119 | +0.458 ± 0.121 |
+| Two | 21 development maps, independent fixed runs | 154 | +0.357 ± 0.106 |
+| Five and six | 4 maps, all runs | 144 | −0.021 ± 0.083 |
+
+The gain is for two seats. With more seats there was none, and on one map a
+decision took far more work, so the memory is off there. The planner without
+the reserve infantry scored 0.232 ± 0.171 less in 56 pairs of two seats.
+Memory of enemy units over several turns, which needs a host that keeps the
+memory, showed no clear gain in 28 pairs. `crates/awbrn-ai/research` has the
+measurements of an earlier planner.
 
 ## Measure turn time
 
@@ -288,6 +306,11 @@ In the longest turns, one decision of Hard took 0.4 to 0.7 ms without fog and
 up to 1.2 ms in fog, and one of Medium at most 0.22 ms. On the development
 maps, for two seats, the longest turn of Hard was 6.38 s, at 0.4 ms for each
 decision. The most in 16 consecutive turns was 64 s.
+
+These times come from before the fog memory of Hard. In one fog game on each of
+five two-seat maps, the memory raised the Wasm instructions for one decision by
+about 14% on average, from 12% less to 44% more by map. The seconds were not
+measured again on a quiet host. Other games keep their cost.
 
 Compare times only from a quiet host: the same games took up to five times as
 long while other builds and tests ran. The work counts do not change.

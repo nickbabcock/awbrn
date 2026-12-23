@@ -37,8 +37,9 @@ use std::sync::Arc;
 use awvm::query::{self, Travel};
 use awvm::ruleset::{self, TerrainTrait, UnitKind};
 use awvm::semantic::{
-    CAPTURE_REQUIRED_POINTS, CellIdx, Dimensions, Location, Observation, ObservedPlayer,
-    ObservedTileOwner, ObservedUnitHp, PlayerId, PlayerIdx, Pos, State, TileOwner, TileVisibility,
+    CAPTURE_REQUIRED_POINTS, CellIdx, Concealment, Dimensions, Location, Observation,
+    ObservedPlayer, ObservedTileOwner, ObservedUnitHp, PlayerId, PlayerIdx, PlayerStatus, Pos,
+    State, TileOwner, TileVisibility, Unit, UnitAction, UnitId,
 };
 
 use crate::threat::{ThreatOverlay, hostile};
@@ -166,6 +167,8 @@ pub struct FogMemory {
     /// last complete turn.
     spend_ratio: f64,
     enemies: Vec<EnemyLedger>,
+    /// The tiles that are not visible in the last view, in cell order.
+    dark: Vec<CellIdx>,
     /// Increases after each view that changes the memory.
     version: u64,
 }
@@ -303,6 +306,12 @@ impl FogMemory {
         }
         self.our_funds = own_funds(view);
         self.visible = visible;
+        self.dark = view
+            .board
+            .iter()
+            .filter(|(_, tile)| tile.visibility != TileVisibility::Visible)
+            .filter_map(|(position, _)| dimensions.cell_index(position))
+            .collect();
         self.version += 1;
     }
 
@@ -668,6 +677,70 @@ impl FogMemory {
         state
     }
 
+    /// Give each enemy an infantry on the dark tile that is farthest from
+    /// this player's units.
+    ///
+    /// An observation shows few enemy units, and a simulated attack on the
+    /// last one of them would win the match by rout. The enemy has units that
+    /// this player does not see.
+    pub(crate) fn add_reserve(&self, state: &mut State) {
+        let Some(us) = self
+            .recipient
+            .as_ref()
+            .and_then(|recipient| state.players.seat(recipient))
+        else {
+            return;
+        };
+        for enemy in &self.enemies {
+            if !state
+                .players
+                .get(enemy.seat.get())
+                .is_some_and(|player| player.status == PlayerStatus::Active)
+            {
+                continue;
+            }
+            let ours: Vec<Pos> = state
+                .units
+                .iter()
+                .filter(|unit| unit.owner == us)
+                .filter_map(|unit| match unit.location {
+                    Location::Board { position } => Some(position),
+                    Location::Cargo { .. } => None,
+                })
+                .collect();
+            let dimensions = state.board.dimensions();
+            let Some(mut travel) = Travel::open(state, enemy.seat) else {
+                continue;
+            };
+            let costs = travel.costs(ruleset::profile(UnitKind::Infantry).movement_class);
+            let mut best: Option<(u64, CellIdx)> = None;
+            for position in dimensions.positions() {
+                let Some(cell) = dimensions.cell_index(position) else {
+                    continue;
+                };
+                if self.dark.binary_search(&cell).is_err()
+                    || costs.get(usize::from(cell.get())).copied().flatten().is_none()
+                    || state.units.iter().any(|unit| {
+                        matches!(unit.location, Location::Board { position: at } if at == position)
+                    })
+                {
+                    continue;
+                }
+                let distance = ours
+                    .iter()
+                    .map(|unit| unit.distance(position))
+                    .min()
+                    .unwrap_or(0);
+                if best.is_none_or(|(most, _)| distance > most) {
+                    best = Some((distance, cell));
+                }
+            }
+            if let Some((_, cell)) = best {
+                add_unit(state, UnitKind::Infantry, enemy.seat, WHOLE, cell);
+            }
+        }
+    }
+
     /// The full estimate of visible and tracked enemy units for `state`.
     ///
     /// `state` is the position that this player can see. Its terrain and
@@ -920,6 +993,28 @@ impl FogMemory {
     }
 }
 
+fn add_unit(state: &mut State, kind: UnitKind, owner: PlayerIdx, hp: u8, cell: CellIdx) {
+    let (Some(id), Some(position)) = (
+        state.next_unit_id,
+        state.board.dimensions().position_of(cell),
+    ) else {
+        return;
+    };
+    let profile = ruleset::profile(kind);
+    state.units.push(Unit {
+        id: UnitId::new(id),
+        kind,
+        owner,
+        hp,
+        fuel: profile.max_fuel,
+        ammo: profile.max_ammo,
+        action: UnitAction::Ready,
+        concealment: Concealment::Exposed,
+        location: Location::Board { position },
+    });
+    state.next_unit_id = id.checked_add(1);
+}
+
 /// The enemy units in one view, on the board.
 fn sightings(view: &Observation, state: &State) -> Vec<Sighting> {
     let dimensions = state.board.dimensions();
@@ -1101,7 +1196,7 @@ mod tests {
     use super::*;
     use crate::board::arena;
     use awvm::ruleset::Terrain;
-    use awvm::semantic::{AwbwVisibility, Concealment, Unit, UnitAction, UnitId, observe};
+    use awvm::semantic::{AwbwVisibility, observe};
 
     /// A fog arena with plain terrain, no properties and no units. The first
     /// seat is to move.
@@ -1153,6 +1248,48 @@ mod tests {
             .get_mut(UnitId::new(id))
             .expect("the unit is in play")
             .location = Location::Board { position };
+    }
+
+    /// The reserve stays out of sight, and it keeps the enemy in the match
+    /// when the last visible unit falls.
+    #[test]
+    fn a_kill_of_the_last_visible_enemy_does_not_win_the_match() {
+        use awvm::semantic::Match;
+        use awvm::session::{OrderKind, Session};
+
+        let (mut state, us, them) = open_field();
+        state
+            .units
+            .push(unit(1, UnitKind::Tank, us, Pos::new(2, 2)));
+        state
+            .units
+            .push(unit(2, UnitKind::Infantry, them, Pos::new(3, 2)));
+        state.units.get_mut(UnitId::new(2)).unwrap().hp = 10;
+        state.next_unit_id = Some(3);
+        let mut memory = FogMemory::new();
+        memory.update(&view(&state));
+        let mut reserved = state.clone();
+        memory.add_reserve(&mut reserved);
+        assert_eq!(reserved.units.len(), 3);
+        assert_eq!(view(&reserved), view(&state));
+
+        for (position, wins) in [(state, true), (reserved, false)] {
+            let mut session = Session::new(position);
+            let target = cell(session.state(), Pos::new(3, 2));
+            let attack = crate::agent::Play::new(
+                UnitId::new(1),
+                cell(session.state(), Pos::new(2, 2)),
+                OrderKind::Attack(target),
+            );
+            let command = attack.command(&session).expect("the tank can attack");
+            session
+                .apply_command::<()>(command, &mut crate::planner::MeanLuck, &mut ())
+                .expect("the attack plays");
+            assert_eq!(
+                matches!(session.state().match_state, Match::Finished { .. }),
+                wins
+            );
+        }
     }
 
     fn cell(state: &State, position: Pos) -> CellIdx {
