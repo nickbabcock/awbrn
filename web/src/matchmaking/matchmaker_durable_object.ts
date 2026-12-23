@@ -18,7 +18,7 @@ const MAX_PASSES_PER_INVOCATION = 10;
  * One object for each pool runs one pass at a time, so no two passes race for
  * the same seekers.
  */
-export class MatchmakerDurableObject extends DurableObject<CloudflareBindings> {
+export class MatchmakerDurableObject extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve();
 
   async kick(pool: RankedPool): Promise<number> {

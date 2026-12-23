@@ -30,5 +30,12 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src", "test", "drizzle/match", "drizzle/player"]
+  "include": [
+    ".cloudflare/types",
+    "cloudflare.config.ts",
+    "src",
+    "test",
+    "drizzle/match",
+    "drizzle/player"
+  ]
 }

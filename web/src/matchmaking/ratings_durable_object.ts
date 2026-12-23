@@ -41,7 +41,7 @@ const CONTINUE_DELAY_MS = 1_000;
  * is the queue and the receipt, so a wake which never arrives costs nothing
  * more than the wait until the next one.
  */
-export class RatingsDurableObject extends DurableObject<CloudflareBindings> {
+export class RatingsDurableObject extends DurableObject<Env> {
   private tail: Promise<void> = Promise.resolve();
 
   /** Rate what is waiting. Safe to call again, and safe to call twice. */

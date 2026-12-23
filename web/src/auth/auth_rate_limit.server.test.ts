@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getAuth } from "./auth.server.ts";
 import { limitAuthCall } from "./auth_rate_limit.server.ts";
 
-// These spend the real local limiters from wrangler.jsonc, whose counts last for
+// These spend the real local limiters from cloudflare.config.ts, whose counts last for
 // the file, so every test takes addresses and emails of its own.
 let networks = 0;
 

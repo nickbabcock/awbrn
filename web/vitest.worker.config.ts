@@ -33,14 +33,9 @@ export default defineProject(async () => {
     plugins: [
       tanstackStart(),
       cloudflareTest({
-        wrangler: {
-          configPath: "./wrangler.jsonc",
-        },
+        config: true,
         miniflare: {
-          // wrangler.jsonc carries production's address; the tests run as
-          // the dev server does.
           bindings: {
-            AUTH_URL: "http://localhost:5173",
             TEST_MIGRATIONS: migrations,
             ...testVapidKeys,
           },

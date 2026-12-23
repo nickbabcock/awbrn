@@ -238,7 +238,7 @@ interface SettleContext {
   retryCount: number;
 }
 
-export class MatchDurableObject extends DurableObject<CloudflareBindings> {
+export class MatchDurableObject extends DurableObject<Env> {
   private readonly db: DrizzleSqliteDODatabase;
   private wasmMatch: WasmMatch | null = null;
   /**
@@ -285,7 +285,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
   private readonly watchersSeeks = new TokenBucket(WATCHERS_SEEK_RATE, Date.now());
   private readonly watchersSummaries = new TokenBucket(WATCHERS_SUMMARIES_RATE, Date.now());
 
-  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.db = drizzle(ctx.storage);
     ctx.blockConcurrencyWhile(async () => {

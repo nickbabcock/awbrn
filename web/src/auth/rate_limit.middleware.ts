@@ -6,7 +6,7 @@ import { sessionMiddleware } from "./session.middleware.ts";
 
 /** The limiters a server function can spend from. */
 type LimiterName = {
-  [K in keyof Cloudflare.Env]: Cloudflare.Env[K] extends RateLimit ? K : never;
+  [K in keyof Cloudflare.Env]-?: Cloudflare.Env[K] extends RateLimit ? K : never;
 }[keyof Cloudflare.Env];
 
 /** The keys one call spends a token from. `data` has not been validated yet. */

@@ -79,7 +79,7 @@ const site = {
 };
 
 // Awaited, so a failed delete marks the cron run as failed.
-const scheduled: ExportedHandlerScheduledHandler<CloudflareBindings> = async () => {
+const scheduled: ExportedHandlerScheduledHandler<Env> = async () => {
   await deleteExpiredAuthRows();
 };
 

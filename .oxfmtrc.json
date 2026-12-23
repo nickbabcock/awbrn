@@ -2,8 +2,7 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
     "web/src/routeTree.gen.ts",
-    "web/test/fixtures/draw_list",
-    "web/worker-configuration.d.ts"
+    "web/test/fixtures/draw_list"
   ],
   "sortTailwindcss": {
     "functions": ["cx"]
