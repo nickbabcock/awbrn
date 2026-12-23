@@ -98,14 +98,16 @@ export function ArmyLedger({
 
   return (
     <section aria-label="Armies" ref={sheetRef} {...stylex.props(styles.sheet)}>
-      <Stack xstyle={[styles.grid, styles.head]}>
-        <span />
-        <span />
-        <span>HQ</span>
-        <span>BUILD</span>
-        <span>UNITS</span>
-        <span>INCOME</span>
-      </Stack>
+      {state.armies.length === 0 ? null : (
+        <Stack xstyle={[styles.grid, styles.head]}>
+          <span />
+          <span />
+          <span>HQ</span>
+          <span>BUILD</span>
+          <span>UNITS</span>
+          <span>INCOME</span>
+        </Stack>
+      )}
       <div
         ref={scrollRef}
         {...stylex.props(styles.scroll, rows !== null && styles.rows(rows * ROW))}
@@ -139,14 +141,7 @@ export function ArmyLedger({
                 <FactionLogo factionCode={faction} isLabelHidden size={14} />
                 <span {...stylex.props(styles.ellipsis)}>{name}</span>
               </button>
-              {typeof army === "string" ? (
-                <>
-                  <Dash />
-                  <Dash />
-                  <Dash />
-                  <Dash />
-                </>
-              ) : (
+              {typeof army === "string" ? null : (
                 <>
                   {army.hqAt.length === 1 || (army.hqAt.length === 0 && army.labs > 0) ? (
                     <Figure value={army.hqAt.length} />
@@ -207,37 +202,29 @@ export function ArmyLedger({
               })}
               <span>{empty.length} empty</span>
             </HStack>
-            <Dash />
-            <Dash />
-            <Dash />
-            <Dash />
           </Stack>
         ) : null}
       </div>
-      <Stack xstyle={[styles.grid, styles.neutral]}>
-        <span />
-        <HStack align="center" gap={2}>
-          {neutralCity === undefined ? null : (
-            <span aria-hidden="true" style={terrainTileStyle(neutralCity)} />
-          )}
-          Neutral
-          {!isPristine && state.neutralProperties > 0 ? (
+      {state.neutralProperties === 0 ? null : (
+        <Stack xstyle={[styles.grid, styles.neutral]}>
+          <span />
+          <HStack align="center" gap={2}>
+            {neutralCity === undefined ? null : (
+              <span aria-hidden="true" style={terrainTileStyle(neutralCity)} />
+            )}
+            Neutral
             <span {...stylex.props(figureStyles.figure, styles.neutralCount)}>
               {state.neutralProperties}
             </span>
-          ) : null}
-        </HStack>
-        <span />
-        <span />
-        <span />
-        {isPristine || state.neutralProperties === 0 ? (
-          <Dash />
-        ) : (
+          </HStack>
+          <span />
+          <span />
+          <span />
           <span {...stylex.props(figureStyles.figure, styles.figure, styles.income)}>
             {funds(neutralIncome)}
           </span>
-        )}
-      </Stack>
+        </Stack>
+      )}
     </section>
   );
 }
@@ -290,10 +277,6 @@ function naturalHeight(element: HTMLElement): number {
 
 function Figure({ value }: { value: number }) {
   return <span {...stylex.props(figureStyles.figure, styles.figure)}>{value}</span>;
-}
-
-function Dash() {
-  return <span {...stylex.props(figureStyles.figure, styles.figure, styles.dim)}>–</span>;
 }
 
 function WarnCell({
@@ -416,9 +399,6 @@ const styles = stylex.create({
   },
   income: {
     color: colorVars["--color-text-secondary"],
-  },
-  dim: {
-    color: awbrnVars.textTertiary,
   },
   warn: {
     paddingBlock: "3px",

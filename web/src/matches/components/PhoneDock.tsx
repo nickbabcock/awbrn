@@ -93,6 +93,19 @@ export function DockPowerKey({
   const meter = readPowerMeter(entry);
   const ready = readyPowers(entry).at(-1);
   if (meter === null) return null;
+  if (entry.activePower !== undefined) {
+    const name = powerName(entry, entry.activePower);
+    return (
+      <Button
+        label={`${name} in effect`}
+        onClick={onOpen}
+        variant="secondary"
+        xstyle={[styles.key, styles.powerOn]}
+      >
+        {name}
+      </Button>
+    );
+  }
   const isReady = onArm !== undefined && ready !== undefined;
   return (
     <Button
@@ -168,6 +181,16 @@ const styles = stylex.create({
     borderColor: awbrnVars.mark,
     backgroundColor: awbrnVars.ink900,
     color: awbrnVars.textOnInkStrong,
+  },
+  powerOn: {
+    borderColor: awbrnVars.mark,
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.ink900,
+    fontSize: "14px",
+    fontStretch: "75%",
+    fontWeight: 900,
+    lineHeight: 1.05,
+    whiteSpace: "normal",
   },
   powerWord: {
     fontSize: "13px",

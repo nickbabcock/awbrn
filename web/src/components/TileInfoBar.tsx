@@ -934,8 +934,7 @@ function Figure({
   );
 }
 
-/** The terrain's figures; the sheet also prints what a capture counts down from. */
-function terrainFigures(tile: HoveredTile, hasMaximums = false) {
+function terrainFigures(tile: HoveredTile) {
   return [
     { icon: TERRAIN_STAR, label: "Defense", value: `${tile.defenseStars}` },
     ...(tile.captureRemaining === undefined
@@ -944,18 +943,15 @@ function terrainFigures(tile: HoveredTile, hasMaximums = false) {
           {
             icon: CAPTURE,
             label: "Capture left",
-            value: hasMaximums
-              ? `${tile.captureRemaining} / ${CAPTURE_POINTS}`
-              : `${tile.captureRemaining}`,
+            value: `${tile.captureRemaining} / ${CAPTURE_POINTS}`,
           },
         ]),
   ];
 }
 
-/** The unit's figures; the sheet also prints each one's ceiling. */
-function unitFigures(unit: HoveredUnit, hasMaximums = false) {
-  const amount = (value: number | undefined, maximum: number) =>
-    hasMaximums ? `${value ?? "—"} / ${maximum}` : `${value ?? "—"}`;
+/** What a unit has left, each beside its ceiling. */
+function unitFigures(unit: HoveredUnit) {
+  const amount = (value: number | undefined, maximum: number) => `${value ?? "—"} / ${maximum}`;
   return [
     {
       icon: HP,
@@ -963,13 +959,13 @@ function unitFigures(unit: HoveredUnit, hasMaximums = false) {
       value: unit.health === undefined ? "—" : amount(unit.health, 10),
       isCritical: unit.health !== undefined && unit.health <= 3,
     },
-    ...(unit.ammoDisplay === "none"
+    ...(unit.ammoDisplay === "none" || unit.ammoDisplay === "unlimited"
       ? []
       : [
           {
             icon: AMMO,
             label: "Ammo",
-            value: unit.ammoDisplay === "unlimited" ? "∞" : amount(unit.ammo, unit.maxAmmo),
+            value: amount(unit.ammo, unit.maxAmmo),
             isLow: unit.lowAmmo,
           },
         ]),
@@ -1053,22 +1049,31 @@ export function TileWindow({ lab = null }: { lab?: LabReadout | null }) {
   );
 }
 
-/** `Ammo 6, fuel 70`, or null for a unit whose stock the viewer may not know. */
-function stockWords(unit: HoveredUnit): string | null {
+/**
+ * `Ammo 6, fuel 70`: what runs out, or only what is running low. Null where
+ * there is nothing to say, or the viewer may not know.
+ */
+function stockWords(unit: HoveredUnit, isLowOnly = false): string | null {
   if (unit.fuel === undefined) return null;
-  if (unit.ammoDisplay === "none") return `Fuel ${unit.fuel}`;
-  const ammo = unit.ammoDisplay === "unlimited" ? "\u221e" : unit.ammo;
-  return `Ammo ${ammo}, fuel ${unit.fuel}`;
+  const words = [
+    unit.ammoDisplay === "none" || unit.ammoDisplay === "unlimited" || (isLowOnly && !unit.lowAmmo)
+      ? null
+      : `ammo ${unit.ammo}`,
+    isLowOnly && !unit.lowFuel ? null : `fuel ${unit.fuel}`,
+  ]
+    .filter((word) => word !== null)
+    .join(", ");
+  return words === "" ? null : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /**
- * A phone's tile in one line over the board. The terrain is named only on an
- * empty tile. With a unit selected the line shows that unit's reach instead.
- * The whole line is the key to the tile sheet.
+ * A phone's tile in one line over the board: what the board does not show of
+ * it. The whole line is the key to the tile sheet.
  */
 export function TileLine({ onOpen }: { onOpen: () => void }) {
   const tile = useGameStore((state) => state.hoveredTile);
   if (tile === null) return null;
+  const low = tile.unit === undefined ? null : stockWords(tile.unit, true);
 
   return (
     <button
@@ -1078,25 +1083,21 @@ export function TileLine({ onOpen }: { onOpen: () => void }) {
       type="button"
       {...stylex.props(docked.line, docked.lands)}
     >
-      <HStack as="span" xstyle={docked.lineGroup}>
-        <TerrainArt tile={tile} />
-        {tile.unit === undefined ? (
-          <Text color="inherit" type="inherit" xstyle={docked.name}>
-            {tile.terrainName}
-          </Text>
-        ) : null}
-        {terrainFigures(tile).map((figure) => (
-          <Figure key={figure.label} {...figure} />
-        ))}
+      <HStack align="center" as="span" xstyle={docked.lineGroup}>
+        <Text color="inherit" type="inherit" xstyle={docked.name}>
+          {tile.terrainName}
+        </Text>
+        <DefenseStars count={tile.defenseStars} />
+        {tile.captureRemaining === undefined ? null : (
+          <span>{tile.captureRemaining} to capture</span>
+        )}
       </HStack>
       {tile.unit === undefined ? null : (
-        <HStack as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
-          <UnitArt factionCode={tile.unit.factionCode} unit={tile.unit.unit} />
-          {unitFigures(tile.unit).map((figure) => (
-            <Text color="inherit" type="inherit" key={figure.label} xstyle={docked.cell}>
-              <Figure {...figure} />
-            </Text>
-          ))}
+        <HStack align="center" as="span" xstyle={[docked.lineGroup, docked.lineUnit]}>
+          <Text color="inherit" type="inherit" xstyle={docked.name}>
+            {tile.unit.name}
+          </Text>
+          {low === null ? null : <span>{low}</span>}
         </HStack>
       )}
     </button>
@@ -1149,7 +1150,7 @@ export function TileDetails() {
           xstyle={docked.sheetLine}
         >
           <HStack as="span" xstyle={docked.figures}>
-            {terrainFigures(tile, true).map((figure) => (
+            {terrainFigures(tile).map((figure) => (
               <Figure key={figure.label} {...figure} />
             ))}
             <Coordinates tile={tile} />
@@ -1163,7 +1164,7 @@ export function TileDetails() {
           xstyle={docked.sheetLine}
         >
           <HStack as="span" xstyle={docked.figures}>
-            {unitFigures(tile.unit, true).map((figure) => (
+            {unitFigures(tile.unit).map((figure) => (
               <Figure key={figure.label} {...figure} />
             ))}
           </HStack>
@@ -1333,10 +1334,6 @@ const docked = stylex.create({
     borderInlineStartColor: awbrnVars.rule,
     borderInlineStartStyle: "solid",
     borderInlineStartWidth: borderVars["--border-width"],
-  },
-  cell: {
-    display: "inline-flex",
-    minInlineSize: "40px",
   },
   sheetLine: {
     alignItems: "center",

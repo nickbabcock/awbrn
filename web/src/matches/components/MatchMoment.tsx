@@ -26,6 +26,8 @@ import type { BoardMoment } from "#/wasm/awbrn_wasm.js";
 
 /** How many tiles deep a turn's front is, so the map is never hidden. */
 const TURN_DEPTH = 5;
+/** And of the still one, whose steps hang back from its point. */
+const EDGE_DEPTH = FRONT_LAG + 3;
 /** Words stand longer than the front that brings them; they hold nothing up. */
 const WORDS_LAST = 1.6;
 
@@ -66,10 +68,7 @@ export function MatchMoment({
   const [shown, setShown] = useState<{ count: number; area: FrontArea } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const fresh = freshMoment(moment, seenBefore);
-  const words =
-    moment === null
-      ? null
-      : momentWords(moment, roster, { nameOf, names: isStill ? "all" : names, yourSeat });
+  const words = moment === null ? null : momentWords(moment, roster, { nameOf, names, yourSeat });
   const latest = useRef(words);
   latest.current = words;
 
@@ -121,7 +120,16 @@ export function MatchMoment({
           <Crossing area={shown.area} key={shown.count} moment={moment} side={side} words={words} />
         ) : null}
       </Stack>
-      {isShown && moment !== null && words !== null && (isStill || moment.kind === "turn") ? (
+      {isShown && moment?.kind === "turn" && words !== null && isStill && names === "none" ? (
+        <Edge
+          area={shown.area}
+          factionCode={words.factionCode}
+          key={`edge-${shown.count}`}
+          lastsMs={lastsMs}
+          side={side}
+          wordsStyle={wordsStyle}
+        />
+      ) : isShown && moment !== null && words !== null && (isStill || moment.kind === "turn") ? (
         <Words
           area={shown.area}
           isStill={isStill}
@@ -212,6 +220,48 @@ function Crossing({
         </VStack>
       </Stack>
     </Ground>
+  );
+}
+
+/** A turn passing with less motion: the new army's ground stands at its side of the board. */
+function Edge({
+  area,
+  factionCode,
+  lastsMs,
+  side,
+  wordsStyle,
+}: {
+  area: FrontArea;
+  factionCode: string | null;
+  lastsMs: number;
+  side: FrontSide;
+  wordsStyle?: stylex.StyleXStyles;
+}) {
+  const own = { ...area, width: EDGE_DEPTH * area.tile };
+  return (
+    <Stack
+      aria-hidden="true"
+      xstyle={[
+        styles.words,
+        styles.edge,
+        side === "far" && styles.wordsFar,
+        styles.edgeWidth(own.width),
+        wordsStyle,
+      ]}
+    >
+      <Ground
+        factionCode={factionCode}
+        motion={{
+          area: own,
+          lastsMs,
+          side,
+          stops: [
+            { at: 0, front: EDGE_DEPTH },
+            { at: 1, front: EDGE_DEPTH },
+          ],
+        }}
+      />
+    </Stack>
   );
 }
 
@@ -346,6 +396,13 @@ const styles = stylex.create({
     maxInlineSize: "100%",
     pointerEvents: "none",
   },
+  edge: {
+    alignSelf: "stretch",
+    overflow: "hidden",
+  },
+  edgeWidth: (width: number) => ({
+    inlineSize: `${width}px`,
+  }),
   wordsFar: {
     justifySelf: "end",
   },

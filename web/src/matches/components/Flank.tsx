@@ -370,13 +370,16 @@ export function OtherArmies({
               <ArmyFace entry={entry} xstyle={styles.otherFace} />
               <Stack
                 as="span"
-                xstyle={[styles.otherText, team === null ? null : styles.otherUnderTag]}
+                xstyle={[
+                  styles.otherText,
+                  team === null ? styles.otherAlone : styles.otherUnderTag,
+                ]}
               >
                 <b
                   {...stylex.props(
                     styles.name,
                     entry.eliminated && styles.struck,
-                    team !== null && styles.otherTagged,
+                    styles.otherName,
                   )}
                 >
                   {army.name}
@@ -794,7 +797,7 @@ const styles = stylex.create({
   otherList: {
     display: "grid",
     flexShrink: 0,
-    // On a phone held sideways, two to a row: a face, a name and the funds.
+    // On a phone held sideways, two to a row: a face and the funds.
     gridTemplateColumns: {
       default: "minmax(0, 1fr)",
       [flankSize.side]: "repeat(2, minmax(0, 1fr))",
@@ -807,8 +810,7 @@ const styles = stylex.create({
   },
   other: {
     display: { default: "flex", [flankSize.side]: "grid" },
-    // Held sideways: the face, and beside it the team's letter (or the name)
-    // over the funds.
+    // Held sideways: the face, and beside it the team's letter over the funds.
     gridTemplateColumns: "32px minmax(0, 1fr)",
     alignItems: "center",
     columnGap: "8px",
@@ -842,7 +844,12 @@ const styles = stylex.create({
     gridColumn: "2",
     gridRow: "2",
   },
-  otherTagged: {
+  otherAlone: {
+    gridColumn: "2",
+    gridRow: "1 / 3",
+  },
+  // Too narrow for a name held sideways: the face and the color stand for it.
+  otherName: {
     display: { default: "inline", [flankSize.side]: "none" },
   },
   otherText: {

@@ -4,7 +4,6 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { borderVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useState } from "react";
 import { uiAtlasSpriteStyle, unitSpriteStyle } from "#/components/game_sprites.ts";
 import {
   BoardMenuShell,
@@ -65,7 +64,7 @@ export function BuildMenu({
       anchorClearance={anchorClearance}
       anchorTile={anchorTile}
       isOpen={isOpen}
-      label={`Build at ${facilityLabel(site)}`}
+      label={`Build at ${facilityLabel(site)}${funds === null ? "" : `, ${funds.toLocaleString()} to spend`}`}
       onDismiss={onDismiss}
       onRestoreFocus={onRestoreFocus}
       presentation={presentation}
@@ -112,8 +111,6 @@ function BuildMenuBody({
   options: ProductionOption[];
   spriteScale: 1 | 2;
 }) {
-  const [previewCost, setPreviewCost] = useState<number | null>(null);
-
   return (
     <VStack
       gap={0}
@@ -122,19 +119,25 @@ function BuildMenuBody({
         styles.ground(factionColorVar(factionCode, "wash"), factionColorVar(factionCode, "text")),
       ]}
     >
-      <HStack
-        align="center"
-        gap={3}
-        wrap="wrap"
-        xstyle={[
-          boardMenuStyles.header,
-          styles.header,
-          styles.ground(factionColorVar(factionCode, "accent"), factionColorVar(factionCode, "on")),
-          isSheet && styles.sheetHeader,
-        ]}
-      >
-        <FundsLine funds={funds} previewCost={previewCost} />
-      </HStack>
+      {/* On a board, the army's side has the funds already. */}
+      {isSheet ? (
+        <HStack
+          align="center"
+          gap={3}
+          wrap="wrap"
+          xstyle={[
+            boardMenuStyles.header,
+            styles.header,
+            styles.ground(
+              factionColorVar(factionCode, "accent"),
+              factionColorVar(factionCode, "on"),
+            ),
+            styles.sheetHeader,
+          ]}
+        >
+          <FundsLine funds={funds} />
+        </HStack>
+      ) : null}
 
       {options.length === 0 ? (
         <VStack gap={0} paddingBlock={3} paddingInline={3}>
@@ -159,7 +162,6 @@ function BuildMenuBody({
                 isEnabled={isEnabled}
                 key={option.unit}
                 onBuild={onBuild}
-                onPreview={setPreviewCost}
                 option={option}
                 spriteScale={spriteScale}
                 title={disabledReason}
@@ -180,14 +182,8 @@ function BuildMenuBody({
   );
 }
 
-/**
- * The treasury, and what the order under the cursor would leave of it.
- *
- * The remainder is the number a player is actually doing in their head while
- * they read the list, so the menu does the subtraction as the cursor moves.
- */
-function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: number | null }) {
-  const remaining = funds !== null && previewCost !== null ? funds - previewCost : null;
+/** What there is to spend. */
+function FundsLine({ funds }: { funds: number | null }) {
   const coinStyle = uiAtlasSpriteStyle("Coin.png", 2);
 
   return (
@@ -198,15 +194,6 @@ function FundsLine({ funds, previewCost }: { funds: number | null; previewCost: 
         <VisuallyHidden>Funds</VisuallyHidden>
         {funds === null ? "--" : funds.toLocaleString()}
       </Text>
-      {remaining === null ? null : (
-        <Text type="label" xstyle={styles.fundsAfter}>
-          <VisuallyHidden>, leaving</VisuallyHidden>
-          <Text color="inherit" type="inherit" aria-hidden="true">
-            →{" "}
-          </Text>
-          {remaining.toLocaleString()}
-        </Text>
-      )}
     </HStack>
   );
 }
@@ -223,7 +210,6 @@ function BuildRow({
   isAffordable,
   isEnabled,
   onBuild,
-  onPreview,
   option,
   spriteScale,
   title,
@@ -233,7 +219,6 @@ function BuildRow({
   isAffordable: boolean;
   isEnabled: boolean;
   onBuild: (unit: UnitKind) => void;
-  onPreview: (cost: number | null) => void;
   option: ProductionOption;
   spriteScale: 1 | 2;
   title?: string;
@@ -249,9 +234,7 @@ function BuildRow({
           ? undefined
           : `${option.name}, ${option.cost.toLocaleString()}, more than your funds`
       }
-      onBlur={() => onPreview(null)}
       onClick={() => onBuild(option.unit)}
-      onFocus={() => onPreview(option.cost)}
       // The cursor follows the pointer rather than doubling it: entering a row
       // moves the one cursor there, so hover and keyboard never light two rows.
       onPointerMove={followPointerCursor}
@@ -363,13 +346,6 @@ const styles = stylex.create({
     flex: "0 0 auto",
   },
   funds: {
-    color: "inherit",
-    fontSize: "22px",
-    fontStretch: "62%",
-    fontWeight: 900,
-    fontVariantNumeric: "tabular-nums",
-  },
-  fundsAfter: {
     color: "inherit",
     fontSize: "22px",
     fontStretch: "62%",

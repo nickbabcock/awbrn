@@ -191,7 +191,7 @@ describe("a target's few words", () => {
     expect(takeFigure(forecast({ counter: { low: 6, high: 6 } }))).toBe("6");
     expect(dealFigure(forecast(hidden))).toBe("52+");
     expect(takeFigure(forecast({ ...hidden, counter: { low: 0, high: 140 } }))).toBe("up to 100");
-    expect(takeFigure(forecast({ counter: undefined }))).toBe("0");
+    expect(takeFigure(forecast({ counter: undefined }))).toBeNull();
   });
 
   it("says a roll destroys only where the engine says it always does", () => {
@@ -222,6 +222,7 @@ describe("a target's few words", () => {
       "left left might might gone gone gone gone gone gone",
     );
     expect(healthBoxes(forecast())).toBeNull();
+    expect(healthBoxes(forecast({ destroys: true, healthLeft: { low: 0, high: 0 } }))).toBeNull();
   });
 });
 

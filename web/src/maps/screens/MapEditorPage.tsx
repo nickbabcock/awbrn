@@ -50,6 +50,7 @@ import {
 } from "#/maps/maps.queries.ts";
 import { MAP_EDITOR_DEFAULT_SIZE, MAP_NAME_MAX, type MapCatalogEntry } from "#/maps/schemas.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { armyGround } from "#/ui/armyGround.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconAlert, IconBack, IconFork } from "#/ui/icons.tsx";
@@ -343,7 +344,7 @@ function MapEditor({
   }
   return (
     <>
-      <ShellMode mode="tool" />
+      <ShellMode mode="pushed" />
       {/* A save reads the board once, so nothing may change it while one is out.
           A crash leaves the save unanswered, and its notice must take a press. */}
       <div
@@ -372,7 +373,7 @@ function MapEditor({
           state={state}
           surfaceRef={surfaceRef}
         />
-        <aside ref={railRef} {...stylex.props(styles.rail)}>
+        <aside ref={railRef} {...stylex.props(styles.rail, armyGround.ground(factionCode))}>
           <EditorHead
             entry={entry}
             intent={intent}
@@ -567,12 +568,8 @@ const styles = stylex.create({
   page: {
     display: "grid",
     gridTemplateColumns: "minmax(0, 1fr) 384px",
-    gap: "20px",
-    boxSizing: "border-box",
-    blockSize: `calc(100dvh - ${pageLayout.topBarHeight})`,
+    blockSize: "100dvh",
     minBlockSize: "640px",
-    paddingBlock: "16px 20px",
-    paddingInline: "24px",
   },
   canvas: {
     display: "block",
@@ -586,6 +583,8 @@ const styles = stylex.create({
     flexDirection: "column",
     gap: { default: "12px", [pageLayout.shortMedia]: "10px" },
     minBlockSize: 0,
+    paddingBlock: "14px",
+    paddingInline: "12px",
   },
   spacer: {
     flexGrow: 1,

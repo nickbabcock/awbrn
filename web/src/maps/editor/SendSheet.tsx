@@ -2,6 +2,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
@@ -24,8 +25,6 @@ import {
   IconBack,
   IconExternal,
   IconNext,
-  IconOk,
-  IconOpenSeat,
   IconRedo,
   IconRefresh,
   IconUndo,
@@ -105,16 +104,10 @@ export function SendSheet({
           title={SAVE_FAILURE_TITLES[failure.kind]}
         />
       ) : null}
-      {isPristine ? (
-        <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictNew]}>
-          <Icon icon={IconOpenSeat} size="sm" />
-          New board
-        </HStack>
-      ) : focused === null ? (
-        <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictOk]}>
-          <Icon icon={IconOk} size="sm" />
-          Playable
-        </HStack>
+      {focused === null ? (
+        isPristine ? null : (
+          <VisuallyHidden>Playable</VisuallyHidden>
+        )
       ) : (
         <Stack xstyle={styles.problems}>
           <HStack align="center" gap={2} xstyle={[styles.verdict, styles.verdictWarn]}>
@@ -250,12 +243,6 @@ const styles = stylex.create({
     minBlockSize: { default: "32px", [pageLayout.shortMedia]: "28px" },
     fontSize: awbrnVars.text14_5,
     fontWeight: 650,
-  },
-  verdictNew: {
-    color: awbrnVars.textTertiary,
-  },
-  verdictOk: {
-    color: awbrnVars.ok,
   },
   verdictWarn: {
     color: awbrnVars.warn,

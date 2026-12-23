@@ -42,9 +42,9 @@ export function dealFigure({ damage, healthHidden }: AttackForecast): string {
   return healthHidden ? `${shownBound(damage.low)}+` : span(damage);
 }
 
-/** What comes back: `0–6`, `up to 7` from hidden health, or `0` where nothing answers. */
-export function takeFigure({ counter, healthHidden }: AttackForecast): string {
-  if (!counter) return "0";
+/** What comes back: `0–6`, `up to 7` from hidden health, or null where nothing answers. */
+export function takeFigure({ counter, healthHidden }: AttackForecast): string | null {
+  if (!counter) return null;
   return healthHidden ? `up to ${shownBound(counter.high)}` : span(counter);
 }
 
@@ -68,11 +68,14 @@ export function replyWords(forecast: AttackForecast, attacker: string): string |
 
 /**
  * The target's ten HP after the strike: the ones sure to be left, the ones
- * that might be, and the rest. Null where its health is hidden, or it is a
- * tile, which has none to show.
+ * that might be, and the rest. Null where its health is hidden, where it is a
+ * tile, which has none to show, and where it is sure to be destroyed.
  */
-export function healthBoxes({ healthLeft }: AttackForecast): ("left" | "might" | "gone")[] | null {
-  if (!healthLeft) return null;
+export function healthBoxes({
+  destroys,
+  healthLeft,
+}: AttackForecast): ("left" | "might" | "gone")[] | null {
+  if (!healthLeft || destroys) return null;
   return Array.from({ length: 10 }, (_, index) =>
     index < healthLeft.low ? "left" : index < healthLeft.high ? "might" : "gone",
   );

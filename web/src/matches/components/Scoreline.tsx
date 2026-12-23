@@ -3,7 +3,13 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { PortraitSprite } from "#/components/CoFace.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
-import { ArmyFace, coName, formatFigure, type ArmyView } from "#/matches/components/Armies.tsx";
+import {
+  ArmyFace,
+  coName,
+  formatFigure,
+  powerName,
+  type ArmyView,
+} from "#/matches/components/Armies.tsx";
 import { otherLabel } from "#/matches/components/Flank.tsx";
 import type { Flanks } from "#/matches/components/flanks.ts";
 import { TeamTag } from "#/matches/components/Teams.tsx";
@@ -29,11 +35,14 @@ export function Scoreline({
   viewerTeam?: number | null;
 }) {
   const { near, far, others } = flanks;
+  // One size for both, which the longer of them sets.
+  const isClockLong = [near, far].some((view) => (view?.clock?.value.length ?? 0) > 5);
   return (
     <>
       <HStack gap={0}>
         {near ? (
           <Half
+            isClockLong={isClockLong}
             isLit={isLit(near)}
             onOpen={onOpen}
             side="near"
@@ -42,7 +51,14 @@ export function Scoreline({
           />
         ) : null}
         {far ? (
-          <Half isLit={isLit(far)} onOpen={onOpen} side="far" view={far} viewerTeam={viewerTeam} />
+          <Half
+            isClockLong={isClockLong}
+            isLit={isLit(far)}
+            onOpen={onOpen}
+            side="far"
+            view={far}
+            viewerTeam={viewerTeam}
+          />
         ) : null}
       </HStack>
       {others.length === 0 ? null : (
@@ -101,12 +117,14 @@ function fundsOf({ army, isRecordOnly }: ArmyView): string | null {
 }
 
 function Half({
+  isClockLong,
   isLit: isOn,
   onOpen,
   side,
   view,
   viewerTeam,
 }: {
+  isClockLong: boolean;
   isLit: boolean;
   onOpen: (playerId: number) => void;
   side: "near" | "far";
@@ -120,6 +138,10 @@ function Half({
   const isFar = side === "far";
   const portrait = getCoPortrait(entry.coKey);
   const funds = fundsOf(view);
+  // It stands where the name does, which the army's face and color still give.
+  // The viewer's own is in the dock.
+  const power =
+    entry.activePower === undefined || isViewer ? null : powerName(entry, entry.activePower);
   return (
     <button
       aria-haspopup="dialog"
@@ -148,7 +170,17 @@ function Half({
         {portrait ? <PortraitSprite portrait={portrait} scale={2} xstyle={styles.face} /> : null}
       </Stack>
       <Stack as="span" xstyle={[styles.text, isFar && styles.textFar]}>
-        <b {...stylex.props(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
+        {power === null ? (
+          <b {...stylex.props(styles.name, entry.eliminated && styles.struck)}>{army.name}</b>
+        ) : (
+          <>
+            <VisuallyHidden>{army.name}</VisuallyHidden>
+            <b {...stylex.props(styles.name, styles.power)}>
+              {power}
+              <VisuallyHidden> in effect</VisuallyHidden>
+            </b>
+          </>
+        )}
         <VisuallyHidden>
           {`${isViewer ? " (you)" : ""}, ${coName(entry)}${isOn ? ", on the move" : ""}. `}
         </VisuallyHidden>
@@ -167,7 +199,7 @@ function Half({
         </HStack>
       </Stack>
       {clock && !entry.eliminated ? (
-        <b {...stylex.props(styles.clock, clock.value.length > 5 && styles.clockLong)}>
+        <b {...stylex.props(styles.clock, isClockLong && styles.clockLong)}>
           <VisuallyHidden>{clock.label}</VisuallyHidden>
           <span
             aria-hidden="true"
@@ -255,10 +287,17 @@ const styles = stylex.create({
     minInlineSize: 0,
     overflow: "hidden",
     fontSize: "13px",
+    fontStretch: "75%",
     fontWeight: 850,
     lineHeight: 1.1,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  power: {
+    paddingBlock: "1px",
+    paddingInline: "4px",
+    backgroundColor: awbrnVars.mark,
+    color: awbrnVars.ink900,
   },
   struck: {
     textDecorationLine: "line-through",

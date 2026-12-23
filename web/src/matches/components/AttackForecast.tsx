@@ -1,7 +1,7 @@
 import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { UnitSprite } from "#/matches/components/AttackEngagement.tsx";
 import { PowerStars, powerName } from "#/matches/components/Armies.tsx";
 import {
@@ -82,12 +82,14 @@ export function PhoneTargets({
       </ul>
       {aimed === null ? null : (
         <VStack gap={0} xstyle={styles.strip}>
-          <HStack align="center" xstyle={styles.stripRow}>
-            <HealthBoxes forecast={aimed.forecast} xstyle={styles.stripBoxes} />
-            {entry && reach ? (
-              <PowerStars entry={entry} gain={aimed.charge?.attacker} size={20} />
-            ) : null}
-          </HStack>
+          {healthBoxes(aimed.forecast) === null && !(entry && reach) ? null : (
+            <HStack align="center" xstyle={styles.stripRow}>
+              <HealthBoxes forecast={aimed.forecast} xstyle={styles.stripBoxes} />
+              {entry && reach ? (
+                <PowerStars entry={entry} gain={aimed.charge?.attacker} size={20} />
+              ) : null}
+            </HStack>
+          )}
           {lines.map((line) => (
             <b key={line} {...stylex.props(styles.stripWords)}>
               {line}
@@ -142,14 +144,17 @@ function TargetKey({
 
 /** What the target is dealt, and what it deals back. */
 function Exchange({ forecast }: { forecast: AttackForecast }) {
+  const take = takeFigure(forecast);
   return (
     <>
       <b {...stylex.props(styles.figure)}>{dealFigure(forecast)}%</b>
-      <span>
-        {/* A commander who answers first is answered for before the strike. */}
-        {forecast.counterFirst ? "Take first " : "Take "}
-        <b {...stylex.props(styles.figure, styles.takeSmall)}>{takeFigure(forecast)}</b>
-      </span>
+      {take === null ? null : (
+        <span>
+          {/* A commander who answers first is answered for before the strike. */}
+          {forecast.counterFirst ? "Take first " : "Take "}
+          <b {...stylex.props(styles.figure, styles.takeSmall)}>{take}</b>
+        </span>
+      )}
     </>
   );
 }
@@ -197,6 +202,15 @@ function BoardLabels({
   const ref = useRef<HTMLElement>(null);
   const isSmall = useGameStore((state) => (state.boardView?.scale ?? 0) * TILE_PX < SMALL_TILE);
   const attacker = useGameStore((state) => state.inspectedUnit?.position ?? null);
+  // A tile that never moves is told of only when it is aimed at.
+  const shown = useMemo(
+    () =>
+      preview.targets.filter(
+        (aim, index) => index === preview.aimed || aim.forecast.target.type === "unit",
+      ),
+    [preview],
+  );
+  const aimed = shown.indexOf(preview.targets[preview.aimed ?? -1]!);
 
   // Written straight onto the labels in the frame the view changed in, as a
   // menu's place is (`BoardAnchoredPanel`): a render would trail the board.
@@ -215,9 +229,9 @@ function BoardLabels({
       });
       const labels = Array.from(root.children) as HTMLElement[];
       const places = placeLabels(
-        preview.targets.map(({ target }) => boxOf(target)),
+        shown.map(({ target }) => boxOf(target)),
         labels.map((label) => ({ width: label.offsetWidth, height: label.offsetHeight })),
-        preview.aimed,
+        aimed === -1 ? undefined : aimed,
         { width: root.clientWidth, height: root.clientHeight },
         attacker ? [boxOf(attacker)] : [],
       );
@@ -237,13 +251,13 @@ function BoardLabels({
       observer.disconnect();
       unsubscribe();
     };
-  }, [attacker, isSmall, preview]);
+  }, [aimed, attacker, isSmall, shown]);
 
   return (
     <Stack aria-hidden="true" ref={ref} xstyle={styles.labels}>
-      {preview.targets.map((aim, index) => {
+      {shown.map((aim, index) => {
         const key = `${aim.target.x},${aim.target.y}`;
-        return index === preview.aimed ? (
+        return index === aimed ? (
           <Plate aim={aim} entry={entry} isSmall={isSmall} key={key} preview={preview} />
         ) : (
           <span key={key} {...stylex.props(styles.label)}>
@@ -267,14 +281,17 @@ function Plate({
   preview: AttackPreviewChanged;
 }) {
   const { forecast } = aim;
+  const take = takeFigure(forecast);
   return (
     <span {...stylex.props(styles.label, styles.plate, isSmall && styles.plateSmall)}>
       <span {...stylex.props(styles.plateHead)}>
         <b {...stylex.props(styles.big, isSmall && styles.bigSmall)}>{dealFigure(forecast)}%</b>
-        <span {...stylex.props(styles.take)}>
-          {forecast.counterFirst ? "Take first" : "Take"}
-          <b {...stylex.props(styles.takeFigure)}>{takeFigure(forecast)}</b>
-        </span>
+        {take === null ? null : (
+          <span {...stylex.props(styles.take)}>
+            {forecast.counterFirst ? "Take first" : "Take"}
+            <b {...stylex.props(styles.takeFigure)}>{take}</b>
+          </span>
+        )}
       </span>
       {isSmall ? null : <HealthBoxes forecast={forecast} />}
       {forecastLines(aim, preview, entry).map((line) => (
