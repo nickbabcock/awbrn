@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "#/db/global.ts";
 import { ac, ADMIN_ROLES, DEFAULT_ROLE, ROLES } from "./access.ts";
 import { adminGuard } from "./admin_guard.ts";
+import { authRateLimit } from "./auth_rate_limit.server.ts";
 import { checkAuthDeployment } from "./deployment.ts";
 import { sessionGuard } from "./session_guard.ts";
 import { toClientSession, type ClientSession, type Session } from "./session";
@@ -27,10 +28,18 @@ const authOptions: BetterAuthOptions = {
       maxAge: 60 * 5,
     },
   },
+  // better-auth counts in each isolate's memory, which on Workers limits
+  // nobody. auth_rate_limit.server.ts counts instead.
+  rateLimit: { enabled: false },
   advanced: {
     cookiePrefix: "awbrn",
+    // What a session records, in place of X-Forwarded-For, which a client can
+    // write. An IPv6 address is kept only to its /64.
+    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
   },
   plugins: [
+    // First, so a refused try does no other work.
+    authRateLimit,
     admin({
       ac,
       roles: ROLES,

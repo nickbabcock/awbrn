@@ -7,6 +7,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { deleteExpiredAuthRows } from "#/auth/expired_rows.server.ts";
 import { limitRequestBody } from "#/request_body_limit.ts";
 import { withSecurityHeaders } from "#/security_headers.ts";
 
@@ -71,8 +72,15 @@ const routes = createServerEntry({
  * Every response the worker answers carries the site's headers. This is not an
  * entry of Start's, which would answer a malformed address itself, without them.
  */
-export default {
+const site = {
   async fetch(request: Request): Promise<Response> {
     return withSecurityHeaders(request, await routes.fetch(request));
   },
 };
+
+// Awaited, so a failed delete marks the cron run as failed.
+const scheduled: ExportedHandlerScheduledHandler<CloudflareBindings> = async () => {
+  await deleteExpiredAuthRows();
+};
+
+export default { fetch: site.fetch, scheduled };

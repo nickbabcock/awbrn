@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { getSessionFn } from "./auth.functions.ts";
 import { getAuth, getRequestSession, readClientSession } from "./auth.server.ts";
 import { toClientSession, type ClientSession } from "./session.ts";
@@ -8,6 +8,9 @@ const USER_AGENT = "SessionPayloadProbe/1.0";
 const IP_ADDRESS = "203.0.113.77";
 
 const PASSWORD = "correct-horse-battery";
+
+// More players sign up here than one address may in a minute.
+vi.spyOn(env.AUTH_SIGN_UP_RATE_LIMITER, "limit").mockResolvedValue({ success: true });
 
 /**
  * The headers a browser's request arrives with. The address goes in both
