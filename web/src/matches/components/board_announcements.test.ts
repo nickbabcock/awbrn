@@ -220,7 +220,7 @@ describe("board announcements", () => {
     );
     expect(row({ kind: "vanished", unit, tile })).toBe("Vanished");
     const target = { unit: "recon", isOwn: true, owner: null } as const;
-    expect(row({ kind: "attacked", unit, target, tile, result: "damaged" })).toBe("Hit your Recon");
+    expect(row({ kind: "attacked", unit, target, tile, result: "damaged" })).toBe("Hit Recon");
     expect(row({ kind: "attacked", unit, target, tile, result: "lost" })).toBe("Lost Tank");
   });
 
@@ -446,7 +446,7 @@ describe("board announcements", () => {
     expect(seenActionWords(destroyed, "Misty", null, noNames)).toBe(
       "Misty: Recon destroyed your Infantry at 8, 7.",
     );
-    expect(rowWords(destroyed, noNames)).toBe("Destroyed your Infantry");
+    expect(rowWords(destroyed, noNames)).toBe("Destroyed Infantry");
   });
 
   it("says fire from out of sight by what it hit, never by what fired", () => {
@@ -471,8 +471,8 @@ describe("board announcements", () => {
     expect(seenActionWords(lost, "Ash", { type: "hit", tile, unit: side(0, true) }, noNames)).toBe(
       "Ash: Your APC was destroyed at 14, 11.",
     );
-    expect(rowWords(hit, noNames)).toBe("Hit your APC");
-    expect(rowWords(lost, noNames)).toBe("Destroyed your APC");
+    expect(rowWords(hit, noNames)).toBe("Hit APC");
+    expect(rowWords(lost, noNames)).toBe("Destroyed APC");
     expect(summaryWords(lost, "Ash", noNames)).toBe("Ash: Your APC was destroyed at 14, 11");
   });
 

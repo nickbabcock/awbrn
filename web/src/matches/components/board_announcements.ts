@@ -703,6 +703,13 @@ export function summaryWords(line: LogLine, actor: string | null, reader: LineRe
   }
 }
 
+/** A run of like actions, as one row says them all: `Capturing`, before how many. */
+export function runWords(line: LogLine): string {
+  return line.kind === "captured"
+    ? "Capturing"
+    : lineWords(line, { viewer: "watcher", names: () => null }).verb;
+}
+
 /**
  * An action as a log row shows it beside the unit's sprite: `Attacked your
  * Infantry`; beside the army's badge, where the seat did not see what fired,
@@ -720,7 +727,9 @@ export function rowWords(line: LogLine, reader: LineReader): string {
   if (line.kind === "appeared") return "Appeared";
   if (line.kind === "vanished") return "Vanished";
   const words = lineWords(line, reader);
+  // The unit that did it is drawn beside it, so only another's is told apart.
+  const target = (words.subject ?? words.object)?.replace(/^your /, "");
   const verb = words.verb === "Attacked" ? "Hit" : words.verb;
   // An archive's power may be named as nothing at all, which is left out.
-  return [verb, words.subject ?? words.object, words.by].filter((part) => part).join(" ");
+  return [verb, target, words.by].filter((part) => part).join(" ");
 }

@@ -181,6 +181,41 @@ export function turnLines(
   }));
 }
 
+/** The kinds one line can say many of; a fight, a loss or a power keeps its own. */
+const RUN_KINDS: ReadonlySet<LogLine["kind"]> = new Set([
+  "moved",
+  "waited",
+  "built",
+  "captured",
+  "loaded",
+  "unloaded",
+  "resupplied",
+  "appeared",
+  "vanished",
+]);
+
+function runKind({ actingSlot, summary }: DayLine): string | null {
+  if (summary === null) return `${actingSlot} acted`;
+  if (summary.kind === "captured" && summary.stage === "done") return null;
+  return RUN_KINDS.has(summary.kind) ? `${actingSlot} ${summary.kind}` : null;
+}
+
+/**
+ * The lines as the log lists them: like actions one after another as one row,
+ * and a turn's end, which the turn under it shows, as none.
+ */
+export function logRuns(lines: readonly DayLine[]): DayLine[][] {
+  const runs: DayLine[][] = [];
+  for (const line of lines) {
+    if (line.summary?.kind === "endedTurn") continue;
+    const run = runs.at(-1);
+    const kind = runKind(line);
+    if (run && kind !== null && kind === runKind(run[0]!)) run.push(line);
+    else runs.push([line]);
+  }
+  return runs;
+}
+
 /** The days the outline holds actions on, first to last. */
 export function logDays(boundaries: readonly LogBoundary[]): number[] {
   const days: number[] = [];

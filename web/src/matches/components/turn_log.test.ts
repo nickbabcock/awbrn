@@ -4,6 +4,7 @@ import {
   dayLines,
   dayStarts,
   logDays,
+  logRuns,
   reviewHeading,
   turnLines,
   turnLogBoundaries,
@@ -58,6 +59,51 @@ describe("turn log", () => {
     // Nothing came before the first turn, or the opening.
     expect(rows(3, 0)).toEqual([]);
     expect(rows(0)).toEqual([]);
+  });
+
+  it("makes one row of like actions in a run, and none of a turn's end", () => {
+    const tile = { x: 1, y: 1 };
+    const fight: LogLine = {
+      kind: "attacked",
+      unit: "tank",
+      result: "damaged",
+      target: null,
+      tile,
+    };
+    const took = (stage: "began" | "done"): LogLine => ({
+      kind: "captured",
+      stage,
+      unit: "infantry",
+      property: "city",
+      tile,
+    });
+    const built: LogLine = { kind: "built", unit: "tank", tile };
+    const acts: [number, LogLine | null][] = [
+      [0, null],
+      [0, null],
+      [0, fight],
+      [0, fight],
+      [0, took("began")],
+      [0, took("began")],
+      [0, took("done")],
+      [0, built],
+      [0, { kind: "endedTurn" }],
+      [1, built],
+      [1, built],
+    ];
+    const day = [
+      { day: 1, actingSlot: null },
+      ...acts.map(([actingSlot, summary]) => ({ day: 1, actingSlot, summary })),
+    ];
+    expect(logRuns(dayLines(day, 1)).map((run) => run.map((line) => line.index))).toEqual([
+      [1, 2],
+      [3],
+      [4],
+      [5, 6],
+      [7],
+      [8],
+      [10, 11],
+    ]);
   });
 
   it("lists the days that hold actions", () => {

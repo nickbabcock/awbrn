@@ -74,7 +74,7 @@ describe("a log line as data", () => {
     expect(rowWords(struck, names)).toBe("Hit Tank");
     expect(rowWords(struck, watcher(nameOf))).toBe("Hit Tank");
     // Nobody is named who was not left to be: one's own, and one not seen.
-    expect(rowWords(on({ isOwn: true, unit: "tank", owner: null }), names)).toBe("Hit your Tank");
+    expect(rowWords(on({ isOwn: true, unit: "tank", owner: null }), names)).toBe("Hit Tank");
     expect(rowWords(on({ isOwn: false, unit: null, owner: null }), names)).toBe("Hit a unit");
   });
 

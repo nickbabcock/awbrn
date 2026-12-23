@@ -16,11 +16,12 @@ import { IconBack, IconNext } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import type { UnitKind } from "#/wasm/awbrn_wasm.js";
-import { rowWords, summaryWords } from "./board_announcements.ts";
+import { rowWords, runWords, summaryWords } from "./board_announcements.ts";
 import {
   actionDay,
   dayLines,
   logDays,
+  logRuns,
   turnLines,
   type DayLine,
   type LogBoundary,
@@ -241,24 +242,38 @@ function LogList({
   const reader = { viewer, names: ownerNames(armies) };
   return (
     <ol ref={listRef} {...stylex.props(styles.list, isPaper && styles.listPaper)}>
-      {lines.map((line) => {
+      {logRuns(lines).map((run) => {
+        const line = run[0]!;
         const army = armyFor(armies, line.actingSlot);
         const armyName = army ? callName(army, armies) : null;
-        const verb = lineVerb(line, armyName, reader);
+        const now = run.findIndex(({ index }) => index === currentIndex);
+        const isRun = run.length > 1;
+        const does =
+          line.summary && isRun ? runWords(line.summary) : lineVerb(line, armyName, reader);
+        const verb = line.summary ? does : "Acted";
+        const unit = line.summary ? lineUnit(line.summary) : null;
+        const isOneKind = run.every(({ summary }) => summary && lineUnit(summary) === unit);
         return (
           <LogRow
             factionCode={army?.entry.displayFactionCode ?? null}
-            index={line.index}
+            // A run is stepped through, press by press.
+            index={(run[now + 1] ?? line).index}
             isDisabled={isDisabled}
             isLater={line.index > currentIndex}
-            isNow={line.index === currentIndex}
+            isNow={now >= 0}
             isPaper={isPaper}
             key={line.index}
             number={line.number}
-            label={line.summary ? summaryWords(line.summary, armyName, reader) : verb}
+            label={
+              isRun
+                ? `${armyName ? `${armyName}: ` : ""}${verb}, ${run.length} actions`
+                : line.summary
+                  ? summaryWords(line.summary, armyName, reader)
+                  : does
+            }
             onSeek={seek}
-            unit={line.summary ? lineUnit(line.summary) : null}
-            verb={line.summary ? verb : "Acted"}
+            unit={isOneKind ? unit : null}
+            verb={!isRun ? verb : `${verb} ${now < 0 ? "" : `${now + 1}/`}${run.length}`}
           />
         );
       })}

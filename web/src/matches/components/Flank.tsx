@@ -461,6 +461,8 @@ const styles = stylex.create({
     flexShrink: 0,
     marginInline: BLEED,
     paddingInline: EDGE,
+    // Beside the clock, tall enough to hold a face to the chin.
+    minBlockSize: { default: null, [flankSize.shorterRoomy]: "176px" },
     paddingBlockEnd: { default: "12px", [flankSize.wide]: "18px", [flankSize.side]: "10px" },
     // Where the picture stands at the head's end, the step would cut its face.
     clipPath: {
@@ -494,7 +496,7 @@ const styles = stylex.create({
     inlineSize: { default: null, [flankSize.shorterRoomy]: "104px" },
     display: {
       default: "block",
-      [flankSize.shorterNarrow]: "none",
+      [flankSize.shorterNarrowLow]: "none",
       [flankSize.side]: "none",
     },
     flexShrink: 0,
@@ -502,6 +504,7 @@ const styles = stylex.create({
       default: "206px",
       [flankSize.wide]: "260px",
       [flankSize.short]: "132px",
+      [flankSize.shorterNarrow]: "120px",
       [flankSize.shorterRoomy]: "auto",
     },
     marginInline: {
@@ -580,7 +583,7 @@ const styles = stylex.create({
   },
   // The picture says who commands; the name stands where there is no picture.
   co: {
-    display: { default: "none", [flankSize.shorterNarrow]: "inline" },
+    display: { default: "none", [flankSize.shorterNarrowLow]: "inline" },
     minInlineSize: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
