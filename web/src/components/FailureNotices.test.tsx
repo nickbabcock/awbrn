@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   BoardFailedNotice,
   EngineFailedNotice,
+  MatchStoppedNotice,
   PlannerErrorNotice,
   PlannerNoBoardNotice,
   ReplayFailedNotice,
@@ -68,6 +69,17 @@ describe("the match page's notice of a board that failed", () => {
     // The engine's words are for the log, not the player.
     expect(text).not.toContain("unknown player");
     expect(buttons(html).map((key) => key.name)).toEqual(["Try again"]);
+  });
+});
+
+describe("the match page's notice of a match the server stopped", () => {
+  it.each([
+    ["crashed", "The game engine stopped", "Try again"],
+    ["voided", "This match was voided", "Reload"],
+  ] as const)("says it %s, with the way on", (stopped, title, key) => {
+    const html = renderToStaticMarkup(<MatchStoppedNotice onRetry={ignore} stopped={stopped} />);
+    expect(textOf(html)).toContain(title);
+    expect(buttons(html).map((button) => button.name)).toEqual([key]);
   });
 });
 

@@ -167,7 +167,11 @@ import {
   WatchingTag,
   useFullscreenEnabled,
 } from "#/matches/components/MatchFrame.tsx";
-import { BoardFailedNotice, EngineFailedNotice } from "#/components/FailureNotices.tsx";
+import {
+  BoardFailedNotice,
+  EngineFailedNotice,
+  MatchStoppedNotice,
+} from "#/components/FailureNotices.tsx";
 import {
   describeTurnResidue,
   readinessOfTurn,
@@ -1249,6 +1253,7 @@ function ActiveMatchScreen({
           title="The match stopped updating"
         />
       ) : null}
+      <MatchStoppedNotice onRetry={reconnect} stopped={stopped} />
       {matchError ? (
         <MatchNotice
           action={
