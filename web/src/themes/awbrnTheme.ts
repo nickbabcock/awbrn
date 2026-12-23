@@ -123,10 +123,14 @@ const stepped = {
 /**
  * Army colors, from AWBW's own faction palette. `wash` grounds a whole card,
  * plate or ledger row, `soft` fills a chip, `field` is the stamp's ground
- * behind the commander, and `text` stays legible on `soft` and `wash`.
+ * behind the commander, and `text` stays legible on `soft` and `wash`. The
+ * side whose turn it is fills with `accent`: `on` is the text on it, and
+ * `dark` the ground its commander stands on.
  */
-const factionColors = (accent: string) => ({
+const factionColors = (accent: string, on: string = ink[900]) => ({
   accent,
+  on,
+  dark: `color-mix(in oklab, ${accent} 82%, ${ink[950]})`,
   wash: `color-mix(in oklab, ${accent} 30%, ${ink[950]})`,
   soft: `color-mix(in oklab, ${accent} 42%, ${ink[950]})`,
   field: `color-mix(in oklab, ${accent} 45%, ${WHITE})`,
@@ -138,20 +142,20 @@ const factionPalette = {
   bm: factionColors("#708cfe"),
   ge: factionColors("#61d05a"),
   yc: factionColors("#f0d204"),
-  bh: factionColors("#74598a"),
+  bh: factionColors("#74598a", WHITE),
   rf: factionColors("#c27184"),
   gs: factionColors("#979797"),
   bd: factionColors("#ad7e5f"),
   ab: factionColors("#fec078"),
   js: factionColors("#c4d7b4"),
-  ci: factionColors("#2342ba"),
+  ci: factionColors("#2342ba", WHITE),
   pc: factionColors("#ff99cc"),
   tg: factionColors("#6cd9d0"),
-  pl: factionColors("#a447d3"),
+  pl: factionColors("#a447d3", WHITE),
   ar: factionColors("#7a9d11"),
   wn: factionColors("#d4bf9f"),
   aa: factionColors("#84dfe8"),
-  ne: factionColors("#6e6060"),
+  ne: factionColors("#6e6060", WHITE),
   sc: factionColors("#8cacbc"),
   uw: factionColors("#d47700"),
 } as const;
