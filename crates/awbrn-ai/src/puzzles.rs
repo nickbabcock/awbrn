@@ -582,19 +582,4 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(actual, SOLVED.to_vec(), "failures: {failures:#?}");
     }
-
-    /// Print what each seated profile plays in each puzzle.
-    #[test]
-    #[ignore = "prints a report"]
-    fn print_seated_turns() {
-        for profile in CURRENT_PROFILES {
-            for puzzle in suite() {
-                let (result, check) = seated_turn(&puzzle, &profile);
-                println!("{} {}: {check:?}", profile.id, puzzle.name);
-                for command in &result.commands {
-                    println!("  {command:?}");
-                }
-            }
-        }
-    }
 }
