@@ -28,6 +28,7 @@ import type {
 import { SeatSummaries } from "./seat_summaries.ts";
 import migrations from "../../drizzle/match/migrations";
 import { matchEventsTable } from "#/db/match.ts";
+import { insertRuns } from "#/db/bind_limit.ts";
 import { matchResults, matches } from "#/db/global.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 import { resolveActor } from "#/auth/actor.server.ts";
@@ -1263,7 +1264,6 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
       const now = new Date();
       await uploadMatchReplay(this.env.CONTENT, setup, this.readActionEvents());
       await db.batch([
-        db.insert(matchResults).values(rows).onConflictDoNothing(),
         db
           .update(matches)
           .set({
@@ -1276,6 +1276,7 @@ export class MatchDurableObject extends DurableObject<CloudflareBindings> {
             turnDeadlineAt: null,
           })
           .where(and(eq(matches.id, setup.matchId), isNull(matches.completedAt))),
+        ...insertRuns(rows).map((run) => db.insert(matchResults).values(run).onConflictDoNothing()),
       ]);
     }
 

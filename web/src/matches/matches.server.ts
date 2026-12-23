@@ -79,6 +79,7 @@ import {
   user,
 } from "#/db/global.ts";
 import { publicMapName } from "#/maps/hidden_map.ts";
+import { insertRuns } from "#/db/bind_limit.ts";
 import type { Actor } from "#/auth/actor.ts";
 import { moderationEntry } from "#/moderation/moderation.server.ts";
 import {
@@ -257,22 +258,19 @@ export async function createMatch(
 
       // Ready with a CO already chosen: nobody is going to ready these seats
       // up, and a lobby that cannot reach every seat ready never starts.
-      const seatInsert =
-        aiSeats.length > 0
-          ? db.insert(matchParticipants).values(
-              aiSeats.map((seat, index) => ({
-                matchId,
-                userId: null,
-                aiProfileId: seat.profileId,
-                slotIndex: seat.slotIndex,
-                factionId: aiArmies[index]!,
-                coId: chooseAiCo(seatBans(settings, seat.slotIndex), matchId, seat.slotIndex),
-                ready: true,
-                joinedAt: now,
-                updatedAt: now,
-              })),
-            )
-          : null;
+      const seatInserts = insertRuns(
+        aiSeats.map((seat, index) => ({
+          matchId,
+          userId: null,
+          aiProfileId: seat.profileId,
+          slotIndex: seat.slotIndex,
+          factionId: aiArmies[index]!,
+          coId: chooseAiCo(seatBans(settings, seat.slotIndex), matchId, seat.slotIndex),
+          ready: true,
+          joinedAt: now,
+          updatedAt: now,
+        })),
+      ).map((run) => db.insert(matchParticipants).values(run));
 
       // The lobby is taken back when it is one more than its host may hold
       // open. Counting after the write, in the same batch, is what makes the
@@ -316,9 +314,7 @@ export async function createMatch(
 
       // The match and its seats land together. A seat write that failed on its
       // own would leave a lobby short of the opponents it was created with.
-      const results = seatInsert
-        ? await db.batch([matchInsert, seatInsert, overQuota, onHiddenMap])
-        : await db.batch([matchInsert, overQuota, onHiddenMap]);
+      const results = await db.batch([matchInsert, ...seatInserts, overQuota, onHiddenMap]);
 
       // D1 counts the seats a delete takes with it, so any change at all is
       // the lobby taken back.
@@ -437,6 +433,22 @@ export interface VoidMatchInput {
 function isDuplicateVoid(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /UNIQUE constraint failed: match_voids\.matchId/i.test(message);
+}
+
+/**
+ * Whether a seat's write lost the race for an army to another seat.
+ *
+ * Drizzle wraps what a single statement throws, so the message SQLite wrote
+ * is on the cause.
+ */
+function isArmyTaken(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : null;
+  return (
+    cause instanceof Error &&
+    /UNIQUE constraint failed: match_participants\.matchId, match_participants\.factionId/i.test(
+      cause.message,
+    )
+  );
 }
 
 /**
@@ -942,11 +954,6 @@ async function insertParticipant(
             sql`${slotIndex} >= 0`,
             sql`${slotIndex} < ${matches.maxPlayers}`,
             or(eq(matches.isPrivate, false), sql`${matches.joinSlug} = ${joinSlug}`),
-            sql`NOT EXISTS (
-              SELECT 1 FROM match_participants other
-              WHERE other.matchId = ${matches.id}
-                AND other.factionId = ${factionId}
-            )`,
             sql`(
               COALESCE(json_extract(${matches.settings}, '$.hotseatEnabled'), 0) = 1
               OR NOT EXISTS (
@@ -1028,14 +1035,15 @@ async function updateParticipant(
     nextReady = false;
   }
 
-  // Holdings are handed out by army at setup, so a shared army would give
-  // one seat everything and the other nothing.
+  // Read for the usual refusal. A seat that takes the army after this read is
+  // caught by the key on the seats' armies when the write lands.
+  const armyTaken = err("participantInvalid", "another seat already has that army", 409);
   if (
     match.participants.some(
       (entry) => entry.slotIndex !== slotIndex && entry.factionId === nextFactionId,
     )
   ) {
-    return err("participantInvalid", "another seat already has that army", 409);
+    return armyTaken;
   }
 
   if (nextCoId !== null && seatBans(match.settings, slotIndex).has(nextCoId)) {
@@ -1046,23 +1054,31 @@ async function updateParticipant(
     return err("participantInvalid", "select a CO before readying up", 409);
   }
 
-  const result = await db
-    .update(matchParticipants)
-    .set({
-      factionId: nextFactionId,
-      coId: nextCoId,
-      ready: nextReady,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(matchParticipants.matchId, matchId),
-        eq(matchParticipants.userId, userId),
-        eq(matchParticipants.slotIndex, slotIndex),
-        whileLobby(matchId),
-      ),
-    )
-    .run();
+  let result;
+  try {
+    result = await db
+      .update(matchParticipants)
+      .set({
+        factionId: nextFactionId,
+        coId: nextCoId,
+        ready: nextReady,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(matchParticipants.matchId, matchId),
+          eq(matchParticipants.userId, userId),
+          eq(matchParticipants.slotIndex, slotIndex),
+          whileLobby(matchId),
+        ),
+      )
+      .run();
+  } catch (error) {
+    if (isArmyTaken(error)) {
+      return armyTaken;
+    }
+    throw error;
+  }
 
   if (result.meta.changes === 1) {
     return ok(undefined);

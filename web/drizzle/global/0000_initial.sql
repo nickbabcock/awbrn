@@ -79,12 +79,10 @@ CREATE TABLE `match_participants` (
 	PRIMARY KEY(`matchId`, `slotIndex`),
 	FOREIGN KEY (`matchId`) REFERENCES `matches`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE restrict,
-	CONSTRAINT "match_participants_one_occupant" CHECK(("match_participants"."userId" is null) <> ("match_participants"."aiProfileId" is null)),
-	CONSTRAINT "match_participants_ai_vocabulary" CHECK("match_participants"."aiProfileId" is null or "match_participants"."aiProfileId" in ('ai-easy-v2', 'ai-medium-v2', 'ai-hard-v5'))
+	CONSTRAINT "match_participants_one_occupant" CHECK(("match_participants"."userId" is null) <> ("match_participants"."aiProfileId" is null))
 );
 --> statement-breakpoint
-CREATE INDEX `match_participants_match_idx` ON `match_participants` (`matchId`);--> statement-breakpoint
-CREATE INDEX `match_participants_match_user_idx` ON `match_participants` (`matchId`,`userId`);--> statement-breakpoint
+CREATE UNIQUE INDEX `match_participants_army_unique` ON `match_participants` (`matchId`,`factionId`);--> statement-breakpoint
 CREATE INDEX `match_participants_user_match_idx` ON `match_participants` (`userId`,`matchId`);--> statement-breakpoint
 CREATE TABLE `match_results` (
 	`matchId` text NOT NULL,
@@ -104,7 +102,6 @@ CREATE TABLE `match_results` (
 	CONSTRAINT "match_results_placement_matches_outcome" CHECK(typeof("match_results"."placement") = 'integer' and "match_results"."placement" >= 1 and ("match_results"."placement" = 1) = ("match_results"."outcome" in ('win', 'draw'))),
 	CONSTRAINT "match_results_outcome_vocabulary" CHECK("match_results"."outcome" in ('win', 'loss', 'draw')),
 	CONSTRAINT "match_results_one_occupant" CHECK(("match_results"."userId" is null) <> ("match_results"."aiProfileId" is null)),
-	CONSTRAINT "match_results_ai_vocabulary" CHECK("match_results"."aiProfileId" is null or "match_results"."aiProfileId" in ('ai-easy-v2', 'ai-medium-v2', 'ai-hard-v5')),
 	CONSTRAINT "match_results_ai_is_never_ranked" CHECK("match_results"."aiProfileId" is null or "match_results"."pool" is null),
 	CONSTRAINT "match_results_rated_is_pooled" CHECK("match_results"."ratedAt" is null or "match_results"."pool" is not null),
 	CONSTRAINT "match_results_reason_null_only_for_standing_win" CHECK("match_results"."reason" is not null or "match_results"."outcome" = 'win')
@@ -112,7 +109,6 @@ CREATE TABLE `match_results` (
 --> statement-breakpoint
 CREATE INDEX `match_results_user_idx` ON `match_results` (`userId`,`recordedAt`);--> statement-breakpoint
 CREATE INDEX `match_results_unrated_idx` ON `match_results` (`pool`,`recordedAt`) WHERE "match_results"."pool" is not null and "match_results"."ratedAt" is null;--> statement-breakpoint
-CREATE INDEX `match_results_pool_idx` ON `match_results` (`pool`,`recordedAt`) WHERE "match_results"."pool" is not null;--> statement-breakpoint
 CREATE TABLE `match_voids` (
 	`matchId` text PRIMARY KEY NOT NULL,
 	`publicReason` text NOT NULL,
@@ -152,7 +148,6 @@ CREATE INDEX `matches_creator_idx` ON `matches` (`creatorUserId`);--> statement-
 CREATE INDEX `matches_browse_idx` ON `matches` (`phase`,`isPrivate`,`createdAt`);--> statement-breakpoint
 CREATE UNIQUE INDEX `matches_joinSlug_unique` ON `matches` (`joinSlug`);--> statement-breakpoint
 CREATE INDEX `matches_ranked_active_idx` ON `matches` (`pool`,`phase`) WHERE "matches"."pool" is not null;--> statement-breakpoint
-CREATE INDEX `matches_active_turn_idx` ON `matches` (`activeSlotIndex`) WHERE "matches"."phase" = 'active' and "matches"."activeSlotIndex" is not null;--> statement-breakpoint
 CREATE TABLE `moderation_actions` (
 	`id` text PRIMARY KEY NOT NULL,
 	`actorUserId` text NOT NULL,
@@ -207,7 +202,6 @@ CREATE TABLE `ranked_maps` (
 	CONSTRAINT "ranked_maps_pool_vocabulary" CHECK("ranked_maps"."pool" in ('async', 'fog_async', 'live', 'fog_live'))
 );
 --> statement-breakpoint
-CREATE INDEX `ranked_maps_pool_idx` ON `ranked_maps` (`season`,`pool`);--> statement-breakpoint
 CREATE TABLE `rating_updates` (
 	`matchId` text NOT NULL,
 	`userId` text NOT NULL,

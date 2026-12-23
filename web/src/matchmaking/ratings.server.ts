@@ -10,8 +10,9 @@
  * rating are written in one batch, so a pass that fails leaves neither.
  */
 
-import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { inIdList, insertRuns } from "#/db/bind_limit.ts";
 import {
   matchResults,
   matchVoids,
@@ -32,16 +33,8 @@ import { INITIAL_DEVIATION, INITIAL_RATING } from "./matchmaking.ts";
 /** The volatility a player starts with, which is Glickman's suggestion. */
 export const INITIAL_VOLATILITY = 0.06;
 
-/**
- * How many matches one pass reads. A pass which fills it is run again.
- *
- * The seats are read by the identifiers the first query returns, so the batch
- * stays well under the number of values D1 binds into one statement.
- */
+/** How many matches one pass reads. A pass which fills it is run again. */
 const RESULT_BATCH_LIMIT = 50;
-
-/** How many identifiers go into one statement, for the same reason. */
-const STAMP_CHUNK = 40;
 
 /**
  * The phases which mean a match has not finished. A profile lists these as
@@ -170,7 +163,7 @@ export async function applyPendingRatings(
           })
           .from(matchResults)
           .innerJoin(matches, eq(matches.id, matchResults.matchId))
-          .where(and(readable, inArray(matchResults.matchId, queuedIds)))
+          .where(and(readable, inIdList(matchResults.matchId, queuedIds)))
           .orderBy(asc(matchResults.recordedAt), asc(matchResults.matchId));
 
   // A voided result is read once and stamped, so the queue does not keep it.
@@ -200,16 +193,11 @@ export async function applyPendingRatings(
 
   const { matches: ready, unratable } = groupPendingSeats(seats);
   const skipped = [...new Set([...unratable, ...voided.map((row) => row.matchId)])];
-  for (let start = 0; start < skipped.length; start += STAMP_CHUNK) {
+  if (skipped.length > 0) {
     await db
       .update(matchResults)
       .set({ ratedAt: now })
-      .where(
-        and(
-          inArray(matchResults.matchId, skipped.slice(start, start + STAMP_CHUNK)),
-          isNull(matchResults.ratedAt),
-        ),
-      );
+      .where(and(inIdList(matchResults.matchId, skipped), isNull(matchResults.ratedAt)));
   }
 
   if (ready.length === 0) return { applied: [], drained };
@@ -228,7 +216,7 @@ export async function applyPendingRatings(
       ratedMatches: ratings.ratedMatches,
     })
     .from(ratings)
-    .where(and(eq(ratings.pool, pool), inArray(ratings.userId, userIds)));
+    .where(and(eq(ratings.pool, pool), inIdList(ratings.userId, userIds)));
 
   const current = new Map(stored.map((row) => [row.userId, row]));
   const applied: AppliedRating[] = [];
@@ -432,11 +420,12 @@ export async function captureClosedSeasons(
       .values({ season: season.number, pool, placeCount: placeRows.length, capturedAt: now })
       .onConflictDoNothing();
 
-    if (placeRows.length > 0) {
-      await db.batch([capture, db.insert(seasonStandings).values(placeRows).onConflictDoNothing()]);
-    } else {
-      await capture;
-    }
+    await db.batch([
+      capture,
+      ...insertRuns(placeRows).map((run) =>
+        db.insert(seasonStandings).values(run).onConflictDoNothing(),
+      ),
+    ]);
     captured.push(season.number);
   }
 

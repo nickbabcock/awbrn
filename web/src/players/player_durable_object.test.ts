@@ -199,6 +199,27 @@ describe("PlayerDurableObject", () => {
     });
   });
 
+  it("forgets every turn it announced, however many had collected", async () => {
+    const player = freshPlayer();
+    await player.addPushSubscription(subscription);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+
+    await runInDurableObject(player, async (instance, state) => {
+      for (let match = 0; match < 101; match += 1) {
+        await instance.notify({
+          type: "turnStarted",
+          matchId: `m${match}`,
+          matchName: "Sand Island",
+          deadlineAt: null,
+        });
+      }
+
+      await instance.alarm!();
+
+      expect(state.storage.sql.exec("SELECT matchId FROM pending_turns").toArray()).toHaveLength(0);
+    });
+  });
+
   it("holds the turns and tries again when a push service is merely unwell", async () => {
     const player = freshPlayer();
     await player.addPushSubscription(subscription);

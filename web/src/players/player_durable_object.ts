@@ -1,8 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { drizzle, DrizzleSqliteDODatabase } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
-import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { asc, desc, eq, notInArray, sql } from "drizzle-orm";
 import migrations from "../../drizzle/player/migrations";
+import { inIdList } from "#/db/bind_limit.ts";
 import { pendingTurnsTable, pushSubscriptionsTable } from "#/db/player.ts";
 import { getRequestSession } from "#/auth/auth.server.ts";
 import { requireRateLimit } from "#/rate_limit.ts";
@@ -414,7 +415,7 @@ export class PlayerDurableObject extends DurableObject<CloudflareBindings> {
     if (matchIds.length === 0) {
       return;
     }
-    this.db.delete(pendingTurnsTable).where(inArray(pendingTurnsTable.matchId, matchIds)).run();
+    this.db.delete(pendingTurnsTable).where(inIdList(pendingTurnsTable.matchId, matchIds)).run();
   }
 
   private broadcast(message: PlayerSocketMessage): void {
