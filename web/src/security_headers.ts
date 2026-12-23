@@ -6,13 +6,41 @@
  * public/_headers instead.
  */
 
-/**
- * The content policy of a response that brings none of its own: it only
- * refuses to be framed. A full policy (scripts, styles, connections) needs a
- * nonce made for each page inside Start, so it is set there, on the response,
- * and this one gives way to it.
- */
+/** For responses that are not pages. A page gets `pageContentSecurityPolicy`. */
 export const CONTENT_SECURITY_POLICY = "frame-ancestors 'none'";
+
+/** 128 random bits, base64. Each page needs its own. */
+export function createCspNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes));
+}
+
+/**
+ * The content policy of a page whose inline scripts carry `nonce`.
+ *
+ * - worker-src: Pixi's blob: workers are started by the engine worker, whose
+ *   static file has no policy, so they need no exception here.
+ * - connect-src: some browsers' 'self' does not cover the site's own sockets.
+ * - img-src: data: for CSS icons and the tab badge, blob: for small maps.
+ * - style-src: StyleX and React write style="" attributes.
+ */
+export function pageContentSecurityPolicy(requestUrl: string | URL, nonce: string): string {
+  const url = new URL(requestUrl);
+  const socketOrigin = `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}`;
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    "worker-src 'self'",
+    `connect-src 'self' ${socketOrigin}`,
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 /**
  * Powerful features no page of the site uses, refused to the site and to
@@ -53,8 +81,15 @@ export const STRICT_TRANSPORT_SECURITY = "max-age=31536000; includeSubDomains";
  */
 export const DEFAULT_CACHE_CONTROL = "private, no-store";
 
-/** The response with the site's headers added; a socket's upgrade is left as it is. */
-export function withSecurityHeaders(request: Request, response: Response): Response {
+/**
+ * The response with the site's headers added; a socket's upgrade is left as it is.
+ * `cspNonce` is the nonce the page was rendered with.
+ */
+export function withSecurityHeaders(
+  request: Request,
+  response: Response,
+  cspNonce?: string,
+): Response {
   // A 101 carries a socket, and a Response cannot be made again with one.
   if (response.status === 101 || response.webSocket) return response;
 
@@ -66,7 +101,12 @@ export function withSecurityHeaders(request: Request, response: Response): Respo
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
 
   if (!headers.has("Content-Security-Policy")) {
-    headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    headers.set(
+      "Content-Security-Policy",
+      cspNonce && isHtml(headers)
+        ? pageContentSecurityPolicy(request.url, cspNonce)
+        : CONTENT_SECURITY_POLICY,
+    );
   }
   // For browsers that predate frame-ancestors.
   headers.set("X-Frame-Options", "DENY");
@@ -89,4 +129,8 @@ export function withSecurityHeaders(request: Request, response: Response): Respo
     status: response.status,
     statusText: response.statusText,
   });
+}
+
+function isHtml(headers: Headers): boolean {
+  return /^\s*text\/html\b/i.test(headers.get("Content-Type") ?? "");
 }
