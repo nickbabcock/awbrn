@@ -2372,8 +2372,16 @@ impl<'a> ActionView<'a> {
             else {
                 continue;
             };
-            let flipped = *reason == ObservedReason::Kind(EventKind::TileOwnerChanged);
+            // A seat that cannot see the property is told nothing of its
+            // capture.
+            if tile.visibility != TileVisibility::Visible {
+                continue;
+            }
             let after = tile.capture_points.unwrap_or(CaptureProgress::REQUIRED);
+            // A property that an elimination passes on can still be in the
+            // middle of a capture, which has taken nothing yet.
+            let flipped = *reason == ObservedReason::Kind(EventKind::TileOwnerChanged)
+                && after == CaptureProgress::REQUIRED;
             if let Some(capture) = captures.iter_mut().find(|c| c.tile == *position) {
                 capture.flipped |= flipped;
                 capture.after = after;
@@ -3574,6 +3582,51 @@ mod tests {
             );
             assert_eq!(facts.arrivals, [Pos::new(0, 0)]);
             assert_eq!(facts.power, [Pos::new(0, 0)]);
+        }
+    }
+
+    /// An army that is out leaves a property neutral in the middle of another
+    /// army's capture. The capture goes on, so nothing is counted or taken.
+    #[test]
+    fn a_capture_that_outlives_the_owner_of_the_property_is_not_shown_as_done() {
+        let position = Pos::new(1, 0);
+        let captor = [Piece {
+            id: 3,
+            kind: awbrn_types::Unit::Infantry,
+            seat: "2",
+            hp: 100,
+            tile: position,
+        }];
+        let mut world = board_before(&captor, &[position], &[3]);
+        let unit = world
+            .query_filtered::<Entity, With<Unit>>()
+            .single(&world)
+            .unwrap();
+        world
+            .entity_mut(unit)
+            .insert(CaptureProgress::new(15).unwrap());
+
+        let projection = |sight: &[Pos], capture_points| {
+            let mut shown = shown_after(&captor, sight, Vec::new());
+            let mut tile = shown.post.board.get(position).unwrap().clone();
+            tile.capture_points = capture_points;
+            shown.events.push(ObservedEvent::TileChanged {
+                position,
+                tile,
+                reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
+            });
+            shown
+        };
+        let captor_sees = projection(&[position], Some(5));
+        // The army that is out lost sight of the property along with it.
+        let eliminated_sees = projection(&[], None);
+
+        for transitions in [
+            vec![captor_sees.clone()],
+            vec![captor_sees.clone(), eliminated_sees.clone()],
+            vec![eliminated_sees, captor_sees],
+        ] {
+            assert_eq!(gather_facts(&transitions, None, &world).captures, []);
         }
     }
 

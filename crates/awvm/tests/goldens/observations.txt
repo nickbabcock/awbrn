@@ -246,8 +246,10 @@ daf97ae6453d44a0  obs=2 ev=2  concealment/sub-dives.json
 b9a2371030a2bba9  obs=4 ev=4  delete/delete-unit-capture-reset.json
 f1e1528196482e32  obs=8 ev=0  delete/delete-unit-validation.json
 efca2f3f685023de  obs=6 ev=27  elimination/hq-capture-cascade-transfers.json
-b5013ca617f36398  obs=6 ev=46  elimination/resign-cascade-continues.json
+fa5fec04e3e0e740  obs=8 ev=52  elimination/hq-capture-inherits-captures.json
+8ef3d4f3e70f7bd8  obs=6 ev=43  elimination/resign-cascade-continues.json
 479c67cdb7634484  obs=4 ev=8  elimination/resign-ends-match.json
+8d9f37552c9dd7d4  obs=9 ev=39  elimination/resign-keeps-hq-capture.json
 f8e4b0981567b803  obs=4 ev=0  elimination/resign-non-active-rejected.json
 d774c6cfd0fc2fbd  obs=6 ev=39  elimination/rout-crash-reselects-successor.json
 a5945e21136cfdfc  obs=4 ev=9  explode/move-explode-effects.json

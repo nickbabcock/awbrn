@@ -223,11 +223,13 @@ Process `T` in canonical board order — ascending `y`, then ascending `x` — a
 `semantics/capture-reset.md` requires of any effect touching several tiles. For
 each tile `d`, in order:
 
-1. **Reset an interrupted capture.** If `capture_points(d) < 20`, set it to `20`
-   and emit `capture-changed { position: d, from, to: 20 }`. Both remaining
-   steps break the persistence conditions of `semantics/capture-reset.md` — a
-   demotion makes `d` a different capturable property, and a disposition changes
-   its owner — and a reset precedes the tile-change event that caused it.
+1. **Reset a capture by the beneficiary's side.** If `capture_points(d) < 20`
+   and `d`'s current capturer belongs to the beneficiary or a teammate of
+   theirs, set it to `20` and emit
+   `capture-changed { position: d, from, to: 20 }`: their side is about to own
+   `d`, so there is nothing left to capture. Any other capture in progress on
+   `d` keeps its `capture_points` through both remaining steps and emits
+   nothing, per `semantics/capture-reset.md`.
 2. **Demote.** If `d` is demotable, set its `terrain` to the terrain kind's
    `elimination_replacement` and emit
    `tile-terrain-changed { position: d, from, to, reason: "elimination" }`.
@@ -419,10 +421,11 @@ is unchanged, and the beneficiary is `null` as it is for every cause but
    loser's units stay on the board and their properties stay owned, frozen at
    the winning instant.
 4. **The cascade.** Reached only when two or more teams survive, and run in
-   full — an interrupted capture reset to `20`, every unit removed in ascending
-   unit-ID order, then every property in board order reset, a demotable HQ
-   demoted to its `elimination_replacement`, and every property disposed. With a
-   `null` beneficiary the disposition is neutral throughout. A timeout is not a
+   full — every unit removed in ascending unit-ID order, each with its own
+   capture in progress reset to `20`, then every property in board order
+   disposed, a demotable HQ first demoted to its `elimination_replacement`. With
+   a `null` beneficiary the disposition is neutral throughout, and every capture
+   by another army keeps its progress. A timeout is not a
    capture and enriches nobody: no `tile-owner-changed` names a player as the
    new owner.
 
@@ -521,7 +524,7 @@ match:
 | 2 | `team-eliminated` | only when the player's whole team stopped participating |
 | 3 | `capture-changed` (to `20`) | per removed unit that was a current capturer, immediately before its removal |
 | 4 | `unit-removed` (`reason: "elimination"`) | once per owned unit, ascending unit ID, interleaved with row 3 |
-| 5 | `capture-changed` (to `20`) | per disposed tile with an interrupted capture |
+| 5 | `capture-changed` (to `20`) | per disposed tile that the beneficiary's side was capturing |
 | 6 | `tile-terrain-changed` (`reason: "elimination"`) | per demotable tile |
 | 7 | `tile-owner-changed` | per tile whose owner actually changes; rows 5–7 repeat per tile in board order |
 
@@ -609,10 +612,13 @@ Confirmed replay:
   the game!" and two winner IDs, and replay `1468032` with three. This
   corroborates the team-valued `winners` array of `model/state.md` and the
   single-surviving-team checkpoint.
-- No replay in the corpus ends by HQ capture or rout, and AWBW's `Eliminated`
-  action records only the departing player and an optional `GameOver`. The
-  cascade is therefore not directly observable in the replay stream, and its
-  ordering below the level fixed above is specification, not observation.
+- The record of the turn after a resignation holds the board the cascade left:
+  no units, neutral properties, a city for the HQ, and the unchanged progress of
+  other armies' captures. Replays `1403019` and `1468032` show all of these.
+- No replay in the corpus continues after an HQ capture or rout, and no action
+  payload lists the cascade's effects. What an HQ capture does to captures in
+  progress, and the cascade's ordering below the level fixed above, are
+  specification, not observation.
 
 Corroborated implementation:
 

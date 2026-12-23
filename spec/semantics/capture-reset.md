@@ -22,11 +22,17 @@ capability. Cargo cannot be a current capturer.
 Capture progress persists across a transition if and only if all of these are
 true after the transition:
 
-1. the same tile is still the same capturable property;
-2. its owner has not changed;
+1. the same tile is still a capturable property;
+2. its owner has not changed, or changed only because an elimination disposed of
+   the property, and is not now the capturer's owner or a teammate of theirs;
 3. the pre-transition current capturer still exists;
 4. that same unit remains on-board at that tile; and
 5. the unit remains eligible to be its current capturer.
+
+An elimination that turns the property neutral or hands it to a third army thus
+leaves the progress alone, including when it demotes an HQ to a city
+(`semantics/elimination.md`). The unit is still taking the same building, and
+the next `move-capture` continues from the stored value.
 
 Action-state changes, turn boundaries, HP changes that do not destroy the unit,
 resupply, repairs, and joining do not change the stored progress. HP and join
@@ -47,9 +53,9 @@ The following transitions reset an in-progress capture:
 - the current capturer is destroyed, deleted, or otherwise removed from current
   state;
 - the current capturer's owner changes or the unit loses capture eligibility;
-- the tile ceases to be the same capturable property; or
-- the tile owner changes for a reason other than this capturer completing its
-  capture.
+- the tile ceases to be a capturable property; or
+- an elimination hands the property to the current capturer's owner or a
+  teammate of theirs.
 
 An intended move that is fog-trapped before leaving `p_0` does not reset
 progress: its actual path contains only `p_0`, so the capturer remains. If it
@@ -108,7 +114,8 @@ join after move away:  capture-changed, unit-moved, units-joined
 nonlethal damage:      unit-damaged (no capture-changed)
 delete/removal:        capture-changed, unit-removed
 lethal damage:         unit-damaged, capture-changed, unit-removed
-tile replacement:      capture-changed, then the tile-change event
+inherited by own side: capture-changed, tile-owner-changed
+kept by elimination:   the tile-change events (no capture-changed)
 ```
 
 For a movement command, reset is based on the **actual** path, not the intended
@@ -144,6 +151,10 @@ Confirmed replay/model behavior:
 
 - AWBW replay records expose property capture state before and after movement,
   removal, and join transitions.
+- When a player resigns from a match that goes on, the record of the next turn
+  still holds the progress other armies had made on that player's properties.
+  Replays `1403019` and `1468032` show it for cities, bases, ports, an airport,
+  and three HQs that became cities.
 - `AWBWXmlReplayParser` reconstructs an incomplete property as `20` when the
   unit above changes, and preserves partial progress when the same unit kind
   and owner remain; this supports persistence through join but cannot alone
