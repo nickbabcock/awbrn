@@ -1241,13 +1241,11 @@ where
         let state = self.active.state();
         let dimensions = state.board.dimensions();
         index.refill(dimensions.len());
-        crate::benchmark::record_attack_target_call();
         let Some(attacker) = state.units.get(self.active.unit()) else {
             return;
         };
         let profile = ruleset::profile(attacker.kind);
         if profile.fire_mode == FireMode::None {
-            crate::benchmark::record_empty_target_search();
             return;
         }
         let origin = self.active.origin();
@@ -2844,14 +2842,12 @@ pub(crate) fn attack_targets_into<'a, M, const LIMIT: usize>(
 where
     M: Borrow<TurnMaps<'a>>,
 {
-    crate::benchmark::record_attack_target_call();
     let movement = destination.movement();
     let state = movement.state();
     let unit = movement.unit();
     let subject = lookup(state, unit)?;
     let profile = ruleset::profile(subject.kind);
     if profile.fire_mode == FireMode::None {
-        crate::benchmark::record_empty_target_search();
         return Ok(());
     }
     let from = movement.plan().destination();
@@ -2897,7 +2893,6 @@ where
             let Some(cell) = dimensions.cell(position) else {
                 continue;
             };
-            crate::benchmark::record_destination_inspected();
             // The index names the occupant whether or not this team sees it,
             // which is what the roster walk did; `can_attack` refuses the
             // ones the team may not fire at.
@@ -2906,7 +2901,6 @@ where
                 && destination.can_attack(AttackTarget::Unit { unit: candidate })?
             {
                 units.push(candidate);
-                crate::benchmark::record_unit_target_found();
                 if units.len() + tiles.len() >= LIMIT {
                     break 'walk;
                 }
@@ -2917,7 +2911,6 @@ where
                 && destination.can_attack(AttackTarget::Tile { position })?
             {
                 tiles.push(position);
-                crate::benchmark::record_tile_target_found();
                 if units.len() + tiles.len() >= LIMIT {
                     break 'walk;
                 }
@@ -2927,10 +2920,6 @@ where
     // The walk finds units in board order; report them by id, so the list does
     // not depend on where the mover stopped.
     units.sort_unstable();
-    crate::benchmark::record_candidate_units_sorted(units.len() as u64);
-    if units.is_empty() && tiles.is_empty() {
-        crate::benchmark::record_empty_target_search();
-    }
     out.extend(units.iter().map(|unit| AttackTarget::Unit { unit: *unit }));
     out.extend(tiles.iter().map(|position| AttackTarget::Tile {
         position: *position,

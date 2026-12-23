@@ -626,61 +626,6 @@ impl Weights {
         hold: 0.0,
         ..Self::COUNTER
     };
-
-    /// The cover half, and the board's own reading of whose the properties
-    /// are. **Fog only.**
-    ///
-    /// The contest map discounts a property the enemy's production stands
-    /// nearer to than ours, one decay for each turn of the deficit. Worth
-    /// about 77 Elo over [`Weights::VEIL`] under fog — 0.6117, 0.5917 and
-    /// 0.6250 over three seeds of 150 pairs — and a loss of about 91 in a
-    /// standard game, where the same discount read 0.3725 over 200 pairs. The
-    /// two modes disagree about it as plainly as they disagree about the
-    /// counter table.
-    pub const CONTEST: Self = Self {
-        contest_decay: 0.5,
-        ..Self::VEIL
-    };
-
-    /// The weightings this crate names, weakest first.
-    ///
-    /// Each one adds one term to the one before it, so any adjacent pair is
-    /// the measurement of that term and nothing else. They are weightings and
-    /// not agents: one greedy agent reads any of them, which is what stops a
-    /// new term from needing a new agent to seat it.
-    ///
-    /// The chain forks once, at [`Weights::VEIL`]: `scout` and `contest` each
-    /// add one term to it and neither adds anything to the other, so each of
-    /// them is measured against `veil` and not against the name above it in
-    /// this list.
-    pub const PRESETS: [(&'static str, Self); 12] = [
-        ("default", Self::DEFAULT),
-        ("tier1", Self::TIER1),
-        ("threat", Self::THREAT),
-        ("deny", Self::DENY),
-        ("defend", Self::DEFEND),
-        ("army", Self::ARMY),
-        ("counter", Self::COUNTER),
-        ("capturer-shortfall-50", Self::CAPTURER_SHORTFALL_50),
-        ("baseline", Self::BASELINE),
-        ("veil", Self::VEIL),
-        ("scout", Self::SCOUT),
-        ("contest", Self::CONTEST),
-    ];
-
-    /// The weighting of this name, or `None` for a name this crate does not
-    /// hold.
-    pub fn preset(name: &str) -> Option<Self> {
-        Self::PRESETS
-            .into_iter()
-            .find(|(known, _)| *known == name)
-            .map(|(_, weights)| weights)
-    }
-
-    /// The names [`Weights::preset`] answers, for a usage message.
-    pub fn preset_names() -> String {
-        Self::PRESETS.map(|(name, _)| name).join(", ")
-    }
 }
 
 impl Default for Weights {
@@ -1329,24 +1274,6 @@ impl GreedyAgent {
 
     pub const fn weights(&self) -> &Weights {
         &self.weights
-    }
-
-    /// Select only orders owned by the supplied units.
-    ///
-    /// Unitless actions are independently controlled because production and
-    /// powers belong to the rear stratum rather than to a unit role.
-    pub fn act_for_units(
-        &mut self,
-        view: &Observation,
-        budget: NodeBudget,
-        units: &[awvm::semantic::UnitId],
-        allow_unitless: bool,
-    ) -> Option<Play> {
-        let _ = budget;
-        self.with_observation(view, |agent, session| {
-            agent.act_in_session_for_units(session, units, allow_unitless)
-        })
-        .flatten()
     }
 
     /// Score each legal unit order of the view and calculate its move
@@ -2020,26 +1947,6 @@ impl GreedyAgent {
         self.act_in_session_scoped::<false>(session, None, None, None, Some(memo))
     }
 
-    /// Select a play for part of a turn from an existing session.
-    pub(crate) fn act_in_session_for_units(
-        &mut self,
-        session: &Session,
-        units: &[awvm::semantic::UnitId],
-        allow_unitless: bool,
-    ) -> Option<Play> {
-        self.act_in_session_scoped::<false>(
-            session,
-            Some(LegalScope {
-                units,
-                unitless: allow_unitless,
-            }),
-            None,
-            None,
-            None,
-        )
-        .and_then(|order| Play::from_order(session, order))
-    }
-
     /// Score every legal order without consuming the tie-break stream.
     pub(crate) fn score_in_session(&mut self, session: &Session) -> ScoredOrders {
         let mut candidates = Vec::new();
@@ -2088,7 +1995,6 @@ impl GreedyAgent {
         if !session.is_commandable() {
             return None;
         }
-        awvm::benchmark::record_greedy_action();
         let log_key = if self.weights.uses_turn_log() {
             self.turn_log.key()
         } else {

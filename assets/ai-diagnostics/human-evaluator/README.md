@@ -38,12 +38,3 @@ mise run ai:fit:replay -- \
   --validate <cup-05-directory> <cup-06-directory> \
   --model <model-file> --output <check-directory>
 ```
-
-Run `awbw_evaluator puzzles <model-file> <output-file>` for the tactical
-checks. Run `awbw_evaluator power-probe <model-file> <output-file>` to check
-Eagle COP and SCOP. The power test also runs in the Rust test suite.
-
-The [coverage summary](../sprt/results/planner-v6-coverage-summary.json) records
-112 games on seven additional maps without fog. Each of the four commander
-matchups has 14 pairs. These samples do not establish strength for every
-commander or for games against people.

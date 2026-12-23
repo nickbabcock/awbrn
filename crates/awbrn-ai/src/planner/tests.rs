@@ -1,22 +1,11 @@
 use super::*;
 use crate::board::arena;
 use crate::harness::{Limits, next_command_fingerprint, play, play_observed};
-use crate::puzzles::{solve, suite};
-
-fn deterministic() -> PlannerConfig {
-    PlannerConfig {
-        turn_work: None,
-        ..PlannerConfig::V1
-    }
-}
+use crate::puzzles::suite;
 
 #[test]
-fn production_does_not_replan_after_unit_names_change() {
-    let config = PlannerConfig {
-        turn_work: None,
-        ..PlannerConfig::V7
-    };
-    let mut agent = PlannerAgent::with_config(7, config);
+fn a_plan_survives_a_change_of_unit_names() {
+    let mut agent = PlannerAgent::with_config(7, PlannerConfig::V8);
     let mut session = Session::new(arena(false, 7));
     let view = awvm::semantic::observe(
         &awvm::semantic::AwbwVisibility,
@@ -103,8 +92,8 @@ fn equivalent_positions_remap_actors_and_reject_changed_unit_facts() {
 }
 
 #[test]
-fn the_replay_score_survives_match_reset_and_changes_only_the_score() {
-    let mut candidate = PlannerAgent::with_config(7, PlannerConfig::V6);
+fn the_replay_score_survives_match_reset() {
+    let mut candidate = PlannerAgent::with_config(7, PlannerConfig::V8);
     let state = suite().remove(0).state;
     let view = awvm::semantic::observe(
         &awvm::semantic::AwbwVisibility,
@@ -120,15 +109,6 @@ fn the_replay_score_survives_match_reset_and_changes_only_the_score() {
     }
     assert_eq!(plays[0], plays[1]);
     assert!(plays[0].is_some());
-    assert_ne!(
-        PlannerConfig::V6.fingerprint(),
-        PlannerConfig::V5.fingerprint()
-    );
-    assert!(
-        PlannerAgent::with_config(7, PlannerConfig::V5)
-            .replay
-            .is_none()
-    );
 }
 
 #[test]
@@ -141,12 +121,12 @@ fn the_replay_score_keeps_terminal_scores() {
         },
     };
     let session = Session::new(state);
-    let mut evaluator = Evaluator::new(PlannerConfig::V6.eval_weights);
+    let mut evaluator = Evaluator::new(PlannerConfig::V8.eval_weights);
     let mut replay = ReplayReader::new(ReplayScore::CUP_3_4);
     let mut planner = TurnPlanner {
         rollout: None,
         played: &crate::agents::move_policy2::EMPTY_TURN_LOG,
-        config: &PlannerConfig::V6,
+        config: &PlannerConfig::V8,
         seed: 7,
         seat,
         evaluator: &mut evaluator,
@@ -205,12 +185,12 @@ fn the_replay_score_is_antisymmetric_and_fog_keeps_the_stock_score() {
 
     state.settings.fog = true;
     let fog = Session::new(state);
-    let mut evaluator = Evaluator::new(PlannerConfig::V6.eval_weights);
+    let mut evaluator = Evaluator::new(PlannerConfig::V8.eval_weights);
     let expected = evaluator.value_in(&fog, seats[0]);
     let mut planner = TurnPlanner {
         rollout: None,
         played: &crate::agents::move_policy2::EMPTY_TURN_LOG,
-        config: &PlannerConfig::V6,
+        config: &PlannerConfig::V8,
         seed: 7,
         seat: seats[0],
         evaluator: &mut evaluator,
@@ -227,53 +207,6 @@ fn the_replay_score_is_antisymmetric_and_fog_keeps_the_stock_score() {
     assert_eq!(planner.leaf_value(&fog), expected);
 }
 
-/// The planner solves every puzzle in the suite but one.
-///
-/// It plans again after a strike, from the bars that the enemy is then shown
-/// in and not from the damage it did. So it can lose sight of a kill that the
-/// attackers it has left still make. No seated profile fails this puzzle.
-#[test]
-fn the_planner_solves_the_puzzle_suite() {
-    let failed = suite()
-        .iter()
-        .filter_map(|puzzle| {
-            let mut agent = PlannerAgent::with_config(7, deterministic());
-            let outcome = solve(puzzle, &mut agent, 11);
-            (!outcome.passed).then_some(outcome.name)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(failed, ["three-attacker-kill"]);
-}
-
-/// A full arena game between two planners has no rejected command, and the
-/// same seeds give the same game.
-#[test]
-fn a_planner_game_is_legal_and_repeatable() {
-    let game = || {
-        let state = arena(false, 3);
-        let mut session = Session::new(state.clone());
-        let mut first = PlannerAgent::with_config(1, deterministic());
-        let mut second = crate::profile::HARD_V2.agent(2);
-        let mut agents: [&mut dyn Agent; 2] = [&mut first, &mut *second];
-        let mut entropy = Rng::from_seed(5);
-        let limits = Limits {
-            days: 12,
-            ..Limits::DEFAULT
-        };
-        let record =
-            play(state, &mut session, &mut agents, &mut entropy, limits).expect("the game runs");
-        (record, session.state().clone(), first.stats().clone())
-    };
-    let (record, state, stats) = game();
-    assert_eq!(record.refusals, 0);
-    assert_eq!(record.preflight_rejections, 0);
-    assert_eq!(record.unrealizable_plays, 0);
-    assert!(stats.plans > 0);
-    let (again, again_state, _) = game();
-    assert_eq!(record.commands, again.commands);
-    assert_eq!(state, again_state);
-}
-
 #[test]
 fn the_caller_limits_position_evaluations() {
     for puzzle in suite() {
@@ -284,7 +217,7 @@ fn the_caller_limits_position_evaluations() {
         )
         .unwrap();
         for budget in [NodeBudget::ONE, NodeBudget::FOUR, NodeBudget::SIXTEEN] {
-            let mut agent = PlannerAgent::with_config(7, PlannerConfig::V3);
+            let mut agent = PlannerAgent::with_config(7, PlannerConfig::V8);
             agent.act(&view, budget);
             assert!(agent.stats().evaluations <= u64::from(budget.get()));
             assert!(agent.stats().candidates > 0);
@@ -309,7 +242,7 @@ fn a_spent_work_threshold_starts_no_alternative_or_reply() {
         7,
         PlannerConfig {
             turn_work: Some(1),
-            ..PlannerConfig::V3
+            ..PlannerConfig::V8
         },
     );
     agent.act(&view, NodeBudget::SIXTEEN);
@@ -328,7 +261,7 @@ fn stored_line_positions_and_replies_match_command_replay() {
             let mut session = Session::new(puzzle.state.clone());
             let initial = session.state().clone();
             let seat = initial.players.seat(&initial.turn.active_player).unwrap();
-            let config = PlannerConfig::V3;
+            let config = PlannerConfig::V8;
             let mut evaluator = Evaluator::new(config.eval_weights);
             let mut planner = TurnPlanner {
                 rollout: None,
@@ -421,7 +354,7 @@ fn a_terminal_alternative_beats_a_nonterminal_seed_after_reply_check() {
         .units
         .retain(|unit| unit.owner == seat || unit.id == UnitId::new(100));
     let mut session = Session::new(state);
-    let config = PlannerConfig::V3;
+    let config = PlannerConfig::V8;
     let mut evaluator = Evaluator::new(config.eval_weights);
     let mut planner = TurnPlanner {
         rollout: None,
@@ -508,7 +441,7 @@ fn replay_fixture(name: &str) -> State {
 fn the_reply_estimate_lists_destroyed_units_as_exposed() {
     let state = replay_fixture("amber-valley-day07");
     let seat = state.players.seat(&state.turn.active_player).unwrap();
-    let config = PlannerConfig::V4;
+    let config = PlannerConfig::V8;
     let mut evaluator = Evaluator::new(config.eval_weights);
     let mut planner = TurnPlanner {
         rollout: None,
@@ -541,7 +474,8 @@ fn the_reply_estimate_lists_destroyed_units_as_exposed() {
 fn reroutes_give_exposed_units_new_orders_of_different_kinds() {
     let state = replay_fixture("amber-valley-day06");
     let seat = state.players.seat(&state.turn.active_player).unwrap();
-    for config in [PlannerConfig::V3, PlannerConfig::V4] {
+    {
+        let config = PlannerConfig::V8;
         let mut evaluator = Evaluator::new(config.eval_weights);
         let mut planner = TurnPlanner {
             rollout: None,
@@ -565,10 +499,6 @@ fn reroutes_give_exposed_units_new_orders_of_different_kinds() {
         let seed = planner.line(&mut session, Generator::Seed, &[]).unwrap();
         let plays = planner.reroutes(&mut session, &seed);
         assert_eq!(session.state(), &before);
-        if config.reroute_units == 0 {
-            assert!(plays.is_empty());
-            continue;
-        }
         assert!(!plays.is_empty());
         for (index, play) in plays.iter().enumerate() {
             assert!(seed.reply.exposed.contains(&play.unit().unwrap()));
@@ -582,55 +512,16 @@ fn reroutes_give_exposed_units_new_orders_of_different_kinds() {
     }
 }
 
-/// In the day 10 position the Hard policy uses the power of Drake after some
-/// of its orders. A power plan uses the power before all other orders.
-#[test]
-fn a_power_plan_uses_the_power_first() {
-    let state = replay_fixture("amber-valley-day10");
-    let seat = state.players.seat(&state.turn.active_player).unwrap();
-    let config = PlannerConfig::V5;
-    let mut evaluator = Evaluator::new(config.eval_weights);
-    let mut planner = TurnPlanner {
-        rollout: None,
-        played: &crate::agents::move_policy2::EMPTY_TURN_LOG,
-        config: &config,
-        seed: 1,
-        seat,
-        evaluator: &mut evaluator,
-        replay: None,
-        candidates: 0,
-        work: 0,
-        work_left: None,
-        nodes_left: u32::MAX,
-        fog: None,
-        march: MarchTurn::default(),
-        rollout_stats: RolloutStats::default(),
-        decisions: DecisionMemo::default(),
-    };
-    let mut session = Session::new(state);
-    let before = session.state().clone();
-    let seed = planner.line(&mut session, Generator::Seed, &[]).unwrap();
-    let is_power = |play: &Play| matches!(play.kind(), OrderKind::Power(_));
-    let seed_power = seed.plays.iter().position(is_power).unwrap();
-    assert!(seed_power > 0, "the seed plan uses the power first");
-
-    let powers: Vec<Play> = powers(&session).collect();
-    assert!(!powers.is_empty());
-    for power in powers {
-        let line = planner
-            .line(&mut session, Generator::Power, &[power])
-            .unwrap();
-        assert_eq!(line.plays.first(), Some(&power));
-        assert_eq!(line.plays.iter().filter(|play| is_power(play)).count(), 1);
-    }
-    assert_eq!(session.state(), &before);
-}
-
 /// A fog game with the fog memory has no rejected command, and the memory
-/// reads the enemy. A game without fog plays as planner-v6 does.
+/// reads the enemy. A game without fog plays as it does without the
+/// memory.
 #[test]
 fn the_fog_memory_plays_legal_fog_games_and_leaves_standard_games_alone() {
-    let game = |config: PlannerConfig, fog: bool| {
+    let game = |fog_memory: bool, fog: bool| {
+        let config = PlannerConfig {
+            fog_memory,
+            ..PlannerConfig::V8
+        };
         let state = arena(fog, 3);
         let mut session = Session::new(state.clone());
         let mut first = PlannerAgent::with_config(1, config);
@@ -651,17 +542,17 @@ fn the_fog_memory_plays_legal_fog_games_and_leaves_standard_games_alone() {
         (record, session.state().clone(), enemies)
     };
 
-    let (record, _, enemies) = game(PlannerConfig::V6_FOG, true);
+    let (record, _, enemies) = game(true, true);
     assert_eq!(record.refusals, 0);
     assert_eq!(record.preflight_rejections, 0);
     assert_eq!(record.unrealizable_plays, 0);
     assert_eq!(enemies, Some(1), "the memory has an estimate of the enemy");
 
-    let (standard, standard_state, enemies) = game(PlannerConfig::V6_FOG, false);
-    let (v6, v6_state, _) = game(PlannerConfig::V6, false);
+    let (standard, standard_state, enemies) = game(true, false);
+    let (plain, plain_state, _) = game(false, false);
     assert_eq!(enemies, None, "the memory reads only fog games");
-    assert_eq!(standard.commands, v6.commands);
-    assert_eq!(standard_state, v6_state);
+    assert_eq!(standard.commands, plain.commands);
+    assert_eq!(standard_state, plain_state);
 }
 
 #[test]
@@ -765,27 +656,15 @@ const MARCH_ONLY: PlannerConfig = PlannerConfig {
     ..PlannerConfig::V8
 };
 
-/// The new fields and configurations do not change the fingerprints of the
-/// earlier configurations. The fingerprints of the seated planners,
-/// planner-v8-move and planner-v9, are pinned too, with their work thresholds.
+/// The fingerprints of the planners and of the greedy policies, with their
+/// work thresholds.
 #[test]
-fn the_earlier_fingerprints_do_not_change() {
+fn the_configuration_fingerprints_do_not_change() {
     use crate::baseline::BaselineConfig;
     for (config, expected) in [
-        (PlannerConfig::V1, "04631b39a118c112"),
-        (PlannerConfig::V2, "4bce3cce581114fd"),
-        (PlannerConfig::V3, "009b7ab9367a53fa"),
-        (PlannerConfig::V4, "274ca94a2c2a9114"),
-        (PlannerConfig::V5, "e4c8c86f953dad0f"),
-        (PlannerConfig::V6, "26569da0906e9bc4"),
-        (PlannerConfig::V6_CANONICAL, "e73912d2f3594cb1"),
-        (PlannerConfig::V7, "2b71493852d42c91"),
-        (PlannerConfig::V7_WIDE, "c7634e08efd41e91"),
-        (PlannerConfig::V6_FOG, "3aac2b950e552bab"),
-        // The value of origin/master before the move model.
-        (PlannerConfig::V8, "6534db27e716693b"),
-        (PlannerConfig::V8_MOVE, "ca4bda7ea85faf04"),
-        (PlannerConfig::V9, "2da5cc1e3dc9e5e5"),
+        (PlannerConfig::V8, "ff3deaf45512f30d"),
+        (PlannerConfig::V8_MOVE, "117159637016f2c4"),
+        (PlannerConfig::V9, "8b112a539bbb5ae9"),
     ] {
         assert_eq!(config.fingerprint(), expected, "{}", config.identifier);
     }
@@ -794,7 +673,6 @@ fn the_earlier_fingerprints_do_not_change() {
         (BaselineConfig::PRODUCTION, "af672904643d966c"),
         (crate::profile::HARD_V2_CONFIG, "1be508294d967fa6"),
         (crate::profile::HARD_V3_CONFIG, "12bfc85325aa3cdc"),
-        // The value of origin/master before the move model.
         (crate::profile::V8_GREEDY_CONFIG, "16c3ec8e4b5cca64"),
         (crate::profile::V8_MOVE_GREEDY_CONFIG, "c11e04679320dc84"),
         (crate::profile::V9_GREEDY_CONFIG, "903d4f1a3070229a"),
@@ -861,7 +739,7 @@ fn plan_node_bound(config: &PlannerConfig) -> usize {
         + if config.baseline.weights.power_policy {
             4
         } else {
-            usize::from(config.power_first) * 2
+            0
         }
         + config.safety_plans
         + config.block_plans
@@ -875,16 +753,12 @@ fn plan_node_bound(config: &PlannerConfig) -> usize {
 }
 
 #[test]
-fn the_node_budget_does_not_limit_the_wide_configurations() {
-    // The v7 plans use a node budget of 32.
-    assert_eq!(plan_node_bound(&PlannerConfig::V7), 29);
-    // The Hard profile and the plans of the wide configurations use a node
-    // budget of 256.
-    assert_eq!(plan_node_bound(&PlannerConfig::V7_WIDE), 212);
+fn the_node_budget_does_not_limit_a_plan() {
+    // The profiles use a node budget of 256.
     assert_eq!(plan_node_bound(&PlannerConfig::V8), 215);
 }
 
-/// A game of planner-v8 against planner-v7 has no refused command, and
+/// A game of planner-v8 against fixed Hard has no refused command, and
 /// the same seeds give the same game.
 #[test]
 fn a_planner_v8_game_is_legal_and_repeatable() {
@@ -898,8 +772,8 @@ fn a_planner_v8_game_is_legal_and_repeatable() {
                 ..PlannerConfig::V8
             },
         );
-        let mut second = PlannerAgent::with_config(2, PlannerConfig::V7);
-        let mut agents: [&mut dyn Agent; 2] = [&mut first, &mut second];
+        let mut second = crate::profile::HARD_V2.agent(2);
+        let mut agents: [&mut dyn Agent; 2] = [&mut first, &mut *second];
         let mut entropy = Rng::from_seed(5);
         let limits = Limits {
             days: 8,
@@ -1918,10 +1792,8 @@ fn win_board() -> (State, PlayerIdx) {
     (state, ours)
 }
 
-/// The march planner plays the winning Victory March. The planner with no
-/// march plan also finds it: its power plan uses the power first, and the
-/// Hard policy then captures. planner-v8 finds it in its seed plan,
-/// because its seed plan uses the power first.
+/// The march planner plays the winning Victory March. planner-v8 finds it in
+/// its seed plan, because its seed plan uses the power first.
 #[test]
 fn the_march_planner_wins_with_victory_march() {
     let (state, ours) = win_board();
@@ -1930,17 +1802,6 @@ fn the_march_planner_wins_with_victory_march() {
     play_turn(&mut agent, &mut session);
     assert!(won(session.state(), ours));
     assert_eq!(agent.stats().chose_march, 1);
-
-    let mut base = PlannerAgent::with_config(
-        7,
-        PlannerConfig {
-            march: false,
-            ..MARCH_ONLY
-        },
-    );
-    let mut session = Session::new(state.clone());
-    play_turn(&mut base, &mut session);
-    assert!(won(session.state(), ours));
 
     let mut v8 = PlannerAgent::with_config(7, PlannerConfig::V8);
     let mut session = Session::new(state);

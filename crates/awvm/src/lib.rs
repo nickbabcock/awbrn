@@ -56,7 +56,6 @@
 //! schema, replay format, or presentation system. Adapters from replay or ECS
 //! identifiers belong in the crates that consume this one.
 
-pub mod benchmark;
 pub mod calculator;
 pub mod combat;
 pub mod commander;

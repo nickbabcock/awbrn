@@ -87,8 +87,8 @@ pub fn run_fog_accuracy(
     let plan_path = plan_path.as_ref();
     let plan = read_sprt_plan(plan_path)?;
     let registry = plan_registry(&plan, plan_path)?;
-    let (candidate, _) = plan.candidate.materialize(plan_path)?;
-    let (baseline, _) = plan.baseline.materialize(plan_path)?;
+    let candidate = plan.candidate.materialize()?;
+    let baseline = plan.baseline.materialize()?;
     let maps = plan
         .maps
         .iter()

@@ -84,11 +84,5 @@ plan, and map identities, outcomes, pair differentials, planner counters, and
 timings. Full results, logs, source snapshots, and binaries remain in
 `target/fog-strength`.
 
-[The fixed plan](../../../assets/ai-diagnostics/sprt/planner-v6-fog-state-dev-fixed56.json)
-repeats the fresh comparison. Use a new output directory:
-
-```sh
-cargo run --release -p awbrn-ai-diagnostics --bin ai-diagnostics -- \
-  sprt --plan assets/ai-diagnostics/sprt/planner-v6-fog-state-dev-fixed56.json \
-  --output target/fog-position-model-repeat --jobs 7
-```
+The plan and the planners of this comparison were removed with planner-v6. The
+fog memory remains as `fog_memory` of `PlannerConfig`.

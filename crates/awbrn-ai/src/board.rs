@@ -85,8 +85,7 @@ pub fn try_state_from_map(
                 team: None,
                 starting_funds: STARTING_FUNDS,
                 // The same commander on both sides. A commander difference is
-                // a term the arena is not yet measuring, and the probe that
-                // measures it comes later.
+                // a term the arena does not measure.
                 co: Co::Andy,
             })
             .collect(),

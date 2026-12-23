@@ -70,10 +70,8 @@ width). No command was invalid.
 | Without fog | Sami | 56 | +0.634 ± 0.136 | 1.9 s against 1.3 s |
 | Fog | Andy | 280 | +0.668 ± 0.059 | 1.9 s against 1.0 s |
 
-The plans of the 280-pair runs are
-`assets/ai-diagnostics/sprt/planner-v8-move-vs-v8-fixed280.json` and
-`planner-v8-move-vs-v8-fog-fixed280.json`. An earlier commit of the policy
-scored +0.570 ± 0.065 over 280 pairs in the Sami mirror without fog. On map
+The plans of these runs were removed with `planner-v8` as a candidate. An
+earlier commit of the policy scored +0.570 ± 0.065 over 280 pairs in the Sami mirror without fog. On map
 160882 (islands) the score without fog was +0.350 over 20 pairs.
 
 Strength 0.5 is the best of the strengths that were played (0.25, 0.5, 1

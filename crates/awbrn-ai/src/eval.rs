@@ -23,15 +23,12 @@
 //! it usable as a minimax score later.
 //!
 //! [`Evaluator::win_probability`] turns the funds into a probability, through
-//! one logistic curve with one parameter. That parameter is not guessed: see
-//! [`crate::calibration`], which plays games, samples this function at every
-//! turn boundary, and fits the curve to what actually happened.
+//! one logistic curve with one parameter, fitted to games of the arena.
 //!
 //! Position enters through three terms that are off until measured: immediate
 //! enemy damage on a unit's tile, production distance to neutral properties,
 //! and the signed production-distance front. Commander charge, fuel and
-//! ammunition remain absent. Each is another term to add and measure against
-//! the report the calibration prints.
+//! ammunition remain absent.
 //!
 //! [`EvalBreakdown`] names every score term. It does not use an unnamed
 //! remainder: bank, production, headquarters, plurality, unit count, and
@@ -66,101 +63,6 @@ pub const MIRROR_TOLERANCE: f64 = 1.0e-9;
 /// The two accumulation orders in [`reconcile_terms_score`] can disagree in
 /// the low bits. Anything above this is a missing term, not rounding.
 pub const RESIDUAL_TOLERANCE: f64 = 1.0e-9;
-
-/// The kind of transformation used by one evaluator weight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum EvalWeightKind {
-    /// The raw delta is multiplied by the weight.
-    Linear,
-    /// The raw delta is changed by another weight or a bounded operation.
-    Transformed,
-}
-
-/// One entry in the score-term table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EvalWeightTerm {
-    /// The field in [`EvalWeights`].
-    pub weight: &'static str,
-    /// The named contribution in [`EvalTerms`].
-    pub contribution: &'static str,
-    /// How the weight enters the contribution.
-    pub kind: EvalWeightKind,
-}
-
-/// The score terms and the transformations that produce them.
-///
-/// The two income weights are one transformed contribution. `income_decay`
-/// changes the day factor before `income_days` scales the raw property rate.
-/// Capture and contest use per-property raw records because property income
-/// can depend on the seat that would hold the property.
-pub const EVAL_WEIGHT_TERMS: [EvalWeightTerm; 13] = [
-    EvalWeightTerm {
-        weight: "army",
-        contribution: "army",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "unit_count",
-        contribution: "unit_count",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "bank",
-        contribution: "bank",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "income_days",
-        contribution: "income",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "income_decay",
-        contribution: "income",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "plurality",
-        contribution: "plurality",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "production",
-        contribution: "production",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "hq",
-        contribution: "hq",
-        kind: EvalWeightKind::Linear,
-    },
-    EvalWeightTerm {
-        weight: "capture",
-        contribution: "capture",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "exposure",
-        contribution: "exposure",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "contest",
-        contribution: "contest",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "front",
-        contribution: "front",
-        kind: EvalWeightKind::Transformed,
-    },
-    EvalWeightTerm {
-        weight: "temperature",
-        contribution: "win-probability",
-        kind: EvalWeightKind::Transformed,
-    },
-];
 
 /// What each part of a position is worth, in funds.
 ///
@@ -205,13 +107,7 @@ pub struct EvalWeights {
     /// This is that, one multiply for each day: the days a property is worth
     /// on day `n` are `income_days * income_decay^n`.
     ///
-    /// **Measured at one, which is switched off.** It is kept rather than
-    /// deleted because the sweep that says so is one file and a rerun.
-    ///
-    /// This term was written to answer a calibration reading. The earlier
-    /// reading used the wrong Amber Valley seat order, so its day spread and
-    /// sweep results are stale. Rerun the calibration before changing this
-    /// value.
+    /// **Measured at one, which is switched off.**
     pub income_decay: f64,
     /// Any property at all, held, on top of everything below.
     ///
@@ -268,8 +164,7 @@ pub struct EvalWeights {
     /// Funds of advantage worth one logit of win probability.
     ///
     /// The scale of [`Evaluator::win_probability`], and the one weight here
-    /// that is meant to be fitted rather than chosen. [`crate::calibration`]
-    /// fits it.
+    /// that is meant to be fitted rather than chosen.
     pub temperature: f64,
 }
 
@@ -283,7 +178,7 @@ impl EvalWeights {
     /// pays and less than an army.
     ///
     /// The positional coefficients and temperature were selected over 240
-    /// games on Amber Valley. Validate them across maps and the ladder before
+    /// games on Amber Valley. Validate them across maps before
     /// treating them as universal constants.
     pub const STANDARD: Self = Self {
         army: 1.0,
@@ -328,8 +223,7 @@ impl Default for EvalWeights {
 /// The numeric score terms for one position comparison.
 ///
 /// Every field is signed from the view of one seat. The exact sum of the
-/// named terms is stored in [`EvalBreakdown::score`]. This part is safe to
-/// add over decisions.
+/// named terms is stored in [`EvalBreakdown::score`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct EvalTerms {
     /// The army term.
@@ -421,23 +315,6 @@ impl EvalTerms {
     }
 
     /// Add another numeric breakdown.
-    /// Return this term set minus `other`, term by term.
-    pub fn difference(self, other: Self) -> Self {
-        Self {
-            army: self.army - other.army,
-            unit_count: self.unit_count - other.unit_count,
-            bank: self.bank - other.bank,
-            income: self.income - other.income,
-            plurality: self.plurality - other.plurality,
-            production: self.production - other.production,
-            hq: self.hq - other.hq,
-            capture: self.capture - other.capture,
-            exposure: self.exposure - other.exposure,
-            contest: self.contest - other.contest,
-            front: self.front - other.front,
-        }
-    }
-
     pub fn add_assign(&mut self, other: Self) {
         self.army += other.army;
         self.unit_count += other.unit_count;
@@ -529,40 +406,11 @@ pub struct EvalBreakdownContext {
     pub positional_shares: EvalArmyRelativeShares,
 }
 
-/// A summed difference between two leaf scores.
-///
-/// A sum of differences has no weights, no preset, no terminal reason, and no
-/// raw features: those describe one position, and this describes the movement
-/// between many pairs of them. Only the score and the named terms add.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct EvalScoreDelta {
-    /// Summed score difference.
-    pub score: f64,
-    /// Summed named contribution differences.
-    #[serde(flatten)]
-    pub terms: EvalTerms,
-}
-
-impl EvalScoreDelta {
-    /// Add the selected-minus-seed difference of one decision.
-    pub fn add_difference(&mut self, seed: EvalBreakdown, selected: EvalBreakdown) {
-        self.score += selected.score - seed.score;
-        self.terms.add_assign(selected.terms.difference(seed.terms));
-    }
-
-    /// Add another sum of differences.
-    pub fn add_assign(&mut self, other: Self) {
-        self.score += other.score;
-        self.terms.add_assign(other.terms);
-    }
-}
-
 /// The score and the named parts of a position score.
 ///
 /// `terms` is the summable numeric part. `context` is deliberately separate:
 /// weights, preset, gate state, terminal reason, and diagnostics must not be
-/// added when `SearchStats` combines decisions.
+/// added across decisions.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvalBreakdown {
@@ -1401,8 +1249,6 @@ impl Default for Evaluator {
 
 /// The chance a lead of `value` funds wins, on a curve of `temperature` funds.
 ///
-/// Free of an evaluator so that the calibration can fit the temperature
-/// without building one for each candidate.
 pub fn win_probability(value: f64, temperature: f64) -> f64 {
     if temperature <= 0.0 {
         return if value > 0.0 {
@@ -1968,38 +1814,6 @@ mod tests {
         }
     }
 
-    /// The named terms sit beside the score, not under it.
-    ///
-    /// The terms are flattened so that audit output shows each term at the
-    /// top level of a row. That shape is what the diagnostics artifacts hold,
-    /// so a change to it changes every artifact the pipeline reads back.
-    /// `deny_unknown_fields` still refuses a key that belongs to neither
-    /// part, which is what stops a renamed term from being read as an absent
-    /// one.
-    #[test]
-    fn a_score_delta_reads_back_the_terms_it_flattened() {
-        let delta = EvalScoreDelta {
-            score: 12.0,
-            terms: EvalTerms {
-                army: 3.0,
-                front: -1.0,
-                ..EvalTerms::default()
-            },
-        };
-        let mut value = serde_json::to_value(delta).expect("delta serializes");
-        assert_eq!(value["score"], 12.0);
-        assert_eq!(value["army"], 3.0);
-        assert_eq!(value["front"], -1.0);
-        assert_eq!(
-            serde_json::from_value::<EvalScoreDelta>(value.clone()).expect("delta reads back"),
-            delta
-        );
-
-        value["renamed_term"] = serde_json::json!(1.0);
-        serde_json::from_value::<EvalScoreDelta>(value)
-            .expect_err("a term this reader does not know must not be dropped in silence");
-    }
-
     /// A breakdown keeps its terms flat and its context nested.
     #[test]
     fn a_breakdown_reads_back_its_flat_terms_and_nested_context() {
@@ -2108,7 +1922,7 @@ mod tests {
     /// Amber Valley is a fair map, and none of this is a fault in it. It is a
     /// reading about the agents: one that plays a capture race and little else
     /// compounds a single extra capturer into income, into more capturers, and
-    /// no term any weighting on the ladder holds pays that back.
+    /// no term of any weighting pays that back.
     ///
     #[test]
     fn each_arena_board_starts_one_infantry_apart() {
@@ -2198,20 +2012,6 @@ mod tests {
     }
 
     #[test]
-    fn the_weight_table_names_every_eval_weight() {
-        let weights = EVAL_WEIGHT_TERMS
-            .iter()
-            .map(|term| term.weight)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(weights.len(), EVAL_WEIGHT_TERMS.len());
-        assert_eq!(weights.len(), 13);
-        assert!(EVAL_WEIGHT_TERMS.iter().all(|term| {
-            term.contribution == "win-probability"
-                || EvalTerms::default().value(term.contribution).is_some()
-        }));
-    }
-
-    #[test]
     fn linear_weight_removal_changes_only_its_named_contribution() {
         let state = arena(false, 7);
         let (first, _) = seats(&state);
@@ -2224,20 +2024,18 @@ mod tests {
         };
         let full = Evaluator::new(base).breakdown_in(&session, first);
 
-        for term in EVAL_WEIGHT_TERMS
-            .iter()
-            .filter(|term| term.kind == EvalWeightKind::Linear)
-        {
+        type Remove = fn(&mut EvalWeights);
+        let removals: [(&str, Remove); 6] = [
+            ("army", |weights| weights.army = 0.0),
+            ("unit_count", |weights| weights.unit_count = 0.0),
+            ("bank", |weights| weights.bank = 0.0),
+            ("plurality", |weights| weights.plurality = 0.0),
+            ("production", |weights| weights.production = 0.0),
+            ("hq", |weights| weights.hq = 0.0),
+        ];
+        for (removed, remove) in removals {
             let mut without = base;
-            match term.weight {
-                "army" => without.army = 0.0,
-                "unit_count" => without.unit_count = 0.0,
-                "bank" => without.bank = 0.0,
-                "plurality" => without.plurality = 0.0,
-                "production" => without.production = 0.0,
-                "hq" => without.hq = 0.0,
-                weight => panic!("unexpected linear weight {weight}"),
-            }
+            remove(&mut without);
             let changed = Evaluator::new(without).breakdown_in(&session, first);
             for contribution in [
                 "army",
@@ -2252,14 +2050,13 @@ mod tests {
                 "contest",
                 "front",
             ] {
-                if contribution == term.contribution {
+                if contribution == removed {
                     continue;
                 }
                 assert_eq!(
                     full.terms().value(contribution),
                     changed.terms().value(contribution),
-                    "removing {} changed {contribution}",
-                    term.weight
+                    "removing {removed} changed {contribution}"
                 );
             }
         }

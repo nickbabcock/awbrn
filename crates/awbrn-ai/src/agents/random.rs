@@ -5,7 +5,7 @@
 //! the driver has to turn into a command against the true state. Every fault in
 //! that path shows up here, where a wrong answer costs nothing.
 //!
-//! It is also the floor of the ladder. An agent that cannot beat this one is
+//! It is also the floor. An agent that cannot beat this one is
 //! not an agent yet.
 
 use awvm::semantic::Observation;

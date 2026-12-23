@@ -1,4 +1,4 @@
-//! The greedy agent against the floor of the ladder.
+//! The greedy agent against the random agent.
 //!
 //! The arena binary is where a tournament is measured. This is the claim that
 //! has to keep holding: an agent that ranks its plays beats an agent that

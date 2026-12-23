@@ -41,9 +41,8 @@
 //!   hold a full magazine. That errs toward caution.
 //! - **A damage row of `None` is zero, not a small number.** A fighter adds
 //!   nothing to the row of any ground unit.
-//! - Commander effects are not read. The probe that turns a commander into
-//!   multipliers is a later tier, and until it lands both sides are scored
-//!   with the plain table.
+//! - Commander effects are not read. Both sides are scored with the plain
+//!   table.
 //!
 //! The rows are close to free. The cost is one reachability search for each
 //! enemy unit, and that search says the same thing whoever stands on the

@@ -25,7 +25,6 @@ use awvm::violation::Violation;
 
 use crate::agent::{Agent, NodeBudget};
 use crate::fingerprint::{FNV1A_OFFSET_BASIS, FNV1A_PRIME};
-use crate::mission::TurnEndReason;
 use crate::shape::Shape;
 
 /// Refusals in a row that end a turn by force.
@@ -43,14 +42,7 @@ fn elapsed_nanos(started: Instant) -> u64 {
     started.elapsed().as_nanos().try_into().unwrap_or(u64::MAX)
 }
 
-fn command_preflight(
-    agent: &dyn Agent,
-    state: &State,
-    command: &Command,
-) -> Result<Option<Violation>, ExecuteError> {
-    if !agent.requires_command_preflight() {
-        return Ok(None);
-    }
+fn command_preflight(state: &State, command: &Command) -> Result<Option<Violation>, ExecuteError> {
     match awvm::transition::validate(state, command.clone()) {
         Ok(Ok(())) => Ok(None),
         Ok(Err(violation)) => Ok(Some(violation)),
@@ -149,6 +141,9 @@ fn run_agent_turn_inner<E: Entropy>(
     let mut refusals_in_a_row = 0;
     let mut command_fingerprint = FNV1A_OFFSET_BASIS;
     let completed;
+    let end_turn = || Command::EndTurn {
+        player: active_player.clone(),
+    };
 
     loop {
         // A command can finish the match part way through a turn: the last
@@ -156,48 +151,22 @@ fn run_agent_turn_inner<E: Entropy>(
         // refuses every command after that, end-turn included, so a loop that
         // keeps asking never leaves.
         if matches!(session.state().match_state, Match::Finished { .. }) {
-            agent
-                .finalize_trace(TurnEndReason::MatchFinished)
-                .expect("the agent finalizes its turn trace");
-            agent.clear_trace();
             completed = false;
             break;
         }
         let decision_started = measure.then(Instant::now);
         let mut unrealizable_play = false;
-        let (command, reason) = if refusals_in_a_row >= REFUSAL_LIMIT {
-            (
-                Command::EndTurn {
-                    player: active_player.clone(),
-                },
-                TurnEndReason::RefusalLimit,
-            )
+        let command = if refusals_in_a_row >= REFUSAL_LIMIT {
+            end_turn()
         } else {
             match agent.act(&view, node_budget) {
-                None => (
-                    Command::EndTurn {
-                        player: active_player.clone(),
-                    },
-                    TurnEndReason::AgentPass,
-                ),
+                None => end_turn(),
                 Some(play) => match play.command(&session) {
                     None => {
                         unrealizable_play = true;
-                        (
-                            Command::EndTurn {
-                                player: active_player.clone(),
-                            },
-                            TurnEndReason::UnrealizablePlay,
-                        )
+                        end_turn()
                     }
-                    Some(command) => {
-                        let reason = if matches!(command, Command::EndTurn { .. }) {
-                            TurnEndReason::ExplicitEndTurn
-                        } else {
-                            TurnEndReason::AgentPass
-                        };
-                        (command, reason)
-                    }
+                    Some(command) => command,
                 },
             }
         };
@@ -217,13 +186,12 @@ fn run_agent_turn_inner<E: Entropy>(
 
         let ends_turn = matches!(command, Command::EndTurn { .. });
         let accepted_command = command.clone();
-        if command_preflight(agent, session.state(), &command)?.is_some() {
+        if command_preflight(session.state(), &command)?.is_some() {
             preflight_rejections = preflight_rejections.saturating_add(1);
             refusals_in_a_row = refusals_in_a_row.saturating_add(1);
             agent.reject(&view);
             continue;
         }
-        agent.classify_command(&view, &command);
         match execute_with(session.state(), command, entropy) {
             Ok(ExecuteOutcome::Accepted(execution)) => {
                 let observed_events = observe_events(
@@ -241,15 +209,6 @@ fn run_agent_turn_inner<E: Entropy>(
                 session.reset(execution.state);
                 let match_finished = matches!(session.state().match_state, Match::Finished { .. });
                 if ends_turn || match_finished {
-                    let reason = if match_finished {
-                        TurnEndReason::MatchFinished
-                    } else {
-                        reason
-                    };
-                    agent
-                        .finalize_trace(reason)
-                        .expect("the agent finalizes its turn trace");
-                    agent.clear_trace();
                     completed = ends_turn;
                     break;
                 }
@@ -395,10 +354,6 @@ pub struct Record {
 /// One command refused by the reducer.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct RefusalTrace {
-    /// The state used to make the plan, when the agent provides it.
-    pub planned_state: Option<State>,
-    /// The command used by the plan, when the agent provides it.
-    pub planned_command: Option<Command>,
     /// The authoritative state used for execution.
     pub executed_state: State,
     /// The command sent to the reducer.
@@ -635,27 +590,20 @@ where
             started_turn = Some(turn_key);
         }
         let mut unrealizable_play = false;
-        let (command, reason) = if refusals_in_a_row >= limits.refusals {
+        let command = if refusals_in_a_row >= limits.refusals {
             refusals_in_a_row = 0;
-            (end_turn(), TurnEndReason::RefusalLimit)
+            end_turn()
         } else {
             // A `None` from the agent ends the turn. A `None` from the play
             // discards the stale plan and asks the agent for a new one.
             match agents[seat.get()].act(view, limits.nodes) {
-                None => (end_turn(), TurnEndReason::AgentPass),
+                None => end_turn(),
                 Some(play) => match play.command(session) {
                     None => {
                         unrealizable_play = true;
-                        (end_turn(), TurnEndReason::UnrealizablePlay)
+                        end_turn()
                     }
-                    Some(command) => {
-                        let reason = if matches!(command, Command::EndTurn { .. }) {
-                            TurnEndReason::ExplicitEndTurn
-                        } else {
-                            TurnEndReason::AgentPass
-                        };
-                        (command, reason)
-                    }
+                    Some(command) => command,
                 },
             }
         };
@@ -675,14 +623,13 @@ where
 
         let observed_command = observer.is_some().then(|| command.clone());
         let accepted_command = command.clone();
-        if command_preflight(&*agents[seat.get()], session.state(), &command)?.is_some() {
+        if command_preflight(session.state(), &command)?.is_some() {
             preflight_rejections += 1;
             preflight_rejections_by_seat[seat.get()] += 1;
             refusals_in_a_row += 1;
             agents[seat.get()].reject(view);
             continue;
         }
-        agents[seat.get()].classify_command(view, &command);
         match execute_with(session.state(), command, entropy) {
             Ok(ExecuteOutcome::Accepted(execution)) => {
                 let observed_events = observe_events(
@@ -723,16 +670,6 @@ where
                     };
                     agents[seat.get()].refresh(view);
                     projection_current = true;
-                } else {
-                    let reason = if match_finished {
-                        TurnEndReason::MatchFinished
-                    } else {
-                        reason
-                    };
-                    agents[seat.get()]
-                        .finalize_trace(reason)
-                        .expect("the agent finalizes its turn trace");
-                    agents[seat.get()].clear_trace();
                 }
                 if ends_turn && let Some(started) = turn_started_at.take() {
                     complete_turn_times_by_seat[seat.get()].push(elapsed_nanos(started));
@@ -753,8 +690,6 @@ where
             Ok(ExecuteOutcome::Rejected(violation)) => {
                 if refusal_traces.len() < REFUSAL_TRACE_LIMIT {
                     refusal_traces.push(RefusalTrace {
-                        planned_state: agents[seat.get()].planned_state(),
-                        planned_command: agents[seat.get()].planned_command(),
                         executed_state: session.state().clone(),
                         command: accepted_command,
                         violation,
@@ -890,13 +825,12 @@ mod tests {
     fn preflight_propagates_ruleset_errors() {
         let mut state = arena(false, 1);
         state.ruleset.revision = awvm::semantic::RulesetRevision::from("unsupported");
-        let agent = RandomAgent::from_seed(3);
         let command = Command::EndTurn {
             player: state.turn.active_player.clone(),
         };
 
         assert_eq!(
-            command_preflight(&agent, &state, &command),
+            command_preflight(&state, &command),
             Err(ExecuteError::UnsupportedRuleset)
         );
     }

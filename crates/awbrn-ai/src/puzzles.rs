@@ -21,9 +21,7 @@ use awvm::ruleset::{self, UnitKind};
 use awvm::semantic::{Concealment, Location, PlayerIdx, Pos, State, Unit, UnitAction, UnitId};
 use awvm::session::{AttackCandidate, LegalVisitor, Order, Session};
 
-use crate::agent::{Agent, NodeBudget};
-use crate::harness::{TurnResult, run_agent_turn_unmeasured};
-use crate::rng::Rng;
+use crate::harness::TurnResult;
 
 /// The board width and height of every puzzle.
 pub const BOARD_SIZE: u8 = 12;
@@ -78,16 +76,6 @@ pub struct PuzzleTurn<'a> {
     pub result: &'a TurnResult,
 }
 
-/// The result of one puzzle for one agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PuzzleOutcome {
-    pub name: &'static str,
-    pub passed: bool,
-    /// Why the check failed, or an empty string.
-    pub detail: String,
-    pub commands: usize,
-}
-
 /// Return every puzzle, in a stable order.
 pub fn suite() -> Vec<Puzzle> {
     vec![
@@ -99,39 +87,6 @@ pub fn suite() -> Vec<Puzzle> {
         hq_capture_denial(),
         no_suicide(),
     ]
-}
-
-/// Play one turn of `puzzle` with `agent` and check the result.
-pub fn solve(puzzle: &Puzzle, agent: &mut dyn Agent, entropy_seed: u64) -> PuzzleOutcome {
-    agent.start_match();
-    let mut entropy = Rng::from_seed(entropy_seed);
-    let result = match run_agent_turn_unmeasured(
-        puzzle.state.clone(),
-        agent,
-        &mut entropy,
-        NodeBudget::FOUR,
-    ) {
-        Ok(result) => result,
-        Err(error) => {
-            return PuzzleOutcome {
-                name: puzzle.name,
-                passed: false,
-                detail: format!("the turn failed: {error}"),
-                commands: 0,
-            };
-        }
-    };
-    let turn = PuzzleTurn {
-        start: &puzzle.state,
-        result: &result,
-    };
-    let check = (puzzle.check)(&turn);
-    PuzzleOutcome {
-        name: puzzle.name,
-        passed: check.is_ok(),
-        detail: check.err().unwrap_or_default(),
-        commands: result.commands.len(),
-    }
 }
 
 /// The two seats: ours (Orange Star) and the enemy (Blue Moon).
@@ -484,26 +439,22 @@ fn no_suicide() -> Puzzle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{AiProfile, CURRENT_PROFILES};
+    use crate::agent::{Agent, NodeBudget};
+    use crate::harness::run_agent_turn_unmeasured;
+    use crate::profile::CURRENT_PROFILES;
+    use crate::rng::Rng;
 
-    /// Play one turn of `puzzle` with the agent that `profile` seats, at the
-    /// node budget of the profile, and check it. A turn that does not run
-    /// fails the test rather than the puzzle.
-    fn seated_turn(puzzle: &Puzzle, profile: &AiProfile) -> (TurnResult, Result<(), String>) {
-        let mut agent = profile.agent(7);
+    /// Play one turn of `puzzle` with `agent` and check it. A turn that does
+    /// not run fails the test rather than the puzzle.
+    fn solve(puzzle: &Puzzle, agent: &mut dyn Agent, budget: NodeBudget) -> Result<(), String> {
         agent.start_match();
-        let result = run_agent_turn_unmeasured(
-            puzzle.state.clone(),
-            &mut *agent,
-            &mut Rng::from_seed(11),
-            profile.node_budget(),
-        )
-        .unwrap_or_else(|error| panic!("{} {}: {error}", profile.id, puzzle.name));
-        let check = (puzzle.check)(&PuzzleTurn {
+        let result =
+            run_agent_turn_unmeasured(puzzle.state.clone(), agent, &mut Rng::from_seed(11), budget)
+                .unwrap_or_else(|error| panic!("{}: {error}", puzzle.name));
+        (puzzle.check)(&PuzzleTurn {
             start: &puzzle.state,
             result: &result,
-        });
-        (result, check)
+        })
     }
 
     /// Every puzzle board is legal, and the agent's seat moves first.
@@ -534,8 +485,11 @@ mod tests {
             }
         }
         for puzzle in suite().iter().filter(|puzzle| !puzzle.passive_solution) {
-            let outcome = solve(puzzle, &mut Pass, 1);
-            assert!(!outcome.passed, "{} passes with no commands", puzzle.name);
+            assert!(
+                solve(puzzle, &mut Pass, NodeBudget::ONE).is_err(),
+                "{} passes with no commands",
+                puzzle.name
+            );
         }
     }
 
@@ -571,7 +525,7 @@ mod tests {
             .iter()
             .map(|puzzle| {
                 let solved = CURRENT_PROFILES.map(|profile| {
-                    let (_, check) = seated_turn(puzzle, &profile);
+                    let check = solve(puzzle, &mut *profile.agent(7), profile.node_budget());
                     if let Err(error) = &check {
                         failures.push(format!("{} {}: {error}", profile.id, puzzle.name));
                     }

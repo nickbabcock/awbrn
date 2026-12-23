@@ -431,8 +431,8 @@ pub fn run_sprt_plan(
     let plan_path = plan_path.as_ref();
     let plan = read_sprt_plan(plan_path)?;
     let registry = plan_registry(&plan, plan_path)?;
-    let (candidate, _) = plan.candidate.materialize(plan_path)?;
-    let (baseline, _) = plan.baseline.materialize(plan_path)?;
+    let candidate = plan.candidate.materialize()?;
+    let baseline = plan.baseline.materialize()?;
     let source = source_provenance(plan_path)?;
     let mut result = run_sprt(
         &plan,
@@ -653,7 +653,7 @@ struct PairOutput {
 /// and the day. This wrapper does the same from the agent seed of the seat,
 /// so a run measures the play of the host. An agent that keeps state over
 /// turns loses it here, as it does in the host. The counters (planner,
-/// search, timing) are the sums over the agents of the turns.
+/// timing) are the sums over the agents of the turns.
 struct RebuiltEachTurn<'a> {
     factory: &'a dyn AgentFactory,
     seed: u64,
@@ -667,37 +667,18 @@ struct RebuiltEachTurn<'a> {
 #[derive(Default)]
 struct EarlierCounters {
     planner: Option<PlannerStats>,
-    search: Option<awbrn_ai::agent::SearchStats>,
-    decision_times: Option<Vec<u64>>,
     timing: Option<AgentTiming>,
 }
 
 impl EarlierCounters {
     fn keep(&mut self, agent: &dyn Agent) {
         self.planner = self.with_planner(agent.planner_stats());
-        self.search = self.with_search(agent.search_stats());
-        self.decision_times = self.with_decision_times(agent.search_decision_times_nanos());
         self.timing = self.with_timing(agent.timing());
     }
 
     fn with_planner(&self, current: Option<PlannerStats>) -> Option<PlannerStats> {
         sum(self.planner.clone(), current, |total, current| {
             total.add(&current)
-        })
-    }
-
-    fn with_search(
-        &self,
-        current: Option<awbrn_ai::agent::SearchStats>,
-    ) -> Option<awbrn_ai::agent::SearchStats> {
-        sum(self.search.clone(), current, |total, current| {
-            total.add(current)
-        })
-    }
-
-    fn with_decision_times(&self, current: Option<Vec<u64>>) -> Option<Vec<u64>> {
-        sum(self.decision_times.clone(), current, |total, current| {
-            total.extend(current);
         })
     }
 
@@ -762,52 +743,12 @@ impl Agent for RebuiltEachTurn<'_> {
         self.agent.refresh(view);
     }
 
-    fn planned_state(&self) -> Option<awvm::semantic::State> {
-        self.agent.planned_state()
-    }
-
-    fn planned_command(&self) -> Option<awvm::transition::Command> {
-        self.agent.planned_command()
-    }
-
     fn reject(&mut self, view: &Observation) {
         self.agent.reject(view);
     }
 
-    fn requires_command_preflight(&self) -> bool {
-        self.agent.requires_command_preflight()
-    }
-
-    fn classify_command(&mut self, view: &Observation, command: &awvm::transition::Command) {
-        self.agent.classify_command(view, command);
-    }
-
-    fn finalize_trace(
-        &mut self,
-        reason: awbrn_ai::TurnEndReason,
-    ) -> Result<(), awbrn_ai::TraceError> {
-        self.agent.finalize_trace(reason)
-    }
-
-    fn trace(&self) -> Option<&awbrn_ai::DecisionTrace> {
-        self.agent.trace()
-    }
-
-    fn clear_trace(&mut self) {
-        self.agent.clear_trace();
-    }
-
     fn timing(&self) -> Option<AgentTiming> {
         self.earlier.with_timing(self.agent.timing())
-    }
-
-    fn search_stats(&self) -> Option<awbrn_ai::agent::SearchStats> {
-        self.earlier.with_search(self.agent.search_stats())
-    }
-
-    fn search_decision_times_nanos(&self) -> Option<Vec<u64>> {
-        self.earlier
-            .with_decision_times(self.agent.search_decision_times_nanos())
     }
 
     fn planner_stats(&self) -> Option<PlannerStats> {
@@ -1247,10 +1188,6 @@ mod tests {
             })
         }
 
-        fn search_decision_times_nanos(&self) -> Option<Vec<u64>> {
-            Some(vec![7])
-        }
-
         fn planner_stats(&self) -> Option<PlannerStats> {
             Some(PlannerStats {
                 plans: 2,
@@ -1301,8 +1238,6 @@ mod tests {
         assert_eq!(stats.plans, 4 * 2);
         assert_eq!(stats.max_turn_work, 5);
         assert_eq!(agent.timing().unwrap().plan_construction_nanos, 4 * 3);
-        assert_eq!(agent.search_decision_times_nanos().unwrap(), vec![7; 4]);
-        assert!(agent.search_stats().is_none());
     }
 
     #[test]
@@ -1338,7 +1273,7 @@ mod tests {
     #[test]
     fn results_record_source_state_and_planner_counters() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/ai-diagnostics/sprt/planner-v3-seat-seeded-smoke.json");
+            .join("../../assets/ai-diagnostics/sprt/planner-seat-seeded-smoke.json");
         let output = tempfile::tempdir().unwrap();
         let result = run_sprt_plan(&path, output.path(), 2, None, |_, _| {}).unwrap();
         let expected = source_provenance(&path).unwrap();
@@ -1489,46 +1424,6 @@ mod tests {
         }
     }
 
-    /// The plans of planner-v8 against planner-v7 resolve their agents and
-    /// maps.
-    #[test]
-    fn planner_v8_plans_resolve_their_agents_and_maps() {
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ai-diagnostics/sprt");
-        let mut plans = 0;
-        let mut pairs = 0;
-        for entry in fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            if !name.starts_with("planner-v8-vs-v7-") {
-                continue;
-            }
-            let plan = read_sprt_plan(&path).unwrap();
-            assert_eq!(plan.run_id, name);
-            assert_eq!(plan.maps.len(), 14);
-            assert_eq!(plan.fog == Some(true), name.contains("-fog-"));
-            assert_eq!(plan.rebuild_agent_each_turn, name.contains("-rebuilt-"));
-            assert_eq!(plan.limits.day_limit, 35);
-            assert_eq!(plan.limits.node_budget, 256);
-            let registry = plan_registry(&plan, &path).unwrap();
-            assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
-            let (factory, _) = plan.candidate.materialize(&path).unwrap();
-            assert_eq!(factory.identity().identifier, "planner-v8");
-            let (factory, _) = plan.baseline.materialize(&path).unwrap();
-            assert_eq!(
-                factory.identity().configuration_fingerprint,
-                "40093fcd6d29e46f"
-            );
-            plans += 1;
-            pairs += plan.max_pairs;
-        }
-        // The Andy mirror, seven commander mirrors, the Andy mirror in fog,
-        // and the Andy and Sami mirrors with an agent built again in each
-        // turn.
-        assert_eq!(plans, 11);
-        assert_eq!(pairs, 280 + 7 * 56 + 56 + 280 + 56);
-    }
-
     /// The plans of planner-v9 against planner-v8-move resolve their agents
     /// and maps.
     #[test]
@@ -1552,17 +1447,10 @@ mod tests {
             assert_eq!(plan.agent_seed_protocol, AgentSeedProtocol::SeatSeeded);
             let registry = plan_registry(&plan, &path).unwrap();
             assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
-            let (factory, _) = plan.candidate.materialize(&path).unwrap();
+            let factory = plan.candidate.materialize().unwrap();
             assert_eq!(factory.identity().identifier, "planner-v9");
-            assert_eq!(
-                factory.identity().configuration_fingerprint,
-                "0509d77ac4aaf179"
-            );
-            let (factory, _) = plan.baseline.materialize(&path).unwrap();
-            assert_eq!(
-                factory.identity().configuration_fingerprint,
-                "5ff8c2c6aa41cc2f"
-            );
+            let factory = plan.baseline.materialize().unwrap();
+            assert_eq!(factory.identity().identifier, "planner-v8-move");
             plans += 1;
         }
         // Andy without fog and in fog.
@@ -1585,8 +1473,8 @@ mod tests {
             assert!(plan.rebuild_agent_each_turn);
             let registry = plan_registry(&plan, &path).unwrap();
             assert!(plan.maps.iter().all(|map| registry.get(*map).is_some()));
-            let (capped, _) = plan.candidate.materialize(&path).unwrap();
-            let (uncapped, _) = plan.baseline.materialize(&path).unwrap();
+            let capped = plan.candidate.materialize().unwrap();
+            let uncapped = plan.baseline.materialize().unwrap();
             assert_eq!(capped.identity().identifier, planner);
             assert_eq!(
                 uncapped.identity().identifier,
