@@ -452,7 +452,7 @@ impl<'a> TurnContent<'a> {
 
         let player_id = data.iter().position(|&b| b == b'd')?;
         let (player_id, data) = data.split_at(player_id);
-        let player_id = std::str::from_utf8(&player_id[..player_id.len() - 1]).ok()?;
+        let player_id = std::str::from_utf8(player_id.strip_suffix(b";")?).ok()?;
         let player_id = player_id.parse::<u32>().ok()?;
 
         let mut parser = PhpParser::new(data);
@@ -705,6 +705,13 @@ mod tests {
         let data = b"p:3189812;d:11;a:HELLO_WORLD";
         let header = TurnContent::read_header(data).unwrap();
         assert_eq!(header, (3189812, 11, b"HELLO_WORLD".as_slice()));
+    }
+
+    #[test]
+    fn a_turn_header_with_no_player_is_refused() {
+        for data in [b"p:d:1;a:".as_slice(), b"p:;d:1;a:", b"p:12d:1;a:"] {
+            assert_eq!(TurnContent::read_header(data), None, "{data:?}");
+        }
     }
 
     #[test]

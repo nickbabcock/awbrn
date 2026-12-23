@@ -16,11 +16,11 @@ use awvm::semantic::{
 };
 use awvm_awbw::RecordedAdapter;
 use highway::HighwayHash;
-use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::common::{
-    append_framed, append_framed_json, area_strikes, map_path, replay_path, workspace_path,
+    append_framed, append_framed_json, archive_name, area_strikes, begin_turns, map_path,
+    replay_archives_in_parallel, replay_path,
 };
 
 /// One replay's per-action digest lines plus the power transitions it exercised.
@@ -37,7 +37,7 @@ fn every_recorded_outcome_produces_valid_typed_transitions() {
     // The archive is replayed in parallel and asserted serially: insta's glob
     // settings are thread local, and a single-threaded pass over every replay
     // made this the slowest test in the workspace.
-    let outcomes = replay_archive_in_parallel();
+    let outcomes = replay_archives_in_parallel(replay_outcome);
     let mut retained_intervening_powers = 0;
     let mut expired_returning_powers = 0;
     let mut continuing_eliminations = 0;
@@ -257,41 +257,11 @@ fn tag_charge_goes_to_the_active_commander() {
     assert_eq!(charges, [(false, 2125), (true, 4250)]);
 }
 
-/// Replay every archived game on rayon's pool.
-///
-/// The pool is sized to the machine rather than to the archive: a thread per
-/// replay oversubscribes once the archive outgrows the core count, and every
-/// in-flight replay holds a parsed archive and its adapter state, so peak
-/// memory would grow with the archive instead of with the pool. Replays vary
-/// in length by an order of magnitude, so the work stealing also matters --
-/// a static partition would strand workers behind the longest games.
-fn replay_archive_in_parallel() -> HashMap<String, ReplayOutcome> {
-    let paths = std::fs::read_dir(workspace_path("assets/replays"))
-        .expect("the replay archive is readable")
-        .filter_map(|entry| {
-            let path = entry.expect("replay archive entries are readable").path();
-            (path.extension().is_some_and(|extension| extension == "zip")).then_some(path)
-        })
-        .collect::<Vec<_>>();
-
-    paths
-        .par_iter()
-        .map(|path| (replay_file_name(path), replay_outcome(path)))
-        .collect()
-}
-
-fn replay_file_name(path: &Path) -> String {
-    path.file_name()
-        .expect("a replay path names a file")
-        .to_string_lossy()
-        .into_owned()
-}
-
 fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
     let mut retained_intervening_powers = 0;
     let mut expired_returning_powers = 0;
     let mut continuing_eliminations = 0;
-    let replay_file = replay_file_name(replay_path);
+    let replay_file = archive_name(replay_path);
     let replay_file = replay_file.as_str();
     let replay = ReplayParser::new()
         .parse(&std::fs::read(replay_path).unwrap())
@@ -321,6 +291,7 @@ fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
     let last_index = replay.turns.len().saturating_sub(1);
 
     for (index, action) in replay.turns.iter().enumerate() {
+        begin_turns(&replay, &mut adapter, index);
         let prior = adapter.state().clone();
         let mut skipped = adapter.clone();
         let transition = adapter.advance(action).unwrap_or_else(|error| {
@@ -341,6 +312,9 @@ fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
             "{replay_file} action {index} ({}) skips to another state than it advances to",
             action.kind_name()
         );
+
+        assert_whole_walks(replay_file, index, transition.recorded_events());
+        assert_dense_cargo(replay_file, index, transition.post_state());
 
         let post_key = turn_key(transition.post_state());
         let is_checkpoint = post_key != checkpoint || index == last_index;
@@ -434,6 +408,49 @@ fn replay_outcome(replay_path: &Path) -> ReplayOutcome {
     }
 }
 
+/// Assert that every unit walks from where it stood to where it stands, one
+/// tile at a time, whichever viewer the archive lists first.
+fn assert_whole_walks(replay_file: &str, index: usize, events: &[Event]) {
+    for event in events {
+        let Event::UnitMoved {
+            unit,
+            from,
+            to,
+            path,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        assert_eq!(
+            (path.first(), path.last()),
+            (Some(from), Some(to)),
+            "{replay_file} action {index} walked {unit} along part of its path"
+        );
+        assert!(
+            path.windows(2).all(|pair| pair[0].distance(pair[1]) == 1),
+            "{replay_file} action {index} walked {unit} past a tile: {path:?}"
+        );
+    }
+}
+
+/// Assert that the cargo of each transport fills its slots from the first.
+fn assert_dense_cargo(replay_file: &str, index: usize, state: &awvm::semantic::State) {
+    let mut held = HashMap::<UnitId, Vec<usize>>::new();
+    for unit in &state.units {
+        if let Location::Cargo { transport, slot } = unit.location {
+            held.entry(transport).or_default().push(slot);
+        }
+    }
+    for (transport, mut slots) in held {
+        slots.sort_unstable();
+        assert!(
+            slots.iter().copied().eq(0..slots.len()),
+            "{replay_file} action {index} left a gap in {transport}: {slots:?}"
+        );
+    }
+}
+
 /// Assert recorded causes and count eliminations that did not end the match.
 fn assert_elimination_causes(
     replay_file: &str,
@@ -518,6 +535,10 @@ fn assert_recorded_turn_start(
 
     for before in &prior.units {
         let Some(after) = post.units.get(before.id) else {
+            // An army that left goes with its player.
+            if post.player(before.owner).status != PlayerStatus::Active {
+                continue;
+            }
             assert_eq!(
                 Some(before.owner),
                 prior.player_index(&next),

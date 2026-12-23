@@ -1,91 +1,97 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use awbrn_map::AwbwMapData;
 use awbw_replay::{ReplayParser, turn_models::Action};
 use awvm_awbw::{LocalCompatibility, RecordedAdapter, diagnose_local_compatibility_until_match};
 use highway::{HighwayHash, HighwayHasher, Key};
 
-use crate::common::map_path;
+use crate::common::{begin_turns, map_path, replay_archives_in_parallel};
 
 #[test]
-#[ignore = "advisory differential; run explicitly for phase 5.3 diagnostics"]
 fn archived_actions_have_an_advisory_local_compatibility_report() {
-    let prefix_only = std::env::var_os("AWVM_COMPAT_PREFIX_ONLY").is_some();
     let mut prefix = Report::new("fog-off pre-power prefix");
     let mut fog_off = Report::new("all fog-off");
     let mut fog = Report::new("all fog");
 
-    insta::glob!("../../../../assets/replays", "*.zip", |replay_path| {
-        let replay_file = replay_path.file_name().unwrap().to_string_lossy();
-        let replay = ReplayParser::new()
-            .parse(&std::fs::read(replay_path).unwrap())
-            .unwrap();
-        let game = replay.games.first().expect("archived replay has a game");
-        if prefix_only && game.fog {
-            return;
+    for (replay_file, diagnosed) in replay_archives_in_parallel(diagnose_archive) {
+        for (index, (action, result)) in diagnosed.actions.iter().enumerate() {
+            if diagnosed.fog {
+                fog.record(&replay_file, index, action, result);
+                continue;
+            }
+            fog_off.record(&replay_file, index, action, result);
+            if index < diagnosed.before_powers {
+                prefix.record(&replay_file, index, action, result);
+            }
         }
-        let map: AwbwMapData = serde_json::from_slice(
-            &std::fs::read(map_path(&format!("{}.json", game.maps_id.as_u32()))).unwrap(),
-        )
-        .unwrap();
-        let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
-        let prefix_len = if game.fog {
-            0
-        } else {
-            replay
-                .turns
-                .iter()
-                .position(|action| matches!(action, Action::Power(_) | Action::Tag { .. }))
-                .unwrap_or(replay.turns.len())
-        };
-        let action_limit = if prefix_only {
-            prefix_len
-        } else {
-            replay.turns.len()
-        };
+    }
 
-        for (index, action) in replay.turns.iter().take(action_limit).enumerate() {
+    assert_eq!(prefix.actions, 4_199, "fog-off prefix definition drifted");
+    assert_eq!(fog_off.actions, 10_987, "fog-off archive size drifted");
+    assert_eq!(fog.actions, 8_129, "fog archive size drifted");
+    // The rules refuel only units on the board. AWBW's APC also refuels the
+    // cargo of the transport beside it.
+    assert_eq!(fog.divergent, ["1391406.zip:754:Supply"]);
+    assert_eq!(fog_off.divergent, [""; 0]);
+
+    insta::assert_snapshot!(
+        "compatibility_corpus",
+        format!(
+            "{}\n\n{}\n\n{}",
+            prefix.render(),
+            fog_off.render(),
+            fog.render()
+        )
+    );
+}
+
+/// What the rules make of each action of one archive, in order.
+struct Diagnosed {
+    fog: bool,
+    /// How many actions come before the first power or tag.
+    before_powers: usize,
+    actions: Vec<(&'static str, LocalCompatibility)>,
+}
+
+fn diagnose_archive(replay_path: &Path) -> Diagnosed {
+    let replay = ReplayParser::new()
+        .parse(&std::fs::read(replay_path).unwrap())
+        .unwrap();
+    let game = replay.games.first().expect("archived replay has a game");
+    let map: AwbwMapData = serde_json::from_slice(
+        &std::fs::read(map_path(&format!("{}.json", game.maps_id.as_u32()))).unwrap(),
+    )
+    .unwrap();
+    let mut adapter = RecordedAdapter::new(&replay, &map).unwrap();
+    let actions = replay
+        .turns
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            begin_turns(&replay, &mut adapter, index);
             let prior = adapter.state().clone();
             let transition = adapter.advance(action).unwrap_or_else(|error| {
                 panic!(
-                    "{replay_file} action {index} ({}): {error}",
+                    "{} action {index} ({}): {error}",
+                    replay_path.display(),
                     action.kind_name()
                 )
             });
             let result =
                 diagnose_local_compatibility_until_match(&prior, action, transition.post_state());
-            if !game.fog && index < prefix_len {
-                prefix.record(&replay_file, index, action, &result);
-            }
-            if !prefix_only {
-                if game.fog {
-                    fog.record(&replay_file, index, action, &result);
-                } else {
-                    fog_off.record(&replay_file, index, action, &result);
-                }
-            }
-        }
-    });
-
-    assert_eq!(prefix.actions, 4_199, "fog-off prefix definition drifted");
-    if prefix_only {
-        println!("{}", prefix.render());
-        return;
-    }
-    assert_eq!(fog_off.actions, 10_987, "fog-off archive size drifted");
-    assert_eq!(fog.actions, 8_129, "fog archive size drifted");
-
-    let snapshot = format!(
-        "{}\n\n{}\n\n{}",
-        prefix.render(),
-        fog_off.render(),
-        fog.render()
-    );
-    if std::env::var_os("INSTA_GLOB_FILTER").is_none() {
-        insta::assert_snapshot!("compatibility_corpus", snapshot);
-    } else {
-        println!("{snapshot}");
+            (action.kind_name(), result)
+        })
+        .collect();
+    Diagnosed {
+        fog: game.fog,
+        before_powers: replay
+            .turns
+            .iter()
+            .position(|action| matches!(action, Action::Power(_) | Action::Tag { .. }))
+            .unwrap_or(replay.turns.len()),
+        actions,
     }
 }
 
@@ -97,6 +103,7 @@ struct Report {
     insufficient: BTreeMap<String, usize>,
     divergences: BTreeMap<String, usize>,
     samples: BTreeMap<String, Vec<String>>,
+    divergent: Vec<String>,
     sequences: BTreeMap<String, HighwayHasher>,
 }
 
@@ -110,11 +117,18 @@ impl Report {
             insufficient: BTreeMap::new(),
             divergences: BTreeMap::new(),
             samples: BTreeMap::new(),
+            divergent: Vec::new(),
             sequences: BTreeMap::new(),
         }
     }
 
-    fn record(&mut self, replay: &str, index: usize, action: &Action, result: &LocalCompatibility) {
+    fn record(
+        &mut self,
+        replay: &str,
+        index: usize,
+        action: &'static str,
+        result: &LocalCompatibility,
+    ) {
         let (class, detail) = match result {
             LocalCompatibility::LocallyCompatible(_) => (0, None),
             LocalCompatibility::LocallyDivergent(divergence) => {
@@ -141,7 +155,10 @@ impl Report {
         };
         self.actions += 1;
         self.classes[class] += 1;
-        self.by_action.entry(action.kind_name()).or_default()[class] += 1;
+        self.by_action.entry(action).or_default()[class] += 1;
+        if class == 1 {
+            self.divergent.push(format!("{replay}:{index}:{}", action));
+        }
         if let Some(detail) = detail {
             let histogram = if class == 1 {
                 &mut self.divergences
@@ -152,7 +169,7 @@ impl Report {
             let sample_key = format!("{}:{detail}", if class == 1 { "D" } else { "I" });
             let samples = self.samples.entry(sample_key).or_default();
             if samples.len() < 3 {
-                samples.push(format!("{replay}:{index}:{}", action.kind_name()));
+                samples.push(format!("{replay}:{index}:{}", action));
             }
         }
 

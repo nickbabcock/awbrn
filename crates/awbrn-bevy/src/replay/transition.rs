@@ -367,7 +367,11 @@ fn sync_tiles(
             };
             let graphical = match (graphical, owner) {
                 (awbrn_types::GraphicalTerrain::Property(property), Some(owner)) => {
-                    awbrn_types::GraphicalTerrain::Property(property.with_owner(owner))
+                    awbrn_types::GraphicalTerrain::Property(property_shown(
+                        property,
+                        tile.terrain,
+                        owner,
+                    ))
                 }
                 (terrain, _) => terrain,
             };
@@ -439,6 +443,26 @@ fn sync_tiles(
         .into_iter()
         .filter_map(|(position, _, _, _, capture)| capture.map(|value| (position, value)))
         .collect())
+}
+
+/// The property to draw on a tile of `terrain` that `owner` holds.
+///
+/// A property keeps its kind for the whole match, except that the HQ of an
+/// army that is out becomes a city, and is an HQ again when an archive steps
+/// back to before that.
+fn property_shown(
+    drawn: awbrn_types::Property,
+    terrain: awvm::ruleset::Terrain,
+    owner: MapFaction,
+) -> awbrn_types::Property {
+    use awbrn_types::Property;
+    match (drawn, terrain, owner) {
+        (Property::HQ(_), awvm::ruleset::Terrain::City, _) => Property::City(owner),
+        (Property::City(_), awvm::ruleset::Terrain::Hq, MapFaction::Player(player)) => {
+            Property::HQ(player)
+        }
+        _ => drawn.with_owner(owner),
+    }
 }
 
 fn sync_units(
@@ -653,6 +677,27 @@ mod tests {
                 .get::<CaptureProgress>(unit)
                 .map(|progress| progress.value()),
             Some(5)
+        );
+    }
+
+    /// An army that leaves a match loses its HQ, which becomes a city, and a
+    /// step back makes it an HQ again.
+    #[test]
+    fn an_hq_that_becomes_a_city_is_drawn_as_one_and_back() {
+        use awbrn_types::{PlayerFaction, Property};
+        use awvm::ruleset::Terrain;
+
+        let army = MapFaction::Player(PlayerFaction::OrangeStar);
+        let hq = Property::HQ(PlayerFaction::OrangeStar);
+        for owner in [MapFaction::Neutral, army] {
+            let city = property_shown(hq, Terrain::City, owner);
+            assert_eq!(city, Property::City(owner));
+            assert_eq!(property_shown(city, Terrain::Hq, army), hq);
+        }
+        assert_eq!(property_shown(hq, Terrain::Hq, army), hq);
+        assert_eq!(
+            property_shown(Property::Base(army), Terrain::Base, MapFaction::Neutral),
+            Property::Base(MapFaction::Neutral)
         );
     }
 

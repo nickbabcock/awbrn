@@ -244,9 +244,9 @@ input_file: assets/replays/1468032_landfall_2025-12-22.zip
 04694 d=40 p=3416925 End        s=1eb4b378fcb0181f o=f920f160e9dc0ca4
 04716 d=41 p=3416848 End        s=f40e4edd611f0759 o=e562c412dd457fcf
 04758 d=41 p=3417170 End        s=7cdf2d3e6b057a2c o=9e19a1e79e6cbe36
-04760 d=41 p=3421988 Resign     s=5ecafe20ccdd6287 o=d24d1c4604ae16b3
-04791 d=41 p=3422137 End        s=aecd52d74b142af1 o=0f7ee4b91fd73cf0
-04792 d=41 p=3418315 Resign     s=78ea1125601e2a26 o=c84af10272ae0e32
-04793 d=41 p=3416925 End        s=78d167604ee688ae o=d3e34c996450af34
-04794 d=41 p=3416925 Resign     s=727e897bcd1f065a o=6a4acb924060951a
-final {"day":41,"match":{"outcome":{"reason":"resignation","type":"victory","winners":["team:A"]},"status":"finished"},"phase":"finished","players":[["3416848","active",21],["3417170","resigned",13],["3421988","active",17],["3422137","resigned",15],["3418315","active",18],["3416925","resigned",16]]}
+04760 d=41 p=3421988 Resign     s=de485816fc426b97 o=fe24933354d901ac
+04791 d=41 p=3422137 End        s=05c1ae34a9b55b0a o=05122643d2fd6b47
+04792 d=41 p=3418315 Resign     s=7695380dd35ad4f7 o=5717bdd8bb4e7e8e
+04793 d=41 p=3416925 End        s=bb678e73efd0aaa9 o=4386de100f442748
+04794 d=41 p=3416925 Resign     s=2379da1221d6bc36 o=8a92bcc12fc06c97
+final {"day":41,"match":{"outcome":{"reason":"resignation","type":"victory","winners":["team:A"]},"status":"finished"},"phase":"finished","players":[["3416848","active",21],["3417170","resigned",0],["3421988","active",17],["3422137","resigned",0],["3418315","active",18],["3416925","resigned",16]]}

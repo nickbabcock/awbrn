@@ -71,11 +71,29 @@ pub(crate) fn eliminate_player(
         return Ok(true);
     }
 
-    let defeated_seat = state.player_index(defeated_player);
+    let beneficiary = beneficiary.and_then(|player| state.player_index(player));
+    remove_holdings(state, player_index, beneficiary, trigger_hq, events);
+    Ok(false)
+}
+
+/// Take a player's army off the board and dispose of their properties, which
+/// is what a match that goes on without them does.
+///
+/// Step 4 of the elimination procedure, for a caller that has already retired
+/// the player and knows that the match continues. `beneficiary` inherits the
+/// properties of a captured HQ or last lab, which is at `trigger_hq`; with no
+/// beneficiary the properties become neutral.
+pub fn remove_holdings(
+    state: &mut State,
+    defeated: PlayerIdx,
+    beneficiary: Option<PlayerIdx>,
+    trigger_hq: Option<Pos>,
+    events: &mut Vec<Event>,
+) {
     let mut unit_ids: Vec<_> = state
         .units
         .iter()
-        .filter(|unit| Some(unit.owner) == defeated_seat)
+        .filter(|unit| unit.owner == defeated)
         .map(|unit| unit.id)
         .collect();
     unit_ids.sort();
@@ -106,8 +124,6 @@ pub(crate) fn eliminate_player(
     }
 
     let mut properties = Vec::new();
-    let defeated_seat = state.player_index(defeated_player);
-    let beneficiary_seat = beneficiary.and_then(|player| state.player_index(player));
     // Tiles name a seat and the event names a player, so the roster is copied
     // out here: the loop below holds the board mutably and cannot read it.
     let roster: Vec<PlayerId> = state
@@ -117,8 +133,7 @@ pub(crate) fn eliminate_player(
         .collect();
     let name = |seat: Option<PlayerIdx>| seat.map(|seat| roster[seat.get()].clone());
     for (position, tile) in state.board.iter() {
-        let owned = defeated_seat.is_some_and(|seat| tile.owner.is_owned_by(seat));
-        if owned || trigger_hq == Some(position) {
+        if tile.owner.is_owned_by(defeated) || trigger_hq == Some(position) {
             properties.push(position);
         }
     }
@@ -146,17 +161,15 @@ pub(crate) fn eliminate_player(
             });
         }
         let previous_owner = tile.owner.player();
-        let next_owner = beneficiary_seat;
-        if previous_owner != next_owner {
-            tile.owner = TileOwner::ownable(next_owner);
+        if previous_owner != beneficiary {
+            tile.owner = TileOwner::ownable(beneficiary);
             events.push(Event::TileOwnerChanged {
                 position,
                 from: name(previous_owner),
-                to: name(next_owner),
+                to: name(beneficiary),
             });
         }
     }
-    Ok(false)
 }
 
 /// Remove a player the host has taken out of the match, off their own turn.

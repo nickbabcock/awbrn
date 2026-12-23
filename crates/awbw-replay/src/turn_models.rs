@@ -237,6 +237,27 @@ pub struct MoveAction {
     pub discovered: Option<indexmap::IndexMap<TargetedPlayer, Option<Discovery>>>,
 }
 
+impl MoveAction {
+    /// The whole path of the move.
+    ///
+    /// Under fog AWBW writes one path for each viewer and leaves out the
+    /// tiles where the viewer did not see the mover, so another viewer's path
+    /// can begin part of the way along or end early. The mover's own path is
+    /// the longest.
+    pub fn fullest_path(&self) -> Option<&[PathTile]> {
+        self.paths
+            .values()
+            .map(Vec::as_slice)
+            .reduce(|fullest, path| {
+                if path.len() > fullest.len() {
+                    path
+                } else {
+                    fullest
+                }
+            })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 pub struct LaunchAction {
     #[serde(rename = "siloX")]

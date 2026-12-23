@@ -31,8 +31,9 @@ use awvm::semantic::{
     PowerState, Reason, ReasonId, Silo, State, StateInvariant, TeamId, TeamStatus, TileOwner, Unit,
     UnitAction, UnitId, VictoryReason, observe_transition,
 };
+use awvm::transition::remove_holdings;
 
-use crate::targeting::{targeted_hidden, targeted_value, visible_targeted_unit, visible_unit};
+use crate::targeting::{targeted_hidden, targeted_value, visible_unit};
 use crate::{
     AdapterError, awbw_power_charge, initial_state, player_id, semantic_terrain, unit_id, unit_kind,
 };
@@ -97,7 +98,8 @@ impl RecordedAdapter {
     /// The turn passes as an `End` passes it, and the incoming army's funds
     /// and units are what the record of its start says they were, so its
     /// income, repairs, supply and upkeep are in, as an `End` would have
-    /// brought them.
+    /// brought them. A player the record says is out, and no action took out,
+    /// left with their clock.
     pub fn begin_turn(
         &mut self,
         game: &AwbwGame,
@@ -106,9 +108,9 @@ impl RecordedAdapter {
             return Ok(None);
         }
         let mut next = self.state.clone();
-        apply_turn_start(&mut next, game)?;
+        let cause = apply_turn_start(&mut next, game)?;
         next.validate()?;
-        let recorded_events = diff_events(&self.state, &next, &HashMap::new(), None, None);
+        let recorded_events = diff_events(&self.state, &next, &HashMap::new(), None, cause);
         let post = next.clone();
         Ok(Some(RecordedTransition {
             prior: std::mem::replace(&mut self.state, next),
@@ -145,8 +147,23 @@ impl RecordedAdapter {
     }
 }
 
-/// Pass the turn to the army `game` records the start of, from that record.
-fn apply_turn_start(state: &mut State, game: &AwbwGame) -> Result<(), RecordedAdapterError> {
+/// Pass the turn to the army `game` records the start of, from that record,
+/// and return why a player left with it, if one did.
+fn apply_turn_start(
+    state: &mut State,
+    game: &AwbwGame,
+) -> Result<Option<VictoryReason>, RecordedAdapterError> {
+    let mut cause = None;
+    for player in game.players.iter().filter(|player| player.eliminated) {
+        if state
+            .find_player(&player_id(player.id))
+            .is_some_and(|player| player.status == PlayerStatus::Active)
+        {
+            retire_player(state, player.id, VictoryReason::Timeout)?;
+            remove_army(state, player.id, None)?;
+            cause = Some(VictoryReason::Timeout);
+        }
+    }
     let awbw_next = AwbwGamePlayerId::new(game.turn);
     let next = player_id(awbw_next);
     state.turn.day = u64::from(game.day);
@@ -203,7 +220,7 @@ fn apply_turn_start(state: &mut State, game: &AwbwGame) -> Result<(), RecordedAd
     for id in lost {
         remove_unit(state, id)?;
     }
-    Ok(())
+    Ok(cause)
 }
 
 /// A typed transition derived from recorded pre/post facts.
@@ -369,7 +386,7 @@ fn apply_recorded(
                         }
                     }
                 };
-                cause = apply_elimination(state, eliminated, reason)?;
+                cause = apply_elimination(state, eliminated, reason, Some(position))?;
             }
         }
         Action::End { updated_info } => apply_end_info(state, updated_info)?,
@@ -410,7 +427,7 @@ fn apply_recorded(
                 fire_action.cop_values.defender.tag_value,
             )?;
             if let Some(eliminated) = &fire_action.eliminated {
-                cause = apply_elimination(state, eliminated, VictoryReason::Rout)?;
+                cause = apply_elimination(state, eliminated, VictoryReason::Rout, None)?;
             }
         }
         Action::Join { join_action, .. } => {
@@ -548,6 +565,9 @@ fn apply_recorded(
         } => {
             retire_player(state, resign_action.player_id, VictoryReason::Resignation)?;
             cause = Some(VictoryReason::Resignation);
+            if game_over_action.is_none() {
+                remove_army(state, resign_action.player_id, None)?;
+            }
             if let Some(next) = next_turn_action {
                 apply_end(state, &next.clone().into())?;
             }
@@ -578,9 +598,11 @@ fn apply_recorded(
                 position: destination,
             };
             cargo.action = UnitAction::Spent;
-            if !state.units.contains(unit_id(*transport_id)) {
-                return Err(RecordedAdapterError::UnknownUnit(transport_id.as_u32()));
+            let transport = unit_id(*transport_id);
+            if !state.units.contains(transport) {
+                return Err(RecordedAdapterError::UnknownUnit(transport.get()));
             }
+            close_cargo_slots(state, transport);
         }
         Action::Delete { delete_action } => {
             let deleted = delete_action
@@ -992,33 +1014,67 @@ fn apply_end_info(state: &mut State, updated: &EndInfo) -> Result<(), RecordedAd
 /// Record an elimination that a command caused.
 ///
 /// `semantics/elimination.md` freezes the board when the elimination ends the
-/// match, so the loser keeps their units and properties. Every elimination in
-/// the archive ends the match; the cascade that a continuing match needs has no
-/// recorded evidence and is refused rather than guessed.
+/// match, so the loser keeps their units and properties. A match that goes on
+/// loses the army instead: a capture gives the properties to the captor, and
+/// a rout leaves them neutral. `captured` is the property that fell.
 fn apply_elimination(
     state: &mut State,
     eliminated: &EliminatedInfo,
     reason: VictoryReason,
+    captured: Option<Pos>,
 ) -> Result<Option<VictoryReason>, RecordedAdapterError> {
-    let cause = if let Some(loser) = eliminated.player_id {
+    if let Some(loser) = eliminated.player_id {
         retire_player(state, loser, reason)?;
-        Some(reason)
-    } else {
-        None
-    };
-    let game_over = eliminated
-        .game_over
-        .as_ref()
-        .ok_or(RecordedAdapterError::Missing(
-            "a terminal record; an elimination that continues the match has no recorded cascade",
-        ))?;
-    finish_match(state, game_over, reason)?;
-    Ok(cause)
+    }
+    match (&eliminated.game_over, eliminated.player_id) {
+        (Some(game_over), _) => finish_match(state, game_over, reason)?,
+        (None, Some(loser)) => remove_army(state, loser, captured)?,
+        (None, None) => {
+            return Err(RecordedAdapterError::Missing(
+                "an eliminated player or a terminal record",
+            ));
+        }
+    }
+    Ok(eliminated.player_id.map(|_| reason))
+}
+
+/// Take a retired player's units off the board and dispose of their
+/// properties, as a match that goes on without them does. The owner of
+/// `captured` inherits the properties; without it they become neutral.
+fn remove_army(
+    state: &mut State,
+    player: AwbwGamePlayerId,
+    captured: Option<Pos>,
+) -> Result<(), RecordedAdapterError> {
+    let seat = state
+        .player_index(&player_id(player))
+        .ok_or(RecordedAdapterError::UnknownPlayer(player))?;
+    let captor = captured.and_then(|position| state.board.get(position)?.owner.player());
+    // The rules start a capture again when its property changes hands, but the
+    // archive's next turn holds the progress another army had made.
+    let captures = state
+        .units
+        .iter()
+        .filter(|unit| unit.owner != seat && Some(unit.owner) != captor)
+        .filter_map(|unit| {
+            let Location::Board { position } = unit.location else {
+                return None;
+            };
+            let tile = state.board.get(position)?;
+            let points = tile.capture_points?;
+            (tile.owner.is_owned_by(seat) && points < CAPTURE_REQUIRED_POINTS)
+                .then_some((position, points))
+        })
+        .collect::<Vec<_>>();
+    // The events are derived from the two states, as every action's are.
+    remove_holdings(state, seat, captor, captured, &mut Vec::new());
+    for (position, points) in captures {
+        state.board.tile_mut(position).capture_points = Some(points);
+    }
+    Ok(())
 }
 
 /// Stop a player from participating, and eliminate a team that has nobody left.
-///
-/// Retire a player and, when necessary, their team.
 fn retire_player(
     state: &mut State,
     player: AwbwGamePlayerId,
@@ -1358,6 +1414,28 @@ fn remove_unit(state: &mut State, id: UnitId) -> Result<(), RecordedAdapterError
         state.units.remove(index);
     }
     Ok(())
+}
+
+/// Move each unit still in `transport` down to the lowest free slot, as the
+/// rules do when a unit leaves it: occupied slots stay dense from zero.
+fn close_cargo_slots(state: &mut State, transport: UnitId) {
+    let mut occupied = state
+        .units
+        .iter()
+        .filter_map(|unit| match unit.location {
+            Location::Cargo {
+                transport: carrier,
+                slot,
+            } if carrier == transport => Some((slot, unit.id)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    occupied.sort_unstable();
+    for (slot, (_, id)) in (0..).zip(occupied) {
+        if let Some(unit) = state.units.get_mut(id) {
+            unit.location = Location::Cargo { transport, slot };
+        }
+    }
 }
 
 fn update_combat_charge(
@@ -1824,14 +1902,10 @@ fn recorded_paths(action: &Action) -> HashMap<UnitId, Vec<Pos>> {
     let Some(movement) = action.move_action() else {
         return paths;
     };
-    let Some((target, unit)) = visible_targeted_unit(&movement.unit) else {
+    let Some(unit) = visible_unit(&movement.unit) else {
         return paths;
     };
-    let Some(recorded) = movement
-        .paths
-        .get(&TargetedPlayer::Global)
-        .or_else(|| movement.paths.get(&target))
-    else {
+    let Some(recorded) = movement.fullest_path() else {
         return paths;
     };
     let path = recorded
@@ -1847,7 +1921,7 @@ fn recorded_paths(action: &Action) -> HashMap<UnitId, Vec<Pos>> {
 }
 
 fn visible_move_unit(action: &MoveAction) -> Option<&UnitProperty> {
-    visible_targeted_unit(&action.unit).map(|(_, unit)| unit)
+    visible_unit(&action.unit)
 }
 
 /// The moving unit together with the coordinates it moved to.

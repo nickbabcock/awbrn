@@ -10,7 +10,7 @@ use awbw_replay::turn_models::Action;
 use awvm::commander::Domain;
 use awvm::event::AttackTarget;
 use awvm::random::{Entropy, Luck, RandomError, RandomToken, RandomTokenKind};
-use awvm::semantic::{State, UnitId, WeatherKind};
+use awvm::semantic::{State, Unit, UnitId, WeatherKind};
 use awvm::transition::{Command, ExecuteError, ExecuteOutcome, execute_with};
 
 use crate::diagnostic_command;
@@ -152,8 +152,8 @@ fn diagnose(
                             first_accepted_exact_hp = Some(assignments.clone());
                             first_accepted_random = Some(random.to_vec());
                         }
-                        let actual = graphical_state(&execution.state);
-                        if actual == expected {
+                        let actual = &execution.state;
+                        if matches_graphically(actual, &expected) {
                             counts.matching += 1;
                             witness.get_or_insert_with(|| LocalCompatibilityMatch {
                                 exact_hp: assignments.clone(),
@@ -161,7 +161,7 @@ fn diagnose(
                                 counts: CandidateCounts::default(),
                             });
                         } else if first_mismatched_components.is_empty() {
-                            first_mismatched_components = mismatched_components(&actual, &expected);
+                            first_mismatched_components = mismatched_components(actual, &expected);
                         }
                     }
                     Ok(ExecuteOutcome::Rejected(violation)) => {
@@ -271,20 +271,45 @@ fn candidate_plan(state: &State, command: &Command) -> Result<CandidatePlan, Str
     })
 }
 
+/// The exact HP that `hp` is displayed for, highest first. Most units in a
+/// fight are unhurt, so a search finds its witness sooner from there.
 fn admitted_exact_hp(hp: u8) -> impl Iterator<Item = u8> {
     let displayed = hp.div_ceil(10).clamp(1, 10);
     let first = (displayed - 1) * 10 + 1;
-    first..=displayed * 10
+    (first..=displayed * 10).rev()
 }
 
 fn graphical_state(state: &State) -> State {
     let mut normalized = state.clone();
     for unit in &mut normalized.units {
-        unit.hp = unit.hp.div_ceil(10).clamp(1, 10) * 10;
+        *unit = graphical_unit(unit);
     }
     normalized
 }
 
+fn graphical_unit(unit: &Unit) -> Unit {
+    Unit {
+        hp: unit.hp.div_ceil(10).clamp(1, 10) * 10,
+        ..*unit
+    }
+}
+
+/// Whether `actual` shows what the graphical state `expected` holds. Nearly
+/// every candidate differs in its units, so they are read first.
+fn matches_graphically(actual: &State, expected: &State) -> bool {
+    units_match(actual, expected) && mismatched_components(actual, expected).is_empty()
+}
+
+fn units_match(actual: &State, expected: &State) -> bool {
+    actual
+        .units
+        .iter()
+        .map(graphical_unit)
+        .eq(expected.units.iter().copied())
+}
+
+/// The parts of `actual` that do not show what the graphical state `expected`
+/// holds.
 fn mismatched_components(actual: &State, expected: &State) -> Vec<&'static str> {
     let mut components = Vec::new();
     if actual.ruleset != expected.ruleset {
@@ -308,7 +333,7 @@ fn mismatched_components(actual: &State, expected: &State) -> Vec<&'static str> 
     if actual.weather != expected.weather {
         components.push("weather");
     }
-    if actual.units != expected.units {
+    if !units_match(actual, expected) {
         components.push("units");
     }
     if actual.next_unit_id != expected.next_unit_id {
@@ -438,15 +463,15 @@ mod tests {
     fn graphical_hp_expands_to_its_exact_band() {
         assert_eq!(
             admitted_exact_hp(10).collect::<Vec<_>>(),
-            (1..=10).collect::<Vec<_>>()
+            (1..=10).rev().collect::<Vec<_>>()
         );
         assert_eq!(
             admitted_exact_hp(73).collect::<Vec<_>>(),
-            (71..=80).collect::<Vec<_>>()
+            (71..=80).rev().collect::<Vec<_>>()
         );
         assert_eq!(
             admitted_exact_hp(100).collect::<Vec<_>>(),
-            (91..=100).collect::<Vec<_>>()
+            (91..=100).rev().collect::<Vec<_>>()
         );
     }
 }
