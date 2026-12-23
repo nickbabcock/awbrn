@@ -1,6 +1,5 @@
 import { defineTheme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral";
-import { BOARD_LINE_PX } from "#/themes/boardLine.ts";
 
 /*
  * Front Line: ink and white, and every other color is an army's. The theme is
@@ -46,8 +45,6 @@ const status = {
   danger: "#ff9a94",
   dangerWash: "#4a2226",
   gold: "#f6c544",
-  goldDim: "rgba(246, 197, 68, 0.22)",
-  violet: "#b9abff",
 } as const;
 
 const FONT_UI = "Archivo Variable";
@@ -63,19 +60,7 @@ const SCRIM = "rgba(12, 10, 18, 0.72)";
 
 /** What floats over the page is edged in white; nothing casts a shadow. */
 const FLOAT_EDGE = `0 0 0 2px ${WHITE}`;
-/** The shadow a board casts, without its line. */
-const SHADOW_BOARD_DROP = "0 24px 60px -20px rgba(0, 0, 0, 0.8)";
-const SHADOW_BOARD = `0 0 0 ${BOARD_LINE_PX}px ${ink[700]}, ${SHADOW_BOARD_DROP}`;
-/**
- * A filter, not a box shadow: a map picture's mountains and towers rise above
- * the first tile row, so the shadow follows the sprites rather than the box.
- */
-const SHADOW_BOARD_PICTURE = "drop-shadow(0 24px 40px rgba(0, 0, 0, 0.65))";
-const HATCH_WELL =
-  "repeating-linear-gradient(-45deg, transparent 0 6px, rgba(255, 255, 255, 0.06) 6px 12px)";
 
-const STAMP_WHITE = WHITE;
-const INK_HAIRLINE = "rgba(19, 17, 24, 0.14)";
 const WELL_HAIRLINE = "rgba(255, 255, 255, 0.06)";
 
 /** Corners cut one square pixel deep, like the board's art. */
@@ -122,8 +107,7 @@ const stepped = {
 
 /**
  * Army colors, from AWBW's own faction palette. `wash` grounds a whole card,
- * plate or ledger row, `soft` fills a chip, `field` is the stamp's ground
- * behind the commander, and `text` stays legible on `soft` and `wash`. The
+ * plate or ledger row, `soft` fills a chip, and `text` stays legible on `soft` and `wash`. The
  * side whose turn it is fills with `accent`: `on` is the text on it, and
  * `dark` the ground its commander stands on.
  */
@@ -133,7 +117,6 @@ const factionColors = (accent: string, on: string = ink[900]) => ({
   dark: `color-mix(in oklab, ${accent} 82%, ${ink[950]})`,
   wash: `color-mix(in oklab, ${accent} 30%, ${ink[950]})`,
   soft: `color-mix(in oklab, ${accent} 42%, ${ink[950]})`,
-  field: `color-mix(in oklab, ${accent} 45%, ${WHITE})`,
   text: `color-mix(in oklab, ${accent} 34%, ${WHITE})`,
 });
 
@@ -207,20 +190,11 @@ const frontLineTokens: Record<string, string> = {
   "--color-text-on-ink": ink[100],
   "--color-text-on-ink-secondary": text.secondary,
   "--color-text-on-ink-strong": WHITE,
-  "--color-stamp-violet": status.violet,
   "--color-ok": status.ok,
   "--color-warn": status.warn,
   "--color-danger": status.danger,
   "--color-power-gold": status.gold,
-  "--color-power-gold-dim": status.goldDim,
-  "--shadow-board": SHADOW_BOARD,
-  "--shadow-board-picture": SHADOW_BOARD_PICTURE,
-  "--hatch-well": HATCH_WELL,
-  "--color-stamp-white": STAMP_WHITE,
-  "--color-ink-hairline": INK_HAIRLINE,
   "--color-well-hairline": WELL_HAIRLINE,
-  "--shadow-stamp":
-    "drop-shadow(0 0 0.75px rgba(12, 10, 18, 0.55)) drop-shadow(0 1px 1.5px rgba(12, 10, 18, 0.3))",
   "--ease-step": STEP,
   // Astryx eases what leaves on its own curve; here it steps like the rest.
   "--ease-exit": STEP,

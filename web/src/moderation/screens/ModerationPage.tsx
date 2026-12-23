@@ -48,14 +48,7 @@ import {
   type ModerationPlayerDetail,
 } from "#/moderation/schemas.ts";
 import { parseLookup, type PastedSubject } from "#/moderation/subject_link.ts";
-import {
-  dayKey,
-  formatDay,
-  formatShortDay,
-  formatTime,
-  formatWhen,
-  formatMonthWord,
-} from "#/moderation/when.ts";
+import { dayKey, formatDay, formatShortDay, formatTime, formatWhen } from "#/moderation/when.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
@@ -64,7 +57,6 @@ import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { RouterListRow } from "#/ui/ListRow.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark } from "#/ui/Postmark.tsx";
 import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
 
@@ -595,7 +587,6 @@ function PlayerPanel({ userId }: { userId: string }) {
       <SheetHead>
         <section {...stylex.props(styles.panelHead)}>
           <HStack align="center" gap={3} xstyle={styles.identity}>
-            {player.banned ? <BanStamp player={player} /> : null}
             <VStack gap={2} xstyle={styles.minZero}>
               <HStack align="center" gap={2} wrap="wrap">
                 <Heading
@@ -666,26 +657,6 @@ function PlayerPanel({ userId }: { userId: string }) {
       <PlayerContent detail={detail} onReload={reload} />
       <PlayerRecord player={player} />
     </Sheet>
-  );
-}
-
-/** The ban as a postmark: the day it ends, or that it has none. */
-function BanStamp({ player }: { player: ModerationPlayer }) {
-  // The standing token says the same in words, so the stamp is not read out.
-  return (
-    <span aria-hidden="true" {...stylex.props(styles.stamp)}>
-      {player.banExpires ? (
-        <Postmark
-          figure={new Date(player.banExpires).getUTCDate()}
-          label={`Banned until ${formatShortDay(player.banExpires)}`}
-          ringText="BANNED UNTIL"
-          size={56}
-          word={formatMonthWord(player.banExpires)}
-        />
-      ) : (
-        <Postmark figure="∞" label="Banned with no end" ringText="BANNED" size={56} word="NO END" />
-      )}
-    </span>
   );
 }
 
@@ -1021,7 +992,7 @@ function RecentActs() {
         </Heading>
       </SheetHead>
       <LogBody
-        emptyText="Nothing on record yet. Every act a moderator takes lands here, with its reason."
+        emptyText="No acts yet"
         entries={log.data?.actions}
         isFailed={log.isError}
         onRetry={() => void log.refetch()}
@@ -1059,11 +1030,7 @@ function LogView({ by }: { by: string | null }) {
       )}
       <Sheet aria-label={byName ? `Acts by ${byName}` : "Moderation log"}>
         <LogBody
-          emptyText={
-            by === null
-              ? "Nothing on record yet. Every act a moderator takes lands here, with its reason."
-              : "No acts by this moderator."
-          }
+          emptyText={by === null ? "No acts yet" : "No acts by this moderator."}
           entries={entries}
           isFailed={log.isError}
           onRetry={() => void log.refetch()}
@@ -1478,10 +1445,6 @@ const styles = stylex.create({
     flexGrow: 1,
     flexBasis: "280px",
     minInlineSize: 0,
-  },
-  stamp: {
-    display: "inline-flex",
-    flexShrink: 0,
   },
   name: {
     overflowWrap: "anywhere",

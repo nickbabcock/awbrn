@@ -4,6 +4,7 @@ import type { ReactNode, Ref } from "react";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /** A keyboard key, where there is a keyboard to press it on. */
@@ -72,28 +73,12 @@ export function OutlineKey({
       label={label}
       onClick={onPress}
       variant="secondary"
-      xstyle={[matchKeyStyles.outline, xstyle]}
+      xstyle={[quietKey.outline, xstyle]}
     />
   );
 }
 
 export const matchKeyStyles = stylex.create({
-  outline: {
-    minBlockSize: "44px",
-    borderRadius: 0,
-    backgroundColor: {
-      default: "transparent",
-      ":hover:not([aria-disabled='true'])": {
-        default: null,
-        [pageLayout.hoverMedia]: "color-mix(in srgb, currentColor 14%, transparent)",
-      },
-      ":active:not([aria-disabled='true'])": "color-mix(in srgb, currentColor 14%, transparent)",
-    },
-    borderColor: "currentColor",
-    color: "inherit",
-    fontWeight: 700,
-    outlineColor: "currentColor",
-  },
   /** An icon with nothing around it, in the bar at a side's head. */
   bare: {
     borderColor: "transparent",

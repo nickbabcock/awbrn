@@ -6,8 +6,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { borderVars, colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
-import { CoPortrait } from "#/components/CoPortrait.tsx";
-import type { CoPortraitCatalog } from "#/components/co_portraits.ts";
+import { CoFace } from "#/components/CoFace.tsx";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { ROSTER_MEDIA_SIZE } from "#/ui/layout.ts";
 import { rosterLayout } from "#/ui/rosterLayout.stylex.ts";
@@ -113,7 +112,6 @@ export function RosterRow({
   onActivatePower,
   onFactionChange,
   player,
-  portraitCatalog,
 }: {
   activatingPower?: ActivatablePowerLevel;
   /**
@@ -128,7 +126,6 @@ export function RosterRow({
   onActivatePower?: (level: ActivatablePowerLevel) => void;
   onFactionChange?: (factionId: number) => void | Promise<void>;
   player: PlayerRosterEntry;
-  portraitCatalog: CoPortraitCatalog;
 }) {
   // The army is not named here: the crest carries it, and the picker behind the
   // crest is where every army is spelled out.
@@ -152,19 +149,9 @@ export function RosterRow({
             onChange={onFactionChange}
             size={ROSTER_MEDIA_SIZE.crest}
           />
-          <CoPortrait
-            catalog={portraitCatalog}
-            coKey={player.coKey}
-            fallbackLabel={player.coName ?? "?"}
-            size={ROSTER_MEDIA_SIZE.portrait}
-          />
+          <CoFace coKey={player.coKey} factionCode={player.displayFactionCode} />
           {player.tagCoKey ? (
-            <CoPortrait
-              catalog={portraitCatalog}
-              coKey={player.tagCoKey}
-              fallbackLabel={player.tagCoName ?? "?"}
-              size={ROSTER_MEDIA_SIZE.portrait}
-            />
+            <CoFace coKey={player.tagCoKey} factionCode={player.displayFactionCode} />
           ) : null}
           <HStack align="center" gap={1} xstyle={styles.clip}>
             {isActive ? <StatusDot label="Active turn" variant="accent" /> : null}

@@ -1,7 +1,6 @@
 import { Stack } from "@astryxdesign/core/Stack";
 import { Icon } from "@astryxdesign/core/Icon";
 import {
-  colorVars,
   fontWeightVars,
   spacingVars,
   textSizeVars,
@@ -54,7 +53,6 @@ const styles = stylex.create({
     lineHeight: typeScaleVars["--text-code-leading"],
     letterSpacing: "0.01em",
     whiteSpace: "normal",
-    color: colorVars["--color-text-secondary"],
   },
   item: {
     display: "inline-flex",
@@ -63,7 +61,6 @@ const styles = stylex.create({
     whiteSpace: "nowrap",
   },
   fog: {
-    color: colorVars["--color-text-primary"],
     fontWeight: fontWeightVars["--font-weight-semibold"],
   },
 });

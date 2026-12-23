@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cpuCardState } from "./first_match.ts";
+import { cpuCardState } from "./cpu_match.ts";
 
 describe("cpuCardState", () => {
   it.each([

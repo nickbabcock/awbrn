@@ -188,37 +188,26 @@ export function seatReason(
 }
 
 /**
- * A report's result tag. A loss among more than two armies is the place the
- * player finished (`2nd`); otherwise the outcome, said to the viewer on their
- * own report (`You won`) and about the player on anyone else's (`Won`).
+ * How a match came out for the player it is listed for. A loss among more than
+ * two armies is the place they finished (`2nd`).
  */
 export function formatReportResult({
   isHotseat,
-  isViewer,
   outcome,
   placement,
   seatCount,
 }: {
   isHotseat: boolean;
-  isViewer: boolean;
   outcome: MatchOutcome | null;
   placement: number | null;
   seatCount: number;
-}): { label: string; tone: "win" | "plain" | "place" } {
-  if (isHotseat) return { label: "Hotseat", tone: "plain" };
+}): { label: string; isWin: boolean } {
+  if (isHotseat) return { label: "Hotseat", isWin: false };
   if (outcome === "loss" && seatCount > 2 && placement !== null && placement > 1) {
-    return { label: ordinal(placement), tone: "place" };
+    return { label: ordinal(placement), isWin: false };
   }
-  switch (outcome) {
-    case "win":
-      return { label: isViewer ? "You won" : "Won", tone: "win" };
-    case "loss":
-      return { label: isViewer ? "You lost" : "Lost", tone: "plain" };
-    case "draw":
-      return { label: isViewer ? "A draw" : "Draw", tone: "plain" };
-    case null:
-      return { label: "No result", tone: "plain" };
-  }
+  const labels = { win: "Won", loss: "Lost", draw: "Draw" };
+  return { label: outcome === null ? "No result" : labels[outcome], isWin: outcome === "win" };
 }
 
 /** `1st`, `2nd`, `11th`, `22nd`. */

@@ -11,7 +11,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
 import { coTierBands, type CoTierList } from "#/co_tiers.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
@@ -23,8 +23,8 @@ import { banLines, setBans, type BanDraft, type SeatBanLists } from "../co_bans.
 import { sidesOf, slotsOn, teamLetter } from "../teams.ts";
 import { TeamTag } from "./Teams.tsx";
 
-/** Stamps a read-back line shows before its `+N` key. */
-const LINE_STAMPS = { desktop: 4, phone: 3 };
+/** Faces a read-back line shows before its `+N` key. */
+const LINE_FACES = { desktop: 4, phone: 3 };
 
 type Scope = { kind: "all" } | { kind: "side"; team: number } | { kind: "seat"; slot: number };
 
@@ -302,7 +302,7 @@ export function BanLines({
           line.team !== null && slotsOn(teams, line.team).length === line.slots.length;
         const isMine = line.slots.some((slot) => viewerSlots.includes(slot));
         const label = `${line.team === null ? "" : `Team ${teamLetter(line.team)}, `}seats ${line.slots.map((slot) => slot + 1).join(", ")}${isMine ? ", yours" : ""}`;
-        const shown = isOpen ? line.coIds : line.coIds.slice(0, LINE_STAMPS.desktop);
+        const shown = isOpen ? line.coIds : line.coIds.slice(0, LINE_FACES.desktop);
         const more = (count: number) => line.coIds.length - count;
         return (
           <HStack
@@ -327,20 +327,20 @@ export function BanLines({
                 </HStack>
               )}
             </HStack>
-            <HStack as="span" xstyle={[styles.lineStamps, isOpen && styles.lineStampsOpen]}>
+            <HStack as="span" xstyle={[styles.lineFaces, isOpen && styles.lineFacesOpen]}>
               {line.coIds.length === 0 ? (
                 <Text color="secondary">None</Text>
               ) : (
                 shown.map((coId, position) => {
                   const co = getCoById(coId);
                   return co ? (
-                    <CoStamp
+                    <CoFace
                       coKey={co.key}
                       key={coId}
                       xstyle={[
-                        styles.lineStamp,
+                        styles.lineFace,
                         position === line.allStart && position > 0 && styles.allGap,
-                        !isOpen && position === LINE_STAMPS.phone && styles.phoneHidden,
+                        !isOpen && position === LINE_FACES.phone && styles.phoneHidden,
                       ]}
                     />
                   ) : null;
@@ -360,17 +360,17 @@ export function BanLines({
                 </button>
               ) : (
                 <>
-                  {more(LINE_STAMPS.desktop) > 0 ? (
+                  {more(LINE_FACES.desktop) > 0 ? (
                     <MoreKey
-                      count={more(LINE_STAMPS.desktop)}
+                      count={more(LINE_FACES.desktop)}
                       onOpen={() => setOpenLine(index)}
                       total={line.coIds.length}
                       xstyle={styles.phoneHidden}
                     />
                   ) : null}
-                  {more(LINE_STAMPS.phone) > 0 ? (
+                  {more(LINE_FACES.phone) > 0 ? (
                     <MoreKey
-                      count={more(LINE_STAMPS.phone)}
+                      count={more(LINE_FACES.phone)}
                       onOpen={() => setOpenLine(index)}
                       total={line.coIds.length}
                       xstyle={styles.desktopHidden}
@@ -519,7 +519,7 @@ const styles = stylex.create({
     fontSize: awbrnVars.text12,
   },
   sideMark: {
-    boxShadow: `0 0 0 2px ${awbrnVars.stampWhite}`,
+    boxShadow: `0 0 0 2px ${awbrnVars.textOnInkStrong}`,
   },
   lines: {
     display: "grid",
@@ -552,17 +552,17 @@ const styles = stylex.create({
     alignItems: "center",
     gap: "6px",
   },
-  lineStamps: {
+  lineFaces: {
     display: "flex",
     alignItems: "center",
     gap: "4px",
     minInlineSize: 0,
     overflow: "hidden",
   },
-  lineStampsOpen: {
+  lineFacesOpen: {
     flexWrap: "wrap",
   },
-  lineStamp: {
+  lineFace: {
     flexShrink: 0,
   },
   allGap: {

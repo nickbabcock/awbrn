@@ -1,5 +1,5 @@
-/** Where the first match's map terrain stands, as React Query reports it. */
-export type FirstMatchMapStatus = "pending" | "error" | "success";
+/** Where the map terrain stands, as React Query reports it. */
+export type MapStatus = "pending" | "error" | "success";
 
 /**
  * What the CPU card offers. Play the CPU waits only while the map's terrain
@@ -14,7 +14,7 @@ export function cpuCardState({
 }: {
   hasStartFailed: boolean;
   isStarting: boolean;
-  mapStatus: FirstMatchMapStatus;
+  mapStatus: MapStatus;
 }): { isKeyDisabled: boolean; problem: "start" | "map" | null } {
   return {
     isKeyDisabled: isStarting || mapStatus === "pending",

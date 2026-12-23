@@ -4,26 +4,22 @@ import { borderVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import type { ReactNode } from "react";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { OwedBand } from "#/ui/OwedBand.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /**
- * A panel on paper; never put a sheet inside a sheet. `isOwed` marks what
- * waits on the viewer. Compose with `SheetHead`, `SheetBody`, `SheetRows` and
+ * A panel on paper; never put a sheet inside a sheet. Compose with `SheetHead`, `SheetBody`, `SheetRows` and
  * `SheetFoot`, which carry the sheet's gutters.
  */
 export function Sheet({
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
   children,
-  isOwed = false,
   tone = "sheet",
   xstyle,
 }: {
   "aria-label"?: string;
   "aria-labelledby"?: string;
   children: ReactNode;
-  isOwed?: boolean;
   tone?: "sheet" | "well";
   xstyle?: stylex.StyleXStyles;
 }) {
@@ -34,7 +30,6 @@ export function Sheet({
         variant={tone === "well" ? "well" : "default"}
         xstyle={[styles.sheet, xstyle]}
       >
-        {isOwed ? <OwedBand /> : null}
         {children}
       </Card>
     </section>

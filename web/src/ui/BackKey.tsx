@@ -26,7 +26,7 @@ const BackLinkHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackL
   );
 });
 
-/** The way back on a paper page, above the title, named for where it goes. */
+/** The way back on a page, above the title, named for where it goes. */
 export const BackLink = createLink(BackLinkHost);
 
 const BackKeyHost = forwardRef<HTMLAnchorElement, BackHostProps>(function BackKeyHost(
@@ -50,7 +50,7 @@ const styles = stylex.create({
     alignSelf: "flex-start",
     gap: "4px",
     minBlockSize: "44px",
-    marginBlock: "-6px 8px",
+    marginBlock: "var(--back-margin, -6px 8px)",
     marginInlineStart: "-8px",
     paddingInline: "4px 12px",
     borderRadius: radiusVars["--radius-element"],

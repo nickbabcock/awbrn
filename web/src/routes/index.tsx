@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { sessionQueryOptions } from "#/auth/auth.queries.ts";
-import { chooseFirstMatchMap, chooseLandingMaps } from "#/home/depicted.ts";
+import { duelMaps } from "#/home/home_maps.ts";
 import { HomePage } from "#/home/HomePage.tsx";
-import { rankedMapsQueryOptions, ringDateText } from "#/home/Landing.tsx";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import { matchesBrowseQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { rankedOverviewQueryOptions } from "#/matchmaking/matchmaking.queries.ts";
@@ -26,34 +26,22 @@ export const Route = createFileRoute("/")({
         ? queryClient.ensureQueryData(rankedOverviewQueryOptions()).catch(() => undefined)
         : null,
     ]);
-    // The maps the landing depicts and the one a first match is played on:
-    // their terrain places the depicted units and their seats give the armies.
-    const catalog = maps?.pages.flatMap((page) => page.maps) ?? [];
-    const landing = mine === null ? chooseLandingMaps(catalog) : null;
-    const depicted = landing
-      ? [landing.featured, landing.replay]
-      : mine?.hasPlayed === false
-        ? [chooseFirstMatchMap(catalog)]
-        : [];
+    // The map a match against the CPU is offered on: its seats give the armies.
+    const [duel] = duelMaps(maps?.pages.flatMap((page) => page.maps) ?? []);
     // What waits on the player leads the screen, so its rows arrive whole.
     // Open lobbies follow it (the rail, or the first match's rows).
     const lobbies = (browse.pages[0]?.matches ?? []).filter(
       (lobby) => !mine?.matches.some((match) => match.matchId === lobby.matchId),
     );
     await Promise.all([
-      ...[...new Set(depicted)].map((map) =>
-        map
-          ? queryClient
-              .ensureQueryData(mapRevisionQueryOptions(map.mapId, map.revision))
-              .catch(() => undefined)
-          : null,
-      ),
-      mine !== null
-        ? prefetchMatchRows(queryClient, leadingMatches(mine.matches, { isOwedOnly: true }))
+      mine !== null && duel
+        ? queryClient
+            .ensureQueryData(mapRevisionQueryOptions(duel.mapId, duel.revision))
+            .catch(() => undefined)
         : null,
+      mine !== null ? prefetchMatchRows(queryClient, leadingMatches(mine.matches)) : null,
       prefetchLobbyRows(queryClient, lobbies, session?.user.id ?? null),
     ]);
-    return { ringDate: ringDateText(new Date()) };
   },
   component: HomePage,
 });

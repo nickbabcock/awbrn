@@ -1,11 +1,11 @@
 import { HStack } from "@astryxdesign/core/Stack";
 import { textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { UiSprite } from "#/components/UiSprite.tsx";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Figure, type FigureTone } from "#/ui/Figure.tsx";
 
 /**
- * The clock sprite and a time figure. A low clock is a warning, never red.
+ * A time figure. A low clock is a warning, never red.
  * Pass `label` ("3 minutes 42 seconds left") so the figure reads as a time.
  */
 export function TimeLeft({
@@ -17,7 +17,7 @@ export function TimeLeft({
 }: {
   isOnInk?: boolean;
   label?: string;
-  size?: "row" | "lead" | "strip";
+  size?: "row" | "lead" | "strip" | "tile" | "stage";
   tone?: "default" | "urgent" | "theirs";
   value: string;
 }) {
@@ -30,7 +30,6 @@ export function TimeLeft({
       role={label ? "timer" : undefined}
       xstyle={styles.root}
     >
-      <UiSprite name="Clock.png" />
       <Figure size="lg" tone={(isOnInk ? inkTones : paperTones)[tone]} xstyle={sizes[size]}>
         {value}
       </Figure>
@@ -60,5 +59,12 @@ const styles = stylex.create({
 const sizes = stylex.create({
   row: { fontSize: textSizeVars["--font-size-lg"] },
   lead: { fontSize: textSizeVars["--font-size-3xl"] },
+  tile: { fontSize: "42px", wordSpacing: 0 },
+  stage: {
+    fontSize: { default: "88px", [pageLayout.phoneMedia]: "60px" },
+    letterSpacing: "-0.01em",
+    lineHeight: 0.9,
+    wordSpacing: "0.06em",
+  },
   strip: { fontSize: textSizeVars["--font-size-xl"] },
 });

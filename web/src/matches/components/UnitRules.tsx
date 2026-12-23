@@ -16,7 +16,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { getCoById } from "#/co_roster.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -228,7 +228,7 @@ export function UnitEditor({
                           kind={kind}
                           xstyle={state === "banned" && styles.spriteBanned}
                         />
-                        {state === "banned" ? <CancelWaves /> : null}
+                        {state === "banned" ? <BannedBar /> : null}
                       </span>
                       <Text
                         color="inherit"
@@ -250,13 +250,11 @@ export function UnitEditor({
   );
 }
 
-/** Two short waves: the sprite's outline stays readable through them. */
-function CancelWaves() {
-  const wave = "M0 6c6-4 9 4 15 0s9-4 15 0 9 4 14 0";
+/** A bar through a banned unit; its outline stays readable. */
+function BannedBar() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 44 20" {...stylex.props(styles.waves)}>
-      <path d={wave} />
-      <path d={wave} transform="translate(0 8)" />
+    <svg aria-hidden="true" viewBox="0 0 40 40" {...stylex.props(styles.bar)}>
+      <path d="M4 36 36 4" />
     </svg>
   );
 }
@@ -296,7 +294,7 @@ function useFit(size: number, gap: number) {
 /**
  * One read-back row. It shows as many items as its width holds, then a `+N`
  * key (a chevron when all fit) that opens it in place: unit rows into a list
- * of names, the COs row into all its stamps.
+ * of names, the COs row into all its faces.
  */
 export function RuleRow({
   edit,
@@ -406,7 +404,7 @@ export function CoRow({ coIds, edit }: { coIds: readonly number[]; edit?: ReactN
                 None
               </Text>,
             ]
-          : cos.map((co) => <CoStamp coKey={co.key} key={co.key} xstyle={styles.sprite} />)
+          : cos.map((co) => <CoFace coKey={co.key} key={co.key} xstyle={styles.sprite} />)
       }
       label="COs"
     />
@@ -840,16 +838,15 @@ const styles = stylex.create({
     filter: "grayscale(1)",
     opacity: 0.7,
   },
-  waves: {
+  bar: {
     position: "absolute",
     inset: 0,
     margin: "auto",
-    inlineSize: "44px",
-    blockSize: "20px",
+    inlineSize: "40px",
+    blockSize: "40px",
     fill: "none",
-    stroke: awbrnVars.violet,
-    strokeWidth: 2,
-    strokeLinecap: "round",
+    stroke: awbrnVars.textOnInkStrong,
+    strokeWidth: 3,
   },
   cellName: {
     maxInlineSize: "100%",
@@ -863,7 +860,6 @@ const styles = stylex.create({
   cellNameBanned: {
     color: awbrnVars.textTertiary,
     textDecoration: "line-through",
-    textDecorationColor: awbrnVars.violet,
   },
   cellTag: {
     position: "absolute",

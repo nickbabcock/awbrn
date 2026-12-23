@@ -1,7 +1,7 @@
 import { HStack, Stack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
-import { PortraitSprite } from "#/components/CoStamp.tsx";
+import { PortraitSprite } from "#/components/CoFace.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
 import { ArmyFace, coName, formatFigure, type ArmyView } from "#/matches/components/Armies.tsx";
 import { otherLabel } from "#/matches/components/Flank.tsx";

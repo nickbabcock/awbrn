@@ -8,12 +8,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { rankedPoolCopy } from "#/matchmaking/ranked_display.ts";
-import {
-  FinishedPostmark,
-  RatingMove,
-  ReportSeat,
-  ResultTag,
-} from "#/matches/components/ReportParts.tsx";
+import { RatingMove, ReportSeat, Result } from "#/matches/components/ReportParts.tsx";
 import {
   formatSeatResultReason,
   opposingSeats,
@@ -23,10 +18,12 @@ import {
 } from "#/matches/match_history.ts";
 import type { MatchHistoryEntry } from "#/matches/schemas.ts";
 import { headingLooks } from "#/play/headings.ts";
+import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconNext } from "#/ui/icons.tsx";
+import { LocalDay } from "#/ui/LocalDay.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { rowLinkStyles } from "#/ui/rowLink.ts";
 import { Sheet, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
@@ -37,7 +34,7 @@ const INLINE_ROWS = 8;
 const INLINE_ROWS_PHONE = 4;
 
 /** The player's finished matches, newest first. */
-export function ProfileHistory({ isViewer, userId }: { isViewer: boolean; userId: string }) {
+export function ProfileHistory({ userId }: { userId: string }) {
   const headingId = useId();
   const history = useSuspenseInfiniteQuery(playerHistoryQueryOptions(userId));
   const [isExpanded, setIsExpanded] = useState(false);
@@ -68,7 +65,7 @@ export function ProfileHistory({ isViewer, userId }: { isViewer: boolean; userId
             key={entry.matchId}
             xstyle={!isExpanded && index >= INLINE_ROWS_PHONE && styles.phoneHidden}
           >
-            <HistoryRow entry={entry} isViewer={isViewer} />
+            <HistoryRow entry={entry} />
           </SheetRow>
         ))}
       </SheetRows>
@@ -98,7 +95,7 @@ export function ProfileHistory({ isViewer, userId }: { isViewer: boolean; userId
  * One finished match. The title is the row's one link, stretched over it;
  * each other player's name is a link of its own above it.
  */
-function HistoryRow({ entry, isViewer }: { entry: MatchHistoryEntry; isViewer: boolean }) {
+function HistoryRow({ entry }: { entry: MatchHistoryEntry }) {
   const ownSeats = entry.seats.filter((seat) => entry.playerSlotIndexes.includes(seat.slotIndex));
   const isHotseat = ownSeats.length > 1;
   const isRanked = entry.pool !== null;
@@ -116,7 +113,9 @@ function HistoryRow({ entry, isViewer }: { entry: MatchHistoryEntry; isViewer: b
 
   return (
     <VStack xstyle={[styles.row, rowLinkStyles.row]}>
-      <FinishedPostmark completedAt={entry.completedAt} xstyle={styles.postmark} />
+      <HStack as="span" xstyle={styles.thumb}>
+        <MatchThumb mapId={entry.mapId} revision={entry.mapRevision} size={64} />
+      </HStack>
       <HStack xstyle={styles.titleLine}>
         <Link
           params={{ matchId: entry.matchId }}
@@ -126,18 +125,16 @@ function HistoryRow({ entry, isViewer }: { entry: MatchHistoryEntry; isViewer: b
           {isRanked ? entry.mapName : entry.name}
         </Link>
         <HStack as="span" xstyle={styles.sub}>
-          <ResultTag
+          <Result
             isHotseat={isHotseat}
-            isViewer={isViewer}
             outcome={viewerOutcome(ownSeats)}
             placement={ownSeats[0]?.placement ?? null}
             seatCount={entry.seats.length}
           />
-          {meta ? (
-            <Text color="inherit" type="inherit" xstyle={styles.meta}>
-              {meta}
-            </Text>
-          ) : null}
+          <Text color="inherit" type="inherit" xstyle={styles.meta}>
+            {meta ? `${meta} · ` : null}
+            <LocalDay at={entry.completedAt} />
+          </Text>
         </HStack>
       </HStack>
       <ul aria-label="Seats" {...stylex.props(styles.seats)}>
@@ -164,9 +161,9 @@ const styles = stylex.create({
     display: "grid",
     gridTemplateColumns: "auto minmax(0, 1fr) auto auto",
     gridTemplateAreas: {
-      default: '"stamp title rate chev" "stamp seats rate chev"',
+      default: '"thumb title rate chev" "thumb seats rate chev"',
       [pageLayout.phoneMedia]:
-        '"stamp title rate chev" "stamp sub rate chev" "seats seats seats seats"',
+        '"thumb title rate chev" "thumb sub rate chev" "seats seats seats seats"',
     },
     alignItems: "center",
     columnGap: {
@@ -194,20 +191,9 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "none",
     },
   },
-  postmark: {
-    gridArea: "stamp",
-    alignSelf: {
-      default: "center",
-      [pageLayout.phoneMedia]: "start",
-    },
-    inlineSize: {
-      default: "56px",
-      [pageLayout.phoneMedia]: "48px",
-    },
-    blockSize: {
-      default: "56px",
-      [pageLayout.phoneMedia]: "48px",
-    },
+  thumb: {
+    gridArea: "thumb",
+    alignSelf: { default: "center", [pageLayout.phoneMedia]: "start" },
   },
   // On a phone the title and the result take a line each.
   titleLine: {

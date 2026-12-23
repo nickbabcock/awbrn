@@ -11,7 +11,6 @@ export const shellVars = stylex.defineVars({
   tabBarDisplay: "grid",
   topBarDisplay: "flex",
   footerDisplay: "flex",
-  newMatchDisplay: "contents",
   /**
    * Room the page leaves under its content for the fixed phone tab bar. The
    * home indicator's inset under it is AppShell's own padding on main.

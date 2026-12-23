@@ -19,8 +19,7 @@ import {
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CoPortrait } from "#/components/CoPortrait.tsx";
-import { loadCoPortraitCatalog, type CoPortraitCatalog } from "#/components/co_portraits.ts";
+import { CoFace } from "#/components/CoFace.tsx";
 import {
   terrainSpriteStyle,
   terrainTileStyle,
@@ -165,7 +164,6 @@ export function BattleCalculator({
 }: BattleCalculatorProps) {
   const [catalog, setCatalog] = useState<BattleCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [portraits] = useState<CoPortraitCatalog>(() => loadCoPortraitCatalog());
 
   const seats = useMemo(
     () => seatsFrom(roster, viewerSlotIndex ?? null),
@@ -288,7 +286,7 @@ export function BattleCalculator({
     [catalog, defenderFaction],
   );
   const terrains = useMemo(() => terrainOptionsFor(catalog), [catalog]);
-  const commanders = useMemo(() => commanderOptionsFor(catalog, portraits), [catalog, portraits]);
+  const commanders = useMemo(() => commanderOptionsFor(catalog), [catalog]);
 
   const kit: PanelKit = {
     isSheet: presentation === "sheet",
@@ -318,7 +316,6 @@ export function BattleCalculator({
     onDismiss,
     onRestoreFocus,
     onSwap: swapSeats,
-    portraits,
     report,
     terrains,
   };
@@ -510,13 +507,7 @@ function DuelColumn({ kit, role }: { kit: PanelKit; role: "Attacking" | "Defendi
         options={kit.commanders}
         shape="commander"
         triggerArt={
-          <CoPortrait
-            catalog={kit.portraits}
-            coKey={side.commander ?? "no-co"}
-            fallbackLabel={`${role} commander`}
-            hasFrame={false}
-            size={48}
-          />
+          <CoFace coKey={side.commander} factionCode={factionCode} isDecorative size="md" />
         }
         triggerLabel={side.commander === undefined ? "No CO" : undefined}
         value={side.commander ?? NO_COMMANDER}
@@ -573,7 +564,6 @@ interface PanelKit {
   /** Turn the engagement around: both armies change seats at once. */
   onSwap: () => void;
   missingFigures: string | null;
-  portraits: CoPortraitCatalog;
   report: BattleReportWire | null;
   terrains: SpritePickerOption[];
 }
@@ -1073,22 +1063,11 @@ function terrainOptionsFor(catalog: BattleCatalog | null): SpritePickerOption[] 
  * the commanders taken away, and offering it puts a cell that empties the
  * question in the middle of the twenty-nine that answer it.
  */
-function commanderOptionsFor(
-  catalog: BattleCatalog | null,
-  portraits: CoPortraitCatalog,
-): SpritePickerOption[] {
+function commanderOptionsFor(catalog: BattleCatalog | null): SpritePickerOption[] {
   return (catalog?.commanders ?? []).map((entry) => ({
     value: entry.commander,
     label: entry.name,
-    art: (
-      <CoPortrait
-        catalog={portraits}
-        coKey={entry.commander}
-        fallbackLabel={entry.name}
-        hasFrame={false}
-        size={64}
-      />
-    ),
+    art: <CoFace coKey={entry.commander} isDecorative size="md" />,
   }));
 }
 

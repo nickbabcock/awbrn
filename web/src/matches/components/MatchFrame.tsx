@@ -14,6 +14,7 @@ import { arrivalFocusProps } from "#/ui/arrivalFocus.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { Button } from "#/ui/Button.tsx";
 import { IconEye, IconFullScreen, IconRefresh } from "#/ui/icons.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { ShellMode } from "#/ui/ShellMode.tsx";
 import { SIDEWAYS_QUERY, UPRIGHT_PHONE_QUERY } from "#/ui/layout.ts";
@@ -183,7 +184,7 @@ export function FullscreenKey({
       onClick={isFullscreen ? onExit : onEnter}
       tooltip={isFullscreen ? "Exit full screen (Esc)" : "Full screen"}
       variant="secondary"
-      xstyle={[matchKeyStyles.outline, matchKeyStyles.square, matchKeyStyles.bare]}
+      xstyle={[quietKey.outline, matchKeyStyles.square, matchKeyStyles.bare]}
     />
   );
 }
@@ -352,7 +353,7 @@ export function InkIconKey({
         ref={ref}
         variant="secondary"
         xstyle={[
-          matchKeyStyles.outline,
+          quietKey.outline,
           matchKeyStyles.square,
           isPressed && matchKeyStyles.pressed,
           xstyle,

@@ -185,21 +185,21 @@ describe("sharedSeatReason", () => {
 });
 
 describe("formatReportResult", () => {
-  const result = { isHotseat: false, isViewer: false, placement: 1, seatCount: 2 };
+  const result = { isHotseat: false, placement: 1, seatCount: 2 };
 
-  it("speaks to the viewer on their own report and about the player elsewhere", () => {
-    expect(formatReportResult({ ...result, outcome: "win", isViewer: true }).label).toBe("You won");
+  it("says how the match came out", () => {
     expect(formatReportResult({ ...result, outcome: "win" })).toEqual({
       label: "Won",
-      tone: "win",
+      isWin: true,
     });
     expect(formatReportResult({ ...result, outcome: "draw" }).label).toBe("Draw");
+    expect(formatReportResult({ ...result, outcome: null }).label).toBe("No result");
   });
 
   it("gives a loss among more than two armies as the place finished", () => {
     expect(formatReportResult({ ...result, outcome: "loss", placement: 2, seatCount: 4 })).toEqual({
       label: "2nd",
-      tone: "place",
+      isWin: false,
     });
     expect(
       formatReportResult({ ...result, outcome: "loss", placement: 13, seatCount: 16 }).label,

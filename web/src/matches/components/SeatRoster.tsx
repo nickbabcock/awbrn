@@ -12,7 +12,7 @@ import * as stylex from "@stylexjs/stylex";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
-import { SeatStamp } from "#/play/Opponents.tsx";
+import { SeatFace } from "#/play/Opponents.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
@@ -102,9 +102,9 @@ export function SeatRoster({
             {slotIndex === hostSlot ? (
               <HStack as="span" xstyle={styles.who}>
                 {/* On a phone with team keys the crest key already shows the
-                    army, so the empty stamp gives its room to the move keys. */}
+                    army, so the empty face gives its room to the move keys. */}
                 <HStack as="span" xstyle={teams && styles.phoneHidden}>
-                  <SeatStamp
+                  <SeatFace
                     coId={null}
                     factionCode={factionCode}
                     isYours

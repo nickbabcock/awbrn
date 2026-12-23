@@ -1,5 +1,4 @@
 import { Stack } from "@astryxdesign/core/Stack";
-import { Icon } from "@astryxdesign/core/Icon";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ClientSession } from "#/auth/session.ts";
@@ -8,10 +7,9 @@ import { AccountMenu } from "#/layouts/AccountMenu.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { AwaitingCount } from "#/ui/CountBadge.tsx";
-import { IconPlus } from "#/ui/icons.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellVars } from "#/ui/shell.stylex.ts";
-import { SITE_SECTIONS, pageOffersNewMatch, sectionForPath } from "#/ui/site_sections.ts";
+import { sectionForPath, sectionsFor } from "#/ui/site_sections.ts";
 
 export function TopBar({
   awaiting,
@@ -22,54 +20,36 @@ export function TopBar({
   pathname: string;
   session: ClientSession | null;
 }) {
-  const sections = SITE_SECTIONS.filter((section) => session !== null || !section.requiresSession);
-  const current = sectionForPath(pathname);
+  const isSignedIn = session !== null;
+  const current = sectionForPath(pathname, isSignedIn);
   const signInSearch = useSignInSearch();
-  const isHome = pathname === "/";
-  const showsNewMatch = session !== null && !pageOffersNewMatch(pathname);
 
   return (
     <header {...stylex.props(styles.bar)}>
-      <Link
-        aria-current={isHome ? "page" : undefined}
-        aria-label="AWBRN home"
-        to="/"
-        {...stylex.props(styles.brand, isHome && styles.current, isHome && styles.brandCurrent)}
-      >
+      <Link aria-label="AWBRN home" to="/" {...stylex.props(styles.brand)}>
         AWBRN
       </Link>
       <nav aria-label="Main navigation" {...stylex.props(styles.nav)}>
-        {sections.map((section) => {
+        {sectionsFor(isSignedIn).map((section) => {
           const isCurrent = current?.id === section.id;
           return (
             <Link
               aria-current={isCurrent ? "page" : undefined}
               key={section.id}
               to={section.to}
-              {...stylex.props(styles.navItem, isCurrent && styles.current)}
+              {...stylex.props(
+                styles.navItem,
+                isCurrent && styles.current,
+                section.isMinor && styles.minor,
+              )}
             >
-              <Icon icon={section.icon} size="sm" xstyle={styles.navIcon} />
               {section.label}
-              {section.id === "mine" ? <AwaitingCount count={awaiting} /> : null}
+              {section.id === "play" ? <AwaitingCount count={awaiting} /> : null}
             </Link>
           );
         })}
       </nav>
       <Stack as="span" direction="horizontal" xstyle={styles.end}>
-        {showsNewMatch ? (
-          // The slot's display is a shell variable ("contents" or "none"),
-          // which `xstyle`'s typed display cannot take; the class can.
-          <Stack as="span" {...stylex.props(styles.newMatchSlot)}>
-            <RouterButton
-              icon={<Icon icon={IconPlus} size="sm" />}
-              label="New match"
-              size="sm"
-              to="/matches/new"
-              variant="ghost"
-              xstyle={styles.newMatch}
-            />
-          </Stack>
-        ) : null}
         {session ? (
           <AccountMenu session={session} />
         ) : pathname.startsWith("/auth") ? null : (
@@ -91,9 +71,8 @@ const styles = stylex.create({
     display: shellVars.topBarDisplay,
     alignItems: "center",
     gap: {
-      default: "28px",
-      [pageLayout.tabletMedia]: "20px",
-      [pageLayout.phoneMedia]: "12px",
+      default: "22px",
+      [pageLayout.belowRailMedia]: "12px",
     },
     inlineSize: "100%",
     blockSize: {
@@ -105,9 +84,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: pageLayout.gutterPhone,
     },
     backgroundColor: awbrnVars.ink900,
-    borderBlockEndColor: awbrnVars.ink950,
-    borderBlockEndStyle: "solid",
-    borderBlockEndWidth: "1px",
     color: awbrnVars.textOnInk,
   },
   brand: {
@@ -144,13 +120,13 @@ const styles = stylex.create({
     gap: "8px",
     paddingInline: "12px",
     color: {
-      default: awbrnVars.textOnInkSecondary,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.textOnInk },
-      ":active": awbrnVars.textOnInk,
+      default: awbrnVars.textOnInk,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.textOnInkStrong },
+      ":active": awbrnVars.textOnInkStrong,
     },
     textDecoration: "none",
-    fontSize: awbrnVars.text14_5,
-    fontWeight: 600,
+    fontSize: awbrnVars.text15,
+    fontWeight: 650,
     whiteSpace: "nowrap",
     transitionProperty: "color",
     transitionDuration: {
@@ -159,17 +135,13 @@ const styles = stylex.create({
     },
     transitionTimingFunction: awbrnVars.easeStep,
   },
-  // Signed in, the full bar needs about 830px. Below the rail width the
-  // section labels stand alone, so the bar fits from 721px, and on a notched
-  // phone held sideways inside its insets.
-  navIcon: {
-    display: {
-      default: null,
-      [pageLayout.belowRailMedia]: "none",
-    },
+  // The full bar needs about 900px signed in; home keeps these a press away.
+  minor: {
+    display: { default: "inline-flex", "@media (max-width: 940px)": "none" },
   },
   current: {
     color: awbrnVars.textOnInkStrong,
+    fontWeight: 850,
     "::after": {
       content: '""',
       position: "absolute",
@@ -179,25 +151,10 @@ const styles = stylex.create({
       backgroundColor: awbrnVars.textOnInkStrong,
     },
   },
-  brandCurrent: {
-    "::after": {
-      insetInline: 0,
-    },
-  },
   end: {
     display: "flex",
     alignItems: "center",
     gap: "12px",
     marginInlineStart: "auto",
-  },
-  newMatchSlot: {
-    display: {
-      default: shellVars.newMatchDisplay,
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  newMatch: {
-    borderColor: awbrnVars.ink600,
-    color: awbrnVars.textOnInkStrong,
   },
 });

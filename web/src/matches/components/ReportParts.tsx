@@ -1,70 +1,39 @@
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import {
-  colorVars,
-  radiusVars,
-  spacingVars,
-  textSizeVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, spacingVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
 import { formatReportResult } from "#/matches/match_history.ts";
 import type { MatchHistorySeat, MatchOutcome } from "#/matches/schemas.ts";
-import { SeatStamp } from "#/play/Opponents.tsx";
+import { SeatFace } from "#/play/Opponents.tsx";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Figure } from "#/ui/Figure.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark, usePostmarkDate } from "#/ui/Postmark.tsx";
 
 /*
  * The parts of a finished match's report, shared by My games' History and a
  * player's profile so the two lists say the same things the same way.
  */
 
-/** The day the match finished, as a postmark. */
-export function FinishedPostmark({
-  completedAt,
+/** How the match came out, in one large word: `Won`, `Lost`, `2nd`. */
+export function Result({
   xstyle,
+  ...props
 }: {
-  completedAt: string;
-  xstyle?: stylex.StyleXStyles;
-}) {
-  const completed = usePostmarkDate(completedAt);
-  return (
-    <Postmark
-      figure={completed.day}
-      label={`Finished ${completed.long}`}
-      ringText={String(completed.year)}
-      size={72}
-      word={completed.month}
-      xstyle={xstyle}
-    />
-  );
-}
-
-/** The result in words, on a tag: a win in green, a place outlined, the rest plain. */
-export function ResultTag(props: {
   isHotseat: boolean;
-  isViewer: boolean;
   outcome: MatchOutcome | null;
   placement: number | null;
   seatCount: number;
+  xstyle?: stylex.StyleXStyles;
 }) {
-  const { label, tone } = formatReportResult(props);
-  return (
-    <HStack
-      as="span"
-      xstyle={[styles.tag, tone === "win" && styles.tagWin, tone === "place" && styles.tagPlace]}
-    >
-      {label}
-    </HStack>
-  );
+  const { label, isWin } = formatReportResult(props);
+  return <b {...stylex.props(styles.result, isWin && styles.won, xstyle)}>{label}</b>;
 }
 
 /**
- * One seat: crest, stamp, name and why it ended there. A linked name opens
+ * One seat: crest, face, name and why it ended there. A linked name opens
  * the player's profile; a seat the server played is no one to visit.
  * `isStackedOnPhone` sets the reason under the name on a phone.
  */
@@ -84,7 +53,7 @@ export function ReportSeat({
   return (
     <li {...stylex.props(styles.seat)}>
       {faction ? <FactionLogo factionCode={faction.code} isLabelHidden size={14} /> : null}
-      <SeatStamp coId={seat.coId} factionCode={faction?.code ?? null} />
+      <SeatFace coId={seat.coId} factionCode={faction?.code ?? null} />
       <HStack as="span" xstyle={[styles.who, isStackedOnPhone && styles.whoStacked]}>
         {isLinked && seat.userId !== null ? (
           <PlayerLink userId={seat.userId}>{name}</PlayerLink>
@@ -140,27 +109,16 @@ export function RatingMove({
 }
 
 const styles = stylex.create({
-  tag: {
-    display: "inline-flex",
-    alignItems: "center",
-    flexShrink: 0,
-    blockSize: "22px",
-    paddingInline: spacingVars["--spacing-2"],
-    borderRadius: radiusVars["--radius-inner"],
-    backgroundColor: awbrnVars.paperWell,
+  result: {
     color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text12,
-    fontWeight: 650,
-    letterSpacing: "0.02em",
+    fontSize: "22px",
+    fontStretch: "125%",
+    fontWeight: 900,
+    letterSpacing: "-0.02em",
+    lineHeight: 1.1,
     whiteSpace: "nowrap",
   },
-  tagWin: {
-    backgroundColor: "var(--color-success-muted)",
-    color: awbrnVars.ok,
-  },
-  tagPlace: {
-    backgroundColor: "transparent",
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
+  won: {
     color: colorVars["--color-text-primary"],
   },
   seat: {

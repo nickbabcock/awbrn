@@ -8,7 +8,7 @@ import {
   spacingVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { PortraitSprite } from "#/components/CoStamp.tsx";
+import { PortraitSprite } from "#/components/CoFace.tsx";
 import { getCoPortrait } from "#/components/co_portraits.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { UiSprite } from "#/components/UiSprite.tsx";

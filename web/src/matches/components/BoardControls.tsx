@@ -21,6 +21,7 @@ import { Button } from "#/ui/Button.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconKeyboard, IconMinus, IconPlus, IconWholeMap } from "#/ui/icons.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 import { openKeysHelp } from "#/matches/components/KeysHelp.tsx";
 import { canZoomWay } from "#/matches/components/zoom_limits.ts";
 import type { BoardView, TileRect } from "#/wasm/awbrn_wasm.js";
@@ -388,7 +389,7 @@ export function WholeMapKey({
       onClick={() => whole.toggle()}
       variant="secondary"
       xstyle={[
-        matchKeyStyles.outline,
+        quietKey.outline,
         isWide ? styles.wideKey : matchKeyStyles.square,
         xstyle,
         whole.isWhole && matchKeyStyles.pressed,

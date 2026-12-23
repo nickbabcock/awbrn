@@ -5,25 +5,19 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import type { ReactNode } from "react";
 import { figureStyles } from "#/ui/Figure.tsx";
 
-export { mapPostage } from "#/maps/components/MapPlate.tsx";
+export { mapFacts } from "#/maps/components/MapPlate.tsx";
 
 /** A row's facts in mono (`2P · 22×18 · cookielamb3`, `Live 5m +2m · 1 / 2`). */
-export function Postage({
-  children,
-  xstyle,
-}: {
-  children: ReactNode;
-  xstyle?: stylex.StyleXStyles;
-}) {
+export function Facts({ children, xstyle }: { children: ReactNode; xstyle?: stylex.StyleXStyles }) {
   return (
-    <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.postage, xstyle]}>
+    <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.facts, xstyle]}>
       {children}
     </Text>
   );
 }
 
 const styles = stylex.create({
-  postage: {
+  facts: {
     display: "block",
     fontSize: awbrnVars.text11_5,
     fontWeight: 500,

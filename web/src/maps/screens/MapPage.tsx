@@ -11,13 +11,12 @@ import { useActor } from "#/auth/useActor.ts";
 import { MapCurationPanel, MapTagsKey } from "#/maps/components/MapCurationPanel.tsx";
 import { MapJudgmentRecord } from "#/maps/components/MapJudgmentRecord.tsx";
 import { MapPicture, wholeScaleWidth } from "#/maps/components/MapPicture.tsx";
-import { mapPostage } from "#/maps/components/MapPlate.tsx";
+import { mapFacts } from "#/maps/components/MapPlate.tsx";
 import { mapEditGrant } from "#/maps/map_authz.ts";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
 import { mapQueryOptions } from "#/maps/maps.queries.ts";
 import { MAP_TAG_LABELS, type MapCatalogEntry } from "#/maps/schemas.ts";
-import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
 import { Button } from "#/ui/Button.tsx";
@@ -28,7 +27,6 @@ import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { visibility } from "#/ui/visibility.stylex.ts";
 
-const BOARD_INSET = 22;
 const COLUMN_GAP = 32;
 /** The rail's own width, and the narrowest it gives way to for a 2x board. */
 const RAIL_WIDTH = 460;
@@ -78,9 +76,9 @@ export function MapPage({ mapId }: { mapId: string }) {
                   color="inherit"
                   display="block"
                   type="inherit"
-                  xstyle={[figureStyles.figure, styles.postage]}
+                  xstyle={[figureStyles.figure, styles.facts]}
                 >
-                  {postage(map)}
+                  {facts(map)}
                 </Text>
                 <Stack direction="horizontal" wrap="wrap" xstyle={styles.tags}>
                   {map.tags.map((tag) => (
@@ -148,8 +146,8 @@ export function MapPage({ mapId }: { mapId: string }) {
 }
 
 /** Once a map has been edited, the line names the revision its rank names. */
-function postage(map: MapCatalogEntry): string {
-  const parts = [mapPostage(map)];
+function facts(map: MapCatalogEntry): string {
+  const parts = [mapFacts(map)];
   if (map.origin) parts.push(`AWBW ${map.origin.sourceMapId}`);
   if (map.revision > 1) parts.push(`Rev ${map.revision}`);
   return parts.join(" · ");
@@ -157,13 +155,11 @@ function postage(map: MapCatalogEntry): string {
 
 /**
  * The board's width, as CSS, in a space `space` wide: the map at the largest
- * whole scale up to 2x that fits, plus the ink around it. The table hugs its
- * map; it never pads a small map with spare ink.
+ * whole scale up to 2x that fits.
  */
 function boardWidth(map: MapCatalogEntry, space: string): string {
   const picture = mapScreenshotSize("full", map.width, map.height);
-  const room = `${space} - ${2 * BOARD_INSET}px`;
-  return `calc(${wholeScaleWidth(room, picture.width, 2)} + ${2 * BOARD_INSET}px)`;
+  return wholeScaleWidth(space, picture.width, 2);
 }
 
 /**
@@ -268,7 +264,7 @@ const styles = stylex.create({
   medal: {
     marginInlineStart: "auto",
   },
-  postage: {
+  facts: {
     margin: 0,
     color: colorVars["--color-text-secondary"],
     fontSize: typeScaleVars["--text-supporting-size"],
@@ -313,21 +309,6 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "stretch",
     },
     minInlineSize: 0,
-    backgroundColor: awbrnVars.ink950,
-    borderRadius: {
-      default: "10px",
-      [pageLayout.phoneMedia]: 0,
-    },
-    // The full picture carries the overhang row above the first tile row, so
-    // the table needs no padding of its own above it.
-    paddingBlock: {
-      default: "0 20px",
-      [pageLayout.phoneMedia]: "0 16px",
-    },
-    paddingInline: {
-      default: `${BOARD_INSET}px`,
-      [pageLayout.phoneMedia]: 0,
-    },
     marginInline: {
       default: 0,
       [pageLayout.phoneMedia]: `calc(${pageLayout.gutterPhone} * -1)`,
@@ -346,6 +327,5 @@ const styles = stylex.create({
   },
   boardPicture: {
     inlineSize: "100%",
-    filter: "drop-shadow(0 20px 36px rgba(0, 0, 0, 0.6))",
   },
 });

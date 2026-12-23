@@ -11,7 +11,7 @@ export function SiteFooter() {
       <Text color="secondary" type="inherit">
         AWBRN is independent and not affiliated with AWBW, Nintendo or Intelligent Systems.
       </Text>
-      <RouterTextLink hasUnderline to="/about">
+      <RouterTextLink hasUnderline to="/about" xstyle={styles.about}>
         About
       </RouterTextLink>
     </footer>
@@ -19,6 +19,11 @@ export function SiteFooter() {
 }
 
 const styles = stylex.create({
+  about: {
+    display: "inline-flex",
+    alignItems: "center",
+    minBlockSize: { default: null, [pageLayout.phoneMedia]: "44px" },
+  },
   footer: {
     display: shellVars.footerDisplay,
     flexDirection: {

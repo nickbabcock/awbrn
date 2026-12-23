@@ -4,12 +4,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import {
-  FinishedPostmark,
-  RatingMove,
-  ReportSeat,
-  ResultTag,
-} from "#/matches/components/ReportParts.tsx";
+import { RatingMove, ReportSeat, Result } from "#/matches/components/ReportParts.tsx";
 import {
   formatSeatResultReason,
   opposingSeats,
@@ -20,11 +15,13 @@ import {
 import { myCompletedMatchesQueryOptions } from "#/matches/matches.queries.ts";
 import { matchReplayDownloadPath } from "#/matches/replay_archive.ts";
 import type { MatchHistoryEntry } from "#/matches/schemas.ts";
+import { MatchThumb } from "#/play/MatchThumb.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconDownload } from "#/ui/icons.tsx";
+import { LocalDay } from "#/ui/LocalDay.tsx";
 import { Page, PageHeader } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
@@ -84,12 +81,12 @@ function Report({ entry }: { entry: MatchHistoryEntry }) {
   const opponents = opposingSeats(entry.seats, entry.playerSlotIndexes);
   const isHotseat = viewerSeats.length > 1;
   const isRanked = entry.pool !== null;
-  const title = isRanked ? `Ranked · ${entry.mapName}` : entry.name;
+  const title = isRanked ? `Ranked, ${entry.mapName}` : entry.name;
 
   const shared = sharedSeatReason(entry.seats);
 
   // A ranked match is titled by its map, and a match named for its map says
-  // it once. The result is the tag and each seat says why it ended, so the
+  // it once. The result leads and each seat says why it ended, so the
   // line under the title is the map and a reason every seat shares.
   const meta =
     [
@@ -101,25 +98,25 @@ function Report({ entry }: { entry: MatchHistoryEntry }) {
 
   return (
     <VStack xstyle={styles.report}>
-      <FinishedPostmark completedAt={entry.completedAt} xstyle={styles.postmark} />
+      <HStack as="span" xstyle={styles.thumb}>
+        <MatchThumb mapId={entry.mapId} phoneSize={64} revision={entry.mapRevision} />
+      </HStack>
       <VStack xstyle={styles.main}>
         <HStack xstyle={styles.titleLine}>
-          <Text color="inherit" type="inherit" xstyle={styles.title}>
-            {title}
-          </Text>
-          <ResultTag
+          <Result
             isHotseat={isHotseat}
-            isViewer
             outcome={viewerOutcome(viewerSeats)}
             placement={viewerSeats[0]?.placement ?? null}
             seatCount={entry.seats.length}
           />
-        </HStack>
-        {meta !== null ? (
-          <Text as="div" color="inherit" display="block" type="inherit" xstyle={styles.meta}>
-            {meta}
+          <Text color="inherit" type="inherit" xstyle={styles.title}>
+            {title}
           </Text>
-        ) : null}
+        </HStack>
+        <Text as="div" color="inherit" display="block" type="inherit" xstyle={styles.meta}>
+          {meta ? `${meta} · ` : null}
+          <LocalDay at={entry.completedAt} />
+        </Text>
         <ul aria-label="Seats" {...stylex.props(styles.seats)}>
           {[...viewerSeats, ...opponents].map((seat) => (
             <ReportSeat
@@ -169,10 +166,10 @@ const styles = stylex.create({
       default: "auto minmax(0, 1fr) auto",
       [pageLayout.phoneMedia]: "auto minmax(0, 1fr)",
     },
-    // On a phone the seats run under the postmark too, as on a player's profile.
+    // On a phone the seats run under the map too, as on a player's profile.
     gridTemplateAreas: {
       default: null,
-      [pageLayout.phoneMedia]: '"stamp title" "stamp meta" "seats seats" "end end"',
+      [pageLayout.phoneMedia]: '"thumb title" "thumb meta" "seats seats" "end end"',
     },
     alignItems: "center",
     columnGap: {
@@ -192,19 +189,8 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "16px",
     },
   },
-  postmark: {
-    gridArea: {
-      default: null,
-      [pageLayout.phoneMedia]: "stamp",
-    },
-    inlineSize: {
-      default: "72px",
-      [pageLayout.phoneMedia]: "56px",
-    },
-    blockSize: {
-      default: "72px",
-      [pageLayout.phoneMedia]: "56px",
-    },
+  thumb: {
+    gridArea: { default: null, [pageLayout.phoneMedia]: "thumb" },
   },
   main: {
     display: {
@@ -220,9 +206,9 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "title",
     },
     display: "flex",
-    alignItems: "center",
+    alignItems: "baseline",
     flexWrap: "wrap",
-    gap: "8px",
+    columnGap: "12px",
   },
   title: {
     fontSize: awbrnVars.text16,

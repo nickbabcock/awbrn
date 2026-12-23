@@ -5,10 +5,10 @@ import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex"
 import * as stylex from "@stylexjs/stylex";
 import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { scriptFocusOptions } from "#/canvas_courier/input_modality.ts";
-import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
 import { matchLayout } from "#/matches/components/matchLayout.stylex.ts";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
 import { useQuietTip } from "#/components/tip_quiet.ts";
+import { quietKey } from "#/ui/quietKey.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
@@ -230,7 +230,7 @@ const StepKey = memo(function StepKey({
         variant="secondary"
         xstyle={[
           size === "foot" ? styles.footKey : styles.dockKey,
-          size === "flank" && [matchKeyStyles.outline, styles.flankKey],
+          size === "flank" && [quietKey.outline, styles.flankKey],
           isLit && styles.litKey,
         ]}
       />
@@ -341,7 +341,7 @@ function LiveKey({
         xstyle={[
           styles.footKey,
           styles.liveKey,
-          isInFlank && matchKeyStyles.outline,
+          isInFlank && quietKey.outline,
           isInFlank && styles.liveKeyFlank,
           // Beside the board it is what says the moment is not the present.
           (isYourTurn || isInFlank) && styles.litKey,

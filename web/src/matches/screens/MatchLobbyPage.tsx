@@ -14,6 +14,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
+import { getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
@@ -41,12 +42,13 @@ import type { MatchMutationRequest, MatchParticipantSnapshot } from "#/matches/s
 import { projectSeatChanges } from "#/matches/seat_changes.ts";
 import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { ClosedPairing } from "#/matchmaking/screens/RankedPendingPage.tsx";
+import { Others } from "#/play/Bout.tsx";
 import { CoBrief } from "#/play/CoBrief.tsx";
 import { headingLooks } from "#/play/headings.ts";
 import { useOpeningCo } from "#/play/opening_co.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
-import { SeatStamp } from "#/play/Opponents.tsx";
-import { BattlefieldPeek, BattlefieldPicture, Fact, setupStyles } from "#/play/setup.tsx";
+import { SeatFace } from "#/play/Opponents.tsx";
+import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { clockTerms } from "#/play/terms.ts";
 import { TierPicker } from "#/play/TierPicker.tsx";
@@ -54,7 +56,7 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
 import { BackLink } from "#/ui/BackKey.tsx";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { IconCheck, IconLink } from "#/ui/icons.tsx";
@@ -90,14 +92,7 @@ export function MatchLobbyPage({
 function ClosedLobby({ name }: { name: string }) {
   return (
     <Page>
-      <header>
-        <BackLink label="Play" to="/matches" />
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {name}
-          </Heading>
-        </HStack>
-      </header>
+      <Heading level={1}>{name}</Heading>
       <ProblemBanner
         action={<RouterButton label="Play" size="sm" to="/matches" />}
         status="warning"
@@ -112,7 +107,6 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const session = useAppSession();
   const actor = useActor();
   const signInSearch = useSignInSearch();
-  const briefId = useId();
   const seatsId = useId();
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -246,9 +240,9 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   const [banEdit, setBanEdit] = useState<{ opened: BanDraft; draft: BanDraft } | null>(null);
 
   // A seat opens on a commander (the player's last, else Andy), so the
-  // briefing leads with a stamp and Ready is the red key from the first look,
+  // briefing leads with a face and Ready is the filled key from the first look,
   // as in a ranked pairing. It is only shown until the player acts: Ready
-  // saves it first, and a tap on another stamp replaces it.
+  // saves it first, and a tap on another face replaces it.
   const needsOpeningCo =
     seat !== null && seat.coId === null && !seat.ready && confirmedMatch.phase === "lobby";
   const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
@@ -300,7 +294,7 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
   /**
    * Save the host's ban edits as the editor closes: one write per changed
    * seat, so a CPU picks again at most once and nobody watches a list change
-   * stamp by stamp.
+   * face by face.
    */
   async function saveSeatBans(opened: BanDraft, draft: BanDraft): Promise<void> {
     if (pendingAction !== null || !isLobby) return;
@@ -492,434 +486,426 @@ function LobbyRoom({ matchId, joinSlug }: { matchId: string; joinSlug: string | 
     />
   );
 
-  return (
-    <Page>
-      <header>
-        <BackLink label="Play" to="/matches" />
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {match.name}
-          </Heading>
-          {!isLobby ? null : isHost ? (
-            <Button
-              isDisabled={isLeaveLocked}
-              isLoading={pendingAction === "close"}
-              label="Close lobby"
-              onClick={() => setIsCloseOpen(true)}
-            />
-          ) : actor?.can({ match: ["void"] }) ? (
-            <CloseLobbyKey matchId={matchId} />
-          ) : null}
-        </HStack>
-      </header>
+  // Without a seat, the viewer looks over the host's shoulder.
+  const nearSlot = seat?.slotIndex ?? match.participants[0]?.slotIndex ?? 0;
+  const farSlot = (nearSlot + 1) % match.maxPlayers;
+  const armyAt = (slotIndex: number) => ({
+    coKey: getCoById(participantsBySlot.get(slotIndex)?.coId ?? null)?.key ?? null,
+    factionCode: factionCodeFor(slotIndex),
+  });
 
-      {/* A failed action is urgent, so it is an alert, spoken once. */}
-      {actionError ? <ProblemBanner title={actionError} /> : null}
-      {/* These arrive without the viewer acting, now that the record is
+  return (
+    <VStack gap={0}>
+      <SetupStage
+        back={
+          <>
+            <BackLink label="Lobbies" to="/matches" />
+            {!isLobby ? null : isHost ? (
+              <Button
+                isDisabled={isLeaveLocked}
+                isLoading={pendingAction === "close"}
+                label="Close lobby"
+                onClick={() => setIsCloseOpen(true)}
+              />
+            ) : actor?.can({ match: ["void"] }) ? (
+              <CloseLobbyKey matchId={matchId} />
+            ) : null}
+          </>
+        }
+        far={{
+          ...armyAt(farSlot),
+          name: participantsBySlot.get(farSlot)?.userName ?? "Open seat",
+          under: (
+            <Others
+              armies={slots
+                .filter((slotIndex) => slotIndex !== nearSlot && slotIndex !== farSlot)
+                .map(armyAt)}
+            />
+          ),
+        }}
+        keys={
+          seat && isLobby ? (
+            <>
+              {leaveKey(false)}
+              {readyKey(false)}
+            </>
+          ) : isLobby ? (
+            claimKey(false)
+          ) : null
+        }
+        line={
+          seat && currentUserId ? (
+            // It changes without the viewer acting, so it is announced.
+            <output>{lobbyStatus(match, currentUserId)}</output>
+          ) : openSlots.length === 0 ? (
+            "Every seat is taken"
+          ) : null
+        }
+        mapId={match.mapId}
+        near={
+          seat
+            ? {
+                coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
+                factionCode: faction?.code ?? null,
+              }
+            : armyAt(nearSlot)
+        }
+        over={
+          <>
+            {mapName !== match.name ? <span>{mapName}</span> : null}
+            {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
+            {seat ? (
+              <span>
+                {seat.slotIndex === 0 ? "Moves first" : `Moves ${ordinal(seat.slotIndex + 1)}`}
+              </span>
+            ) : null}
+            {terms}
+            {match.settings.hotseatEnabled ? <span>Hotseat</span> : null}
+          </>
+        }
+        revision={match.mapRevision}
+        title={match.name}
+      />
+      <Page>
+        {/* A failed action is urgent, so it is an alert, spoken once. */}
+        {actionError ? <ProblemBanner title={actionError} /> : null}
+        {/* These arrive without the viewer acting, now that the record is
           polled, so they are announced rather than only drawn. */}
-      <output {...stylex.props(styles.output)}>
-        {seatError ? (
+        <output {...stylex.props(styles.output)}>
+          {seatError ? (
+            <ProblemBanner
+              action={
+                <Button
+                  isDisabled={seatChanges.isSaving || !isLobby}
+                  label="Retry"
+                  onClick={() => seatChanges.changes.retry()}
+                  size="sm"
+                />
+              }
+              title="Your choice was not saved"
+            />
+          ) : null}
+          {match.phase === "starting" ? (
+            <ProblemBanner status="info" title="Everyone is ready. The match is starting" />
+          ) : null}
+          {match.phase === "active" ? (
+            <ProblemBanner
+              action={
+                <RouterButton
+                  label="Open"
+                  params={{ matchId }}
+                  search={joinSlug ? { join: joinSlug } : {}}
+                  size="sm"
+                  to="/matches/$matchId"
+                />
+              }
+              status="info"
+              title="The match has started"
+            />
+          ) : null}
+        </output>
+        {mapQuery.isError || mapEntryQuery.isError ? (
           <ProblemBanner
             action={
               <Button
-                isDisabled={seatChanges.isSaving || !isLobby}
+                clickAction={() => {
+                  void mapQuery.refetch();
+                  void mapEntryQuery.refetch();
+                }}
+                isLoading={mapQuery.isFetching || mapEntryQuery.isFetching}
                 label="Retry"
-                onClick={() => seatChanges.changes.retry()}
                 size="sm"
               />
             }
-            title="Your choice was not saved"
+            status="warning"
+            title="The map could not be read"
           />
         ) : null}
-        {match.phase === "starting" ? (
-          <ProblemBanner status="info" title="Everyone is ready. The match is starting" />
-        ) : null}
-        {match.phase === "active" ? (
-          <ProblemBanner
-            action={
-              <RouterButton
-                label="Open"
-                params={{ matchId }}
-                search={joinSlug ? { join: joinSlug } : {}}
-                size="sm"
-                to="/matches/$matchId"
-              />
-            }
-            status="info"
-            title="The match has started"
-          />
-        ) : null}
-      </output>
-      {mapQuery.isError || mapEntryQuery.isError ? (
-        <ProblemBanner
-          action={
-            <Button
-              clickAction={() => {
-                void mapQuery.refetch();
-                void mapEntryQuery.refetch();
-              }}
-              isLoading={mapQuery.isFetching || mapEntryQuery.isFetching}
-              label="Retry"
-              size="sm"
-            />
-          }
-          status="warning"
-          title="The map could not be read"
-        />
-      ) : null}
 
-      <VStack xstyle={setupStyles.grid}>
-        <VStack xstyle={setupStyles.side}>
-          <VStack xstyle={setupStyles.first}>
-            <Sheet
-              aria-labelledby={seat ? briefId : undefined}
-              aria-label={seat ? undefined : "Battlefield"}
-            >
-              <BattlefieldPeek
-                facts={
-                  <>
-                    {mapName !== match.name ? <Fact isStrong>{mapName}</Fact> : null}
-                    {seat && faction ? (
-                      <Fact isStrong>
-                        <FactionLogo factionCode={faction.code} isLabelHidden size={14} />
-                        {faction.displayName}
-                        {viewerTeam !== null ? (
-                          <TeamTag isMine size={18} team={viewerTeam} />
+        <VStack xstyle={setupStyles.grid}>
+          <VStack xstyle={setupStyles.side}>
+            {/* On a phone the seats come before the pick: who is here, the link
+              that brings a friend, and the bans and sides a pick answers to. */}
+            <VStack xstyle={styles.seats}>
+              <Sheet aria-labelledby={seatsId}>
+                <SheetHead>
+                  <HStack xstyle={styles.seatsTitle}>
+                    <Heading id={seatsId} level={2} xstyle={headingLooks.title}>
+                      Seats
+                    </Heading>
+                    {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
+                  </HStack>
+                  <Text
+                    color="inherit"
+                    type="inherit"
+                    xstyle={[figureStyles.figure, styles.seatCount]}
+                  >
+                    {match.participants.length} / {match.maxPlayers}
+                  </Text>
+                </SheetHead>
+                <SheetRows>
+                  {slots.map((slotIndex) => {
+                    const participant = participantsBySlot.get(slotIndex) ?? null;
+                    const isMine = ownedSlots.includes(slotIndex);
+                    return (
+                      <SheetRow key={slotIndex}>
+                        <SeatLine
+                          canClaim={canClaim && !isLocked}
+                          factionCode={factionCodeFor(slotIndex)}
+                          isActive={isMine && ownedSlots.length > 1 && seatSlot === slotIndex}
+                          isMine={isMine}
+                          onChoose={
+                            isMine && ownedSlots.length > 1
+                              ? () => setActiveSlot(slotIndex)
+                              : undefined
+                          }
+                          onClaim={() => claim(slotIndex)}
+                          onFactionChange={
+                            isMine &&
+                            pendingAction === null &&
+                            isLobby &&
+                            participant?.ready === false
+                              ? (factionId) =>
+                                  submitAction(
+                                    { action: "updateParticipant", slotIndex, factionId, joinSlug },
+                                    "faction",
+                                  )
+                              : undefined
+                          }
+                          participant={
+                            participant && seat?.slotIndex === slotIndex
+                              ? { ...participant, coId: shownCoId }
+                              : participant
+                          }
+                          slotIndex={slotIndex}
+                          team={
+                            !isTeamMatch ? null : isHost ? (
+                              <TeamKey
+                                factionCodes={slots.map(factionCodeFor)}
+                                isDisabled={isLocked}
+                                onChange={(team) =>
+                                  void submitAction({ action: "setTeam", slotIndex, team }, "team")
+                                }
+                                slotIndex={slotIndex}
+                                teams={teams}
+                                viewerTeam={viewerTeam}
+                              />
+                            ) : (
+                              <TeamTag
+                                isMine={teams[slotIndex] === viewerTeam}
+                                team={teams[slotIndex]!}
+                              />
+                            )
+                          }
+                        />
+                      </SheetRow>
+                    );
+                  })}
+                </SheetRows>
+                {hasUnitRules ? (
+                  <VStack xstyle={styles.bans}>
+                    {!areBansAlike ? (
+                      <VStack aria-label="Banned" role="group" xstyle={styles.bansGroup}>
+                        {bansHead}
+                        {seatLines}
+                        {unitBans.length > 0 ? (
+                          <RuleWell>
+                            <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
+                          </RuleWell>
                         ) : null}
-                      </Fact>
+                      </VStack>
+                    ) : canEditBans || unitBans.length > 0 ? (
+                      <RuleWell label="Banned">
+                        {canEditBans ? (
+                          <CoRow coIds={[...seatBans(match.settings, 0)]} edit={banEditKey} />
+                        ) : null}
+                        {unitBans.length > 0 ? (
+                          <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
+                        ) : null}
+                      </RuleWell>
                     ) : null}
-                    {seat ? (
-                      <Fact>
-                        {seat.slotIndex === 0
-                          ? "Moves first"
-                          : `Moves ${ordinal(seat.slotIndex + 1)}`}
-                      </Fact>
+                    {labUnits.length > 0 ? (
+                      <RuleWell label="Lab units">
+                        <UnitRow
+                          factionCode={unitFactionCode}
+                          isLab
+                          kinds={labUnits}
+                          noteWhenClosed
+                        />
+                      </RuleWell>
                     ) : null}
-                    <Fact>{terms}</Fact>
-                    {match.settings.hotseatEnabled ? <Fact>Hotseat</Fact> : null}
-                  </>
-                }
+                  </VStack>
+                ) : canEditBans || !areBansAlike ? (
+                  <VStack aria-label="Banned" role="group" xstyle={styles.bans}>
+                    {bansHead}
+                    {seatLines}
+                  </VStack>
+                ) : null}
+                {shareUrl ? (
+                  <SheetFoot>
+                    <HStack as="span" xstyle={styles.share}>
+                      <Icon icon={IconLink} size="sm" xstyle={styles.shareIcon} />
+                      <Text
+                        color="inherit"
+                        type="inherit"
+                        xstyle={[figureStyles.figure, styles.shareUrl]}
+                      >
+                        {shareUrl}
+                      </Text>
+                    </HStack>
+                    <CopyLinkKey url={shareUrl} />
+                  </SheetFoot>
+                ) : null}
+              </Sheet>
+            </VStack>
+
+            <VStack xstyle={setupStyles.after}>
+              <BattlefieldPicture
                 mapId={match.mapId}
-                mapName={mapName}
                 marked={markedLabs}
                 revision={match.mapRevision}
               />
-              {seat ? (
-                <>
-                  <SheetBody xstyle={setupStyles.pickerBody}>
-                    <CoBrief
-                      coId={previewCoId ?? shownCoId}
-                      factionCode={faction?.code ?? null}
-                      headingId={briefId}
-                    />
-                  </SheetBody>
-                  {isLobby ? (
-                    <VStack xstyle={setupStyles.phoneHidden}>
-                      <SheetFoot>
-                        {leaveKey(false)}
-                        {readyKey(false)}
-                      </SheetFoot>
-                    </VStack>
-                  ) : null}
-                </>
-              ) : (
-                <SheetBody xstyle={setupStyles.pickerBody}>
-                  {claimKey(false) ? (
-                    <VStack hAlign="start" xstyle={setupStyles.phoneHidden}>
-                      {claimKey(false)}
-                    </VStack>
-                  ) : openSlots.length === 0 ? (
-                    <Text color="secondary">Every seat is taken</Text>
-                  ) : null}
-                </SheetBody>
-              )}
-            </Sheet>
+            </VStack>
           </VStack>
 
-          {/* On a phone the seats come before the pick: who is here, the link
-              that brings a friend, and the bans and sides a pick answers to. */}
-          <VStack xstyle={styles.seats}>
-            <Sheet aria-labelledby={seatsId}>
-              <SheetHead>
-                <HStack xstyle={styles.seatsTitle}>
-                  <Heading id={seatsId} level={2} xstyle={headingLooks.title}>
-                    Seats
-                  </Heading>
-                  {isTeamMatch ? <TeamShape teams={teams} xstyle={styles.shape} /> : null}
-                </HStack>
-                <Text
-                  color="inherit"
-                  type="inherit"
-                  xstyle={[figureStyles.figure, styles.seatCount]}
-                >
-                  {match.participants.length} / {match.maxPlayers}
-                </Text>
-              </SheetHead>
-              <SheetRows>
-                {slots.map((slotIndex) => {
-                  const participant = participantsBySlot.get(slotIndex) ?? null;
-                  const isMine = ownedSlots.includes(slotIndex);
-                  return (
-                    <SheetRow key={slotIndex}>
-                      <SeatLine
-                        canClaim={canClaim && !isLocked}
-                        factionCode={factionCodeFor(slotIndex)}
-                        isActive={isMine && ownedSlots.length > 1 && seatSlot === slotIndex}
-                        isMine={isMine}
-                        onChoose={
-                          isMine && ownedSlots.length > 1
-                            ? () => setActiveSlot(slotIndex)
-                            : undefined
-                        }
-                        onClaim={() => claim(slotIndex)}
-                        onFactionChange={
-                          isMine &&
-                          pendingAction === null &&
-                          isLobby &&
-                          participant?.ready === false
-                            ? (factionId) =>
-                                submitAction(
-                                  { action: "updateParticipant", slotIndex, factionId, joinSlug },
-                                  "faction",
-                                )
-                            : undefined
-                        }
-                        participant={
-                          participant && seat?.slotIndex === slotIndex
-                            ? { ...participant, coId: shownCoId }
-                            : participant
-                        }
-                        slotIndex={slotIndex}
-                        team={
-                          !isTeamMatch ? null : isHost ? (
-                            <TeamKey
-                              factionCodes={slots.map(factionCodeFor)}
-                              isDisabled={isLocked}
-                              onChange={(team) =>
-                                void submitAction({ action: "setTeam", slotIndex, team }, "team")
-                              }
-                              slotIndex={slotIndex}
-                              teams={teams}
-                              viewerTeam={viewerTeam}
-                            />
-                          ) : (
-                            <TeamTag
-                              isMine={teams[slotIndex] === viewerTeam}
-                              team={teams[slotIndex]!}
-                            />
-                          )
-                        }
-                      />
-                    </SheetRow>
-                  );
-                })}
-              </SheetRows>
-              {hasUnitRules ? (
-                <VStack xstyle={styles.bans}>
-                  {!areBansAlike ? (
-                    <VStack aria-label="Banned" role="group" xstyle={styles.bansGroup}>
-                      {bansHead}
-                      {seatLines}
-                      {unitBans.length > 0 ? (
-                        <RuleWell>
-                          <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
-                        </RuleWell>
-                      ) : null}
-                    </VStack>
-                  ) : canEditBans || unitBans.length > 0 ? (
-                    <RuleWell label="Banned">
-                      {canEditBans ? (
-                        <CoRow coIds={[...seatBans(match.settings, 0)]} edit={banEditKey} />
-                      ) : null}
-                      {unitBans.length > 0 ? (
-                        <UnitRow factionCode={unitFactionCode} kinds={unitBans} label="Units" />
-                      ) : null}
-                    </RuleWell>
-                  ) : null}
-                  {labUnits.length > 0 ? (
-                    <RuleWell label="Lab units">
-                      <UnitRow
-                        factionCode={unitFactionCode}
-                        isLab
-                        kinds={labUnits}
-                        noteWhenClosed
-                      />
-                    </RuleWell>
-                  ) : null}
-                </VStack>
-              ) : canEditBans || !areBansAlike ? (
-                <VStack aria-label="Banned" role="group" xstyle={styles.bans}>
-                  {bansHead}
-                  {seatLines}
-                </VStack>
-              ) : null}
-              {shareUrl ? (
-                <SheetFoot>
-                  <HStack as="span" xstyle={styles.share}>
-                    <Icon icon={IconLink} size="sm" xstyle={styles.shareIcon} />
-                    <Text
-                      color="inherit"
-                      type="inherit"
-                      xstyle={[figureStyles.figure, styles.shareUrl]}
-                    >
-                      {shareUrl}
-                    </Text>
-                  </HStack>
-                  <CopyLinkKey url={shareUrl} />
-                </SheetFoot>
-              ) : null}
-            </Sheet>
-          </VStack>
-
-          <VStack xstyle={[setupStyles.after, setupStyles.phoneHidden]}>
-            <Sheet aria-label="Battlefield">
+          <VStack xstyle={setupStyles.picker}>
+            <Sheet aria-label="Commander">
               <SheetBody xstyle={setupStyles.pickerBody}>
-                <BattlefieldPicture
-                  mapId={match.mapId}
-                  marked={markedLabs}
-                  revision={match.mapRevision}
+                {seat ? <CoBrief coId={previewCoId ?? shownCoId} /> : null}
+                <TierPicker
+                  bannedCoIds={bannedCoIds}
+                  chosenCoId={shownCoId}
+                  factionCode={faction?.code ?? null}
+                  isDisabled={
+                    seat === null || seat.ready || pendingAction !== null || !isLobby || isCoSaving
+                  }
+                  mode="pick"
+                  onPick={(coId) => {
+                    if (seat) {
+                      void submitAction(
+                        { action: "updateParticipant", slotIndex: seat.slotIndex, coId, joinSlug },
+                        "co",
+                      );
+                    }
+                  }}
+                  onPreview={seat ? setPreviewCoId : undefined}
+                  tierList={tierList}
                 />
               </SheetBody>
             </Sheet>
           </VStack>
         </VStack>
 
-        <VStack xstyle={setupStyles.picker}>
-          <Sheet aria-label="Commander">
-            <SheetBody xstyle={setupStyles.pickerBody}>
-              <TierPicker
-                bannedCoIds={bannedCoIds}
-                chosenCoId={shownCoId}
-                factionCode={faction?.code ?? null}
-                isDisabled={
-                  seat === null || seat.ready || pendingAction !== null || !isLobby || isCoSaving
-                }
-                mode="pick"
-                onPick={(coId) => {
-                  if (seat) {
-                    void submitAction(
-                      { action: "updateParticipant", slotIndex: seat.slotIndex, coId, joinSlug },
-                      "co",
-                    );
-                  }
-                }}
-                onPreview={seat ? setPreviewCoId : undefined}
-                tierList={tierList}
-              />
-            </SheetBody>
-          </Sheet>
-        </VStack>
-      </VStack>
-
-      {seat && isLobby ? (
-        <TaskDock
-          keys={
-            <>
-              {leaveKey(true)}
-              {readyKey(true)}
-            </>
-          }
-          label="Your seat"
-          line={
-            <>
-              <SeatStamp coId={shownCoId} factionCode={faction?.code ?? null} />
-              <VStack as="span" xstyle={styles.dockText}>
-                {faction ? (
-                  <HStack as="span" xstyle={styles.dockArmy}>
-                    <b>{faction.displayName}</b>
-                    {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
-                  </HStack>
-                ) : null}
-                {/* It changes without the viewer acting, so it is announced. */}
-                <output {...stylex.props(styles.dockStatus)}>
-                  {lobbyStatus(match, currentUserId!)}
-                </output>
-              </VStack>
-            </>
-          }
-        />
-      ) : !seat && isLobby && claimKey(true) ? (
-        <TaskDock keys={claimKey(true)} label="Take a seat" line={<b>{mapName}</b>} />
-      ) : null}
-
-      <ModalSheet
-        isOpen={banEdit !== null}
-        onOpenChange={(isOpen) => {
-          if (isOpen || banEdit === null) return;
-          setBanEdit(null);
-          void saveSeatBans(banEdit.opened, banEdit.draft);
-        }}
-        title="Banned"
-        width={760}
-      >
-        {banEdit ? (
-          <BanEditor
-            draft={banEdit.draft}
-            factionCodes={slots.map(factionCodeFor)}
-            isAllLocked
-            lockedSlots={lockedBanSlots}
-            names={slots.map((slotIndex) => participantsBySlot.get(slotIndex)?.userName ?? null)}
-            onChange={(draft) => setBanEdit({ ...banEdit, draft })}
-            teams={teams}
-            tierList={tierList}
+        {seat && isLobby ? (
+          <TaskDock
+            keys={
+              <>
+                {leaveKey(true)}
+                {readyKey(true)}
+              </>
+            }
+            label="Your seat"
+            line={
+              <>
+                <SeatFace coId={shownCoId} factionCode={faction?.code ?? null} />
+                <VStack as="span" xstyle={styles.dockText}>
+                  {faction ? (
+                    <HStack as="span" xstyle={styles.dockArmy}>
+                      <b>{faction.displayName}</b>
+                      {viewerTeam !== null ? <TeamTag isMine size={18} team={viewerTeam} /> : null}
+                    </HStack>
+                  ) : null}
+                  {/* It changes without the viewer acting, so it is announced. */}
+                  <output {...stylex.props(styles.dockStatus)}>
+                    {lobbyStatus(match, currentUserId!)}
+                  </output>
+                </VStack>
+              </>
+            }
           />
+        ) : !seat && isLobby && claimKey(true) ? (
+          <TaskDock keys={claimKey(true)} label="Take a seat" line={<b>{mapName}</b>} />
         ) : null}
-      </ModalSheet>
 
-      <ModalSheet
-        footer={
-          <>
-            <Button label="Keep seat" onClick={() => setLeavingSlot(null)} />
-            <Button
-              label="Leave"
-              onClick={() => {
-                const slotIndex = leavingSlot;
-                setLeavingSlot(null);
-                if (slotIndex !== null)
-                  void submitAction({ action: "leave", slotIndex, joinSlug }, "leave");
-              }}
-              variant="destructive"
-              xstyle={styles.armed}
+        <ModalSheet
+          isOpen={banEdit !== null}
+          onOpenChange={(isOpen) => {
+            if (isOpen || banEdit === null) return;
+            setBanEdit(null);
+            void saveSeatBans(banEdit.opened, banEdit.draft);
+          }}
+          title="Banned"
+          width={760}
+        >
+          {banEdit ? (
+            <BanEditor
+              draft={banEdit.draft}
+              factionCodes={slots.map(factionCodeFor)}
+              isAllLocked
+              lockedSlots={lockedBanSlots}
+              names={slots.map((slotIndex) => participantsBySlot.get(slotIndex)?.userName ?? null)}
+              onChange={(draft) => setBanEdit({ ...banEdit, draft })}
+              teams={teams}
+              tierList={tierList}
             />
-          </>
-        }
-        isOpen={leavingSlot !== null}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) setLeavingSlot(null);
-        }}
-        purpose="form"
-        title={isLastSeat ? "Leave and close the lobby?" : "Leave this seat?"}
-      >
-        <Text as="p" color="secondary" xstyle={styles.modalBody}>
-          {isLastSeat ? "No other player is seated here." : "Someone else may take it."}
-        </Text>
-      </ModalSheet>
+          ) : null}
+        </ModalSheet>
 
-      <ModalSheet
-        footer={
-          <>
-            <Button label="Keep it open" onClick={() => setIsCloseOpen(false)} />
-            <Button
-              label="Close lobby"
-              onClick={() => {
-                setIsCloseOpen(false);
-                void submitAction({ action: "close" }, "close");
-              }}
-              variant="destructive"
-              xstyle={styles.armed}
-            />
-          </>
-        }
-        isOpen={isCloseOpen}
-        onOpenChange={setIsCloseOpen}
-        purpose="form"
-        title="Close this lobby?"
-      >
-        <Text as="p" color="secondary" xstyle={styles.modalBody}>
-          Nobody can join or start it after that.
-        </Text>
-      </ModalSheet>
-    </Page>
+        <ModalSheet
+          footer={
+            <>
+              <Button label="Keep seat" onClick={() => setLeavingSlot(null)} />
+              <Button
+                label="Leave"
+                onClick={() => {
+                  const slotIndex = leavingSlot;
+                  setLeavingSlot(null);
+                  if (slotIndex !== null)
+                    void submitAction({ action: "leave", slotIndex, joinSlug }, "leave");
+                }}
+                variant="destructive"
+                xstyle={styles.armed}
+              />
+            </>
+          }
+          isOpen={leavingSlot !== null}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setLeavingSlot(null);
+          }}
+          purpose="form"
+          title={isLastSeat ? "Leave and close the lobby?" : "Leave this seat?"}
+        >
+          <Text as="p" color="secondary" xstyle={styles.modalBody}>
+            {isLastSeat ? "No other player is seated here." : "Someone else may take it."}
+          </Text>
+        </ModalSheet>
+
+        <ModalSheet
+          footer={
+            <>
+              <Button label="Keep it open" onClick={() => setIsCloseOpen(false)} />
+              <Button
+                label="Close lobby"
+                onClick={() => {
+                  setIsCloseOpen(false);
+                  void submitAction({ action: "close" }, "close");
+                }}
+                variant="destructive"
+                xstyle={styles.armed}
+              />
+            </>
+          }
+          isOpen={isCloseOpen}
+          onOpenChange={setIsCloseOpen}
+          purpose="form"
+          title="Close this lobby?"
+        >
+          <Text as="p" color="secondary" xstyle={styles.modalBody}>
+            Nobody can join or start it after that.
+          </Text>
+        </ModalSheet>
+      </Page>
+    </VStack>
   );
 }
 
@@ -952,7 +938,7 @@ function SeatLine({
   const who = participant ? (
     <HStack as="span" xstyle={styles.who}>
       {participant.isCoSealed || participant.coId !== null || participant.userId !== null ? (
-        <SeatStamp coId={participant.coId} factionCode={factionCode} />
+        <SeatFace coId={participant.coId} factionCode={factionCode} />
       ) : null}
       {participant.userId !== null ? (
         <PlayerLink userId={participant.userId}>
@@ -969,7 +955,7 @@ function SeatLine({
     </HStack>
   ) : (
     <HStack as="span" xstyle={styles.who}>
-      <CoStamp factionCode={factionCode} isOpenSeat />
+      <CoFace factionCode={factionCode} isOpenSeat />
       <Text color="inherit" type="inherit" xstyle={styles.open}>
         Open
       </Text>
@@ -1058,6 +1044,8 @@ const styles = stylex.create({
   output: {
     display: "grid",
     gap: "12px",
+    // Empty, it must stay to be announced, but not hold a gap of the page's.
+    marginBlockStart: { default: null, ":empty": "-24px" },
   },
   seatCount: {
     color: colorVars["--color-text-secondary"],

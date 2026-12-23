@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { shellMarker } from "#/ui/shell.stylex.ts";
 
 /**
- * How the shell frames a screen that is not an ordinary paper page.
+ * How the shell frames a screen that is not an ordinary page.
  *
  * - `pushed` (the match, the replay viewer): nothing of the site around it, so
  *   the board has the window's whole height and the screen draws its own

@@ -1,20 +1,19 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { useAnnounce } from "@astryxdesign/core/hooks";
-import { Text } from "@astryxdesign/core/Text";
 import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, Stack } from "@astryxdesign/core/Stack";
-import { radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import * as stylex from "@stylexjs/stylex";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveAwbwUsername } from "#/awbw/api.ts";
 import { useCanvasCourierSurface } from "#/canvas_courier/index.ts";
 import { EngineFailedNotice } from "#/components/FailureNotices.tsx";
-import { unitSpriteStyle } from "#/components/game_sprites.ts";
 import { useEngineFailure, useReplayRunner } from "#/engine/runtime_context.tsx";
 import { useGameStore } from "#/engine/store.ts";
 import { getFactionByCode } from "#/factions.ts";
+import { duelMaps } from "#/home/home_maps.ts";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { useBoardMap } from "#/matches/components/BoardControls.tsx";
 import { matchKeyStyles } from "#/matches/components/MatchKeys.tsx";
@@ -26,7 +25,7 @@ import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconBack, IconUpload } from "#/ui/icons.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { FrontLine } from "#/play/FrontLine.tsx";
 import { handPlannerFile, isMovePlannerText } from "#/planner/planner_handoff.ts";
 import { readArchiveOutline } from "./archive_outline.ts";
 import { ReplayScreen } from "./ReplayScreen.tsx";
@@ -237,6 +236,9 @@ export function ReplayPage() {
     [playerNames, playerRoster, runner],
   );
 
+  const { data: ranked } = useInfiniteQuery(rankedMapsQueryOptions());
+  const maps = duelMaps(ranked?.pages.flatMap((page) => page.maps) ?? []);
+
   const fileInput = (
     <input
       accept=".zip,.json"
@@ -306,74 +308,78 @@ export function ReplayPage() {
   }
 
   return (
-    <Page>
+    <VStack gap={0}>
       {fileInput}
       <StandbyBoard runner={runner} />
-      {plannerFile ? (
-        // A notice, not a problem: the file is fine, only for another page.
-        // The page's own key chooses another file.
-        <Banner
-          description={plannerFileWords(plannerFile)}
-          endContent={
-            <Button
-              label="Open in the planner"
-              onClick={() => {
-                handPlannerFile(plannerFile);
-                void navigate({ to: "/planner" });
-              }}
-              size="sm"
-              variant="secondary"
-            />
-          }
-          isDismissable
-          onDismiss={() => setPlannerFile(null)}
-          status="info"
-          title="This is a move planner file"
-          xstyle={styles.column}
-        />
-      ) : null}
-      {engineFailure ? (
-        <Stack xstyle={styles.column}>
-          <EngineFailedNotice failure={engineFailure} lost={FILE_LOST} />
-        </Stack>
-      ) : refused ? (
-        // The page's own key chooses another file.
-        <ProblemBanner
-          description={refused.reason}
-          title={`${refused.name} could not be opened`}
-          xstyle={styles.column}
-        />
-      ) : null}
       <section
-        aria-labelledby="load-replay"
+        aria-label="Load a replay"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
           void loadFile(event.dataTransfer.files[0] ?? null);
         }}
-        {...stylex.props(styles.column, styles.empty)}
       >
-        <HStack as="span" aria-hidden="true" xstyle={styles.art}>
-          {/* Raw span: the two units are inline atlas crops. */}
-          <span style={unitSpriteStyle("infantry", "os", 2) ?? undefined} />
-          <span style={unitSpriteStyle("mech", "bm", 2) ?? undefined} />
-        </HStack>
-        <h1 id="load-replay" {...stylex.props(styles.title)}>
-          Load a replay
-        </h1>
-        <Text color="inherit" type="inherit" xstyle={styles.formats}>
-          .zip · .json
-        </Text>
-        <Button
-          icon={<Icon icon={IconUpload} />}
-          isLoading={isLoading}
-          label="Choose file"
-          onClick={chooseFile}
-          size="lg"
-          variant="primary"
+        <FrontLine
+          call={
+            <HStack align="center" justify="between" gap={4}>
+              <span {...stylex.props(styles.formats)}>.zip or .json</span>
+              <Button
+                data-go=""
+                icon={<Icon icon={IconUpload} />}
+                isLoading={isLoading}
+                label="Choose file"
+                onClick={chooseFile}
+                size="lg"
+                variant="primary"
+              />
+            </HStack>
+          }
+          far={{ coKey: "hawke", factionCode: "bh" }}
+          map={maps[0] ?? null}
+          near={{ coKey: "sami", factionCode: "ge" }}
+          title="Replay a game"
         />
       </section>
-    </Page>
+      {plannerFile || engineFailure || refused ? (
+        <Page>
+          {plannerFile ? (
+            // A notice, not a problem: the file is fine, only for another page.
+            // The page's own key chooses another file.
+            <Banner
+              description={plannerFileWords(plannerFile)}
+              endContent={
+                <Button
+                  label="Open in the planner"
+                  onClick={() => {
+                    handPlannerFile(plannerFile);
+                    void navigate({ to: "/planner" });
+                  }}
+                  size="sm"
+                  variant="secondary"
+                />
+              }
+              isDismissable
+              onDismiss={() => setPlannerFile(null)}
+              status="info"
+              title="This is a move planner file"
+              xstyle={styles.column}
+            />
+          ) : null}
+          {engineFailure ? (
+            <Stack xstyle={styles.column}>
+              <EngineFailedNotice failure={engineFailure} lost={FILE_LOST} />
+            </Stack>
+          ) : refused ? (
+            // The page's own key chooses another file.
+            <ProblemBanner
+              description={refused.reason}
+              title={`${refused.name} could not be opened`}
+              xstyle={styles.column}
+            />
+          ) : null}
+        </Page>
+      ) : null}
+    </VStack>
   );
 }
 
@@ -419,50 +425,14 @@ const styles = stylex.create({
     paddingInline: 0,
     color: awbrnVars.textOnInkStrong,
   },
-  // The drop zone and what is said about the file chosen in it share one
-  // column, centered in the page's.
   column: {
     inlineSize: "100%",
     maxInlineSize: "560px",
     marginInline: "auto",
   },
-  empty: {
-    display: "grid",
-    justifyItems: "center",
-    alignContent: "center",
-    gap: spacingVars["--spacing-3"],
-    minBlockSize: {
-      default: "260px",
-      [pageLayout.phoneMedia]: "220px",
-    },
-    paddingBlock: "40px",
-    paddingInline: spacingVars["--spacing-6"],
-    borderColor: awbrnVars.ink600,
-    borderRadius: radiusVars["--radius-container"],
-    borderStyle: "dashed",
-    borderWidth: "1.5px",
-    backgroundColor: awbrnVars.ink950,
-    color: awbrnVars.textOnInk,
-    textAlign: "center",
-  },
-  art: {
-    alignItems: "flex-end",
-    gap: spacingVars["--spacing-4"],
-  },
-  title: {
-    margin: 0,
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.textTitle,
-    fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1.05,
-    letterSpacing: "-0.025em",
-  },
   formats: {
-    color: awbrnVars.textOnInkSecondary,
-    fontFamily: awbrnVars.fontFigure,
-    fontSize: awbrnVars.text12_5,
-    fontStretch: "87.5%",
+    fontSize: awbrnVars.text17,
+    fontWeight: 800,
   },
 });
 

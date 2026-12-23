@@ -1,21 +1,17 @@
 import { Banner } from "@astryxdesign/core/Banner";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Stack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { MapPicture } from "#/maps/components/MapPicture.tsx";
-import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
-import { mapCatalogQueryOptions } from "#/maps/maps.queries.ts";
+import { duelMaps } from "#/home/home_maps.ts";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
+import { FrontLine } from "#/play/FrontLine.tsx";
 import { playerKeys } from "#/players/players.keys.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
 import { authKeys } from "./auth.keys";
 import { forgetViewerQueries } from "./forget_viewer.ts";
 import { authClient } from "./client";
@@ -45,7 +41,6 @@ export function AuthPage({
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<AuthProblem | null>(null);
   const [isPending, setIsPending] = useState(false);
-  const mode: Mode = isRegister ? "register" : "sign-in";
 
   function changeMode(next: Mode): void {
     setProblem(null);
@@ -86,119 +81,92 @@ export function AuthPage({
     }
   }
 
+  const { data } = useInfiniteQuery(rankedMapsQueryOptions());
   const action = isRegister ? "Create account" : "Sign in";
 
   return (
-    <Stack xstyle={styles.auth}>
-      <BoardArt />
-      <Stack aria-labelledby="auth-title" as="section" xstyle={styles.panel}>
-        <VisuallyHidden as="h1" id="auth-title">
-          {action}
-        </VisuallyHidden>
-        <Sheet xstyle={styles.form}>
-          <SheetBody xstyle={styles.formBody}>
-            {/* <form> has no Astryx component (FormLayout says to wrap it in a native one).
+    <FrontLine
+      call={
+        <>
+          {/* <form> has no Astryx component (FormLayout says to wrap it in a native one).
                 It posts, so a submit before hydration keeps the password out of the URL. */}
-            <form method="post" noValidate onSubmit={handleSubmit} {...stylex.props(styles.fields)}>
-              <SegmentedControl
-                label="Account"
-                layout="fill"
-                onChange={(next) => changeMode(next as Mode)}
-                value={mode}
-                xstyle={styles.fill}
-              >
-                <SegmentedControlItem label="Sign in" value="sign-in" />
-                <SegmentedControlItem label="Create account" value="register" />
-              </SegmentedControl>
-              {problem ? (
-                <Banner
-                  endContent={
-                    problem.isSignInFix ? (
-                      <Button
-                        label="Sign in instead"
-                        onClick={() => changeMode("sign-in")}
-                        size="sm"
-                        variant="secondary"
-                      />
-                    ) : undefined
-                  }
-                  role="alert"
-                  status="error"
-                  title={problem.title}
-                />
-              ) : null}
-              {isRegister ? (
-                <TextInput
-                  autoComplete="name"
-                  enterKeyHint="next"
-                  htmlName="name"
-                  id="name"
-                  label="Name"
-                  onChange={setName}
-                  type="text"
-                  value={name}
-                  containerXstyle={styles.field}
-                />
-              ) : null}
+          <form method="post" noValidate onSubmit={handleSubmit} {...stylex.props(styles.fields)}>
+            {problem ? (
+              <Banner
+                endContent={
+                  problem.isSignInFix ? (
+                    <Button
+                      label="Sign in instead"
+                      onClick={() => changeMode("sign-in")}
+                      size="sm"
+                      variant="secondary"
+                    />
+                  ) : undefined
+                }
+                role="alert"
+                status="error"
+                title={problem.title}
+              />
+            ) : null}
+            {isRegister ? (
               <TextInput
-                autoComplete="username"
+                autoComplete="name"
                 enterKeyHint="next"
-                hasSpellCheck={false}
-                htmlName="email"
-                id="email"
-                label="Email"
-                onChange={setEmail}
-                type="email"
-                value={email}
+                htmlName="name"
+                id="name"
+                label="Name"
+                onChange={setName}
+                type="text"
+                value={name}
                 containerXstyle={styles.field}
               />
-              <TextInput
-                autoComplete={isRegister ? "new-password" : "current-password"}
-                enterKeyHint="done"
-                htmlName="password"
-                id="password"
-                label="Password"
-                onChange={setPassword}
-                type="password"
-                value={password}
-                containerXstyle={styles.field}
-              />
-              <Button
-                isLoading={isPending}
-                label={action}
-                size="lg"
-                type="submit"
-                variant="primary"
-                width="100%"
-              />
-            </form>
-          </SheetBody>
-        </Sheet>
-      </Stack>
-    </Stack>
-  );
-}
-
-/** The first S-ranked map, as decoration beside the form on desktop. */
-function BoardArt() {
-  const { data } = useInfiniteQuery(mapCatalogQueryOptions("", { ranks: ["S"] }));
-  const map = data?.pages[0]?.maps[0];
-  const picture = map ? mapScreenshotSize("full", map.width, map.height) : null;
-
-  return (
-    <Stack aria-hidden="true" as="section" xstyle={styles.art}>
-      {map && picture ? (
-        <Stack xstyle={styles.board}>
-          <MapPicture
-            alt=""
-            maxScale={2}
-            sourceHeight={picture.height}
-            sourceWidth={picture.width}
-            src={map.screenshot.full}
-          />
-        </Stack>
-      ) : null}
-    </Stack>
+            ) : null}
+            <TextInput
+              autoComplete="username"
+              enterKeyHint="next"
+              hasSpellCheck={false}
+              htmlName="email"
+              id="email"
+              label="Email"
+              onChange={setEmail}
+              type="email"
+              value={email}
+              containerXstyle={styles.field}
+            />
+            <TextInput
+              autoComplete={isRegister ? "new-password" : "current-password"}
+              enterKeyHint="done"
+              htmlName="password"
+              id="password"
+              label="Password"
+              onChange={setPassword}
+              type="password"
+              value={password}
+              containerXstyle={styles.field}
+            />
+            <Button
+              isLoading={isPending}
+              label={action}
+              size="lg"
+              type="submit"
+              variant="primary"
+              width="100%"
+            />
+            <button
+              onClick={() => changeMode(isRegister ? "sign-in" : "register")}
+              type="button"
+              {...stylex.props(styles.other)}
+            >
+              {isRegister ? "Sign in" : "Create account"}
+            </button>
+          </form>
+        </>
+      }
+      far={{ coKey: "olaf", factionCode: "bm" }}
+      map={duelMaps(data?.pages.flatMap((page) => page.maps) ?? [])[0] ?? null}
+      near={{ coKey: "andy", factionCode: "os" }}
+      title={action}
+    />
   );
 }
 
@@ -249,51 +217,6 @@ function fieldProblem(field: PropertyKey | undefined, payload: { email: string }
 }
 
 const styles = stylex.create({
-  auth: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0, 1.1fr) minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
-    },
-    minBlockSize: {
-      default: `calc(100dvh - ${pageLayout.topBarHeight})`,
-      [pageLayout.phoneMedia]: 0,
-    },
-  },
-  art: {
-    display: {
-      default: "grid",
-      [pageLayout.phoneMedia]: "none",
-    },
-    placeItems: "center",
-    padding: "40px",
-    overflow: "hidden",
-    backgroundColor: awbrnVars.ink950,
-  },
-  board: {
-    inlineSize: "100%",
-    filter: awbrnVars.shadowBoardPicture,
-  },
-  panel: {
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-    maxInlineSize: "620px",
-    paddingBlock: {
-      default: "56px",
-      [pageLayout.phoneMedia]: "20px 32px",
-    },
-    paddingInline: {
-      default: "64px",
-      [pageLayout.phoneMedia]: pageLayout.gutterPhone,
-    },
-  },
-  form: {
-    maxInlineSize: "440px",
-  },
-  formBody: {
-    paddingBlockStart: "20px",
-  },
   fields: {
     display: "grid",
     gap: {
@@ -312,8 +235,17 @@ const styles = stylex.create({
       [pageLayout.phoneMedia]: "44px",
     },
   },
-  fill: {
-    inlineSize: "100%",
+  other: {
+    minBlockSize: "44px",
+    padding: 0,
+    borderStyle: "none",
+    backgroundColor: "transparent",
+    color: awbrnVars.textOnInkStrong,
+    font: "inherit",
+    fontWeight: 700,
+    textDecoration: "underline",
+    textUnderlineOffset: "3px",
+    cursor: "pointer",
   },
   field: {
     gap: {

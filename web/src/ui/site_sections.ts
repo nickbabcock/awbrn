@@ -1,4 +1,13 @@
-import { IconMail, IconMap, IconPlay, IconReplay, type DrawnIcon } from "#/ui/icons.tsx";
+import {
+  IconChallenge,
+  IconGames,
+  IconMap,
+  IconPlay,
+  IconPlus,
+  IconReplay,
+  IconRoute,
+  type DrawnIcon,
+} from "#/ui/icons.tsx";
 
 /**
  * The top bar, the tab bar and the page head all read this one table, so the
@@ -8,17 +17,18 @@ import { IconMail, IconMap, IconPlay, IconReplay, type DrawnIcon } from "#/ui/ic
 export interface SitePage {
   to: string;
   label: string;
-  /** A page only a signed-in player can open, which a visitor is not shown. */
-  requiresSession?: boolean;
   matches: (pathname: string) => boolean;
 }
 
 export interface SiteSection {
-  id: "play" | "mine" | "maps" | "replay";
+  id: "play" | "lobbies" | "mine" | "ranked" | "new" | "maps" | "replay" | "plan";
   label: string;
   icon: DrawnIcon;
+  /** Left out where the section is shown to only one of a player and a visitor. */
+  audience?: "player" | "visitor";
+  /** Left off the phone's tab bar, and off a narrow top bar. */
+  isMinor?: boolean;
   to: string;
-  requiresSession?: boolean;
   pages: SitePage[];
 }
 
@@ -27,64 +37,91 @@ const exactly =
   (pathname: string) =>
     paths.includes(pathname.replace(/\/$/, "") || "/");
 
-/** A match's own page belongs to Play: it is the room the player joined. */
-const isMatchRoom = (pathname: string) =>
-  /^\/matches\/[^/]+\/?$/.test(pathname) && !exactly("/matches/new")(pathname);
+/** Lobbies and the match a player joined from one. */
+const isTable = (pathname: string) =>
+  /^\/matches(\/[^/]+)?\/?$/.test(pathname) && !exactly("/matches/new")(pathname);
+
+const page = (to: string, label: string, matches = exactly(to)): SitePage => ({
+  to,
+  label,
+  matches,
+});
 
 export const SITE_SECTIONS: readonly SiteSection[] = [
   {
     id: "play",
     label: "Play",
     icon: IconPlay,
+    audience: "player",
+    to: "/",
+    pages: [page("/", "Play", (pathname) => exactly("/")(pathname) || isTable(pathname))],
+  },
+  {
+    id: "lobbies",
+    label: "Lobbies",
+    icon: IconPlay,
+    audience: "visitor",
     to: "/matches",
-    pages: [
-      {
-        to: "/matches",
-        label: "Open lobbies",
-        matches: (pathname) => exactly("/matches")(pathname) || isMatchRoom(pathname),
-      },
-      { to: "/ranked", label: "Ranked", requiresSession: true, matches: exactly("/ranked") },
-      { to: "/matches/new", label: "New match", matches: exactly("/matches/new") },
-    ],
+    pages: [page("/matches", "Lobbies", isTable)],
   },
   {
     id: "mine",
     label: "My games",
-    icon: IconMail,
+    icon: IconGames,
+    audience: "player",
     to: "/my/matches",
-    requiresSession: true,
-    pages: [
-      { to: "/my/matches", label: "Ongoing", matches: exactly("/my/matches") },
-      { to: "/my/history", label: "History", matches: exactly("/my/history") },
-    ],
+    pages: [page("/my/matches", "Ongoing"), page("/my/history", "History")],
+  },
+  {
+    id: "ranked",
+    label: "Ranked",
+    icon: IconChallenge,
+    audience: "player",
+    to: "/ranked",
+    pages: [page("/ranked", "Ranked")],
+  },
+  {
+    id: "new",
+    label: "New match",
+    icon: IconPlus,
+    audience: "player",
+    isMinor: true,
+    to: "/matches/new",
+    pages: [page("/matches/new", "New match")],
   },
   {
     id: "maps",
     label: "Maps",
     icon: IconMap,
     to: "/maps",
-    pages: [{ to: "/maps", label: "Catalog", matches: (pathname) => pathname.startsWith("/maps") }],
+    pages: [page("/maps", "Maps", (pathname) => pathname.startsWith("/maps"))],
   },
   {
     id: "replay",
     label: "Replays",
     icon: IconReplay,
     to: "/replay",
-    pages: [{ to: "/replay", label: "Review", matches: exactly("/replay") }],
+    pages: [page("/replay", "Replays")],
+  },
+  {
+    id: "plan",
+    label: "Plan a turn",
+    icon: IconRoute,
+    isMinor: true,
+    to: "/planner",
+    pages: [page("/planner", "Plan a turn")],
   },
 ];
 
-export function sectionForPath(pathname: string): SiteSection | null {
-  return (
-    SITE_SECTIONS.find((section) => section.pages.some((page) => page.matches(pathname))) ?? null
-  );
+/** The sections this viewer is shown, in order. */
+export function sectionsFor(isSignedIn: boolean): SiteSection[] {
+  const other = isSignedIn ? "visitor" : "player";
+  return SITE_SECTIONS.filter((section) => section.audience !== other);
 }
 
-/**
- * Where the top bar's New match key steps aside: the Play pages carry New
- * match as a tab, and map detail carries it as the page's own key.
- */
-export function pageOffersNewMatch(pathname: string): boolean {
-  // A map's page offers New match; the editor's `/maps/new` does not.
-  return sectionForPath(pathname)?.id === "play" || /^\/maps\/(?!new\/?$)[^/]+\/?$/.test(pathname);
+export function sectionForPath(pathname: string, isSignedIn: boolean): SiteSection | null {
+  return (
+    sectionsFor(isSignedIn).find((section) => section.pages.some((at) => at.matches(pathname))) ??
+    null
+  );
 }

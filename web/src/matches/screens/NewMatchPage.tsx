@@ -14,7 +14,7 @@ import { useAppSession } from "#/auth/useAppSession.ts";
 import { useSignInSearch } from "#/auth/useSignInSearch.ts";
 import { coRoster, getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { UiSprite } from "#/components/UiSprite.tsx";
 import { defaultFactionIdForSlot, factions, getFactionById } from "#/factions.ts";
 import { seatArmies } from "#/matches/seat_armies.ts";
@@ -23,7 +23,7 @@ import {
   MapCardGrid,
   MapLoadingPlate,
   MapSelectPlate,
-  mapPostage,
+  mapFacts,
 } from "#/maps/components/MapPlate.tsx";
 import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
 import { MAP_BOARD_LOADING_PLATES, useMapBoardSummary } from "#/maps/map_board.ts";
@@ -63,8 +63,9 @@ import {
 import { humanTextProblem, normalizeHumanText } from "#/utils/human_text.ts";
 import { splitTeams } from "#/matches/teams.ts";
 import { labTiles, NO_UNIT_RULES, unitRulesForMap, type UnitRules } from "#/matches/unit_rules.ts";
+import { FrontLine } from "#/play/FrontLine.tsx";
 import { MatchThumb } from "#/play/MatchThumb.tsx";
-import { Postage } from "#/play/Postage.tsx";
+import { Facts } from "#/play/Facts.tsx";
 import { setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { clockTerms } from "#/play/terms.ts";
@@ -74,7 +75,7 @@ import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconCheck, IconFog, IconLock, IconNext, IconOpenSeat } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
-import { Page, PageHeader } from "#/ui/Page.tsx";
+import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { onRadioGroupKeyDown } from "#/ui/radioGroup.ts";
 import { Sheet, SheetBody, SheetFoot } from "#/ui/Sheet.tsx";
@@ -89,8 +90,8 @@ const NO_MAP_FILTERS: Required<MapCatalogFilter> = { playerCounts: [], ranks: []
 /** A match that takes no CO away. */
 const NO_BANS: BanDraft = { all: [], seats: [] };
 
-/** How many banned stamps the Banned well shows before it counts the rest. */
-const BANNED_STAMPS_SHOWN = 8;
+/** How many banned faces the Banned well shows before it counts the rest. */
+const BANNED_FACES_SHOWN = 8;
 
 /**
  * The widest map, in tiles, whose card always fits one column of the picker.
@@ -428,325 +429,348 @@ export function NewMatchPage({ chosenMapId }: { chosenMapId?: string }) {
       />
     );
 
+  // The next seat after the host's is the one across the map.
+  const farSlot = seatCount > 1 ? (hostSlot + 1) % seatCount : null;
+  const farProfile = farSlot === null ? undefined : aiSeats.get(farSlot);
+
   return (
-    <Page>
-      <PageHeader title="Play" />
-
-      <VStack xstyle={styles.grid}>
-        <section aria-label="Map" {...stylex.props(styles.maps)}>
-          {filterBar}
-          {catalogError}
-          {emptyBoard ?? (
-            <MapCardGrid density="compact">
-              {catalogQuery.isPending
-                ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
-                    <MapLoadingPlate index={index} key={index} />
-                  ))
-                : pickerMaps.map((map) => (
-                    <MapSelectPlate
-                      isSelected={selectedMap?.mapId === map.mapId}
-                      key={map.mapId}
-                      map={map}
-                      onSelect={chooseMap}
-                    />
-                  ))}
-            </MapCardGrid>
-          )}
-          {moreMaps ? <HStack xstyle={styles.more}>{moreMaps}</HStack> : null}
-        </section>
-
-        <VStack xstyle={styles.side}>
-          <ChosenMapKey map={selectedMap} onOpen={() => setIsPickerOpen(true)} />
-
-          <Sheet aria-label="Rules" xstyle={styles.rules}>
-            <SheetBody xstyle={[styles.form, styles.rulesBody]}>
-              <VStack xstyle={styles.field}>
-                <FieldName control={nameRef}>Name</FieldName>
-                <TextInput
-                  isLabelHidden
-                  label="Name"
-                  onChange={setOwnName}
-                  placeholder="Riverside Duel"
-                  ref={nameRef}
-                  status={nameProblem ? { type: "error", message: nameProblem } : undefined}
-                  value={matchName}
-                />
-              </VStack>
-              <ClockSettings clock={clock} onChange={setClock} />
-              <VStack xstyle={[styles.field, styles.funds]}>
-                <FieldName control={fundsRef}>Funds</FieldName>
-                <NumberInput
-                  formatValue={(value) => value.toLocaleString("en-US")}
-                  isIntegerOnly
-                  isLabelHidden
-                  label="Funds"
-                  max={MAX_STARTING_FUNDS}
-                  min={0}
-                  onChange={setStartingFunds}
-                  ref={fundsRef}
-                  startIcon={CoinIcon}
-                  step={1000}
-                  value={startingFunds}
-                />
-              </VStack>
-              {selectedMap ? (
-                <VStack xstyle={styles.seats}>
-                  {seatCount > 2 ? (
-                    <HStack xstyle={styles.mode}>
-                      <HStack
-                        aria-label="Sides"
-                        onKeyDown={onRadioGroupKeyDown}
-                        role="radiogroup"
-                        xstyle={styles.segments}
-                      >
-                        {[false, true].map((isTeams) => (
-                          <button
-                            aria-checked={(teams !== null) === isTeams}
-                            key={String(isTeams)}
-                            onClick={() => {
-                              if ((teams !== null) !== isTeams) {
-                                setTeams(isTeams ? splitTeams(seatCount) : null);
-                              }
-                            }}
-                            role="radio"
-                            tabIndex={(teams !== null) === isTeams ? 0 : -1}
-                            type="button"
-                            {...stylex.props(
-                              styles.segment,
-                              (teams !== null) === isTeams && styles.segmentOn,
-                            )}
-                          >
-                            {isTeams ? "Teams" : "Free-for-all"}
-                          </button>
-                        ))}
-                      </HStack>
-                      {teams ? <TeamShape teams={teams} /> : null}
-                    </HStack>
-                  ) : null}
-                  <SeatRoster
-                    aiSeats={aiSeats}
-                    factionIds={shownArmies}
-                    hostSlot={hostSlot}
-                    onChange={(seats) => {
-                      setCreateError(null);
-                      // Every seat keeps the army it shows now: a seat that
-                      // takes a CPU, or the host, takes that army with it.
-                      setPickedArmies(shownArmies);
-                      setAiSeats(seats.aiSeats);
-                      setHostSlot(seats.hostSlot);
-                    }}
-                    onHostArmyChange={pickArmy}
-                    onTeamChange={(teams) => setTeams(teams)}
-                    teams={teams}
-                    viewerName={session?.user.name ?? null}
-                  />
-                </VStack>
-              ) : null}
-              {!seatsAlike(lists, seatCount) ? (
-                <VStack aria-label="Banned" role="group" xstyle={styles.field}>
-                  <HStack xstyle={styles.bannedHead}>
-                    <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
-                      Banned
-                    </Text>
-                    <Button label="Edit" onClick={() => openBans("cos")} size="sm" />
-                  </HStack>
-                  <BanLines
-                    factionCodes={shownFactionCodes}
-                    lists={lists}
-                    teams={teams ?? []}
-                    tierList={tierList}
-                    viewerSlots={[hostSlot]}
-                    viewerTeam={teams?.[hostSlot] ?? null}
-                  />
-                  {units.unitBans.length > 0 ? (
-                    <RuleWell>
-                      <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
-                    </RuleWell>
-                  ) : null}
-                </VStack>
-              ) : units.unitBans.length > 0 ? (
-                <RuleWell label="Banned">
-                  <CoRow
-                    coIds={[...seatBans(lists, 0)]}
-                    edit={<Button label="Edit" onClick={() => openBans("cos")} size="sm" />}
-                  />
-                  <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
-                </RuleWell>
-              ) : (
-                <BannedWell bannedCoIds={seatBans(lists, 0)} onEdit={() => openBans("cos")} />
-              )}
-              {units.labUnits.length > 0 ? (
-                <RuleWell label="Lab units">
-                  <UnitRow
-                    edit={
-                      <Button label="Edit" onClick={() => openBans("units", "lab")} size="sm" />
-                    }
-                    factionCode={hostFactionCode}
-                    isLab
-                    kinds={units.labUnits}
-                  />
-                </RuleWell>
-              ) : null}
-              <VStack xstyle={styles.switches}>
-                <SwitchRow
-                  icon={IconFog}
-                  label="Fog"
-                  name="Fog of war"
-                  onChange={setFogEnabled}
-                  value={fogEnabled}
-                />
-                <SwitchRow
-                  icon={IconLock}
-                  label="Private"
-                  name="Private: only players holding the link can join"
-                  onChange={setIsPrivate}
-                  value={isPrivate}
-                />
-                <SwitchRow
-                  icon={IconOpenSeat}
-                  label="Hotseat"
-                  name="Hotseat: one signed-in player may claim more than one army"
-                  onChange={setHotseatEnabled}
-                  value={hotseatEnabled}
-                />
-              </VStack>
-              {createError ? (
-                <VStack aria-live="assertive">
-                  <ProblemBanner title={createError} />
-                </VStack>
-              ) : null}
-            </SheetBody>
-            <VStack xstyle={[setupStyles.phoneHidden, styles.rulesFoot]}>
-              <SheetFoot>
-                <VStack as="span" />
-                {createKey(false)}
-              </SheetFoot>
-            </VStack>
-          </Sheet>
-        </VStack>
-      </VStack>
-
-      {/* The dock stays while no map is on the form, so Create lobby never
-          leaves the phone. */}
-      <TaskDock
-        keys={
-          selectedMap === null && catalogQuery.isError ? (
-            <>
-              <Button
-                clickAction={async () => {
-                  await catalogQuery.refetch();
-                }}
-                label="Retry"
-                size="lg"
-                xstyle={setupStyles.dockKey}
-              />
-              {createKey(true)}
-            </>
-          ) : (
-            createKey(true)
-          )
+    <VStack gap={0}>
+      <FrontLine
+        far={
+          selectedMap && farSlot !== null
+            ? {
+                coKey: null,
+                factionCode: shownFactionCodes[farSlot] ?? null,
+                name: farProfile ? aiSeatName(farProfile) : "Open seat",
+              }
+            : undefined
         }
-        label="Create"
-        line={
-          selectedMap ? (
-            <>
-              <MatchThumb map={selectedMap} size={48} />
-              <VStack as="span" xstyle={styles.dockText}>
-                <b {...stylex.props(styles.dockName)}>{selectedMap.name}</b>
-                <Terms
-                  clock={clockTerms(clock)}
-                  funds={Number.isFinite(startingFunds) ? startingFunds : null}
-                  hasFog={fogEnabled}
-                />
-              </VStack>
-            </>
-          ) : (
-            <>
-              <VStack as="span" aria-hidden="true" xstyle={styles.dockWell} />
-              <VStack as="span" xstyle={styles.dockText}>
-                <b {...stylex.props(styles.dockName)}>
-                  {catalogQuery.isError ? "Maps could not be read" : "Choose a map"}
-                </b>
-              </VStack>
-            </>
-          )
-        }
+        isShort
+        map={selectedMap}
+        near={{ coKey: null, factionCode: hostFactionCode }}
+        title="New match"
       />
-
-      <ModalSheet isOpen={isPickerOpen} onOpenChange={setIsPickerOpen} title="Map" width={560}>
-        {isPickerOpen ? (
-          <>
-            <VStack xstyle={styles.pickerBody}>
-              {filterBar}
-              {catalogError}
-            </VStack>
-            {emptyBoard ? (
-              <VStack xstyle={styles.pickerBody}>{emptyBoard}</VStack>
-            ) : (
-              <ul {...stylex.props(styles.pickerRows)}>
-                {pickerMaps.map((map) => (
-                  <li key={map.mapId}>
-                    <MapRowKey
-                      isChosen={selectedMap?.mapId === map.mapId}
-                      map={map}
-                      onChoose={() => {
-                        chooseMap(map);
-                        setIsPickerOpen(false);
-                      }}
-                    />
-                  </li>
-                ))}
-              </ul>
+      <Page>
+        <VStack xstyle={styles.grid}>
+          <section aria-label="Map" {...stylex.props(styles.maps)}>
+            {filterBar}
+            {catalogError}
+            {emptyBoard ?? (
+              <MapCardGrid>
+                {catalogQuery.isPending
+                  ? Array.from({ length: MAP_BOARD_LOADING_PLATES }, (_, index) => (
+                      <MapLoadingPlate index={index} key={index} />
+                    ))
+                  : pickerMaps.map((map) => (
+                      <MapSelectPlate
+                        isSelected={selectedMap?.mapId === map.mapId}
+                        key={map.mapId}
+                        map={map}
+                        onSelect={chooseMap}
+                      />
+                    ))}
+              </MapCardGrid>
             )}
-            {moreMaps ? <VStack xstyle={styles.pickerBody}>{moreMaps}</VStack> : null}
-          </>
-        ) : null}
-      </ModalSheet>
+            {moreMaps ? <HStack xstyle={styles.more}>{moreMaps}</HStack> : null}
+          </section>
 
-      <ModalSheet
-        head={<RuleTabs onChange={setRulesTab} panelId={rulesPanelId} tab={rulesTab} />}
-        isOpen={isBansOpen}
-        onOpenChange={setIsBansOpen}
-        title="Restrictions"
-        width={760}
-      >
-        <VStack
-          aria-labelledby={ruleTabId(rulesPanelId, rulesTab)}
-          gap={0}
-          id={rulesPanelId}
-          role="tabpanel"
-        >
-          {isBansOpen && rulesTab === "units" ? (
-            <UnitEditor
-              factionCode={hostFactionCode}
-              hasLab={hasLab === true}
-              initialBrush={unitBrush}
-              onChange={(next) => {
-                setCreateError(null);
-                setUnits(next);
-              }}
-              rules={units}
-            />
-          ) : isBansOpen ? (
-            <BanEditor
-              draft={draft}
-              factionCodes={shownFactionCodes}
-              names={shownFactionCodes.map((_, slotIndex) => {
-                if (slotIndex === hostSlot) return session?.user.name ?? "You";
-                const profileId = aiSeats.get(slotIndex);
-                return profileId ? aiSeatName(profileId) : null;
-              })}
-              onChange={(next) => {
-                setCreateError(null);
-                setBans(next);
-              }}
-              teams={teams ?? []}
-              tierList={tierList}
-            />
-          ) : null}
+          <VStack xstyle={styles.side}>
+            <ChosenMapKey map={selectedMap} onOpen={() => setIsPickerOpen(true)} />
+
+            <Sheet aria-label="Rules" xstyle={styles.rules}>
+              <SheetBody xstyle={[styles.form, styles.rulesBody]}>
+                <VStack xstyle={styles.field}>
+                  <FieldName control={nameRef}>Name</FieldName>
+                  <TextInput
+                    isLabelHidden
+                    label="Name"
+                    onChange={setOwnName}
+                    placeholder="Riverside Duel"
+                    ref={nameRef}
+                    status={nameProblem ? { type: "error", message: nameProblem } : undefined}
+                    value={matchName}
+                  />
+                </VStack>
+                <ClockSettings clock={clock} onChange={setClock} />
+                <VStack xstyle={[styles.field, styles.funds]}>
+                  <FieldName control={fundsRef}>Funds</FieldName>
+                  <NumberInput
+                    formatValue={(value) => value.toLocaleString("en-US")}
+                    isIntegerOnly
+                    isLabelHidden
+                    label="Funds"
+                    max={MAX_STARTING_FUNDS}
+                    min={0}
+                    onChange={setStartingFunds}
+                    ref={fundsRef}
+                    startIcon={CoinIcon}
+                    step={1000}
+                    value={startingFunds}
+                  />
+                </VStack>
+                {selectedMap ? (
+                  <VStack xstyle={styles.seats}>
+                    {seatCount > 2 ? (
+                      <HStack xstyle={styles.mode}>
+                        <HStack
+                          aria-label="Sides"
+                          onKeyDown={onRadioGroupKeyDown}
+                          role="radiogroup"
+                          xstyle={styles.segments}
+                        >
+                          {[false, true].map((isTeams) => (
+                            <button
+                              aria-checked={(teams !== null) === isTeams}
+                              key={String(isTeams)}
+                              onClick={() => {
+                                if ((teams !== null) !== isTeams) {
+                                  setTeams(isTeams ? splitTeams(seatCount) : null);
+                                }
+                              }}
+                              role="radio"
+                              tabIndex={(teams !== null) === isTeams ? 0 : -1}
+                              type="button"
+                              {...stylex.props(
+                                styles.segment,
+                                (teams !== null) === isTeams && styles.segmentOn,
+                              )}
+                            >
+                              {isTeams ? "Teams" : "Free-for-all"}
+                            </button>
+                          ))}
+                        </HStack>
+                        {teams ? <TeamShape teams={teams} /> : null}
+                      </HStack>
+                    ) : null}
+                    <SeatRoster
+                      aiSeats={aiSeats}
+                      factionIds={shownArmies}
+                      hostSlot={hostSlot}
+                      onChange={(seats) => {
+                        setCreateError(null);
+                        // Every seat keeps the army it shows now: a seat that
+                        // takes a CPU, or the host, takes that army with it.
+                        setPickedArmies(shownArmies);
+                        setAiSeats(seats.aiSeats);
+                        setHostSlot(seats.hostSlot);
+                      }}
+                      onHostArmyChange={pickArmy}
+                      onTeamChange={(teams) => setTeams(teams)}
+                      teams={teams}
+                      viewerName={session?.user.name ?? null}
+                    />
+                  </VStack>
+                ) : null}
+                {!seatsAlike(lists, seatCount) ? (
+                  <VStack aria-label="Banned" role="group" xstyle={styles.field}>
+                    <HStack xstyle={styles.bannedHead}>
+                      <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
+                        Banned
+                      </Text>
+                      <Button label="Edit" onClick={() => openBans("cos")} size="sm" />
+                    </HStack>
+                    <BanLines
+                      factionCodes={shownFactionCodes}
+                      lists={lists}
+                      teams={teams ?? []}
+                      tierList={tierList}
+                      viewerSlots={[hostSlot]}
+                      viewerTeam={teams?.[hostSlot] ?? null}
+                    />
+                    {units.unitBans.length > 0 ? (
+                      <RuleWell>
+                        <UnitRow
+                          factionCode={hostFactionCode}
+                          kinds={units.unitBans}
+                          label="Units"
+                        />
+                      </RuleWell>
+                    ) : null}
+                  </VStack>
+                ) : units.unitBans.length > 0 ? (
+                  <RuleWell label="Banned">
+                    <CoRow
+                      coIds={[...seatBans(lists, 0)]}
+                      edit={<Button label="Edit" onClick={() => openBans("cos")} size="sm" />}
+                    />
+                    <UnitRow factionCode={hostFactionCode} kinds={units.unitBans} label="Units" />
+                  </RuleWell>
+                ) : (
+                  <BannedWell bannedCoIds={seatBans(lists, 0)} onEdit={() => openBans("cos")} />
+                )}
+                {units.labUnits.length > 0 ? (
+                  <RuleWell label="Lab units">
+                    <UnitRow
+                      edit={
+                        <Button label="Edit" onClick={() => openBans("units", "lab")} size="sm" />
+                      }
+                      factionCode={hostFactionCode}
+                      isLab
+                      kinds={units.labUnits}
+                    />
+                  </RuleWell>
+                ) : null}
+                <VStack xstyle={styles.switches}>
+                  <SwitchRow
+                    icon={IconFog}
+                    label="Fog"
+                    name="Fog of war"
+                    onChange={setFogEnabled}
+                    value={fogEnabled}
+                  />
+                  <SwitchRow
+                    icon={IconLock}
+                    label="Private"
+                    name="Private: only players holding the link can join"
+                    onChange={setIsPrivate}
+                    value={isPrivate}
+                  />
+                  <SwitchRow
+                    icon={IconOpenSeat}
+                    label="Hotseat"
+                    name="Hotseat: one signed-in player may claim more than one army"
+                    onChange={setHotseatEnabled}
+                    value={hotseatEnabled}
+                  />
+                </VStack>
+                {createError ? (
+                  <VStack aria-live="assertive">
+                    <ProblemBanner title={createError} />
+                  </VStack>
+                ) : null}
+              </SheetBody>
+              <VStack xstyle={[setupStyles.phoneHidden, styles.rulesFoot]}>
+                <SheetFoot>
+                  <VStack as="span" />
+                  {createKey(false)}
+                </SheetFoot>
+              </VStack>
+            </Sheet>
+          </VStack>
         </VStack>
-      </ModalSheet>
-    </Page>
+
+        {/* The dock stays while no map is on the form, so Create lobby never
+          leaves the phone. */}
+        <TaskDock
+          keys={
+            selectedMap === null && catalogQuery.isError ? (
+              <>
+                <Button
+                  clickAction={async () => {
+                    await catalogQuery.refetch();
+                  }}
+                  label="Retry"
+                  size="lg"
+                  xstyle={setupStyles.dockKey}
+                />
+                {createKey(true)}
+              </>
+            ) : (
+              createKey(true)
+            )
+          }
+          label="Create"
+          line={
+            selectedMap ? (
+              <>
+                <MatchThumb map={selectedMap} size={48} />
+                <VStack as="span" xstyle={styles.dockText}>
+                  <b {...stylex.props(styles.dockName)}>{selectedMap.name}</b>
+                  <Terms
+                    clock={clockTerms(clock)}
+                    funds={Number.isFinite(startingFunds) ? startingFunds : null}
+                    hasFog={fogEnabled}
+                  />
+                </VStack>
+              </>
+            ) : (
+              <>
+                <VStack as="span" aria-hidden="true" xstyle={styles.dockWell} />
+                <VStack as="span" xstyle={styles.dockText}>
+                  <b {...stylex.props(styles.dockName)}>
+                    {catalogQuery.isError ? "Maps could not be read" : "Choose a map"}
+                  </b>
+                </VStack>
+              </>
+            )
+          }
+        />
+
+        <ModalSheet isOpen={isPickerOpen} onOpenChange={setIsPickerOpen} title="Map" width={560}>
+          {isPickerOpen ? (
+            <>
+              <VStack xstyle={styles.pickerBody}>
+                {filterBar}
+                {catalogError}
+              </VStack>
+              {emptyBoard ? (
+                <VStack xstyle={styles.pickerBody}>{emptyBoard}</VStack>
+              ) : (
+                <ul {...stylex.props(styles.pickerRows)}>
+                  {pickerMaps.map((map) => (
+                    <li key={map.mapId}>
+                      <MapRowKey
+                        isChosen={selectedMap?.mapId === map.mapId}
+                        map={map}
+                        onChoose={() => {
+                          chooseMap(map);
+                          setIsPickerOpen(false);
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {moreMaps ? <VStack xstyle={styles.pickerBody}>{moreMaps}</VStack> : null}
+            </>
+          ) : null}
+        </ModalSheet>
+
+        <ModalSheet
+          head={<RuleTabs onChange={setRulesTab} panelId={rulesPanelId} tab={rulesTab} />}
+          isOpen={isBansOpen}
+          onOpenChange={setIsBansOpen}
+          title="Restrictions"
+          width={760}
+        >
+          <VStack
+            aria-labelledby={ruleTabId(rulesPanelId, rulesTab)}
+            gap={0}
+            id={rulesPanelId}
+            role="tabpanel"
+          >
+            {isBansOpen && rulesTab === "units" ? (
+              <UnitEditor
+                factionCode={hostFactionCode}
+                hasLab={hasLab === true}
+                initialBrush={unitBrush}
+                onChange={(next) => {
+                  setCreateError(null);
+                  setUnits(next);
+                }}
+                rules={units}
+              />
+            ) : isBansOpen ? (
+              <BanEditor
+                draft={draft}
+                factionCodes={shownFactionCodes}
+                names={shownFactionCodes.map((_, slotIndex) => {
+                  if (slotIndex === hostSlot) return session?.user.name ?? "You";
+                  const profileId = aiSeats.get(slotIndex);
+                  return profileId ? aiSeatName(profileId) : null;
+                })}
+                onChange={(next) => {
+                  setCreateError(null);
+                  setBans(next);
+                }}
+                teams={teams ?? []}
+                tierList={tierList}
+              />
+            ) : null}
+          </VStack>
+        </ModalSheet>
+      </Page>
+    </VStack>
   );
 }
 
@@ -808,7 +832,7 @@ function MapKeyBody({ map }: { map: MapCatalogEntry }) {
       <MatchThumb map={map} size={64} />
       <VStack as="span" xstyle={styles.mapKeyText}>
         <b {...stylex.props(styles.mapKeyName)}>{map.name}</b>
-        <Postage>{mapPostage(map)}</Postage>
+        <Facts>{mapFacts(map)}</Facts>
       </VStack>
       {map.rank ? <MapRankMedal rank={map.rank} size="sm" /> : null}
     </>
@@ -823,18 +847,18 @@ function BannedWell({
   onEdit: () => void;
 }) {
   const banned = [...bannedCoIds].map((coId) => getCoById(coId)).filter((co) => co !== null);
-  const shown = banned.slice(0, BANNED_STAMPS_SHOWN);
+  const shown = banned.slice(0, BANNED_FACES_SHOWN);
   return (
     <VStack aria-label="Banned" role="group" xstyle={styles.field}>
       <Text color="inherit" type="inherit" xstyle={styles.fieldLabel}>
         Banned
       </Text>
       <HStack xstyle={styles.banned}>
-        <HStack as="span" xstyle={styles.bannedStamps}>
+        <HStack as="span" xstyle={styles.bannedFaces}>
           {banned.length === 0 ? (
             <Text color="secondary">None</Text>
           ) : (
-            shown.map((co) => <CoStamp coKey={co.key} key={co.key} xstyle={styles.bannedStamp} />)
+            shown.map((co) => <CoFace coKey={co.key} key={co.key} xstyle={styles.bannedFace} />)
           )}
           {banned.length > shown.length ? (
             <Text color="secondary">+{banned.length - shown.length}</Text>
@@ -1077,7 +1101,7 @@ const styles = stylex.create({
     paddingInline: "10px",
     backgroundColor: awbrnVars.paper,
   },
-  bannedStamps: {
+  bannedFaces: {
     display: "inline-flex",
     flexWrap: "wrap",
     alignItems: "center",
@@ -1085,7 +1109,7 @@ const styles = stylex.create({
     flexGrow: 1,
     minInlineSize: 0,
   },
-  bannedStamp: {
+  bannedFace: {
     filter: "grayscale(1)",
     opacity: 0.8,
   },

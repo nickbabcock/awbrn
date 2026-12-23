@@ -1,0 +1,399 @@
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
+import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import * as stylex from "@stylexjs/stylex";
+import type { ReactNode } from "react";
+import { getCoPortrait } from "#/components/co_portraits.ts";
+import { CoArt } from "#/components/CoArt.tsx";
+import { getCoFullArt } from "#/components/co_full_art.ts";
+import { FactionLogo } from "#/components/FactionLogo.tsx";
+import { getFactionByCode } from "#/factions.ts";
+import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
+import type { MapCatalogEntry } from "#/maps/schemas.ts";
+import { fitHeadline, frontMapScale, frontShape } from "#/play/front_shape.ts";
+import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
+import { factionColorVar } from "#/ui/faction_colors.ts";
+import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+
+/** Who stands on one side of a front. A side nobody is known on has neither. */
+export interface FrontArmy {
+  coKey: string | null;
+  factionCode: string | null;
+  /** Who plays it, over their ground. */
+  name?: string;
+  /** Under the name: the rest of a crowded table. */
+  under?: ReactNode;
+}
+
+/** How far each row of ground reaches, in tiles, at each width. */
+const REACH = {
+  near: {
+    desk: [15, 15, 14, 11, 9, 10, 11, 9, 11, 10, 9, 8],
+    tablet: [9, 9, 8, 7, 6, 7, 7, 6, 7, 6, 6, 5],
+    phone: [20, 20, 3, 4, 3, 4, 4, 3],
+  },
+  far: {
+    desk: [7, 7, 7, 7, 6, 5, 7, 6, 5, 6, 7, 5],
+    tablet: [5, 5, 5, 5, 4, 3, 5, 4, 3, 4, 5, 3],
+    phone: [0, 0, 4, 4, 3, 3, 4, 3],
+  },
+} as const;
+
+/**
+ * The map between two armies: the ground each holds in its own color, taken in
+ * steps of a tile, and its commander. What to do next stands on ink at its
+ * foot. Pointing at the key in it moves the near front up.
+ */
+export function FrontLine({
+  call,
+  far,
+  headingId,
+  isCallHiddenOnPhone = false,
+  isShort = false,
+  map,
+  near,
+  over,
+  title,
+}: {
+  call?: ReactNode;
+  far?: FrontArmy;
+  headingId?: string;
+  /** A phone keeps these keys under the thumb instead. */
+  isCallHiddenOnPhone?: boolean;
+  /** Half the height, over a page with work of its own. */
+  isShort?: boolean;
+  map: Pick<MapCatalogEntry, "height" | "screenshot" | "width"> | null;
+  near: FrontArmy;
+  /** Under the title, on the near army's ground. */
+  over?: ReactNode;
+  title: string;
+}) {
+  return (
+    <VStack gap={0} xstyle={[styles.stage, stylex.defaultMarker()]}>
+      <VStack gap={0} xstyle={[styles.field, isShort && styles.fieldShort]}>
+        {map ? <FrontMap map={map} /> : null}
+        {far ? <Ground army={far} side="far" /> : null}
+        <Ground army={near} side="near" />
+        {far ? <Commander army={far} isShort={isShort} side="far" /> : null}
+        <Commander army={near} isShort={isShort} side="near" />
+        <VStack gap={0} xstyle={[styles.say, styles.ink(near.factionCode)]}>
+          <Heading
+            id={headingId}
+            level={1}
+            tabIndex={-1}
+            xstyle={[
+              styles.title,
+              styles.titleSize(
+                fitHeadline(title, 640, isShort ? 64 : 92),
+                fitHeadline(title, 395, 56),
+                fitHeadline(title, 352, 50),
+              ),
+            ]}
+          >
+            {title}
+          </Heading>
+          {over}
+        </VStack>
+        {far?.name ? (
+          <VStack gap={0} xstyle={[styles.sayFar, styles.ink(far.factionCode)]}>
+            <HStack as="span" align="center" xstyle={styles.foe}>
+              {far.factionCode ? (
+                <FactionLogo factionCode={far.factionCode} isLabelHidden size={14} />
+              ) : null}
+              <b
+                {...stylex.props(
+                  styles.foeName,
+                  styles.foeSize(fitHeadline(far.name, 235, 42), fitHeadline(far.name, 128, 26)),
+                )}
+              >
+                {far.name}
+              </b>
+              <VisuallyHidden>{armyWords(far)}</VisuallyHidden>
+            </HStack>
+            {far.under}
+          </VStack>
+        ) : null}
+      </VStack>
+      {call ? (
+        <VStack xstyle={[styles.call, isCallHiddenOnPhone && styles.notPhone]}>{call}</VStack>
+      ) : null}
+    </VStack>
+  );
+}
+
+/** The commander and army a picture shows, in words. */
+export function armyWords({ coKey, factionCode }: FrontArmy): string {
+  const parts = [
+    coKey ? getCoPortrait(coKey)?.displayName : null,
+    factionCode ? getFactionByCode(factionCode)?.displayName : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? `, ${parts.join(", ")}` : "";
+}
+
+function FrontMap({ map }: { map: Pick<MapCatalogEntry, "height" | "screenshot" | "width"> }) {
+  const scale = frontMapScale(map.width, map.height);
+  const picture = mapScreenshotSize("full", map.width, map.height);
+  return (
+    <img
+      alt=""
+      draggable={false}
+      fetchPriority="high"
+      height={picture.height * scale}
+      src={map.screenshot.full}
+      width={picture.width * scale}
+      {...stylex.props(
+        styles.map,
+        styles.mapAt((picture.width * scale) / 2, (picture.height + 16) * (scale / 2)),
+      )}
+    />
+  );
+}
+
+function Ground({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
+  const code = army.factionCode;
+  const { desk, tablet, phone } = REACH[side];
+  const shape = (inset: number) =>
+    styles.shape(
+      frontShape(desk, side, { inset }),
+      frontShape(tablet, side, { inset }),
+      frontShape(phone, side, { inset }),
+    );
+  return (
+    <Stack aria-hidden="true" as="span" xstyle={[styles.ground, side === "near" && styles.lean]}>
+      <Stack
+        as="span"
+        xstyle={[
+          styles.layer,
+          shape(0),
+          styles.fill(code ? factionColorVar(code, "dark") : awbrnVars.ink300),
+        ]}
+      />
+      <Stack
+        as="span"
+        xstyle={[
+          styles.layer,
+          shape(1),
+          styles.fill(code ? factionColorVar(code, "accent") : awbrnVars.ink200),
+        ]}
+      />
+    </Stack>
+  );
+}
+
+/** The viewer's own army before it has a commander is its crest; an enemy's is a question mark. */
+function CrestOrUnknown({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
+  return side === "near" && army.factionCode ? (
+    <Stack as="span" xstyle={styles.crest}>
+      <FactionLogo factionCode={army.factionCode} isLabelHidden size={112} />
+    </Stack>
+  ) : (
+    <b {...stylex.props(styles.unknown)}>?</b>
+  );
+}
+
+/** The commander at 2x, cut off by the foot of the map. */
+function Commander({
+  army,
+  isShort,
+  side,
+}: {
+  army: FrontArmy;
+  isShort: boolean;
+  side: "near" | "far";
+}) {
+  return (
+    <Stack
+      aria-hidden="true"
+      as="span"
+      xstyle={[
+        styles.stand,
+        side === "near" ? styles.standNear : styles.standFar,
+        isShort && (side === "near" ? styles.standNearShort : styles.standFarShort),
+        styles.ink(army.factionCode),
+      ]}
+    >
+      {getCoFullArt(army.coKey) ? (
+        <CoArt coKey={army.coKey} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
+      ) : (
+        <CrestOrUnknown army={army} side={side} />
+      )}
+    </Stack>
+  );
+}
+
+const styles = stylex.create({
+  stage: {
+    position: "relative",
+    "--spare": {
+      default: "max(0px, calc((100vw - 1440px) / 2))",
+      [pageLayout.belowRailMedia]: "0px",
+    },
+    backgroundColor: awbrnVars.ink900,
+  },
+  field: {
+    position: "relative",
+    overflow: "hidden",
+    blockSize: { default: "536px", [pageLayout.phoneMedia]: "384px" },
+    backgroundColor: awbrnVars.ink800,
+  },
+  fieldShort: {
+    blockSize: "336px",
+  },
+  map: {
+    position: "absolute",
+    maxInlineSize: "none",
+    imageRendering: "pixelated",
+    userSelect: "none",
+  },
+  mapAt: (halfWidth: number, middle: number) => ({
+    left: {
+      default: `calc(round(50%, 1px) + 65px - ${halfWidth}px)`,
+      [pageLayout.belowRailMedia]: `calc(round(50%, 1px) - ${halfWidth}px)`,
+    },
+    top: `calc(round(46%, 1px) - ${middle}px)`,
+  }),
+  ground: {
+    position: "absolute",
+    inset: 0,
+  },
+  // The near army leans in when its key is pointed at.
+  lean: {
+    transform: {
+      default: null,
+      [stylex.when.ancestor(":has([data-go]:hover, [data-go]:focus-visible)")]: "translateX(48px)",
+    },
+    transitionProperty: "transform",
+    transitionDuration: { default: "160ms", [pageLayout.reducedMotionMedia]: "0s" },
+    transitionTimingFunction: "steps(3, jump-start)",
+  },
+  layer: {
+    position: "absolute",
+    inset: 0,
+  },
+  shape: (desk: string, tablet: string, phone: string) => ({
+    clipPath: { default: desk, [pageLayout.tabletMedia]: tablet, [pageLayout.phoneMedia]: phone },
+  }),
+  fill: (color: string) => ({
+    backgroundColor: color,
+  }),
+  ink: (code: string | null) => ({
+    color: code ? factionColorVar(code, "on") : awbrnVars.ink900,
+  }),
+  stand: {
+    position: "absolute",
+    inlineSize: 0,
+    blockSize: 0,
+  },
+  standNear: {
+    left: {
+      default: "calc(var(--spare) + 200px)",
+      [pageLayout.tabletMedia]: "150px",
+      [pageLayout.phoneMedia]: "86px",
+    },
+    top: { default: "212px", [pageLayout.phoneMedia]: "126px" },
+  },
+  standFar: {
+    left: {
+      default: "calc(100% - var(--spare) - 168px)",
+      [pageLayout.tabletMedia]: "calc(100% - 116px)",
+      [pageLayout.phoneMedia]: "calc(100% - 80px)",
+    },
+    top: { default: "150px", [pageLayout.phoneMedia]: "196px" },
+  },
+  standNearShort: {
+    top: { default: "128px", [pageLayout.phoneMedia]: "120px" },
+  },
+  standFarShort: {
+    top: { default: "110px", [pageLayout.phoneMedia]: "172px" },
+  },
+  crest: {
+    position: "absolute",
+    transform: "translateX(-50%)",
+  },
+  unknown: {
+    position: "absolute",
+    transform: "translate(-50%, -4%)",
+    fontSize: { default: "240px", [pageLayout.phoneMedia]: "150px" },
+    fontStretch: "125%",
+    fontWeight: 900,
+    lineHeight: 1,
+  },
+  say: {
+    position: "absolute",
+    insetInlineStart: {
+      default: "calc(var(--spare) + 26px)",
+      [pageLayout.phoneMedia]: "16px",
+    },
+    insetBlockStart: { default: "24px", [pageLayout.phoneMedia]: "14px" },
+    alignItems: "flex-start",
+  },
+  title: {
+    color: "inherit",
+    letterSpacing: "-0.035em",
+    lineHeight: 1,
+    outlineColor: "currentColor",
+    whiteSpace: "nowrap",
+  },
+  titleSize: (desk: number, tablet: number, phone: number) => ({
+    fontSize: {
+      default: `${desk}px`,
+      [pageLayout.tabletMedia]: `${tablet}px`,
+      [pageLayout.phoneMedia]: `${phone}px`,
+    },
+  }),
+  sayFar: {
+    position: "absolute",
+    insetInlineEnd: {
+      default: "calc(var(--spare) + 26px)",
+      [pageLayout.phoneMedia]: "14px",
+    },
+    insetBlockStart: { default: "26px", [pageLayout.phoneMedia]: "108px" },
+    alignItems: "flex-end",
+    gap: "8px",
+    maxInlineSize: {
+      default: "300px",
+      [pageLayout.tabletMedia]: "220px",
+      [pageLayout.phoneMedia]: "176px",
+    },
+  },
+  foe: {
+    gap: "8px",
+    maxInlineSize: "100%",
+  },
+  foeName: {
+    minInlineSize: 0,
+    overflow: "hidden",
+    fontStretch: "125%",
+    fontWeight: 900,
+    letterSpacing: "-0.025em",
+    lineHeight: 1.15,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  foeSize: (desk: number, phone: number) => ({
+    fontSize: {
+      default: `${desk}px`,
+      [pageLayout.belowRailMedia]: `${phone}px`,
+    },
+  }),
+  notPhone: {
+    display: { default: "flex", [pageLayout.phoneMedia]: "none" },
+  },
+  call: {
+    position: {
+      default: "absolute",
+      [pageLayout.belowRailMedia]: "relative",
+    },
+    insetInlineStart: { default: "calc(var(--spare) + 420px)", [pageLayout.belowRailMedia]: 0 },
+    insetInlineEnd: { default: "calc(var(--spare) + 344px)", [pageLayout.belowRailMedia]: 0 },
+    insetBlockEnd: { default: "28px", [pageLayout.belowRailMedia]: 0 },
+    boxSizing: "border-box",
+    padding: { default: "18px 18px 18px 22px", [pageLayout.belowRailMedia]: "14px 16px 16px" },
+    backgroundColor: awbrnVars.ink900,
+    boxShadow: {
+      default: `0 0 0 3px ${awbrnVars.textOnInkStrong}`,
+      [pageLayout.belowRailMedia]: "none",
+    },
+    color: awbrnVars.textOnInkStrong,
+  },
+});

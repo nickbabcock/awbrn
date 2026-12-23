@@ -15,10 +15,10 @@ import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
+import { getCoById } from "#/co_roster.ts";
 import { coTierListFor } from "#/co_tiers.ts";
-import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
 import { mapCatalogEntryQueryOptions, mapRevisionQueryOptions } from "#/maps/maps.queries.ts";
 import { matchKeys } from "#/matches/matches.keys.ts";
@@ -29,19 +29,13 @@ import { useSeatChanges } from "#/matches/useSeatChanges.ts";
 import { Countdown } from "#/matchmaking/components/Countdown.tsx";
 import { updateRankedConfirmationFn } from "#/matchmaking/matchmaking.functions.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
-import { rankedPoolCopy } from "#/matchmaking/ranked_display.ts";
 import { CoBrief } from "#/play/CoBrief.tsx";
 import { useOpeningCo } from "#/play/opening_co.ts";
-import { SeatStamp } from "#/play/Opponents.tsx";
-import {
-  BattlefieldPeek,
-  BattlefieldPicture,
-  Fact,
-  SetupClock,
-  setupStyles,
-} from "#/play/setup.tsx";
+import { SeatFace } from "#/play/Opponents.tsx";
+import { BattlefieldPicture, SetupStage, setupStyles } from "#/play/setup.tsx";
 import { TaskDock } from "#/play/TaskDock.tsx";
 import { TierPicker } from "#/play/TierPicker.tsx";
+import { HIDDEN_ARMY } from "#/play/useTable.ts";
 import { playerKeys } from "#/players/players.keys.ts";
 import { Button } from "#/ui/Button.tsx";
 import { RouterButton } from "#/ui/astryx-links.tsx";
@@ -50,7 +44,7 @@ import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconCheck } from "#/ui/icons.tsx";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 import { Page } from "#/ui/Page.tsx";
-import { Sheet, SheetBody, SheetFoot } from "#/ui/Sheet.tsx";
+import { Sheet, SheetBody } from "#/ui/Sheet.tsx";
 
 /** How often the page asks whether the other player has readied. */
 const CONFIRMATION_POLL_INTERVAL_MS = 15_000;
@@ -65,7 +59,6 @@ export function RankedPendingPage({
   const session = useAppSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const briefId = useId();
   const detailQueryOptions = matchDetailQueryOptions(matchId, joinSlug);
   const { data: match } = useSuspenseQuery({
     ...detailQueryOptions,
@@ -123,9 +116,9 @@ export function RankedPendingPage({
   const [previewCoId, setPreviewCoId] = useState<number | null>(null);
 
   // The briefing opens on a commander (the player's last, else Andy) rather
-  // than an empty box, so Ready is the red key from the first look. It is
+  // than an empty box, so Ready is the filled key from the first look. It is
   // only shown until the player acts: Ready saves it first, and a tap on
-  // another stamp replaces it. Looking at a pairing never writes to it.
+  // another face replaces it. Looking at a pairing never writes to it.
   const needsOpeningCo =
     seat !== undefined && seat.coId === null && !seat.ready && match.phase === "pending";
   const openingCo = useOpeningCo(bannedCoIds, matchId, { isEnabled: needsOpeningCo });
@@ -224,181 +217,151 @@ export function RankedPendingPage({
   );
 
   return (
-    <Page>
-      <header>
-        <BackLink label="Ranked" to="/ranked" />
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {mapName}
-          </Heading>
-          {deadlineAt && !isReady ? (
-            <VStack xstyle={setupStyles.phoneHidden}>
-              <SetupClock>
-                <Countdown
-                  deadlineAt={deadlineAt}
-                  isOnInk
-                  onExpire={recheck}
-                  size="lead"
-                  tone="urgent"
-                />
-              </SetupClock>
-            </VStack>
-          ) : null}
-        </HStack>
-      </header>
-
-      {error ? <ProblemBanner title={error} /> : null}
-      {seatError ? (
-        <ProblemBanner
-          action={
-            <Button
-              isDisabled={isBusy || !isOpen}
-              label="Retry"
-              onClick={() => seatChanges.changes.retry()}
-              size="sm"
+    <VStack gap={0}>
+      <SetupStage
+        back={<BackLink label="Ranked" to="/ranked" />}
+        far={HIDDEN_ARMY}
+        keys={
+          isReady ? null : (
+            <>
+              {declineKey()}
+              {readyKey()}
+            </>
+          )
+        }
+        line={
+          deadlineAt ? (
+            <Countdown
+              deadlineAt={deadlineAt}
+              isOnInk
+              onExpire={recheck}
+              size="stage"
+              tone="default"
             />
-          }
-          title="Your commander was not saved"
-        />
-      ) : null}
-      {isReady ? (
-        <ProblemBanner
-          icon={<Icon icon={IconCheck} />}
-          status="success"
-          title={
-            <HStack as="span" xstyle={styles.readyLine}>
-              Ready
-              {deadlineAt ? (
-                <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
-              ) : null}
-            </HStack>
-          }
-        />
-      ) : null}
-
-      <VStack xstyle={setupStyles.grid}>
-        <VStack xstyle={setupStyles.side}>
-          <VStack xstyle={setupStyles.first}>
-            <Sheet aria-labelledby={briefId}>
-              <BattlefieldPeek
-                facts={
-                  <>
-                    <Fact isStrong>
-                      {faction ? (
-                        <FactionLogo factionCode={faction.code} isLabelHidden size={14} />
-                      ) : null}
-                      {faction?.displayName ?? "Unknown army"}
-                    </Fact>
-                    <Fact>{seat.slotIndex === 0 ? "Moves first" : "Moves second"}</Fact>
-                    <Fact>
-                      {match.pool
-                        ? rankedPoolCopy(match.pool).name
-                        : match.settings.fogEnabled
-                          ? "Fog"
-                          : "Ranked"}
-                    </Fact>
-                  </>
-                }
-                mapId={match.mapId}
-                mapName={mapName}
-                revision={match.mapRevision}
-              />
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                <CoBrief
-                  coId={previewCoId ?? shownCoId}
-                  factionCode={faction?.code ?? null}
-                  headingId={briefId}
-                />
-              </SheetBody>
-              {isReady ? null : (
-                <VStack xstyle={setupStyles.phoneHidden}>
-                  <SheetFoot>
-                    {declineKey()}
-                    {readyKey()}
-                  </SheetFoot>
-                </VStack>
-              )}
-            </Sheet>
-          </VStack>
-          <VStack xstyle={[setupStyles.after, setupStyles.phoneHidden]}>
-            <Sheet aria-label="Battlefield">
-              <SheetBody xstyle={setupStyles.pickerBody}>
-                <BattlefieldPicture mapId={match.mapId} revision={match.mapRevision} />
-              </SheetBody>
-            </Sheet>
-          </VStack>
-        </VStack>
-        <VStack xstyle={setupStyles.picker}>
-          <Sheet aria-label="Commander">
-            <SheetBody xstyle={setupStyles.pickerBody}>
-              <TierPicker
-                bannedCoIds={bannedCoIds}
-                chosenCoId={shownCoId}
-                factionCode={faction?.code ?? null}
-                isDisabled={isReady || confirmation.isPending || !isOpen}
-                mode="pick"
-                onPick={(coId) => {
-                  if (!confirmation.isPending) {
-                    seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
-                  }
-                }}
-                onPreview={setPreviewCoId}
-                tierList={tierList}
-              />
-            </SheetBody>
-          </Sheet>
-        </VStack>
-      </VStack>
-
-      {isReady ? null : (
-        <TaskDock
-          isOwed
-          keys={
-            <>
-              {declineKey(true)}
-              {readyKey(true)}
-            </>
-          }
-          label="Your pick"
-          line={
-            <>
-              <SeatStamp coId={shownCoId} factionCode={faction?.code ?? null} />
-              {deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="urgent" /> : null}
-            </>
-          }
-        />
-      )}
-
-      <ModalSheet
-        footer={
+          ) : null
+        }
+        mapId={match.mapId}
+        near={{
+          coKey: getCoById(previewCoId ?? shownCoId)?.key ?? null,
+          factionCode: faction?.code ?? null,
+        }}
+        over={
           <>
-            <Button label="Keep pairing" onClick={() => setIsDeclineOpen(false)} />
-            <Button
-              clickAction={async () => {
-                setIsDeclineOpen(false);
-                confirmation.mutate([{ action: "refuse" }]);
-              }}
-              label="Confirm decline"
-              variant="destructive"
-              xstyle={styles.armed}
-            />
+            <span>{seat.slotIndex === 0 ? "Moves first" : "Moves second"}</span>
+            {match.settings.fogEnabled ? <span>Fog</span> : null}
           </>
         }
-        isOpen={isDeclineOpen}
-        onOpenChange={setIsDeclineOpen}
-        purpose="form"
-        title="Void this pairing?"
-      >
-        <Text as="p" color="secondary" xstyle={styles.declineBody}>
-          Your rating is unchanged.
-        </Text>
-      </ModalSheet>
-    </Page>
+        revision={match.mapRevision}
+        title={mapName}
+      />
+      <Page>
+        {error ? <ProblemBanner title={error} /> : null}
+        {seatError ? (
+          <ProblemBanner
+            action={
+              <Button
+                isDisabled={isBusy || !isOpen}
+                label="Retry"
+                onClick={() => seatChanges.changes.retry()}
+                size="sm"
+              />
+            }
+            title="Your commander was not saved"
+          />
+        ) : null}
+        {isReady ? (
+          <ProblemBanner
+            icon={<Icon icon={IconCheck} />}
+            status="success"
+            title={
+              <HStack as="span" xstyle={styles.readyLine}>
+                Ready
+                {deadlineAt ? (
+                  <Countdown deadlineAt={deadlineAt} onExpire={recheck} tone="theirs" />
+                ) : null}
+              </HStack>
+            }
+          />
+        ) : null}
+
+        <VStack xstyle={setupStyles.grid}>
+          <VStack xstyle={setupStyles.side}>
+            <VStack xstyle={setupStyles.after}>
+              <BattlefieldPicture mapId={match.mapId} revision={match.mapRevision} />
+            </VStack>
+          </VStack>
+          <VStack xstyle={setupStyles.picker}>
+            <Sheet aria-label="Commander">
+              <SheetBody xstyle={setupStyles.pickerBody}>
+                <CoBrief coId={previewCoId ?? shownCoId} />
+                <TierPicker
+                  bannedCoIds={bannedCoIds}
+                  chosenCoId={shownCoId}
+                  factionCode={faction?.code ?? null}
+                  isDisabled={isReady || confirmation.isPending || !isOpen}
+                  mode="pick"
+                  onPick={(coId) => {
+                    if (!confirmation.isPending) {
+                      seatChanges.changes.select(seat.slotIndex, { coId, ready: false });
+                    }
+                  }}
+                  onPreview={setPreviewCoId}
+                  tierList={tierList}
+                />
+              </SheetBody>
+            </Sheet>
+          </VStack>
+        </VStack>
+
+        {isReady ? null : (
+          <TaskDock
+            keys={
+              <>
+                {declineKey(true)}
+                {readyKey(true)}
+              </>
+            }
+            label="Your pick"
+            line={
+              <>
+                <SeatFace coId={shownCoId} factionCode={faction?.code ?? null} />
+                {deadlineAt ? <Countdown deadlineAt={deadlineAt} tone="default" /> : null}
+              </>
+            }
+          />
+        )}
+
+        <ModalSheet
+          footer={
+            <>
+              <Button label="Keep pairing" onClick={() => setIsDeclineOpen(false)} />
+              <Button
+                clickAction={async () => {
+                  setIsDeclineOpen(false);
+                  confirmation.mutate([{ action: "refuse" }]);
+                }}
+                label="Confirm decline"
+                variant="destructive"
+                xstyle={styles.armed}
+              />
+            </>
+          }
+          isOpen={isDeclineOpen}
+          onOpenChange={setIsDeclineOpen}
+          purpose="form"
+          title="Void this pairing?"
+        >
+          <Text as="p" color="secondary" xstyle={styles.declineBody}>
+            Your rating is unchanged.
+          </Text>
+        </ModalSheet>
+      </Page>
+    </VStack>
   );
 }
 
 /**
- * A pairing whose window has closed, run out or declined. The band, Ready and
+ * A pairing whose window has closed, run out or declined. Ready and
  * Decline go with it, and the page is a banner with the way back to Ranked.
  */
 export function ClosedPairing({ match }: { match: MatchSnapshot }) {
@@ -407,13 +370,7 @@ export function ClosedPairing({ match }: { match: MatchSnapshot }) {
   const mapName = mapQuery.data?.metadata.name ?? mapEntryQuery.data?.name ?? `Map ${match.mapId}`;
   return (
     <Page>
-      <header>
-        <HStack xstyle={setupStyles.head}>
-          <Heading level={1} xstyle={setupStyles.title}>
-            {mapName}
-          </Heading>
-        </HStack>
-      </header>
+      <Heading level={1}>{mapName}</Heading>
       <ProblemBanner
         action={<RouterButton label="Ranked" size="sm" to="/ranked" />}
         status="warning"

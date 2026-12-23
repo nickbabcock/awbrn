@@ -1,8 +1,5 @@
 import { Heading } from "@astryxdesign/core/Heading";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack, Stack, VStack } from "@astryxdesign/core/Stack";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import {
   useInfiniteQuery,
@@ -12,630 +9,469 @@ import {
 } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
-import { useId, useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { chooseFirstMatchMap } from "#/home/depicted.ts";
-import { FirstMatch } from "#/home/FirstMatch.tsx";
-import { Landing, rankedMapsQueryOptions } from "#/home/Landing.tsx";
-import { MapPicture } from "#/maps/components/MapPicture.tsx";
-import { MapRankMedal } from "#/maps/components/MapRankMedal.tsx";
-import { mapScreenshotSize } from "#/maps/map_screenshot.ts";
+import { getCoById } from "#/co_roster.ts";
+import { CoArt } from "#/components/CoArt.tsx";
+import { CpuProblem, useChallenge } from "#/home/Challenge.tsx";
+import { duelMaps } from "#/home/home_maps.ts";
+import { Landing } from "#/home/Landing.tsx";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
+import { useCpuMatch } from "#/home/useCpuMatch.ts";
 import { mapCatalogEntryQueryOptions } from "#/maps/maps.queries.ts";
 import type { MapCatalogEntry } from "#/maps/schemas.ts";
+import { aiProfileDisplay, DEFAULT_AI_PROFILE_ID } from "#/matches/ai_profiles.ts";
 import { matchesBrowseQueryOptions, myMatchesQueryOptions } from "#/matches/matches.queries.ts";
-import type { MatchBrowseSummary, MyMatchSummary } from "#/matches/schemas.ts";
-import { MatchFaces, MatchRow, MatchTitle } from "#/play/MatchRow.tsx";
-import { headingLooks } from "#/play/headings.ts";
-import { MatchThumb, useMinimapState } from "#/play/MatchThumb.tsx";
-import { Postage, mapPostage } from "#/play/Postage.tsx";
+import type { MatchBrowseSummary } from "#/matches/schemas.ts";
+import { MatchBout, MatchClock, Others, Seats } from "#/play/Bout.tsx";
+import { FrontLine } from "#/play/FrontLine.tsx";
+import { MatchThumb } from "#/play/MatchThumb.tsx";
+import { MatchTitle } from "#/play/MatchTitle.tsx";
 import { matchKeyLabel, orderMatchRows, type MatchRowData } from "#/play/match_rows.ts";
-import {
-  clockTerms,
-  isClockLow,
-  seatsFigure,
-  timeLeftFigure,
-  timeLeftLabel,
-} from "#/play/terms.ts";
+import { openingCoId, FIRST_CO_ID } from "#/play/opening_co.ts";
+import { clockTerms } from "#/play/terms.ts";
 import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
+import { useTable } from "#/play/useTable.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { RouterButton } from "#/ui/astryx-links.tsx";
-import { CountBadge } from "#/ui/CountBadge.tsx";
-import { EmptySheet } from "#/ui/EmptySheet.tsx";
-import { IconMap, IconNext, IconRoute } from "#/ui/icons.tsx";
-import { RouterListRow } from "#/ui/ListRow.tsx";
-import { Page } from "#/ui/Page.tsx";
+import { Button } from "#/ui/Button.tsx";
+import { factionColorVar } from "#/ui/faction_colors.ts";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Sheet, SheetBody, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
-import { TimeLeft } from "#/ui/TimeLeft.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 
-/** How many open lobbies the rail lists before its head hands off to the full list. */
-const RAIL_LOBBY_COUNT = 4;
+/** How many lobbies stand beside the player's matches. */
+const LOBBY_COUNT = 2;
+/** How many tiles home shows; My games has them all. */
+const TILE_COUNT = 8;
+/** The side stands fourth: the end of the first row on a desktop. */
+const SIDE_AT = 3;
 
-/** The lead card's map well, and the room the minimap gets inside it. */
-const LEAD_WELL = { desktop: 176, phone: 112 } as const;
-const LEAD_ROOM = { desktop: 160, phone: 80 } as const;
+const NO_BANS: ReadonlySet<number> = new Set<number>();
 
 export function HomePage() {
-  const session = useAppSession();
-  return session ? <PlayerHome viewerId={session.user.id} /> : <Landing />;
+  return useAppSession() ? <PlayerHome /> : <Landing />;
 }
 
-/**
- * Home is triage: what waits on the player leads; what waits on somebody else
- * is one row into My games.
- */
-function PlayerHome({ viewerId }: { viewerId: string }) {
+/** The match that waits on the player longest leads; the rest, and what else to play, stand under it. */
+function PlayerHome() {
   const { data } = useSuspenseQuery(myMatchesQueryOptions());
-  const lobbies = useOpenLobbies();
+  const { data: browse } = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
+  const { data: catalog } = useInfiniteQuery(rankedMapsQueryOptions());
   const { confirmDeadlines, rankedMaps } = useRankedMatches(true);
-
+  const maps = useMemo(
+    () => duelMaps(catalog?.pages.flatMap((page) => page.maps) ?? []),
+    [catalog],
+  );
   const rows = useMemo(
     () => orderMatchRows(data.matches, confirmDeadlines, rankedMaps),
     [confirmDeadlines, data.matches, rankedMaps],
   );
-  const owed = rows.filter((row) => row.isOwed);
-  const waiting = rows.filter((row) => !row.isOwed);
-  const now = useListNow(owed.map((row) => row.deadlineAt));
-  // A lobby the player already sits in is in their queue; the rail is for
-  // lobbies they could still join.
-  const joinable = useMemo(() => {
+  // A lobby the player already sits in is one of their matches.
+  const lobbies = useMemo(() => {
     const mine = new Set(data.matches.map((match) => match.matchId));
-    return lobbies.filter((lobby) => !mine.has(lobby.matchId));
-  }, [data.matches, lobbies]);
+    return browse.pages
+      .flatMap((page) => page.matches)
+      .filter((lobby) => !mine.has(lobby.matchId))
+      .slice(0, LOBBY_COUNT);
+  }, [browse, data.matches]);
+  const now = useListNow(rows.map((row) => row.deadlineAt));
 
-  const [lead, ...rest] = owed;
-
-  if (!data.hasPlayed) {
-    return <FirstRunHome lobbies={joinable} />;
-  }
-
-  return (
-    <Page>
-      <VStack xstyle={styles.grid}>
-        <VStack xstyle={styles.column}>
-          {lead ? (
-            <OwedSheet count={owed.length} lead={lead} now={now} rest={rest} viewerId={viewerId} />
-          ) : (
-            <>
-              <VisuallyHidden>
-                <Heading level={1}>Home</Heading>
-              </VisuallyHidden>
-              <EmptySheet title="Nothing waits on you" />
-            </>
-          )}
-          {waiting.length > 0 ? <WaitingLink count={waiting.length} /> : null}
-        </VStack>
-        <aside aria-label="More to play" {...stylex.props(styles.column)}>
-          <LobbiesSheet lobbies={joinable} />
-          <NewlyRanked />
-          <PlanLink />
-        </aside>
-      </VStack>
-    </Page>
-  );
-}
-
-/** Newly ranked drops to its row here so the first match stays the brightest art. */
-function FirstRunHome({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
-  const { data } = useInfiniteQuery(rankedMapsQueryOptions());
-  const map = useMemo(
-    () => chooseFirstMatchMap(data?.pages.flatMap((page) => page.maps) ?? []),
-    [data],
-  );
-  return (
-    <Page>
-      <VStack xstyle={styles.grid}>
-        <VStack xstyle={styles.column}>
-          <FirstMatch lobbies={lobbies.slice(0, RAIL_LOBBY_COUNT)} map={map} />
-        </VStack>
-        <aside aria-label="More to play" {...stylex.props(styles.column)}>
-          <NewlyRanked isCompact />
-          <PlanLink />
-        </aside>
-      </VStack>
-    </Page>
-  );
-}
-
-function OwedSheet({
-  count,
-  lead,
-  now,
-  rest,
-  viewerId,
-}: {
-  count: number;
-  lead: MatchRowData;
-  now: number;
-  rest: MatchRowData[];
-  viewerId: string;
-}) {
-  const headingId = useId();
-  return (
-    <Sheet aria-labelledby={headingId} isOwed>
-      <SheetHead>
-        <Heading id={headingId} level={1}>
-          Your move{" "}
-          <CountBadge
-            count={count}
-            label={count === 1 ? "1 match" : `${count} matches`}
-            size="heading"
-          />
-        </Heading>
-      </SheetHead>
-      <SheetBody>
-        <LeadCard now={now} row={lead} viewerId={viewerId} />
-      </SheetBody>
-      {rest.length > 0 ? (
-        <SheetRows>
-          {rest.map((row) => (
-            <SheetRow key={row.match.matchId}>
-              <MatchRow isAboveFold now={now} row={row} viewerId={viewerId} />
-            </SheetRow>
-          ))}
-        </SheetRows>
-      ) : null}
-    </Sheet>
-  );
-}
-
-function LeadCard({ now, row, viewerId }: { now: number; row: MatchRowData; viewerId: string }) {
-  const { match } = row;
-  const remaining = row.deadlineAt === null ? null : row.deadlineAt - now;
-  const tone =
-    remaining !== null && match.phase === "active" && isClockLow(remaining, match.settings.clock)
-      ? "urgent"
-      : "default";
-
-  return (
-    <article {...stylex.props(styles.lead)}>
-      <LeadBoard match={match} />
-      <VStack xstyle={styles.leadBody}>
-        <Heading level={2} xstyle={styles.leadTitle}>
-          <MatchTitle isRanked={row.isRanked} mapName={row.mapName} match={match} />
-        </Heading>
-        <MatchFaces match={match} viewerId={viewerId} />
-      </VStack>
-      <HStack xstyle={styles.leadAct}>
-        {remaining !== null ? (
-          <TimeLeft
-            label={timeLeftLabel(remaining)}
-            size="lead"
-            tone={tone}
-            value={timeLeftFigure(remaining)}
-          />
-        ) : null}
-        <RouterButton
-          label={matchKeyLabel(row)}
-          params={{ matchId: match.matchId }}
-          size="lg"
-          to="/matches/$matchId"
-          variant="primary"
-          xstyle={styles.leadKey}
+  const lead = rows[0]?.isOwed ? rows[0] : null;
+  if (lead) {
+    const coId = openingCoId(data.matches, NO_BANS, "") ?? FIRST_CO_ID;
+    return (
+      <VStack gap={0}>
+        <LeadMatch now={now} row={lead} />
+        <Under
+          now={now}
+          rows={rows.slice(1)}
+          side={
+            <VStack gap={0} xstyle={[styles.side, rows.length === 1 && styles.sideAlone]}>
+              {maps[0] ? <CpuCard coId={coId} map={maps[0]} /> : null}
+              <Lobbies lobbies={lobbies} />
+            </VStack>
+          }
         />
-      </HStack>
-    </article>
+        <More />
+      </VStack>
+    );
+  }
+  return maps.length > 0 ? (
+    <IdleHome lobbies={lobbies} maps={maps} now={now} rows={rows} />
+  ) : (
+    <VStack gap={0}>
+      <VisuallyHidden>
+        <Heading level={1}>Play</Heading>
+      </VisuallyHidden>
+      <Under
+        now={now}
+        rows={rows}
+        side={
+          <VStack gap={0} xstyle={styles.side}>
+            <RankedCard army={null} />
+            <Lobbies lobbies={lobbies} />
+          </VStack>
+        }
+      />
+      <More />
+    </VStack>
   );
 }
 
-/**
- * Paper until the minimap is drawn, then the minimap on ink at the largest
- * whole scale that fits, cropped to its middle when even 1x is larger.
- */
-function LeadBoard({
-  match,
-}: {
-  match: Pick<MyMatchSummary, "mapId" | "mapRevision" | "matchId">;
-}) {
-  const { data: map, isError } = useQuery(
-    mapCatalogEntryQueryOptions(match.mapId, match.mapRevision),
-  );
-  const { imageProps, state } = useMinimapState();
-  const isFailed = isError || state === "failed";
+function LeadMatch({ now, row }: { now: number; row: MatchRowData }) {
+  const { match } = row;
+  const table = useTable(match);
+  const { data: map } = useQuery(mapCatalogEntryQueryOptions(match.mapId, match.mapRevision));
   return (
-    <Link
-      aria-hidden="true"
-      params={{ matchId: match.matchId }}
-      tabIndex={-1}
-      to="/matches/$matchId"
-      {...stylex.props(styles.leadBoard, state === "ready" && map && styles.leadBoardInked)}
-    >
-      {isFailed ? (
-        <Icon icon={IconMap} size="lg" xstyle={styles.leadBoardFailed} />
-      ) : map ? (
-        <LeadMinimap imageProps={imageProps} isReady={state === "ready"} map={map} />
-      ) : null}
-    </Link>
-  );
-}
-
-function LeadMinimap({
-  imageProps,
-  isReady,
-  map,
-}: {
-  imageProps: ReturnType<typeof useMinimapState>["imageProps"];
-  isReady: boolean;
-  map: MapCatalogEntry;
-}) {
-  const picture = mapScreenshotSize("small", map.width, map.height);
-  const longest = Math.max(picture.width, picture.height);
-  const desktop = Math.max(1, Math.floor(LEAD_ROOM.desktop / longest));
-  const phone = Math.max(1, Math.floor(LEAD_ROOM.phone / longest));
-  return (
-    <img
-      alt=""
-      fetchPriority="high"
-      height={picture.height}
-      src={map.screenshot.small}
-      width={picture.width}
-      {...imageProps}
-      {...stylex.props(
-        styles.leadPicture,
-        !isReady && styles.leadPicturePending,
-        styles.leadPictureSize(
-          picture.width * desktop,
-          picture.height * desktop,
-          picture.width * phone,
-          picture.height * phone,
-        ),
-      )}
+    <FrontLine
+      call={
+        <HStack xstyle={styles.call}>
+          <MatchClock now={now} row={row} size="stage" />
+          <Heading level={2} xstyle={styles.callTitle}>
+            <MatchTitle isRanked={row.isRanked} mapName={row.mapName} match={match} />
+          </Heading>
+          <RouterButton
+            data-go=""
+            label={matchKeyLabel(row)}
+            params={{ matchId: match.matchId }}
+            size="lg"
+            to="/matches/$matchId"
+            variant="primary"
+            xstyle={styles.go}
+          />
+        </HStack>
+      }
+      far={table.far ? { ...table.far, under: <Others armies={table.others} /> } : undefined}
+      map={map ?? null}
+      near={table.near}
+      title={
+        match.phase === "active"
+          ? "Your turn"
+          : match.phase === "pending"
+            ? "You are paired"
+            : "Get ready"
+      }
     />
   );
 }
 
-/** One row into My games, not a second copy of that list. */
-function WaitingLink({ count }: { count: number }) {
+function IdleHome({
+  lobbies,
+  maps,
+  now,
+  rows,
+}: {
+  lobbies: MatchBrowseSummary[];
+  maps: MapCatalogEntry[];
+  now: number;
+  rows: MatchRowData[];
+}) {
+  const challenge = useChallenge(maps);
   return (
-    <Link
-      aria-label={`Waiting: ${count === 1 ? "1 match" : `${count} matches`}, in My games`}
-      to="/my/matches"
-      {...stylex.props(styles.waiting)}
+    <VStack gap={0}>
+      {challenge.stage}
+      <Stack xstyle={styles.idle}>
+        {challenge.roster}
+        <VStack gap={0} xstyle={styles.side}>
+          <RankedCard army={challenge.army} />
+          <Lobbies lobbies={lobbies} />
+        </VStack>
+      </Stack>
+      {rows.length > 0 ? <Under now={now} rows={rows} side={null} /> : null}
+      <More />
+    </VStack>
+  );
+}
+
+function Under({ now, rows, side }: { now: number; rows: MatchRowData[]; side: ReactNode }) {
+  const shown = rows.slice(0, TILE_COUNT);
+  const tiles = shown.map((row, index) => (
+    <MatchBout isAboveFold={index < SIDE_AT} key={row.match.matchId} now={now} row={row} />
+  ));
+  return (
+    <section aria-label="More to play" {...stylex.props(styles.under)}>
+      {tiles.slice(0, SIDE_AT)}
+      {side}
+      {tiles.slice(SIDE_AT)}
+      {rows.length > shown.length ? (
+        <RouterButton
+          label={`All ${rows.length + 1} games`}
+          to="/my/matches"
+          variant="secondary"
+          xstyle={[quietKey.outline, styles.all]}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function CpuCard({ coId, map }: { coId: number; map: MapCatalogEntry }) {
+  const match = useCpuMatch({ coId, map, tier: DEFAULT_AI_PROFILE_ID });
+  return (
+    <ArmyCard
+      army={match.playerFaction}
+      coKey={getCoById(coId)?.key}
+      note={`${aiProfileDisplay(DEFAULT_AI_PROFILE_ID)?.label}, ${map.name}`}
+      title="Play the CPU"
     >
-      <Text color="inherit" type="inherit" xstyle={styles.waitingTitle}>
-        Waiting
-      </Text>
-      <Text color="inherit" type="inherit" xstyle={styles.waitingCount}>
-        {count}
-      </Text>
-      <Icon icon={IconNext} size="md" />
-    </Link>
+      <Button
+        clickAction={match.start}
+        isDisabled={match.isKeyDisabled}
+        isLoading={match.isStarting}
+        label="Start now"
+        xstyle={[quietKey.ink, styles.cardKey]}
+      />
+      <CpuProblem match={match} />
+    </ArmyCard>
   );
 }
 
-function LobbiesSheet({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
-  const headingId = useId();
+function RankedCard({ army }: { army: string | null }) {
   return (
-    <Sheet aria-labelledby={headingId}>
-      <SheetHead>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
-          <Link to="/matches" {...stylex.props(styles.headLink)}>
-            Open lobbies
-            <Icon icon={IconNext} size="sm" xstyle={styles.headLinkIcon} />
-          </Link>
-        </Heading>
-      </SheetHead>
-      {lobbies.length === 0 ? null : (
-        <SheetRows>
-          {lobbies.slice(0, RAIL_LOBBY_COUNT).map((lobby) => (
-            <SheetRow key={lobby.matchId}>
-              <RouterListRow
-                media={
-                  <MatchThumb isEager mapId={lobby.mapId} revision={lobby.mapRevision} size={56} />
-                }
-                meta={
-                  <Postage>
-                    {clockTerms(lobby.settings.clock)} ·{" "}
-                    {seatsFigure(lobby.participantCount, lobby.maxPlayers)}
-                  </Postage>
-                }
-                params={{ matchId: lobby.matchId }}
-                title={lobby.name}
-                to="/matches/$matchId"
-              />
-            </SheetRow>
-          ))}
-        </SheetRows>
-      )}
-    </Sheet>
+    <ArmyCard army={army} title="Ranked">
+      <RouterButton label="Find an opponent" to="/ranked" xstyle={[quietKey.ink, styles.cardKey]} />
+    </ArmyCard>
   );
 }
 
-/**
- * The newest ranked map: the whole map on desktop; a row on a phone, and at
- * every width when `isCompact`.
- */
-function NewlyRanked({ isCompact = false }: { isCompact?: boolean }) {
-  const headingId = useId();
-  const { data } = useInfiniteQuery(rankedMapsQueryOptions());
-  const map = data?.pages[0]?.maps[0] ?? null;
-  if (!map) return null;
-  const full = mapScreenshotSize("full", map.width, map.height);
-
+function ArmyCard({
+  army,
+  children,
+  coKey,
+  note,
+  title,
+}: {
+  army: string | null;
+  children: ReactNode;
+  coKey?: string;
+  note?: string;
+  title: string;
+}) {
   return (
-    <Sheet aria-labelledby={headingId}>
-      <SheetHead actions={isCompact ? null : <MapRankMedal rank={map.rank} size="sm" />}>
-        <Heading id={headingId} level={2} xstyle={headingLooks.title}>
-          Newly ranked
+    <VStack
+      xstyle={[
+        styles.card,
+        army
+          ? styles.cardGround(factionColorVar(army, "accent"), factionColorVar(army, "on"))
+          : styles.cardGround(awbrnVars.ink200, awbrnVars.ink900),
+      ]}
+    >
+      {coKey ? (
+        <Stack aria-hidden="true" as="span" xstyle={styles.cardArt}>
+          <CoArt coKey={coKey} facing="left" x="0px" y={24} />
+        </Stack>
+      ) : null}
+      <VStack gap={1} xstyle={styles.cardWords}>
+        <Heading level={2} xstyle={styles.cardTitle}>
+          {title}
         </Heading>
-      </SheetHead>
-      {isCompact ? null : (
-        <Link
-          params={{ mapId: map.mapId }}
-          to="/maps/$mapId"
-          {...stylex.props(styles.featured, styles.notPhone)}
-        >
-          <VStack as="span" xstyle={styles.featuredWell}>
-            <MapPicture
-              alt={`The ${map.name} battlefield`}
-              maxScale={1}
-              sourceHeight={full.height}
-              sourceWidth={full.width}
-              src={map.screenshot.full}
-            />
-          </VStack>
-          <VStack as="span" xstyle={styles.featuredName}>
-            <b>{map.name}</b>
-            <Postage>{mapPostage(map)}</Postage>
-          </VStack>
-        </Link>
-      )}
-      <VStack xstyle={!isCompact && styles.phoneOnly}>
-        <SheetRows>
-          <SheetRow>
-            <RouterListRow
-              end={isCompact ? <MapRankMedal rank={map.rank} size="sm" /> : undefined}
-              hasChevron={!isCompact}
-              media={<MatchThumb map={map} size={56} />}
-              meta={<Postage>{mapPostage(map)}</Postage>}
-              params={{ mapId: map.mapId }}
-              title={map.name}
-              to="/maps/$mapId"
-            />
-          </SheetRow>
-        </SheetRows>
+        {note ? <span {...stylex.props(styles.cardNote)}>{note}</span> : null}
       </VStack>
-    </Sheet>
+      {children}
+    </VStack>
   );
 }
 
-function PlanLink() {
+function Lobbies({ lobbies }: { lobbies: MatchBrowseSummary[] }) {
   return (
-    <Link to="/planner" {...stylex.props(styles.quiet)}>
-      <Icon icon={IconRoute} size="md" xstyle={styles.quietIcon} />
-      <b>Plan a turn</b>
-      <Icon icon={IconNext} size="sm" xstyle={styles.quietChevron} />
-    </Link>
+    <VStack gap={0} xstyle={styles.lobbies}>
+      {lobbies.map((lobby) => (
+        <HStack align="center" gap={3} key={lobby.matchId} xstyle={styles.lobby}>
+          <MatchThumb isEager mapId={lobby.mapId} revision={lobby.mapRevision} size={48} />
+          <VStack gap={1} xstyle={styles.lobbyWords}>
+            <Heading level={3} xstyle={styles.lobbyName}>
+              {lobby.name}
+            </Heading>
+            <HStack align="center" as="span" gap={2} xstyle={styles.lobbyTerms}>
+              <Seats taken={lobby.participantCount} total={lobby.maxPlayers} />
+              {clockTerms(lobby.settings.clock)}
+            </HStack>
+          </VStack>
+          <RouterButton
+            label="Join"
+            params={{ matchId: lobby.matchId }}
+            to="/matches/$matchId"
+            variant="secondary"
+            xstyle={quietKey.outline}
+          />
+        </HStack>
+      ))}
+      <Link to="/matches" {...stylex.props(styles.lobby, styles.allLobbies)}>
+        Open lobbies
+      </Link>
+    </VStack>
   );
 }
 
-function useOpenLobbies(): MatchBrowseSummary[] {
-  const { data } = useSuspenseInfiniteQuery(matchesBrowseQueryOptions());
-  return useMemo(() => data.pages.flatMap((page) => page.matches).slice(0, 8), [data]);
+/** What a phone's tab bar has no room for. */
+function More() {
+  return (
+    <nav aria-label="More" {...stylex.props(styles.more)}>
+      <Link to="/matches/new" {...stylex.props(styles.moreKey)}>
+        New match
+      </Link>
+      <Link to="/planner" {...stylex.props(styles.moreKey)}>
+        Plan a turn
+      </Link>
+    </nav>
+  );
 }
 
 const styles = stylex.create({
-  grid: {
+  call: {
     display: "grid",
     gridTemplateColumns: {
-      default: `minmax(0, 1fr) ${pageLayout.railWidth}`,
+      default: "auto minmax(0, 1fr) auto",
+      [pageLayout.phoneMedia]: "auto minmax(0, 1fr)",
+    },
+    alignItems: "center",
+    gap: { default: "22px", [pageLayout.phoneMedia]: "12px 16px" },
+  },
+  callTitle: {
+    display: "-webkit-box",
+    overflow: "hidden",
+    color: "inherit",
+    fontSize: "18px",
+    fontStretch: "105%",
+    fontWeight: 900,
+    letterSpacing: 0,
+    lineHeight: 1.25,
+    overflowWrap: "anywhere",
+    WebkitBoxOrient: "vertical",
+    WebkitLineClamp: 3,
+  },
+  go: {
+    gridColumn: { default: "3", [pageLayout.phoneMedia]: "1 / -1" },
+    minBlockSize: { default: "78px", [pageLayout.phoneMedia]: "58px" },
+    paddingInline: "28px",
+    fontSize: "23px",
+  },
+  under: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "repeat(auto-fit, minmax(340px, 1fr))",
+      [pageLayout.phoneMedia]: "minmax(0, 1fr)",
+    },
+    gap: "3px",
+    paddingBlockStart: { default: 0, [pageLayout.phoneMedia]: "3px" },
+  },
+  all: {
+    alignSelf: "center",
+    justifySelf: "center",
+    marginBlock: "24px",
+  },
+  idle: {
+    display: "grid",
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr) 366px",
       [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
     },
-    alignItems: "start",
-    gap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
+    gap: "3px",
+    paddingBlockEnd: "3px",
   },
-  column: {
+  side: {
     display: "flex",
-    flexDirection: "column",
-    gap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
+    gap: "3px",
     minInlineSize: 0,
   },
-  lead: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "auto minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: `${LEAD_WELL.phone}px minmax(0, 1fr)`,
-    },
-    gridTemplateAreas: {
-      default: '"board body" "board act"',
-      [pageLayout.phoneMedia]: '"board body" "act act"',
-    },
-    columnGap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "14px",
-    },
-    rowGap: {
-      default: 0,
-      [pageLayout.phoneMedia]: "12px",
-    },
+  // With no other match beside it, the card and the lobbies share the row.
+  sideAlone: {
+    display: { default: "grid", [pageLayout.phoneMedia]: "flex" },
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
   },
-  leadBoard: {
-    gridArea: "board",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "start",
-    overflow: "hidden",
-    inlineSize: {
-      default: `${LEAD_WELL.desktop}px`,
-      [pageLayout.phoneMedia]: `${LEAD_WELL.phone}px`,
-    },
-    blockSize: {
-      default: `${LEAD_WELL.desktop}px`,
-      [pageLayout.phoneMedia]: `${LEAD_WELL.phone}px`,
-    },
-    backgroundColor: awbrnVars.paperWell,
-  },
-  leadBoardInked: {
-    backgroundColor: awbrnVars.ink900,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ink700}`,
-  },
-  leadBoardFailed: {
-    color: awbrnVars.textTertiary,
-  },
-  leadPicturePending: {
-    visibility: "hidden",
-  },
-  leadPicture: {
-    display: "block",
-    flexShrink: 0,
-    maxInlineSize: "none",
-    imageRendering: "pixelated",
-  },
-  leadPictureSize: (dw: number, dh: number, pw: number, ph: number) => ({
-    inlineSize: {
-      default: `${dw}px`,
-      [pageLayout.phoneMedia]: `${pw}px`,
-    },
-    blockSize: {
-      default: `${dh}px`,
-      [pageLayout.phoneMedia]: `${ph}px`,
-    },
-  }),
-  leadBody: {
-    gridArea: "body",
-    alignSelf: {
-      default: "end",
-      [pageLayout.phoneMedia]: "center",
-    },
-    display: "grid",
-    gap: "8px",
-    minInlineSize: 0,
-  },
-  leadTitle: {
-    minInlineSize: 0,
-  },
-  leadAct: {
-    gridArea: "act",
-    alignSelf: "start",
-    alignItems: {
-      default: "flex-end",
-      [pageLayout.phoneMedia]: "center",
-    },
+  card: {
+    position: "relative",
+    flexGrow: 1,
+    alignItems: "flex-start",
     justifyContent: "space-between",
-    flexWrap: "wrap",
-    gap: "16px",
-    marginBlockStart: {
-      default: "16px",
-      [pageLayout.phoneMedia]: 0,
-    },
+    gap: "14px",
+    minBlockSize: { default: "170px", [pageLayout.phoneMedia]: 0 },
+    overflow: "hidden",
+    padding: "14px 16px 16px",
   },
-  leadKey: {
-    flexGrow: {
-      default: 0,
-      [pageLayout.phoneMedia]: 1,
-    },
-    minBlockSize: {
-      default: null,
-      [pageLayout.phoneMedia]: "52px",
-    },
+  cardGround: (backgroundColor: string, color: string) => ({ backgroundColor, color }),
+  cardArt: {
+    position: "absolute",
+    insetInlineEnd: "72px",
+    insetBlockStart: 0,
+    inlineSize: 0,
+    blockSize: 0,
   },
-  waiting: {
+  cardWords: {
+    position: "relative",
+  },
+  cardTitle: {
+    color: "inherit",
+    fontSize: "26px",
+    fontWeight: 900,
+    lineHeight: 1.05,
+  },
+  cardNote: {
+    maxInlineSize: "20ch",
+    fontSize: awbrnVars.text14_5,
+    fontWeight: 650,
+  },
+  cardKey: {
+    position: "relative",
+  },
+  lobbies: {
+    gap: "3px",
+  },
+  lobby: {
+    boxSizing: "border-box",
+    minBlockSize: "68px",
+    paddingBlock: "10px",
+    paddingInline: "16px",
+    backgroundColor: awbrnVars.ink800,
+    color: awbrnVars.textOnInkStrong,
+  },
+  lobbyWords: {
+    flexGrow: 1,
+    minInlineSize: 0,
+  },
+  lobbyName: {
+    overflow: "hidden",
+    color: "inherit",
+    fontSize: awbrnVars.text15_5,
+    fontStretch: "100%",
+    fontWeight: 800,
+    letterSpacing: 0,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  lobbyTerms: {
+    color: awbrnVars.textOnInk,
+    fontSize: awbrnVars.text13_5,
+    fontWeight: 550,
+  },
+  allLobbies: {
     display: "flex",
     alignItems: "center",
-    gap: "12px",
-    minBlockSize: "64px",
-    paddingInline: "20px",
+    flexGrow: 1,
+    minBlockSize: "48px",
+    fontSize: awbrnVars.text15,
+    fontWeight: 800,
+    textDecoration: "none",
     backgroundColor: {
-      default: awbrnVars.paperWell,
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.rule },
-      ":active": awbrnVars.rule,
+      default: awbrnVars.ink800,
+      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.ink700 },
+      ":active": awbrnVars.ink700,
     },
-    color: colorVars["--color-text-secondary"],
-    textDecoration: "none",
-    transitionProperty: "background-color",
-    transitionDuration: {
-      default: "90ms",
-      [pageLayout.reducedMotionMedia]: "0s",
-    },
-    transitionTimingFunction: awbrnVars.easeStep,
   },
-  waitingTitle: {
-    color: colorVars["--color-text-primary"],
-    fontSize: awbrnVars.text17,
-    fontWeight: 700,
+  more: {
+    display: { default: "none", [pageLayout.belowRailMedia]: "grid" },
+    gridTemplateColumns: "1fr 1fr",
+    gap: "8px",
+    padding: "18px 16px 0",
   },
-  waitingCount: {
-    marginInlineStart: "auto",
-    fontFamily: awbrnVars.fontFigure,
-    fontStretch: "87.5%",
-    fontVariantNumeric: "tabular-nums",
-    fontSize: textSizeVars["--font-size-base"],
-    fontWeight: 600,
-  },
-  headLink: {
-    display: "inline-flex",
+  moreKey: {
+    display: "flex",
     alignItems: "center",
-    gap: "6px",
-    minBlockSize: "44px",
-    marginBlock: "-10px",
-    color: "inherit",
-    textDecoration: {
-      default: "none",
-      ":hover": { default: null, [pageLayout.hoverMedia]: "underline" },
-      ":active": "underline",
-    },
-    textUnderlineOffset: "3px",
-  },
-  headLinkIcon: {
-    color: colorVars["--color-text-secondary"],
-  },
-  featured: {
-    display: "block",
-    paddingInline: "16px",
-    paddingBlockEnd: "16px",
-    color: "inherit",
+    minBlockSize: "48px",
+    paddingInline: "14px",
+    backgroundColor: awbrnVars.ink800,
+    color: awbrnVars.textOnInkStrong,
+    fontWeight: 800,
     textDecoration: "none",
-  },
-  notPhone: {
-    display: {
-      default: "block",
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  phoneOnly: {
-    display: {
-      default: "none",
-      [pageLayout.phoneMedia]: "block",
-    },
-  },
-  featuredWell: {
-    display: "grid",
-    placeItems: "center",
-    padding: "0 0 8px",
-    overflow: "hidden",
-    backgroundColor: awbrnVars.ink900,
-  },
-  featuredName: {
-    display: "grid",
-    gap: "4px",
-    marginBlockStart: "12px",
-  },
-  quiet: {
-    display: "grid",
-    gridTemplateColumns: "22px minmax(0, 1fr) 16px",
-    alignItems: "center",
-    gap: "12px",
-    minBlockSize: "56px",
-    paddingInline: "18px",
-    backgroundColor: {
-      default: "transparent",
-      ":hover": { default: null, [pageLayout.hoverMedia]: awbrnVars.sheet },
-      ":active": awbrnVars.sheet,
-    },
-    color: colorVars["--color-text-primary"],
-    textDecoration: "none",
-  },
-  quietIcon: {
-    color: colorVars["--color-text-secondary"],
-  },
-  quietChevron: {
-    color: awbrnVars.textTertiary,
   },
 });

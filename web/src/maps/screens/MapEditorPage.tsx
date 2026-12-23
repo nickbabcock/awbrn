@@ -433,7 +433,6 @@ function MapEditor({
             focusedAt={focusedAt}
             isPristine={isPristine}
             isSaving={save.isPending}
-            isUnsaved={isUnsaved}
             latestHref={mapId === undefined ? null : `/maps/${mapId}`}
             notice={engineFailure ? null : editor.error}
             onRedo={editor.redo}
@@ -495,13 +494,13 @@ function EditorHead({
           </span>
         )}
         {entry !== null && intent === "revise" ? (
-          <p {...stylex.props(figureStyles.figure, styles.postage)}>
+          <p {...stylex.props(figureStyles.figure, styles.facts)}>
             Rev {entry.revision} · {entry.author}
           </p>
         ) : null}
         {entry !== null && intent === "fork" ? (
-          <p {...stylex.props(figureStyles.figure, styles.postage)}>
-            <Icon icon={IconFork} size="sm" xstyle={styles.postageIcon} />
+          <p {...stylex.props(figureStyles.figure, styles.facts)}>
+            <Icon icon={IconFork} size="sm" xstyle={styles.factsIcon} />
             <Link
               params={{ mapId: entry.mapId }}
               rel="noopener"
@@ -650,7 +649,7 @@ const styles = stylex.create({
     fontSize: awbrnVars.text13_5,
     fontWeight: 650,
   },
-  postage: {
+  facts: {
     display: "flex",
     alignItems: "center",
     gap: "6px",
@@ -659,7 +658,7 @@ const styles = stylex.create({
     overflow: "hidden",
     color: colorVars["--color-text-secondary"],
   },
-  postageIcon: {
+  factsIcon: {
     color: awbrnVars.textTertiary,
   },
   source: {

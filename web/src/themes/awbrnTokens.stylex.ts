@@ -28,20 +28,12 @@ export const awbrnVars = stylex.defineConsts({
   onMark: "var(--color-on-accent)",
   /** The ground under a chosen row. */
   markWash: "var(--color-accent-muted)",
-  violet: "var(--color-stamp-violet)",
   ok: "var(--color-ok)",
   warn: "var(--color-warn)",
   danger: "var(--color-danger)",
   gold: "var(--color-power-gold)",
-  goldDim: "var(--color-power-gold-dim)",
-  shadowBoard: "var(--shadow-board)",
   /** A `filter`. */
-  shadowBoardPicture: "var(--shadow-board-picture)",
   /** A `backgroundImage`. */
-  hatchWell: "var(--hatch-well)",
-  shadowStamp: "var(--shadow-stamp)",
-  stampWhite: "var(--color-stamp-white)",
-  inkHairline: "var(--color-ink-hairline)",
   wellHairline: "var(--color-well-hairline)",
   easeStep: "var(--ease-step)",
   // Half steps of the spacing scale (Astryx `spacingVars` holds the rest).

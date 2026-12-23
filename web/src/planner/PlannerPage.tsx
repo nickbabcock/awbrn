@@ -14,15 +14,9 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { compactDefinition } from "@astryxdesign/core/theme";
-import {
-  borderVars,
-  colorVars,
-  radiusVars,
-  spacingVars,
-  typeScaleVars,
-} from "@astryxdesign/core/theme/tokens.stylex";
+import { borderVars, colorVars, typeScaleVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { getAwbwGameFn } from "#/awbw/awbw.functions.ts";
 import type { AwbwGameSnapshot } from "#/awbw/schemas.ts";
 import { parseAwbwGameId } from "#/awbw/parsers.ts";
@@ -32,8 +26,8 @@ import {
   PlannerErrorNotice,
   PlannerNoBoardNotice,
 } from "#/components/FailureNotices.tsx";
+import { CoArt } from "#/components/CoArt.tsx";
 import { coRoster } from "#/co_roster.ts";
-import { loadCoPortraitCatalog } from "#/components/co_portraits.ts";
 import {
   GameFullscreenButton,
   ImmersiveNoticeLine,
@@ -45,6 +39,8 @@ import {
   useEngineFailure,
   useReplayRunner,
 } from "#/engine/runtime_context.tsx";
+import { frontShape } from "#/play/front_shape.ts";
+import { factionColorVar } from "#/ui/faction_colors.ts";
 import { useGameStore } from "#/engine/store.ts";
 import {
   BoardKeys,
@@ -153,7 +149,6 @@ export function PlannerPage() {
   const runner = useReplayRunner();
   const engineFailure = useEngineFailure(runner);
   const currentRunner = useCurrentReplayRunner();
-  const portraitCatalog = useMemo(() => loadCoPortraitCatalog(), []);
   useTapGuard();
   const playerRoster = useGameStore((state) => state.playerRoster);
   const areaStrikes = useGameStore((state) => state.areaStrikes);
@@ -849,23 +844,7 @@ export function PlannerPage() {
                   <TileInfoBar />
                 ) : null}
               </VStack>
-              {!isBoardRequested ? (
-                <Center height="100%" width="100%" xstyle={styles.placeholder}>
-                  <Center height="100%" width="100%" xstyle={styles.emptyWell}>
-                    <VStack align="center" gap={2} xstyle={styles.emptyBody}>
-                      <Heading level={2} xstyle={styles.emptyTitle}>
-                        No board yet
-                      </Heading>
-                      {/* What sets one up, in the order the panel asks for it. */}
-                      <Text type="supporting" xstyle={styles.emptyHint}>
-                        {planner === null
-                          ? "Choose an AWBW move planner file, then open the board."
-                          : "Name the map and its armies, then open the board."}
-                      </Text>
-                    </VStack>
-                  </Center>
-                </Center>
-              ) : null}
+              {!isBoardRequested ? <BothSides /> : null}
               {isBoardMenu ? null : boardMenus}
               {isFullscreen ? boardHud : null}
             </VStack>
@@ -892,7 +871,6 @@ export function PlannerPage() {
                           name={player.displayFactionName}
                           onActivatePower={isActive ? activatePower : undefined}
                           player={player}
-                          portraitCatalog={portraitCatalog}
                         />
                       );
                     })}
@@ -1119,7 +1097,6 @@ export function PlannerPage() {
   );
 }
 
-/** How far an army's meter is from its super power, in words. */
 /**
  * The armies, map and turn of an AWBW game.
  *
@@ -1139,6 +1116,7 @@ async function readGame(gameId: number): Promise<AwbwGameSnapshot> {
   }
 }
 
+/** How far an army's meter is from its super power, in words. */
 function superPowerCharge(army: PlayerRosterEntry): string {
   const name = army.displayFactionName;
   if (army.activePower !== undefined) return `${name} has a power on now.`;
@@ -1159,6 +1137,33 @@ function powerHistory(seat: SeatInput): string {
         ? "super power on"
         : "no power on";
   return `${used}, ${on}.`;
+}
+
+const SIDES = [
+  { co: "andy", army: "os", side: "near", desk: [7, 7, 8, 7, 6, 6, 7, 8, 7, 6, 7, 6, 5] },
+  { co: "olaf", army: "bm", side: "far", desk: [6, 7, 7, 6, 5, 6, 7, 6, 5, 6, 7, 7, 8] },
+] as const;
+
+/** In the board's place until there is one: the two sides the page moves for. */
+function BothSides() {
+  return (
+    <VStack aria-hidden="true" gap={0} xstyle={styles.sides}>
+      {SIDES.map(({ army, co, desk, side }) => (
+        <Fragment key={army}>
+          <VStack
+            xstyle={styles.side(
+              factionColorVar(army, "accent"),
+              frontShape(desk, side),
+              frontShape([3, 4, 3, 3, 2, 3], side),
+            )}
+          />
+          <VStack xstyle={[styles.stand, side === "near" ? styles.standNear : styles.standFar]}>
+            <CoArt coKey={co} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
+          </VStack>
+        </Fragment>
+      ))}
+    </VStack>
+  );
 }
 
 function isWholeNumber(value: string): boolean {
@@ -1366,33 +1371,26 @@ const styles = stylex.create({
   gameCanvasHidden: {
     visibility: "hidden",
   },
-  placeholder: {
+  sides: {
     position: "absolute",
     inset: 0,
-    padding: spacingVars["--spacing-4"],
-    backgroundColor: awbrnVars.ink950,
+    overflow: "hidden",
+    backgroundColor: awbrnVars.ink800,
   },
-  emptyWell: {
-    borderColor: awbrnVars.ink600,
-    borderRadius: radiusVars["--radius-container"],
-    borderStyle: "dashed",
-    borderWidth: "1.5px",
+  side: (color: string, desk: string, phone: string) => ({
+    position: "absolute",
+    inset: 0,
+    backgroundColor: color,
+    clipPath: { default: desk, [pageLayout.phoneMedia]: phone },
+  }),
+  stand: {
+    position: "absolute",
+    insetBlockStart: { default: "22%", [pageLayout.phoneMedia]: "18%" },
+    inlineSize: 0,
+    blockSize: 0,
   },
-  emptyBody: {
-    paddingInline: spacingVars["--spacing-4"],
-    textAlign: "center",
-  },
-  emptyHint: {
-    color: awbrnVars.textOnInkSecondary,
-  },
-  emptyTitle: {
-    color: awbrnVars.textOnInkStrong,
-    fontSize: awbrnVars.textTitle,
-    fontStretch: "125%",
-    fontWeight: 900,
-    lineHeight: 1.05,
-    letterSpacing: "-0.025em",
-  },
+  standNear: { insetInlineStart: { default: "22%", [pageLayout.phoneMedia]: "24%" } },
+  standFar: { insetInlineStart: { default: "78%", [pageLayout.phoneMedia]: "76%" } },
   rosterPanel: {
     overflow: "hidden",
   },

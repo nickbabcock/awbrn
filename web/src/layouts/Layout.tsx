@@ -19,7 +19,7 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { shellMarker, shellVars } from "#/ui/shell.stylex.ts";
 
 /**
- * A screen that is not a paper page says so with `<ShellMode>`; the root reads
+ * A screen that is not an ordinary page says so with `<ShellMode>`; the root reads
  * that marker with `:has()` and hides the chrome that screen does not want, in
  * the first paint.
  */
@@ -88,10 +88,6 @@ const styles = stylex.create({
       default: "flex",
       [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
       [stylex.when.descendant('[data-shell-mode="tool"]', shellMarker)]: "none",
-    },
-    [shellVars.newMatchDisplay]: {
-      default: "contents",
-      [stylex.when.descendant('[data-shell-mode="pushed"]', shellMarker)]: "none",
     },
     [shellVars.topBarPhoneSpace]: {
       default: pageLayout.topBarHeightPhone,

@@ -7,7 +7,7 @@ import type { MyMatchSummary } from "#/matches/schemas.ts";
 export const FIRST_CO_ID = 1;
 
 /**
- * The commander a seat opens on, so a briefing leads with a stamp rather than
+ * The commander a seat opens on, so a briefing leads with a face rather than
  * an empty box: the one the player last chose in another match, else Andy,
  * else the first CO the match allows. Null only when every CO is banned.
  */

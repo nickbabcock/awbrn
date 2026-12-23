@@ -28,8 +28,8 @@ import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { IconRefresh } from "#/ui/icons.tsx";
+import { LocalDay } from "#/ui/LocalDay.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { Postmark } from "#/ui/Postmark.tsx";
 import { Sheet, SheetBody, SheetHead } from "#/ui/Sheet.tsx";
 
 const RECORD_LIMIT = 10;
@@ -109,27 +109,10 @@ export function MapJudgmentRecord({ actor, map }: { actor: Actor | null; map: Ma
 }
 
 function RecordEntry({ entry }: { entry: ModerationLogEntry }) {
-  const at = new Date(entry.createdAt);
-  const isDated = !Number.isNaN(at.getTime());
+  const isDated = !Number.isNaN(Date.parse(entry.createdAt));
 
   return (
     <Stack as="li" xstyle={styles.entry}>
-      {isDated ? (
-        <Postmark
-          figure={at.getDate()}
-          label={at.toLocaleDateString("en-US", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          })}
-          ringText={String(at.getFullYear())}
-          size={52}
-          word={at.toLocaleDateString("en-US", { month: "short" }).toUpperCase()}
-          xstyle={styles.postmark}
-        />
-      ) : (
-        <Stack as="span" />
-      )}
       <Stack xstyle={styles.body}>
         <Stack direction="horizontal" wrap="wrap" xstyle={styles.what}>
           <Change entry={entry} />
@@ -141,6 +124,11 @@ function RecordEntry({ entry }: { entry: ModerationLogEntry }) {
         ) : null}
         <Text color="inherit" maxLines={1} type="inherit" xstyle={styles.who}>
           {entry.actorName}
+          {isDated ? (
+            <>
+              , <LocalDay at={entry.createdAt} />
+            </>
+          ) : null}
         </Text>
       </Stack>
     </Stack>
@@ -206,27 +194,10 @@ const styles = stylex.create({
   },
   entry: {
     display: "grid",
-    gridTemplateColumns: {
-      default: "56px minmax(0, 1fr)",
-      [pageLayout.phoneMedia]: "48px minmax(0, 1fr)",
-    },
-    alignItems: "start",
-    gap: "12px",
     paddingBlock: "12px",
     borderBlockStartColor: awbrnVars.rule,
     borderBlockStartStyle: "solid",
     borderBlockStartWidth: "1px",
-  },
-  postmark: {
-    inlineSize: {
-      default: "52px",
-      [pageLayout.phoneMedia]: "46px",
-    },
-    blockSize: {
-      default: "52px",
-      [pageLayout.phoneMedia]: "46px",
-    },
-    marginBlockStart: "2px",
   },
   body: {
     display: "grid",

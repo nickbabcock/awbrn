@@ -5,7 +5,7 @@ import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { getCoById } from "#/co_roster.ts";
-import { CoStamp, StampFrame } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { getFactionById } from "#/factions.ts";
 import { PlayerLink } from "#/players/components/PlayerLink.tsx";
@@ -24,12 +24,12 @@ export interface OpponentSeat {
   isHidden?: boolean;
 }
 
-/** How many stamps a crowded table shows before the rest become a count. */
-export const STACKED_STAMPS = 4;
+/** How many faces a crowded table shows before the rest become a count. */
+export const STACKED_FACES = 4;
 
 /**
- * Who the viewer faces, as stamps: one opponent reads as crest, stamp and
- * name; a crowded table stacks the stamps and counts the rest (`+3`).
+ * Who the viewer faces, by face: one opponent reads as crest, face and
+ * name; a crowded table lines the faces up and counts the rest (`+3`).
  */
 export function Opponents({ seats }: { seats: readonly OpponentSeat[] }) {
   if (seats.length === 0) return null;
@@ -43,9 +43,9 @@ export function Opponents({ seats }: { seats: readonly OpponentSeat[] }) {
         {seat.isHidden ? (
           // The game's "no CO" portrait: an opponent not revealed yet, not a
           // seat still choosing.
-          <CoStamp isDecorative />
+          <CoFace isDecorative />
         ) : (
-          <SeatStamp coId={seat.coId} factionCode={faction?.code ?? null} />
+          <SeatFace coId={seat.coId} factionCode={faction?.code ?? null} />
         )}
         {seat.isHidden ? (
           <VisuallyHidden>Opponent not revealed yet</VisuallyHidden>
@@ -64,7 +64,7 @@ export function Opponents({ seats }: { seats: readonly OpponentSeat[] }) {
     );
   }
 
-  const shown = seats.slice(0, STACKED_STAMPS);
+  const shown = seats.slice(0, STACKED_FACES);
   const rest = seats.length - shown.length;
   return (
     <HStack
@@ -77,7 +77,7 @@ export function Opponents({ seats }: { seats: readonly OpponentSeat[] }) {
         {shown.map((seat) => {
           const faction = getFactionById(seat.factionId);
           return (
-            <SeatStamp
+            <SeatFace
               coId={seat.coId}
               factionCode={faction?.code ?? null}
               isDecorative
@@ -102,11 +102,10 @@ export function Opponents({ seats }: { seats: readonly OpponentSeat[] }) {
 }
 
 /**
- * A seat's commander as a stamp. A commander not chosen, or sealed until the
- * match starts, is its army's grayed crest: the game's "no CO" portrait is a
- * red cross, which at stamp size reads as a fallen army.
+ * A seat's commander by face. One not chosen, or sealed until the match
+ * starts, is its army's crest.
  */
-export function SeatStamp({
+export function SeatFace({
   coId,
   factionCode,
   isDecorative = false,
@@ -117,16 +116,16 @@ export function SeatStamp({
   coId: number | null;
   factionCode: string | null;
   isDecorative?: boolean;
-  /** The viewer's own seat, whose commander comes later: the crest in full on the army's field. */
+  /** The viewer's own seat, whose commander comes later: the crest on the army's full color. */
   isYours?: boolean;
-  /** Names a stamp with no commander; a chosen commander names itself. */
+  /** Names a seat with no commander; a chosen commander names itself. */
   label?: string;
   xstyle?: stylex.StyleXStyles;
 }) {
   const co = getCoById(coId);
   if (co) {
     return (
-      <CoStamp
+      <CoFace
         coKey={co.key}
         factionCode={factionCode}
         isDecorative={isDecorative}
@@ -136,24 +135,20 @@ export function SeatStamp({
   }
   const name = label ?? "No commander yet";
   return (
-    <StampFrame
+    <HStack
+      as="span"
       aria-hidden={isDecorative ? true : undefined}
       aria-label={isDecorative ? undefined : name}
-      fieldXstyle={[
-        styles.field,
-        isYours && factionCode !== null && styles.fieldColor(factionColorVar(factionCode, "field")),
-      ]}
-      isSmall
       role={isDecorative ? undefined : "img"}
-      title={isDecorative ? undefined : name}
-      xstyle={xstyle}
+      xstyle={[
+        styles.crest,
+        factionCode !== null &&
+          styles.crestGround(factionColorVar(factionCode, isYours ? "accent" : "soft")),
+        xstyle,
+      ]}
     >
-      {factionCode ? (
-        <HStack as="span" xstyle={[styles.crest, !isYours && styles.grayed]}>
-          <FactionLogo factionCode={factionCode} isLabelHidden size={16} />
-        </HStack>
-      ) : null}
-    </StampFrame>
+      {factionCode ? <FactionLogo factionCode={factionCode} isLabelHidden size={14} /> : null}
+    </HStack>
   );
 }
 
@@ -179,23 +174,21 @@ const styles = stylex.create({
   },
   stacked: {
     marginInlineStart: {
-      default: "-6px",
+      default: "2px",
       ":first-child": 0,
     },
   },
-  field: {
-    inlineSize: "32px",
-    blockSize: "32px",
-  },
-  fieldColor: (color: string) => ({
-    backgroundColor: color,
-  }),
   crest: {
     display: "inline-grid",
+    placeItems: "center",
+    flexShrink: 0,
+    inlineSize: "32px",
+    blockSize: "32px",
+    backgroundColor: awbrnVars.ink700,
   },
-  grayed: {
-    filter: "grayscale(1) opacity(0.5)",
-  },
+  crestGround: (color: string) => ({
+    backgroundColor: color,
+  }),
   more: {
     fontSize: textSizeVars["--font-size-sm"],
     fontWeight: 600,

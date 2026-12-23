@@ -24,7 +24,7 @@ export function Countdown({
   isOnInk?: boolean;
   /** Called once when the deadline passes, so the page can ask what became of it. */
   onExpire?: () => void;
-  size?: "row" | "lead" | "strip";
+  size?: "row" | "stage";
   /** `urgent` while the window waits on the viewer; `theirs` once it waits on someone else. */
   tone?: "default" | "urgent" | "theirs";
 }) {

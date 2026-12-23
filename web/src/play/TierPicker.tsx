@@ -13,7 +13,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useState, type ReactNode } from "react";
 import { coTierBands, type CoTierList } from "#/co_tiers.ts";
-import { CoStamp } from "#/components/CoStamp.tsx";
+import { CoFace } from "#/components/CoFace.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconCheck, IconChevronDown } from "#/ui/icons.tsx";
@@ -21,9 +21,9 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 
 /** How many tiers a phone shows before the rest fold behind "12 more". */
 const PHONE_OPEN_TIERS = 3;
-/** The tier number's column beside its row of stamps (desktop). */
+/** The tier number's column beside its row of faces (desktop). */
 const TIER_KEY_WIDTH = "76px";
-/** A stamp's cell on desktop: the 64px stamp and its margin, with room for the name. */
+/** A face's cell on desktop: the 64px face and its margin, with room for the name. */
 const PICK_WIDTH = "80px";
 
 type TierPickerProps = {
@@ -32,21 +32,21 @@ type TierPickerProps = {
   isDisabled?: boolean;
 } & (
   | {
-      /** Pressing a stamp makes that CO the seat's. */
+      /** Pressing a face makes that CO the seat's. */
       mode: "pick";
       chosenCoId: number | null;
-      /** The army whose field the chosen stamp takes. */
+      /** The army whose field the chosen face takes. */
       factionCode: string | null;
       onPick: (coId: number) => void;
       /**
-       * Pointing at a stamp with a mouse, so the briefing can read it before it
+       * Pointing at a face with a mouse, so the briefing can read it before it
        * is chosen. Not on focus: a tap focuses even when it misses the click,
        * and the briefing would then show a CO that is not the pick.
        */
       onPreview?: (coId: number | null) => void;
     }
   | {
-      /** Pressing a stamp bans that CO, or gives it back; a tier number bans the tier. */
+      /** Pressing a face bans that CO, or gives it back; a tier number bans the tier. */
       mode: "ban";
       onToggleBan: (coId: number) => void;
       onSetTierBanned: (coIds: number[], isBanned: boolean) => void;
@@ -56,14 +56,14 @@ type TierPickerProps = {
        */
       inheritedCoIds?: ReadonlySet<number>;
       /**
-       * A corner mark on a stamp some of the chosen seats ban, and who those
+       * A corner mark on a face some of the chosen seats ban, and who those
        * seats are in words (`Team A`, `seat 2`), for the key's name.
        */
       partialMarks?: ReadonlyMap<number, { label: string; mark: ReactNode }>;
     }
 );
 
-/** Rows by tier number, stamps alphabetical. On a phone the weaker tiers fold behind one key. */
+/** Rows by tier number, faces alphabetical. On a phone the weaker tiers fold behind one key. */
 export function TierPicker(props: TierPickerProps) {
   const bands = coTierBands(props.tierList);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -133,12 +133,7 @@ export function TierPicker(props: TierPickerProps) {
                       type="button"
                       {...stylex.props(styles.key, styles.pick, styles.pickInherited)}
                     >
-                      <CoStamp
-                        coKey={co.key}
-                        isDecorative
-                        size="md"
-                        xstyle={styles.stampInherited}
-                      />
+                      <CoFace coKey={co.key} isDecorative size="md" xstyle={styles.faceInherited} />
                       <Text
                         color="inherit"
                         type="inherit"
@@ -169,12 +164,7 @@ export function TierPicker(props: TierPickerProps) {
                       type="button"
                       {...stylex.props(styles.key, styles.pick)}
                     >
-                      <CoStamp
-                        coKey={co.key}
-                        isDecorative
-                        size="md"
-                        state={isBanned ? "banned" : "default"}
-                      />
+                      <CoFace coKey={co.key} isDecorative size="md" isBanned={isBanned} />
                       <Text
                         color="inherit"
                         type="inherit"
@@ -213,12 +203,12 @@ export function TierPicker(props: TierPickerProps) {
                       isBanned && styles.pickBanned,
                     )}
                   >
-                    <CoStamp
+                    <CoFace
                       coKey={co.key}
                       factionCode={isChosen ? props.factionCode : null}
                       isDecorative
                       size="md"
-                      state={isBanned ? "banned" : "default"}
+                      isBanned={isBanned}
                     />
                     <Text
                       color="inherit"
@@ -390,14 +380,14 @@ const styles = stylex.create({
     color: awbrnVars.textTertiary,
     cursor: "default",
   },
-  stampInherited: {
+  faceInherited: {
     filter: "grayscale(1)",
   },
   allMark: {
     position: "absolute",
     insetBlockStart: spacingVars["--spacing-0-5"],
     insetInlineEnd: spacingVars["--spacing-1-5"],
-    color: awbrnVars.violet,
+    color: awbrnVars.textOnInkStrong,
     fontSize: awbrnVars.text11_5,
     fontWeight: 750,
     lineHeight: 1,

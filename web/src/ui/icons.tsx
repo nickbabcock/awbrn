@@ -35,25 +35,19 @@ function drawn(name: string, art: React.JSX.Element, attributes?: StrokeAttribut
   return DrawnIconComponent;
 }
 
-export const IconHome = drawn(
-  "IconHome",
-  <path d="M3.5 10.5 12 3.5l8.5 7V20.5h-5.5v-6h-6v6H3.5z" />,
-  { strokeLinejoin: "round" },
-);
-
 export const IconPlay = drawn(
   "IconPlay",
   <path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2" />,
   { strokeLinecap: "round", strokeLinejoin: "round" },
 );
 
-export const IconMail = drawn(
-  "IconMail",
-  <>
-    <rect x="2.5" y="5" width="19" height="14" rx="2" />
-    <path d="m3 6.5 9 6.5 9-6.5" />
-  </>,
-  { strokeLinejoin: "round" },
+/** The matches on the go: three tables. */
+export const IconGames = drawn("IconGames", <path d="M4 5h16v5H4zM4 14h7v5H4zM15 14h5v5h-5z" />);
+
+/** Two fronts meeting. */
+export const IconChallenge = drawn(
+  "IconChallenge",
+  <path d="M4 5h6v5H7v4h3v5H4zM20 5h-4v5h-3v4h3v5h4z" />,
 );
 
 export const IconMap = drawn(

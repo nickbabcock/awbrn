@@ -13,14 +13,18 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { colorVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
-import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "#/auth/useAppSession.ts";
-import { FactionLogo } from "#/components/FactionLogo.tsx";
-import { getFactionById } from "#/factions.ts";
-import { Countdown } from "#/matchmaking/components/Countdown.tsx";
+import { duelMaps } from "#/home/home_maps.ts";
+import { rankedMapsQueryOptions } from "#/home/ranked_maps.ts";
 import { startRankedSeekFn, stopRankedSeekFn } from "#/matchmaking/matchmaking.functions.ts";
 import { rankedKeys } from "#/matchmaking/matchmaking.keys.ts";
 import {
@@ -35,34 +39,31 @@ import {
   OPEN_RANKED_POOLS,
   rankedPoolCopy,
 } from "#/matchmaking/ranked_display.ts";
-import type {
-  RankedInPlaySummary,
-  RankedPendingSummary,
-  RankedPoolSnapshot,
-} from "#/matchmaking/ranked_overview.server.ts";
+import type { RankedPoolSnapshot } from "#/matchmaking/ranked_overview.server.ts";
 import { DAY_MS, formatClockDuration, HOUR_MS } from "#/matches/match_clock.ts";
+import { invalidateMatchLists } from "#/matches/matches.keys.ts";
 import { myMatchesQueryOptions } from "#/matches/matches.queries.ts";
-import { needsViewerAction } from "#/matches/my_matches.ts";
-import type { MyMatchSummary, RankedPool } from "#/matches/schemas.ts";
+import type { RankedPool } from "#/matches/schemas.ts";
+import { Bout, boutGrid, MatchBout } from "#/play/Bout.tsx";
+import { FrontLine } from "#/play/FrontLine.tsx";
 import { headingLooks } from "#/play/headings.ts";
-import { MatchThumb } from "#/play/MatchThumb.tsx";
-import { Postage } from "#/play/Postage.tsx";
-import { timeLeftFigure, timeLeftLabel } from "#/play/terms.ts";
-import { useListNow } from "#/play/useRankedMatches.ts";
+import { orderMatchRows } from "#/play/match_rows.ts";
+import { useListNow, useRankedMatches } from "#/play/useRankedMatches.ts";
+import { useRecentArmy } from "#/play/useRecentArmy.ts";
+import { HIDDEN_ARMY } from "#/play/useTable.ts";
+import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
-import { RouterButton } from "#/ui/astryx-links.tsx";
 import { EmptySheet, ProblemBanner } from "#/ui/EmptySheet.tsx";
 import { Figure, figureStyles } from "#/ui/Figure.tsx";
-import { IconMinus, IconNext, IconPlus } from "#/ui/icons.tsx";
-import { OwedBand } from "#/ui/OwedBand.tsx";
-import { Page, PageHeader } from "#/ui/Page.tsx";
+import { IconMinus, IconPlus } from "#/ui/icons.tsx";
+import { Page } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
-import { PlayerLink } from "#/players/components/PlayerLink.tsx";
+import { quietKey } from "#/ui/quietKey.ts";
 import { rowLinkStyles } from "#/ui/rowLink.ts";
-import { YouChip } from "#/ui/YouChip.tsx";
-import { Sheet, SheetFoot, SheetHead } from "#/ui/Sheet.tsx";
+import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
 import { TimeLeft } from "#/ui/TimeLeft.tsx";
+import { YouChip } from "#/ui/YouChip.tsx";
 import { formatCompactDuration } from "#/utils/time.ts";
 import { usePageNow } from "#/utils/usePageNow.ts";
 
@@ -86,46 +87,34 @@ export function RankedHubPage({
   const snapshot = overview.pools.find((entry) => entry.pool === pool) ?? overview.pools[0]!;
 
   return (
-    <Page>
-      <PageHeader title="Play" />
-      {/* One open pool needs no selector; one appears when a second opens. */}
-      {OPEN_RANKED_POOLS.length > 1 ? (
-        <SegmentedControl
-          label="Ranked pool"
-          onChange={(value) => onSelectPool(value as RankedPool)}
-          value={snapshot.pool}
-        >
-          {OPEN_RANKED_POOLS.map((entry) => (
-            <SegmentedControlItem key={entry} label={rankedPoolCopy(entry).name} value={entry} />
-          ))}
-        </SegmentedControl>
-      ) : null}
-      <VStack xstyle={styles.grid}>
-        <VStack xstyle={styles.column}>
-          <PoolSheet
-            isEmailVerified={overview.isEmailVerified}
-            season={overview.season}
-            snapshot={snapshot}
-          />
-          {overview.isEmailVerified ? null : <VerifyEmail />}
-        </VStack>
+    <VStack gap={0}>
+      <PoolFront
+        isEmailVerified={overview.isEmailVerified}
+        season={overview.season}
+        snapshot={snapshot}
+      />
+      <PoolGames snapshot={snapshot} />
+      <Page>
+        {/* One open pool needs no selector; one appears when a second opens. */}
+        {OPEN_RANKED_POOLS.length > 1 ? (
+          <SegmentedControl
+            label="Ranked pool"
+            onChange={(value) => onSelectPool(value as RankedPool)}
+            value={snapshot.pool}
+          >
+            {OPEN_RANKED_POOLS.map((entry) => (
+              <SegmentedControlItem key={entry} label={rankedPoolCopy(entry).name} value={entry} />
+            ))}
+          </SegmentedControl>
+        ) : null}
         <Standings pool={snapshot.pool} />
-      </VStack>
-    </Page>
+      </Page>
+    </VStack>
   );
 }
 
-function VerifyEmail() {
-  return (
-    <ProblemBanner
-      description="Ranked play needs a verified email address, so that one player cannot hold several places in the pool."
-      status="info"
-      title="Verify your email to play ranked"
-    />
-  );
-}
-
-function PoolSheet({
+/** The viewer's army across from whoever comes next, and how many games they want. */
+function PoolFront({
   isEmailVerified,
   season,
   snapshot,
@@ -134,7 +123,9 @@ function PoolSheet({
   season: { number: number; endsAt: string } | null;
   snapshot: RankedPoolSnapshot;
 }) {
-  const headingId = useId();
+  const army = useRecentArmy();
+  const { data: catalog } = useInfiniteQuery(rankedMapsQueryOptions());
+  const map = duelMaps(catalog?.pages.flatMap((page) => page.maps) ?? [])[0] ?? null;
   const queryClient = useQueryClient();
   const isSeeking = snapshot.seek !== null;
   const saved = snapshot.seek?.maxActiveMatches ?? null;
@@ -186,241 +177,150 @@ function PoolSheet({
     return () => clearTimeout(timer);
   }, [capacity, saved, isSavingCapacity]);
 
-  const leadingOwedId = leadingOwedPairingId(snapshot.pending);
-  const seekingSlots = isSeeking
-    ? Math.max(0, capacity - snapshot.inPlay.length - snapshot.pending.length)
-    : 0;
   const isBusy = seekMutation.isPending || stopMutation.isPending;
   const [now] = usePageNow();
-  const seasonLine = season
-    ? `Season ${season.number} · ${formatCompactDuration(Date.parse(season.endsAt) - now)} left`
-    : "No season running";
-
-  let slotNumber = 0;
+  const isPrimary = leadingOwedPairingId(snapshot.pending) === null;
 
   return (
-    <Sheet aria-labelledby={headingId}>
-      <SheetHead>
-        <HStack as="span" xstyle={styles.poolHead}>
-          <Heading id={headingId} level={2} xstyle={headingLooks.title}>
-            {rankedPoolCopy(snapshot.pool).name}
-          </Heading>
-        </HStack>
-        <Postage xstyle={styles.season}>{seasonLine}</Postage>
-      </SheetHead>
-      {snapshot.inPlay.length + snapshot.pending.length + seekingSlots > 0 ? (
-        <ol {...stylex.props(styles.slots)}>
-          {snapshot.inPlay.map((game) => (
-            <li key={game.matchId}>
-              <PlaySlot game={game} number={++slotNumber} />
-            </li>
-          ))}
-          {snapshot.pending.map((pairing) => (
-            <li key={pairing.matchId}>
-              <PairingSlot
-                isLeading={pairing.matchId === leadingOwedId}
-                number={++slotNumber}
-                pairing={pairing}
-              />
-            </li>
-          ))}
-          {Array.from({ length: seekingSlots }, (_, index) => (
-            <li key={`seek-${index}`}>
-              <SeekSlot createdAt={snapshot.seek!.createdAt} number={++slotNumber} />
-            </li>
-          ))}
-        </ol>
-      ) : null}
-      {error ? (
-        <VStack xstyle={styles.problem}>
-          <ProblemBanner title={error} />
-        </VStack>
-      ) : null}
-      {isEmailVerified ? (
-        <SheetFoot>
-          <HStack as="span" aria-label="Games at a time" role="group" xstyle={styles.stepper}>
-            <Button
-              icon={<Icon icon={IconMinus} />}
-              isDisabled={isBusy || capacity <= 1}
-              isIconOnly
-              label="Fewer games at a time"
-              onClick={() => setCapacity((value) => clamp(value - 1))}
-            />
-            <Figure size="lg" xstyle={styles.capacity}>
-              <output aria-live="polite">{capacity}</output>
-            </Figure>
-            <Button
-              icon={<Icon icon={IconPlus} />}
-              isDisabled={isBusy || capacity >= HARD_MAX_ACTIVE_MATCHES}
-              isIconOnly
-              label="More games at a time"
-              onClick={() => setCapacity((value) => clamp(value + 1))}
-            />
-            <Text color="inherit" type="inherit" xstyle={styles.stepWord}>
-              at a time
-            </Text>
-          </HStack>
-          {isSeeking ? (
-            <Button
-              clickAction={() => stopMutation.mutate()}
-              isLoading={stopMutation.isPending}
-              label="Stop seeking"
-            />
+    <FrontLine
+      call={
+        <VStack gap={3}>
+          {isEmailVerified ? (
+            <HStack xstyle={styles.call}>
+              <HStack as="span" aria-label="Games at a time" role="group" xstyle={styles.stepper}>
+                <Button
+                  icon={<Icon icon={IconMinus} />}
+                  isDisabled={isBusy || capacity <= 1}
+                  isIconOnly
+                  label="Fewer games at a time"
+                  onClick={() => setCapacity((value) => clamp(value - 1))}
+                  xstyle={quietKey.outline}
+                />
+                <Figure size="lg" xstyle={styles.capacity}>
+                  <output aria-live="polite">{capacity}</output>
+                </Figure>
+                <Button
+                  icon={<Icon icon={IconPlus} />}
+                  isDisabled={isBusy || capacity >= HARD_MAX_ACTIVE_MATCHES}
+                  isIconOnly
+                  label="More games at a time"
+                  onClick={() => setCapacity((value) => clamp(value + 1))}
+                  xstyle={quietKey.outline}
+                />
+                <span {...stylex.props(styles.stepWord)}>
+                  {capacity === 1 ? "game" : "games"} at a time
+                </span>
+              </HStack>
+              {isSeeking ? (
+                <Button
+                  clickAction={() => stopMutation.mutate()}
+                  isLoading={stopMutation.isPending}
+                  label="Stop seeking"
+                  xstyle={[quietKey.outline, styles.go]}
+                />
+              ) : (
+                <Button
+                  clickAction={() => seekMutation.mutate({ maxActiveMatches: capacity })}
+                  data-go=""
+                  isLoading={seekMutation.isPending}
+                  label="Start seeking"
+                  variant={isPrimary ? "primary" : "secondary"}
+                  xstyle={styles.go}
+                />
+              )}
+            </HStack>
           ) : (
-            <Button
-              clickAction={() => seekMutation.mutate({ maxActiveMatches: capacity })}
-              isLoading={seekMutation.isPending}
-              label="Start seeking"
-              variant={leadingOwedId !== null ? "secondary" : "primary"}
+            <ProblemBanner
+              description="One verified address each, so nobody holds two places in the pool."
+              status="info"
+              title="Verify your email to play ranked"
             />
           )}
-        </SheetFoot>
-      ) : null}
-    </Sheet>
+          {error ? <ProblemBanner title={error} /> : null}
+        </VStack>
+      }
+      far={HIDDEN_ARMY}
+      isShort
+      map={map}
+      near={army}
+      over={
+        <span {...stylex.props(styles.season)}>
+          {season
+            ? `Season ${season.number}, ${formatCompactDuration(Date.parse(season.endsAt) - now)} left`
+            : "No season running"}
+        </span>
+      }
+      title="Ranked"
+    />
   );
-}
-
-/** The turn clock of one ranked game, read from the viewer's list of matches. */
-function matchesQueryFacts(
-  matches: readonly MyMatchSummary[],
-  matchId: string,
-): { deadlineAt: number | null; isOwed: boolean } {
-  const match = matches.find((entry) => entry.matchId === matchId);
-  if (!match || match.turnDeadlineAt === null) return { deadlineAt: null, isOwed: false };
-  return { deadlineAt: Date.parse(match.turnDeadlineAt), isOwed: needsViewerAction(match) };
 }
 
 function clamp(value: number): number {
   return Math.min(HARD_MAX_ACTIVE_MATCHES, Math.max(1, Math.round(value)));
 }
 
-/** A game in play: the opponent over the map, whose clock is running, and the way in. */
-function PlaySlot({ game, number }: { game: RankedInPlaySummary; number: number }) {
-  const { data: mine } = useQuery(myMatchesQueryOptions());
-  const facts = useMemo(
-    () => matchesQueryFacts(mine?.matches ?? [], game.matchId),
-    [game.matchId, mine],
-  );
-  const now = useListNow([facts.deadlineAt]);
-  const remaining = facts.deadlineAt === null ? null : facts.deadlineAt - now;
-
-  return (
-    <Link
-      params={{ matchId: game.matchId }}
-      to="/matches/$matchId"
-      {...stylex.props(styles.slot, styles.slotPlay)}
-    >
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.slotNumber]}>
-        {number}
-      </Text>
-      <MatchThumb isEager mapId={game.mapId} phoneSize={48} revision={game.mapRevision} size={56} />
-      <VStack as="span" xstyle={styles.slotText}>
-        <b {...stylex.props(styles.slotTitle)}>{game.opponentName ?? game.mapName}</b>
-        <HStack as="span" xstyle={styles.slotMap}>
-          {game.mapName}
-        </HStack>
-      </VStack>
-      <HStack as="span" xstyle={styles.slotTime}>
-        {remaining !== null ? (
-          <TimeLeft
-            label={timeLeftLabel(remaining)}
-            tone={facts.isOwed ? "default" : "theirs"}
-            value={timeLeftFigure(remaining)}
-          />
-        ) : null}
-      </HStack>
-      <Icon icon={IconNext} size="md" xstyle={[styles.chevron, styles.notPhone]} />
-    </Link>
-  );
-}
-
-/**
- * A pairing: the map the server chose, the army, the window, and Confirm
- * pairing. Owed, it lifts with the band; once ready it waits like a game.
- * Only the leading owed pairing's key is red; the rest are quiet.
- */
-function PairingSlot({
-  isLeading,
-  number,
-  pairing,
-}: {
-  isLeading: boolean;
-  number: number;
-  pairing: RankedPendingSummary;
-}) {
+/** The pool's games: pairings to confirm, turns to play, and the seats still looking. */
+function PoolGames({ snapshot }: { snapshot: RankedPoolSnapshot }) {
   const queryClient = useQueryClient();
-  const faction = getFactionById(pairing.factionId);
-  // A window that runs out owes nothing: the band and the key go at once, and
-  // the hub asks for the pool again rather than waiting for its next poll.
-  const [isClosed, setIsClosed] = useState(false);
-  const isOwed = !pairing.isReady && !isClosed;
+  const { data: mine } = useQuery(myMatchesQueryOptions());
+  const { confirmDeadlines, rankedMaps } = useRankedMatches(true);
+  const rows = useMemo(() => {
+    const ids = new Set([...snapshot.inPlay, ...snapshot.pending].map((game) => game.matchId));
+    return orderMatchRows(
+      (mine?.matches ?? []).filter((match) => ids.has(match.matchId)),
+      confirmDeadlines,
+      rankedMaps,
+    );
+  }, [confirmDeadlines, mine, rankedMaps, snapshot]);
+  const seekAt = snapshot.seek ? Date.parse(snapshot.seek.createdAt) : null;
+  const now = useListNow([
+    ...rows.map((row) => row.deadlineAt),
+    ...(seekAt === null ? [] : [seekAt + HOUR_MS, seekAt + DAY_MS]),
+  ]);
+  const seeking = snapshot.seek
+    ? Math.max(0, snapshot.seek.maxActiveMatches - snapshot.inPlay.length - snapshot.pending.length)
+    : 0;
+  const leadingOwedId = leadingOwedPairingId(snapshot.pending);
 
+  // A window that runs out owes nothing, so the pool is read again at once
+  // rather than at its next poll.
+  const windowEnd = Math.min(...snapshot.pending.map((pairing) => Date.parse(pairing.deadlineAt)));
+  const isWindowOver = windowEnd <= now;
+  useEffect(() => {
+    if (!isWindowOver) return;
+    void queryClient.invalidateQueries({ queryKey: rankedKeys.overview() });
+    void invalidateMatchLists(queryClient);
+  }, [isWindowOver, queryClient]);
+
+  if (rows.length + seeking === 0) return null;
   return (
-    <VStack xstyle={[styles.slot, isOwed ? styles.slotOwed : styles.slotPlay]}>
-      {isOwed ? <OwedBand isOverlay thickness={5} /> : null}
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.slotNumber]}>
-        {number}
-      </Text>
-      <MatchThumb
-        isEager
-        mapId={pairing.mapId}
-        phoneSize={48}
-        revision={pairing.mapRevision}
-        size={56}
-      />
-      <VStack as="span" xstyle={styles.slotText}>
-        <b {...stylex.props(styles.slotTitle)}>{pairing.mapName}</b>
-        <HStack as="span" xstyle={styles.slotMap}>
-          {faction ? <FactionLogo factionCode={faction.code} size={14} /> : null}
-          {isOwed ? null : (
-            <Text color="secondary" type="supporting">
-              Ready
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-      <HStack as="span" xstyle={styles.slotTime}>
-        <Countdown
-          deadlineAt={pairing.deadlineAt}
-          onExpire={() => {
-            setIsClosed(true);
-            void queryClient.invalidateQueries({ queryKey: rankedKeys.overview() });
-          }}
-          tone={isOwed ? "urgent" : "theirs"}
+    <section aria-label="Your ranked games" {...stylex.props(boutGrid.grid)}>
+      {rows.map((row) => (
+        <MatchBout
+          isAboveFold
+          isKeyPrimary={row.match.matchId === leadingOwedId}
+          key={row.match.matchId}
+          now={now}
+          row={row}
         />
-      </HStack>
-      <RouterButton
-        label={isOwed ? "Confirm pairing" : "Open"}
-        params={{ matchId: pairing.matchId }}
-        to="/matches/$matchId"
-        variant={isOwed && isLeading ? "primary" : "secondary"}
-        xstyle={isOwed ? styles.owedKey : styles.notPhone}
-      />
-    </VStack>
-  );
-}
-
-/** The seek still looking for this slot's opponent, and how long it has looked. */
-function SeekSlot({ createdAt, number }: { createdAt: string; number: number }) {
-  // Under an hour the figure reads to the second (`3m 42s`), so it ticks each second.
-  const now = useListNow([Date.parse(createdAt) + HOUR_MS, Date.parse(createdAt) + DAY_MS]);
-  return (
-    <VStack xstyle={[styles.slot, styles.slotSearch]}>
-      <Text color="inherit" type="inherit" xstyle={[figureStyles.figure, styles.slotNumber]}>
-        {number}
-      </Text>
-      <VStack as="span" aria-hidden="true" xstyle={styles.slotWell} />
-      <VStack as="span" xstyle={styles.slotText}>
-        <b {...stylex.props(styles.seeking)}>
-          <VStack as="span" aria-hidden="true" xstyle={styles.dot} />
-          Seeking
-        </b>
-      </VStack>
-      <Figure tone="primary">
-        <VisuallyHidden>for </VisuallyHidden>
-        {formatClockDuration(now - Date.parse(createdAt))}
-      </Figure>
-    </VStack>
+      ))}
+      {Array.from({ length: seeking }, (_, index) => (
+        <Bout
+          army={HIDDEN_ARMY}
+          clock={
+            <TimeLeft
+              label={`Looking for ${formatClockDuration(now - seekAt!)}`}
+              size="tile"
+              tone="theirs"
+              value={formatClockDuration(now - seekAt!)}
+            />
+          }
+          key={`seek-${index}`}
+          map={null}
+          name="Seeking"
+        />
+      ))}
+    </section>
   );
 }
 
@@ -551,175 +451,23 @@ function StandingRow({
 }
 
 const styles = stylex.create({
-  grid: {
-    display: "grid",
-    gridTemplateColumns: {
-      default: "minmax(0, 1fr) 420px",
-      [pageLayout.belowRailMedia]: "minmax(0, 1fr)",
-    },
-    alignItems: "start",
-    gap: {
-      default: "24px",
-      [pageLayout.phoneMedia]: "16px",
-    },
-  },
-  column: {
-    display: "grid",
+  call: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: "16px",
-    minInlineSize: 0,
   },
-  poolHead: {
-    alignItems: "baseline",
-    gap: "12px",
+  go: {
+    minBlockSize: "56px",
+    paddingInline: "26px",
+    fontSize: "20px",
+    flexGrow: { default: 0, [pageLayout.phoneMedia]: 1 },
   },
   season: {
-    fontSize: awbrnVars.text12,
-  },
-  slots: {
-    display: "grid",
-    gap: "8px",
-    margin: 0,
-    padding: {
-      default: "0 12px 12px",
-      [pageLayout.phoneMedia]: "0 8px 8px",
-    },
-    listStyle: "none",
-  },
-  slot: {
-    position: "relative",
-    display: "grid",
-    gridTemplateColumns: {
-      default: "18px 56px minmax(0, 1fr) auto auto",
-      [pageLayout.phoneMedia]: "14px 48px minmax(0, 1fr) auto",
-    },
-    alignItems: "center",
-    gap: {
-      default: "12px",
-      [pageLayout.phoneMedia]: "10px",
-    },
-    minBlockSize: {
-      default: "72px",
-      [pageLayout.phoneMedia]: "64px",
-    },
-    paddingBlock: "8px",
-    paddingInlineStart: {
-      default: "8px",
-      [pageLayout.phoneMedia]: "6px",
-    },
-    paddingInlineEnd: {
-      default: "12px",
-      [pageLayout.phoneMedia]: "10px",
-    },
-    overflow: "hidden",
-    color: colorVars["--color-text-primary"],
-    textDecoration: "none",
-  },
-  slotPlay: {
-    backgroundColor: awbrnVars.paper,
-    boxShadow: {
-      default: `inset 0 0 0 1px ${awbrnVars.rule}`,
-      ":hover": { default: null, [pageLayout.hoverMedia]: `inset 0 0 0 1px ${awbrnVars.mark}` },
-      ":active": `inset 0 0 0 1px ${awbrnVars.mark}`,
-    },
-  },
-  slotOwed: {
-    paddingBlockStart: "14px",
-    paddingBlockEnd: {
-      default: "8px",
-      [pageLayout.phoneMedia]: "10px",
-    },
-    backgroundColor: awbrnVars.sheet,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.ruleStrong}`,
-  },
-  slotSearch: {
-    gridTemplateColumns: {
-      default: "18px 56px minmax(0, 1fr) auto",
-      [pageLayout.phoneMedia]: "14px 48px minmax(0, 1fr) auto",
-    },
-    borderColor: awbrnVars.ruleStrong,
-    borderStyle: "dashed",
-    borderWidth: "1.5px",
-  },
-  slotNumber: {
-    fontSize: awbrnVars.text12,
-    color: colorVars["--color-text-secondary"],
-    textAlign: "end",
-  },
-  slotText: {
-    display: "grid",
-    gap: "4px",
-    minInlineSize: 0,
-  },
-  slotTitle: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    fontSize: awbrnVars.text15_5,
-    fontWeight: 750,
-  },
-  slotMap: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    minInlineSize: 0,
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    color: colorVars["--color-text-secondary"],
-    fontSize: textSizeVars["--font-size-sm"],
-  },
-  slotTime: {
-    display: "inline-flex",
-    whiteSpace: "nowrap",
-  },
-  slotWell: {
-    inlineSize: {
-      default: "56px",
-      [pageLayout.phoneMedia]: "48px",
-    },
-    blockSize: {
-      default: "56px",
-      [pageLayout.phoneMedia]: "48px",
-    },
-    backgroundImage: awbrnVars.hatchWell,
-    boxShadow: `inset 0 0 0 1px ${awbrnVars.rule}`,
-  },
-  seeking: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    color: awbrnVars.ok,
-    fontSize: awbrnVars.text15_5,
-    fontWeight: 750,
-  },
-  dot: {
-    inlineSize: "8px",
-    blockSize: "8px",
-    borderRadius: "50%",
-    backgroundColor: "currentColor",
-  },
-  chevron: {
-    color: awbrnVars.textTertiary,
-  },
-  owedKey: {
-    gridColumn: {
-      default: "auto",
-      [pageLayout.phoneMedia]: "1 / -1",
-    },
-    minBlockSize: {
-      default: null,
-      [pageLayout.phoneMedia]: "52px",
-    },
-  },
-  notPhone: {
-    display: {
-      default: null,
-      [pageLayout.phoneMedia]: "none",
-    },
-  },
-  problem: {
-    paddingInline: "12px",
-    paddingBlockEnd: "12px",
+    marginBlockStart: "8px",
+    fontSize: awbrnVars.text15,
+    fontWeight: 700,
   },
   stepper: {
     display: "inline-flex",
@@ -728,11 +476,12 @@ const styles = stylex.create({
   },
   capacity: {
     minInlineSize: "1ch",
+    fontSize: "42px",
     textAlign: "center",
   },
   stepWord: {
-    color: colorVars["--color-text-secondary"],
-    fontSize: awbrnVars.text13_5,
+    fontSize: awbrnVars.text15,
+    fontWeight: 650,
   },
   table: {
     inlineSize: "100%",
