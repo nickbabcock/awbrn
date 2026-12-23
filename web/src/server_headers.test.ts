@@ -1,6 +1,7 @@
 import startHandler from "@tanstack/react-start/server-entry";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "#/server.ts";
+import { MAX_REQUEST_BODY_BYTES } from "#/request_body_limit.ts";
 import { DEFAULT_CACHE_CONTROL, STRICT_TRANSPORT_SECURITY } from "#/security_headers.ts";
 
 /**
@@ -72,6 +73,19 @@ describe("the worker entry", () => {
     const response = await worker.fetch(new Request("https://awbrn.example/%ZZ"));
 
     expect(response.status).toBe(400);
+    expect(startFetch).not.toHaveBeenCalled();
+    expectSiteHeaders(response);
+  });
+
+  it("refuses a body past the site's limit before Start reads it", async () => {
+    const response = await worker.fetch(
+      new Request("https://awbrn.example/_serverFn/x", {
+        method: "POST",
+        body: "x".repeat(MAX_REQUEST_BODY_BYTES + 1),
+      }),
+    );
+
+    expect(response.status).toBe(413);
     expect(startFetch).not.toHaveBeenCalled();
     expectSiteHeaders(response);
   });

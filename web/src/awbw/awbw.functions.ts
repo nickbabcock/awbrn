@@ -8,5 +8,13 @@ import { readAwbwGame } from "./awbw.server.ts";
  * setup.
  */
 export const getAwbwGameFn = createServerFn({ method: "GET" })
-  .validator(z.object({ gameId: z.number().int().positive() }))
+  .validator(
+    z.object({
+      gameId: z
+        .number()
+        .int()
+        .positive()
+        .max(2 ** 31 - 1),
+    }),
+  )
   .handler(({ data }) => readAwbwGame(getRequest(), data.gameId));

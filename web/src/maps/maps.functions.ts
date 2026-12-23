@@ -29,7 +29,7 @@ import {
   setMapRevisionRank,
   setMapTags,
 } from "./maps.server.ts";
-import { rateLimitBindings, requireFnRateLimit } from "#/rate_limit.ts";
+import { actorRateLimit, userKey } from "#/auth/rate_limit.middleware.ts";
 import { refusingReasons } from "#/moderation/schemas.ts";
 
 /**
@@ -85,15 +85,12 @@ export const listMapsFn = createServerFn({ method: "GET" })
  * the actor is also what shuts a banned account out.
  */
 export const importAwbwMapFn = createServerFn({ method: "POST" })
-  .middleware([requirePermission({ map: ["import"] })])
+  .middleware([
+    requirePermission({ map: ["import"] }),
+    actorRateLimit("IMPORT_MAP_RATE_LIMITER", userKey),
+  ])
   .validator(awbwMapImportRequestSchema)
-  .handler(async ({ data, context }) => {
-    await requireFnRateLimit(
-      rateLimitBindings().IMPORT_MAP_RATE_LIMITER,
-      `user:${context.actor.userId}`,
-    );
-    return importAwbwMapToCatalog(data.sourceMapId, getRequest());
-  });
+  .handler(async ({ data }) => importAwbwMapToCatalog(data.sourceMapId, getRequest()));
 
 /**
  * Rank a map revision, or take away the rank it holds.
@@ -164,15 +161,12 @@ export const setMapTagsFn = createServerFn({ method: "POST" })
  * does: two renders and a write for each map that reaches the catalog.
  */
 export const saveMapFn = createServerFn({ method: "POST" })
-  .middleware([requirePermission({ map: ["write"] })])
+  .middleware([
+    requirePermission({ map: ["write"] }),
+    actorRateLimit("IMPORT_MAP_RATE_LIMITER", userKey),
+  ])
   .validator(parseMapSaveRequest)
-  .handler(async ({ data, context }) => {
-    await requireFnRateLimit(
-      rateLimitBindings().IMPORT_MAP_RATE_LIMITER,
-      `user:${context.actor.userId}`,
-    );
-    return saveEditedMap(data, context.actor);
-  });
+  .handler(async ({ data, context }) => saveEditedMap(data, context.actor));
 
 /**
  * Why the signed-in player could not keep a board saved now, or null.

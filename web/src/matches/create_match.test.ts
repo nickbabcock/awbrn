@@ -225,7 +225,8 @@ describe("createMatch", () => {
       .get();
     expect(seat?.factionId).toBe(4);
 
-    const unknown = await create(999);
+    // A gap in the army ids.
+    const unknown = await create(11);
     expect(unknown.ok ? null : unknown.error.code).toBe("participantInvalid");
   });
 
