@@ -220,6 +220,7 @@ describe("awbw edge caching", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(response.headers.get("Cache-Control")).toBe(SUCCESS_CACHE_CONTROL);
     expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(imageBytes);
     expect(cachePutMock).toHaveBeenCalledOnce();
     expect(cacheKeyUrl(cachePutMock)).toBe(keyOf("smallmap/136204.png"));

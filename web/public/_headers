@@ -1,6 +1,16 @@
-# Static assets are served without running the Worker, so they miss the
-# headers src/start.ts gives pages. Of these files only a worker script needs
-# one: under the page's COEP, the browser refuses to start a dedicated worker
-# whose script has no COEP of its own, and the game engine runs in one.
+# Static files are served without running the Worker, so they miss the
+# headers src/security_headers.ts gives pages. Of those headers, a worker
+# script needs COEP: under the page's COEP, the browser refuses to start a
+# dedicated worker whose script has no COEP of its own, and the game engine
+# runs in one. nosniff keeps a browser to the type each file is served as.
 /*
   Cross-Origin-Embedder-Policy: require-corp
+  X-Content-Type-Options: nosniff
+
+# Everything Vite emits under /assets/ is named after a hash of its content,
+# so a file there never changes and a browser need not ask again: a new build
+# names its changed files anew, and its pages ask for those.
+# The files at the root (sw.js and the icons) keep their names across builds,
+# so they are left to revalidate.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

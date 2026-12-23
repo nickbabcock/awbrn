@@ -6,6 +6,7 @@ import { PlayerDurableObject } from "#/players/player_durable_object.ts";
 import { RatingsDurableObject } from "#/matchmaking/ratings_durable_object.ts";
 import { forwardMatchSocket } from "#/matches/match_socket.ts";
 import { forwardPlayerSocket } from "#/players/player_socket.ts";
+import { withSecurityHeaders } from "#/security_headers.ts";
 
 export {
   AwbwGatewayDurableObject,
@@ -24,7 +25,7 @@ const PLAYER_WEBSOCKET_PATTERN = new URLPattern({
   pathname: "/api/player/ws",
 });
 
-export default createServerEntry({
+const routes = createServerEntry({
   async fetch(request) {
     // A local database starts with no maps and nobody to be, so development
     // fills the catalog and the cast before it answers. The branch is dropped
@@ -53,3 +54,13 @@ export default createServerEntry({
     return handler.fetch(request);
   },
 });
+
+/**
+ * Every response the worker answers carries the site's headers. This is not an
+ * entry of Start's, which would answer a malformed address itself, without them.
+ */
+export default {
+  async fetch(request: Request): Promise<Response> {
+    return withSecurityHeaders(request, await routes.fetch(request));
+  },
+};
