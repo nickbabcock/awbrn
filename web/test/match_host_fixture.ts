@@ -38,7 +38,7 @@ export const FOG_STRIP_UNITS = [
  * A fixed secret for a match a test builds, so that every run rolls the same
  * luck. A match the host starts is given a fresh one.
  */
-export const TEST_RNG_SEED = "5eed".repeat(16);
+export const TEST_RNG_SEED = "5eed".repeat(8);
 
 /** The armies of `crowdedAwbwMap`, by id, each with the terrain id of its HQ. */
 export const CROWDED_ARMIES = [

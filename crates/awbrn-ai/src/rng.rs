@@ -3,10 +3,10 @@
 //! Every measurement of one agent against another compares games, so a game
 //! must repeat. One seed gives one game.
 //!
-//! This is the xorshift `awbrn-server` seeds a match with. It is repeated here
-//! rather than exported from that crate: the opponent depends on `awvm` alone,
-//! and a self-play run wants two independent streams so that an agent choice
-//! cannot move a combat draw.
+//! This is the xorshift `awbrn-game` draws a match's luck with. It is repeated
+//! here rather than shared: a self-play run seeds it from one number, and
+//! wants two independent streams so that an agent choice cannot move a combat
+//! draw.
 
 use awvm::commander::Domain;
 use awvm::random::{Entropy, Luck, RandomError};

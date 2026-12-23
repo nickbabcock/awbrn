@@ -476,9 +476,9 @@ pub struct WasmMatch {
     server: GameServer,
     /// The opponent seated in each slot, by slot index. `None` is a person.
     seats: Vec<Option<&'static AiProfile>>,
-    /// Where a seat's own seed comes from: drawn from the match's secret on a
-    /// stream no roll of luck uses. Holding it here is what lets a seat play
-    /// the same way after the match is rebuilt from its log.
+    /// Where a seat's own seed comes from: the half of the match's secret no
+    /// roll of luck uses. Holding it here is what lets a seat play the same way
+    /// after the match is rebuilt from its log.
     ai_seed: u64,
 }
 
@@ -1316,19 +1316,13 @@ pub struct MatchSetupInput {
     pub players: Vec<PlayerSetupInput>,
     pub fog_enabled: bool,
     pub starting_funds: u32,
-    /// The match's secret, as 64 lowercase hexadecimal digits: 32 bytes the
+    /// The match's secret, as 32 lowercase hexadecimal digits: 16 bytes the
     /// host makes from a cryptographic source as it starts the match. Every
-    /// roll of the match's luck comes from it, so it is never sent to a seat
+    /// roll of the match's luck comes from the first half, and the play of the
+    /// seats the server holds from the second, so it is never sent to a seat
     /// or a watcher.
-    ///
-    /// Required. It is optional in the type only so that a setup without one
-    /// is refused with a reason rather than a parse error: a match that was
-    /// given no secret is not played on a key every such match would share.
-    /// The host gives a match stored before matches had one a secret of its
-    /// own as it reads the match back.
-    #[serde(default)]
-    #[tsify(optional, type = "string")]
-    pub rng_seed: Option<MatchSeed>,
+    #[tsify(type = "string")]
+    pub rng_seed: MatchSeed,
     #[serde(default)]
     #[tsify(optional)]
     pub unit_bans: Vec<awvm::ruleset::UnitKind>,
@@ -1389,9 +1383,7 @@ impl TryFrom<MatchSetupInput> for GameSetup {
             map: AwbrnMap::from_map(&document.map().with_seat_armies(&armies)),
             players,
             fog_enabled: value.fog_enabled,
-            rng_seed: value
-                .rng_seed
-                .ok_or("rngSeed is required: a match's luck comes from its own secret")?,
+            rng_seed: value.rng_seed,
             unit_bans: value.unit_bans,
             lab_units: value.lab_units,
         })

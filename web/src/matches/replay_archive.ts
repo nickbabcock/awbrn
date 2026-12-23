@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { unseededMatchSetup } from "./match_seed";
-import { matchSetupSchema, type MatchSetup } from "./schemas";
+import { unseededMatchSetupSchema, type MatchSetup } from "./schemas";
 
 /**
  * How long an archive anyone may watch is kept by a browser or a shared cache.
@@ -36,7 +36,7 @@ export type ReplayAudience = "public" | "private";
  */
 export const matchReplaySchema = z.object({
   version: z.literal(1),
-  setup: matchSetupSchema,
+  setup: unseededMatchSetupSchema,
   actions: z.array(z.unknown()),
 });
 
