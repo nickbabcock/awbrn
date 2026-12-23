@@ -112,16 +112,16 @@ const SWINGS: [(&str, Option<i64>, [i64; 3]); 6] = [
     ("amber-valley-day06", Some(0), [-1_740, -1_740, 1_570]),
     // A damaged tank attacks again into enemy fire and is destroyed.
     ("amber-valley-day07", Some(-4_000), [-5_573, -1_130, -6_410]),
-    ("amber-valley-day08", None, [-2_660, -4_590, -6_500]),
+    ("amber-valley-day08", None, [-2_710, -6_620, -6_060]),
     // Three units attack one tank from tiles that the enemy army covers.
-    ("amber-valley-day09", Some(-3_500), [-2_117, -2_530, -2_903]),
-    ("amber-valley-day10", None, [8_060, -3_040, -323]),
+    ("amber-valley-day09", Some(-3_500), [-2_117, -2_590, -1_160]),
+    ("amber-valley-day10", None, [907, -1_187, -2_620]),
     // The army near the headquarters loses most of its value in one
     // exchange.
     (
         "amber-valley-day11",
         Some(-9_500),
-        [-13_873, -12_600, -10_550],
+        [-13_727, -5_903, -10_570],
     ),
 ];
 

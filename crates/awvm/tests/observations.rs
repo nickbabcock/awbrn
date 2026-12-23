@@ -25,7 +25,10 @@ use std::path::PathBuf;
 
 use awvm::conformance::{InProcess, Peer, collect_json};
 use awvm::prelude::*;
-use awvm::semantic::{DrawReason, Match, ObserveError, Outcome, RulesetRevision, observe_into};
+use awvm::semantic::{
+    DrawReason, Location, Match, ObserveError, ObservedUnitHp, Outcome, RulesetRevision,
+    observe_into,
+};
 use serde_json::{Value, json};
 
 fn manifest() -> PathBuf {
@@ -550,4 +553,196 @@ fn a_public_projection_is_asked_for_as_a_seat_is() {
         compared > 100,
         "compared only {compared} public projections"
     );
+}
+
+/// Who may be shown a state: each seat, and the public.
+fn audiences(state: &State) -> impl Iterator<Item = Audience<'_>> {
+    state
+        .players
+        .iter()
+        .map(|player| Audience::Seat(player.id()))
+        .chain([Audience::Public])
+}
+
+/// The units one projection carries: those it lists and those its events do.
+fn units_told<'a>(
+    observation: &'a Observation,
+    events: &'a [ObservedEvent],
+) -> impl Iterator<Item = &'a ObservedUnit> {
+    observation
+        .units
+        .iter()
+        .chain(events.iter().filter_map(|event| match event {
+            ObservedEvent::UnitChanged { state: unit, .. }
+            | ObservedEvent::UnitAppeared { unit, .. } => Some(unit),
+            _ => None,
+        }))
+}
+
+/// Chip damage is a secret between a unit's owner, its allies and the rules.
+///
+/// Every state and command of the corpus is played again with the exact health
+/// of each unit a recipient is not friendly to moved to the bottom and to the
+/// top of the bar it is drawn in. The recipient must be shown the same board
+/// before the command and, where the command leaves them the same board after
+/// it, the same events. No projection may carry an exact health across teams,
+/// and every projection must carry it within one.
+#[test]
+fn chip_damage_is_never_shown_to_an_opponent() {
+    let (mut compared, mut chipped, mut exact) = (0, 0, 0);
+    for (relative, case) in awvm::conformance::fixture_documents(&fixture_root()).unwrap() {
+        let initial = case
+            .get("initial_state")
+            .or_else(|| case.get("left").map(|left| &left["initial_state"]));
+        let Some(mut state) =
+            initial.and_then(|state| serde_json::from_value::<State>(state.clone()).ok())
+        else {
+            continue;
+        };
+        let steps = case
+            .get("left")
+            .map_or(&case["steps"], |left| &left["steps"]);
+        for step in steps.as_array().into_iter().flatten() {
+            let Ok(command) = serde_json::from_value::<Command>(step["command"].clone()) else {
+                continue;
+            };
+            let random: Vec<RandomToken> =
+                serde_json::from_value(step["random"].clone()).unwrap_or_default();
+            let play = |state: &State| match execute(state, command.clone(), &random) {
+                Ok(ExecuteOutcome::Accepted(execution)) => Some(execution),
+                _ => None,
+            };
+            let Some(execution) = play(&state) else {
+                continue;
+            };
+            for audience in audiences(&state) {
+                let told = |state: &State, execution: &Execution| {
+                    let transition = observe_transition(
+                        &AwbwVisibility,
+                        state,
+                        &execution.state,
+                        &execution.events,
+                        audience,
+                    )
+                    .unwrap();
+                    (transition.post, transition.events)
+                };
+                let before = observe(&AwbwVisibility, &state, audience).unwrap();
+                let (after, events) = told(&state, &execution);
+                for unit in before.units.iter().chain(units_told(&after, &events)) {
+                    let friendly = matches!(unit.reference, ObservedUnitRef::Friendly { .. });
+                    assert_eq!(
+                        matches!(unit.hp, ObservedUnitHp::Exact(_)),
+                        friendly,
+                        "{relative}: {audience:?} is told {unit:?}"
+                    );
+                    if let ObservedUnitRef::Friendly { unit: id } = unit.reference {
+                        let real = [&state, &execution.state].map(|state| state.units.get(id));
+                        assert!(
+                            real.iter()
+                                .flatten()
+                                .any(|real| unit.hp.exact() == Some(real.hp)),
+                            "{relative}: {audience:?} is told {unit:?} of its own unit"
+                        );
+                        exact += 1;
+                    }
+                }
+
+                let team = match audience {
+                    Audience::Seat(player) => Some(&state.find_player(player).unwrap().team),
+                    Audience::Public => None,
+                };
+                for bottom in [true, false] {
+                    let mut other = state.clone();
+                    for unit in other.units.iter_mut() {
+                        if Some(&state.player(unit.owner).team) != team {
+                            let bars = unit.hp.div_ceil(10);
+                            unit.hp = if bottom { bars * 10 - 9 } else { bars * 10 };
+                        }
+                    }
+                    if other == state {
+                        continue;
+                    }
+                    assert_eq!(
+                        observe(&AwbwVisibility, &other, audience).unwrap(),
+                        before,
+                        "{relative}: {audience:?} sees the chip"
+                    );
+                    // A strike may kill one and not the other, which shows.
+                    let Some(execution) = play(&other) else {
+                        continue;
+                    };
+                    let (other_after, other_events) = told(&other, &execution);
+                    compared += 1;
+                    if other_after == after {
+                        assert_eq!(
+                            other_events, events,
+                            "{relative}: {audience:?} is told of the chip by {command:?}"
+                        );
+                        chipped += 1;
+                    }
+                }
+            }
+            state = execution.state;
+        }
+    }
+    assert!(exact > 0 && chipped > 0 && compared > chipped);
+}
+
+/// Every recipient is told where an area strike lands, so its aim must not say
+/// which of two foes showing the same HP is the chipped one.
+#[test]
+fn area_strikes_do_not_aim_by_chip_damage() {
+    for (relative, near, far) in [
+        ("commander/rachel-scop.json", 3, 13),
+        ("commander/von-bolt-scop.json", 0, 7),
+    ] {
+        let text = std::fs::read_to_string(fixture_root().join(relative)).unwrap();
+        let case: Value = serde_json::from_str(&text).unwrap();
+        let mut state: State = serde_json::from_value(case["initial_state"].clone()).unwrap();
+        let command: Command = serde_json::from_value(case["steps"][0]["command"].clone()).unwrap();
+        let active = state.turn.active_player.clone();
+        let foes: Vec<_> = state
+            .units
+            .iter()
+            .filter(|unit| state.player(unit.owner).id() != &active)
+            .take(2)
+            .cloned()
+            .collect();
+        while let Some(index) = state
+            .units
+            .iter()
+            .position(|unit| foes.iter().all(|foe| foe.id != unit.id))
+        {
+            state.units.remove(index);
+        }
+        for bars in 1..=10 {
+            let centers = [(bars * 10, bars * 10 - 1), (bars * 10 - 1, bars * 10)].map(|hp| {
+                let mut state = state.clone();
+                for (foe, (x, hp)) in foes.iter().zip([(near, hp.0), (far, hp.1)]) {
+                    let unit = state.units.get_mut(foe.id).unwrap();
+                    unit.kind = foes[0].kind;
+                    unit.hp = hp;
+                    unit.location = Location::Board {
+                        position: Pos::new(x, 0),
+                    };
+                }
+                let ExecuteOutcome::Accepted(execution) =
+                    execute(&state, command.clone(), &[]).unwrap()
+                else {
+                    panic!("{relative}: the power is refused");
+                };
+                execution
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::AreaStrikeResolved { center, .. } => Some(*center),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert!(!centers[0].is_empty(), "{relative}: nothing is struck");
+            assert_eq!(centers[0], centers[1], "{relative}: at {bars} bars");
+        }
+    }
 }

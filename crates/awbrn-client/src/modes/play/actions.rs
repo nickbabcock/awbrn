@@ -159,8 +159,10 @@ fn aimed_forecast(
     let dimensions = session.state().board.dimensions();
     let from = dimensions.cell_index(approach)?;
     let target_cell = dimensions.cell_index(target)?;
-    let estimate = session.legal().estimate(index, from, target_cell)?;
-    describe_forecast(estimate, target, unit_selection)
+    let forecast = session
+        .legal()
+        .forecast_as_known(index, from, target_cell)?;
+    describe_forecast(forecast, target, unit_selection)
 }
 
 fn close_unit_actions(sink: Option<&EventSink<UnitActionsChanged>>, stepped_back: bool) {
@@ -259,7 +261,7 @@ pub(crate) fn emit_unit_actions(
             awvm::session::OrderKind::Attack(target) => Some(target),
             _ => None,
         })
-        .map(|target| (target, legal.estimate(seat, cell, target)))
+        .map(|target| (target, legal.forecast_as_known(seat, cell, target)))
         .collect();
     if !is_in_place && carries_cargo {
         // Where cargo may land after a move is asked of the board the move
@@ -444,7 +446,7 @@ fn build_options(
     can_delete: bool,
     pending: &PendingMoveDestinationSelection,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
-    attacks: &[(awvm::semantic::CellIdx, Option<awvm::session::Estimate>)],
+    attacks: &[(awvm::semantic::CellIdx, Option<awvm::combat::Forecast>)],
 ) -> Vec<UnitActionOption> {
     use awvm::session::OrderKind;
 
@@ -593,15 +595,11 @@ fn build_options(
 /// destructible tile standing on it is a target this client cannot name, and an
 /// unnamed forecast is worse than none.
 fn describe_forecast(
-    estimate: awvm::session::Estimate,
+    forecast: awvm::combat::Forecast,
     position: Pos,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
 ) -> Option<AttackForecast> {
     let target = forecast_target(position, unit_selection)?;
-    let awvm::session::Estimate {
-        forecast,
-        assumes_full_health,
-    } = estimate;
     Some(AttackForecast {
         target,
         damage: DamageBracket {
@@ -613,33 +611,11 @@ fn describe_forecast(
             high: range.high,
         }),
         counter_first: forecast.counter_first,
-        // Raw damage is compared against the health it would land on, which is
-        // the one place the uncapped figure has to be read as a capped one.
-        destroys: forecast.attack.low >= u16::from(forecast.target_hp),
-        may_destroy: forecast.attack.low < u16::from(forecast.target_hp)
-            && forecast.attack.high >= u16::from(forecast.target_hp),
-        counter_destroys: counter_destroys(&forecast),
-        counter_may_destroy: counter_may_destroy(&forecast),
-        assumes_full_health,
-    })
-}
-
-/// Whether the reply finishes the unit that fires even at its weakest roll:
-/// the reply against the attacker's own health, read as the strike is read
-/// against the target's. A reply that comes first is read the same way, as it
-/// lands on the whole of the attacker.
-fn counter_destroys(forecast: &awvm::combat::Forecast) -> bool {
-    forecast
-        .counter
-        .is_some_and(|counter| counter.low >= u16::from(forecast.attacker_hp))
-}
-
-/// Whether the reply finishes the unit that fires at its strongest roll and
-/// not at its weakest.
-fn counter_may_destroy(forecast: &awvm::combat::Forecast) -> bool {
-    forecast.counter.is_some_and(|counter| {
-        counter.low < u16::from(forecast.attacker_hp)
-            && counter.high >= u16::from(forecast.attacker_hp)
+        destroys: forecast.destroys(),
+        may_destroy: forecast.may_destroy(),
+        counter_destroys: forecast.counter_destroys(),
+        counter_may_destroy: forecast.counter_may_destroy(),
+        health_hidden: forecast.target_hp == awvm::combat::HpRange::ANY,
     })
 }
 
@@ -939,35 +915,6 @@ pub(crate) fn emit_drop_state(
 mod tests {
     use super::*;
 
-    /// The reply is read against the attacker's own health: lethal when its
-    /// weakest roll finishes the unit, a risk when only its strongest does,
-    /// and neither when nothing answers.
-    #[test]
-    fn a_reply_that_finishes_the_unit_firing_is_flagged() {
-        // (reply's rolls, attacker's health, destroys, may destroy)
-        let cases = [
-            (Some((72, 81)), 70, true, false),
-            (Some((70, 78)), 70, true, false),
-            (Some((64, 73)), 70, false, true),
-            (Some((24, 30)), 70, false, false),
-            (None, 10, false, false),
-        ];
-        for (counter, attacker_hp, destroys, may_destroy) in cases {
-            let forecast = awvm::combat::Forecast {
-                attack: awvm::combat::DamageRange { low: 40, high: 48 },
-                counter: counter.map(|(low, high)| awvm::combat::DamageRange { low, high }),
-                counter_steps: Vec::new(),
-                counter_first: false,
-                attacker_hp,
-                target_hp: 100,
-            };
-            assert_eq!(
-                (counter_destroys(&forecast), counter_may_destroy(&forecast)),
-                (destroys, may_destroy),
-                "{counter:?} against {attacker_hp}"
-            );
-        }
-    }
     use crate::features::input::{DragOwner, PointerGesture, PointerGestureKind};
     use crate::modes::play::SelectedMoveField;
     use crate::modes::play::test_support::*;
@@ -1178,7 +1125,7 @@ mod tests {
             .expect("a tank can answer for what it would do to an infantry");
         let forecast = &aim.forecast;
         assert!(forecast.damage.low > 0);
-        assert!(!forecast.assumes_full_health, "its health is in plain view");
+        assert!(!forecast.health_hidden, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
         assert_eq!(aim.target, target.into());

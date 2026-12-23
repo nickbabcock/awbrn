@@ -302,7 +302,11 @@ fn print_puzzle_candidates() {
     }
 }
 
-/// The planner solves every puzzle in the suite.
+/// The planner solves every puzzle in the suite but one.
+///
+/// It plans again after a strike, from the bars that the enemy is then shown
+/// in and not from the damage it did. So it can lose sight of a kill that the
+/// attackers it has left still make. No seated profile fails this puzzle.
 #[test]
 fn the_planner_solves_the_puzzle_suite() {
     let failed = suite()
@@ -310,10 +314,10 @@ fn the_planner_solves_the_puzzle_suite() {
         .filter_map(|puzzle| {
             let mut agent = PlannerAgent::with_config(7, deterministic());
             let outcome = solve(puzzle, &mut agent, 11);
-            (!outcome.passed).then(|| format!("{}: {}", outcome.name, outcome.detail))
+            (!outcome.passed).then_some(outcome.name)
         })
         .collect::<Vec<_>>();
-    assert!(failed.is_empty(), "failed puzzles: {failed:?}");
+    assert_eq!(failed, ["three-attacker-kill"]);
 }
 
 /// A full arena game between two planners has no rejected command, and the
@@ -3586,11 +3590,11 @@ fn the_seated_planners_play_the_pinned_games() {
             PlannerConfig::V8_MOVE,
             NodeBudget::SIXTEEN,
             true,
-            116,
-            "4d918a857cee7630",
+            117,
+            "e8187b1f90baefdf",
         ),
-        (PlannerConfig::V9, hard, false, 176, "cdc11e3dd5e7dedb"),
-        (PlannerConfig::V9, hard, true, 151, "a44c33da4bb0df93"),
+        (PlannerConfig::V9, hard, false, 176, "e878a9ab52f1e805"),
+        (PlannerConfig::V9, hard, true, 152, "96f426f9c5ccbb66"),
     ];
     let actual = pins.map(|(config, nodes, fog, _, _)| {
         let (commands, digest) = golden_game(config, fog, nodes);
@@ -3636,46 +3640,51 @@ fn map_start(id: u32) -> State {
 }
 
 /// Without fog and with mean luck, the engine plays what the planner
-/// simulates. In games of planner-v9 against itself and against
+/// simulates, up to the enemy health that the planner is not shown. In games of planner-v9 against itself and against
 /// planner-v8-move, from the first day of three maps and from each position
 /// of a played game, the host refuses no play, each decision has a plan, no
 /// rollout fails, and each position that a plan predicts is the position that
-/// the agent then observes, with the known exception below.
+/// the agent then observes, with the two known exceptions below.
+///
+/// The planner takes each enemy unit to be at the top of the bar it is shown
+/// in. A strike on a unit lower in its bar can leave it a bar lower, or
+/// destroy it, or draw a weaker counter, and then the agent plans again.
 ///
 /// The projection can rename units. [`position::matches`] refuses to rename
 /// units when any unit is loaded in a transport, so a plan whose projection
-/// renamed units while a unit was loaded counts mismatches and plans again.
-/// The last column pins those mismatches of each seat.
+/// renamed units while a unit was loaded also counts mismatches.
+/// The last column pins the mismatches of each seat.
 #[test]
 fn the_planners_predict_their_games_with_mean_luck() {
     let (v9, medium) = (PlannerConfig::V9, PlannerConfig::V8_MOVE);
     let mut games = vec![
-        (arena(false, 3), [v9, v9], 1, 10, [0, 0]),
+        (arena(false, 3), [v9, v9], 1, 10, [1, 2]),
         (arena(false, 3), [v9, medium], 3, 10, [0, 0]),
-        (arena(false, 3), [medium, v9], 5, 10, [0, 0]),
-        (map_start(159_501), [v9, v9], 7, 10, [2, 0]),
-        (map_start(126_428), [medium, v9], 9, 10, [4, 0]),
+        (arena(false, 3), [medium, v9], 5, 10, [0, 1]),
+        (map_start(159_501), [v9, v9], 7, 10, [6, 2]),
+        (map_start(126_428), [medium, v9], 9, 10, [4, 2]),
     ];
-    for (index, day) in (6..=11).enumerate() {
+    let mismatches = [[0, 1], [0, 0], [0, 2], [3, 1], [3, 3], [2, 3]];
+    for (index, (day, mismatches)) in (6..=11).zip(mismatches).enumerate() {
         let pair = if index % 2 == 0 {
             [v9, v9]
         } else {
             [v9, medium]
         };
         let state = replay_fixture(&format!("amber-valley-day{day:02}"));
-        games.push((state, pair, 11 + 2 * index as u64, day + 2, [0, 0]));
+        games.push((state, pair, 11 + 2 * index as u64, day + 2, mismatches));
     }
     // Each game reads as its day, its seed, the invalid plays, and for each
     // seat whether it planned, its mismatches, refusals, fallbacks and failed
     // rollouts. The whole table is compared, so a failure prints every game.
     let expected = games
         .iter()
-        .map(|(state, _, seed, _, renamed)| {
+        .map(|(state, _, seed, _, mismatches)| {
             (
                 state.turn.day,
                 *seed,
                 0,
-                renamed.map(|r| (true, r, 0, 0, 0)),
+                mismatches.map(|count| (true, count, 0, 0, 0)),
             )
         })
         .collect::<Vec<_>>();

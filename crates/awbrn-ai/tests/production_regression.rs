@@ -84,11 +84,11 @@ fn production_matches_its_locked_regression_fingerprints_against_baseline() {
 
     assert_ne!(baseline_first.1, production_first.1);
     assert_ne!(baseline_second.1, production_second.1);
-    assert_eq!(fingerprint(&baseline_first.1), 12_190_008_531_855_947_312);
-    assert_eq!(fingerprint(&baseline_second.1), 5_938_664_201_718_267_979);
-    assert_eq!(fingerprint(&production_first.1), 3_872_843_492_086_651_736);
+    assert_eq!(fingerprint(&baseline_first.1), 4_267_092_925_161_614_443);
+    assert_eq!(fingerprint(&baseline_second.1), 13_047_341_952_249_809_823);
+    assert_eq!(fingerprint(&production_first.1), 3_679_565_314_473_183_228);
     assert_eq!(
         fingerprint(&production_second.1),
-        14_846_072_741_103_399_225
+        12_409_484_879_332_128_726
     );
 }

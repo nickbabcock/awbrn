@@ -940,10 +940,8 @@ fn sightings(view: &Observation, state: &State) -> Vec<Sighting> {
             let Location::Board { position } = unit.location else {
                 return None;
             };
-            let (hp, hp_known) = match unit.hp {
-                ObservedUnitHp::Exact(hp) => (hp, true),
-                ObservedUnitHp::Hidden(_) => (WHOLE, false),
-            };
+            let hp_known = !matches!(unit.hp, ObservedUnitHp::Hidden(_));
+            let hp = unit.hp.possible().high;
             Some(Sighting {
                 kind: unit.kind,
                 owner,

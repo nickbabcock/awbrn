@@ -164,7 +164,7 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 70,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": { "type": "enemy", "position": [2, 0] },
           "kind": "tank",
           "location": { "position": [2, 0], "type": "board" },

@@ -140,8 +140,8 @@ impl From<&Forecast> for ForecastValues {
             attack_low: forecast.attack.low,
             attack_high: forecast.attack.high,
             counter: forecast.counter.map(|counter| (counter.low, counter.high)),
-            attacker_hp: forecast.attacker_hp,
-            target_hp: forecast.target_hp,
+            attacker_hp: forecast.attacker_hp.high,
+            target_hp: forecast.target_hp.high,
         }
     }
 }

@@ -634,7 +634,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 73,
+                "hp": { "displayed": 8 },
                 "ref": {
                   "type": "enemy",
                   "position": [0, 0]
@@ -651,7 +651,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 45,
+                "hp": { "displayed": 5 },
                 "ref": {
                   "type": "enemy",
                   "position": [1, 0]
@@ -679,7 +679,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 73,
+                "hp": { "displayed": 8 },
                 "ref": {
                   "type": "enemy",
                   "position": [0, 0]
@@ -715,7 +715,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 45,
+                "hp": { "displayed": 5 },
                 "ref": {
                   "type": "enemy",
                   "position": [1, 0]
@@ -786,7 +786,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 45,
+                "hp": { "displayed": 5 },
                 "ref": {
                   "type": "enemy",
                   "position": [1, 0]
@@ -811,7 +811,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 73,
+                "hp": { "displayed": 8 },
                 "ref": {
                   "type": "enemy",
                   "position": [0, 0]
@@ -882,7 +882,7 @@
                 "ammo": 8,
                 "concealment": "exposed",
                 "fuel": 50,
-                "hp": 73,
+                "hp": { "displayed": 8 },
                 "ref": {
                   "type": "enemy",
                   "position": [0, 0]
@@ -1061,7 +1061,7 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 50,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [0, 0]
@@ -1078,7 +1078,7 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 50,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [1, 0]

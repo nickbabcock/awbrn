@@ -1144,8 +1144,9 @@ mod tests {
 
     /// The features read from a session of the observation, as the greedy
     /// policy reads them in play, agree with the features of the
-    /// authoritative board when there is no fog, and the greedy policy builds
-    /// the kinds that the model chooses.
+    /// authoritative board when there is no fog and each enemy health is at
+    /// the top of the bar that the seat is shown, and the greedy policy
+    /// builds the kinds that the model chooses.
     #[test]
     fn the_replay_path_and_the_play_path_read_the_same_features() {
         let model = model();
@@ -1161,11 +1162,24 @@ mod tests {
                 .seat(&session.state().turn.active_player)
                 .unwrap();
             let context = BuildContext::new(session.state(), seat);
-            let authoritative = BuildContext::new(state, seat);
+            let mut state = state.clone();
+            for unit in state.units.iter_mut().filter(|unit| unit.owner != seat) {
+                unit.hp = unit.hp.next_multiple_of(10);
+            }
+            let authoritative = BuildContext::new(&state, seat);
             let mut expected = Vec::new();
             for (site, legal) in sites(&session) {
                 let features = context.site(site);
-                assert_eq!(features, authoritative.site(site));
+                // A view does not hold the units in the order of the board, so
+                // a sum over them can differ in its last bits.
+                let held = authoritative.site(site);
+                let values = |features: &BuildFeatures| {
+                    let kinds = features.kind.as_flattened();
+                    [&features.decision[..], kinds].concat()
+                };
+                for (read, held) in values(&features).iter().zip(values(&held)) {
+                    assert!((read - held).abs() < 1e-9, "{read} is not {held}");
+                }
                 let Some(kind) = model.choose(&features, &legal, None) else {
                     panic!("the model chose no legal kind");
                 };
@@ -1179,7 +1193,7 @@ mod tests {
             assert_eq!(greedy.model_build_choices(view), expected);
             // The commanders of the arena do not change the range, so the
             // range term of planner-v8 does not change the choice.
-            assert!(range_bias(state, seat, 2.5).is_none());
+            assert!(range_bias(&state, seat, 2.5).is_none());
             let mut greedy = crate::profile::V8_GREEDY_CONFIG.build_greedy(3);
             assert_eq!(greedy.model_build_choices(view), expected);
             let mut off = crate::profile::HARD_V3_CONFIG.build_greedy(3);

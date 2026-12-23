@@ -287,7 +287,7 @@
           "ammo": 6,
           "concealment": "exposed",
           "fuel": 60,
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "ref": {
             "type": "enemy",
             "position": [2, 0]

@@ -841,7 +841,8 @@ function unitOf(
 
 /** The health the board draws on a unit, 1 to 10, unless it is hidden. */
 function shownHealth(unit: ObservedUnit): number | null {
-  return typeof unit.hp === "number" ? Math.ceil(unit.hp / 10) : null;
+  if (unit.hp === "hidden") return null;
+  return typeof unit.hp === "number" ? Math.ceil(unit.hp / 10) : unit.hp.displayed;
 }
 
 /** Whether two references name the same unit. */

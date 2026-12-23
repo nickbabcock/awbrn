@@ -555,7 +555,7 @@
                 },
                 "kind": "battleship",
                 "owner": "p2",
-                "hp": 100,
+                "hp": { "displayed": 10 },
                 "fuel": 99,
                 "ammo": 9,
                 "action": "ready",

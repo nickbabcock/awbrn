@@ -3,7 +3,7 @@
 //! The cache checks global state once per session epoch. Each entry covers
 //! reached cells, adjacent cells and any stationary indirect attack range.
 //! A unit change in that area invalidates the entry. Fog, hidden units and
-//! uncertain health bypass the cache. Replay preserves destination checks,
+//! hidden health bypass the cache. Replay preserves destination checks,
 //! order sequence and attack forecasts. Incomplete visits are not reused.
 
 use super::*;
@@ -73,7 +73,7 @@ impl UnitOrders {
             | OrderMask::JOIN
             | OrderMask::LOAD
             | OrderMask::ATTACK;
-        if V::ACTIONS.0 & !ALLOWED != 0 || !session.uncertain.is_empty() {
+        if V::ACTIONS.0 & !ALLOWED != 0 || !session.is_shown_all_health() {
             return None;
         }
         self.prepare(session);

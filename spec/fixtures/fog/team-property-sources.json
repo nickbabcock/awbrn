@@ -187,7 +187,7 @@
           "ref": { "type": "enemy", "position": [0, 0] },
           "kind": "stealth",
           "owner": "enemy",
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "fuel": 60,
           "ammo": 6,
           "action": "ready",

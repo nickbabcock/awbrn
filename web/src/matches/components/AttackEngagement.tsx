@@ -61,9 +61,10 @@ export function AttackEngagement({
   spriteScale: 1 | 2;
 }) {
   const target = forecast.target;
-  // Against hidden health the forecast is read at full health: the least the
-  // strike deals and the most the reply takes hold whatever the health is.
-  const isBound = forecast.assumesFullHealth;
+  // Over every health a hidden unit may have, the brackets are too wide to
+  // choose by: the least the strike deals and the most the reply takes are
+  // what the player can count on.
+  const isBound = forecast.healthHidden;
   const loss = counterLoss(forecast);
   // The phone dock's word for a loss, in the figure's place.
   const lossWord = !isProminent || loss === null ? null : loss === "lost" ? "Fatal" : "Fatal?";

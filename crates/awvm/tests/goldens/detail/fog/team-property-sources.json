@@ -139,7 +139,9 @@
           "ammo": 6,
           "concealment": "hidden",
           "fuel": 60,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "stealth",
           "location": {
             "position": [
@@ -505,7 +507,9 @@
           "ammo": 6,
           "concealment": "hidden",
           "fuel": 60,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "stealth",
           "location": {
             "position": [
@@ -673,7 +677,9 @@
               "ammo": 6,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "stealth",
               "location": {
                 "position": [
@@ -1039,7 +1045,9 @@
               "ammo": 6,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "stealth",
               "location": {
                 "position": [

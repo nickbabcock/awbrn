@@ -643,7 +643,7 @@ function DockTarget({
   tile?: { x: number; y: number } | null;
 }) {
   const target = forecast.target;
-  const isBound = forecast.assumesFullHealth;
+  const isBound = forecast.healthHidden;
   const isTileFirst = tile !== null && target.type === "unit";
   const owner =
     target.type === "unit" && target.unit === attackerUnit
@@ -723,7 +723,7 @@ function lookAlikes(options: readonly UnitActionOption[]): Set<number> {
     const target = forecast.target;
     if (target.type !== "unit") return `${option.name}|${target.name}`;
     // Health hidden reads the same however it came to be hidden.
-    const health = forecast.assumesFullHealth || target.health === undefined ? null : target.health;
+    const health = forecast.healthHidden || target.health === undefined ? null : target.health;
     return `${option.name}|${target.unit}|${target.factionCode}|${health}`;
   });
   return new Set(

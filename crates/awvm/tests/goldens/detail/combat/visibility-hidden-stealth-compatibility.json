@@ -130,7 +130,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 60,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "anti-air",
           "location": {
             "position": [
@@ -153,7 +155,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 99,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "fighter",
           "location": {
             "position": [
@@ -327,7 +331,9 @@
           "ammo": 6,
           "concealment": "hidden",
           "fuel": 60,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "stealth",
           "location": {
             "position": [
@@ -486,7 +492,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "anti-air",
               "location": {
                 "position": [
@@ -509,7 +517,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "fighter",
               "location": {
                 "position": [
@@ -683,7 +693,9 @@
               "ammo": 6,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "stealth",
               "location": {
                 "position": [
@@ -847,7 +859,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "anti-air",
               "location": {
                 "position": [
@@ -870,7 +884,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 91,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "fighter",
               "location": {
                 "position": [
@@ -1044,7 +1060,9 @@
               "ammo": 5,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 15,
+              "hp": {
+                "displayed": 2
+              },
               "kind": "stealth",
               "location": {
                 "position": [
@@ -1078,7 +1096,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 91,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "fighter",
               "location": {
                 "position": [
@@ -1182,7 +1202,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 91,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "fighter",
               "location": {
                 "position": [
@@ -1216,7 +1238,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 99,
-              "hp": 91,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "fighter",
               "location": {
                 "position": [
@@ -1294,7 +1318,9 @@
               "ammo": 5,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 15,
+              "hp": {
+                "displayed": 2
+              },
               "kind": "stealth",
               "location": {
                 "position": [
@@ -1328,7 +1354,9 @@
               "ammo": 5,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 15,
+              "hp": {
+                "displayed": 2
+              },
               "kind": "stealth",
               "location": {
                 "position": [

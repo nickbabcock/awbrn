@@ -273,7 +273,7 @@
                 "ref": { "type": "enemy", "position": [3, 0] },
                 "kind": "infantry",
                 "owner": "blue",
-                "hp": 19,
+                "hp": { "displayed": 2 },
                 "fuel": 99,
                 "ammo": 0,
                 "action": "ready",

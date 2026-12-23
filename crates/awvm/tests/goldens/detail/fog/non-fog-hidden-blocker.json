@@ -263,7 +263,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 70,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "tank",
           "location": {
             "position": [
@@ -423,7 +425,9 @@
               "ammo": 6,
               "concealment": "hidden",
               "fuel": 60,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "stealth",
               "location": {
                 "position": [
@@ -578,7 +582,9 @@
               "ammo": 9,
               "concealment": "exposed",
               "fuel": 69,
-              "hp": 100,
+              "hp": {
+                "displayed": 10
+              },
               "kind": "tank",
               "location": {
                 "position": [

@@ -14,7 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use awvm::combat::DamageRange;
+use awvm::combat::{DamageRange, HpRange};
+use awvm::commander::Domain;
 use awvm::conformance::fixture_documents;
 use awvm::prelude::*;
 use awvm::query::{self, can_act};
@@ -1228,21 +1229,67 @@ fn observed_unloads_are_offered_after_the_transport_is_spent() {
     );
 }
 
-/// Every attack the corpus resolves must land inside the bracket the forecast
-/// showed before it was ordered.
+/// A luck source that plays every roll an exchange can draw, one after
+/// another. Commanders with wide luck are held to a few values of it, the ends
+/// included.
+#[derive(Default)]
+struct EveryRoll {
+    /// The choice taken at each draw, and how many it had.
+    draws: Vec<(usize, usize)>,
+    next: usize,
+}
+
+impl EveryRoll {
+    /// Move on to the next sequence of rolls, or report that all are played.
+    fn advance(&mut self) -> bool {
+        self.next = 0;
+        while let Some((choice, choices)) = self.draws.pop() {
+            if choice + 1 < choices {
+                self.draws.push((choice + 1, choices));
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Entropy for EveryRoll {
+    fn luck(&mut self, _: Luck, domain: Domain) -> Result<i64, RandomError> {
+        let width = domain.maximum - domain.minimum;
+        let values: Vec<i64> = if width <= 9 {
+            (domain.minimum..=domain.maximum).collect()
+        } else {
+            (0..4)
+                .map(|step| domain.minimum + width * step / 3)
+                .collect()
+        };
+        if self.next == self.draws.len() {
+            self.draws.push((0, values.len()));
+        }
+        let (choice, _) = self.draws[self.next];
+        self.next += 1;
+        Ok(values[choice])
+    }
+
+    fn weather(&mut self) -> Result<WeatherKind, RandomError> {
+        unreachable!("an attack draws no weather")
+    }
+}
+
+/// The forecast a player is shown holds for every exact health its target may
+/// have and every roll, and claims nothing they do not all bear out.
 ///
-/// This is the only property that makes a forecast worth showing. It is checked
-/// against the resolved outcome rather than against a second implementation of
-/// the formula, so a forecast that agreed with a wrong model would still fail
-/// here. Fog states are skipped for the reason [`Legal::forecast`] gives. A
-/// projection can be honestly wrong, and the corpus cannot tell that apart
-/// from a broken bracket. An attack on hidden HP must not have a forecast, and
-/// its full-health estimate must not promise more damage than landed.
+/// This is the only property that makes a forecast worth showing. Each attack
+/// the corpus resolves is resolved again for a few healths of the attacker,
+/// every bar of the target, every exact health in that bar and every roll. The
+/// forecast is checked against those outcomes and not against a second
+/// implementation of the formula, so one that agreed with a wrong model would
+/// still fail here. Fog states are skipped: a projection can be honestly
+/// wrong there, and the corpus cannot tell that apart from a broken bracket.
 #[test]
-fn the_forecast_brackets_every_attack_the_corpus_resolves() {
-    let mut checked = 0;
-    let mut countered = 0;
-    let mut estimated = 0;
+fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
+    let (mut forecasts, mut countered, mut counter_first, mut hidden, mut chances) =
+        (0, 0, 0, 0, 0);
     for (relative, case) in corpus() {
         let Some(mut state) = states(&case).into_iter().next() else {
             continue;
@@ -1257,142 +1304,187 @@ fn the_forecast_brackets_every_attack_the_corpus_resolves() {
             else {
                 continue;
             };
-
             if let Command::MoveAttack {
                 player,
                 unit,
                 path,
-                target,
+                target: AttackTarget::Unit { unit: target },
             } = &command
                 && !state.settings.fog
-                && let Ok(observation) = observe(&AwbwVisibility, &state, player)
             {
                 let from = *path.last().expect("a path holds at least its origin");
-                let (target_position, target_unit) = match target {
-                    AttackTarget::Tile { position } => (*position, None),
-                    AttackTarget::Unit { unit } => {
-                        match state.units.get(*unit).map(|found| &found.location) {
-                            Some(Location::Board { position }) => (*position, Some(*unit)),
-                            _ => continue,
+                for attacker_hp in [35, 100] {
+                    for bars in 1..=10 {
+                        let mut position = state.clone();
+                        position.units.get_mut(*unit).expect("the attacker").hp = attacker_hp;
+                        let with_target = |hp| {
+                            let mut position = position.clone();
+                            position.units.get_mut(*target).expect("the target").hp = hp;
+                            position
+                        };
+                        let shown = |hp| {
+                            let position = with_target(hp);
+                            let Location::Board { position: at } =
+                                position.units.get(*target).expect("the target").location
+                            else {
+                                panic!("{relative}: the target is on the board");
+                            };
+                            let (session, seat) = observed(&position, player, *unit)
+                                .unwrap_or_else(|| panic!("{relative}: {unit} holds no seat"));
+                            let cell = |at| cell_of(&session, at).expect("on the board");
+                            session
+                                .legal()
+                                .forecast_as_known(seat, cell(from), cell(at))
+                                .unwrap_or_else(|| panic!("{relative}: no forecast"))
+                        };
+                        let forecast = shown(bars * 10);
+                        let is_hidden = forecast.target_hp == HpRange::ANY;
+                        if !is_hidden {
+                            assert_eq!(forecast.target_hp, HpRange::displayed(bars));
+                        } else if bars > 1 {
+                            // Every health was one forecast already.
+                            continue;
                         }
-                    }
-                };
-                // Only the forecast itself may come back empty here, and only
-                // for what the attacker cannot see. A projection that refuses
-                // to reify, a mover without a seat in its own observation, or
-                // a tile off the board is a fault, not a fog case.
-                let (session, seat) = observed(&state, player, *unit)
-                    .unwrap_or_else(|| panic!("{relative}: unit {unit} holds no seat"));
-                let legal = session.legal();
-                let from = cell_of(&session, from)
-                    .unwrap_or_else(|| panic!("{relative}: {from} is off the board"));
-                let target = cell_of(&session, target_position)
-                    .unwrap_or_else(|| panic!("{relative}: {target_position} is off the board"));
-                let forecast = legal.forecast(seat, from, target);
-                let estimate = legal
-                    .estimate(seat, from, target)
-                    .unwrap_or_else(|| panic!("{relative}: no estimate for an accepted attack"));
-                let Some(forecast) = forecast else {
-                    assert!(
-                        observation.units.iter().any(|unit| {
-                            unit.location
-                                == (Location::Board {
-                                    position: target_position,
-                                })
-                                && unit.hp.exact().is_none()
-                        }),
-                        "{relative}: no forecast for a target with disclosed HP"
-                    );
-                    assert!(
-                        estimate.assumes_full_health,
-                        "{relative}: estimate hid its assumption"
-                    );
-                    // Against full health the attack is the least the strike
-                    // can do to the hurt unit actually there.
-                    let target_unit = target_unit.expect("hidden health belongs to a unit");
-                    let dealt = damage_dealt(&execution.events, target_unit, KnownReason::Combat);
-                    let real_hp = state.units.get(target_unit).map_or(0, |unit| unit.hp);
-                    assert!(
-                        dealt >= *landed(estimate.forecast.attack, real_hp).start(),
-                        "{relative}: unit {unit} dealt {dealt} to a hidden {real_hp}, below the \
-                         full-health estimate of {}",
-                        estimate.forecast.attack.low
-                    );
-                    // And the counter is the most it can return: a hurt
-                    // defender answers weaker, or not at all.
-                    let taken = damage_dealt(&execution.events, *unit, KnownReason::CombatCounter);
-                    let ceiling = estimate.forecast.counter.map_or(0, |range| {
-                        *landed(range, estimate.forecast.attacker_hp).end()
-                    });
-                    assert!(
-                        taken <= ceiling,
-                        "{relative}: unit {unit} took {taken} from a hidden defender, above the \
-                         full-health ceiling of {ceiling}"
-                    );
-                    estimated += 1;
-                    state = execution.state;
-                    continue;
-                };
-                assert!(
-                    !estimate.assumes_full_health,
-                    "{relative}: disclosed health was assumed"
-                );
-                assert_eq!(
-                    estimate.forecast, forecast,
-                    "{relative}: estimate drifted from forecast"
-                );
+                        let case = format!("{relative}: {attacker_hp} HP on {forecast:?}");
 
-                let dealt = match target_unit {
-                    Some(id) => damage_dealt(&execution.events, id, KnownReason::Combat),
-                    None => destructible_damage(&execution.events, target_position),
-                };
-                // The forecast reports raw damage, so the bracket is limited by
-                // what the target had before it is compared with what landed.
-                assert!(
-                    landed(forecast.attack, forecast.target_hp).contains(&dealt),
-                    "{relative}: unit {unit} dealt {dealt} against a forecast of {}-{} \
-                     against {} health",
-                    forecast.attack.low,
-                    forecast.attack.high,
-                    forecast.target_hp
-                );
+                        let healths = forecast.target_hp.low..=forecast.target_hp.high;
+                        let (mut kills, mut losses, mut outcomes) = (0, 0, 0);
+                        let (mut least, mut most) = (u8::MAX, 0);
+                        let (mut least_back, mut most_back) = (u8::MAX, 0);
+                        for hp in healths.clone() {
+                            assert_eq!(shown(hp), forecast, "{case}: at {hp} HP");
+                            let position = with_target(hp);
+                            let mut rolls = EveryRoll::default();
+                            loop {
+                                let ExecuteOutcome::Accepted(execution) =
+                                    execute_with(&position, command.clone(), &mut rolls)
+                                        .expect("the attack executes")
+                                else {
+                                    panic!("{case}: refused at {hp} HP");
+                                };
+                                let events = &execution.events;
+                                let dealt = damage_dealt(events, *target, KnownReason::Combat);
+                                let taken = damage_dealt(events, *unit, KnownReason::CombatCounter);
+                                let back =
+                                    forecast.counter.unwrap_or(DamageRange { low: 0, high: 0 });
+                                assert!(
+                                    landed(forecast.attack, hp).contains(&dealt),
+                                    "{case}: dealt {dealt} at {hp} HP"
+                                );
+                                assert!(
+                                    landed(back, attacker_hp).contains(&taken),
+                                    "{case}: took {taken} at {hp} HP"
+                                );
+                                outcomes += 1;
+                                kills += u32::from(dealt == hp);
+                                losses += u32::from(taken == attacker_hp);
+                                least = least.min(dealt);
+                                most = most.max(dealt);
+                                least_back = least_back.min(taken);
+                                most_back = most_back.max(taken);
+                                if !rolls.advance() {
+                                    break;
+                                }
+                            }
+                        }
 
-                let taken = damage_dealt(&execution.events, *unit, KnownReason::CombatCounter);
-                match forecast.counter {
-                    Some(range) => {
-                        assert!(
-                            landed(range, forecast.attacker_hp).contains(&taken),
-                            "{relative}: unit {unit} took {taken} against a counter forecast of \
-                             {}-{} against {} health",
-                            range.low,
-                            range.high,
-                            forecast.attacker_hp
+                        assert_eq!(forecast.destroys(), kills == outcomes, "{case}");
+                        assert_eq!(
+                            forecast.may_destroy(),
+                            (1..outcomes).contains(&kills),
+                            "{case}"
                         );
-                        countered += 1;
+                        assert_eq!(forecast.counter_destroys(), losses == outcomes, "{case}");
+                        assert_eq!(
+                            forecast.counter_may_destroy(),
+                            (1..outcomes).contains(&losses),
+                            "{case}"
+                        );
+                        // No wider than it has to be, either. The best rolls
+                        // on a hidden health are those on its weakest bar,
+                        // which cannot take the whole of them.
+                        assert!(
+                            is_hidden
+                                || most == *landed(forecast.attack, forecast.target_hp.high).end(),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            least,
+                            *landed(forecast.attack, forecast.target_hp.low).start(),
+                            "{case}"
+                        );
+                        if let Some(counter) = forecast.counter {
+                            assert_eq!(
+                                least_back..=most_back,
+                                landed(counter, attacker_hp),
+                                "{case}"
+                            );
+                            countered += 1;
+                        }
+                        forecasts += 1;
+                        counter_first += u32::from(forecast.counter_first);
+                        hidden += u32::from(is_hidden);
+                        chances += u32::from(forecast.may_destroy());
                     }
-                    None => assert_eq!(
-                        taken, 0,
-                        "{relative}: unit {unit} took {taken} from a counter the forecast ruled out"
-                    ),
                 }
+            }
+            state = execution.state;
+        }
+    }
+    for (count, what) in [
+        (forecasts, "forecasts"),
+        (countered, "counters"),
+        (counter_first, "counters that come first"),
+        (hidden, "hidden healths"),
+        (chances, "possible kills"),
+    ] {
+        assert!(count > 0, "expected the corpus to have {what}");
+    }
+}
+
+/// Every attack the corpus resolves on a tile takes what was forecast.
+#[test]
+fn a_tile_forecast_is_what_the_corpus_resolves() {
+    let mut checked = 0;
+    for (relative, case) in corpus() {
+        let Some(mut state) = states(&case).into_iter().next() else {
+            continue;
+        };
+        for step in case["steps"].as_array().into_iter().flatten() {
+            let Ok(command) = serde_json::from_value::<Command>(step["command"].clone()) else {
+                continue;
+            };
+            let random: Vec<RandomToken> =
+                serde_json::from_value(step["random"].clone()).unwrap_or_default();
+            let Ok(ExecuteOutcome::Accepted(execution)) = execute(&state, command.clone(), &random)
+            else {
+                continue;
+            };
+            if let Command::MoveAttack {
+                player,
+                unit,
+                path,
+                target: AttackTarget::Tile { position },
+            } = &command
+                && !state.settings.fog
+            {
+                let (session, seat) = observed(&state, player, *unit).expect("the attacker");
+                let cell = |at| cell_of(&session, at).expect("on the board");
+                let from = *path.last().expect("a path holds at least its origin");
+                let forecast = session
+                    .legal()
+                    .forecast_as_known(seat, cell(from), cell(*position))
+                    .unwrap_or_else(|| panic!("{relative}: no forecast"));
+                let hp = forecast.target_hp.high;
+                let dealt = destructible_damage(&execution.events, *position);
+                assert_eq!(landed(forecast.attack, hp), dealt..=dealt, "{relative}");
+                assert_eq!(forecast.destroys(), dealt == hp, "{relative}");
                 checked += 1;
             }
             state = execution.state;
         }
     }
-
-    assert!(
-        checked > 20,
-        "expected the corpus to resolve attacks, saw {checked}"
-    );
-    assert!(
-        countered > 0,
-        "expected the corpus to resolve counters, saw {countered}"
-    );
-    assert!(
-        estimated > 0,
-        "expected the corpus to resolve attacks on hidden health, saw {estimated}"
-    );
+    assert!(checked > 0, "expected the corpus to attack a tile");
 }
 
 /// The damage a raw bracket can actually land on a target with this health.

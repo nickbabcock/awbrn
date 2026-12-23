@@ -282,7 +282,7 @@
           },
           "kind": "tank",
           "owner": "p2",
-          "hp": 100,
+          "hp": { "displayed": 10 },
           "fuel": 70,
           "ammo": 9,
           "action": "ready",

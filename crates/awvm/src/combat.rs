@@ -55,14 +55,54 @@ pub struct DamageRange {
     pub high: u16,
 }
 
+/// The exact HP values one unit may have, as far as somebody knows.
+///
+/// A unit's owner knows one value. An opponent is shown bars, which leave ten,
+/// and a commander that hides HP leaves all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HpRange {
+    pub low: u8,
+    pub high: u8,
+}
+
+impl HpRange {
+    /// Nothing is known but that the unit stands.
+    pub const ANY: Self = Self { low: 1, high: 100 };
+
+    pub const fn exact(hp: u8) -> Self {
+        Self { low: hp, high: hp }
+    }
+
+    /// Every HP drawn as this many bars.
+    pub const fn displayed(bars: u8) -> Self {
+        let high = bars * HEALTH_STEP;
+        Self {
+            low: high - (HEALTH_STEP - 1),
+            high,
+        }
+    }
+
+    /// Whether raw damage in `range` destroys the unit at every HP and roll.
+    const fn is_destroyed_by(self, range: DamageRange) -> bool {
+        range.low >= self.high as u16
+    }
+
+    /// Whether raw damage in `range` destroys the unit at some HP and roll,
+    /// and leaves it standing at some other.
+    const fn may_be_destroyed_by(self, range: DamageRange) -> bool {
+        range.high >= self.low as u16 && !self.is_destroyed_by(range)
+    }
+}
+
 /// What an exchange can cost both sides, before a single roll is drawn.
 ///
-/// The two ranges are not independent. A counter is scored from what the
+/// The ranges hold for every roll and for every exact HP in `attacker_hp` and
+/// `target_hp`. The two ranges are not independent. A counter is scored from what the
 /// initiating strike left standing. The attacker's best surviving roll bounds
 /// the reply's worst, and its worst roll bounds the reply's best. If the best
 /// roll destroys the defender, the reply is not made at all and `counter.low`
-/// is zero. Read that case from `attack.high` against `target_hp` rather than
-/// from the zero itself, because a live defender too weak to scratch the
+/// is zero. Read that case from [`Forecast::may_destroy`] rather than from the
+/// zero itself, because a live defender too weak to scratch the
 /// attacker also answers with nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Forecast {
@@ -80,10 +120,38 @@ pub struct Forecast {
     /// Whether the defender's commander fires before the strike that provoked
     /// it, which is what makes the attacker's own damage depend on the reply.
     pub counter_first: bool,
-    /// Both sides' health before the exchange, on the same 0-100 scale, so a
-    /// caller can say whether a strike destroys without holding the board.
-    pub attacker_hp: u8,
-    pub target_hp: u8,
+    /// What was known of both sides' health before the exchange.
+    pub attacker_hp: HpRange,
+    pub target_hp: HpRange,
+}
+
+impl Forecast {
+    /// Whether the strike destroys the target whatever its HP and the roll.
+    pub const fn destroys(&self) -> bool {
+        self.target_hp.is_destroyed_by(self.attack)
+    }
+
+    /// Whether the strike destroys the target at some HP and roll, and not at
+    /// every one.
+    pub const fn may_destroy(&self) -> bool {
+        self.target_hp.may_be_destroyed_by(self.attack)
+    }
+
+    /// Whether the reply destroys the attacker whatever is left to fire it.
+    pub const fn counter_destroys(&self) -> bool {
+        match self.counter {
+            Some(counter) => self.attacker_hp.is_destroyed_by(counter),
+            None => false,
+        }
+    }
+
+    /// Whether the reply destroys the attacker in some outcomes only.
+    pub const fn counter_may_destroy(&self) -> bool {
+        match self.counter {
+            Some(counter) => self.attacker_hp.may_be_destroyed_by(counter),
+            None => false,
+        }
+    }
 }
 
 /// What a defender answers with, from one of the healths it may be left at.
@@ -193,6 +261,48 @@ mod tests {
             attack: 100,
             defense: 100,
             terrain_stars: stars,
+        }
+    }
+    /// A strike destroys its target for certain when its weakest roll finishes
+    /// the most health the target may have, and perhaps when its strongest
+    /// finishes the least.
+    #[test]
+    fn a_kill_is_read_over_every_health_a_unit_may_have() {
+        let exact = HpRange::exact(70);
+        let shown = HpRange::displayed(7);
+        // (rolls, health, destroys, may destroy)
+        let cases = [
+            ((72, 81), exact, true, false),
+            ((70, 78), exact, true, false),
+            ((64, 73), exact, false, true),
+            ((24, 30), exact, false, false),
+            ((70, 78), shown, true, false),
+            ((69, 78), shown, false, true),
+            ((55, 61), shown, false, true),
+            ((55, 60), shown, false, false),
+            ((0, 1), HpRange::ANY, false, true),
+            ((100, 109), HpRange::ANY, true, false),
+        ];
+        for ((low, high), hp, destroys, may_destroy) in cases {
+            let range = DamageRange { low, high };
+            let forecast = Forecast {
+                attack: range,
+                counter: Some(range),
+                counter_steps: Vec::new(),
+                counter_first: false,
+                attacker_hp: hp,
+                target_hp: hp,
+            };
+            let case = format!("{range:?} against {hp:?}");
+            assert_eq!(forecast.destroys(), destroys, "{case}");
+            assert_eq!(forecast.may_destroy(), may_destroy, "{case}");
+            assert_eq!(forecast.counter_destroys(), destroys, "{case}");
+            assert_eq!(forecast.counter_may_destroy(), may_destroy, "{case}");
+            let unanswered = Forecast {
+                counter: None,
+                ..forecast
+            };
+            assert!(!unanswered.counter_destroys() && !unanswered.counter_may_destroy());
         }
     }
     #[test]

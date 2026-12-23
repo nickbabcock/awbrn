@@ -47,8 +47,8 @@ export function barsToPoints(bars: number): number {
 /**
  * The bar a health lands on, rounded up.
  *
- * A unit seeded off a real board can hold any exact value, and 61 points is a
- * unit the board draws as seven bars. Rounding down would show a unit as
+ * A health in points can hold any exact value, and 61 points is a unit the
+ * board draws as seven bars. Rounding down would show a unit as
  * weaker than the map does.
  */
 export function pointsToBars(points: number): number {

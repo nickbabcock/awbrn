@@ -32,7 +32,8 @@ members, and the observation omits `recipient`: it is the only observation that
 may. So:
 
 - no unit is friendly. Every unit is an enemy reference, all cargo is omitted,
-  and `hp` is `hidden` wherever the owner's active commander hides HP;
+  and `hp` is never exact: it is displayed, or `hidden` wherever the owner's
+  active commander hides HP;
 - no team has a vision source, so a submerged Sub or hidden Stealth is never
   included, and under fog only `always-visible` tiles are visible;
 - every player entry is `opponent`, carrying `funds` exactly when fog is
@@ -66,9 +67,8 @@ The observation contains:
   unit. Own and allied units use `{type:"friendly",unit:n}`, where `n` is their
   authoritative unit ID. An enemy unit instead uses
   `{type:"enemy",position:[x,y]}`, where `(x,y)` is its visible board position.
-  Every other included unit field is exact, except that `hp` is `hidden` when
-  the unit owner's active commander hides HP and the recipient is an opponent.
-  A unit's owner and allies always receive its exact HP. Enemy cargo is omitted,
+  Every other included unit field except `hp` is exact, and `hp` follows
+  [Displayed HP](#displayed-hp). Enemy cargo is omitted,
   even when its transport is visible. Own/allied cargo uses its authoritative
   transport and slot;
 - active match draw offers only from the recipient's team, sorted by player ID.
@@ -79,6 +79,26 @@ disabled. With fog disabled every mutable tile and every exposed on-board enemy
 unit is visible; a submerged Sub or hidden Stealth still requires concealment
 detection. Opponent funds are public, as AWBW shows them without fog; cargo and
 draw offers remain private.
+
+### Displayed HP
+
+AWBW shows a unit in whole HP from 1 to 10, `visual-hp(hp) = ceil(hp / 10)`.
+Exact HP is private to the unit's owner and their team. A unit's `hp` is one of:
+
+| value | recipient |
+| --- | --- |
+| an integer, 1 to 100 | the unit's owner and allies |
+| `{"displayed": n}`, 1 to 10 | everybody else, including the public |
+| `"hidden"` | everybody else, while the owner's active commander hides HP |
+
+`shown-hp(u, h)` is the value of this table for unit `u` at exact HP `h`. A
+recipient told `{"displayed": n}` knows that the exact HP is one of `10n - 9` to
+`10n` and is told nothing that says which. A recipient told `"hidden"` knows only
+that it is 1 to 100.
+
+This is about what an implementation discloses, not about what a recipient can
+work out. Damage they dealt, an attack a unit survived, and public rules such as
+the whole bars a join leaves all narrow the range honestly.
 
 ### Unit references
 
@@ -144,6 +164,9 @@ preserve these properties:
 4. Equivalent transitions have equal observed-event arrays whenever their
    visible consequences are equal.
 5. Neither observation operation consumes randomness or mutates either state.
+6. Changing the exact HP of a unit that is not friendly to `p`, without changing
+   its `shown-hp`, does not alter the observation. By property 4 it does not
+   alter the events of a transition with equal visible consequences either.
 
 Property 1 is a consequence of `semantics/fog.md` rather than an independent
 constraint: `vision-level` reads only team members' units and tile owners, so no
@@ -191,6 +214,16 @@ in `pre.units` and `vis-post(u)` mean `u` appears in `post.units`. For an event
 | no | yes | `unit-appeared{unit: snapshot(u), position: u's post board position}` |
 | yes | no | `unit-disappeared{unit: observed-ref(u), position: u's pre board position}` |
 | no | no | nothing |
+
+An event that changes only HP contributes nothing, in any row, when the change
+does not show. That is a `unit-repaired`, an `automatic-repair`, or a
+`unit-damaged` whose reason is neither `combat` nor `combat-counter`, on a unit
+for which `shown-hp` is the same before and after the event. The authority emits
+these only when exact HP changes, so an element whose snapshot says nothing new
+would tell an opponent that a unit displayed as 10 was not whole, or that one
+displayed as 1 had points left to lose. A unit whose HP is hidden therefore
+never contributes one. A strike reports its damage whatever HP its target had,
+so its `unit-damaged` always takes the table.
 
 This single rule is what makes concealment project correctly without a special
 case. An enemy Sub that dives out of the recipient's detection range is
@@ -334,9 +367,8 @@ state without exposing a gameplay command.
 `automatic-supply` and `automatic-repair` are **not** team-private. They assert
 ordinary unit facts and take the unit-fact rule, so an opponent watching a
 visible unit refuel observes the change. Only the accompanying `funds-changed`
-is restricted, and only under fog. An earlier revision of this document listed them as team-private,
-which contradicted the rule that every included unit's schema fields are exact;
-that defect is resolved in favour of the unit-fact rule.
+is restricted, and only under fog. A repair that does not change the HP an
+opponent is shown is not an observation of theirs, under the same rule.
 
 ### Public facts
 

@@ -126,7 +126,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 70,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "tank",
           "location": {
             "position": [
@@ -276,7 +278,9 @@
           "ammo": 9,
           "concealment": "exposed",
           "fuel": 70,
-          "hp": 100,
+          "hp": {
+            "displayed": 10
+          },
           "kind": "tank",
           "location": {
             "position": [
@@ -431,7 +435,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 67,
+              "hp": {
+                "displayed": 7
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -581,7 +587,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 56,
+              "hp": {
+                "displayed": 6
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -615,7 +623,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 67,
+              "hp": {
+                "displayed": 7
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -719,7 +729,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 67,
+              "hp": {
+                "displayed": 7
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -753,7 +765,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 67,
+              "hp": {
+                "displayed": 7
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -831,7 +845,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 56,
+              "hp": {
+                "displayed": 6
+              },
               "kind": "tank",
               "location": {
                 "position": [
@@ -865,7 +881,9 @@
               "ammo": 8,
               "concealment": "exposed",
               "fuel": 70,
-              "hp": 56,
+              "hp": {
+                "displayed": 6
+              },
               "kind": "tank",
               "location": {
                 "position": [

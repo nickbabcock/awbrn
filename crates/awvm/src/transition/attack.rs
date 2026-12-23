@@ -5,7 +5,7 @@
 
 use super::ReducerError as ExecuteError;
 use super::*;
-use crate::combat::{self, CounterStep, DamageRange, Forecast, HEALTH_STEP, Hit, Side};
+use crate::combat::{self, CounterStep, DamageRange, Forecast, HEALTH_STEP, Hit, HpRange, Side};
 use crate::commander::{self, CombatContext, Combatant, Strike};
 use crate::ruleset::{self, FireMode, TerrainTrait};
 use crate::semantic::{PowerState, UnitAction};
@@ -1080,9 +1080,11 @@ impl<'a> Engagement<'a> {
 /// The aggregate range and the steps use the same counter values. If the
 /// strongest roll destroys the defender, both readings use one health point
 /// as the least survivor.
+#[allow(clippy::too_many_arguments)]
 fn counter_steps(
     values: &StrikeValues,
     attacker: &Unit,
+    attacker_hp: HpRange,
     defender: &Unit,
     least: u8,
     most: u8,
@@ -1103,9 +1105,11 @@ fn counter_steps(
                 // Least of it standing, worst of its luck; most of it
                 // standing, best of its luck.
                 low: values
-                    .scored(defender, bottom, attacker, attacker.hp, worst)
+                    .scored(defender, bottom, attacker, attacker_hp.high, worst)
                     .1,
-                high: values.scored(defender, top, attacker, attacker.hp, best).1,
+                high: values
+                    .scored(defender, top, attacker, attacker_hp.low, best)
+                    .1,
             },
         });
     }
@@ -1128,9 +1132,16 @@ fn bars_of(points: u8) -> u8 {
 /// all live in the engagement, and a forecast that recomputed any of them would
 /// be a second combat model free to drift from the one that resolves the shot.
 ///
+/// `attacker_hp` and `target_hp` are what the reader knows of each side, and
+/// replace the HP in `state`. A strike grows with its firer's HP and shrinks
+/// with its target's, whose terrain protects it more, and the HP a target
+/// keeps grows with the HP it had. So the ends of the HP ranges give the ends
+/// of every damage range, and nothing between them needs scoring.
+///
 /// The error cases are the reducer's own: an out-of-range, invisible, or
 /// unarmed engagement reports the violation it would report at execution time,
 /// so a caller cannot forecast an attack that could not be made.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn forecast_unit_attack(
     state: &State,
     holdings: &Holdings<'_>,
@@ -1138,6 +1149,8 @@ pub(crate) fn forecast_unit_attack(
     attacker_index: usize,
     origin: Pos,
     target_id: UnitId,
+    attacker_hp: HpRange,
+    target_hp: HpRange,
 ) -> Result<Forecast, ExecuteError> {
     let actor_team = state
         .find_player(player)
@@ -1158,22 +1171,32 @@ pub(crate) fn forecast_unit_attack(
         // roll is the one paired with the reply that hurt most.
         let values = engagement.counter_values()?;
         let (counter_worst, counter_best) = values.luck_bounds();
-        let (counter_low, counter_low_raw) =
-            values.scored(defender, defender.hp, attacker, attacker.hp, counter_worst);
-        let (counter_high, counter_high_raw) =
-            values.scored(defender, defender.hp, attacker, attacker.hp, counter_best);
+        let (counter_low, counter_low_raw) = values.scored(
+            defender,
+            target_hp.low,
+            attacker,
+            attacker_hp.high,
+            counter_worst,
+        );
+        let (counter_high, counter_high_raw) = values.scored(
+            defender,
+            target_hp.high,
+            attacker,
+            attacker_hp.low,
+            counter_best,
+        );
         let (_, attack_low_raw) = initial.scored(
             attacker,
-            attacker.hp.saturating_sub(counter_high),
+            attacker_hp.low.saturating_sub(counter_high),
             defender,
-            defender.hp,
+            target_hp.high,
             attack_worst,
         );
         let (_, attack_high_raw) = initial.scored(
             attacker,
-            attacker.hp.saturating_sub(counter_low),
+            attacker_hp.high.saturating_sub(counter_low),
             defender,
-            defender.hp,
+            target_hp.low,
             attack_best,
         );
         return Ok(Forecast {
@@ -1187,25 +1210,35 @@ pub(crate) fn forecast_unit_attack(
             }),
             counter_steps: Vec::new(),
             counter_first: true,
-            attacker_hp: attacker.hp,
-            target_hp: defender.hp,
+            attacker_hp,
+            target_hp,
         });
     }
 
-    let (attack_low, attack_low_raw) =
-        initial.scored(attacker, attacker.hp, defender, defender.hp, attack_worst);
-    let (attack_high, attack_high_raw) =
-        initial.scored(attacker, attacker.hp, defender, defender.hp, attack_best);
+    let (attack_low, attack_low_raw) = initial.scored(
+        attacker,
+        attacker_hp.low,
+        defender,
+        target_hp.high,
+        attack_worst,
+    );
+    let (attack_high, attack_high_raw) = initial.scored(
+        attacker,
+        attacker_hp.high,
+        defender,
+        target_hp.low,
+        attack_best,
+    );
     // Nothing answers when nothing is armed to, and nothing survives to answer
     // when even the weakest roll finishes the defender.
     let (counter, counter_steps) =
-        if !engagement.counter_armed || defender.hp.saturating_sub(attack_low) == 0 {
+        if !engagement.counter_armed || target_hp.high.saturating_sub(attack_low) == 0 {
             (None, Vec::new())
         } else {
             let values = engagement.counter_values()?;
             let (worst, best) = values.luck_bounds();
-            let least = defender.hp.saturating_sub(attack_high);
-            let most = defender.hp.saturating_sub(attack_low);
+            let least = target_hp.low.saturating_sub(attack_high);
+            let most = target_hp.high.saturating_sub(attack_low);
             // The luckiest strike can still destroy a defender the weakest one
             // leaves standing. Then the reply may not be made at all, and the
             // floor of what the attacker can take is nothing. The rungs speak
@@ -1216,12 +1249,23 @@ pub(crate) fn forecast_unit_attack(
                     0
                 } else {
                     values
-                        .scored(defender, least, attacker, attacker.hp, worst)
+                        .scored(defender, least, attacker, attacker_hp.high, worst)
                         .1
                 },
-                high: values.scored(defender, most, attacker, attacker.hp, best).1,
+                high: values
+                    .scored(defender, most, attacker, attacker_hp.low, best)
+                    .1,
             };
-            let steps = counter_steps(&values, attacker, defender, least.max(1), most, worst, best);
+            let steps = counter_steps(
+                &values,
+                attacker,
+                attacker_hp,
+                defender,
+                least.max(1),
+                most,
+                worst,
+                best,
+            );
             (Some(counter), steps)
         };
 
@@ -1233,8 +1277,8 @@ pub(crate) fn forecast_unit_attack(
         counter,
         counter_steps,
         counter_first: false,
-        attacker_hp: attacker.hp,
-        target_hp: defender.hp,
+        attacker_hp,
+        target_hp,
     })
 }
 
@@ -1277,8 +1321,8 @@ pub(crate) fn forecast_tile_attack(
         counter: None,
         counter_steps: Vec::new(),
         counter_first: false,
-        attacker_hp: attacker.hp,
-        target_hp: target.hp,
+        attacker_hp: HpRange::exact(attacker.hp),
+        target_hp: HpRange::exact(target.hp),
     }))
 }
 

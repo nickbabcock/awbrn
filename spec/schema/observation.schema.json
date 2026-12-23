@@ -204,6 +204,13 @@
         "slot": { "type": "integer", "minimum": 0 }
       }
     },
+    "exact-hp": { "type": "integer", "minimum": 1, "maximum": 100 },
+    "displayed-hp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["displayed"],
+      "properties": { "displayed": { "type": "integer", "minimum": 1, "maximum": 10 } }
+    },
     "unit": {
       "type": "object",
       "additionalProperties": false,
@@ -223,7 +230,11 @@
         "kind": { "$ref": "common.schema.json#/$defs/unit-kind-id" },
         "owner": { "$ref": "common.schema.json#/$defs/player-id" },
         "hp": {
-          "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 100 }, { "const": "hidden" }]
+          "oneOf": [
+            { "$ref": "#/$defs/exact-hp" },
+            { "$ref": "#/$defs/displayed-hp" },
+            { "const": "hidden" }
+          ]
         },
         "fuel": { "type": "integer", "minimum": 0 },
         "ammo": { "type": "integer", "minimum": 0 },
@@ -232,7 +243,10 @@
         "location": {
           "oneOf": [{ "$ref": "#/$defs/board-location" }, { "$ref": "#/$defs/cargo-location" }]
         }
-      }
+      },
+      "if": { "properties": { "ref": { "properties": { "type": { "const": "friendly" } } } } },
+      "then": { "properties": { "hp": { "$ref": "#/$defs/exact-hp" } } },
+      "else": { "properties": { "hp": { "not": { "$ref": "#/$defs/exact-hp" } } } }
     },
     "match": {
       "oneOf": [

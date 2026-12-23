@@ -483,21 +483,13 @@ fn continue_replay(
 fn greedy_turn(session: &mut Session, seed: u64, entropy: &mut Rng) -> Option<()> {
     let player = session.state().turn.active_player.clone();
     let mut agent = GreedyAgent::with_weights(seed, Weights::BASELINE);
-    let direct = rollout_fully_disclosed(session.state());
-    let mut view = (!direct)
-        .then(|| observe(&AwbwVisibility, session.state(), &player).ok())
-        .flatten();
+    let mut view = observe(&AwbwVisibility, session.state(), &player).ok()?;
     while session.state().turn.active_player == player
         && matches!(session.state().match_state, Match::Active { .. })
     {
-        let play = if direct {
-            agent.act_in_session(session)
-        } else {
-            let view = view.as_mut()?;
-            observe_into(&AwbwVisibility, session.state(), &player, view).ok()?;
-            agent.act(view, NodeBudget::ONE)
-        };
-        let command = play
+        observe_into(&AwbwVisibility, session.state(), &player, &mut view).ok()?;
+        let command = agent
+            .act(&view, NodeBudget::ONE)
             .and_then(|play| play.command(session))
             .unwrap_or_else(|| Command::EndTurn {
                 player: player.clone(),
@@ -506,23 +498,6 @@ fn greedy_turn(session: &mut Session, seed: u64, entropy: &mut Rng) -> Option<()
         session.apply(order, entropy, &mut ()).ok()?;
     }
     Some(())
-}
-
-/// Whether the authoritative position contains no fact hidden from Greedy.
-///
-/// Fog can hide units and terrain. A commander can also hide enemy HP when
-/// fog is off. Keep those positions on the observation path.
-fn rollout_fully_disclosed(state: &State) -> bool {
-    if state.settings.fog {
-        return false;
-    }
-    let Some(active) = state.players.seat(&state.turn.active_player) else {
-        return false;
-    };
-    let active_team = &state.player(active).team;
-    state.players.seats().all(|(seat, player)| {
-        player.team == *active_team || !awvm::commander::hides_hp(state, Some(seat))
-    })
 }
 
 fn outcome_score(outcome: &Outcome, team: &TeamId) -> f64 {
@@ -568,22 +543,5 @@ mod tests {
         assert_eq!(resumed.terminal_result, fresh.terminal_result);
         assert_eq!(resumed.session.state(), fresh.session.state());
         assert_eq!(resumed.entropy.next_u64(), fresh.entropy.next_u64());
-    }
-
-    #[test]
-    fn direct_policy_matches_the_observation_policy() {
-        let seed = 11;
-        let (state, _) = root_and_plays(seed);
-        assert!(rollout_fully_disclosed(&state));
-        let session = Session::new(state.clone());
-        let view = observe(&AwbwVisibility, &state, &state.turn.active_player)
-            .expect("the direct-policy root observes");
-        let mut direct = GreedyAgent::with_weights(seed, Weights::BASELINE);
-        let mut observed = GreedyAgent::with_weights(seed, Weights::BASELINE);
-
-        assert_eq!(
-            direct.act_in_session(&session),
-            observed.act(&view, NodeBudget::ONE)
-        );
     }
 }

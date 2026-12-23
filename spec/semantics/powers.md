@@ -268,13 +268,17 @@ unit as follows:
   a tile with an in-progress capture. This policy has no numeric secondary
   tiebreak.
 - `unit-value`: use `h * cost`. Its secondary tiebreak is the sum of
-  `exact-hp * cost` for enemy units only.
-- `unit-hp`: use `h`. Its secondary tiebreak is the sum of exact HP for enemy
-  units only.
+  `visual-hp(exact-hp) * cost` for enemy units only.
+- `unit-hp`: use `h`. Its secondary tiebreak is the sum of
+  `visual-hp(exact-hp)` for enemy units only.
+
+The tiebreaks read displayed HP because every recipient is told the center: an
+exact tiebreak would show which of two units with the same bars is chipped.
 
 Scoring by displayed bars matches every Rachel and Von Bolt missile recorded in
 archived AWBW games from late 2024 on; scoring by exact HP misplaces some.
-Earlier recordings fit neither, so AWBW appears to have changed its aim.
+Earlier recordings fit neither, so AWBW appears to have changed its aim. That
+comparison broke ties by exact HP; whether AWBW does is not known.
 
 For each policy, choose the greatest signed primary score, then its greatest
 secondary score where applicable, then the smallest `y`, then the smallest
@@ -375,9 +379,9 @@ where `h` is the displayed-bar HP loss defined for `fire-area-strikes`.
 
 A unit owned by the activating player's team contributes negatively; a unit
 owned by any other team contributes positively. Choose the greatest signed
-sum. Ties choose the greatest sum of `exact HP * base cost` over enemy units in
-the area, then the smallest `y`, then the smallest `x`. The selection is
-deterministic even if every candidate has a nonpositive score.
+sum. Ties choose the greatest sum of `visual-hp(exact-hp) * base cost` over
+enemy units in the area, then the smallest `y`, then the smallest `x`. The
+selection is deterministic even if every candidate has a nonpositive score.
 
 Emit `area-strike-resolved { strike: 0, policy: "unit-value", center, radius,
 damage }`. Then select only on-board units owned by another team within the

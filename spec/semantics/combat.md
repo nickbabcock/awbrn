@@ -140,6 +140,11 @@ rule. They MUST NOT offer or forecast a unit that the proposed movement would
 reveal. This rule applies to unit identifiers only. Tile-target visibility is
 the separate rule in the next section.
 
+A forecast shown to a player MUST hold for every random outcome and for every
+exact HP that player's observation allows each unit, and MUST NOT depend on
+which of them is the true one. It may call a unit destroyed only when every one
+of them destroys it.
+
 ## Destructible tile targets
 
 Feature `combat-tile-target-v1` implements

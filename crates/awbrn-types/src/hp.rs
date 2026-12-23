@@ -82,6 +82,7 @@ impl From<ObservedUnitHp> for GraphicalHp {
     fn from(hp: ObservedUnitHp) -> Self {
         match hp {
             ObservedUnitHp::Exact(hp) => Self::from(ExactHp::new(hp)),
+            ObservedUnitHp::Displayed(hp) => Self::Visible(VisualHp::new(hp.get())),
             ObservedUnitHp::Hidden(_) => Self::Hidden,
         }
     }
