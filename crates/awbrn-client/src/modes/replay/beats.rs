@@ -2372,6 +2372,11 @@ impl<'a> ActionView<'a> {
             else {
                 continue;
             };
+            // A seat that cannot see the property is told nothing of its
+            // capture.
+            if tile.visibility != TileVisibility::Visible {
+                continue;
+            }
             let after = tile.capture_points.unwrap_or(CaptureProgress::REQUIRED);
             // A property that an elimination passes on can still be in the
             // middle of a capture, which has taken nothing yet.
@@ -3601,16 +3606,28 @@ mod tests {
             .entity_mut(unit)
             .insert(CaptureProgress::new(15).unwrap());
 
-        let mut shown = shown_after(&captor, &[position], Vec::new());
-        let mut tile = shown.post.board.get(position).unwrap().clone();
-        tile.capture_points = Some(5);
-        shown.events.push(ObservedEvent::TileChanged {
-            position,
-            tile,
-            reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
-        });
+        let projection = |sight: &[Pos], capture_points| {
+            let mut shown = shown_after(&captor, sight, Vec::new());
+            let mut tile = shown.post.board.get(position).unwrap().clone();
+            tile.capture_points = capture_points;
+            shown.events.push(ObservedEvent::TileChanged {
+                position,
+                tile,
+                reason: ObservedReason::Kind(EventKind::TileOwnerChanged),
+            });
+            shown
+        };
+        let captor_sees = projection(&[position], Some(5));
+        // The army that is out lost sight of the property along with it.
+        let eliminated_sees = projection(&[], None);
 
-        assert_eq!(gather_facts(&[shown], None, &world).captures, []);
+        for transitions in [
+            vec![captor_sees.clone()],
+            vec![captor_sees.clone(), eliminated_sees.clone()],
+            vec![eliminated_sees, captor_sees],
+        ] {
+            assert_eq!(gather_facts(&transitions, None, &world).captures, []);
+        }
     }
 
     /// A shot at a pipe seam from a unit hidden on a tile in sight, such as
