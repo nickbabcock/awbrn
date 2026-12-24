@@ -423,12 +423,13 @@ const styles = stylex.create({
   },
   cardItem: {
     flexGrow: 1,
-    flexShrink: 0,
+    flexShrink: { default: 1, [SIDE]: 0 },
     flexBasis: { default: "calc((100% - 12px) / 3)", [SIDE]: "auto" },
     minInlineSize: { default: "max-content", [SIDE]: 0 },
   },
   // The fourth shows its edge, so the row reads as one that goes on.
   cardItemMany: {
+    flexShrink: 0,
     flexBasis: { default: "calc((100% - 18px) / 3.25)", [SIDE]: "auto" },
   },
   card: {
