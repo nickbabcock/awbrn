@@ -433,8 +433,8 @@ pub(crate) fn claim_unit_drag(
 
 /// The unit a tap at `point` would pick up, when picking one up is what a tap
 /// there would do. It asks the questions [`handle_tap`] asks first: a tile
-/// that answers the unit in hand (a destination, a load, a join, a tile it
-/// can only pass, a target, a drop) is that answer, not a unit to pick up.
+/// that answers the unit in hand (a destination, a load, a join, a target, a
+/// drop) is that answer, not a unit to pick up.
 fn tap_would_pick_up(
     point: BoardPoint,
     unit_selection: &PlayUnitSelectionParams<'_, '_>,
@@ -468,11 +468,24 @@ fn tap_would_pick_up(
             &unit_selection.game_map,
             Some(selected.origin),
         );
-        if tap_reaches(destination, selected, unit_selection, selection) {
-            return None;
+        let in_the_way = selectable_in_the_way(tapped, unit_selection, selection);
+        if in_the_way.is_some() || tap_reaches(destination, selected, unit_selection, selection) {
+            return in_the_way;
         }
     }
     selectable_unit_at(tapped, unit_selection)
+}
+
+/// The ready unit on `tapped` that the unit in hand can only pass. No order
+/// ends there, so a press on it can only mean picking it up.
+fn selectable_in_the_way(
+    tapped: Pos,
+    unit_selection: &PlayUnitSelectionParams<'_, '_>,
+    selection: &PlaySelectionState<'_>,
+) -> Option<SelectableUnit> {
+    (selection.move_range.pass_through.contains_key(&tapped))
+        .then(|| selectable_unit_at(tapped, unit_selection))
+        .flatten()
 }
 
 /// Whether a tap on `destination` answers the unit in hand with it.
@@ -725,7 +738,8 @@ pub(super) fn handle_tap(
             Some(selected.origin),
         );
 
-        if tap_reaches(destination, selected, unit_selection, selection) {
+        let in_the_way = selectable_in_the_way(tapped, unit_selection, selection);
+        if in_the_way.is_none() && tap_reaches(destination, selected, unit_selection, selection) {
             // A tile too small to hit is a tile too small to commit to. The
             // selection survives and the board comes back up to a size the
             // finger can work at.
@@ -741,7 +755,8 @@ pub(super) fn handle_tap(
         }
 
         // Picking up a different unit is a change of subject, not a mistake.
-        if let Some(selectable) = selectable_unit_at(tapped, unit_selection) {
+        if let Some(selectable) = in_the_way.or_else(|| selectable_unit_at(tapped, unit_selection))
+        {
             pick_up_and_frame(
                 selectable,
                 coarse,
@@ -2348,13 +2363,15 @@ mod tests {
 
     /// With a unit in hand, a slow press on a tile that answers it is the
     /// same answer a quick one gives: a transport it boards, a unit it joins,
-    /// a unit it can only pass. Resting there picks nothing up.
+    /// a spent unit it can only pass. Resting there picks nothing up. A ready
+    /// unit it can only pass is picked up instead.
     #[test]
     fn a_slow_tap_answers_the_unit_in_hand_as_a_quick_one_does() {
-        for (occupant, hp, answer) in [
-            (awbrn_types::Unit::Apc, 100, "load"),
-            (awbrn_types::Unit::Infantry, 40, "join"),
-            (awbrn_types::Unit::Infantry, 100, "refusal"),
+        for (occupant, hp, ready, answer) in [
+            (awbrn_types::Unit::Apc, 100, true, "load"),
+            (awbrn_types::Unit::Infantry, 40, true, "join"),
+            (awbrn_types::Unit::Infantry, 100, false, "refusal"),
+            (awbrn_types::Unit::Infantry, 100, true, "pick up"),
         ] {
             for rest in [Duration::ZERO, Duration::from_millis(400)] {
                 let mut app = camera_board();
@@ -2371,7 +2388,7 @@ mod tests {
                     Pos::new(11, 10),
                     occupant,
                     PlayerFaction::OrangeStar,
-                    true,
+                    ready,
                     Some(70),
                 );
                 app.world_mut()
@@ -2384,8 +2401,8 @@ mod tests {
                 let case = format!("{answer} after {rest:?}");
                 assert_eq!(
                     app.world().resource::<SelectedUnit>().0.map(|s| s.entity),
-                    Some(mover),
-                    "{case}: the unit in hand stays in hand"
+                    Some(if answer == "pick up" { other } else { mover }),
+                    "{case}: the unit in hand"
                 );
                 let pending = app
                     .world()
@@ -2393,11 +2410,8 @@ mod tests {
                     .0
                     .as_ref()
                     .map(|pending| pending.destination);
-                if answer == "refusal" {
-                    assert_eq!(pending, None, "{case}");
-                } else {
-                    assert_eq!(pending, Some(Pos::new(11, 10)), "{case}");
-                }
+                let has_orders = matches!(answer, "load" | "join");
+                assert_eq!(pending, has_orders.then_some(Pos::new(11, 10)), "{case}");
             }
         }
     }

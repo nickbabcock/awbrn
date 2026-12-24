@@ -1671,7 +1671,7 @@ mod tests {
             Pos::new(1, 0),
             awbrn_types::Unit::Recon,
             PlayerFaction::OrangeStar,
-            true,
+            false,
             Some(99),
         );
 
@@ -2045,7 +2045,7 @@ mod tests {
             Pos::new(1, 0),
             awbrn_types::Unit::Recon,
             PlayerFaction::OrangeStar,
-            true,
+            false,
             Some(99),
         );
 
@@ -2098,7 +2098,7 @@ mod tests {
             Pos::new(1, 0),
             awbrn_types::Unit::Recon,
             PlayerFaction::OrangeStar,
-            true,
+            false,
             Some(99),
         );
         click_tile(&mut app, Pos::new(0, 0));
