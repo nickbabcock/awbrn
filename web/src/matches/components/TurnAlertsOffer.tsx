@@ -9,6 +9,7 @@ import type { MatchClock } from "#/matches/schemas.ts";
 import { PushToggle } from "#/players/components/PushToggle.tsx";
 import { pushConfigFn } from "#/players/players.functions.ts";
 import { usePushSubscriptionState } from "#/players/player_notifications.ts";
+import { pushKeys } from "#/players/players.keys.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { Button } from "#/ui/Button.tsx";
 
@@ -42,7 +43,7 @@ export function useTurnAlertsOffer(isAsync: boolean) {
 
   const isWanted = isAsync && isAsked && !isOffered;
   const { data: config } = useQuery({
-    queryKey: ["push", "config"],
+    queryKey: pushKeys.config(),
     queryFn: () => pushConfigFn(),
     enabled: isWanted,
     staleTime: Infinity,

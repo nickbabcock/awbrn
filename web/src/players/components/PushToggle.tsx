@@ -8,6 +8,7 @@ import * as stylex from "@stylexjs/stylex";
 import { useState } from "react";
 import { IconBell } from "#/ui/icons.tsx";
 import { pushConfigFn } from "../players.functions.ts";
+import { pushKeys } from "../players.keys.ts";
 import { usePushSubscriptionState } from "../player_notifications.ts";
 
 /**
@@ -24,7 +25,7 @@ export function PushToggle({ isSignedIn }: { isSignedIn: boolean }) {
   const [error, setError] = useState<string | null>(null);
 
   const { data: config } = useQuery({
-    queryKey: ["push", "config"],
+    queryKey: pushKeys.config(),
     queryFn: () => pushConfigFn(),
     enabled: isSignedIn,
     staleTime: Infinity,
@@ -63,7 +64,7 @@ export function PushToggle({ isSignedIn }: { isSignedIn: boolean }) {
       } else {
         await enablePush(config!.publicKey!);
       }
-      await queryClient.invalidateQueries({ queryKey: ["push", "subscription"] });
+      await queryClient.invalidateQueries({ queryKey: pushKeys.subscription() });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Turn alerts could not change");
     } finally {
