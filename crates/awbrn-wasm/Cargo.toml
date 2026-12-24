@@ -42,6 +42,10 @@ bevy = { workspace = true, features = [
     "bevy_sprite",
     "bevy_state",
     "bevy_window",
+    # Bevy's crates turn on the other way to register reflected types, which
+    # keeps code for every one of them in the Wasm, a quarter of it. This way
+    # keeps none unless a build asks for it in the environment.
+    "reflect_auto_register_static",
     "std",
 ]}
 js-sys.workspace = true
