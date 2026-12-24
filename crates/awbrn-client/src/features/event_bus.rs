@@ -845,8 +845,8 @@ pub struct BoardFailed {
 /// What the camera shows of the board, and how far it may zoom.
 ///
 /// Emitted at most once a frame, and only when one of these values moved, so
-/// the page can draw the scale readout, the zoom limits, the edge fades and
-/// the locator from it without polling.
+/// the page can draw the scale readout, the zoom limits and the edge fades
+/// from it without polling.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[cfg_attr(target_family = "wasm", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
@@ -893,7 +893,7 @@ pub struct ViewMotion {
 #[serde(rename_all = "camelCase")]
 pub enum ViewMover {
     /// The viewer: a drag or a fling, the wheel, a pinch, the zoom keys,
-    /// the whole map, Back, the locator, or the cursor and a unit they
+    /// the whole map, Back, or the cursor and a unit they
     /// picked up taking the view along.
     Viewer,
     /// The board, bringing another seat's move or a replay's step into

@@ -924,7 +924,7 @@ pub(crate) const TOUCH_GRACE: std::time::Duration = std::time::Duration::from_se
 /// While it is not the player's turn on a live board, the board follows the
 /// other seats' moves and turns to the player's army as their turn begins. A
 /// player who moves the camera in the meantime, by a pan, the wheel, a
-/// pinch, a zoom key, the locator or the whole map, has taken it, and the
+/// pinch, a zoom key or the whole map, has taken it, and the
 /// board moves it for neither until their next turn has begun.
 ///
 /// A finger on the board holds the follow while it is down and for
@@ -1041,7 +1041,7 @@ impl CameraHeading<'_> {
 /// - A placement the board makes on its own, framing a turn or clearing the
 ///   cover, waits for or is dropped under the player's own motion and a
 ///   place they asked for (see [`Hold::lets_board_frame`]).
-/// - A place the viewer asked for, with the locator, Back, a line picked in
+/// - A place the viewer asked for, with Back, a line picked in
 ///   the log, the cursor or a selection, waits out [`Hold::Hand`] and goes
 ///   once it lets go, in the order they were asked.
 ///
@@ -1498,7 +1498,7 @@ fn head_for(
 
 /// A request from the page to move the camera.
 ///
-/// The page draws the board keys, the locator and the whole-map view, and
+/// The page draws the board keys and the whole-map view, and
 /// these are what they ask for. The camera answers in [`BoardView`].
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub enum CameraCommand {
@@ -1547,7 +1547,7 @@ pub enum CameraCommand {
 }
 
 impl CameraCommand {
-    /// Whether the player asked for this move, with a key, the locator or
+    /// Whether the player asked for this move, with a key or
     /// the whole map, rather than the board making it on its own: framing
     /// the army, opening the view.
     fn is_players(&self) -> bool {
@@ -4216,7 +4216,7 @@ mod tests {
     }
 
     #[test]
-    fn the_player_takes_the_camera_with_the_keys_the_locator_and_the_whole_map() {
+    fn the_player_takes_the_camera_with_the_keys_a_place_and_the_whole_map() {
         let tile = Pos::new(30, 30);
         for command in [
             CameraCommand::ZoomStep {
@@ -5997,7 +5997,7 @@ mod tests {
                     world: Vec2::new(120.0, -80.0),
                 });
             }),
-            ("the locator", |app| {
+            ("the place", |app| {
                 app.world_mut().write_message(CameraCommand::CenterOn {
                     tile: Pos::new(14, 3),
                     ease: true,
@@ -9550,7 +9550,7 @@ mod tests {
         motion.flight().map(|flight| flight.to.scale)
     }
 
-    /// A place the viewer asked for, the locator's or Back's, is not taken
+    /// A place the viewer asked for, such as Back's, is not taken
     /// away by a step the board asks to follow while the camera is on its
     /// way there: in the frame the place is asked for or any frame of the
     /// slide after it. A zoom the viewer asked for is no place: the board
@@ -9580,7 +9580,10 @@ mod tests {
             advance(&mut app, 1.0 / 60.0);
             assert!(!is_following(app.world()), "{frames_after}: dropped");
             rest(&mut app);
-            assert!(shows(&mut app, place_at), "{frames_after}: the locator's");
+            assert!(
+                shows(&mut app, place_at),
+                "{frames_after}: the place asked for"
+            );
             assert!(!shows(&mut app, step), "{frames_after}");
         }
 
@@ -9609,7 +9612,7 @@ mod tests {
         rest(&mut app);
         assert!(shows(&mut app, step), "followed once the place is reached");
 
-        // Nor does the board frame a turn over the locator on its way.
+        // Nor does the board frame a turn over the place on its way.
         let mut app = in_game_camera_app(test_viewport(400, 300));
         app.insert_resource(ReducedMotion(false))
             .insert_resource(test_view(2.0));
@@ -9649,7 +9652,7 @@ mod tests {
         ask_to_follow(app.world_mut(), tile_rect(step), 0.25);
         advance(&mut app, 1.0 / 60.0);
         rest(&mut app);
-        assert!(shows(&mut app, place_at), "the locator's");
+        assert!(shows(&mut app, place_at), "the place asked for");
 
         let mut app = in_game_camera_app(test_viewport(400, 300));
         app.insert_resource(test_view(2.0));
@@ -9797,15 +9800,15 @@ mod tests {
     }
 
     /// Places the viewer asks for under their hand go once it lets go, in
-    /// the order they were asked: a line picked in the log, then the
-    /// locator, ends on the locator's tile; the locator then the cursor ends
+    /// the order they were asked: a line picked in the log, then a
+    /// tile, ends on the tile; the tile then the cursor ends
     /// on the cursor's. A line picked and then left by a seek before the
     /// hand lets go is not cut to.
     #[test]
     fn places_asked_under_the_hand_go_in_the_order_asked() {
         let map = test_map(40, 40);
         let log = Vec2::new(-240.0, 200.0);
-        let locator = tile_center_on_map(Pos::new(34, 30), &map).unwrap();
+        let place = tile_center_on_map(Pos::new(34, 30), &map).unwrap();
 
         let mut app = in_game_camera_app(test_viewport(400, 300));
         app.insert_resource(test_view(2.0));
@@ -9820,7 +9823,7 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         drag(&mut app, PointerGestureKind::DragEnd);
         rest(&mut app);
-        assert!(shows(&mut app, locator), "the later word");
+        assert!(shows(&mut app, place), "the later word");
         assert!(!shows(&mut app, log));
 
         let mut app = in_game_camera_app(test_viewport(400, 300));
@@ -9837,7 +9840,7 @@ mod tests {
         drag(&mut app, PointerGestureKind::DragEnd);
         rest(&mut app);
         assert!(shows(&mut app, log), "the cursor, asked last");
-        assert!(!shows(&mut app, locator));
+        assert!(!shows(&mut app, place));
 
         let mut app = in_game_camera_app(test_viewport(400, 300));
         app.insert_resource(test_view(2.0));
@@ -9852,7 +9855,7 @@ mod tests {
         advance(&mut app, 1.0 / 60.0);
         drag(&mut app, PointerGestureKind::DragEnd);
         rest(&mut app);
-        assert!(shows(&mut app, locator), "the locator, asked last");
+        assert!(shows(&mut app, place), "the place, asked last");
         assert!(!shows(&mut app, log));
 
         let mut app = in_game_camera_app(test_viewport(400, 300));
@@ -9918,7 +9921,7 @@ mod tests {
             advance(&mut app, 1.0 / 60.0);
             assert!(!is_following(app.world()), "{name}: dropped");
             rest(&mut app);
-            assert!(shows(&mut app, place_at), "{name}: the locator's");
+            assert!(shows(&mut app, place_at), "{name}: the place asked for");
             assert!(!shows(&mut app, step), "{name}");
             assert_eq!(camera_pose(&mut app).scale, 3.0, "{name}");
         }
@@ -10001,7 +10004,7 @@ mod tests {
                     .resource::<HeldCameraRequests>()
                     .commands
                     .is_empty(),
-                "{name}: the locator waits for the wheel"
+                "{name}: the place waits for the wheel"
             );
             app.world_mut().write_message(CameraCommand::ZoomStep {
                 steps: 1,
@@ -10101,13 +10104,13 @@ mod tests {
         assert!(shows(&mut app, step));
     }
 
-    /// The whole map asked for while the locator waits behind a wheel is
-    /// the later word: the locator goes first, once the wheel settles, and
+    /// The whole map asked for while the place waits behind a wheel is
+    /// the later word: the place goes first, once the wheel settles, and
     /// the whole map rests centered at the fit, however soon after the
-    /// locator it was asked for (r4817515921).
+    /// place it was asked for (r4817515921).
     #[test]
     fn a_whole_map_asked_after_a_waiting_place_is_the_later_word() {
-        let whole = |locator: bool, frames_between: usize| {
+        let whole = |place: bool, frames_between: usize| {
             let mut app = in_game_camera_app(test_viewport(640, 640));
             app.insert_resource(test_view(2.0));
             advance(&mut app, 1.0 / 60.0);
@@ -10118,7 +10121,7 @@ mod tests {
                 window: Entity::PLACEHOLDER,
                 phase: TouchPhase::Moved,
             });
-            if locator {
+            if place {
                 app.world_mut().write_message(CameraCommand::CenterOn {
                     tile: Pos::new(20, 0),
                     ease: true,
@@ -10127,8 +10130,8 @@ mod tests {
             advance(&mut app, 1.0 / 60.0);
             assert_eq!(
                 app.world().resource::<HeldCameraRequests>().commands.len(),
-                usize::from(locator),
-                "the locator waits for the wheel"
+                usize::from(place),
+                "the place waits for the wheel"
             );
             for _ in 0..frames_between {
                 advance(&mut app, 1.0 / 60.0);
@@ -10157,7 +10160,7 @@ mod tests {
         }
     }
 
-    /// The cursor asked for while the locator waits behind a wheel waits
+    /// The cursor asked for while the place waits behind a wheel waits
     /// behind it, even when the board's own fit of a reshaped map, decided
     /// at once, ends the wheel in that frame: the editor's new shape. (Both
     /// then go at the new fit, which shows them both.)
@@ -10198,7 +10201,7 @@ mod tests {
                     Waiting::Focus(_)
                 ]
             ),
-            "the cursor waits behind the locator: {queued:?}"
+            "the cursor waits behind the place: {queued:?}"
         );
         advance(&mut app, 1.0 / 60.0);
         rest(&mut app);
