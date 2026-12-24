@@ -208,18 +208,7 @@ function Ground({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
   );
 }
 
-/** The viewer's own army before it has a commander is its crest; an enemy's is a question mark. */
-function CrestOrUnknown({ army, side }: { army: FrontArmy; side: "near" | "far" }) {
-  return side === "near" && army.factionCode ? (
-    <Stack as="span" xstyle={styles.crest}>
-      <FactionLogo factionCode={army.factionCode} isLabelHidden size={28} />
-    </Stack>
-  ) : (
-    <b {...stylex.props(styles.unknown)}>?</b>
-  );
-}
-
-/** The commander at 2x, cut off by the foot of the map. */
+/** The commander at 2x, cut off by the foot of the map, or a question mark for one not known. */
 function Commander({
   army,
   isShort,
@@ -243,7 +232,7 @@ function Commander({
       {getCoFullArt(army.coKey) ? (
         <CoArt coKey={army.coKey} facing={side === "near" ? "right" : "left"} x="0px" y={0} />
       ) : army.isAwaited ? null : (
-        <CrestOrUnknown army={army} side={side} />
+        <b {...stylex.props(styles.unknown)}>?</b>
       )}
     </Stack>
   );
@@ -264,7 +253,9 @@ const styles = stylex.create({
     blockSize: {
       default: "536px",
       [pageLayout.uprightPhoneMedia]: "384px",
-      [pageLayout.sidewaysMedia]: "200px",
+      // Short of the tab bar by the height of a key.
+      [pageLayout.sidewaysPhoneMedia]: "180px",
+      [pageLayout.sidewaysWidePhoneMedia]: "200px",
     },
     backgroundColor: awbrnVars.ink800,
   },
@@ -347,11 +338,12 @@ const styles = stylex.create({
       [pageLayout.sidewaysMedia]: "74px",
     },
   },
+  // Clear of the line under the title.
   standNearShort: {
     top: {
       default: "128px",
       [pageLayout.uprightPhoneMedia]: "120px",
-      [pageLayout.sidewaysMedia]: "84px",
+      [pageLayout.sidewaysMedia]: "106px",
     },
   },
   standFarShort: {
@@ -360,10 +352,6 @@ const styles = stylex.create({
       [pageLayout.uprightPhoneMedia]: "172px",
       [pageLayout.sidewaysMedia]: "74px",
     },
-  },
-  crest: {
-    position: "absolute",
-    transform: "translateX(-50%)",
   },
   unknown: {
     position: "absolute",

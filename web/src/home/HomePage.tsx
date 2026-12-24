@@ -325,7 +325,7 @@ const styles = stylex.create({
     display: "grid",
     gridTemplateColumns: {
       default: "auto minmax(0, 1fr) auto",
-      [pageLayout.phoneMedia]: "auto minmax(0, 1fr)",
+      [pageLayout.uprightPhoneMedia]: "auto minmax(0, 1fr)",
     },
     alignItems: "center",
     gap: { default: "22px", [pageLayout.phoneMedia]: "12px 16px" },
@@ -344,7 +344,7 @@ const styles = stylex.create({
     WebkitLineClamp: 3,
   },
   go: {
-    gridColumn: { default: "3", [pageLayout.phoneMedia]: "1 / -1" },
+    gridColumn: { default: "3", [pageLayout.uprightPhoneMedia]: "1 / -1" },
     minBlockSize: { default: "78px", [pageLayout.phoneMedia]: "58px" },
     paddingInline: "28px",
     // "Pick commander" takes two lines, and leaves the match its name.
