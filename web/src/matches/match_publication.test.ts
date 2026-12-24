@@ -3,7 +3,7 @@
  * when it ends, and its turn when that opens.
  */
 
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -45,7 +45,7 @@ function crowdedSetup(): MatchSetup {
   };
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 describe("a match reporting to the global database", () => {
   afterEach(() => {
@@ -55,7 +55,9 @@ describe("a match reporting to the global database", () => {
   it("records the result of every seat of a sixteen-player match", async () => {
     const setup = crowdedSetup();
     await insertMatchRow(setup);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -91,7 +93,9 @@ describe("a match reporting to the global database", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-08-28T18:00:00.789Z") });
     const setup = fogSetup(false);
     await insertMatchRow(setup);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });

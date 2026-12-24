@@ -540,7 +540,7 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
   // Its players' ranked places are free, and a stopped match never wakes the
   // matchmaker itself.
   if (isLive && row.pool !== null) {
-    await getMatchmakerStub(env.MATCHMAKERS, row.pool)
+    await getMatchmakerStub(row.pool)
       .kick(row.pool)
       .catch((error: unknown) => {
         logFailure("matchmaking.wake_failed", { matchId: input.matchId }, error);

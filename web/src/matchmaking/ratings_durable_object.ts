@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { RankedPool } from "#/matches/schemas.ts";
 import { rankedPools } from "#/matches/schemas.ts";
-import { getPlayerStubFrom } from "#/players/player_service.ts";
+import { getPlayerStub } from "#/players/player_service.ts";
 import { logFailure } from "#/server_log.ts";
 import { applyPendingRatings, captureClosedSeasons, type AppliedRating } from "./ratings.server.ts";
 
@@ -109,7 +109,7 @@ export class RatingsDurableObject extends DurableObject<Env> {
     if (applied.length === 0) return;
     const settled = await Promise.allSettled(
       applied.map((change) =>
-        getPlayerStubFrom(this.env.PLAYERS, change.userId).notify({
+        getPlayerStub(change.userId).notify({
           type: "ratingChanged",
           matchId: change.matchId,
           pool: change.pool,

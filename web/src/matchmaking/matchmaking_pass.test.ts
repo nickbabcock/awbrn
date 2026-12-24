@@ -382,7 +382,7 @@ describe("matchmaker alarm", () => {
     const pairedAt = Math.floor(Date.now() / 1000) - 12 * HOUR_SECONDS;
     await seed(1);
     await seedEarlierPairing({ createdAt: pairedAt, status: "confirmed", phase: "completed" });
-    const stub = getMatchmakerStub(env.MATCHMAKERS, "async");
+    const stub = getMatchmakerStub("async");
 
     await expect(stub.kick("async")).resolves.toBe(0);
     // Both seeks are older than a day and nothing is pending, so the only
@@ -415,7 +415,7 @@ describe("declining a ranked pairing", () => {
     // The matchmaker the decline woke did fail. (`.then` rather than
     // `expect(...).rejects`, which would touch other properties of the RPC
     // promise and leave each of those to reject unhandled.)
-    const failure = await getMatchmakerStub(env.MATCHMAKERS, "async")
+    const failure = await getMatchmakerStub("async")
       .kick("async")
       .then(
         () => null,
@@ -448,7 +448,7 @@ describe("matchmaker after a season ends", () => {
       env.DB.prepare("UPDATE match_participants SET ready = 1 WHERE matchId = 'offered'"),
     ]);
 
-    await expect(getMatchmakerStub(env.MATCHMAKERS, "async").kick("async")).resolves.toBe(1);
+    await expect(getMatchmakerStub("async").kick("async")).resolves.toBe(1);
     const made = await env.DB.prepare("SELECT season, status FROM pairings ORDER BY season").all<{
       season: number;
       status: string;

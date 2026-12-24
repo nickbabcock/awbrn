@@ -1,10 +1,10 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SOCKET_STALE } from "#/build_id.ts";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
 import { SOCKET_MESSAGE_TOO_BIG, SOCKET_TOO_MANY_MESSAGES } from "#/sockets/socket_limits.ts";
-import { getPlayerStubFrom } from "./player_service.ts";
+import { getPlayerStub } from "./player_service.ts";
 import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durable_object.ts";
 
 /**
@@ -14,7 +14,7 @@ import { MAX_PUSH_SUBSCRIPTIONS, type PlayerDurableObject } from "./player_durab
  * there is no state to tear down between these.
  */
 function freshPlayer(): DurableObjectStub<PlayerDurableObject> {
-  return getPlayerStubFrom(env.PLAYERS, `test-${crypto.randomUUID()}`);
+  return getPlayerStub(`test-${crypto.randomUUID()}`);
 }
 
 const subscription = {
@@ -25,7 +25,7 @@ const subscription = {
   label: null,
 };
 
-startDurableObjectBeforeTests(env.PLAYERS);
+startDurableObjectBeforeTests(exports.PlayerDurableObject);
 
 describe("PlayerDurableObject", () => {
   beforeEach(() => {
@@ -421,7 +421,7 @@ describe("PlayerDurableObject", () => {
 
   it("logs a notification it cannot send under the player's id, not the endpoint", async () => {
     const userId = `test-${crypto.randomUUID()}`;
-    const player: DurableObjectStub<PlayerDurableObject> = getPlayerStubFrom(env.PLAYERS, userId);
+    const player: DurableObjectStub<PlayerDurableObject> = getPlayerStub(userId);
     await player.addPushSubscription(subscription);
     await player.notify({
       type: "turnStarted",

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 
 import type { MatchDurableObject } from "./match_durable_object";
 
@@ -9,6 +9,6 @@ export function matchDurableObjectName(matchId: string): string {
 }
 
 export function getMatchStub(matchId: string): MatchStub {
-  const durableObjectId = env.MATCHES.idFromName(matchDurableObjectName(matchId));
-  return env.MATCHES.get(durableObjectId);
+  const durableObjectId = exports.MatchDurableObject.idFromName(matchDurableObjectName(matchId));
+  return exports.MatchDurableObject.get(durableObjectId);
 }

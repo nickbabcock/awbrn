@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker, exports, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/server.ts" with { type: "cf-worker" };
 
 // TODO(owner): the site's public https:// address, the same host as the
@@ -19,34 +19,44 @@ const LOCAL_DB_ID = "95989cc7-1264-48ae-af48-46608f5553fb";
 
 const sqlite = exports.durableObject({ storage: "sqlite" });
 
-// Apart from the bindings, so the ones to its own Durable Objects are typed.
-function namedWorker(name: string) {
-  return defineWorker({
-    name,
-    compatibilityDate: "2026-08-25",
-    entrypoint,
-    exports: {
-      MatchDurableObject: sqlite,
-      AwbwGatewayDurableObject: sqlite,
-      MatchmakerDurableObject: sqlite,
-      PlayerDurableObject: sqlite,
-      RatingsDurableObject: sqlite,
-    },
-  });
+/** A value .github/workflows/preview.yml gives a pull request's preview. */
+function previewValue(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`A preview build needs ${name}.`);
+  return value;
 }
 
-function rateLimit(namespace: string, limit: number, period: 10 | 60) {
-  return bindings.rateLimit({ namespace, simple: { limit, period } });
-}
+export default defineConfig(({ mode = "production", isPreview }) => {
+  // The mode fills the site with seeded accounts (src/server.ts), and only
+  // isPreview keeps `cf deploy` from shipping the build.
+  if (isPreview !== (mode === "preview")) {
+    throw new Error("Previews, and nothing else, are built with --mode preview.");
+  }
 
-export default defineConfig(({ mode = "production" }) => {
-  // Every build goes to the folder that `cf deploy --prebuilt` ships, so a local
-  // one has a name of its own and can never replace the site.
-  const worker = namedWorker(LOCAL_URLS[mode] ? "awbrn-web-local" : "awbrn-web");
+  // Counts are shared across the account by namespace, so previews have others.
+  const rateLimit = (namespace: string, limit: number, period: 10 | 60) =>
+    bindings.rateLimit({
+      namespace: isPreview ? `9${namespace}` : namespace,
+      simple: { limit, period },
+    });
 
   return {
     worker: {
-      ...worker,
+      // Every build goes to the folder that `cf deploy --prebuilt` ships, so a
+      // local one has a name of its own and can never replace the site. Previews
+      // hang off a Worker of their own, which itself is never deployed.
+      name: LOCAL_URLS[mode] ? "awbrn-web-local" : isPreview ? "awbrn-preview" : "awbrn-web",
+      compatibilityDate: "2026-08-25",
+      entrypoint,
+      // Reached through `exports` from cloudflare:workers. A named binding would
+      // give a preview the deployed Worker's objects rather than its own.
+      exports: {
+        MatchDurableObject: sqlite,
+        AwbwGatewayDurableObject: sqlite,
+        MatchmakerDurableObject: sqlite,
+        PlayerDurableObject: sqlite,
+        RatingsDurableObject: sqlite,
+      },
       // Only the site's own domain serves it. A workers.dev address, or a preview
       // URL for each uploaded version, would serve a copy against production's
       // data, where sign-in fails its origin check and the edge cache does nothing.
@@ -73,10 +83,13 @@ export default defineConfig(({ mode = "production" }) => {
         logs: { invocationLogs: true },
         traces: { enabled: false },
       },
-      // Deletes expired sessions and verification tokens (src/server.ts).
-      triggers: [triggers.scheduled({ schedule: "23 4 * * *" })],
+      // Deletes expired sessions and verification tokens (src/server.ts). cf
+      // refuses to deploy a preview that has triggers.
+      triggers: isPreview ? [] : [triggers.scheduled({ schedule: "23 4 * * *" })],
       env: {
-        AUTH_URL: bindings.text(LOCAL_URLS[mode] ?? SITE_URL),
+        AUTH_URL: bindings.text(
+          LOCAL_URLS[mode] ?? (isPreview ? previewValue("PREVIEW_URL") : SITE_URL),
+        ),
         AUTH_LOCAL_PREVIEW: mode === "local-preview" && bindings.text("true"),
         // Signs sessions: `openssl rand -base64 32 | cf workers secrets update
         // AUTH_SECRET --worker awbrn-web --type secret_text`. A production build
@@ -93,15 +106,15 @@ export default defineConfig(({ mode = "production" }) => {
         ASSETS: bindings.assets(),
         // A deploy finds or creates both by name. Migrating the deployed database
         // takes its id: `cf d1 list`, then `cf d1 migrations apply <id> --dir
-        // drizzle/global`.
-        DB: bindings.d1({ name: "awbrn-db", id: LOCAL_URLS[mode] && LOCAL_DB_ID }),
-        CONTENT: bindings.r2({ name: "awbrn-content" }),
-
-        MATCHES: bindings.durableObject({ worker, exportName: "MatchDurableObject" }),
-        AWBW_GATEWAY: bindings.durableObject({ worker, exportName: "AwbwGatewayDurableObject" }),
-        MATCHMAKERS: bindings.durableObject({ worker, exportName: "MatchmakerDurableObject" }),
-        PLAYERS: bindings.durableObject({ worker, exportName: "PlayerDurableObject" }),
-        RATINGS: bindings.durableObject({ worker, exportName: "RatingsDurableObject" }),
+        // drizzle/global`. A preview deploy creates neither, and drops a database
+        // binding with no id. Previews can share a bucket: its keys are content
+        // hashes and random match ids.
+        DB: bindings.d1(
+          isPreview
+            ? { id: previewValue("PREVIEW_DB_ID") }
+            : { name: "awbrn-db", id: LOCAL_URLS[mode] && LOCAL_DB_ID },
+        ),
+        CONTENT: bindings.r2({ name: isPreview ? "awbrn-content-preview" : "awbrn-content" }),
 
         CREATE_MATCH_RATE_LIMITER: rateLimit("73184201", 5, 60),
         IMPORT_MAP_RATE_LIMITER: rateLimit("73184202", 2, 60),

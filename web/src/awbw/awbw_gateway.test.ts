@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
@@ -11,7 +11,7 @@ import {
   QUEUE_DEADLINE_MS,
 } from "./awbw_gateway.ts";
 
-startDurableObjectBeforeTests(env.AWBW_GATEWAY);
+startDurableObjectBeforeTests(exports.AwbwGatewayDurableObject);
 
 /** A fetch to AWBW that has not answered yet. */
 interface HeldFetch {
@@ -66,7 +66,7 @@ function ask(
 
 /** Run a test in a gateway of its own. */
 function inGateway(test: (gateway: AwbwGatewayDurableObject) => Promise<void>): Promise<void> {
-  const stub = env.AWBW_GATEWAY.getByName(crypto.randomUUID());
+  const stub = exports.AwbwGatewayDurableObject.getByName(crypto.randomUUID());
   return runInDurableObject(stub, (instance: AwbwGatewayDurableObject) => test(instance));
 }
 
@@ -307,7 +307,7 @@ describe("AWBW gateway, through its stub", () => {
 
   it("never fetches a queued page once its callers' deadline has passed", async () => {
     const held = holdFetches();
-    const stub = env.AWBW_GATEWAY.getByName(crypto.randomUUID());
+    const stub = exports.AwbwGatewayDurableObject.getByName(crypto.randomUUID());
     const running = [askStub(stub, "map/1", "ip:x"), askStub(stub, "map/2", "ip:y")];
     await until(() => held.length === 2);
 
@@ -333,7 +333,7 @@ describe("AWBW gateway, through its stub", () => {
 
   it("keeps a queued page for a later caller of the same page", async () => {
     const held = holdFetches();
-    const stub = env.AWBW_GATEWAY.getByName(crypto.randomUUID());
+    const stub = exports.AwbwGatewayDurableObject.getByName(crypto.randomUUID());
     const running = [askStub(stub, "map/1", "ip:x"), askStub(stub, "map/2", "ip:y")];
     await until(() => held.length === 2);
 
