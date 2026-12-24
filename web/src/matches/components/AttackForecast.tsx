@@ -425,7 +425,7 @@ const styles = stylex.create({
     flexGrow: 1,
     flexShrink: 0,
     flexBasis: { default: "calc((100% - 12px) / 3)", [SIDE]: "auto" },
-    minInlineSize: 0,
+    minInlineSize: { default: "max-content", [SIDE]: 0 },
   },
   // The fourth shows its edge, so the row reads as one that goes on.
   cardItemMany: {

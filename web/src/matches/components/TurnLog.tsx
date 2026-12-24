@@ -5,6 +5,7 @@ import { focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { FactionCrest } from "#/components/FactionCrest.tsx";
+import { FactionLogo } from "#/components/FactionLogo.tsx";
 import { unitSpriteSize, unitSpriteStyle } from "#/components/game_sprites.ts";
 import { callName, ownerNames, type MatchArmy } from "#/matches/match_armies.ts";
 import { flankSize } from "#/matches/components/flank.stylex.ts";
@@ -68,7 +69,9 @@ export function TurnLog({
   return (
     <section aria-label={title} {...stylex.props(styles.log)}>
       {army && !isHeaded(armies, lines) && army.entry.playerId !== sideSlot ? (
-        <h2 {...stylex.props(styles.title)}>{callName(army, armies)}</h2>
+        <h2 {...stylex.props(styles.title)}>
+          <ArmyName armies={armies} army={army} />
+        </h2>
       ) : null}
       <LogList
         armies={armies}
@@ -280,12 +283,24 @@ function LogList({
         if (!hasHeads || runs[at - 1]?.[0]!.actingSlot === line.actingSlot) return row;
         return (
           <Fragment key={line.index}>
-            <li {...stylex.props(styles.title, styles.head)}>{armyName}</li>
+            <li {...stylex.props(styles.title, styles.head)}>
+              {army ? <ArmyName armies={armies} army={army} /> : null}
+            </li>
             {row}
           </Fragment>
         );
       })}
     </ol>
+  );
+}
+
+/** The army a stretch of the log is about. Its crest tells apart two CPUs of one name. */
+function ArmyName({ armies, army }: { armies: readonly MatchArmy[]; army: MatchArmy }) {
+  return (
+    <>
+      <FactionLogo factionCode={army.entry.displayFactionCode} isLabelHidden size={16} />
+      <span {...stylex.props(styles.verb)}>{callName(army, armies)}</span>
+    </>
   );
 }
 
@@ -401,16 +416,16 @@ const styles = stylex.create({
     marginBlockStart: "auto",
   },
   title: {
+    display: "flex",
+    alignItems: "center",
     flexShrink: 0,
+    gap: "9px",
     margin: 0,
-    overflow: "hidden",
     fontSize: { default: "13px", [flankSize.wide]: "16px" },
     fontStretch: "100%",
     fontWeight: 800,
     letterSpacing: 0,
     lineHeight: 1.2,
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
   },
   head: {
     paddingBlock: spacingVars["--spacing-1"],
@@ -418,6 +433,7 @@ const styles = stylex.create({
   },
   list: {
     display: "grid",
+    gridAutoRows: "max-content",
     alignContent: "start",
     minBlockSize: 0,
     margin: 0,
