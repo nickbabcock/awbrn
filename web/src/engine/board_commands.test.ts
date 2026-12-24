@@ -101,6 +101,14 @@ describe("the board's commands", () => {
     },
   );
 
+  it("name a tile to the engine by its column, then its row", () => {
+    const { app, commands } = board();
+    void commands.nameTarget({ x: 1, y: 2 }, false);
+    void commands.centerOn({ x: 1, y: 2 });
+    expect(app.name_target).toHaveBeenCalledExactlyOnceWith(1, 2, false);
+    expect(app.center_on).toHaveBeenCalledExactlyOnceWith(1, 2);
+  });
+
   it("says a dismissal closed the orders", async () => {
     const { ack, commands } = board();
     const closed = commands.dismissUnitAction("back");

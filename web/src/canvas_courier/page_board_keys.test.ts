@@ -10,17 +10,29 @@ const press = (key: string, held: Partial<KeyboardEvent> = {}) => ({
   defaultPrevented: false,
   ...held,
 });
-const plain = { closest: () => null };
-const field = { closest: () => ({}) as Element };
+/** An element inside what `selector` finds, or inside nothing the board minds. */
+const within = (selector?: string) => ({
+  closest: (list: string) =>
+    list.split(", ").some((each) => each === selector) ? ({} as Element) : null,
+});
+const plain = within();
 
 describe("isBoardPress", () => {
   it("plays every key of the board's while nothing has the focus", () => {
     for (const key of ["e", "Q", "ArrowUp", "Enter", " ", "w", "="]) {
       expect(isBoardPress(press(key), plain, true), key).toBe(true);
     }
-    expect(isBoardPress(press("Enter", { ctrlKey: true }), plain, true)).toBe(true);
+    for (const held of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(isBoardPress(press("Enter", held), plain, true)).toBe(true);
+    }
     // The page's own: Tab walks it, Ctrl+A selects it, P and ? are its keys.
-    for (const own of [press("Tab"), press("a", { ctrlKey: true }), press("p"), press("?")]) {
+    for (const own of [
+      press("Tab"),
+      press("a", { ctrlKey: true }),
+      press("e", { altKey: true }),
+      press("p"),
+      press("?"),
+    ]) {
       expect(isBoardPress(own, plain, true), own.key).toBe(false);
     }
   });
@@ -33,9 +45,21 @@ describe("isBoardPress", () => {
     }
   });
 
-  it("takes nothing from a field or a dialog, or a press already answered", () => {
-    expect(isBoardPress(press("e"), field, false)).toBe(false);
-    expect(isBoardPress(press("Enter", { ctrlKey: true }), field, false)).toBe(false);
+  it.each([
+    "input",
+    "textarea",
+    "select",
+    "dialog",
+    '[role="dialog"]',
+    '[role="alertdialog"]',
+    '[role="menu"]',
+    '[role="listbox"]',
+  ])("takes nothing from inside %s", (selector) => {
+    expect(isBoardPress(press("e"), within(selector), false)).toBe(false);
+    expect(isBoardPress(press("Enter", { ctrlKey: true }), within(selector), false)).toBe(false);
+  });
+
+  it("takes no press already answered", () => {
     expect(isBoardPress(press("e", { defaultPrevented: true }), plain, true)).toBe(false);
   });
 });

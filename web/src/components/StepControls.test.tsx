@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FlankReviewKeys,
   PhoneReviewBar,
@@ -7,8 +7,21 @@ import {
   type LiveReviewModel,
   type ReviewModel,
 } from "#/components/StepControls.tsx";
+import type { ButtonProps } from "#/ui/Button.tsx";
 import { REVIEW_BAR } from "#/matches/components/dock_settle.ts";
 import { attr, button, buttons, landmark } from "../../test/markup.ts";
+
+/** What each key drawn does when pressed, by its name. */
+const presses = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("#/ui/Button.tsx", async (importOriginal) => {
+  const { Button } = await importOriginal<typeof import("#/ui/Button.tsx")>();
+  return {
+    Button: (props: ButtonProps) => {
+      presses.set(props.label, props.onClick as () => void);
+      return <Button {...props} />;
+    },
+  };
+});
 
 const ignore = () => {};
 
@@ -70,6 +83,14 @@ describe("the keys on the far army's side", () => {
     expect(read).toContain('type="range"');
     expect(attr(/<input\b[^>]*>/.exec(read)![0], "aria-valuetext")).toBe("2 of 5");
   });
+});
+
+it("steps by an action or a turn, back or on, as each key says", () => {
+  const [onStep, onTurnStep] = [vi.fn(), vi.fn()];
+  foot(model(2, { onStep, onTurnStep }));
+  for (const name of STEP_KEYS.slice(1)) presses.get(name)!();
+  expect(onStep.mock.calls).toEqual([[-1], [1]]);
+  expect(onTurnStep.mock.calls).toEqual([[-1], [1]]);
 });
 
 describe("the desktop exit", () => {

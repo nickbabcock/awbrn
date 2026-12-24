@@ -14,7 +14,7 @@ const slots = (result: ReturnType<typeof facing>) => [
 
 describe("facing", () => {
   it("faces the enemy who moves next, or the one moving now", () => {
-    const seats = table(4);
+    const seats = table(4).reverse();
     expect(slots(facing({ activeSlot: 2, ownSlots: [2], seats }))).toEqual([2, 3, [0, 1]]);
     expect(slots(facing({ activeSlot: 1, ownSlots: [2], seats }))).toEqual([2, 1, [3, 0]]);
   });
