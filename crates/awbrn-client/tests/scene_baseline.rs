@@ -52,7 +52,7 @@ use awbrn_client::visuals::units::{HealthDigit, StatusCorner};
 use awbrn_client::{self as ev, EventSink};
 use awbrn_client::{
     AwbrnPlugin, BoardRequest, EditorCommand, EditorCommandQueue, LiveMatch, LiveMatchPlayer,
-    MapAssetPathResolver, MovePlannerToLoad, PlannerAfterStrikes, RequestedBoard,
+    MapAssetPathResolver, MovePlannerToLoad, PlannerAfterStrikes, PlannerEdit, RequestedBoard,
 };
 use awbrn_map::editor::{Brush, ResizeAnchor, Symmetry};
 use awbrn_map::{AwbrnMapDocument, AwbrnMapMetadata, AwbwMap, AwbwMapData, Pos, Tile};
@@ -1535,6 +1535,35 @@ fn planner_dead_end() {
         .filter(|line| line.starts_with("ProposedPathArrow") || line.starts_with("RefusalMark"))
         .collect();
     insta::assert_snapshot!(route_and_badges.join("\n"));
+}
+
+/// Undo, redo and reset show another moment of the turn, so a unit in hand
+/// goes with the moment left, its reach and its route with it.
+#[test]
+fn a_step_through_the_planner_history_lets_go_of_the_unit_in_hand() {
+    let mut app = planner_app(PlayerFaction::OrangeStar, false, |_| {});
+    app.world_mut().write_message(PlannerEdit::SetHp {
+        unit: awvm::semantic::UnitId::new(199054634),
+        hp: 5,
+    });
+    let marks = |app: &mut App| {
+        render_scene(app)
+            .lines()
+            .filter(|line| {
+                line.starts_with("ProposedPathArrow") || line.starts_with("MoveRangeHighlight")
+            })
+            .count()
+    };
+    for edit in [PlannerEdit::Undo, PlannerEdit::Redo, PlannerEdit::Reset] {
+        frames(&mut app, 2);
+        tap(&mut app, Pos::new(12, 10));
+        hover(&mut app, Some(Pos::new(12, 11)));
+        assert!(marks(&mut app) > 0);
+
+        app.world_mut().write_message(edit.clone());
+        frames(&mut app, 2);
+        assert_eq!(marks(&mut app), 0, "{edit:?}");
+    }
 }
 
 /// A T-Copter moved, and its damaged Mech aimed at a landing tile.
