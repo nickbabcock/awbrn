@@ -269,7 +269,7 @@ export const coAbilities: Readonly<Record<string, CoAbilities>> = {
     superPower: {
       name: "Victory March",
       stars: 8,
-      effect: "Infantry and mechs gain +2 movement and +40% attack.",
+      effect: "Infantry and mechs gain +2 movement and +40% attack, and capture in one turn.",
     },
   },
   sasha: {
