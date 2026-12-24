@@ -78,6 +78,7 @@ export function ProfileRename({ name, onDone }: { name: string; onDone: () => vo
 const styles = stylex.create({
   // The field and its keys are drawn for ink, not for an army's color.
   row: {
+    inlineSize: "460px",
     maxInlineSize: "100%",
     padding: "12px",
     backgroundColor: awbrnVars.ink900,
