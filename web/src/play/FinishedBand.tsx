@@ -16,13 +16,18 @@ import {
 import type { MatchHistoryEntry } from "#/matches/schemas.ts";
 import { armyWords } from "#/play/FrontLine.tsx";
 import { HIDDEN_ARMY, seatArmy } from "#/play/useTable.ts";
+import { PlayerLink } from "#/players/components/PlayerLink.tsx";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { factionColorVar } from "#/ui/faction_colors.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import { LocalDay } from "#/ui/LocalDay.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
+import { rowLinkStyles } from "#/ui/rowLink.ts";
 
-/** A finished match as a band of the enemy's ground, all of it the way to its replay. */
+/**
+ * A finished match as a band of the enemy's ground. All of it is the way to
+ * its replay, but for the opponents' names, which lead to their profiles.
+ */
 export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
   const own = entry.seats.filter((seat) => entry.playerSlotIndexes.includes(seat.slotIndex));
   const enemies = opposingSeats(entry.seats, entry.playerSlotIndexes);
@@ -40,26 +45,45 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
   // A winner's own record says nothing of how the other army went.
   const reason = own[0]?.reason ?? (enemies.length === 1 ? enemies[0]!.reason : null);
   const rating = isHotseat ? null : ratingMove(own[0]);
+  const named = enemies.length > 0 ? enemies : own;
+  const isCrowd = named.length > 1;
   return (
-    <Link
-      params={{ matchId: entry.matchId }}
-      to="/matches/$matchId"
-      {...stylex.props(
+    <HStack
+      xstyle={[
+        rowLinkStyles.row,
         styles.band,
         styles.ground(code ? factionColorVar(code, "wash") : awbrnVars.ink800),
-      )}
+      ]}
     >
       <MapStrip entry={entry} />
       <VStack gap={0} xstyle={styles.words}>
         <Heading level={3} xstyle={[styles.result, !isWin && styles.notWon]}>
-          {label}
+          <Link
+            aria-label={`${label} against ${named.map((seat) => seat.userName).join(", ")}, ${entry.mapName}`}
+            params={{ matchId: entry.matchId }}
+            to="/matches/$matchId"
+            {...stylex.props(rowLinkStyles.stretch, styles.replay)}
+          >
+            {label}
+          </Link>
         </Heading>
-        <b {...stylex.props(styles.line)}>
-          {"against "}
-          {(enemies.length > 0 ? enemies : own).map((seat) => seat.userName).join(", ")}
+        <b {...stylex.props(styles.against, isCrowd && styles.crowd)}>
+          against
+          {named.map((seat, index) => (
+            <span key={seat.slotIndex} {...stylex.props(styles.opponent)}>
+              {seat.userId && enemies.length > 0 ? (
+                <PlayerLink reach={isCrowd ? "line" : "target"} userId={seat.userId}>
+                  <span {...stylex.props(styles.name)}>{seat.userName}</span>
+                </PlayerLink>
+              ) : (
+                <span {...stylex.props(styles.name)}>{seat.userName}</span>
+              )}
+              {index < named.length - 1 ? "," : null}
+            </span>
+          ))}
           <VisuallyHidden>{armyWords(enemy)}</VisuallyHidden>
         </b>
-        <span {...stylex.props(styles.line, styles.quiet)}>
+        <span {...stylex.props(styles.quiet)}>
           {reason ? `${formatSeatResultReason(null, reason)}, ` : null}
           {entry.mapName}, <LocalDay at={entry.completedAt} />
         </span>
@@ -81,7 +105,7 @@ export function FinishedBand({ entry }: { entry: MatchHistoryEntry }) {
         />
         <CoArt coKey={enemy.coKey} facing="left" x="58%" y={6} />
       </Stack>
-    </Link>
+    </HStack>
   );
 }
 
@@ -129,22 +153,18 @@ export const bandList = stylex.create({
 });
 
 const styles = stylex.create({
+  // Its pictures lie at its back (z -1), under its focus ring and the replay link.
   band: {
-    position: "relative",
-    display: "flex",
+    isolation: "isolate",
     alignItems: "stretch",
-    blockSize: { default: "112px", [PHONE]: "104px" },
+    minBlockSize: { default: "112px", [PHONE]: "104px" },
     overflow: "hidden",
     color: awbrnVars.textOnInkStrong,
-    textDecoration: "none",
-    outlineColor: awbrnVars.mark,
-    outlineOffset: "-4px",
-    outlineStyle: { default: "none", ":focus-visible": "solid" },
-    outlineWidth: "3px",
   },
   ground: (color: string) => ({ backgroundColor: color }),
   map: {
     position: "relative",
+    zIndex: -1,
     flexShrink: 0,
     inlineSize: { default: "240px", [PHONE]: "76px" },
     overflow: "hidden",
@@ -164,6 +184,7 @@ const styles = stylex.create({
     justifyContent: "center",
     gap: "4px",
     minInlineSize: 0,
+    paddingBlock: "8px",
     paddingInline: { default: "20px", [PHONE]: "12px" },
   },
   result: {
@@ -177,14 +198,35 @@ const styles = stylex.create({
   notWon: {
     color: awbrnVars.textOnInk,
   },
-  line: {
-    overflow: "hidden",
+  replay: {
+    color: "inherit",
+    textDecoration: "none",
+  },
+  against: {
+    display: "flex",
+    columnGap: "4px",
     fontSize: awbrnVars.text15,
     lineHeight: 1.25,
+  },
+  // Several names wrap, each line tall enough to press one of them.
+  crowd: {
+    flexWrap: "wrap",
+    lineHeight: "32px",
+  },
+  opponent: {
+    display: "flex",
+    minInlineSize: 0,
+  },
+  name: {
+    display: "block",
+    overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
   quiet: {
+    overflow: "hidden",
+    lineHeight: 1.25,
+    textOverflow: "ellipsis",
     color: awbrnVars.textOnInk,
     fontSize: awbrnVars.text14,
     fontWeight: 550,
@@ -208,6 +250,7 @@ const styles = stylex.create({
   // The army's ground, taken in steps of a tile.
   stand: {
     position: "relative",
+    zIndex: -1,
     flexShrink: 0,
     inlineSize: { default: "160px", [PHONE]: "96px" },
   },
