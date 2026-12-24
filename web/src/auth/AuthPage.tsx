@@ -15,6 +15,7 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { authKeys } from "./auth.keys";
 import { forgetViewerQueries } from "./forget_viewer.ts";
 import { authClient } from "./client";
+import { DISPLAY_NAME_HINT } from "./display_name.ts";
 import { authSignInSchema, authSignUpSchema } from "./schemas";
 
 type Mode = "sign-in" | "register";
@@ -110,7 +111,8 @@ export function AuthPage({
             ) : null}
             {isRegister ? (
               <TextInput
-                autoComplete="name"
+                autoComplete="nickname"
+                description={DISPLAY_NAME_HINT}
                 enterKeyHint="next"
                 htmlName="name"
                 id="name"
@@ -196,7 +198,12 @@ async function submitAuthRequest(
 ) {
   if (isRegister) {
     const parsed = authSignUpSchema.safeParse(payload);
-    if (!parsed.success) throw new Error(fieldProblem(parsed.error.issues[0]?.path[0], payload));
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      // A name that is there but breaks a rule says which rule.
+      if (issue?.path[0] === "name" && payload.name.trim()) throw new Error(issue.message);
+      throw new Error(fieldProblem(issue?.path[0], payload));
+    }
     return authClient.signUp.email(parsed.data);
   }
 

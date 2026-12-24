@@ -27,6 +27,7 @@ beforeAll(async () => {
     await db.insert(user).values({
       id: actor.userId,
       name: actor.userId,
+      nameKey: actor.userId,
       email: `${actor.userId}@example.com`,
       emailVerified: true,
       role: actor.role,

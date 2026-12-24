@@ -29,7 +29,7 @@ async function seed(revisions: number): Promise<void> {
 
   const user = (id: string) =>
     env.DB.prepare(
-      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
+      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, nameKey) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?1)",
     ).bind(id, id, `${id}@example.com`, AT, AT);
   const seek = (id: string) =>
     env.DB.prepare(
@@ -149,8 +149,8 @@ async function seedFullSeekers(count: number): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(
       numbered(`
-        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-        SELECT printf('full-%03d', i), printf('full-%03d', i), printf('full-%03d@example.com', i), 1, ?1, ?1
+        INSERT INTO user (id, name, nameKey, email, emailVerified, createdAt, updatedAt)
+        SELECT printf('full-%03d', i), printf('full-%03d', i), printf('full-%03d', i), printf('full-%03d@example.com', i), 1, ?1, ?1
         FROM n
       `),
     ).bind(AT),
@@ -244,8 +244,8 @@ function offerPairing(deadlineAt: number): D1PreparedStatement[] {
 async function addSeeker(id: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?)",
-    ).bind(id, id, `${id}@example.com`, AT, AT),
+      "INSERT INTO user (id, name, nameKey, email, emailVerified, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, ?, ?)",
+    ).bind(id, id, id, `${id}@example.com`, AT, AT),
     env.DB.prepare(
       "INSERT INTO seeks (userId, pool, generation, maxActiveMatches, createdAt) VALUES (?, 'async', ?, 3, ?)",
     ).bind(id, `${id}-g`, AT),

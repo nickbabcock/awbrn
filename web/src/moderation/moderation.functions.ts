@@ -11,6 +11,7 @@ import {
   listModerationActions,
   logModeration,
   readPlayerForModeration,
+  renameUser,
   requireMayGrant,
   requireOutranks,
 } from "./moderation.server.ts";
@@ -163,3 +164,13 @@ export const unbanUserFn = createServerFn({ method: "POST" })
     });
     return { banned: false };
   });
+
+/** A name that cannot be used comes back as a value, for the sheet to show. */
+export const renameUserFn = createServerFn({ method: "POST" })
+  .middleware([requirePermission({ user: ["rename"] })])
+  .validator(
+    refusingReasons(
+      z.object({ userId: z.string().min(1), name: z.string(), reason: moderationReasonSchema }),
+    ),
+  )
+  .handler(({ data, context }) => renameUser({ actor: context.actor, ...data }));

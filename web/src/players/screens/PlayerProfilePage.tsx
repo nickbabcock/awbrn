@@ -3,7 +3,7 @@ import { Stack, VStack } from "@astryxdesign/core/Stack";
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
 import * as stylex from "@stylexjs/stylex";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
-import { useId, useMemo } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CoArt } from "#/components/CoArt.tsx";
 import { OPEN_RANKED_POOLS } from "#/matchmaking/ranked_display.ts";
 import { fitHeadline } from "#/play/front_shape.ts";
@@ -18,6 +18,8 @@ import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetHead } from "#/ui/Sheet.tsx";
 import { layoutBunting } from "../bunting.ts";
 import { Bunting } from "../components/Bunting.tsx";
+import { ProfileRename } from "../components/ProfileRename.tsx";
+import { Button } from "#/ui/Button.tsx";
 import { ProfileCos } from "../components/ProfileCos.tsx";
 import { ProfileHistory } from "../components/ProfileHistory.tsx";
 import { ProfileOngoing } from "../components/ProfileOngoing.tsx";
@@ -52,7 +54,7 @@ export function PlayerProfilePage({ userId }: { userId: string }) {
 
   return (
     <VStack gap={0}>
-      <ProfileHead profile={profile} />
+      <ProfileHead key={userId} profile={profile} />
       {profile.ongoing.length > 0 ? <ProfileOngoing matches={profile.ongoing} /> : null}
       <Page>
         {ranked}
@@ -67,6 +69,16 @@ function ProfileHead({ profile }: { profile: PlayerProfile }) {
   const lead = profile.cos[0];
   const army = lead ? seatArmy(lead) : HIDDEN_ARMY;
   const code = army.factionCode;
+  const [isRenaming, setIsRenaming] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const wasRenaming = useRef(false);
+
+  // The editor takes its focus with it when it closes, so the name gets it.
+  useEffect(() => {
+    if (wasRenaming.current && !isRenaming) headingRef.current?.focus();
+    wasRenaming.current = isRenaming;
+  }, [isRenaming]);
+
   return (
     <header
       {...stylex.props(
@@ -81,20 +93,37 @@ function ProfileHead({ profile }: { profile: PlayerProfile }) {
         <CoArt coKey={army.coKey} facing="left" x="0px" y={36} />
       </Stack>
       <VStack gap={2} xstyle={styles.words}>
-        {/* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */}
-        <Heading
-          level={1}
-          tabIndex={-1}
-          xstyle={[
-            styles.name,
-            styles.nameSize(fitHeadline(profile.name, 760, 88), fitHeadline(profile.name, 350, 50)),
-          ]}
-        >
-          {profile.name}
-        </Heading>
+        {isRenaming ? (
+          <ProfileRename name={profile.name} onDone={() => setIsRenaming(false)} />
+        ) : (
+          /* Focus lands here after a route change (`#/ui/arrivalFocus.ts`). */
+          <Heading
+            level={1}
+            ref={headingRef}
+            tabIndex={-1}
+            xstyle={[
+              styles.name,
+              styles.nameSize(
+                fitHeadline(profile.name, 760, 88),
+                fitHeadline(profile.name, 350, 50),
+              ),
+            ]}
+          >
+            {profile.name}
+          </Heading>
+        )}
         <span {...stylex.props(styles.joined)}>
           Joined <LocalDay at={profile.joinedAt} />
         </span>
+        {profile.isViewer && !isRenaming ? (
+          <Button
+            label="Rename"
+            onClick={() => setIsRenaming(true)}
+            size="sm"
+            variant="secondary"
+            xstyle={styles.rename}
+          />
+        ) : null}
         {profile.cos.length > 0 ? <ProfileCos cos={profile.cos} /> : null}
       </VStack>
     </header>
@@ -171,6 +200,8 @@ const styles = stylex.create({
       [pageLayout.belowRailMedia]: `${small}px`,
     },
   }),
+  // On the army's color, so it takes the ink of the name.
+  rename: { borderColor: "currentColor", color: "inherit" },
   joined: {
     fontSize: awbrnVars.text15,
     fontWeight: 700,

@@ -47,6 +47,8 @@ import { getMatchStub } from "./match_service";
 import { banDraft, canonicalBans, leavesACo, ownBans, seatBans, seatListsFor } from "./co_bans";
 import { moveSeat, teamsProblem } from "./teams";
 import { labTiles } from "./unit_rules";
+import { getMatchmakerStub } from "#/matchmaking/matchmaker_service.ts";
+import { logFailure } from "#/server_log.ts";
 import { mapUndefeatableFactionCodes } from "#/server_wasm.ts";
 import { drizzle } from "drizzle-orm/d1";
 import {
@@ -469,7 +471,7 @@ function isArmyTaken(error: unknown): boolean {
  */
 export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ voidedAt: string }>> {
   const row = await db
-    .select({ id: matches.id, startedAt: matches.startedAt })
+    .select({ startedAt: matches.startedAt, phase: matches.phase, pool: matches.pool })
     .from(matches)
     .where(eq(matches.id, input.matchId))
     .get();
@@ -489,6 +491,13 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
     return err("matchAlreadyVoided", "this match is already voided", 409);
   }
 
+  // Stop the match before writing the void. In the other order, a match that
+  // failed to stop would play on, and could not be voided again.
+  const isLive = row.phase === ACTIVE_MATCH_PHASE;
+  if (isLive) {
+    await getMatchStub(input.matchId).stopVoided();
+  }
+
   const now = new Date();
   try {
     await db.batch([
@@ -497,6 +506,16 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
         publicReason: input.publicReason,
         voidedAt: now,
       }),
+      db
+        .update(matches)
+        .set({
+          phase: "completed",
+          completedAt: now,
+          updatedAt: now,
+          activeSlotIndex: null,
+          turnDeadlineAt: null,
+        })
+        .where(and(eq(matches.id, input.matchId), eq(matches.phase, ACTIVE_MATCH_PHASE))),
       db.insert(moderationActions).values(
         moderationEntry({
           actor: input.actor,
@@ -514,6 +533,16 @@ export async function voidMatch(input: VoidMatchInput): Promise<MatchResult<{ vo
       return err("matchAlreadyVoided", "this match is already voided", 409);
     }
     throw error;
+  }
+
+  // Its players' ranked places are free, and a stopped match never wakes the
+  // matchmaker itself.
+  if (isLive && row.pool !== null) {
+    await getMatchmakerStub(env.MATCHMAKERS, row.pool)
+      .kick(row.pool)
+      .catch((error: unknown) => {
+        logFailure("matchmaking.wake_failed", { matchId: input.matchId }, error);
+      });
   }
 
   return ok({ voidedAt: now.toISOString() });

@@ -6,17 +6,19 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { actorFromRole } from "#/auth/actor.ts";
-import { requireMayGrant, requireOutranks } from "./moderation.server.ts";
+import { renameSelf } from "#/auth/display_name.server.ts";
+import { displayNameKey } from "#/auth/display_name.ts";
+import { renameUser, requireMayGrant, requireOutranks } from "./moderation.server.ts";
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 
-async function insertUser(role: string | null): Promise<string> {
+async function insertUser(role: string | null, name?: string): Promise<string> {
   const id = crypto.randomUUID();
   const now = seconds(new Date());
   await env.DB.prepare(
-    "INSERT INTO user (id, name, email, emailVerified, role, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)",
+    "INSERT INTO user (id, name, email, emailVerified, role, createdAt, updatedAt, nameKey) VALUES (?, ?, ?, 1, ?, ?, ?, ?)",
   )
-    .bind(id, "Player", `${id}@example.com`, role, now, now)
+    .bind(id, name ?? "Player", `${id}@example.com`, role, now, now, displayNameKey(name ?? id))
     .run();
   return id;
 }
@@ -79,5 +81,67 @@ describe("requireMayGrant", () => {
     expect(refusedWith("admin", "admin")).toBe("allowed");
     expect(refusedWith("admin", "moderator")).toBe("allowed");
     expect(refusedWith("moderator", "admin")).toBe(403);
+  });
+});
+
+/** The renames logged for a player, oldest first. */
+async function renames(playerId: string): Promise<{ from: string; to: string }[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT details FROM moderation_actions WHERE subjectId = ? AND action = 'user.rename' ORDER BY rowid",
+  )
+    .bind(playerId)
+    .all<{ details: string }>();
+  return results.map((row) => JSON.parse(row.details));
+}
+
+describe("renameUser", () => {
+  const rename = async (userId: string, name: string) =>
+    renameUser({
+      actor: actorFromRole(await insertUser("moderator"), "moderator"),
+      userId,
+      name,
+      reason: "Offensive name",
+    });
+
+  it("renames, records the old name, and has the player wait to rename themselves", async () => {
+    const playerId = await insertUser("user", "Rude Name");
+
+    expect(await rename(playerId, "Player 1")).toEqual({ ok: true, name: "Player 1" });
+
+    const player = await env.DB.prepare("SELECT name, nameKey FROM user WHERE id = ?")
+      .bind(playerId)
+      .first();
+    expect(player).toEqual({ name: "Player 1", nameKey: "P1AYER1" });
+    expect(await renames(playerId)).toEqual([{ from: "Rude Name", to: "Player 1" }]);
+    expect(await renameSelf(playerId, "Rude Name")).toMatchObject({
+      error: { message: "A name can change once every 30 days" },
+    });
+  });
+
+  it("refuses a name that is held, by them or by another, and logs nothing", async () => {
+    await insertUser("user", "Held Name");
+    const playerId = await insertUser("user", "Other Name");
+
+    expect(await rename(playerId, "held.name")).toMatchObject({
+      error: { message: "That name is taken, or too close to one that is" },
+    });
+    expect(await rename(playerId, "Other Name")).toMatchObject({
+      error: { message: "They already have that name" },
+    });
+    expect(await renames(playerId)).toEqual([]);
+  });
+
+  it("keeps a moderator off other staff", async () => {
+    await expect(rename(await insertUser("moderator"), "Not Allowed")).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
+  it("logs the name each of two renames sent at once replaced", async () => {
+    const playerId = await insertUser("user", "Raced Name");
+    await Promise.all(["Raced Second", "Raced Third"].map((name) => rename(playerId, name)));
+    const [first, second] = await renames(playerId);
+    expect(first?.from).toBe("Raced Name");
+    expect(second?.from).toBe(first?.to);
   });
 });

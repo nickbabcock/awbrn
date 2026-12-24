@@ -147,6 +147,7 @@ describe("saving map drafts", () => {
       await db.insert(user).values({
         id: userId,
         name: "Map maker",
+        nameKey: userId,
         email: `${userId}@example.com`,
         emailVerified: true,
         updatedAt: new Date(),
@@ -276,6 +277,7 @@ describe("saving map drafts", () => {
       await db.insert(user).values({
         id: userId,
         name: "Map maker",
+        nameKey: userId,
         email: `${userId}@example.com`,
         emailVerified: true,
         updatedAt: new Date(),
@@ -359,6 +361,7 @@ describe("a map credited to a name past any limit", () => {
       await db.insert(user).values({
         id: userId,
         name: LONG,
+        nameKey: userId,
         email: `${userId}@example.com`,
         emailVerified: true,
         updatedAt: new Date(),
@@ -387,6 +390,7 @@ describe("map quotas", () => {
     await db.insert(user).values({
       id: userId,
       name: "Map maker",
+      nameKey: userId,
       email: `${userId}@example.com`,
       emailVerified: true,
       updatedAt: new Date(),

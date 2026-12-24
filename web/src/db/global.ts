@@ -36,6 +36,10 @@ const sqlLiterals = (values: readonly string[]) => sql.raw(values.map((v) => `'$
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  /** `displayNameKey(name)`, so two names that read the same cannot both be held. */
+  nameKey: text("nameKey").notNull().unique(),
+  /** When the name last changed, by the player or by staff. */
+  nameChangedAt: integer("nameChangedAt", { mode: "timestamp" }),
   email: text("email").notNull().unique(),
   emailVerified: integer("emailVerified", { mode: "boolean" }).notNull(),
   image: text("image"),

@@ -16,9 +16,14 @@ const guest = { id: "leave-guest", name: "Leave Guest" };
 beforeAll(async () => {
   const now = new Date();
   for (const { id, name } of [host, guest]) {
-    await db
-      .insert(user)
-      .values({ id, name, email: `${id}@example.com`, emailVerified: true, updatedAt: now });
+    await db.insert(user).values({
+      id,
+      name,
+      nameKey: id,
+      email: `${id}@example.com`,
+      emailVerified: true,
+      updatedAt: now,
+    });
   }
   await db.insert(maps).values({
     id: MAP_ID,
@@ -193,6 +198,7 @@ it("still greets a player whose only lobby was closed as new", async () => {
   const newcomer = { id: "leave-newcomer", name: "Newcomer" };
   await db.insert(user).values({
     ...newcomer,
+    nameKey: newcomer.id,
     email: "leave-newcomer@example.com",
     emailVerified: true,
     updatedAt: new Date(),

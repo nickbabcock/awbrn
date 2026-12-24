@@ -30,6 +30,14 @@ pub fn init_logging(config: LoggingConfig) {
     }
 }
 
+/// Without this hook the host sees a panic only as `RuntimeError: unreachable`.
+/// It avoids tracing because the subscriber may have panicked holding its lock.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        console_error(&format!("awbrn-server {info}"))
+    }));
+}
+
 /// Writes to the console, at the method that matches the level.
 struct ConsoleOutput;
 

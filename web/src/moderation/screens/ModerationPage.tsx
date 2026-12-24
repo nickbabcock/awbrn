@@ -22,13 +22,18 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { mayGrant, outranks, ROLE_NAMES, type RoleName } from "#/auth/access.ts";
 import type { Actor } from "#/auth/actor.ts";
+import {
+  DISPLAY_NAME_HINT,
+  displayNameProblem,
+  normalizeDisplayName,
+} from "#/auth/display_name.ts";
 import { useActor } from "#/auth/useActor.ts";
 import { MapVisibilityKey } from "#/maps/components/MapCurationPanel.tsx";
 import { describeWave, hasLeftovers, type BanOutcome } from "#/moderation/ban_wave.ts";
 import { BanKey } from "#/moderation/components/BanKey.tsx";
 import { CloseLobbyKey } from "#/moderation/components/CloseLobbyKey.tsx";
 import { ReasonedActKey } from "#/moderation/components/ReasonedActKey.tsx";
-import { setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
+import { renameUserFn, setUserRoleFn, unbanUserFn } from "#/moderation/moderation.functions.ts";
 import { moderationKeys } from "#/moderation/moderation.keys.ts";
 import {
   moderationLogPagesQueryOptions,
@@ -59,6 +64,7 @@ import { Page, PageHeader } from "#/ui/Page.tsx";
 import { pageLayout } from "#/ui/pageLayout.stylex.ts";
 import { Sheet, SheetBody, SheetFoot, SheetHead, SheetRow, SheetRows } from "#/ui/Sheet.tsx";
 import { YouChip } from "#/ui/YouChip.tsx";
+import { UserFacingError } from "#/user_facing_error.ts";
 
 /** How many acts the console's front page lists. */
 export const RECENT_LOG_LIMIT = 10;
@@ -522,6 +528,7 @@ function MatchPlayers({
 type Done =
   | { kind: "ban"; outcome: BanOutcome }
   | { kind: "unban" }
+  | { kind: "rename"; from: string }
   | { kind: "role"; role: RoleName };
 
 function PlayerPanel({ userId }: { userId: string }) {
@@ -632,6 +639,11 @@ function PlayerPanel({ userId }: { userId: string }) {
                   player={player}
                 />
               )}
+              <RenameKey
+                onDone={() => setDone({ kind: "rename", from: player.name })}
+                onReload={reload}
+                player={player}
+              />
               {mayChangeRole && actor ? (
                 <RoleKey
                   actor={actor}
@@ -691,6 +703,15 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
       />
     );
   }
+  if (done.kind === "rename") {
+    return (
+      <ProblemBanner
+        description={`Their name was ${done.from}. Both names are in the log with your reason.`}
+        status="success"
+        title={`Now ${player.name}`}
+      />
+    );
+  }
   return (
     <ProblemBanner
       description="The change is in the log with your reason."
@@ -704,7 +725,10 @@ function DoneBanner({ done, player }: { done: Done; player: ModerationPlayer }) 
 function RankGuard({ actor, player }: { actor: Actor | null; player: ModerationPlayer }) {
   const [title, description] =
     player.id === actor?.userId
-      ? ["This is your account", "Staff can't ban themselves or change their own role."]
+      ? [
+          "This is your account",
+          "Staff can't ban or rename themselves here, or change their own role.",
+        ]
       : topRole(player.role) === "admin"
         ? [
             "You can't act on this account",
@@ -712,7 +736,7 @@ function RankGuard({ actor, player }: { actor: Actor | null; player: ModerationP
           ]
         : [
             "You can't act on this account",
-            `${player.name} is a moderator, like you. Ask an admin to ban, unban or change their role.`,
+            `${player.name} is a moderator, like you. Ask an admin to ban, unban or rename them, or change their role.`,
           ];
   return <ProblemBanner description={description} status="info" title={title} />;
 }
@@ -744,6 +768,54 @@ function UnbanKey({
       subject="account"
       title={`Unban ${player.name}?`}
     />
+  );
+}
+
+function RenameKey({
+  onDone,
+  onReload,
+  player,
+}: {
+  onDone: () => void;
+  onReload: () => void;
+  player: ModerationPlayer;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(player.name);
+
+  return (
+    <ReasonedActKey
+      act={async (reason) => {
+        const problem = displayNameProblem(name);
+        if (problem !== null) throw new UserFacingError(problem);
+        const result = await renameUserFn({ data: { userId: player.id, name, reason } });
+        if (!result.ok) throw new UserFacingError(result.error.message);
+        // Names are drawn all over the site, so every read is out of date.
+        await queryClient.invalidateQueries();
+      }}
+      actName="the rename"
+      confirmLabel="Rename"
+      description="The new name shows everywhere, past matches included. The player can't change it for 30 days."
+      isConfirmDisabled={normalizeDisplayName(name) === player.name}
+      keyName={`Rename ${player.name}`}
+      label="Rename…"
+      onDone={onDone}
+      onOpen={() => setName(player.name)}
+      onReload={onReload}
+      size="md"
+      subject="account"
+      title={`Rename ${player.name}`}
+    >
+      <TextInput
+        autoComplete="off"
+        description={DISPLAY_NAME_HINT}
+        hasSpellCheck={false}
+        label="New name"
+        onChange={setName}
+        type="text"
+        value={name}
+      />
+    </ReasonedActKey>
   );
 }
 
@@ -1198,6 +1270,8 @@ function ActSentence({
       return <>banned {subject}</>;
     case "user.unban":
       return <>unbanned {subject}</>;
+    case "user.rename":
+      return <>renamed {subject}</>;
     case "user.set-role": {
       const role = entry.details?.role;
       const named =
@@ -1299,7 +1373,7 @@ function subjectKind(entry: ModerationLogEntry): "Player" | "Map" | "Lobby" | "M
   }
 }
 
-/** For a ban, its length and what they're told; for a rank, the rank. */
+/** For a ban, its length and what they're told; for a rename, both names; for a rank, the rank. */
 function actExtra(entry: ModerationLogEntry): string[] {
   const details = entry.details ?? {};
   if (entry.action === "user.ban") {
@@ -1311,6 +1385,7 @@ function actExtra(entry: ModerationLogEntry): string[] {
       typeof details.publicReason === "string" ? `told: ${details.publicReason}` : null,
     ].filter((part) => part !== null);
   }
+  if (entry.action === "user.rename") return [`${details.from} to ${details.to}`];
   if (entry.action === "map.rank" && typeof details.rank === "string")
     return [`Rank ${details.rank}`];
   return [];

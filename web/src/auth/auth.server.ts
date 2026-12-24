@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth/minimal";
+import { APIError } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
@@ -10,6 +11,7 @@ import { ac, ADMIN_ROLES, DEFAULT_ROLE, ROLES } from "./access.ts";
 import { adminGuard } from "./admin_guard.ts";
 import { authRateLimit } from "./auth_rate_limit.server.ts";
 import { checkAuthDeployment } from "./deployment.ts";
+import { claimDisplayName, renameSelf } from "./display_name.server.ts";
 import { sessionGuard } from "./session_guard.ts";
 import { toClientSession, type ClientSession, type Session } from "./session";
 
@@ -22,6 +24,12 @@ const authOptions: BetterAuthOptions = {
     provider: "sqlite",
   }),
   emailAndPassword: { enabled: true },
+  user: {
+    additionalFields: {
+      nameKey: { type: "string", required: false, input: false, returned: false },
+      nameChangedAt: { type: "date", required: false, input: false, returned: false },
+    },
+  },
   session: {
     cookieCache: {
       enabled: true,
@@ -36,6 +44,34 @@ const authOptions: BetterAuthOptions = {
     // What a session records, in place of X-Forwarded-For, which a client can
     // write. An IPv6 address is kept only to its /64.
     ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+  },
+  // The `before` hooks check every name written through better-auth. Staff
+  // rename through `renameUser` in src/moderation, which writes D1 itself.
+  databaseHooks: {
+    user: {
+      create: {
+        async before(user) {
+          const claim = await claimDisplayName(user.name, null);
+          if (!claim.ok) throw new APIError("BAD_REQUEST", { message: claim.error.message });
+          return { data: { ...user, name: claim.name, nameKey: claim.nameKey } };
+        },
+      },
+      update: {
+        async before(data, ctx) {
+          if (data.name === undefined) return;
+          const userId = ctx?.path === "/update-user" ? ctx.context.session?.user.id : undefined;
+          if (userId === undefined) {
+            throw new APIError("BAD_REQUEST", { message: "Names cannot be changed here" });
+          }
+          const claim = await renameSelf(userId, data.name);
+          if (!claim.ok) throw new APIError("BAD_REQUEST", { message: claim.error.message });
+          // `renameSelf` wrote the name. Writing it again here could undo a
+          // rename by staff in between. better-auth merges a missing key back
+          // in, but does not write one that is undefined.
+          return { data: { ...data, name: undefined } };
+        },
+      },
+    },
   },
   plugins: [
     // First, so a refused try does no other work.

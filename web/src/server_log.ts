@@ -8,10 +8,12 @@
  * it was given, so do not report a query that carries one of those.
  */
 export type FailureEvent =
+  | "match.ai_turn_eased"
   | "match.ai_turn_failed"
   | "match.alarm_failed"
   | "match.clock_failed"
   | "match.clock_read_failed"
+  | "match.engine_crashed"
   | "match.log_read_failed"
   | "match.matchmaker_wake_failed"
   | "match.ratings_wake_failed"
@@ -22,6 +24,7 @@ export type FailureEvent =
   | "match.socket_open_failed"
   | "match.turn_announce_failed"
   | "match.turn_publish_failed"
+  | "match.void_archive_failed"
   | "match.wake_time_failed"
   | "matchmaking.wake_failed"
   | "player.push_send_failed"

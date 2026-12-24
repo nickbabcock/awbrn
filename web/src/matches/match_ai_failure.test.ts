@@ -14,7 +14,9 @@ import { TEST_RNG_SEED } from "../../test/match_host_fixture.ts";
 initSync({ module: serverWasmModule });
 
 /** A match the server opens on its own seat's turn, against one person. */
-function serverFirstSetup(): MatchSetup {
+function serverFirstSetup(
+  aiProfileId: MatchSetup["players"][number]["aiProfileId"] = "ai-easy-v2",
+): MatchSetup {
   const { document } = importAwbwMapDocument(awbwMapDataSchema.parse(map178597));
   return {
     matchId: "aifailure0001",
@@ -24,7 +26,7 @@ function serverFirstSetup(): MatchSetup {
     players: [
       {
         userId: null,
-        aiProfileId: "ai-easy-v2",
+        aiProfileId,
         factionId: 1,
         team: null,
         startingFunds: 10_000,
@@ -56,14 +58,14 @@ function readings(game: WasmMatch) {
 }
 
 /**
- * Settle as the alarm does, and report the failed settles in a row and how far
- * ahead the next wake is.
+ * Settle as the alarm does, and report the failed settles in a row, the attempts
+ * at the turn owed, and how far ahead the next wake is.
  */
 async function settleOnAlarm(
   instance: MatchDurableObject,
   state: DurableObjectState,
   setup: MatchSetup,
-): Promise<{ failures: unknown; waitMs: [number, number] }> {
+): Promise<{ failures: unknown; attempts: number | undefined; waitMs: [number, number] }> {
   const before = Date.now();
   await instance["settle"](setup, { fromAlarm: true, retryCount: 0 });
   const after = Date.now();
@@ -71,14 +73,21 @@ async function settleOnAlarm(
   expect(alarm).not.toBeNull();
   return {
     failures: await state.storage.get("settleFailures"),
+    attempts: (await state.storage.get<{ attempts: number }>("aiTurnAttempts"))?.attempts,
     waitMs: [alarm! - after, alarm! - before],
   };
 }
 
 startDurableObjectBeforeTests(env.MATCHES);
 
+/** Holds the clock a year ahead, so no alarm comes due and the test runs each wake. */
+function holdAlarms() {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 365 * 24 * 60 * 60_000 });
+}
+
 describe("a server seat whose turn fails", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -86,7 +95,7 @@ describe("a server seat whose turn fails", () => {
     const setup = serverFirstSetup();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
 
-    await runInDurableObject(stub, (instance) => {
+    await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       const game = instance["loadGame"]();
       expect(game).not.toBeNull();
@@ -102,7 +111,7 @@ describe("a server seat whose turn fails", () => {
         throw new WebAssembly.RuntimeError("unreachable");
       });
 
-      expect(instance["playPendingAiTurns"](setup, game!)).toBe(false);
+      expect(await instance["attemptAiTurn"](setup)).toBe(false);
 
       expect(runAiTurn).toHaveBeenCalledOnce();
       expect(instance["readActionEvents"]()).toEqual([]);
@@ -112,7 +121,7 @@ describe("a server seat whose turn fails", () => {
       expect(readings(restored!)).toEqual(readings(new WasmMatch(setup)));
 
       // The turn is still owed, and the next wake plays it.
-      expect(instance["playPendingAiTurns"](setup, restored!)).toBe(true);
+      expect(await instance["attemptAiTurn"](setup)).toBe(true);
 
       const events = instance["readActionEvents"]();
       expect(events.at(-1)?.command).toEqual({ type: "endTurn" });
@@ -130,6 +139,10 @@ describe("a server seat whose turn fails", () => {
       const runAiTurn = vi.spyOn(WasmMatch.prototype, "runAiTurn").mockImplementation(() => {
         throw new WebAssembly.RuntimeError("unreachable");
       });
+      const runEasyAiTurn = vi.spyOn(WasmMatch.prototype, "runEasyAiTurn");
+      runEasyAiTurn.mockImplementation(() => {
+        throw new WebAssembly.RuntimeError("unreachable");
+      });
 
       // Each wake asks for the turn once, and the wait doubles from the
       // platform's own two seconds.
@@ -140,25 +153,30 @@ describe("a server seat whose turn fails", () => {
         [4, 16_000],
       ]) {
         const settled = await settleOnAlarm(instance, state, setup);
-        expect(runAiTurn).toHaveBeenCalledTimes(failures);
+        expect(runAiTurn.mock.calls.length + runEasyAiTurn.mock.calls.length).toBe(failures);
         expect(settled.failures).toBe(failures);
+        expect(settled.attempts).toBe(failures);
         expect(settled.waitMs[0]).toBeLessThanOrEqual(delayMs);
         expect(settled.waitMs[1]).toBeGreaterThanOrEqual(delayMs);
       }
 
       // The wait stops growing at five minutes, and the seat's clock, a week
       // away, is still what ends a match whose seat never plays.
+      const counted = await state.storage.get<object>("aiTurnAttempts");
+      await state.storage.put("aiTurnAttempts", { ...counted, attempts: 30 });
       await state.storage.put("settleFailures", 30);
       const capped = await settleOnAlarm(instance, state, setup);
-      expect(capped.failures).toBe(31);
+      expect(capped.attempts).toBe(31);
       expect(capped.waitMs[0]).toBeLessThanOrEqual(5 * 60_000);
       expect(capped.waitMs[1]).toBeGreaterThanOrEqual(5 * 60_000);
 
       // A turn that plays clears the count, and the match sleeps until the
       // person's deadline.
       runAiTurn.mockRestore();
+      runEasyAiTurn.mockRestore();
       const played = await settleOnAlarm(instance, state, setup);
       expect(played.failures).toBeUndefined();
+      expect(played.attempts).toBeUndefined();
       expect(instance["loadGame"]()!.pendingAiSlot()).toBeUndefined();
       expect(played.waitMs[0]).toBeGreaterThan(24 * 60 * 60_000);
     });
@@ -208,6 +226,7 @@ describe("a server seat whose turn fails", () => {
       runAiTurn.mockRestore();
       const recovered = await settleOnAlarm(instance, state, setup);
       expect(recovered.failures).toBeUndefined();
+      expect(recovered.attempts).toBeUndefined();
       expect(instance["loadGame"]()!.pendingAiSlot()).toBeUndefined();
       expect(recovered.waitMs[0]).toBeGreaterThan(24 * 60 * 60_000);
     });
@@ -259,47 +278,103 @@ describe("a server seat whose turn fails", () => {
     );
   });
 
-  it("keeps a person's command whose following server turn fails", async () => {
+  it("is asked again on the backoff when it ends its turn still on the move", async () => {
+    holdAlarms();
     const setup = serverFirstSetup();
     const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
-      // The server's opening turn plays, and the person is on the move.
-      expect(instance["playPendingAiTurns"](setup, instance["loadGame"]()!)).toBe(true);
-      const before = instance["readActionEvents"]().length;
+      const runAiTurn = vi
+        .spyOn(WasmMatch.prototype, "runAiTurn")
+        .mockImplementationOnce(() => ({ actions: [] }));
 
-      const sent: { type?: unknown }[] = [];
-      const socket = {
-        deserializeAttachment: () => ({ userId: "user_1", slotIndex: 1 }),
-        serializeAttachment: () => {},
-        send: (message: string) => sent.push(JSON.parse(message)),
-      } as unknown as WebSocket;
-      vi.spyOn(instance["ctx"], "getWebSockets").mockReturnValue([socket]);
-      const runAiTurn = vi.spyOn(WasmMatch.prototype, "runAiTurn").mockImplementationOnce(() => {
-        throw new WebAssembly.RuntimeError("unreachable");
-      });
-
-      const sentAt = Date.now();
-      await instance.webSocketMessage(socket, JSON.stringify({ type: "endTurn" }));
-
-      // The command was taken, written down and sent on, and the person is
-      // not told of a failure that is not theirs.
+      // An unrelated earlier failure, which the owed turn must not wait on.
+      await state.storage.put("settleFailures", 5);
+      await instance.alarm();
       expect(runAiTurn).toHaveBeenCalledOnce();
-      const events = instance["readActionEvents"]();
-      expect(events).toHaveLength(before + 1);
-      expect(events.at(-1)).toMatchObject({ player: 1, command: { type: "endTurn" } });
-      expect(sent.some((message) => message.type === "playerUpdate")).toBe(true);
-      expect(sent.some((message) => message.type === "error")).toBe(false);
-
-      // The server's turn is still owed, and the match wakes once on the
-      // two-second delay to ask for it; that wake's settle backs off.
       expect(instance["loadGame"]()!.pendingAiSlot()).toBe(0);
-      const alarm = await state.storage.getAlarm();
-      expect(alarm).not.toBeNull();
-      expect(alarm! - sentAt).toBeLessThanOrEqual(2_000 + (Date.now() - sentAt));
-      expect(alarm! - sentAt).toBeGreaterThanOrEqual(2_000);
+      expect(await state.storage.get("settleFailures")).toBe(6);
+      expect(await state.storage.get("aiTurnAttempts")).toMatchObject({ slot: 0, attempts: 1 });
+      expect(await state.storage.getAlarm()).toBe(Date.now() + 2_000);
+
+      await instance.alarm();
+      expect(instance["loadGame"]()!.pendingAiSlot()).toBeUndefined();
       expect(await state.storage.get("settleFailures")).toBeUndefined();
+      expect(await state.storage.get("aiTurnAttempts")).toBeUndefined();
+      expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now() + 24 * 60 * 60_000);
+    });
+  });
+
+  it("is asked again on the backoff when its turn cannot be written down", async () => {
+    holdAlarms();
+    const setup = serverFirstSetup();
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+
+    await runInDurableObject(stub, async (instance, state) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      const runAiTurn = vi.spyOn(WasmMatch.prototype, "runAiTurn");
+      // A database that fills up part-way through the turn: its first command
+      // is written, and nothing after that.
+      const host = instance as unknown as { appendEvent(event: unknown): void };
+      const appendEvent = host.appendEvent.bind(host);
+      const append = vi.spyOn(host, "appendEvent").mockImplementation(() => {
+        throw new Error("SQLITE_FULL");
+      });
+      append.mockImplementationOnce(appendEvent);
+
+      await instance.alarm();
+      expect(runAiTurn).toHaveBeenCalledOnce();
+      expect(append).toHaveBeenCalledTimes(2);
+      expect(instance["readActionEvents"]()).toEqual([]);
+      expect(instance["loadGame"]()!.pendingAiSlot()).toBe(0);
+      expect(await state.storage.get("aiTurnAttempts")).toMatchObject({ slot: 0, attempts: 1 });
+      expect(await state.storage.getAlarm()).toBe(Date.now() + 2_000);
+
+      append.mockRestore();
+      await instance.alarm();
+      expect(instance["loadGame"]()!.pendingAiSlot()).toBeUndefined();
+    });
+  });
+
+  it("is played by the easiest profile once three wakes ended part-way", async () => {
+    holdAlarms();
+    const setup = serverFirstSetup("ai-hard-v5");
+    const easyTurn = new WasmMatch(serverFirstSetup("ai-easy-v2")).runAiTurn(0).actions;
+    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+
+    await runInDurableObject(stub, async (instance, state) => {
+      instance["appendEvent"]({ kind: "setup", payload: setup });
+      const runAiTurn = vi.spyOn(WasmMatch.prototype, "runAiTurn");
+      // A wake the platform ends never comes back from the turn, so nothing
+      // after it runs.
+      const play = vi
+        .spyOn(instance as unknown as { playOwedTurn(): Promise<boolean> }, "playOwedTurn")
+        .mockImplementation(() => new Promise(() => {}));
+      for (const [attempts, delayMs] of [
+        [1, 2_000],
+        [2, 4_000],
+        [3, 8_000],
+      ] as const) {
+        void instance.alarm();
+        await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(attempts));
+
+        // What the next wake needs was written before the turn was begun.
+        expect(await state.storage.get("aiTurnAttempts")).toMatchObject({ slot: 0, attempts });
+        const retryAt = await state.storage.getAlarm();
+        expect(retryAt).toBeGreaterThan(Date.now() + delayMs - 1_000);
+        expect(retryAt).toBeLessThanOrEqual(Date.now() + delayMs);
+      }
+      play.mockRestore();
+
+      await instance.alarm();
+
+      expect(runAiTurn).not.toHaveBeenCalled();
+      expect(instance["readActionEvents"]()).toEqual(
+        easyTurn.map((action) => action.storedActionEvent),
+      );
+      expect(instance["loadGame"]()!.pendingAiSlot()).toBeUndefined();
+      expect(await state.storage.get("aiTurnAttempts")).toBeUndefined();
     });
   });
 });

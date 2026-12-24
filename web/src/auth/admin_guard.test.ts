@@ -16,6 +16,7 @@ import { getAuth } from "./auth.server.ts";
 
 interface SignedIn {
   userId: string;
+  name: string;
   cookie: string;
   /** The session's raw token, as `revoke-user-session` names it. */
   token: string;
@@ -29,14 +30,20 @@ interface SignedIn {
  */
 async function signedIn(role: string): Promise<SignedIn> {
   const auth = await getAuth().$context;
+  const id = crypto.randomUUID();
   const user = await auth.internalAdapter.createUser(
-    { email: `staff-${crypto.randomUUID()}@example.com`, name: "Staff" },
+    { email: `staff-${id}@example.com`, name: `Guarded ${id.slice(0, 8)}` },
     { method: "test" },
   );
   await env.DB.prepare("UPDATE user SET role = ? WHERE id = ?").bind(role, user.id).run();
   const { token } = await auth.internalAdapter.createSession(user.id);
   const signed = `${token}.${await makeSignature(token, auth.secret)}`;
-  return { userId: user.id, cookie: `${auth.authCookies.sessionToken.name}=${signed}`, token };
+  return {
+    userId: user.id,
+    name: user.name,
+    cookie: `${auth.authCookies.sessionToken.name}=${signed}`,
+    token,
+  };
 }
 
 async function readUser(
@@ -165,7 +172,7 @@ describe("the admin endpoints over HTTP", () => {
         expect(await response.text()).not.toContain("INVALID_ORIGIN");
       }
 
-      expect(await readUser(id)).toEqual({ role: "user", banned: 0, name: "Staff" });
+      expect(await readUser(id)).toEqual({ role: "user", banned: 0, name: player.name });
       expect(await sessionCount(id)).toBe(1);
     });
   }
