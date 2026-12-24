@@ -13,7 +13,7 @@ import {
 import * as stylex from "@stylexjs/stylex";
 import { useEffect } from "react";
 import { create } from "zustand";
-import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import { ModalSheet } from "#/ui/ModalSheet.tsx";
 
 /** Which board's keys: a match or the planner, a match being reviewed, or a replay. */

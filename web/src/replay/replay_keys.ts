@@ -1,22 +1,8 @@
 import { useEffect, useEffectEvent } from "react";
-
-/** What the rules below read of an element. */
-export type KeyTarget = Pick<Element, "closest">;
+import { KEYED as KEYED_ANYWHERE, type PressTarget } from "#/canvas_courier/page_board_keys.ts";
 
 /** Controls and layers that answer the arrows, or any key, themselves. */
-const KEYED = [
-  "input:not([type=range])",
-  "textarea",
-  "select",
-  "[contenteditable]",
-  "dialog",
-  '[role="dialog"]',
-  '[role="alertdialog"]',
-  '[role="menu"]',
-  '[role="listbox"]',
-  '[role="radiogroup"]',
-  '[role="tablist"]',
-].join(", ");
+const KEYED = `${KEYED_ANYWHERE}, input:not([type=range]), [role="tablist"]`;
 
 /** A key that opens a menu keeps the focus for it. */
 const OPENS_MENU = "[aria-haspopup]";
@@ -29,7 +15,7 @@ const SLIDER = "input[type=range]";
  * the browser reports as a click with no count, leaves the focus where the
  * keyboard put it.
  */
-export function clickReturnsKeys(clicks: number, target: KeyTarget): boolean {
+export function clickReturnsKeys(clicks: number, target: PressTarget): boolean {
   return clicks > 0 && target.closest(`${KEYED}, ${OPENS_MENU}`) === null;
 }
 
@@ -44,7 +30,7 @@ export function isBoardKey(
     KeyboardEvent,
     "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "defaultPrevented"
   >,
-  target: KeyTarget,
+  target: PressTarget,
   isPage: boolean,
 ): boolean {
   if (press.defaultPrevented) return false;

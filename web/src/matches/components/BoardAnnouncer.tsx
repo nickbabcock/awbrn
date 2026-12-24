@@ -30,6 +30,7 @@ import {
 import type { SeenOutcome } from "#/matches/components/transition_summary.ts";
 import type { HoveredTile, InspectedUnitReadout } from "#/wasm/awbrn_wasm.js";
 import type { LogBoundary } from "#/matches/components/turn_log.ts";
+import { isBoard } from "#/matches/components/review_keys.ts";
 import type { LineReader, LogLine } from "#/matches/log_line.ts";
 import { restingScale } from "#/matches/components/board_motion.ts";
 import { ZoomNews } from "#/matches/components/zoom_news.ts";
@@ -371,11 +372,6 @@ function boardAnswers(): readonly unknown[] {
 /** Whether the board has answered a key since `before` was read from it. */
 function isAnswered(before: readonly unknown[]): boolean {
   return boardAnswers().some((answer, index) => answer !== before[index]);
-}
-
-/** Whether this is the board's canvas. */
-function isBoard(target: EventTarget | null): boolean {
-  return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
 /**

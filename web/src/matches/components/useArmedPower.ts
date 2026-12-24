@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { GameRunner } from "#/engine/game_runner.ts";
 import { useGameStore } from "#/engine/store.ts";
-import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import { readyPowers } from "#/matches/components/Armies.tsx";
 import { layerOpen } from "#/matches/components/review_keys.ts";
 import type { ActivatablePowerLevel } from "#/replay/power_meter.ts";

@@ -4,9 +4,8 @@ import { boardOwnsKey } from "./dom_transport";
 /** What the rule below reads of an element. */
 export type PressTarget = Pick<Element, "closest">;
 
-/** Controls and layers that answer keys themselves. */
-const KEYED = [
-  "input",
+/** Controls, but for inputs, and layers that answer keys themselves. */
+export const KEYED = [
   "textarea",
   "select",
   "[contenteditable]",
@@ -17,6 +16,19 @@ const KEYED = [
   '[role="listbox"]',
   '[role="radiogroup"]',
 ].join(", ");
+
+/** Whether `target` is written in. */
+export function isField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
+/** Keys for a field or an open dialog belong to it, not to the page. */
+export function isKeyedElsewhere(target: EventTarget | null): boolean {
+  return (
+    isField(target) || (target instanceof HTMLElement && target.closest('[role="dialog"]') !== null)
+  );
+}
 
 /**
  * Whether a key pressed off the board is the board's: any with nothing focused (`isPage`),
@@ -30,7 +42,9 @@ export function isBoardPress(
   target: PressTarget,
   isPage: boolean,
 ): boolean {
-  if (press.defaultPrevented || press.altKey || target.closest(KEYED) !== null) return false;
+  if (press.defaultPrevented || press.altKey || target.closest(`input, ${KEYED}`) !== null) {
+    return false;
+  }
   if (press.key === "Enter" && (press.ctrlKey || press.metaKey)) return true;
   if (press.ctrlKey || press.metaKey) return false;
   if (/^[eq]$/i.test(press.key)) return true;

@@ -12,7 +12,8 @@ import {
   type ResizeDraft,
 } from "#/maps/editor/SetupMenus.tsx";
 import { DefenseStars } from "#/maps/editor/DefenseStars.tsx";
-import { BoardKeys, TILE_PX } from "#/matches/components/BoardControls.tsx";
+import { BoardKeys } from "#/matches/components/BoardControls.tsx";
+import { TILE_PX } from "#/matches/components/tile_anchor.ts";
 import { awbrnVars } from "#/themes/awbrnTokens.stylex.ts";
 import { figureStyles } from "#/ui/Figure.tsx";
 import type {

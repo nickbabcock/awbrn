@@ -1,6 +1,6 @@
 import { useLayerDismissal } from "@astryxdesign/core/Layer";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { isKeyedElsewhere } from "#/maps/editor/useEditorShortcuts.ts";
+import { isKeyedElsewhere } from "#/canvas_courier/index.ts";
 import {
   escapeAnswer,
   isLayerOpen,
@@ -13,7 +13,7 @@ import {
 } from "#/matches/components/review_key_rules.ts";
 
 /** Whether this is the board's canvas. */
-function isBoard(target: EventTarget | null): boolean {
+export function isBoard(target: EventTarget | null): boolean {
   return target instanceof HTMLCanvasElement && target.getAttribute("role") === "application";
 }
 
