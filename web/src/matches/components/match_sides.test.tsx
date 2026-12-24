@@ -71,9 +71,21 @@ describe.each([2, 3, 6])("a match of %i armies", (count) => {
   });
 
   it("gives every army one key on a phone, the viewer first and the mover beside it", () => {
-    const html = renderToStaticMarkup(<Scoreline flanks={flanks} onOpen={ignore} />);
+    const scoreline = (isOver: boolean) =>
+      renderToStaticMarkup(
+        <Scoreline
+          flanks={flanks}
+          isLit={({ army }) => army.isActive}
+          isOver={isOver}
+          onOpen={ignore}
+        />,
+      );
+    const html = scoreline(false);
     const keys = buttons(html).map((key) => key.name.slice(0, 3));
     expect(keys.slice(0, 2)).toEqual(["Ada", "Bea"]);
     expect(keys.toSorted()).toEqual(names);
+    expect(textOf(html)).toContain("on the move");
+    expect(textOf(scoreline(true))).toContain("won");
+    expect(textOf(scoreline(true))).not.toContain("on the move");
   });
 });

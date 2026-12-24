@@ -493,7 +493,13 @@ export function ReplayScreen({
         }
         near={near}
         scoreline={
-          <Scoreline flanks={flanks} isLit={isLit} onOpen={openArmySheet} viewerTeam={viewerTeam} />
+          <Scoreline
+            flanks={flanks}
+            isLit={isLit}
+            isOver={won.length > 0}
+            onOpen={openArmySheet}
+            viewerTeam={viewerTeam}
+          />
         }
         surfaceRef={surfaceRef}
         table={
