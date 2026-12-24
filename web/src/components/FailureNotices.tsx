@@ -2,6 +2,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Icon } from "@astryxdesign/core/Icon";
 import type { EngineFailure } from "#/engine/game_runner.ts";
 import { MatchNotice, TryAgainKey } from "#/matches/components/MatchFrame.tsx";
+import type { MatchSocketStop } from "#/matches/match_protocol.ts";
 import type { BoardFailure } from "#/matches/match_session_machine.ts";
 import { Button } from "#/ui/Button.tsx";
 import { IconRefresh } from "#/ui/icons.tsx";
@@ -84,6 +85,43 @@ export function BoardFailedNotice({
       title="The board could not be loaded"
     />
   );
+}
+
+/** The server stopped the match page's socket: its engine crashed, or a moderator voided the match. */
+export function MatchStoppedNotice({
+  stopped,
+  onRetry,
+}: {
+  stopped: MatchSocketStop | null;
+  onRetry: () => void;
+}) {
+  switch (stopped) {
+    case "crashed":
+      return (
+        <MatchNotice
+          action={<TryAgainKey onPress={onRetry} />}
+          description="It crashed, or could not load this match. The problem has been logged, and the orders already saved are kept."
+          title="The game engine stopped"
+        />
+      );
+    case "voided":
+      return (
+        <MatchNotice
+          action={
+            <Button
+              icon={<Icon icon={IconRefresh} />}
+              label="Reload"
+              onClick={() => window.location.reload()}
+              variant="on-ink"
+            />
+          }
+          description="A moderator voided this match, so it has ended and does not count. Reload the page to see it as it stood."
+          title="This match was voided"
+        />
+      );
+    default:
+      return null;
+  }
 }
 
 /**
