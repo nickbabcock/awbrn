@@ -222,15 +222,6 @@ const TYPE_TOKENS = {
   "--text-heading-6-size": "13px",
   "--text-heading-6-weight": "750",
   "--text-heading-6-leading": "1.2",
-  "--text-display-1-size": "40px",
-  "--text-display-1-weight": "900",
-  "--text-display-1-leading": "1",
-  "--text-display-2-size": "30px",
-  "--text-display-2-weight": "900",
-  "--text-display-2-leading": "1",
-  "--text-display-3-size": "20px",
-  "--text-display-3-weight": "900",
-  "--text-display-3-leading": "1.1",
   "--text-body-size": "15px",
   "--text-body-weight": "450",
   "--text-body-leading": "1.5",
@@ -251,9 +242,6 @@ const TYPE_TOKENS = {
 const PHONE_TYPE_TOKENS = {
   "--text-heading-1-size": "28px",
   "--text-heading-2-size": "18px",
-  "--text-display-1-size": "28px",
-  "--text-display-2-size": "24px",
-  "--text-display-3-size": "18px",
 } as const;
 
 const ELEMENT_SIZES = {
@@ -481,24 +469,10 @@ export const awbrnTheme = defineTheme({
         borderColor: "transparent",
         boxShadow: "none",
       },
-      "variant:transparent": {
-        backgroundColor: "transparent",
-        borderColor: "transparent",
-        boxShadow: "none",
-      },
-      "variant:well": {
-        backgroundColor: "var(--color-paper-well)",
-        borderColor: "transparent",
-        boxShadow: "none",
-      },
     },
+    // Astryx draws a selector's options in one, in its bottom sheet.
     section: {
       "variant:section": sheet,
-      "variant:muted": {
-        backgroundColor: "var(--color-paper-well)",
-        borderRadius: "var(--radius-container)",
-        boxShadow: "none",
-      },
     },
     banner: {
       base: {

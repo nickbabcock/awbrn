@@ -27,7 +27,7 @@ export function Sheet({
     <section aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} {...stylex.props(styles.host)}>
       <Card
         padding={0}
-        variant={tone === "well" ? "well" : "default"}
+        variant={tone === "well" ? "muted" : "default"}
         xstyle={[styles.sheet, xstyle]}
       >
         {children}
