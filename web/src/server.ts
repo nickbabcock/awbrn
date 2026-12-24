@@ -40,16 +40,12 @@ const routes = createServerEntry({
       );
     }
 
-    // A local database starts with no maps and nobody to be, so development
-    // fills the catalog and the cast before it answers. The branch is dropped
-    // from a production build.
-    if (import.meta.env.DEV) {
-      const { seedDevAccounts } = await import("#/auth/dev_seed.server.ts");
-      const { attributeDevMaps, seedDevMaps } = await import("#/maps/dev_seed.server.ts");
-      const { seedDevRankedSeeks } = await import("#/matchmaking/dev_seed.server.ts");
-      const [accounts] = await Promise.all([seedDevAccounts(), seedDevMaps()]);
-      await attributeDevMaps(accounts);
-      await seedDevRankedSeeks(accounts);
+    // A new database holds no maps and nobody to be, so development and a pull
+    // request's preview fill it before they answer. The branch is dropped from
+    // a production build.
+    if (import.meta.env.DEV || import.meta.env.MODE === "preview") {
+      const { seedDevData } = await import("#/dev_seed.server.ts");
+      await seedDevData();
     }
 
     if (request.headers.get("Upgrade") === "websocket") {

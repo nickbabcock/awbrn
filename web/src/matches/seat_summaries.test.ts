@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
@@ -23,7 +23,7 @@ import {
   walkSeatSteps,
 } from "./seat_summaries.ts";
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 /**
  * Two Infantry a tile apart in an open match: Orange Star ends its turn, and
@@ -296,7 +296,9 @@ describe("asking the match host for a seat's log", () => {
     fogEnabled = true,
   ): Promise<ReviewSummariesMessage> {
     const { setup, events } = playFogTurn(fogEnabled);
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     return runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
@@ -309,7 +311,9 @@ describe("asking the match host for a seat's log", () => {
 
   it("keeps the review and tells the page only that the run failed when it cannot say it", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -348,7 +352,9 @@ describe("asking the match host for a seat's log", () => {
 
   it("refuses a malformed question about the past without reading it as an order", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
       for (const event of events) instance["appendEvent"]({ kind: "action", payload: event });
@@ -377,7 +383,9 @@ describe("asking the match host for a seat's log", () => {
 
   it("answers a seek it could not make as a seek, and lets the cursor go", async () => {
     const { setup, events } = playFogTurn();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
@@ -9,7 +9,7 @@ import type { PlayerCommand } from "./match_protocol.ts";
 import { newMatchRngSeed, unseededMatchSetup } from "./match_seed.ts";
 import { MATCH_RNG_SEED_PATTERN, matchSetupSchema, type MatchSetup } from "./schemas.ts";
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 /** Columns where an Orange Star Infantry stands over a Blue Moon one. */
 const COLUMNS = [2, 4, 6, 8, 10];
@@ -49,7 +49,9 @@ function rolls(game: WasmMatch): unknown[] {
 }
 
 function stubFor(name: string): DurableObjectStub<MatchDurableObject> {
-  return env.MATCHES.get(env.MATCHES.idFromName(`seed-${name}-${crypto.randomUUID()}`));
+  return exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(`seed-${name}-${crypto.randomUUID()}`),
+  );
 }
 
 /** Start a match the way every lobby, pairing and rematch does. */

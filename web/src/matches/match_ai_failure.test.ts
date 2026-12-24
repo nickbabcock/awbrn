@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
@@ -78,7 +78,7 @@ async function settleOnAlarm(
   };
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 /** Holds the clock a year ahead, so no alarm comes due and the test runs each wake. */
 function holdAlarms() {
@@ -93,7 +93,9 @@ describe("a server seat whose turn fails", () => {
 
   it("leaves the match as its log holds it, and able to play the turn again", async () => {
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -132,7 +134,9 @@ describe("a server seat whose turn fails", () => {
 
   it("is asked again less often each time it fails, and as before once it plays", async () => {
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -184,7 +188,9 @@ describe("a server seat whose turn fails", () => {
 
   it("keeps a match it cannot read back on the backoff until it can", async () => {
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -234,7 +240,9 @@ describe("a server seat whose turn fails", () => {
 
   it("logs the failure as one event naming the match and the seat", async () => {
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await runInDurableObject(stub, async (instance, state) => {
@@ -258,7 +266,9 @@ describe("a server seat whose turn fails", () => {
 
   it("logs a match whose log does not read back, by its id", async () => {
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await runInDurableObject(stub, async (instance) => {
@@ -281,7 +291,9 @@ describe("a server seat whose turn fails", () => {
   it("is asked again on the backoff when it ends its turn still on the move", async () => {
     holdAlarms();
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -309,7 +321,9 @@ describe("a server seat whose turn fails", () => {
   it("is asked again on the backoff when its turn cannot be written down", async () => {
     holdAlarms();
     const setup = serverFirstSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -341,7 +355,9 @@ describe("a server seat whose turn fails", () => {
     holdAlarms();
     const setup = serverFirstSetup("ai-hard-v5");
     const easyTurn = new WasmMatch(serverFirstSetup("ai-easy-v2")).runAiTurn(0).actions;
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
 
     await runInDurableObject(stub, async (instance, state) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });

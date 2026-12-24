@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startDurableObjectBeforeTests } from "../../test/durable_objects.ts";
@@ -11,7 +11,7 @@ function engineError(code: string, message: string): Error {
   return new Error(`AWBRN_MATCH_ERROR:${JSON.stringify({ code, message, httpStatus: 409 })}`);
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 /** Blue Moon's Artillery, which Orange Star's Infantry at 3, 2 cannot see. */
 const ARTILLERY = unit(6, 2, "artillery", "bm");
@@ -35,7 +35,9 @@ async function answer(
   order: (infantry: number) => PlayerCommand,
 ): Promise<unknown[]> {
   const command = order(orangeInfantry(units));
-  const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+  const stub = exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+  );
   return runInDurableObject(stub, async (instance) => {
     instance["appendEvent"]({ kind: "setup", payload: fogSetup(true, units) });
     const { ws, sent } = socket(0, "user_os");
@@ -83,7 +85,9 @@ describe("an order refused in a fogged match", () => {
 
   it("tells a seat whose review failed the failure's code, not the engine's text", async () => {
     const setup = fogSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });
@@ -110,7 +114,9 @@ describe("an order refused in a fogged match", () => {
 
   it("tells a seat whose socket could not open the failure's code, not the engine's text", async () => {
     const setup = fogSetup();
-    const stub = env.MATCHES.get(env.MATCHES.idFromName(`test-${crypto.randomUUID()}`));
+    const stub = exports.MatchDurableObject.get(
+      exports.MatchDurableObject.idFromName(`test-${crypto.randomUUID()}`),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     await runInDurableObject(stub, async (instance) => {
       instance["appendEvent"]({ kind: "setup", payload: setup });

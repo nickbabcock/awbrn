@@ -53,7 +53,7 @@ import {
 } from "./match_clock.ts";
 import type { ClockAction, ClockProgress, MatchClockState } from "./match_clock.ts";
 import { turnFromClock, turnPublicationUpdate, type PublishedTurn } from "./turn_publication.ts";
-import { getPlayerStubFrom } from "#/players/player_service.ts";
+import { getPlayerStub } from "#/players/player_service.ts";
 import { BUILD_ID, closeStale, isSameBuild, staleUpgrade } from "#/build_id.ts";
 import { logFailure } from "#/server_log.ts";
 import { matchDurableObjectName } from "./match_service.ts";
@@ -1486,7 +1486,7 @@ export class MatchDurableObject extends DurableObject<Env> {
     if (startedUserId !== null) {
       recipients.push(startedUserId);
       notifications.push(
-        getPlayerStubFrom(this.env.PLAYERS, startedUserId).notify({
+        getPlayerStub(startedUserId).notify({
           type: "turnStarted",
           matchId: setup.matchId,
           matchName,
@@ -1499,7 +1499,7 @@ export class MatchDurableObject extends DurableObject<Env> {
     if (endedUserId !== null && endedUserId !== startedUserId) {
       recipients.push(endedUserId);
       notifications.push(
-        getPlayerStubFrom(this.env.PLAYERS, endedUserId).notify({
+        getPlayerStub(endedUserId).notify({
           type: "turnEnded",
           matchId: setup.matchId,
         }),
@@ -1590,7 +1590,7 @@ export class MatchDurableObject extends DurableObject<Env> {
 
     await this.ctx.storage.put(RATINGS_WAKE_KEY, wakesLeft - 1);
     this.ctx.waitUntil(
-      getRatingsStub(this.env.RATINGS, pool)
+      getRatingsStub(pool)
         .kick(pool)
         .then(() => this.ctx.storage.delete(RATINGS_WAKE_KEY))
         .catch((error: unknown) => {
@@ -1621,7 +1621,7 @@ export class MatchDurableObject extends DurableObject<Env> {
 
     await this.ctx.storage.put(MATCHMAKER_WAKE_KEY, wakesLeft - 1);
     this.ctx.waitUntil(
-      getMatchmakerStub(this.env.MATCHMAKERS, pool)
+      getMatchmakerStub(pool)
         .kick(pool)
         .then(() => this.ctx.storage.delete(MATCHMAKER_WAKE_KEY))
         .catch((error: unknown) => {

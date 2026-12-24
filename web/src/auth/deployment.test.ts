@@ -1,5 +1,5 @@
 import type { BetterAuthOptions } from "better-auth/types";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import devVarsExample from "../../.dev.vars.example?raw";
 import config from "../../cloudflare.config.ts";
 import { checkAuthDeployment, EXAMPLE_AUTH_SECRET } from "./deployment.ts";
@@ -38,7 +38,7 @@ function refusal(start: () => unknown): string {
 
 /** The Worker a build in this mode makes. */
 function workerBuiltWith(mode: string) {
-  return config({ mode, isPreview: false }).worker;
+  return config({ mode, isPreview: mode === "preview" }).worker;
 }
 
 /** The bindings a build in this mode is given. */
@@ -47,6 +47,10 @@ function builtWith(mode: string) {
 }
 
 describe("checking auth's deployment", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("leaves development as it is", () => {
     expect(checkAuthDeployment(devOptions, { production: false, localPreview: false })).toBe(
       devOptions,
@@ -184,16 +188,39 @@ describe("checking auth's deployment", () => {
   });
 
   // Both builds go to the one folder that `cf deploy --prebuilt` ships.
-  it.each([
-    ["production", "awbrn-web"],
-    ["local-preview", "awbrn-web-local"],
-  ])("names a %s build's Worker, and the owner of its Durable Objects, %s", (mode, name) => {
-    const worker = workerBuiltWith(mode);
-    const owners = Object.values(worker.env).flatMap((binding) =>
-      binding && binding.type === "durable-object" ? [binding.worker.name] : [],
-    );
+  it("names a local build's Worker apart from the site's", () => {
+    expect(workerBuiltWith("local-preview").name).toBe("awbrn-web-local");
+    expect(workerBuiltWith("production").name).toBe("awbrn-web");
+  });
 
-    expect(worker.name).toBe(name);
-    expect(new Set(owners)).toEqual(new Set([name]));
+  it("gives a preview its own address and nothing of production's", () => {
+    vi.stubEnv("PREVIEW_URL", "https://pr-7-awbrn-preview.example.workers.dev");
+    vi.stubEnv("PREVIEW_DB_ID", "preview-db");
+    const previewWorker = workerBuiltWith("preview");
+    const site = workerBuiltWith("production");
+
+    expect(production(previewWorker.env.AUTH_URL.value).baseURL).toBe(
+      "https://pr-7-awbrn-preview.example.workers.dev",
+    );
+    expect(previewWorker.name).not.toBe(site.name);
+    for (const [name, binding] of Object.entries(previewWorker.env)) {
+      // A secret's value and the assets come with the deploy.
+      if (!binding || binding.type === "secret" || binding.type === "assets") continue;
+      expect(binding, name).not.toEqual(site.env[name as keyof typeof site.env]);
+    }
+  });
+
+  // From a preview, such a binding reaches the deployed Worker's objects.
+  it("binds no Durable Object by its Worker's name", () => {
+    for (const binding of Object.values(builtWith("production"))) {
+      expect(binding).not.toMatchObject({ type: "durable-object" });
+    }
+  });
+
+  it("refuses a preview build that lacks its database, or that could be deployed as the site", () => {
+    vi.stubEnv("PREVIEW_URL", "https://pr-7-awbrn-preview.example.workers.dev");
+    expect(() => workerBuiltWith("preview")).toThrow("PREVIEW_DB_ID");
+    expect(() => config({ mode: "preview", isPreview: false })).toThrow("--mode preview");
+    expect(() => config({ mode: "production", isPreview: true })).toThrow("--mode preview");
   });
 });

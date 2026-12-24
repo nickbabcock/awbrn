@@ -23,8 +23,12 @@ import { user } from "#/db/global.ts";
 import { getAuth } from "./auth.server.ts";
 import type { RoleName } from "./access.ts";
 
-/** The password every seeded account holds. Development only, and not a secret. */
-export const DEV_ACCOUNT_PASSWORD = "awbrn-dev-password";
+/**
+ * The password every seeded account holds. Development's is no secret. Anyone
+ * can open a preview, and its staff accounts must be out of a stranger's reach,
+ * so its password is the secret that signs its sessions.
+ */
+const ACCOUNT_PASSWORD = import.meta.env.DEV ? "awbrn-dev-password" : env.AUTH_SECRET;
 
 interface DevAccount {
   email: string;
@@ -83,9 +87,9 @@ async function runSeed(): Promise<Map<string, string>> {
     await db().update(user).set({ role: account.role, emailVerified: true }).where(eq(user.id, id));
   }
 
-  if (ids.size > 0) {
+  if (import.meta.env.DEV && ids.size > 0) {
     console.log(
-      `[dev-seed] accounts ready, password "${DEV_ACCOUNT_PASSWORD}": ${DEV_ACCOUNTS.map(
+      `[dev-seed] accounts ready, password "${ACCOUNT_PASSWORD}": ${DEV_ACCOUNTS.map(
         (account) => `${account.email} (${account.role})`,
       ).join(", ")}`,
     );
@@ -110,7 +114,7 @@ async function createAccount(account: DevAccount): Promise<string | null> {
       body: {
         email: account.email,
         name: account.name,
-        password: DEV_ACCOUNT_PASSWORD,
+        password: ACCOUNT_PASSWORD,
       },
     });
   } catch (error: unknown) {

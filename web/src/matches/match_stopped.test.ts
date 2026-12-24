@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -85,7 +85,9 @@ function unreadableLog(): MatchLog {
 async function hostMatch(log: MatchLog, changes: Partial<MatchSetup> = {}) {
   const matchId = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const setup = { ...log.setup, ...changes, matchId };
-  const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(matchId)));
+  const stub = exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(matchDurableObjectName(matchId)),
+  );
   const run = <T>(
     test: (instance: MatchDurableObject, state: DurableObjectState) => T | Promise<T>,
   ) => runInDurableObject(stub, test);
@@ -106,7 +108,7 @@ async function archivedActions(matchId: string): Promise<number | null> {
   return archive && (await archive.json<{ actions: unknown[] }>()).actions.length;
 }
 
-startDurableObjectBeforeTests(env.MATCHES);
+startDurableObjectBeforeTests(exports.MatchDurableObject);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -312,7 +314,9 @@ describe("voiding a match being played", () => {
 it("publishes a new match's opening turn while its row is still starting", async () => {
   const setup = { ...fogSetup(false), matchId: "openingturn01" };
   await insertMatchRow(setup, "starting");
-  const stub = env.MATCHES.get(env.MATCHES.idFromName(matchDurableObjectName(setup.matchId)));
+  const stub = exports.MatchDurableObject.get(
+    exports.MatchDurableObject.idFromName(matchDurableObjectName(setup.matchId)),
+  );
   expect((await stub.initializeMatch(setup)).ok).toBe(true);
   await runInDurableObject(stub, async (instance) => {
     await instance["publishing"];
