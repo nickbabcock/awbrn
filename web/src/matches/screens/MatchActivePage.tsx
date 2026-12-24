@@ -200,7 +200,7 @@ import {
   useBackToLive,
   useTurnAnnouncer,
 } from "#/matches/components/BoardAnnouncer.tsx";
-import { matchHeadline } from "#/matches/match_headline.ts";
+import { matchHeadline, sayFor } from "#/matches/match_headline.ts";
 import { matchMapName } from "#/matches/match_map_name.ts";
 
 export function MatchActivePage({
@@ -1311,14 +1311,7 @@ function ActiveMatchScreen({
       null,
   );
   const viewerTeam = teamFromId(viewerEntry?.team);
-  /** What heads an army's side: your own turn, or how the match ended. */
-  const sayFor = (view: ArmyView): string | null => {
-    if (isOver) {
-      if (isLit(view)) return view.isViewer && !isHotseat ? "You won" : "Won";
-      return winners.length === 0 && view === flanks.near ? result : null;
-    }
-    return isOwed && !isHotseat && view.isViewer && view.army.isActive ? "Your turn" : null;
-  };
+  const sides = { isHotseat, isOver, isOwed, near: flanks.near, result, winners };
 
   const idle = isOwed && isTurnReadinessKnown ? (turnReadiness?.idle ?? []) : [];
   const showUnit = (tile: { x: number; y: number }) => {
@@ -1411,7 +1404,7 @@ function ActiveMatchScreen({
       isTimed={!isOver}
       onOpen={openArmySheet}
       power={power}
-      say={flanks.near ? sayFor(flanks.near) : null}
+      say={flanks.near ? sayFor(flanks.near, sides) : null}
       side="near"
       view={flanks.near}
       viewerTeam={viewerTeam}
@@ -1465,7 +1458,7 @@ function ActiveMatchScreen({
       isLit={flanks.far ? isLit(flanks.far) : undefined}
       isTimed={!isOver}
       onOpen={openArmySheet}
-      say={flanks.far ? sayFor(flanks.far) : null}
+      say={flanks.far ? sayFor(flanks.far, sides) : null}
       isCrowded={flanks.others.length > 0}
       side="far"
       view={flanks.far}

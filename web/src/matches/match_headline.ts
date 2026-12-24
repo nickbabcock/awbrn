@@ -1,3 +1,4 @@
+import type { ArmyView } from "#/matches/components/Armies.tsx";
 import { teamLabel } from "./teams.ts";
 
 /** How one seat came out of a match. */
@@ -45,4 +46,28 @@ export function matchVerdict(
         ? `${nameOf(winner.slotIndex)} wins`
         : `${teamLabel(winner.teamId) ?? nameOf(winner.slotIndex)} wins`;
   return { title, winnerSlot: winner?.slotIndex ?? null };
+}
+
+/** What heads an army's side: your own turn, or how the match ended. */
+export function sayFor(
+  view: ArmyView,
+  match: {
+    isHotseat: boolean;
+    isOver: boolean;
+    /** Whether the match waits on the viewer. */
+    isOwed: boolean;
+    /** The army on the near side, which says a result nobody won. */
+    near: ArmyView | null;
+    result: string | null;
+    winners: readonly number[];
+  },
+): string | null {
+  const { isHotseat, isOver, isOwed, near, result, winners } = match;
+  if (isOver) {
+    if (winners.includes(view.army.entry.playerId)) {
+      return view.isViewer && !isHotseat ? "You won" : "Won";
+    }
+    return winners.length === 0 && view === near ? result : null;
+  }
+  return isOwed && !isHotseat && view.isViewer && view.army.isActive ? "Your turn" : null;
 }

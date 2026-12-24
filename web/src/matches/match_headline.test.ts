@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { matchHeadline, matchVerdict } from "./match_headline.ts";
+import type { ArmyView } from "#/matches/components/Armies.tsx";
+import { matchHeadline, matchVerdict, sayFor } from "./match_headline.ts";
 
 describe("matchHeadline", () => {
   const won = [
@@ -48,5 +49,37 @@ describe("matchVerdict", () => {
   it("has no winner in a draw", () => {
     const seats = [seat(0, "draw"), seat(1, "draw")];
     expect(matchVerdict(seats, null, nameOf)).toEqual({ title: "A draw", winnerSlot: null });
+  });
+});
+
+describe("sayFor", () => {
+  // The viewer in seat 0, on the near side and on the move, and their rival.
+  const [near, far] = [0, 1].map(
+    (playerId) =>
+      ({
+        isViewer: playerId === 0,
+        army: { isActive: playerId === 0, entry: { playerId } },
+      }) as ArmyView,
+  ) as [ArmyView, ArmyView];
+  const playing = {
+    isHotseat: false,
+    isOver: false,
+    isOwed: true,
+    near,
+    result: null,
+    winners: [],
+  };
+  const over = { ...playing, isOver: true, isOwed: false };
+
+  it.each([
+    ["your turn", playing, ["Your turn", null]],
+    ["a turn you do not hold", { ...playing, isOwed: false }, [null, null]],
+    ["a hotseat turn", { ...playing, isHotseat: true }, [null, null]],
+    ["your win", { ...over, winners: [0], result: "You won" }, ["You won", null]],
+    ["a hotseat win", { ...over, winners: [0], isHotseat: true }, ["Won", null]],
+    ["your loss", { ...over, winners: [1], result: "You lost" }, [null, "Won"]],
+    ["a draw", { ...over, result: "A draw" }, ["A draw", null]],
+  ])("heads the two sides for %s", (_, match, said) => {
+    expect([sayFor(near, match), sayFor(far, match)]).toEqual(said);
   });
 });
