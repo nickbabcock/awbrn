@@ -366,38 +366,6 @@ mod tests {
         assert!(!app.world().resource::<FollowAsked>().has_skimmed_step());
     }
 
-    /// The camera goes to an action the viewer asked for by its line, and
-    /// stays where it is for a moment reached by a scrub or a turn.
-    #[test]
-    fn a_line_read_takes_the_camera_to_its_tile_and_a_scrub_does_not() {
-        use crate::features::camera::CameraCommand;
-
-        for (at, goes) in [(None, 0), (Some(Pos::new(30, 30)), 1)] {
-            let mut app = app();
-            app.init_resource::<Messages<CameraCommand>>();
-            let mut game_map = awbrn_bevy::world::GameMap::default();
-            game_map.set(awbrn_map::AwbrnMap::new(
-                awbrn_map::Dimensions::new(40, 40),
-                awbrn_types::GraphicalTerrain::Plain,
-            ));
-            app.insert_resource(game_map);
-            let show = ReviewStep::Show(Box::new(on_day(1)), at);
-            send(&mut app, 1, [ReviewStep::Enter, show]);
-            let (_, tile) = app
-                .world_mut()
-                .resource_mut::<PendingReviewTransition>()
-                .0
-                .take()
-                .unwrap();
-            go_to_line(tile, app.world_mut());
-            assert_eq!(
-                app.world().resource::<Messages<CameraCommand>>().len(),
-                goes,
-                "{at:?}"
-            );
-        }
-    }
-
     /// Coming back puts the match as it stands on the board, the moves made
     /// while the viewer read included, before any move after it: not the
     /// moves one by one, each a step from a position the viewer never saw.

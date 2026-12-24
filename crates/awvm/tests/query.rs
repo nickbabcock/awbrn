@@ -1322,6 +1322,10 @@ fn a_shown_forecast_is_the_span_of_every_health_and_roll() {
                             let owner = position.units.get(unit).expect("a fighter").owner;
                             for commander in &mut position.player_mut(owner).commanders {
                                 commander.power_charge = 0;
+                                // The neutral commander has no meter to charge.
+                                if commander.id == CommanderKind::Neutral {
+                                    commander.id = CommanderKind::Andy;
+                                }
                             }
                             position.player_id(owner).clone()
                         });

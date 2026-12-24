@@ -842,8 +842,45 @@ mod tests {
         );
     }
 
+    /// While the match is read, a step played out is followed and a line
+    /// picked in the log is gone to. A scrub leaves the camera where it is.
+    #[test]
+    fn a_reading_moves_the_camera_for_a_step_or_a_line_and_not_a_scrub() {
+        use crate::modes::play::review::{
+            PendingReviewTransition, apply_pending_review_transition,
+        };
+
+        for (is_step, is_line, moved) in [
+            (true, false, [1, 0]),
+            (false, true, [0, 1]),
+            (false, false, [0, 0]),
+        ] {
+            let NextMove {
+                mut app, mut seen, ..
+            } = next_move("1362397.zip", 0, false, watched_walk);
+            let tile = is_line.then(|| walk_of(&seen)[0]);
+            if !is_step {
+                seen.events.clear();
+            }
+            app.insert_resource(PendingReviewTransition(Some((seen, tile))));
+            app.world_mut()
+                .run_system_once(apply_pending_review_transition)
+                .unwrap();
+            let lines = app
+                .world()
+                .resource::<Messages<crate::features::CameraCommand>>()
+                .len();
+            assert_eq!(
+                [follows(&mut app).len(), lines],
+                moved,
+                "step {is_step}, line {is_line}"
+            );
+        }
+    }
+
     /// Another seat's first move waits for the front of its turn to cross the
-    /// board. The viewer's own turn holds nothing up.
+    /// board. The viewer's own turn holds nothing up, nor does a front that is
+    /// not shown: under reduced motion, or while catching up.
     #[test]
     fn a_seats_first_move_waits_for_the_front_of_its_turn() {
         let NextMove {
@@ -862,17 +899,35 @@ mod tests {
         };
         let taken = |app: &App| app.world().resource::<LiveFeed>().ready() == 0;
 
-        play(&mut app, turn_of(&viewer));
-        play(&mut app, turn_of(&mover));
-        assert!(taken(&app), "nothing waits on the viewer's own turn");
+        for (reduced, catch_up, forgets, waits) in [
+            (false, 0, false, true),
+            (false, 0, true, true),
+            (true, 0, false, false),
+            (false, 1, false, false),
+        ] {
+            play(&mut app, turn_of(&viewer));
+            app.insert_resource(ReducedMotion(reduced));
+            app.world_mut().resource_mut::<LiveFollow>().catch_up = catch_up;
+            play(&mut app, turn_of(&mover));
+            assert!(taken(&app), "nothing waits on the viewer's own turn");
 
-        play(&mut app, turn_of(&mover));
-        assert!(!taken(&app), "held while the front crosses");
-        app.world_mut().resource_mut::<Time>().advance_by(MOMENT);
-        app.world_mut()
-            .run_system_once(apply_pending_live_transition)
-            .unwrap();
-        assert!(taken(&app));
+            play(&mut app, turn_of(&mover));
+            assert_eq!(
+                !taken(&app),
+                waits,
+                "reduced {reduced}, catching up {catch_up}"
+            );
+            // Until the front is across, or the queue is dropped.
+            if forgets {
+                app.world_mut().resource_mut::<LiveFollow>().forget_queue();
+            } else {
+                app.world_mut().resource_mut::<Time>().advance_by(MOMENT);
+            }
+            app.world_mut()
+                .run_system_once(apply_pending_live_transition)
+                .unwrap();
+            assert!(taken(&app));
+        }
     }
 
     #[test]

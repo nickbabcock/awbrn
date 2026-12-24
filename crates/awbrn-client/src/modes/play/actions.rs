@@ -1039,6 +1039,13 @@ mod tests {
 
         app.insert_resource(Time::<()>::default());
         click_tile(&mut app, origin);
+        // The hover a mouse's click always follows.
+        {
+            let mut hovered = app.world_mut().resource_mut::<ProposedMovePath>();
+            hovered.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
+            hovered.attack_intent = Some(target);
+        };
+        app.update();
         click_tile(&mut app, target);
         app.update();
 
@@ -1188,12 +1195,13 @@ mod tests {
             .aim()
             .expect("a tank can answer for what it would do to an infantry");
         let forecast = &aim.forecast;
-        assert!(forecast.damage.low > 0);
+        // A base of 75 and Nell's luck of 0 to 19, less a plain's tenth, on a
+        // health shown as 10: 91 to 100.
+        assert_eq!(forecast.damage, DamageBracket { low: 67, high: 84 });
         assert!(!forecast.health_hidden, "its health is in plain view");
         assert!(matches!(&forecast.target, ForecastTarget::Unit { unit, .. }
                 if *unit == awvm::ruleset::UnitKind::Infantry));
-        let left = forecast.health_left.expect("its health is in plain view");
-        assert!(left.low <= left.high && left.high < 10);
+        assert_eq!(forecast.health_left, Some(HealthLeft { low: 1, high: 4 }));
         let charge = aim.charge.expect("a unit charges both sides");
         assert!(charge.target.low > charge.attacker.low);
         assert_eq!(aim.target, target.into());
@@ -1261,11 +1269,13 @@ mod tests {
         ));
     }
 
-    /// A power used with an aim held raises its forecast and lengthens the
-    /// unit's reach, without dropping the aim.
+    /// A power used with an aim held raises its forecast, in the open orders
+    /// as well, and lengthens the unit's reach. The aim is dropped only once
+    /// its target is out of reach.
     #[test]
     fn a_power_used_with_an_aim_held_moves_the_forecast_and_the_reach() {
         let mut app = friendly_board(12, 3);
+        let menus = capture::<UnitActionsChanged>(&mut app);
         let previews = capture::<AttackPreviewChanged>(&mut app);
         let (origin, near, far) = (Pos::new(0, 1), Pos::new(2, 2), Pos::new(8, 1));
         for (at, unit, army) in [
@@ -1297,24 +1307,33 @@ mod tests {
             app.update();
         };
         click_tile(&mut app, origin);
+        click_tile(&mut app, near);
         use_power(&mut app, "none");
-        {
-            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
-            proposed.path = vec![origin, Pos::new(1, 1), Pos::new(2, 1)];
-            proposed.attack_intent = Some(near);
-        };
-        app.update();
         use_power(&mut app, "cop");
 
-        let previews = previews.lock().unwrap();
-        let [.., before, after] = previews.as_slice() else {
-            panic!("the power is told: {previews:?}");
+        let told = previews.lock().unwrap().clone();
+        let [.., before, after] = told.as_slice() else {
+            panic!("the power is told: {told:?}");
         };
         let (was, is) = (before.aim().unwrap(), after.aim().unwrap());
         assert!(is.forecast.damage.low > was.forecast.damage.high);
         let reach = |told: &AttackPreviewChanged| told.preview.as_ref().unwrap().targets.len();
         assert_eq!(reach(before), 1);
         assert_eq!(reach(after), 2, "a longer drive reaches the next");
+        let menu = menus.lock().unwrap().last().unwrap().menu.clone().unwrap();
+        let offered = menu.options.iter().find_map(|row| row.forecast.as_ref());
+        assert_eq!(offered, Some(&is.forecast));
+
+        {
+            let mut proposed = app.world_mut().resource_mut::<ProposedMovePath>();
+            proposed.path = (0..=7).map(|x| Pos::new(x, 1)).collect();
+            proposed.attack_intent = Some(far);
+        };
+        let intent = |app: &App| app.world().resource::<ProposedMovePath>().attack_intent;
+        app.update();
+        assert_eq!(intent(&app), Some(far));
+        use_power(&mut app, "none");
+        assert_eq!(intent(&app), None);
     }
 
     /// The forecast names the tile it is aimed at, and moves with the aim

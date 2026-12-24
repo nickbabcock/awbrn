@@ -4231,6 +4231,54 @@ mod tests {
         assert_eq!(script.ends_at, ms(500), "no longer than the count");
     }
 
+    /// Each tile of a ring flashes white, takes the army's color, and is let
+    /// go of when due, or with the board.
+    #[test]
+    fn taken_ground_is_drawn_on_its_ring_until_it_is_due_or_the_board_is_left() {
+        let mut app = App::new();
+        let mut game_map = GameMap::default();
+        game_map.set(awbrn_map::AwbrnMap::new(
+            awbrn_map::Dimensions::new(5, 5),
+            awbrn_types::GraphicalTerrain::Plain,
+        ));
+        app.insert_resource(game_map)
+            .init_resource::<Time>()
+            .add_systems(Update, effects::animate_ground);
+        let beat = app.world_mut().spawn_empty().id();
+        let take = |app: &mut App| {
+            let by = PlayerFaction::BlueMoon;
+            let (center, ring, lasts) = (Pos::new(2, 2), 1, ms(300));
+            let cue = Cue::Take {
+                center,
+                ring,
+                by,
+                lasts,
+            };
+            let now = app.world().resource::<Time>().elapsed();
+            spawn_cue(app.world_mut(), Some(beat), cue, Duration::ZERO, now, 1);
+        };
+        let drawn = |app: &mut App| -> Vec<Color> {
+            let mut ground = app
+                .world_mut()
+                .query_filtered::<&Sprite, With<effects::Ground>>();
+            (ground.iter(app.world()))
+                .map(|sprite| sprite.color.with_alpha(1.0))
+                .collect()
+        };
+
+        take(&mut app);
+        let accent = Color::srgb_u8(0x70, 0x8c, 0xfe);
+        for color in [vec![Color::WHITE; 4], vec![accent; 4], vec![]] {
+            app.update();
+            assert_eq!(drawn(&mut app), color);
+            app.world_mut().resource_mut::<Time>().advance_by(ms(150));
+        }
+
+        take(&mut app);
+        drop_presentation(app.world_mut());
+        assert_eq!(drawn(&mut app), []);
+    }
+
     /// The front of a captured HQ reaches the far corner of the board in the
     /// same time on every map. The rest its army loses is not told beside it.
     #[test]
